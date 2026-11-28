@@ -24,14 +24,14 @@ Level: minor.
 ### A read of a review run's run.json waits out a replace on Windows
 
 - Level: patch, a fix to a read's retry with no change to any command, line, or exit code.
-- Contract: none
+- Contract: none.
 - User action: none. On Windows, a review whose reviewer guard or pipeline step read `run.json` while another step replaced it no longer fails with "could not be read", and a reviewer's `source-search` or `source-file` no longer fails with "holds no run.json file", for a file that was there throughout.
 - Pull request: #3586
 
 ### The hub guard reads a module-qualified PowerShell command as the command it names
 
 - Level: patch, a fix to the guard's reading in an opted-in clone; no shipped skill or deployer contract changes.
-- Contract: none
+- Contract: none.
 - User action: none. In a clone with `coding-agent-skills.hubGuard` on, `Microsoft.PowerShell.Management\Set-Location '<hub>'; git commit -m x` is now refused from a worktree, as the bare `Set-Location` form is.
 - Pull request: #3581
 
@@ -45,7 +45,7 @@ Level: minor.
 ### The hub guard reads a chain inside a PowerShell expression, and a file tool's refusal from the hub names its target
 
 - Level: patch, a fix to the guard's reading and refusal wording in an opted-in clone; no shipped skill or deployer contract changes.
-- Contract: none
+- Contract: none.
 - User action: none. In a clone with `coding-agent-skills.hubGuard` on, a PowerShell command such as `Write-Output $(git status && git commit -m x)` is now refused from the hub, `Set-Location <hub> && Write-Output $(git commit -m x)` from anywhere, and `Set-Location <hub> | ForEach-Object { git commit -m x }` while a hub is in view; and an `Edit`, `Write`, or `NotebookEdit` refused from the hub says which file and, where git cannot read its checkout, to repair that checkout.
 - Pull request: #3574
 
@@ -59,7 +59,7 @@ Level: minor.
 ### --counts refuses a milestone listing that moved while it was read
 
 - Level: patch, a defect fix in a repository tool, with no contract change.
-- Contract: none
+- Contract: none.
 - User action: none for a user who deploys. A maintainer whose `python tools/release_notes.py vX.Y.Z --counts` prints `ERROR: the listing of milestone vX.Y.Z gives #N more than once, ...` or `ERROR: two listings of milestone vX.Y.Z differ in #N, ...` runs it again once no issue is moving on or off the milestone.
 - Pull request: #3575
 
@@ -87,7 +87,7 @@ Level: minor.
 ### Tagging checks the release notes for their section, its level, and the line `--counts` prints
 
 - Level: patch, a change to the maintainer's release procedure and a repository tool, with no contract change.
-- Contract: none
+- Contract: none.
 - User action: none for a user who deploys. A maintainer cutting a release writes the notes first, with the line `python tools/release_notes.py vX.Y.Z --counts` prints on a line of its own below the level. They then run `python tools/release_notes.py vX.Y.Z --check --notes '<file>'` and tag once it prints `CURRENT`. The notes' section must hold the committed section's `Level:` line as written. A `NOTES_INCOMPLETE` line names what the notes lack. A script that runs `--check` without `--notes` now stops with a usage error until it passes the notes file.
 - Pull request: #3537
 
@@ -176,6 +176,13 @@ Level: minor.
 - User action: none.
 - Pull request: #3514
 
+### The hub guard ends each refusal with a step that works where the session is, and refuses a git call after a two-directory cd
+
+- Level: patch, a fix to the guard's refusal wording and reading in an opted-in clone; no shipped skill or deployer contract changes.
+- Contract: none.
+- User action: none. In a clone with `coding-agent-skills.hubGuard` on, a refusal tells a session to create a worktree only when the session is in the hub. From a worktree, a refusal of a call or write that acts on the hub says to make the change in a worktree, not the hub. A refusal of a word the guard cannot settle says to write the git call with literal words. A refusal the guard can give no in-session step for says to run the command from a terminal. A git call after `cd <dir> <other>` or `pushd <dir> <other>` by `&&` or `;` is now refused while a hub is guarded, since Bash 3.2, zsh, and ksh move to a directory the text does not settle.
+- Pull request: #3512
+
 ### Before every push, a contributor runs implement-change's local_checks.py
 
 - Level: patch, since only the contributor procedure changes and nothing a deployment reads.
@@ -189,6 +196,13 @@ Level: minor.
 - Contract: none.
 - User action: none. A deployment whose `bash -n` fails printing nothing, or printing only lines that name no rendered file, now stops with `ERROR: Bash failed checking rendered Bash syntax: <file>` (`Git Bash` on Windows, `block syntax` for a Markdown block), Bash's lines or `bash exited with code <n> and printed nothing`, and `Check that the Bash at <program> runs, then retry.`; a PowerShell parse that does the same stops with `ERROR: PowerShell failed parsing rendered .ps1 files`, pwsh's lines or `pwsh exited with code <n> and printed nothing`, and `Check that the PowerShell at <program> runs, then retry.` Both used to say `Rendered Bash syntax validation failed` or `Rendered PowerShell syntax validation failed` and end with the step to correct the source, or under `--at` the step to name another commit.
 - Pull request: #3505
+
+### audit-skill reports the network need of a Python git call whose function a value chooses
+
+- Level: patch, a fix that makes audit-skill report a need its documentation already promises, with no new line.
+- Contract: none.
+- User action: none. audit-skill may now print `RUNTIME_NEEDS sandbox-network git <value> <script>` for a skill whose Python script calls git through a function that an `or`, an `and`, an if-expression, an assignment expression (`:=`), or an indexed literal list, tuple, set, or dict chooses, as `(client.run or log)(["push"])`. It used to report no git call there.
+- Pull request: #3498
 
 ### Every dotnet-dependencies query says when a project's restore went unread or was guessed from obj/
 
@@ -383,7 +397,7 @@ Level: minor.
 ### Validation refuses more respellings of the retired workflow-token claims
 
 - Level: patch, since validation refuses more spellings of claims it already refused, with the same refusal line.
-- Contract: none
+- Contract: none.
 - User action: none. A contributor whose comment or document states a retired claim in a newly read spelling rewrites it to name the command, as the refusal says.
 - Pull request: #3298
 
@@ -453,7 +467,7 @@ Level: minor.
 ### audit-skill reads exit codes given through annotated, nested, or imported constants, and reports a code it cannot check as EXIT_UNREAD
 
 - Level: minor, a new status line of a shipped skill.
-- Contract: `audit-skill` `EXIT_UNREAD`
+- Contract: `audit-skill` `EXIT_UNREAD`.
 - User action: none. audit-skill no longer reports `EXIT_MISMATCH` for a code a script gives through an annotated or `Final` constant, one bound in a module-level `if`, `try`, or `with`, or one imported from a script beside it or from ejryan89-skill-core's. When a script exits with a constant it cannot read, a stated code no read exit gives prints as `EXIT_UNREAD <file> <line> <code>` instead. The session then reads the scripts and treats the line as `EXIT_MISMATCH` when no script exits with that code.
 - Pull request: #3232
 
@@ -509,14 +523,14 @@ Level: minor.
 ### The validation runner reports a passing suite's notes
 
 - Level: patch, a fix to the contributor validation runner with no contract change; a contributor now reads a `NOTE <label>: <note>` line after a passing job's `ok` line, a `NOTED` block before any `RETRIED` or `FAILED` block, and a `Noted` entry in the step summary, for a report a passing suite prints through `validation_notes.note_line`, such as a test volume its teardown could not detach, where the run printed nothing.
-- Contract: none
-- User action: none
+- Contract: none.
+- User action: none.
 - Pull request: #3153
 
 ### `tools/worktrees.py` names a checkout git cannot read on an ERROR line
 
 - Level: patch, since a contributor tool's refusal line changes wording and nothing asks a user to act.
-- Contract: none
+- Contract: none.
 - User action: none. `python tools/worktrees.py new` and `list` refuse a working directory whose checkout git cannot read as `ERROR: git could not tell which checkout holds <dir>: <reason>`, exit 1, where they ended with `FAILED GitError: <reason>`.
 - Pull request: #3152
 
@@ -562,6 +576,13 @@ Level: minor.
 - User action: none. On Linux and macOS, a C# file or solution named like `Con.cs` or inside a folder such as `Aux` is reported rather than formatted; rename it to have it formatted.
 - Pull request: #3134
 
+### dotnet-format keeps an MSBuild error line holding a lone CR whole
+
+- Level: patch, a fix to a reason's text with no new line or exit code.
+- Contract: none.
+- User action: none. When MSBuild cannot evaluate a project whose path holds a carriage return, `config`'s `PACKAGE Roslynator.Formatting.Analyzers unknown` reason now carries the whole error line, where it cut the line at that character.
+- Pull request: #3120
+
 ### A skill evaluation's `no_finding_above` can name the reviewer it judges
 
 - Level: patch, since it changes a repository tool, not anything deployed.
@@ -597,6 +618,20 @@ Level: minor.
 - User action: none. A fixture whose trees hold an AppleDouble `._<name>` file beside `<name>` now leaves it out of the pull request it shows.
 - Pull request: #3114
 
+### The reviewer guard writes a claim whole or not at all, and an unreadable claim names its remedy
+
+- Level: patch, a defect fix to the reviewer guard's claim with no change to any command, line, or exit code.
+- Contract: none.
+- User action: none. A reviewer's claim is now written whole or not at all, put in place by a hard link, which the entry "A reviewer claim the guard cannot make is denied naming why, and a refused hard link names the remedy" says a claims folder now needs. A full disk or a killed hook call no longer leaves an empty or partial claim that denies every later call of that reviewer. A claim an older guard left unreadable denies its reviewer with "this reviewer's claim could not be read; run the role again with a fresh reviewer, which claims it anew", and a later claim removes it once it is 600 seconds old, so the reviewer's next read can claim afresh. A claim with fields of the wrong kind used to be removed at once and is now kept for those 600 seconds too.
+- Pull request: #3104
+
+### The hub guard compares a path with the hub through one containment reader
+
+- Level: patch, a fix to the guard's reading in an opted-in clone that only refuses more; no shipped skill or deployer contract changes.
+- Contract: none.
+- User action: none. In a clone with `coding-agent-skills.hubGuard` on, the guard now refuses a configuration write from a git call at `<hub>/../elsewhere`, and judges a git call or an index under a spelling that differs from the hub's only in a non-ASCII letter's case or Unicode form as outside the hub. It refuses a write to any spelling of an include's file or of the global configuration's folder on every file system. On Windows, it reads a `-C` place spelled with a trailing dot as written and one with the `\\?\` prefix without it.
+- Pull request: #3102
+
 ### review-document copies the report onto a file system without hard links
 
 - Level: minor, a new meaning of `report`'s status lines and a refusal they can now carry.
@@ -614,7 +649,7 @@ Level: minor.
 ### dotnet-format refuses a solution's listed project that a link leads outside the repository
 
 - Level: minor: `config` prints a new `REFUSED` line, a solution listing such a project now gets the global tool where the SDK's command was chosen, and a changed file, a project or solution found beside one, or a solution the search of the repository finds, that is or lies through such a link ends the run. A changed file below a folder replaced by a link out, which a later step reported as a `REFUSED` line of its own, now ends `resolve` with `FAILED`. Before 1.0.0 a minor carries this.
-- Contract: `dotnet-format` `REFUSED`, `dotnet-format` `FAILED`
+- Contract: `dotnet-format` `REFUSED`, `dotnet-format` `FAILED`.
 - User action: where a changed file, project, or solution now ends the run through a link, or a project is refused through one, keep it inside the repository rather than behind a link leading out of it. A solution formatted with the global tool for that reason needs the `dotnet-format` global tool installed.
 - Pull request: #3101
 
@@ -649,7 +684,7 @@ Level: minor.
 ### Positional arguments are a ratchet
 
 - Level: patch, a contributor-facing lint change with no contract change.
-- Contract: none
+- Contract: none.
 - User action: none. A contributor's function takes at most the positional arguments `max-positional-args` in `pyproject.toml` allows; make the later parameters keyword-only rather than raise it. A change that lowers the maximum lowers the ceiling and its literal in `CEILINGS` in `tests/validation/python_checks.py` with it.
 - Pull request: #3079
 
@@ -666,6 +701,13 @@ Level: minor.
 - Contract: `dotnet-dependencies` `UNREADABLE`, `dotnet-dependencies` `FAILED`.
 - User action: where a new reason appears, the file or folder a link points at outside the repository is no longer read or searched, and the run exits 1. Read the line and carry on with the answer, which stands for everything else, or remove or replace the link (copy what it points at inside, or point it inside the repository), or pass `--root` at the real place. A script that reads the exit status as success now sees 1 for such a tree.
 - Pull request: #3074
+
+### update-coding-agent-skills tells you to sign in when origin refuses your SSH key
+
+- Level: patch, prompt wording.
+- Contract: none.
+- User action: none. When `FETCH_FAILED`'s reason is a key `origin` refused, such as SSH's `Permission denied (publickey)`, the skill now says to sign in by running `git fetch` in the clone yourself and then rerun it, as it already did for an HTTPS credential.
+- Pull request: #3067
 
 ### dotnet-dependencies says why the search for projects did not reach the project --project names
 
@@ -727,7 +769,7 @@ Level: minor.
 
 - Level: patch, wording of two dashboard summaries, which now say what the Status column already showed.
 - Contract: none.
-- User action: none. After the next `update-pr-dashboard` run, the To Review and Awaiting Response summaries say "Status reflects your own latest deciding review, which later comments leave standing."
+- User action: none. After the next `update-pr-dashboard` run, the To Review and Awaiting Response summaries say "Status reflects your own latest deciding review, which later comments leave standing.".
 - Pull request: #3003
 
 ### The synthesis input's guidance list is empty for a repository reviewed only from another checkout
@@ -743,6 +785,13 @@ Level: minor.
 - Contract: `review-document` `resolve`, `review-document` `FOUND`, `review-document` `CANDIDATE`, `review-document` `NOT_FOUND`, `review-document` `UNSEARCHED`, and exit `1` from `resolve` beside an `UNSEARCHED` line.
 - User action: none, except that `resolve` refuses a name holding a colon on every platform, though macOS and Linux allow one in a file name, and passes over hidden folders, so a document under one, such as `.github/`, is not found by its name alone; give such a document by its path.
 - Pull request: #3005
+
+### review-document and review-prs start for a document or pull request you name, before the agent reads it
+
+- Level: patch, description and prompt wording.
+- Contract: none.
+- User action: none. Asking to review a document by its path or file name, your uncommitted edits to one, or a Word or PDF draft now starts `/review-document` before the agent reads or diffs the file itself. Asking to review a pull request named by number, `owner/repo#number`, or URL starts `/review-prs` before the agent fetches its diff. review-prs takes a pull request's URL as `owner/repo#number`, and asks which repository you mean for a number given without one. A request to review only a pull request's documents goes to review-document, not review-prs.
+- Pull request: #2991
 
 ### audit-skill no longer reports a path a fenced command writes or hands its program as an outside read
 
@@ -807,6 +856,13 @@ Level: minor.
 - User action: none. A contributor whose `check` prints `FORMS_CONSIDERED placeholder`, `missing`, or `empty` writes the fix's forms into the section, as "Pull requests" in `docs/implementing-changes.md` asks.
 - Pull request: #2969
 
+### curate-agent-memory starts for a question about stale or repeated memories
+
+- Level: patch, description wording.
+- Contract: none.
+- User action: none. Asking which of a project's memories are stale, out of date, or repeated now starts `/curate-agent-memory`; asking to save a new memory does not.
+- Pull request: #2965
+
 ### github-activity-report's `--months` refuses leading zeros past two digits, and its usage error names the value
 
 - Level: minor, a new refusal of a shipped skill's argument that no document promised: `--months` refuses a value with leading zeros past two digits, such as `012`, which it read as 12, and its usage error now reads `must be a whole number from 1 to 36 in ASCII digits, not '<value>'`.
@@ -832,7 +888,7 @@ Level: minor.
 
 - Level: minor, a new refusal of a shared asset name that deployed before and no document reserved: the deployer stages each asset beside the run's journal, so an owned `journal.jsonl` a selected skill needed broke the run partway, and the name is now reserved in every role.
 - Contract: none.
-- User action: none, unless a source of yours declares a shared asset named `journal.jsonl` in any case, with either role, including one that deployed without error because no selected skill needed it or another source owned it: rename it, since the deployer now refuses it with `ERROR: Shared asset '<name>' takes the name of a run's journal, 'journal.jsonl', which the deployer reserves for its own files.`
+- User action: none, unless a source of yours declares a shared asset named `journal.jsonl` in any case, with either role, including one that deployed without error because no selected skill needed it or another source owned it: rename it, since the deployer now refuses it with `ERROR: Shared asset '<name>' takes the name of a run's journal, 'journal.jsonl', which the deployer reserves for its own files.`.
 - Pull request: #2968
 
 ### A lock file that is a link to nothing is refused
@@ -897,6 +953,13 @@ Level: minor.
 - Contract: none.
 - User action: none. `audit-skill` reads `sys.exit(code=4)` and `raise SystemExit(code=4)` as exiting 1, the TypeError Python raises for them, rather than 4. A SKILL.md that named 4 for such a call now gets an `EXIT_MISMATCH`; write `sys.exit(4)`.
 - Pull request: #2942
+
+### The update reads its own pin behind a tag of a tag on a Git before 2.42
+
+- Level: patch, a defect fix; no line, argument, or exit code changes.
+- Contract: none.
+- User action: none. On a Git older than 2.42, a release tag that points at another tag object, rather than at the commit, was not read as a release, so `update-coding-agent-skills` stopped with `PINNED` at an installation its own update had pinned. It now reads such a tag as the release on any Git. A broken tag whose name is not a release's no longer stops the update with `FAILED`; a broken tag named like a release still does.
+- Pull request: #2940
 
 ### audit-skill sizes every Markdown file a skill links
 
@@ -982,8 +1045,8 @@ Level: minor.
 ### audit-skill sizes only a skill's own files
 
 - Level: patch, a defect fix: the inventory now walks a skill folder as the repository's other searches do.
-- Contract: none
-- User action: none
+- Contract: none.
+- User action: none.
 - Pull request: #2912
 
 ### The runtime canary's KEPT names Copilot's policy hooks, user agents, and installed plugins, and Codex's managed hooks
@@ -1010,7 +1073,7 @@ Level: minor.
 ### update-pr-dashboard names, lists, and clears status override keys it cannot match to a pull request
 
 - Level: minor, new output lines: `update` now prints `OVERRIDE_UNMATCHABLE <key>` for a status override key whose repository GitHub would not allow, and `update` and the override listing print `OVERRIDE_DUPLICATE` for each of two or more keys that differ only in letter case. Before, either made every update, listing, set, and clear fail.
-- Contract: `update-pr-dashboard` `OVERRIDE_UNMATCHABLE`, `update-pr-dashboard` `OVERRIDE_DUPLICATE`, `update-pr-dashboard` `CLEARED`, `docs/code-review-operations-contract.md`
+- Contract: `update-pr-dashboard` `OVERRIDE_UNMATCHABLE`, `update-pr-dashboard` `OVERRIDE_DUPLICATE`, `update-pr-dashboard` `CLEARED`, `docs/code-review-operations-contract.md`.
 - User action: none. If an update prints `OVERRIDE_UNMATCHABLE <key>`, clear that key with `override --clear="<key>"`. If it prints `OVERRIDE_DUPLICATE` lines, neither key pins its pull request: clear the pull request, which removes every key of it and prints `CLEARED` for each as configured, then set the status you mean again.
 - Pull request: #2908
 
@@ -1024,56 +1087,56 @@ Level: minor.
 ### check reports an npm-only Copilot CLI as unusable for the code-review skills
 
 - Level: patch, a corrected report line that matches what the Copilot review host already did.
-- Contract: none
+- Contract: none.
 - User action: none, unless you want Copilot reviews on Windows. In that case, install Copilot CLI's program from WinGet (`winget install GitHub.Copilot`) or the GitHub release, as the `check` line says. An npm install still serves `verify`, and `check` now shows it on a separate line, used by Copilot verification, whenever it is not the program the reviews run, so an outdated npm copy left on `PATH` shows there.
 - Pull request: #2905
 
 ### audit-skill reads the git commands a trap's action runs
 
 - Level: patch, a defect fix: the runtime-support derivation now sees the git commands Bash runs when a trap fires.
-- Contract: `audit-skill` `RUNTIME_NEEDS`, `audit-skill` `FAILED`
+- Contract: `audit-skill` `RUNTIME_NEEDS`, `audit-skill` `FAILED`.
 - User action: none. A `RUNTIME_NEEDS sandbox-network git <subcommand>` line may now name a subcommand a Bash script runs in a trap's action, as `trap 'git push' EXIT`, and auditing a skill whose Bash script holds a trap action the Bash grammar refuses stops with `FAILED cannot read <script>: not Bash the grammar reads (<reason>)`.
 - Pull request: #2904
 
 ### The macOS install help names official downloads
 
 - Level: patch, a corrected help line that asks nothing of the user.
-- Contract: none
+- Contract: none.
 - User action: none. On macOS, the line after a missing-tool refusal now points at "Installing the tools" for official downloads, where it named MacPorts, which no document covers.
 - Pull request: #2902
 
 ### audit-skill reads a console session's commands in its grant checks
 
 - Level: patch, a fix to lines the audit reports, which asks nothing of the user.
-- Contract: `audit-skill` `UNGRANTED`, `EXPANDS`, `IDLE_ALLOWED`, `SCRIPT_MISSING`, and `CUE` `shell-file-command`
+- Contract: `audit-skill` `UNGRANTED`, `EXPANDS`, `IDLE_ALLOWED`, `SCRIPT_MISSING`, and `CUE` `shell-file-command`.
 - User action: none. In a `console` fence that holds a prompt line, the grant checks now read only the prompted lines and the lines that continue them, without the prompt, so a granted command no longer prints `UNGRANTED` and its grant `IDLE_ALLOWED`, and an output line no longer prints `UNGRANTED`, `EXPANDS`, or `SCRIPT_MISSING`. Both the grant checks and the cue now read Pygments' prompt forms, such as `user@host:~$ `, `(venv) $ `, `[root@host dir]# `, and `% `; a bare `# ` still starts a comment.
 - Pull request: #2901
 
 ### audit-skill joins a continued command in its grant checks
 
 - Level: patch, a fix to lines the audit reports, which asks nothing of the user.
-- Contract: `audit-skill` `UNGRANTED`, `EXPANDS`, `IDLE_ALLOWED`, and `SCRIPT_MISSING`
+- Contract: `audit-skill` `UNGRANTED`, `EXPANDS`, `IDLE_ALLOWED`, and `SCRIPT_MISSING`.
 - User action: none. In a `bash`, `sh`, `shell`, `zsh`, `ksh`, `dash`, `fish`, or `console` fence, a line ending in a backslash no other backslash escapes is now read with the next as one command, as Bash runs it, and reported on its first line, so `git status \` then ` --short` is checked as `git status --short` rather than as `git status` and `--short`. A grant written for the whole command now matches it, and a continuation line is no longer `UNGRANTED` on its own. A PowerShell backtick or `cmd` caret continuation is still read a line at a time.
 - Pull request: #2901
 
 ### A case inside a substitution, and an indented fence, read as Bash and CommonMark read them
 
 - Level: patch, a fix of readings that refused or misread Bash.
-- Contract: none
+- Contract: none.
 - User action: none. audit-skill no longer prints `BASH_UNREADABLE`, or stops with `FAILED`, for Bash that writes `$(case … in pattern) …;; esac)`, which Bash 4 and later read; and a deployment checks an indented Bash fence's content as CommonMark gives it, so a here-document in a list item closes where its author wrote it.
 - Pull request: #2898
 
 ### audit-skill reads a console fence as a session
 
 - Level: patch, a fix to a cue the audit vets, which asks nothing of the user.
-- Contract: `audit-skill` `CUE` `shell-file-command`
+- Contract: `audit-skill` `CUE` `shell-file-command`.
 - User action: none. In a `console` fence that holds a `$ ` prompt line, the cue now reads only the prompted lines and the lines that continue them, after a backslash or with a `> ` prompt, so an output line is no longer cued. A `console` or `fish` fence's first word is matched as written, so `HEAD is now at …` or `Ls is fun` is no longer cued. A `cmd` or PowerShell fence still matches in any case.
 - Pull request: #2895
 
 ### audit-skill names a Bash fence it cannot read
 
 - Level: minor, a new output line, and a stop for a Bash script Bash would refuse that some skills meet once.
-- Contract: `audit-skill` `BASH_UNREADABLE`, `audit-skill` `FAILED`, `audit-skill` `CUE` `shell-file-command`
+- Contract: `audit-skill` `BASH_UNREADABLE`, `audit-skill` `FAILED`, `audit-skill` `CUE` `shell-file-command`.
 - User action: none. `scan` prints `BASH_UNREADABLE <file> <line> <reason>` for a `bash`, `sh`, `shell`, `zsh`, `ksh`, or `dash` fence Bash would refuse as written, including a script its `eval` or a shell's `-c` runs, where the line reader read such a line as running no file command, or that ends inside a here-document, and stops with `FAILED cannot read <script>: not Bash the grammar reads (<reason>)` for a Bash script it compares status lines with that Bash would refuse. The `shell-file-command` cue now reads such a fence, and an untagged one that is Bash, whole as Bash does, and a `console`, `fish`, `cmd`, or PowerShell fence by each line's first word, so a file command later in such a line, as after a pipe, no longer gets it there; a fence of a language that is no shell, such as `text` or `python`, no longer gets it at all.
 - Pull request: #2890
 
@@ -1094,7 +1157,7 @@ Level: minor.
 ### The deployer reads a lone CR in a skill's Markdown as a line end
 
 - Level: patch. The deployer reads lines where it should have; nothing a user configures changes.
-- Contract: none
+- Contract: none.
 - User action: none. A deployment refusal for an unexpanded token in a file saved with lone-CR line ends now names the line an editor shows. A token in a fence or frontmatter after a lone CR is checked in that fence's or the frontmatter's context. A shell fence that only a reader ending lines at LF alone finds is still checked by Bash and ShellCheck. A token on a line that a lone CR moves out of a fence or frontmatter is still checked in the context it had before, and is refused, with a step to end the source's lines with LF or CRLF, where the two contexts render it differently. A SKILL.md saved with CRLF line ends that holds a Bash fence, which was refused at deployment because ShellCheck read each CR in the fence (SC1017), now deploys. The configuration's refusal of a CR says "contains a carriage return" rather than "contains CRLF".
 - Pull request: #2878
 
@@ -1115,7 +1178,7 @@ Level: minor.
 ### repo-cleanup's report names a hub guard turned off
 
 - Level: minor, a new output line.
-- Contract: `repo-cleanup` `MAIN_DIFFERS`
+- Contract: `repo-cleanup` `MAIN_DIFFERS`.
 - User action: none. `repo-cleanup` only reads the record, `.git/hub-state.json`, and writes nothing new. In a clone a `shepherd-pull-requests` tick recorded opting in to the hub guard, `report` prints `MAIN_DIFFERS its coding-agent-skills.hubGuard is not true, though a tick recorded that this clone opted in` while the guard is off. To turn the guard off on purpose, also delete `.git/hub-state.json` in the hub.
 - Pull request: #2870
 
@@ -1126,12 +1189,26 @@ Level: minor.
 - User action: none. The tick records the hub's configuration in `.git/hub-state.json` and prints `HUB_DIFFERS "<hub>" its coding-agent-skills.hubGuard was true at the previous tick and is no longer`, `... its git configuration changed since the previous tick: <setting> added|changed|removed, ...`, or `... its record of the previous tick, <path>, could not be read|written: <reason>`. The first tick after updating records the configuration and names nothing for it.
 - Pull request: #2870
 
+### A failed deployment is never taken for the last committed one
+
+- Level: patch, a defect fix in how a run draws its ID; the journal and the manifest keep their formats, so the previous release reads both.
+- Contract: none.
+- User action: none. A run that started in the same second as the last committed run could draw its ID, and when it then failed before its own commit, recovery completed it instead of rolling it back, leaving its `.deploying-bak` copies, staging folder, and lock for you to reconcile. A run now draws its ID again while it is the last committed run's, or names a staging folder or a `.backups/<run-id>` folder an earlier run left. A staging or backup folder whose stat fails while the run draws its ID now fails the run before it writes anything.
+- Pull request: #2868
+
 ### repo-cleanup's report names how each main worktree differs from its default branch at origin's
 
 - Level: minor, a new output line.
 - Contract: `repo-cleanup` `MAIN_DIFFERS`.
 - User action: none. The `report` step now prints a `MAIN_DIFFERS <difference>` line after a planned repository's lines for each way its main worktree differs from a clean checkout of its default branch at origin's: a change or an untracked file, another branch or a detached `HEAD`, commits ahead of or behind origin's branch, or no origin branch to compare it with (`git holds no <remote>/<default> to compare it with`). A quiet repository with such a line is listed on its own rather than in `QUIET`, and none counts as an error.
 - Pull request: #2864
+
+### audit-skill reads a git command behind a g- or u-prefixed wrapper, and names a script nested too deep as not valid Python
+
+- Level: patch, a defect fix in what the readers accept; no line or exit code changes.
+- Contract: none.
+- User action: none. audit-skill now reads the git command a script runs through Homebrew's or uutils' prefixed wrappers, such as `gtimeout`, `genv`, `gxargs`, or `utimeout`, as it reads the unprefixed one, so its grant and network checks may report a git subcommand they did not see before. A Python script nested deeper than 100 levels is now reported as `cannot read <script>: not valid Python` instead of ending the command in a `RecursionError`. audit-ai-config treats such a Python file as one it cannot read.
+- Pull request: #2856
 
 ### A fault in a separate git directory is the clone's, and an unread Python git subcommand needs the network
 
@@ -1160,6 +1237,20 @@ Level: minor.
 - Contract: none.
 - User action: none for the hook. On macOS, the plugin's skills still need `python`: put Homebrew's `$(brew --prefix python)/libexec/bin` on `PATH`, or link `python` to python.org's `python3`, as "The Claude Code plugin" in `docs/installation.md` says.
 - Pull request: #2850
+
+### audit-ai-config reports an MCP server definition nested past 100 levels on every Python version
+
+- Level: patch, a defect fix with an existing line.
+- Contract: none.
+- User action: none. An MCP server whose definition nests deeper than 100 levels is now reported as `ERROR ... Server '<name>': its definition nests too deep to compare with the others` and is not started, on every supported Python. Before, Python 3.15 started it, and Python 3.12 reported it only past the interpreter's recursion limit.
+- Pull request: #2848
+
+### A path through a symbolic link loop gets the skill's own refusal on Python 3.12
+
+- Level: patch, a defect fix: each refusal is one the script already prints.
+- Contract: none.
+- User action: none. On Python 3.12, a skill or code-review command given a path through a symbolic link loop ended with `FAILED RuntimeError: Symlink loop from '<path>'`; it now ends with its own refusal naming the path, such as `FAILED <path> cannot be examined: <reason>`. audit-ai-config reports a loop inside the repository once, as unreadable, with no false warning that it leads out of the repository.
+- Pull request: #2843
 
 ### The hub guard judges the words of every program it does not know to write nothing while a hub is guarded
 
@@ -1227,7 +1318,7 @@ Level: minor.
 ### A frontmatter holding a character YAML forbids is refused, and audits read an author's files as the runtime does
 
 - Level: patch, a defect fix: the readers now agree with the runtimes that load the same files.
-- Contract: none
+- Contract: none.
 - User action: none, unless a skill or agent you deploy holds a control character such as a form feed in its frontmatter: the deployer now refuses it, so remove the character.
 - Pull request: #2826
 
@@ -1315,7 +1406,7 @@ Level: minor.
 ### The deployer needs Python 3.12.0 or newer
 
 - Level: minor. A raised tool floor, which would be major after 1.0.0: `deploy.py` refuses a Python older than 3.12.0, every 3.11 release included, before it changes anything, and `python deploy.py check` reports one as `OUTDATED`.
-- Contract: `deployer/tools.py`
+- Contract: `deployer/tools.py`.
 - User action: install Python 3.12 or newer before updating, as "Installing the tools" in docs/installation.md says; on Python 3.12 or newer, none.
 - Pull request: #2789
 
