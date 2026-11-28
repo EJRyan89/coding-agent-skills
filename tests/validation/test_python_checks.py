@@ -10604,12 +10604,13 @@ def test_walk_policy_reports_a_listing_with_no_module_to_read() -> None:
 
 
 # Chains python_reader takes up to nesting_depth's TREE_DEPTH_LIMIT, each built from its number of links: an attribute
-# chain called, a method chain, and nested getattr calls, each of which the reference walk the claim policies share
-# follows link by link.
+# chain called, a method chain, and nested getattr calls and vars lookups, each called, each of which the reference
+# walk the claim policies share follows link by link.
 DEEP_CHAINS = {
     "attribute chain": lambda links: "import subprocess\nsubprocess" + ".a" * links + "('git')\n",
     "method chain": lambda links: "import json\nx = json" + ".a()" * links + "\n",
-    "nested getattr": lambda links: "import os\nx = " + "getattr(" * links + "os" + ", 'a')" * links + "\n",
+    "nested getattr": lambda links: "import os\nx = " + "getattr(" * links + "os" + ", 'a')" * links + "()\n",
+    "nested vars": lambda links: "import os\nx = " + "vars(" * links + "os" + ")['a']" * links + "()\n",
 }
 
 
@@ -10650,3 +10651,35 @@ def test_reference_policies_read_the_deepest_chain_python_reader_takes_without_r
         write_fixture_tree(root, {"tools/deep.py": source})
         found = from_deeper_stack(100, lambda: policy(root, sorted(root.rglob("*.py"))))
     assert isinstance(found, list)
+
+
+# A binding a loop carries back into its own value through a call, which leads the reference walk from a link of a
+# chain back to that chain's own value before the link is read.
+LOOP_CARRIED = {
+    "a call of itself": "for k in keys:\n    obj = obj()\n",
+    "an attribute of its call": "for c in z:\n    a = a().x\n",
+    "a getattr of its call": "for c in z:\n    a = getattr(a(), 'x')\n",
+    "a vars lookup of its call": "for c in z:\n    a = vars(a())['x']\n",
+    "in a function": "def f(a, z):\n    for c in z:\n        a = getattr(a(), 'x')\n    return a\n",
+}
+
+
+@pytest.mark.parametrize("source", LOOP_CARRIED.values(), ids=list(LOOP_CARRIED))
+@pytest.mark.parametrize(
+    "policy",
+    [
+        python_checks.json_write_problems,
+        python_checks.int_parse_problems,
+        python_checks.ctypes_declaration_problems,
+        python_checks.time_option_problems,
+    ],
+    ids=lambda policy: policy.__name__,
+)
+def test_reference_policies_read_a_binding_a_loop_carries_through_a_call_once(
+    source: str, policy: Callable[[Path, list[Path]], list[str]]
+) -> None:
+    # Entering a chain's links first once started the chain again each time a link's read led back to its value.
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/loop.py": source})
+        assert policy(root, sorted(root.rglob("*.py"))) == []

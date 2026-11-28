@@ -1393,6 +1393,8 @@ class _ReferenceWalk:
         self.reading: list[int] = []
         self.found: dict[int, list[Reference]] = {}
         self.finished: set[int] = set()
+        # The values an _enter_chain under way has yet to enter, which a read they lead back to enters at once.
+        self.chained: set[int] = set()
 
     def references(self, node: ast.expr) -> list[Reference]:
         found: list[Reference] = []
@@ -1405,7 +1407,11 @@ class _ReferenceWalk:
 
     def _value(self, value: ast.expr) -> list[Reference]:
         key = id(value)
-        if key not in self.order:
+        if key in self.chained and key not in self.order:
+            # A link whose chain is being entered, reached again through a binding that leads back to it, as
+            # `obj = obj()` in a loop does: it is entered here, as the walk enters any value it reaches.
+            self._enter(value)
+        elif key not in self.order:
             self._enter_chain(value)
         if key in self.finished:
             return self.found[key]
@@ -1423,23 +1429,38 @@ class _ReferenceWalk:
         TREE_DEPTH_LIMIT. A link stands for itself, as bound_values reads any expression but a name, and what a member
         of a group reads does not depend on the order the walk enters the group in, so entering the links first names
         what reading them from the outside in would. A lookup's object is known once the call's function is read, so
-        a link is visited after its function and before its object."""
-        pending: list[tuple[ast.expr, bool]] = [(value, False)]
+        a link is visited after its function and before its object. Each link waiting to be entered is marked, so a
+        read of a function or an object that leads back to it through a binding enters it then, as reading it from the
+        outside in would, rather than starting its chain again."""
+        marked: list[int] = []
+
+        def wait(link: ast.expr, function_read: bool) -> None:
+            pending.append((link, function_read))
+            if id(link) not in self.chained:
+                self.chained.add(id(link))
+                marked.append(id(link))
+
+        pending: list[tuple[ast.expr, bool]] = []
+        wait(value, False)
         while pending:
             node, function_read = pending.pop()
             if id(node) in self.order:
                 continue
             if not function_read:
-                pending.append((node, True))
+                wait(node, True)
                 inner = _chained(_function_link(node))
                 if inner is not None:
-                    pending.append((inner, False))
+                    wait(inner, False)
                 continue
             receiver = _chained(self._lookup_receiver(node))
+            if id(node) in self.order:
+                continue
             if receiver is not None and id(receiver) not in self.order:
-                pending += [(node, True), (receiver, False)]
+                wait(node, True)
+                wait(receiver, False)
                 continue
             self._enter(node)
+        self.chained.difference_update(marked)
 
     def _lookup_receiver(self, value: ast.expr) -> ast.expr | None:
         """The object _read reads one constant attribute of a call or a subscript on, or None for any other value."""
