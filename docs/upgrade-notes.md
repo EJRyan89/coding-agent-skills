@@ -538,9 +538,9 @@ The manifest's new refusals on save need no entry: a deployment refuses an item 
 
 ### The reviewer guard no longer denies a first read whose claim was made but whose copy could not be removed
 
-- Level: patch, a defect fix that turns one denial into the allow it should have been.
+- Level: patch, a fix of a denial and of `FAILED` lines that existed only within this release, after #3104, #3084, and #3097.
 - Contract: none.
-- User action: none. A reviewer's first read is no longer denied with "this reviewer's claim is made, but the copy it was written through is left" when the file system refused to remove the claim's copy while another reviewer guard or the same reviewer's parallel read held the claim open. Files `review-document` and `curate-agent-memory` create now finish when a reader holds them open for a moment, instead of ending with an "is made, but" FAILED line.
+- User action: none. A reviewer's first read whose claim's copy the file system would not remove while another read held the claim open is allowed, and files `review-document` and `curate-agent-memory` create finish when a reader holds them open for a moment.
 - Pull request: #3140
 
 ### dotnet-dependencies, dotnet-format, audit-ai-config, audit-skill, and curate-agent-memory no longer read macOS's `._` sidecars as your files
@@ -553,8 +553,8 @@ The manifest's new refusals on save need no entry: a deployment refuses an item 
 ### audit-skill passes over a file or script that a link leads out of the skill folder
 
 - Level: patch. The audit's measure of a skill folder now keeps to that folder, as #3116 settles.
-- Contract: `audit-skill` `FILE`, `audit-skill` `OUTSIDE_READ`, `audit-skill` `REPO`, `audit-skill` `SKILL_FILE`, `audit-skill` `SKILL_DIR`, `audit-skill` `PLUGIN`, `audit-skill` `NESTED_REFERENCE`, `audit-skill` `NO_MAIN`, `audit-skill` `NOT_FOUND`, `audit-skill` `UNEXPLAINED`, `audit-skill` `UNPRINTED`, `audit-skill` `FAILED`.
-- User action: none for a skill folder that holds no link leading out of it. For a file a symbolic link or junction brings in from outside the folder, expect no `FILE` line, an `OUTSIDE_READ` line where the skill's Markdown names it, and no `NESTED_REFERENCE` for it. A script a command runs through such a link, or through a linked `scripts` folder, is no longer compared with the Markdown. A `SKILL.md` that is such a link reads as missing: `NO_MAIN` from `inventory`, `NOT_FOUND` from `locate`, and `FAILED` from `tools` and `scan`. Replace the link with a copy to have the file measured as the skill's own. A helper or data file larger than the reader's bound now counts 0 tokens, and a Markdown file that large fails the command naming it, as a script that large does `scan`, and `tools` when it reads the script. A folder or file named through a `..` prints its resolved name in `REPO`, `SKILL_FILE`, `SKILL_DIR`, and `PLUGIN`.
+- Contract: `audit-skill` `FILE`, `audit-skill` `OUTSIDE_READ`, `audit-skill` `REPO`, `audit-skill` `SKILL_FILE`, `audit-skill` `SKILL_DIR`, `audit-skill` `PLUGIN`, `audit-skill` `NESTED_REFERENCE`, `audit-skill` `NO_MAIN`, `audit-skill` `NOT_FOUND`, `audit-skill` `UNEXPLAINED`, `audit-skill` `UNPRINTED`, `audit-skill` `FAILED`, `audit-skill` `GRANTED_REPOSITORY_CODE`, `audit-skill` `REPOSITORY_CODE`.
+- User action: none for a skill folder that holds no link leading out of it. For a file a symbolic link or junction brings in from outside the folder, expect no `FILE` line, an `OUTSIDE_READ` line where the skill's Markdown names it, and no `NESTED_REFERENCE` for it. A script a command runs through such a link, or through a linked `scripts` folder, is no longer compared with the Markdown, and its `RUNS_REPOSITORY_CODE` declaration gives no `GRANTED_REPOSITORY_CODE` or `REPOSITORY_CODE` line. A `SKILL.md` that is such a link reads as missing: `NO_MAIN` from `inventory`, `NOT_FOUND` from `locate`, and `FAILED` from `tools` and `scan`. Replace the link with a copy to have the file measured as the skill's own. A helper or data file larger than the reader's bound now counts 0 tokens, and a Markdown file that large fails the command naming it, as a script that large does `scan`, and `tools` when it reads the script. A folder or file named through a `..` prints its resolved name in `REPO`, `SKILL_FILE`, `SKILL_DIR`, and `PLUGIN`.
 - Pull request: #3143
 
 ### dotnet-format's resolve refuses a changed file or solution named as a Windows device, as the formatter and layout checker do
@@ -587,9 +587,9 @@ The manifest's new refusals on save need no entry: a deployment refuses an item 
 
 ### A reviewer claim the guard cannot make is denied naming why, and a refused hard link names the remedy
 
-- Level: patch, the denial wording of a defect fix; no verdict changes.
+- Level: minor, since the reviewer guard now needs hard links where it keeps its claims (#3104): a claims folder on a file system without them denies every reviewer's first read, a stop no document promised. Before 1.0.0 a minor carries this.
 - Contract: none.
-- User action: none. A reviewer's first read whose claim cannot be made was denied with `the guard could not evaluate this call (OSError)`. It is now denied with `this reviewer's claim could not be made: <error>`. On a claims folder whose file system has no hard links, such as FAT, exFAT, or some network shares, the denial adds the remedy: give the guard a runtime or temporary directory on a file system with hard links.
+- User action: if the folder the guard keeps its claims in, under `XDG_RUNTIME_DIR` or the temporary directory, is on FAT, exFAT, or a network share that refuses hard links, point the runtime or temporary directory at a file system with hard links, as the denial says. A first read whose claim cannot be made for another reason was denied with `the guard could not evaluate this call (OSError)`; it is now denied with `this reviewer's claim could not be made: <error>`.
 - Pull request: #3115
 
 ### A review-document or fixture canary on a FAT, exFAT, or SMB volume no longer reviews macOS's `._` sidecars
@@ -603,22 +603,14 @@ The manifest's new refusals on save need no entry: a deployment refuses an item 
 
 - Level: minor, a new meaning of `report`'s status lines and a refusal they can now carry.
 - Contract: `review-document` `REPORT`, `review-document` `FAILED`, `review-document` `UNREPORTED`.
-- User action: none. `report` now copies the report into an `--output` folder on a file system without hard links, such as FAT or exFAT, or a share that refuses them, where it used to name the file system's refusal. Until the copy lands, a reader there may meet an empty `report.md`. A copy that a kill or power loss stops leaves that empty `report.md`, and the next `report` refuses it as already there, with a reason saying it is empty: once no `report` runs, delete it and run `report` again. A `FAILED` or `UNREPORTED` reason saying `<path> is made, but <copy>, its copy beside it, cannot be removed` means `report.md` was written whole and only the temporary copy beside it is left; that line, added in #3084, carried no note there.
+- User action: none. `report` still copies the report into an `--output` folder on a file system without hard links, such as FAT or exFAT, or a share that refuses them, now by reserving an empty `report.md` and replacing it; the refusal it gave there existed only within this release, after #3084. Until the copy lands, a reader there may meet an empty `report.md`. A copy that a kill or power loss stops leaves that empty `report.md`, and the next `report` refuses it as already there, with a reason saying it is empty: once no `report` runs, delete it and run `report` again.
 - Pull request: #3096
 
 ### dotnet-dependencies asks the SDK only about a project whose every file it can judge
 
-- Level: patch, a defect fix that narrows when an optional tool is asked; no line or option changes.
-- Contract: none.
-- User action: none. `why` now runs `dotnet nuget why` in each project's folder. It answers from the graph walk alone, with an `SDK_FAILED` line opening `dotnet nuget why was not asked`, for a project with any of these:
-  - an `Import` whose path names a property no file sets;
-- a restore folder or assets file set to a path the script cannot settle or outside the examined tree;
-- a generated `.nuget.g.props` or `.nuget.g.targets`, the assets file, or the project's `.user` file linked out of the tree;
-  - a nearest `global.json` outside the tree or linked out of it.
-
-A `--root` or `--project` whose `..` follows such a link back to the checkout's top now fails; name the path without the `..`.
-
-To have the SDK answer such a project, move the `global.json` or the restore folder into the checkout, or give the property a value in the repository's files.
+- Level: patch, a defect fix: the skill already promised to read only inside the examined tree.
+- Contract: `dotnet-dependencies` `FAILED`.
+- User action: none. A `--root` or `--project` whose `..` follows a link back to the checkout's top, such as one to `.`, now fails, where it was taken from the folder above the checkout; name the path without the `..`. The rules this change set for when `why` asks the SDK, and its `SDK_FAILED ... dotnet nuget why was not asked` lines, existed only within this release: #3366 made `why` start no `dotnet` and moved the SDK to `ask_sdk.py`, as the entry "dotnet-dependencies answers from the restore alone and asks dotnet nuget why only through ask_sdk.py" says.
 - Pull request: #3103
 
 ### dotnet-format refuses a solution's listed project that a link leads outside the repository
@@ -630,9 +622,9 @@ To have the SDK answer such a project, move the `global.json` or the restore fol
 
 ### review-document's report refuses a link at report.md
 
-- Level: patch, a defect fix with no contract change.
+- Level: patch, a fix of defects that existed only within this release, after #3070.
 - Contract: none.
-- User action: none. If `report.md` beside a fixture is a symbolic link or junction, `report` now always refuses it as already there, with the report's place in the reason. A link to nothing no longer fails with `No such file or directory`, and a link to a file holding the report's bytes is no longer reported as the copy. To get the copy, remove the link and run `report` again.
+- User action: none. If `report.md` beside a fixture is a symbolic link or junction, `report` refuses it as already there, as the previous release did, now with the report's place in the reason. To get the copy, remove the link and run `report` again.
 - Pull request: #3094
 
 ### curate-agent-memory's audit never leaves a partial report, and one FAILED line now means a report was written
@@ -644,16 +636,16 @@ To have the SDK answer such a project, move the `global.json` or the restore fol
 
 ### dotnet-dependencies refuses a --root a link inside the checkout leads out of, and asks the SDK about no project whose evaluation refused a file
 
-- Level: minor: a `--root` folder named through such a link is a `FAILED` line where it was followed, and some projects are answered by the walk with a new `SDK_FAILED` reason where the SDK answered. Before 1.0.0 a minor carries this.
-- Contract: `dotnet-dependencies` `FAILED`, `dotnet-dependencies` `SDK_FAILED`.
-- User action: where a `--root` now fails naming a link, pass `--root` at the place the link leads to. Where `SDK_FAILED` says the SDK was not asked, the walk's answer stands; to have the SDK answer, keep the refused file inside the repository, not behind a link leading out of it.
+- Level: minor: a `--root` folder or solution named through a link inside the checkout that leads out of it is a `FAILED` line where it was followed, and a `--root` holding a missing name before a `..`, such as `Missing/../R.sln`, now fails as missing on every platform. Before 1.0.0 a minor carries this.
+- Contract: `dotnet-dependencies` `FAILED`.
+- User action: where a `--root` now fails naming a link, pass `--root` at the place the link leads to; where it fails as missing, name the path without the `..`. This change's `SDK_FAILED` reason for a project whose evaluation refused a file existed only within this release: #3366 removed it.
 - Pull request: #3087
 
 ### review-document's report never leaves a partial report.md
 
-- Level: patch, a defect fix with no contract change.
-- Contract: none.
-- User action: none. A `report` whose copy fails part way, such as on a full disk, now leaves no `report.md` beside the fixture, so the next `report` copies it instead of refusing it as already there. A `report.md` from an earlier failed copy is still refused: delete it once. On a file system with no hard links, such as FAT or exFAT, `report` fails with the reason; name an `--output` on another file system.
+- Level: minor, since `report`'s `FAILED` and `UNREPORTED` lines gain a form that says the report was written.
+- Contract: `review-document` `FAILED`, `review-document` `UNREPORTED`.
+- User action: none. A `report` whose copy fails part way, such as on a full disk, now leaves no `report.md` beside the fixture, so the next `report` copies it instead of refusing it as already there. A `report.md` from an earlier failed copy is still refused: delete it once. A `FAILED` or `UNREPORTED` reason saying `<path> is made, but <copy>, its copy beside it, cannot be removed` means `report.md` was written whole and only the temporary copy beside it is left; delete that copy.
 - Pull request: #3084
 
 ### Positional arguments are a ratchet
@@ -723,14 +715,14 @@ To have the SDK answer such a project, move the `global.json` or the restore fol
 
 - Level: patch, a defect fix in how code spans are read.
 - Contract: none.
-- User action: none. audit-skill may report a finding it missed before, or drop one it made up, on a Markdown line where a span written with two or more backticks stands beside a single-backtick span.
+- User action: none. audit-skill may report a finding it missed before, or drop one it made up, on a Markdown line where a span written with two or more backticks stands beside a single-backtick span. curate-agent-memory's cited paths, the code-review reviewers' agent references, and review-insights' unsupplied guidance paths read such a line as GitHub renders it too.
 - Pull request: #3024
 
 ### review-document's resolve stops after listing 10000 folders
 
-- Level: minor, since `resolve` gains a bound and a reason for its `UNSEARCHED` line.
-- Contract: `review-document` `resolve`, `UNSEARCHED`, `CANDIDATE`, and exit `1` from `resolve` past its bound of `RESOLVE_FOLDER_LIMIT` folders.
-- User action: none. Started in a very large folder, such as a home folder, `resolve` now stops and the agent asks which file you mean. Give the document's path to skip the search.
+- Level: minor, the bound of a command this release adds, as the entry "review-document finds a document named by its file name alone with its own resolve command" says.
+- Contract: `review-document` `resolve`, `review-document` `UNSEARCHED`, `review-document` `CANDIDATE`, and exit `1` from `resolve` past its bound of `RESOLVE_FOLDER_LIMIT` folders.
+- User action: none. Started in a very large folder, such as a home folder, `resolve` stops after listing 10000 folders, naming the folder where it stopped on an `UNSEARCHED` line, and the agent asks which file you mean. Give the document's path to skip the search.
 - Pull request: #3022
 
 ### The dashboard says its Status is your latest deciding review
@@ -743,15 +735,15 @@ To have the SDK answer such a project, move the `global.json` or the restore fol
 ### The synthesis input's guidance list is empty for a repository reviewed only from another checkout
 
 - Level: patch, a contract row corrected to what `reviewer_sources` has done since #2655; the format is unchanged.
-- Contract: `docs/code-review-operations-contract.md`
+- Contract: `Guidance line (synthesis-input:guidance)` in `docs/code-review-operations-contract.md`, whose `repositories` row now names reviewers read from another checkout.
 - User action: none. The `synthesis-input:guidance` line's `repositories` row now says a repository reviewed only by a generic reviewer or by reviewers read from another checkout (`reviewer_root`) has an empty list.
 - Pull request: #3003
 
 ### review-document finds a document named by its file name alone with its own resolve command
 
 - Level: minor, since the skill gains a command and its status lines.
-- Contract: `review-document` `resolve`, `FOUND`, `CANDIDATE`, `NOT_FOUND`, `UNSEARCHED`, and exit `1` from `resolve` beside an `UNSEARCHED` line.
-- User action: none, except that `resolve` refuses a name holding a colon on every platform, though macOS and Linux allow one in a file name; give such a document by its path.
+- Contract: `review-document` `resolve`, `review-document` `FOUND`, `review-document` `CANDIDATE`, `review-document` `NOT_FOUND`, `review-document` `UNSEARCHED`, and exit `1` from `resolve` beside an `UNSEARCHED` line.
+- User action: none, except that `resolve` refuses a name holding a colon on every platform, though macOS and Linux allow one in a file name, and passes over hidden folders, so a document under one, such as `.github/`, is not found by its name alone; give such a document by its path.
 - Pull request: #3005
 
 ### audit-skill no longer reports a path a fenced command writes or hands its program as an outside read
