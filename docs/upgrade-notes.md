@@ -1244,14 +1244,12 @@ To have the SDK answer such a project, move the `global.json` or the restore fol
 ### The hub guard refuses file utilities, writing cmdlets, and links it allowed before
 
 - Level: patch, a fix to the guard's refusals in an opted-in clone; no shipped skill or deployer contract changes.
-- Contract: none
+- Contract: none.
 - User action: in a clone with `coding-agent-skills.hubGuard` on, a session now gets a refusal for:
-- `cp`, `mv`, `tee`, `rm`, `sed -i`, `dd of=`, and the other `WRITING_PROGRAMS`, and `Set-Content`, `Out-File`, `Copy-Item`, and the other writing cmdlets, given a hub file, a path the text does not settle (as `"$tmp"`), or a copy out of the hub;
-  - `ln`, `link`, `cp -s/-l`, and `New-Item` making a link;
-- a file tool's edit of `~/.gitconfig` or another git configuration file;
-- any command while `SSLKEYLOGFILE`, a saved `http.cookieFile`, or `fsmonitor.socketDir` names a hub file.
+  - a file tool's edit of `~/.gitconfig` or another git configuration file;
+  - any command while `SSLKEYLOGFILE`, a saved `http.cookieFile`, or `fsmonitor.socketDir` names a hub file.
 
-Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` to copy a hub file, make links and change the git configuration from a terminal, and restart the session without such a variable or setting.
+  Change the git configuration from a terminal, and restart the session without such a variable or setting. The refusals of file utilities, writing cmdlets, and links this change also added existed only within this release: #2864 removed them, as the entry "The hub guard refuses only hub edits, git writes, and redirections" says.
 - Pull request: #2813
 
 ### deploy.py verify lists skills from a working directory that is a git repository of its own
@@ -1265,7 +1263,7 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 
 - Level: patch, a defect fix that narrows where a run's temporary folders may lie.
 - Contract: none.
-- User action: none in most cases. On macOS and Linux, a skill whose script makes a temporary folder or file, `update-coding-agent-skills`, `deploy.py --at`, and every deployment's rendered-script check now refuse a temporary directory that another account could rename or replace, or that lies below a folder another account can write and that is not sticky. The refusal names the folder and says `set TMPDIR to a folder of this user's own below folders no other account can write`. It comes in the script's existing failure line, or `ERROR: Could not ...` from the deployer. Linux's default `/tmp` and macOS's per-user temporary directory are not affected. A temporary folder a skill prints, such as a review run or a sweep's `PLANS`, is now named by its resolved path, such as `/private/var/folders/...` on macOS.
+- User action: none in most cases. On macOS and Linux, a skill whose script makes a temporary folder or file, `update-coding-agent-skills`, `deploy.py --at`, and every deployment's rendered-script check now refuse a temporary directory that another account could rename or replace, or that lies below a folder another account can write and that is not sticky. The refusal names the folder and says `set TMPDIR to a folder of this user's own below folders no other account can write`. It comes in the script's existing failure line, or `ERROR: Could not ...` from the deployer. Linux's default `/tmp` and macOS's per-user temporary directory are not affected. A temporary folder a skill prints, such as a review run or a sweep's `PLANS`, is now named by its resolved path, such as `/private/var/folders/...` on macOS. On Python 3.12, a path given as a symbolic link loop where a skill checks that it lies outside the skills directories, such as `dotnet-dependencies graph --output`, is refused naming the path, where the run ended `FAILED RuntimeError`.
 - Pull request: #2810
 
 ### dotnet-dependencies answers Exists() true for anything at the path, as MSBuild does
@@ -1286,7 +1284,7 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 
 - Level: patch, the wording of a refusal only.
 - Contract: none.
-- User action: none. A `.git` marker above `--root` whose stat fails, an `--output` path whose stat fails for a reason other than a symbolic link loop, or a `--root` that is a symbolic link loop, ends with `FAILED <path> cannot be examined: <reason>`. Before, it ended with the error's own text, which on Python 3.12 named a `RuntimeError` for the loop. An `--output` path that is a symbolic link loop still ends with `FAILED RuntimeError: Symlink loop from '<path>'` on Python 3.12; #2794 covers it.
+- User action: none. A `.git` marker above `--root` whose stat fails, an `--output` path whose stat fails, a symbolic link loop included (#2810), or a `--root` that is a symbolic link loop, ends with `FAILED <path> cannot be examined: <reason>`. Before, it ended with the error's own text, which on Python 3.12 named a `RuntimeError` for the loop.
 - Pull request: #2798
 
 ### A private state folder is refused, and a hand-set runtime directory is not followed, when a folder above it is another account's to rename
@@ -1299,8 +1297,8 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 ### curate-agent-memory resolve names a file in the memory directory's place rather than reporting it missing
 
 - Level: patch, a fix to what an existing status line means for one case; no line is added, renamed, or removed.
-- Contract: `curate-agent-memory` `resolve`, `curate-agent-memory` `EXISTS`, `curate-agent-memory` `REFUSED`
-- User action: none.
+- Contract: `curate-agent-memory` `resolve`, `curate-agent-memory` `EXISTS`, `curate-agent-memory` `REFUSED`.
+- User action: none. `resolve` now prints `EXISTS yes` and `REFUSED <dir> is not a folder` for a file where the memory directory belongs, where it printed `EXISTS no`, and words a stat that fails there `cannot be examined: <reason>` (was `cannot be looked at: <reason>`). `deploy.py`'s refusal of a checkout other than the recorded one says `which is no longer a folder` when something other than a folder stands in the recorded checkout's place (was `which no longer exists`).
 - Pull request: #2795
 
 ### repo-cleanup seals and reviewer guard claims move to the runtime directory where one is set
@@ -1314,14 +1312,14 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 
 - Level: patch, a defect fix in a contributor-facing tool with no contract change.
 - Contract: none.
-- User action: none. In a clone that has opted into the guard, a git call or `gh` checkout is now refused while the session's environment names one of a guarded hub's files or folders in a `GIT_TRACE` variable, `GIT_REDIRECT_STDOUT`, or `GIT_REDIRECT_STDERR`, or names a hub-held `GIT_OBJECT_DIRECTORY` or `GIT_COMMON_DIR` that is not the call's own. Git run in a guarded hub is also refused given any `GIT_INDEX_FILE`, any other store, or `GIT_ALTERNATE_OBJECT_DIRECTORIES`. Restart the session without the variable. A worktree session started with its own `index.lock` or `next-index-<pid>.lock` as `GIT_INDEX_FILE` is no longer refused.
+- User action: none. In a clone that has opted into the guard, every command is refused while the session's environment names a guarded hub's file or folder in a `GIT_TRACE` variable, `GIT_REDIRECT_STDOUT`, or `GIT_REDIRECT_STDERR`, or the system or global configuration names one as a trace2 target (#2800). A git call or `gh` checkout is refused while the environment names a hub-held `GIT_OBJECT_DIRECTORY` or `GIT_COMMON_DIR` that is not the call's own. A worktree call whose repository shares a guarded hub's store is refused given another store or common directory, or any of `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE`, and `GIT_REPLACE_REF_BASE` (#2800). Git run in a guarded hub is also refused given any `GIT_INDEX_FILE`, any other store, or `GIT_ALTERNATE_OBJECT_DIRECTORIES`. Restart the session without the variable, or remove the setting from a terminal.
 - Pull request: #2790
 
 ### dotnet-dependencies names a --root it cannot examine
 
-- Level: patch, the wording of a refusal only.
+- Level: patch, a defect fix in a refusal's wording and in which entries the root search examines.
 - Contract: none.
-- User action: none. A `--root` folder that cannot be listed, a solution in it that cannot be examined, or a `--root` whose own stat fails, ends with `FAILED <path> cannot be examined: <reason>`. Before, it ended with the operating system error's own text.
+- User action: none. A `--root` folder that cannot be listed, a solution in it that cannot be examined, or a `--root` whose own stat fails, ends with `FAILED <path> cannot be examined: <reason>`. Before, it ended with the operating system error's own text. A `--root` holding an unrelated file whose stat fails is now answered, where that stat stopped the run.
 - Pull request: #2786
 
 ### The deployer needs Python 3.12.0 or newer
@@ -1340,9 +1338,9 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 
 ### dotnet-dependencies names an Import of a folder as not a file
 
-- Level: patch, report wording only.
+- Level: patch, report wording and a defect fix.
 - Contract: none.
-- User action: none. An `<Import>` whose path names a folder, or anything else that is not a file, is reported against its path with the reason `not a file`, where it was reported as `the Import of <path> is not read: the file it names is not found`.
+- User action: none. An `<Import>` whose path names a folder, or anything else that is not a file, is reported against its path with the reason `not a file`, where it was reported as `the Import of <path> is not read: the file it names is not found`. A config file beside a project whose stat fails is reported against that file and the project's other configs are still read, and a NuGet cache or package entry a stat cannot examine is named itself, never the folder above it.
 - Pull request: #2782
 
 ### A listed C# file or a sibling's scripts of the wrong kind, or that cannot be examined, are named so
@@ -1355,8 +1353,8 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 ### The hub guard refuses git calls given an inherited `GIT_INDEX_FILE` that points into a guarded hub or is relative
 
 - Level: patch, a defect fix in a contributor-facing tool with no contract change.
-- Contract: none
-- User action: none. In a clone that opts into the hub guard, a session started with a `GIT_INDEX_FILE` that points at a guarded hub's index, or at another file a guarded hub holds, now runs no git call. While a hub is guarded, a session started with a relative `GIT_INDEX_FILE` runs none either. Restart the session from an environment without the variable, or run the command from a terminal.
+- Contract: none.
+- User action: none. In a clone that opts into the hub guard, a session started with a `GIT_INDEX_FILE` that points at a guarded hub's index, or at another file a guarded hub holds, now runs no git call, except a call in a task worktree given a file in that worktree's own git directory, such as its `index` or `index.lock` (#2790), which is accepted. While a hub is guarded, a session started with a relative `GIT_INDEX_FILE` runs none either. Restart the session from an environment without the variable, or run the command from a terminal.
 - Pull request: #2769
 
 ### A skill, bundle, or agent name, or a renamed old name, with consecutive hyphens is refused
@@ -1364,9 +1362,9 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 - Level: minor. Before 1.0.0 this carries a change that narrows what a source may hold, which would be major later.
 - Contract: none.
 - User action: none for this repository's skills. In a source of your own, rename any skill, bundle, or agent whose name holds `--`, such as `pdf--processing`. Until you do, every run is refused before any change, `--uninstall` included. A `renamed` entry cannot carry the old name, since an old name with `--` is refused there too, so rename it with no entry, and expect the following from the next deployment:
-- An opt-in skill is no longer requested, so `--all` drops it: the old copy is removed and the new name is not installed. Request it again with `--include <new-name>`.
-- A copy you modified locally is kept, preserved under the old name, not removed. An unmodified copy is removed.
-- The new name is installed as a new skill when `--all` or your selection includes it.
+  - An opt-in skill is no longer requested, so `--all` drops it: the old copy is removed and the new name is not installed. Request it again with `--include <new-name>`.
+  - A copy you modified locally is kept, preserved under the old name, not removed. An unmodified copy is removed.
+  - The new name is installed as a new skill when `--all` or your selection includes it.
 - Pull request: #2773
 
 ### A symbolic link to nothing reads as missing, never as "not a file"
@@ -1394,7 +1392,7 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 
 - Level: patch, a defect fix that moves where the seals lie and adds a refusal.
 - Contract: none.
-- User action: run a fresh sweep after updating. The old `repo-cleanup-seals` folder is ignored, so a plan or sweep record a sweep wrote before the update fails closed with `is not a plan repo-cleanup saved at this path` (or `sweep record`) until a new sweep saves it again. The seals now lie in `repo-cleanup-seals-<your user id>` in your temporary directory (`repo-cleanup-seals` on Windows), and the old folder can be deleted if you made it. If a command prints `FAILED the seals folder is not yours alone: ...`, the folder is a link, not a directory, owned by another account, or writable by others: make it a folder only you own and can write, or set `TMPDIR` to such a folder, then run the sweep again.
+- User action: on macOS and Linux, run a fresh sweep after updating. The old `repo-cleanup-seals` folder is ignored there, so a plan or sweep record a sweep wrote before the update fails closed with `is not a plan repo-cleanup saved at this path` (or `sweep record`) until a new sweep saves it again. The seals now lie in `repo-cleanup-seals-<your user id>`, in the folder the entry "repo-cleanup seals and reviewer guard claims move to the runtime directory where one is set" names, and the old folder can be deleted. On Windows the folder keeps its name and nothing is needed. If a command prints `FAILED the seals folder is not yours alone: ...`, the folder is a link, not a directory, owned by another account, or writable by others: do as the line says, then run the sweep again.
 - Pull request: #2757
 
 ### The Copilot CLI review host loads no skill or agent from the reviewer, the run, or the folders above it
@@ -1407,8 +1405,8 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 ### update-coding-agent-skills and dotnet-format report a fetch that failed in the clone, or never ran, as itself
 
 - Level: patch, a defect fix: two failures move from a status that blamed origin to the status that names them, and an empty commit list becomes an `UNLISTED` line the contract already defines.
-- Contract: none.
-- User action: none. When `update-coding-agent-skills` prints `FAILED remote_refs.py fetch failed:` with a lock or write error, fix the clone as git says, for example by removing a stale lock file once no git process runs there, and rerun it. An `UNLISTED` line after `MAJOR_UPDATE` or `UPDATED unknown..<tag>` means the commits could not be listed, not that there are none.
+- Contract: `update-coding-agent-skills` `FETCH_FAILED`, `update-coding-agent-skills` `FAILED`, `update-coding-agent-skills` `UNLISTED`, `dotnet-format` `FETCH_FAILED`, `dotnet-format` `FAILED`.
+- User action: none. When `update-coding-agent-skills` prints `FAILED remote_refs.py fetch failed:` with a lock or write error, fix the clone as git says, for example by removing a stale lock file once no git process runs there, and rerun it. An `UNLISTED` line after `MAJOR_UPDATE` or `UPDATED unknown..<tag>` means the commits could not be listed, not that there are none. In `dotnet-format`, a git that cannot start ends the run with `FAILED git could not fetch origin: <reason>` and exit 1, where it printed `FETCH_FAILED` and exited 0.
 - Pull request: #2751
 
 ### The hub guard's hook starts Python as `python3` where no `python` is on `PATH`
@@ -1422,7 +1420,7 @@ Write the path out literally (or under `$TMPDIR`), use `cat <file> > <target>` t
 
 - Level: patch, a defect fix with no contract change.
 - Contract: none.
-- User action: none. On macOS or Windows, a skill whose main file is `skill.md` is audited like `SKILL.md`, so findings for it may appear for the first time. A `@path` inside a fenced code block is no longer read as an import when the fence has an info-string line in its body or sits in a blockquote or list item.
+- User action: none. Where a skill's folder folds case, as by default on macOS and Windows and on a Linux file system that folds case, a skill whose main file is `skill.md` is audited like `SKILL.md`, so findings for it may appear for the first time. A `@path` inside a fenced code block is no longer read as an import when the fence has an info-string line in its body or sits in a blockquote or list item.
 - Pull request: #2749
 
 ### audit-skill carries the needs of an invoked skill whose SKILL.md is spelled in another case
