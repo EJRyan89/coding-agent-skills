@@ -24,7 +24,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import duplication
 import file_presence
+import nesting_depth
 import python_checks
+import python_reader
 import skill_scripts
 import validation_support
 from validation_support import (
@@ -389,6 +391,15 @@ def test_a_module_looked_up_by_its_name_is_read_through_the_imports(source: str,
             id="a name bound to several lookups",
         ),
         pytest.param('getattr(make(), "path")', [("", "path")], id="a receiver that names nothing"),
+        pytest.param("vars(os)['a']", [("os.a", "a")], id="a vars lookup"),
+        pytest.param("vars(*args)['a']", [("", "")], id="a vars lookup of a starred object reads nothing"),
+        pytest.param(
+            "vars(vars(vars(os)['a'])['b'])['c']", [("os.a.b.c", "c")], id="vars lookups nested in each other"
+        ),
+        pytest.param("vars(os.path.sep)['a']", [("os.path.sep.a", "a")], id="a vars lookup of an attribute chain"),
+        pytest.param(
+            "getattr(getattr(os.path, 'a'), 'b')", [("os.path.a.b", "b")], id="getattr lookups of an attribute chain"
+        ),
     ],
 )
 def test_a_lookup_by_a_constant_name_reads_as_the_attribute_on_each_owner(
@@ -1471,6 +1482,20 @@ def test_resolved_references_keep_their_walk_on_the_resolver_unless_it_stops() -
             "found = found\ngetattr(found, 'path')", [("", "path")], id="a lookup's receiver bound to nothing it names"
         ),
         pytest.param("from builtins import open as opener\nopener", [("open", "")], id="a name for a builtin"),
+        # The walk enters a chain's links innermost first; each names what reading it from the outside in named.
+        pytest.param("import subprocess\nsubprocess.a.a", [("subprocess.a.a", "a")], id="a chain names each link"),
+        pytest.param(
+            "found = os\nwhile flag:\n    found = found.path.sep\nfound",
+            [("os", ""), ("", "sep")],
+            id="a group reached from an inner link of a chain names nothing beyond itself",
+        ),
+        pytest.param(
+            "found = os\nwhile flag:\n    found = getattr(found.path, 'sep')\nfound",
+            [("os", ""), ("", "sep")],
+            id="a group reached from the object of a lookup names nothing beyond itself",
+        ),
+        pytest.param("for c in z:\n    found = found().x\nfound", [("", "x")], id="a call of itself in a loop"),
+        pytest.param("for k in keys:\n    found = found()\nfound", [("", "")], id="a call alone in a loop"),
         pytest.param(
             "import ctypes\ny = ctypes\nwhile flag:\n    x = y.windll\n    y = x.kernel32\ny",
             [("ctypes", ""), ("", "kernel32")],
@@ -1530,3 +1555,11 @@ def test_a_relative_import_binds_its_package_s_module_and_nothing_outside_a_pack
     }
     # A module of no package, as a script in a folder without __init__.py, cannot import relatively at all.
     assert relative_import_aliases(tree, "") == {}
+
+
+def test_resolved_references_name_a_chain_of_vars_lookups_as_deep_as_python_reader_reads() -> None:
+    # Each lookup nests two levels, a subscript and the call inside it; the walk enters them innermost first.
+    links = (nesting_depth.TREE_DEPTH_LIMIT - 4) // 2
+    tree = python_reader.parse("import os\n" + "vars(" * links + "os" + ")['a']" * links + "\n")
+    references = resolved_references(last_expression(tree), CallableResolver(tree))
+    assert [(reference.name, reference.attribute) for reference in references] == [("os" + ".a" * links, "a")]

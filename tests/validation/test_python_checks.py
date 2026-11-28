@@ -35,6 +35,7 @@ import git_client
 import github_client
 import pdf_tool
 import python_checks
+import python_reader
 import review_vocabularies
 import skill_scripts
 import toolchain
@@ -10600,3 +10601,129 @@ def test_walk_policy_reports_a_listing_with_no_module_to_read() -> None:
         assert python_checks.walk_problems(Path(temporary), []) == [
             f"{Path(temporary).as_posix()}: the listing holds no module the claim policies read, so none was checked"
         ]
+
+
+# Chains python_reader takes up to nesting_depth's TREE_DEPTH_LIMIT, each built from its number of links: an attribute
+# chain called, a method chain, and nested getattr calls and vars lookups, each called, each of which the reference
+# walk the claim policies share follows link by link.
+DEEP_CHAINS = {
+    "attribute chain": lambda links: "import subprocess\nsubprocess" + ".a" * links + "('git')\n",
+    "method chain": lambda links: "import json\nx = json" + ".a()" * links + "\n",
+    "nested getattr": lambda links: "import os\nx = " + "getattr(" * links + "os" + ", 'a')" * links + "()\n",
+    "nested vars": lambda links: "import os\nx = " + "vars(" * links + "os" + ")['a']" * links + "()\n",
+}
+
+
+def deepest_read(chain: Callable[[int], str]) -> str:
+    """The longest of a chain's sources python_reader reads, one link short of the one it refuses."""
+    links = 1
+    with contextlib.suppress(python_reader.PythonRefused):
+        while True:
+            python_reader.parse(chain(links + 1))
+            links += 1
+    return chain(links)
+
+
+def from_deeper_stack[Value](frames: int, call: Callable[[], Value]) -> Value:
+    """call's result, made `frames` frames below this one, as a policy runs below the runner and the suite's own."""
+    return call() if frames <= 0 else from_deeper_stack(frames - 1, call)
+
+
+@pytest.mark.parametrize("chain", DEEP_CHAINS, ids=list(DEEP_CHAINS))
+@pytest.mark.parametrize(
+    "policy",
+    [
+        python_checks.json_write_problems,
+        python_checks.int_parse_problems,
+        python_checks.ctypes_declaration_problems,
+        python_checks.time_option_problems,
+    ],
+    ids=lambda policy: policy.__name__,
+)
+def test_reference_policies_read_the_deepest_chain_python_reader_takes_without_recursing_per_link(
+    chain: str, policy: Callable[[Path, list[Path]], list[str]]
+) -> None:
+    # The walk once recursed about five frames for each link, past the default recursion limit at a chain python_reader
+    # takes; it now enters a chain's links innermost first, a fixed depth for any chain.
+    source = deepest_read(DEEP_CHAINS[chain])
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/deep.py": source})
+        found = from_deeper_stack(100, lambda: policy(root, sorted(root.rglob("*.py"))))
+    assert isinstance(found, list)
+
+
+# A binding a loop carries back into its own value through a call, which leads the reference walk from a link of a
+# chain back to that chain's own value before the link is read.
+LOOP_CARRIED = {
+    "a call of itself": "for k in keys:\n    obj = obj()\n",
+    "an attribute of its call": "for c in z:\n    a = a().x\n",
+    "a getattr of its call": "for c in z:\n    a = getattr(a(), 'x')\n",
+    "a vars lookup of its call": "for c in z:\n    a = vars(a())['x']\n",
+    "in a function": "def f(a, z):\n    for c in z:\n        a = getattr(a(), 'x')\n    return a\n",
+}
+
+
+@pytest.mark.parametrize("source", LOOP_CARRIED.values(), ids=list(LOOP_CARRIED))
+@pytest.mark.parametrize(
+    "policy",
+    [
+        python_checks.json_write_problems,
+        python_checks.int_parse_problems,
+        python_checks.ctypes_declaration_problems,
+        python_checks.time_option_problems,
+    ],
+    ids=lambda policy: policy.__name__,
+)
+def test_reference_policies_read_a_binding_a_loop_carries_through_a_call_once(
+    source: str, policy: Callable[[Path, list[Path]], list[str]]
+) -> None:
+    # Entering a chain's links first once started the chain again each time a link's read led back to its value.
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/loop.py": source})
+        assert policy(root, sorted(root.rglob("*.py"))) == []
+
+
+# The reference walk's own functions, whose frames on the stack at once measure how deep the walk itself recurses.
+REFERENCE_WALK = frozenset({"names", "references", "_value", "_enter", "_read", "_enter_chain", "_lookup_receiver"})
+# Chains through each link _ReferenceWalk enters before reading a value, each built from its number of links.
+WALKED_CHAINS = {
+    **DEEP_CHAINS,
+    "getattr then an attribute": lambda links: (
+        "import os\nx = " + "getattr(" * links + "os" + ", 'a').b" * links + "()\n"
+    ),
+    "a call then a subscript": lambda links: "import os\nx = os" + ".f(y)['k']" * links + "()\n",
+}
+
+
+def walk_depth(call: Callable[[], object]) -> int:
+    """The most frames of the reference walk's own functions on the stack at once while call runs."""
+    depth = deepest = 0
+
+    def profile(frame: Any, event: str, _: object) -> None:
+        nonlocal depth, deepest
+        if frame.f_code.co_name in REFERENCE_WALK and frame.f_code.co_filename == validation_support.__file__:
+            depth += {"call": 1, "return": -1}.get(event, 0)
+            deepest = max(deepest, depth)
+
+    sys.setprofile(profile)
+    try:
+        call()
+    finally:
+        sys.setprofile(None)
+    return deepest
+
+
+@pytest.mark.parametrize("chain", WALKED_CHAINS, ids=list(WALKED_CHAINS))
+def test_reference_walk_recurses_no_deeper_for_the_longest_chain_python_reader_takes_than_for_a_short_one(
+    chain: str,
+) -> None:
+    # Each link the walk enters first is entered by a loop, so a chain's length adds no frame of the walk's own.
+    depths = []
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        for source in (WALKED_CHAINS[chain](3), deepest_read(WALKED_CHAINS[chain])):
+            write_fixture_tree(root, {"tools/deep.py": source})
+            depths.append(walk_depth(lambda: python_checks.json_write_problems(root, sorted(root.rglob("*.py")))))
+    assert depths[0] == depths[1], depths
