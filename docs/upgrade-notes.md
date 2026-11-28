@@ -21,6 +21,39 @@ A pull request whose change no user meets writes `None` under its `## Upgrade no
 
 Level: minor.
 
+### audit-skill stops on a PowerShell script that names a form that may define an alias or a parameter default
+
+- Level: minor, a defect fix that fails closed where the reader failed open, and a new stop no document promised, which a mere mention of such a form triggers too. Before 1.0.0 a minor carries this.
+- Contract: `audit-skill` `FAILED`.
+- User action: none. A skill whose PowerShell script calls `Set-Alias`, `New-Alias`, or `Import-Alias`, maps a drive onto the Alias or Function provider, names the `alias:` or `function:` drive, `$PSDefaultParameterValues`, or a command lookup action, now stops audit-skill with `FAILED cannot read a PowerShell script's commands: ...` naming the form and its text. A read stops it too, such as `Test-Path Function:\X`, as does a mere mention, such as a message holding `function:name`. A cmdlet called by its module-qualified name, such as `Microsoft.PowerShell.Utility\Invoke-Expression`, is now read as the cmdlet, so the git it runs counts toward the skill's runtime needs.
+- Pull request: #3632
+
+### audit-skill reads valid Python with a long chain, and reports a deploy-meta entry it cannot examine as unreadable plugins
+
+- Level: patch, a fix of two defects that existed only within this release, and the wording of a refusal v0.14.0 printed.
+- Contract: none.
+- User action: none. audit-skill's inventory reads a script with a `+` or `elif` chain of a hundred or more links, which only within this release, since #2856, it refused as `not valid Python`; it fails only on one whose syntax tree nests past 200 levels, as `cannot read <script>: Python that nests deeper than the reader follows`. A `deploy-meta/` entry or folder it cannot examine, such as a link to itself, prints `PLUGINS_UNREADABLE <reason>` and the inventory goes on, where only within this release, since #2909, it ended in `FAILED`. Shared readers that refuse a tree past that limit say `nests deeper than the reader follows`, where v0.14.0 said `nests deeper than the Python parser can read`.
+- Pull request: #3631
+
+### The update reads deploy.py from main's tree, so a branch without one no longer stops it
+
+- Level: patch, a defect fix that changes the reasons on `FAILED` lines, adds none, and changes no argument or exit code.
+- Contract: `update-coding-agent-skills` `FAILED`.
+- User action: none. A clone left on a branch without `deploy.py`, such as an orphan branch of documents, is now updated and switched to `main` like any other. `FAILED no deploy.py in <clone>` and `FAILED deploy.py in <clone> ...` are replaced by:
+  - `FAILED no deploy.py at the root of <ref> in <clone>`;
+  - `FAILED deploy.py at the root of <ref> in <clone> is not a file: git holds a <type> there, mode <mode>`;
+  - `FAILED cannot read deploy.py at the root of <ref> in <clone>: <reason>`.
+
+  `<ref>` is `refs/heads/main`, or `refs/remotes/origin/main` without a local main or after the fetch. A path that is not a repository now gets `FAILED cannot read <path> as a git repository: <reason>`, and a folder inside a clone gets `FAILED <path> is the folder <prefix> inside a clone, not the clone's top folder`, where both were refused as lacking `deploy.py`.
+- Pull request: #3630
+
+### dotnet-format refuses a FILE_LIST that is not a regular file
+
+- Level: patch, a fix: the refusal is the `FAILED <reason>` line `run_dotnet_format.py` and `csharp_layout.py` already print, with a new reason that names the `resolve` step whose list the skill passes on.
+- Contract: `dotnet-format` `FAILED`.
+- User action: none. A `--file-list` or `--include-file` path that is not a regular file, such as a folder or a pipe, now ends in `FAILED <path> is not a file, as resolve writes a FILE_LIST` before anything opens it, where a pipe could leave the command waiting. Pass the path `resolve` printed on its `FILE_LIST` line.
+- Pull request: #3629
+
 ### A read of a review run's run.json waits out a replace on Windows
 
 - Level: patch, a fix to a read's retry with no change to any command, line, or exit code.
@@ -108,7 +141,7 @@ Level: minor.
 - Level: patch, refusal and message wording only; no exit code or decision changes.
 - Contract: none.
 - User action: none. The lines below change.
-  - `update-coding-agent-skills`: what stands in the place of `deploy.py` or the core's script, and is not a file, is `FAILED deploy.py in <clone> is not a file`, or `FAILED ejryan89-skill-core <script> beside update.sh at <path> is not a file`. A path the stat cannot examine says `cannot be examined: <reason>`. Both used to read `FAILED no ...`. A missing file, a link to nothing included, still reads `FAILED no ...`.
+  - `update-coding-agent-skills`: what stands in the place of `deploy.py` or the core's script, and is not a file, is `FAILED deploy.py in <clone> is not a file`, or `FAILED ejryan89-skill-core <script> beside update.sh at <path> is not a file`. A path the stat cannot examine says `cannot be examined: <reason>`. Both used to read `FAILED no ...`. A missing file, a link to nothing included, still reads `FAILED no ...`. #3630 in this release replaced the `deploy.py` lines: see its entry.
   - The code-review pipeline:
     - the reviewer guard's denial reads `the review run <run> could not be read: <reason>`;
     - a damaged document reads `it is not a readable zip package (<error type>)` or `<part> cannot be read (<error type>)`.
@@ -1228,7 +1261,7 @@ Level: minor.
 
 - Level: patch, a defect fix in what the readers accept; no line or exit code changes.
 - Contract: none.
-- User action: none. audit-skill now reads the git command a script runs through Homebrew's or uutils' prefixed wrappers, such as `gtimeout`, `genv`, `gxargs`, or `utimeout`, as it reads the unprefixed one, so its grant and network checks may report a git subcommand they did not see before. A Python script nested deeper than 100 levels is now reported as `cannot read <script>: not valid Python` instead of ending the command in a `RecursionError`. audit-ai-config treats such a Python file as one it cannot read.
+- User action: none. audit-skill now reads the git command a script runs through Homebrew's or uutils' prefixed wrappers, such as `gtimeout`, `genv`, `gxargs`, or `utimeout`, as it reads the unprefixed one, so its grant and network checks may report a git subcommand they did not see before. A Python script whose syntax tree nests deeper than 200 levels is now reported as `cannot read <script>: Python that nests deeper than the reader follows` instead of ending the command in a `RecursionError`; #3631 in this release set that limit and wording, where this pull request had refused a `+` or `elif` chain of a hundred links as `not valid Python`. audit-ai-config treats such a Python file as one it cannot read.
 - Pull request: #2856
 
 ### A fault in a separate git directory is the clone's, and an unread Python git subcommand needs the network
