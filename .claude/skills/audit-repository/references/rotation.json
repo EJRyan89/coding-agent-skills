@@ -54,6 +54,11 @@
       "date": "2026-11-13",
       "tag": "v0.14.0",
       "area": "other-skills"
+    },
+    {
+      "date": "2026-11-28",
+      "tag": "v0.15.0",
+      "area": "infrastructure"
     }
   ]
 }
