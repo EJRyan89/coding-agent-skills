@@ -12,10 +12,13 @@ The parser reads a tree far deeper than a Python walk over it recurses, such as 
 or a long run of chained conditional expressions, so a tree it gives could still end that walk in a
 `RecursionError`. Each reader therefore refuses a tree past `nesting_depth`'s `TREE_DEPTH_LIMIT`, each node one level
 below the node that holds it (`ast.iter_child_nodes`), as `json_reader` and `xml_reader` refuse a value past
-`DEPTH_LIMIT`, so no walk over a tree they give needs a bound of its own. A tree nests one level for each link of a
-chain, a `+` or an `elif` included, so the limit is the tree's own rather than a document's, and a chain of a little
-under two hundred links is read. A tree past it is valid Python the parser read, so its refusal, `FOLLOWED`, says the
-reader follows no deeper, apart from `NESTED`, source the parser itself cannot read.
+`DEPTH_LIMIT`, so no walk over a tree they give needs a bound of its own. A stated limit: that holds for a walk
+that recurses once per level of the tree, not for one that recurses once per binding a name leads it through, as the
+validation policies' reference walk does where a loop rebinds a name to a long chain of its own value. A tree nests
+one level for each link of a chain, a `+` or an `elif` included, so the limit is the tree's own rather than a
+document's, and a chain of a little under two hundred links is read. A tree past it is valid Python the parser read,
+so its refusal, `FOLLOWED`, says the reader follows no deeper, apart from `NESTED`, source the parser itself cannot
+read.
 """
 
 from __future__ import annotations

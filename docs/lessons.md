@@ -719,8 +719,10 @@ or removed fails validation until its pattern follows it.
   and of a literal, which refuse the parser's overflow, a memory or recursion error, and a tree the parser reads but
   that nests past `nesting_depth:TREE_DEPTH_LIMIT`, as the `python_reader:PythonRefused` their callers handle, so a
   walk over a tree they return, such as `python_names:qualified_name` over an attribute chain, needs no bound of its
-  own. A tree has its own limit because each link of a flat chain, a plus, an elif, or an attribute, nests it one
-  level: a limit that counts a chain's links as a document's brackets refuses valid source. Measure a bound against
+  own, though a walk that recurses once per binding a name leads it through still can overflow, as a loop that
+  rebinds a name to a long chain of its own value leads it. A tree has its own limit because each link of a flat
+  chain, a plus, an elif, or an attribute, nests it one level: a limit that counts a chain's links as a document's
+  brackets refuses valid source. Measure a bound against
   input the reader must take, a long chain included, as well as against the walks it protects. A handler around such
   a reader alone names its family and no RecursionError; one that also guards a parser that recurses, such as
   tomllib, keeps it and says which call raises it. `json_writer:nests_too_deep`, the writer's judgment of a value's
