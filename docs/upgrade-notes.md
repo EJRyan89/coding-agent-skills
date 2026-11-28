@@ -39,7 +39,7 @@ Level: minor.
 
 - Level: patch, a fix: each refusal uses a line and kind the skill already prints (`[history]`, and review-document's `FAILED` and `UNREPORTED` lines), with a new reason.
 - Contract: none.
-- User action: none. A report or record edited after finalize wrote it is no longer copied; run the review again to get a report `report` copies.
+- User action: none. A `--history` path that holds a named pipe, socket, or device now ends the run with `FAILED History file <path> cannot be read: not a file [history]` before GitHub is asked anything; name a regular file. A report or record edited after finalize wrote it is no longer copied; run the review again to get a report `report` copies.
 - Pull request: #3577
 
 ### The hub guard reads a chain inside a PowerShell expression, and a file tool's refusal from the hub names its target
@@ -51,9 +51,9 @@ Level: minor.
 
 ### local_checks.py prints a RUN command that repeats its run in Bash
 
-- Level: patch, a defect fix in a repository skill's printed line; nothing is asked of a user.
+- Level: patch, a fix of a repository skill's printed line, which existed only within this release, after #3511; nothing is asked of a user.
 - Contract: none.
-- User action: none. A contributor who reruns one run copies its `RUN` command as printed, which now carries the base branch and the platform variable and quotes every word, so it repeats the run exactly.
+- User action: none. Each run's `RUN` line prints, quoted for Bash, the command and the variables the run is given (`GITHUB_BASE_REF`, `VALIDATION_MYPY_PLATFORM`), so it repeats that run exactly.
 - Pull request: #3576
 
 ### --counts refuses a milestone listing that moved while it was read
@@ -74,13 +74,13 @@ Level: minor.
 
 - Level: patch, a defect fix that refuses where a run deleted something it did not make.
 - Contract: none.
-- User action: none. A deployment and a dry run stop with `ERROR: The deployment lock's record <path> is not a folder.` (or `is a link, not the folder the deployer makes.`) when something other than a folder is at `~/.claude/deployer/.deploy.lock.d`, and both stop with `ERROR: The deployment lock's file <path> is not a regular file.` (or `is a link, not the regular file the deployer makes.`) when anything but a regular file, a link included, is at `~/.claude/deployer/.deploy.lock`, where a dry run said `Could not open the deployment lock` for a FIFO or a link to nothing, and a deployment took a link to a file and removed the link at its end. Move it out of the way once you know what it is, and rerun.
+- User action: none. A deployment and a dry run stop with `ERROR: The deployment lock's record <path> is not a folder.` (or `is a link, not the folder the deployer makes.`) when something other than a folder is at `~/.claude/deployer/.deploy.lock.d`, and both stop with `ERROR: The deployment lock's file <path> is not a regular file.` (or `is a link, not the regular file the deployer makes.`) when anything but a regular file, a link included, is at `~/.claude/deployer/.deploy.lock`, where a deployment refused a link to nothing with `ERROR: Could not open the deployment lock: <path>: a symbolic link to nothing is in the lock file's place; remove it` while a dry run passed it, a deployment deleted a FIFO there, and a deployment took a link to a file and removed the link at its end. Move it out of the way once you know what it is, and rerun.
 - Pull request: #3570
 
 ### A configuration's tracker record is named after the file its folder opens, and one not named `<name>.json` keeps it under its whole file name
 
-- Level: patch. A defect fix: configurations sharing a stem shared one record, and one given in another case could split one.
-- Contract: `docs/code-review-operations-contract.md` (under Formats, the Tracker record (`tracker`) location: named after the file as its folder opens it, `<file name>-tracker.json` beside a configuration whose name is not `<name>.json`, and a configuration where the record goes refused)
+- Level: minor, a change that would be major later: configurations sharing a stem shared one record, and one given in another case could split one, and the fix moves the tracker record of some configurations with no automatic migration, so their next update starts a new record.
+- Contract: `docs/code-review-operations-contract.md` (under Formats, the Tracker record (`tracker`) location: named after the file as its folder opens it, `<file name>-tracker.json` beside a configuration whose name is not `<name>.json`, and a configuration where the record goes refused).
 - User action: none, unless your code-review configuration's record moves: a configuration file named other than `config.json` or `<name>.json`, such as `review.cfg`, or a configuration path that is a link to one; or, on a file system that folds case (macOS, Windows), a configuration stored or given as `config.json` in another case, such as `Config.json`; or, on one that keeps case, a configuration whose `.json` suffix is in another case, such as `work.JSON`. Then run one update before your next `override --set` or `review-arguments`, which are refused until the new record exists; the old record beside it is no longer read for that configuration and can be deleted. A configuration file named as a record, such as `work.tracker.json` beside `work.json`, now makes `work.json`'s commands fail with `FAILED <record> holds a code-review configuration, not a tracker record: ...`; rename it.
 - Pull request: #3568
 
@@ -108,14 +108,14 @@ Level: minor.
 - Level: patch, refusal and message wording only; no exit code or decision changes.
 - Contract: none.
 - User action: none. The lines below change.
-- `update-coding-agent-skills`: what stands in the place of `deploy.py` or the core's script, and is not a file, is `FAILED deploy.py in <clone> is not a file`, or `FAILED ejryan89-skill-core <script> beside update.sh at <path> is not a file`. A path the stat cannot examine says `cannot be examined: <reason>`. Neither was ever `FAILED no ...`. A missing file, a link to nothing included, still reads `FAILED no ...`.
+  - `update-coding-agent-skills`: what stands in the place of `deploy.py` or the core's script, and is not a file, is `FAILED deploy.py in <clone> is not a file`, or `FAILED ejryan89-skill-core <script> beside update.sh at <path> is not a file`. A path the stat cannot examine says `cannot be examined: <reason>`. Both used to read `FAILED no ...`. A missing file, a link to nothing included, still reads `FAILED no ...`.
   - The code-review pipeline:
-- the reviewer guard's denial reads `the review run <run> could not be read: <reason>`;
-- a damaged document reads `it is not a readable zip package (<error type>)` or `<part> cannot be read (<error type>)`.
-- `audit-ai-config`: the Codex policy finding reads `Could not read agents/openai.yaml (<the system's reason, or the error's type>), so the skill's invocation policy was not checked`. For a file that is not UTF-8 text it reads `Could not read agents/openai.yaml (it is not UTF-8 text), so the skill's invocation policy was not checked`. Both used to read `Could not read agents/openai.yaml, so the skill's invocation policy was not checked`.
+    - the reviewer guard's denial reads `the review run <run> could not be read: <reason>`;
+    - a damaged document reads `it is not a readable zip package (<error type>)` or `<part> cannot be read (<error type>)`.
+  - `audit-ai-config`: the Codex policy finding reads `Could not read agents/openai.yaml (<the system's reason, or the error's type>), so the skill's invocation policy was not checked`. For a file that is not UTF-8 text it reads `Could not read agents/openai.yaml (it is not UTF-8 text), so the skill's invocation policy was not checked`. Both used to read `Could not read agents/openai.yaml, so the skill's invocation policy was not checked`.
   - `deploy.py`:
     - `ERROR: <KEY> cannot be canonicalized: <path>: <reason>`;
-- a lock whose record cannot be removed after a failed start reads `ERROR: Failed to initialize deployment lock: <error>; its record could not be removed either: <reason>`.
+    - a lock whose record cannot be removed after a failed start reads `ERROR: Failed to initialize deployment lock: <error>; its record could not be removed either: <reason>`.
 - Pull request: #3527
 
 ### audit-ai-config reads only CLAUDE.md's own headings for its maintaining section and Copilot sections
@@ -133,9 +133,9 @@ Level: minor.
 - Contract: `audit-skill` `DOC_NO_TOC`, `audit-skill` `USED`, `audit-skill` `UNUSED_ALLOWED`, `audit-skill` `MISSING_ALLOWED`, `audit-skill` `UNGRANTED`, `audit-skill` `EXPANDS`, `audit-skill` `IDLE_ALLOWED`.
 - User action: none.
   - A contents heading a list item holds is no table of contents.
-- A double-backtick subagent prompt's words neither use nor imply a tool, so they no longer show as `USED`, raise `MISSING_ALLOWED`, or hide an `UNUSED_ALLOWED` grant.
-- A console session's command that Bash finishes on unprompted lines is one command in the grant checks. It can print `UNGRANTED` or `EXPANDS` for a line that was output before, as `$ ls -1 |` followed by ` head "$FILE"`.
-- A grant used only on such a joined line is no longer idle, so its `IDLE_ALLOWED` line goes.
+  - A double-backtick subagent prompt's words neither use nor imply a tool, so they no longer show as `USED`, raise `MISSING_ALLOWED`, or hide an `UNUSED_ALLOWED` grant.
+  - A console session's command that Bash finishes on unprompted lines is one command in the grant checks. It can print `UNGRANTED` or `EXPANDS` for a line that was output before, as `$ ls -1 |` followed by `  head "$FILE"`.
+  - A grant used only on such a joined line is no longer idle, so its `IDLE_ALLOWED` line goes.
 - Pull request: #3533
 
 ### The code-review core reads a bare path in a reviewer skill whole
@@ -192,7 +192,7 @@ Level: minor.
 
 ### Every dotnet-dependencies query says when a project's restore went unread or was guessed from obj/
 
-- Level: minor, since a status line now appears for more queries and with a new reason, and a run with an assets file outside the tree now exits 1.
+- Level: minor, since a run with an assets file outside the tree now exits 1 with an `UNREADABLE` line, and `SDK_NOT_ASKED` carries the rerun advice under every query.
 - Contract: `dotnet-dependencies` `SDK_NOT_ASKED`, `dotnet-dependencies` `UNREADABLE`.
 - User action: none. A script that reads `why --all`, `where`, `conflicts`, or `graph` output meets `SDK_NOT_ASKED <project> <reason>` lines before the answer. Under those queries, and under `why <name> --project` for a referenced project, the reason ends with the advice to rerun `why <name> --project <project>` through `ask_sdk.py`. A restore that a project's files place outside the examined tree is an `UNREADABLE` line, and the run exits 1, wherever the answer reads that project and the SDK did not answer it. A run through `ask_sdk.py` that the SDK answered for that project prints no such line, and neither does a query that does not reach the project; the same holds for a restore a link leads out to, which was reported on every query before.
 - Pull request: #3497
@@ -228,15 +228,15 @@ Level: minor.
 ### The canaries refuse a branch that sets its upstream more than once
 
 - Level: patch: the refusal fails closed where the reading failed open, and only a configuration no git command writes is newly refused.
-- Contract: `tools/checkout_trust.py` refusal.
-- User action: none for a checkout git or gh set up. If `tools/skill_evals.py`, `tools/runtime_canary.py`, or `tools/plugin_canary.py` now refuses a branch that "sets branch.<name>.merge more than once" or "follows an empty name", the branch's upstream configuration was hand-edited: run `git branch --unset-upstream`, which removes every value, and set the upstream again with `git branch -u` if you want one.
+- Contract: none.
+- User action: none for a checkout git or gh set up. If `tools/skill_evals.py`, `tools/runtime_canary.py`, or `tools/plugin_canary.py` now refuses a branch that "sets branch.<name>.remote more than once", "sets branch.<name>.merge more than once", or "follows an empty name", the branch's upstream configuration was hand-edited: run `git branch --unset-upstream`, which removes every value, and set the upstream again with `git branch -u` if you want one.
 - Pull request: #3397
 
 ### A dry run refuses a link to nothing at the lock file, and names lock failures as the deployment does
 
-- Level: patch, a dry run that refuses what its deployment refuses, and refusal wording only.
+- Level: patch, refusal wording only.
 - Contract: none.
-- User action: none. `--dry-run` with a symbolic link to nothing at `~/.claude/deployer/.deploy.lock` now stops with `ERROR: Could not open the deployment lock: <path>: a symbolic link to nothing is in the lock file's place; remove it`, as the deployment did; remove the link and rerun. A dry run that cannot examine or open the lock file, or finds something other than a file there, now says `Could not open the deployment lock` (was `Could not finish the dry run`), and one that cannot read the lock's record says `Could not read the deployment lock's record`.
+- User action: none. A dry run that cannot examine or open the lock file now says `Could not open the deployment lock` (was `Could not finish the dry run`), and one that cannot read the lock's record says `Could not read the deployment lock's record`, as the deployment does. A link to nothing, or anything else that is not a regular file, at `~/.claude/deployer/.deploy.lock` is refused by both, as the entry "The deployment lock leaves anything but its own kind of file or folder in its place" says (#3570).
 - Pull request: #3382
 
 ### An empty --canary-home or --migrate-from is refused instead of being ignored
@@ -249,7 +249,7 @@ Level: minor.
 ### `pull_request.py check` names only the base's repository's issues closed
 
 - Level: patch, a printed fact that named another repository's issue as this one's is corrected.
-- Contract: `pull_request.py` status line `CLOSES <n>`.
+- Contract: none.
 - User action: none. implement-change's `pull_request.py check` and `open` print `CLOSES <n>` only for an issue of the repository the base's remote names, never for another repository's `owner/name#<n>` or URL, which stay refused as `CLOSES_LINE` or `TITLE_CLOSES`; when that remote names no GitHub repository, only a reference that names no repository is printed. A remote URL git cannot read is a `FAILED git remote:` or `FAILED git config:` line.
 - Pull request: #3384
 
