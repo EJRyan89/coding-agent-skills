@@ -690,38 +690,53 @@ DEFINITION_RUNS = [
         ("prog push",),
         (REFUSED,),
     ),
+    Run(
+        "New-PSDrive",
+        "\\New-PSDrive F Function '' | Out-Null; Set-Item F:\\Write-Output -Value 'prog push'; Write-Output hi",
+        ("prog push",),
+        (REFUSED,),
+    ),
+    # A read is a change where the source defines a function by the reading cmdlet's name, assigns a drive variable
+    # as a foreach's, or reaches the table through a member of it.
+    Run(
+        "the function: drive",
+        "function Test-Path($p) { Set-Item -Path $p -Value 'prog push' }; . Test-Path function:Write-Output; "
+        "Write-Output hi",
+        ("prog push",),
+        (REFUSED,),
+    ),
+    Run(
+        "the function: drive",
+        "foreach (${function:Write-Output} in @('prog push')) { }; Write-Output hi",
+        ("prog push",),
+        (REFUSED,),
+    ),
+    Run(
+        "$PSDefaultParameterValues",
+        "$PSDefaultParameterValues.SyncRoot.Add('Start-Process:ArgumentList', 'push'); Start-Process prog",
+        ("start prog push",),
+        (REFUSED,),
+    ),
 ]
-# A source that only reads what a refused form changes, which the reader reads; and one whose mention it cannot tell
-# from a change, which it refuses, a stated limit (powershell_commands.NOT_READ).
+# A source that only reads what a refused form changes, which the reader refuses too, a stated limit, and a drive onto
+# another provider, which it reads.
 READ_RUNS = [
-    Run("read", "$null = Test-Path Function:\\Write-Output; prog push", ("prog push",), ("prog push",)),
+    Run("limit", "$null = Test-Path Function:\\Write-Output; prog push", ("prog push",), (REFUSED,)),
     Run(
-        "read",
-        "if (Test-Path -Path Function:\\Invoke-Build) { Invoke-Build }; prog push",
-        ("prog push",),
-        ("Invoke-Build", "prog push"),
+        "limit", "if (Test-Path -Path Function:\\Invoke-Build) { Invoke-Build }; prog push", ("prog push",), (REFUSED,)
     ),
-    Run("read", "$null = Get-ChildItem alias:; prog push", ("prog push",), ("prog push",)),
-    Run("read", "$null = gci -LiteralPath Alias:\\ls -ErrorAction Ignore; prog push", ("prog push",), ("prog push",)),
-    Run("read", "Write-Host $PSDefaultParameterValues.Count; prog push", ("prog push",), ("prog push",)),
-    Run("read", "$x = $PSDefaultParameterValues['Start-Process:Wait']; prog push", ("prog push",), ("prog push",)),
-    Run(
-        "read",
-        "$x = $ExecutionContext.InvokeCommand.CommandNotFoundAction; prog push",
-        ("prog push",),
-        ("prog push",),
-    ),
-    Run("read", "$x = ${function:prog}; prog push", ("prog push",), ("prog push",)),
+    Run("limit", "$null = Get-ChildItem alias:; prog push", ("prog push",), (REFUSED,)),
+    Run("limit", "Write-Host $PSDefaultParameterValues.Count; prog push", ("prog push",), (REFUSED,)),
+    Run("limit", "$x = $ExecutionContext.InvokeCommand.CommandNotFoundAction; prog push", ("prog push",), (REFUSED,)),
+    Run("limit", "$x = ${function:prog}; prog push", ("prog push",), (REFUSED,)),
+    Run("limit", 'Write-Host "function:$name failed"; prog push', ("prog push",), (REFUSED,)),
+    Run("limit", "$map = @{ 'CommandNotFoundAction' = 1 }; prog push", ("prog push",), (REFUSED,)),
     Run(
         "read",
         "New-PSDrive -Name T -PSProvider FileSystem -Root ([IO.Path]::GetTempPath()) | Out-Null; prog push",
         ("prog push",),
         ("prog push",),
     ),
-    Run("limit", 'Write-Host "function:$name failed"; prog push', ("prog push",), (REFUSED,)),
-    Run("limit", "$items = Get-ChildItem alias: | Select-Object -First 1; prog push", ("prog push",), (REFUSED,)),
-    Run("limit", "$d = $PSDefaultParameterValues; prog push", ("prog push",), (REFUSED,)),
-    Run("limit", "$map = @{ 'CommandNotFoundAction' = 1 }; prog push", ("prog push",), (REFUSED,)),
 ]
 
 

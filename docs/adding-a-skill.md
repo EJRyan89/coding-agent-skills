@@ -294,16 +294,13 @@ it, in any case, as `Microsoft.PowerShell.Management\Start-Process`, is read as 
 commands qualified any other way, by another module, a module's path, or none, as `\Invoke-Expression`, is a program
 it cannot read. A script that names a form that may change what a later name runs or binds is refused as a whole, as
 `powershell_commands.DEFINITIONS_REFUSED` lists: `Set-Alias`, `New-Alias`, and `Import-Alias` by any name, one with
-an empty module part, as `\Set-Alias`, included; `New-PSDrive` onto the Alias or Function provider, or one no literal
-names; a write to the `alias:` or `function:` drive; `$PSDefaultParameterValues`; and a command lookup action of
-`$ExecutionContext.InvokeCommand`, assigned or set through its `set_` method. A read is read: a path on either drive
-given to `Test-Path`, `Get-ChildItem`, `Get-Item`, `Get-Content`, `Get-Alias`, or `Get-Command` alone in its
-pipeline, a drive variable or a lookup property read and not assigned, and a member or an entry of
-`$PSDefaultParameterValues` read. One named only by a value built at run time, an item or the table a read hands on
-to a later command, and the aliases a module the script imports exports, are not read
-(`powershell_commands.NOT_READ`). Stated limits: any other mention of those forms, as a message holding
-`function:name` or a table keyed `CommandNotFoundAction`, is refused although it changes nothing; Windows
-PowerShell's start-up, which no runner can parse in
+an empty module part, as `\Set-Alias`, included; `New-PSDrive` onto the Alias or Function provider, one no literal
+names, or one called with an empty module part; the `alias:` or `function:` drive; `$PSDefaultParameterValues`; and a
+command lookup action of `$ExecutionContext.InvokeCommand`, its `set_` method included. One named only by a value
+built at run time, and the aliases a module the script imports exports, are not read
+(`powershell_commands.NOT_READ`). Stated limits: every mention of those forms is refused, a read included, such as
+`Test-Path Function:\X`, `$PSDefaultParameterValues.Count`, or a message holding `function:name`, although it changes
+nothing; Windows PowerShell's start-up, which no runner can parse in
 process, is read with pwsh's start-up parser; and a splatted hashtable changed by code the source builds at run time,
 or reached through `$PSCmdlet.GetVariableValue` or a drive path built from text, is read as its literal, as is a
 splat in a named block that runs before the block assigning it, as `end` written before `begin`, or after a

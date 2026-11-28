@@ -222,21 +222,19 @@ CATALOGUE_TESTS = {
 # whose module part only running settles, as \Set-Alias, included.
 DEFINING_COMMANDS = ("Set-Alias", "New-Alias", "Import-Alias")
 # The cmdlet that maps a drive onto a provider, whose -PSProvider COMMANDS_RUN binds as pwsh's binder does, by the
-# parameters the running pwsh lists of it.
+# parameters the running pwsh lists of it; called with a module part only running settles, as \New-PSDrive, it is
+# refused whatever its provider.
 DRIVE_COMMAND = "New-PSDrive"
-# The cmdlets that only read a drive's items: a constant naming a path on the alias: or function: drive that one of
-# them, by any name, is given, alone in its pipeline, is a read.
-READING_COMMANDS = ("Test-Path", "Get-ChildItem", "Get-Item", "Get-Content", "Get-Alias", "Get-Command")
 # The forms by which a source may change the command a later name runs or the arguments it binds, each with how; the
-# reader refuses a source holding one anywhere, since a function, a loop, or a string Invoke-Expression runs may carry
-# it to a command written before it. A defining cmdlet, and New-PSDrive given -PSProvider Alias, Function, or no
-# literal, are found by their command's name as COMMANDS_RUN resolves it. A drive is found by a variable on it, as
-# ${alias:name}, that is assigned, and by a constant naming a path on it, as alias:name or Alias::name, unless a
-# reading cmdlet alone in its pipeline is given it. The defaults are found by the variable, in any scope or on the
-# variable: drive, but where a member or an entry of it is read and nothing is assigned or called, and by a constant
-# holding its name, as Set-Variable's -Name. A lookup action is found by a constant naming its property, but where the
-# property is read and nothing is assigned to it, or naming its set_ or add_ method. A mention the reader cannot tell
-# from a change, as a message holding function:name, is refused too, a stated limit.
+# reader refuses a source that names one anywhere, since a function, a loop, or a string Invoke-Expression runs may
+# carry it to a command written before it. A defining cmdlet, and New-PSDrive given -PSProvider Alias, Function, or no
+# literal, are found by their command's name as COMMANDS_RUN resolves it; a drive by a variable on it, as
+# ${alias:name}, or a constant naming a path on it, as alias:name or Alias::name; the defaults by the variable, in any
+# scope or on the variable: drive, or a constant holding its name, as Set-Variable's -Name; and a lookup action by a
+# constant naming its property or its set_ or add_ method. Each is refused wherever it is named, a read such as
+# Test-Path Function:\name or $PSDefaultParameterValues.Count included, a stated limit: a function the source defines
+# by a reading cmdlet's name, a foreach variable on a drive, and a member a read reaches the table through, as
+# $PSDefaultParameterValues.SyncRoot, make each read a change.
 ALIAS = "defines an alias, which PowerShell runs before a function, a cmdlet, or a program of its name"
 ALIAS_DRIVE = "the alias: drive"
 FUNCTION_DRIVE = "the function: drive"
@@ -270,11 +268,6 @@ NOT_READ: dict[str, str] = {
         "$PSDefaultParameterValues, or a lookup action, as a path joined at run time, a name built from parts, or "
         "Get-Variable PSDef*, or the session state and the engine reached through their own API, as "
         "$ExecutionContext.SessionState"
-    ),
-    "an item or a table a read hands on": (
-        "an alias or a function a reading cmdlet returns, or $PSDefaultParameterValues' table, kept in a variable or "
-        "passed down a pipeline that a later command changes; a reading cmdlet's result piped on, or the table itself "
-        "assigned to a variable, is refused"
     ),
     "aliases and functions defined elsewhere": (
         "those a module the source imports exports, and those a script it dot-sources from outside the sources read "
@@ -326,10 +319,10 @@ def _bound_commands() -> str:
 # A name qualified by the module that defines it, as Microsoft.PowerShell.Management\Start-Process, in any case, is the
 # command that module exports, alias or not, as pwsh runs it ($qualified); one whose last part names any other command
 # of pwsh's own, qualified by another module, a module's path, or none, as \Invoke-Expression, runs that module's
-# command, none, or one only running settles, and is unread (Get-Unqualified), but for a defining cmdlet's, as
-# \Set-Alias, which is refused as the cmdlet is; any other, as C:\tools\git, is a program's path. A source holding a
-# form DEFINITIONS_REFUSED names is listed as {source, unread, refused}, the form, and nothing more is read of the text
-# it is found in (Find-Definition, and $definers for the cmdlets that define an alias).
+# command, none, or one only running settles, and is unread (Get-Unqualified), but for a defining cmdlet's or
+# New-PSDrive's, as \Set-Alias, which is refused as the cmdlet is; any other, as C:\tools\git, is a program's path. A
+# source holding a form DEFINITIONS_REFUSED names is listed as {source, unread, refused}, the form, and nothing more is
+# read of the text it is found in (Find-Definition, $definers for the cmdlets that define an alias, and $drivers).
 COMMANDS_RUN = (
     "$ErrorActionPreference = 'Stop'; "
     "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
@@ -345,14 +338,10 @@ COMMANDS_RUN = (
     "$definers[$command.Name] = $command.Name }; "
     "foreach ($alias in Get-Alias) { if ($definers.ContainsKey($alias.Definition)) { "
     "$definers[$alias.Name] = $definers[$alias.Definition] } }; "
-    "$readers = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); "
     "$drivers = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); "
-    f"foreach ($command in Get-Command -Name {_powershell_list(READING_COMMANDS)}) {{ "
-    "[void]$readers.Add($command.Name) }; "
     f"$driveCommand = Get-Command -Name '{DRIVE_COMMAND}' -CommandType Cmdlet; "
     "[void]$drivers.Add($driveCommand.Name); "
-    "foreach ($alias in Get-Alias) { if ($readers.Contains($alias.Definition)) { [void]$readers.Add($alias.Name) }; "
-    "if ($drivers.Contains($alias.Definition)) { [void]$drivers.Add($alias.Name) } }; "
+    "foreach ($alias in Get-Alias) { if ($drivers.Contains($alias.Definition)) { [void]$drivers.Add($alias.Name) } }; "
     # New-PSDrive's entry as _bound_commands gives one, from the parameters the running pwsh lists of it.
     "$driveParameters = @($driveCommand.Parameters.Values); "
     "$driveTable = @(foreach ($parameter in $driveParameters) { "
@@ -369,51 +358,22 @@ COMMANDS_RUN = (
     "$cut = $name.LastIndexOf('\\'); if ($cut -lt 0) { return $name }; "
     "if ($qualified.Contains($name)) { return $name.Substring($cut + 1) }; "
     "if ($own.Contains($name.Substring($cut + 1))) { return $null }; return $name }; "
-    # Whether a node is assigned to: it lies within the left side of the nearest assignment around it.
-    "function Test-Assigned($node) { "
-    "$around = $node.Parent; while ($null -ne $around -and "
-    "$around -isnot [Management.Automation.Language.AssignmentStatementAst]) { $around = $around.Parent }; "
-    "return $null -ne $around -and $node.Extent.StartOffset -ge $around.Left.Extent.StartOffset -and "
-    "$node.Extent.EndOffset -le $around.Left.Extent.EndOffset }; "
-    # Whether a node is the object of a member read, the member a constant names (`$of.Member`) or the object itself
-    # (`$node.Count`, `$node['key']`), with nothing assigned to it or called on it.
-    "function Test-MemberRead($node, [bool]$member) { "
-    "$parent = $node.Parent; "
-    "$read = if ($member) { $parent -is [Management.Automation.Language.MemberExpressionAst] -and "
-    "$parent.Member -eq $node } else { ($parent -is [Management.Automation.Language.MemberExpressionAst] -and "
-    "$parent.Expression -eq $node) -or ($parent -is [Management.Automation.Language.IndexExpressionAst] -and "
-    "$parent.Target -eq $node) }; "
-    "return $read -and $parent -isnot [Management.Automation.Language.InvokeMemberExpressionAst] -and "
-    "-not (Test-Assigned $parent) }; "
-    # Whether a constant is an argument of a cmdlet READING_COMMANDS names, by any name, alone in its pipeline.
-    "function Test-Reading($node) { "
-    "$command = $node.Parent; "
-    "if ($command -is [Management.Automation.Language.CommandParameterAst]) { $command = $command.Parent }; "
-    "if ($command -isnot [Management.Automation.Language.CommandAst] -or $command.CommandElements[0] -eq $node) { "
-    "return $false }; "
-    "$name = Get-Unqualified $command.GetCommandName(); "
-    "return $null -ne $name -and $readers.Contains($name) -and $command.Parent.PipelineElements.Count -eq 1 }; "
-    # The form DEFINITIONS_REFUSED names that a parsed text holds, with the text of the node holding it, or null.
+    # The form DEFINITIONS_REFUSED names that a parsed text holds, with the text of the node holding it, or null: any
+    # mention, a read included.
     "function Find-Definition($tree) { "
-    "$drive = '^(?:[\\w.]+\\\\)?{0}:(?!\\s)'; "
-    "$lookup = '^(?:(?:Pre|Post)CommandLookupAction|CommandNotFoundAction)$'; "
-    "$method = '^(?:set|add)_(?:(?:Pre|Post)CommandLookupAction|CommandNotFoundAction)$'; "
     "foreach ($node in $tree.FindAll({ param($node) "
     "$node -is [Management.Automation.Language.VariableExpressionAst] -or "
     "$node -is [Management.Automation.Language.StringConstantExpressionAst] -or "
     "$node -is [Management.Automation.Language.ExpandableStringExpressionAst] }, $true)) { "
-    "$form = if ($node -is [Management.Automation.Language.VariableExpressionAst]) { "
-    "$path = $node.VariablePath.UserPath; "
-    f"if ($path -match '^alias:' -and (Test-Assigned $node)) {{ '{ALIAS_DRIVE}' }} "
-    f"elseif ($path -match '^function:' -and (Test-Assigned $node)) {{ '{FUNCTION_DRIVE}' }} "
-    "elseif ($path -match '(^|:)PSDefaultParameterValues$' -and -not (Test-MemberRead $node $false)) { "
-    f"'{DEFAULTS}' }} }} "
-    "else { $text = $node.Value; "
-    f"if ($text -match $method) {{ '{LOOKUP_ACTIONS}' }} "
-    f"elseif ($text -match $lookup -and -not (Test-MemberRead $node $true)) {{ '{LOOKUP_ACTIONS}' }} "
-    f"elseif ($text -match ($drive -f 'alias') -and -not (Test-Reading $node)) {{ '{ALIAS_DRIVE}' }} "
-    f"elseif ($text -match ($drive -f 'function') -and -not (Test-Reading $node)) {{ '{FUNCTION_DRIVE}' }} "
-    f"elseif ($text -match 'PSDefaultParameterValues') {{ '{DEFAULTS}' }} }}; "
+    "$variable = $node -is [Management.Automation.Language.VariableExpressionAst]; "
+    "$text = if ($variable) { $node.VariablePath.UserPath } else { $node.Value }; "
+    "$drive = if ($variable) { '^{0}:' } else { '^(?:[\\w.]+\\\\)?{0}:(?!\\s)' }; "
+    "$defaults = if ($variable) { '(^|:)PSDefaultParameterValues$' } else { 'PSDefaultParameterValues' }; "
+    "$lookup = '^(?:(?:set|add)_)?(?:(?:Pre|Post)CommandLookupAction|CommandNotFoundAction)$'; "
+    f"$form = if ($text -match ($drive -f 'alias')) {{ '{ALIAS_DRIVE}' }} "
+    f"elseif ($text -match ($drive -f 'function')) {{ '{FUNCTION_DRIVE}' }} "
+    f"elseif ($text -match $defaults) {{ '{DEFAULTS}' }} "
+    f"elseif (-not $variable -and $text -match $lookup) {{ '{LOOKUP_ACTIONS}' }} else {{ $null }}; "
     "if ($form) { return @($form, $node.Extent.Text) } }; return $null }; "
     "$common = [Collections.Generic.HashSet[string]]::new([string[]]@("
     "[Management.Automation.Cmdlet]::CommonParameters + [Management.Automation.Cmdlet]::OptionalCommonParameters), "
@@ -602,12 +562,15 @@ COMMANDS_RUN = (
     "if (-not $name) { $first = $elements[0]; $call = Get-NamingCall $first; "
     "if ($null -ne $call) { $name = Get-Named $call }; "
     "if (-not $name) { $found.Add([ordered]@{ source = $index; unread = $first.Extent.Text }); continue } }; "
-    # A name whose module part only running settles is unread, unless its last part names a defining cmdlet, which pwsh
-    # may run as itself: that is refused as the cmdlet is.
+    # A name whose module part only running settles is unread, unless its last part names a defining cmdlet or
+    # New-PSDrive, which pwsh may run as itself: that is refused as the cmdlet is.
     "$called = Get-Unqualified $name; "
     "if (-not $called) { $last = $name.Substring($name.LastIndexOf('\\') + 1); "
     "if ($definers.ContainsKey($last)) { $found.Add([ordered]@{ source = $index; unread = $command.Extent.Text; "
     "refused = $definers[$last] }); break }; "
+    "if ($drivers.Contains($last)) { "
+    f"$found.Add([ordered]@{{ source = $index; unread = $command.Extent.Text; refused = '{DRIVE_COMMAND}' }}); "
+    "break }; "
     "$found.Add([ordered]@{ source = $index; unread = $command.Extent.Text }); continue }; "
     "$name = $called; "
     "if ($definers.ContainsKey($name)) { $found.Add([ordered]@{ source = $index; unread = $command.Extent.Text; "
