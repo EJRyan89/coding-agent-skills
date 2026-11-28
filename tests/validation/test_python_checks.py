@@ -10683,3 +10683,47 @@ def test_reference_policies_read_a_binding_a_loop_carries_through_a_call_once(
         root = Path(temporary)
         write_fixture_tree(root, {"tools/loop.py": source})
         assert policy(root, sorted(root.rglob("*.py"))) == []
+
+
+# The reference walk's own functions, whose frames on the stack at once measure how deep the walk itself recurses.
+REFERENCE_WALK = frozenset({"names", "references", "_value", "_enter", "_read", "_enter_chain", "_lookup_receiver"})
+# Chains through each link _ReferenceWalk enters before reading a value, each built from its number of links.
+WALKED_CHAINS = {
+    **DEEP_CHAINS,
+    "getattr then an attribute": lambda links: (
+        "import os\nx = " + "getattr(" * links + "os" + ", 'a').b" * links + "()\n"
+    ),
+    "a call then a subscript": lambda links: "import os\nx = os" + ".f(y)['k']" * links + "()\n",
+}
+
+
+def walk_depth(call: Callable[[], object]) -> int:
+    """The most frames of the reference walk's own functions on the stack at once while call runs."""
+    depth = deepest = 0
+
+    def profile(frame: Any, event: str, _: object) -> None:
+        nonlocal depth, deepest
+        if frame.f_code.co_name in REFERENCE_WALK and frame.f_code.co_filename == validation_support.__file__:
+            depth += {"call": 1, "return": -1}.get(event, 0)
+            deepest = max(deepest, depth)
+
+    sys.setprofile(profile)
+    try:
+        call()
+    finally:
+        sys.setprofile(None)
+    return deepest
+
+
+@pytest.mark.parametrize("chain", WALKED_CHAINS, ids=list(WALKED_CHAINS))
+def test_reference_walk_recurses_no_deeper_for_the_longest_chain_python_reader_takes_than_for_a_short_one(
+    chain: str,
+) -> None:
+    # Each link the walk enters first is entered by a loop, so a chain's length adds no frame of the walk's own.
+    depths = []
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        for source in (WALKED_CHAINS[chain](3), deepest_read(WALKED_CHAINS[chain])):
+            write_fixture_tree(root, {"tools/deep.py": source})
+            depths.append(walk_depth(lambda: python_checks.json_write_problems(root, sorted(root.rglob("*.py")))))
+    assert depths[0] == depths[1], depths

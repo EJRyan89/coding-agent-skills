@@ -1434,7 +1434,8 @@ class _ReferenceWalk:
         outside in would, rather than starting its chain again. A stated limit: a chain entered so, which a binding a
         loop carries leads back to, is read from the outside in and recurses once per link from there, so a file that
         rebinds a name to a chain of a hundred and more links in a loop, as `a = a.b.b...` does, can still overflow
-        the walk; no code in this repository writes one. A run of rebindings recurses once per binding too (#3636)."""
+        the walk; no code in this repository writes one. A run of rebindings, one statement each, recurses once per
+        binding too."""
         marked: list[int] = []
 
         def wait(link: ast.expr, function_read: bool) -> None:
