@@ -284,16 +284,16 @@ Level: minor.
 ### dotnet-dependencies answers from the restore alone and asks dotnet nuget why only through ask_sdk.py
 
 - Level: minor, a new argument and status line and a changed default output, which the skill's invocation contract covers.
-- Contract: `dotnet-dependencies` `ask_sdk.py`, `dotnet-dependencies` `SDK_NOT_ASKED`, `dotnet-dependencies` `SDK_FAILED`, `dotnet-dependencies` `PATH`, `dotnet-dependencies` `REACHES`, `dotnet-dependencies` `WHERE`, `dotnet-dependencies` `TRUNCATED`, `dotnet-dependencies` `CONFLICT`
+- Contract: `dotnet-dependencies` `ask_sdk.py`, `dotnet-dependencies` `SDK_NOT_ASKED`, `dotnet-dependencies` `SDK_FAILED`, `dotnet-dependencies` `PATH`, `dotnet-dependencies` `REACHES`, `dotnet-dependencies` `WHERE`, `dotnet-dependencies` `TRUNCATED`, `dotnet-dependencies` `CONFLICT`.
 - User action: none to keep working.
-- `why` no longer starts `dotnet` by default. A restored project's chains are marked `graph` where they were `sdk`.
-- A runtime-specific restore adds `<framework>/<runtime>` to the frameworks a `PATH`, `REACHES`, `WHERE`, `TRUNCATED`, or `CONFLICT` line names.
-- Below a project reference, `why`, `why --all`, `where`, and `conflicts` take what the starting project's restore records for the referenced project: the framework it resolves to and the packages that flow, at that restore's versions. So a chain the starting project builds with through the reference is printed, and one only the referenced project's own restore reaches is not, except below a private package or reference, which is walked on that project's own restore as a chain only the walk sees and named as such. `conflicts` names a flowing package at the version the starting project resolves, and a private route's version beside it, as `why` prints both. The order of the references changes none of these answers.
-- The SDK's artifacts layout (`UseArtifactsOutput`, `ArtifactsPath`) leaves the restore's place unsettled, so such a project gets an `SDK_NOT_ASKED` line.
-- A package reached through a project reference shows the version the starting project resolves, as `(v13.0.1, graph v12.0.3)`.
-- The `SDK_FAILED` lines whose reason opened `dotnet nuget why was not asked` are gone.
-- New status line `SDK_NOT_ASKED <project> <reason>`, once per project in `why`: the skill could not place the project's assets file. Either the place is unsettled, and the walk read the one in `obj/`, which may not be the one the build uses; or it lies outside the examined tree, and the walk read none. Rerun the query through `scripts/ask_sdk.py`, which your runtime asks you to approve, only for a repository you trust, since MSBuild and the .NET host then read and run what lies beyond the examined tree.
-- Scripts that matched `sdk` on a restored project's lines now see `graph`.
+  - `why` no longer starts `dotnet` by default. A restored project's chains are marked `graph` where they were `sdk`.
+  - A runtime-specific restore adds `<framework>/<runtime>` to the frameworks a `PATH`, `REACHES`, `WHERE`, `TRUNCATED`, or `CONFLICT` line names.
+  - Below a project reference, `why`, `why --all`, `where`, and `conflicts` take what the starting project's restore records for the referenced project: the framework it resolves to and the packages that flow, at that restore's versions. So a chain the starting project builds with through the reference is printed, and one only the referenced project's own restore reaches is not, except below a private package or reference, which is walked on that project's own restore as a chain only the walk sees and named as such. `conflicts` names a flowing package at the version the starting project resolves, and a private route's version beside it, as `why` prints both. The order of the references changes none of these answers.
+  - The SDK's artifacts layout (`UseArtifactsOutput`, `ArtifactsPath`) leaves the restore's place unsettled, so such a project gets an `SDK_NOT_ASKED` line.
+  - A package reached through a project reference shows the version the starting project resolves, as `(v13.0.1, graph v12.0.3)`.
+  - The `SDK_FAILED` lines whose reason opened `dotnet nuget why was not asked` are gone.
+  - New status line `SDK_NOT_ASKED <project> <reason>`, on every query, once for each project whose packages its answer reads (#3497): the skill could not place the project's assets file. Either the place is unsettled, and the walk read the one in `obj/`, which may not be the one the build uses; or it lies outside the examined tree, and the walk read none. Rerun the query through `scripts/ask_sdk.py`, which your runtime asks you to approve, only for a repository you trust, since MSBuild and the .NET host then read and run what lies beyond the examined tree.
+  - Scripts that matched `sdk` on a restored project's lines now see `graph`.
 - Pull request: #3366
 
 ### The closing-reference reader reads a pull request's URL and names what it does not see in `NOT_READ`
@@ -313,7 +313,7 @@ Level: minor.
 ### Skills, the deployer, and gh ignore an inherited git trace, and read the branch beside a same-named tag
 
 - Level: patch: each status line keeps its form and now says what its contract promised; the new refusal fails closed where the old reading failed open.
-- Contract: `bounded_process.run_bounded`, `bounded_process.streaming`, `bounded_process.command_environment`, `tools/checkout_trust.py` refusal, `shepherd-pull-requests` `HUB`, `shepherd-pull-requests` `HUB_DIFFERS`, `repo-cleanup` `MAIN_DIFFERS`, `repo-cleanup` `ERROR`.
+- Contract: `bounded_process.run_bounded`, `bounded_process.streaming`, `bounded_process.command_environment`, `repo-cleanup` `MAIN_DIFFERS`, `repo-cleanup` `ERROR`.
 - User action: none. A git trace in your environment (`GIT_TRACE`, `GIT_TRACE2*`, `GIT_TRACE_PACKET`, and the rest) or a trace2 target in your git configuration no longer reaches any git a skill, the deployer, or gh runs, so a detached HEAD or an absent ref no longer stops a skill with a `FAILED` line naming a trace. `GIT_REDIRECT_STDOUT`, `GIT_REDIRECT_STDERR`, and `GIT_REDIRECT_STDIN` no longer reach them on Windows either. A hub on `main` beside a tag named `main` is fast-forwarded and reads as on `main`. The skill-eval, runtime, and plugin canaries refuse a checkout whose HEAD names a ref that is not a branch, and a branch that follows another remote even when a tag shares its name.
 - Pull request: #3334
 
@@ -328,7 +328,7 @@ Level: minor.
 
 - Level: patch: a defect fix that turns a hang into a refusal, for a file no checkout git made can hold.
 - Contract: none.
-- User action: none. A deployment or dry run that meets a special file now stops before any change with `ERROR: <Kind> found in deployable source tree: <path>` for one in the source, or `ERROR: Refusing to hash content containing a <kind>: <path>` for one in an installed copy, where `<kind>` is `FIFO (named pipe)`, `socket`, `character device`, `block device`, or `special file`. A dry run that finds anything but a regular file at the deployment lock file ends with `ERROR: Could not finish the dry run: <path>: it is not a regular file, so its lock is not tried`. Remove the file and rerun.
+- User action: none. A deployment or dry run that meets a special file now stops before any change with `ERROR: <Kind> found in deployable source tree: <path>` for one in the source, or `ERROR: Refusing to hash content containing a <kind>: <path>` for one in an installed copy, where `<kind>` is `FIFO (named pipe)`, `socket`, `character device`, `block device`, or `special file`. Remove the file and rerun. A deployment or dry run that finds anything but a regular file at the deployment lock file stops as the entry "The deployment lock leaves anything but its own kind of file or folder in its place" says.
 - Pull request: #3340
 
 ### `deploy.py verify` ends a runtime's listing at its answer limit even while the runtime keeps writing
@@ -349,14 +349,14 @@ Level: minor.
 
 - Level: patch: the guard refuses a git write it used to place wrongly, and no repository script or documented command writes these forms.
 - Contract: `hub_guard.Directory`, `hub_guard.UNREAD_CODE`, `hub_guard.Effect`, `hub_guard.POWERSHELL_MOVES`, and `hub_guard.POWERSHELL_SCRIPT`.
-- User action: none. Consider a session in a guarded clone that runs a function, `eval`, `source`, `trap`, `alias`, a script file, or an exported function, then a `cd` and a git write. It gets the refusal that names the unplaced call, and runs the write as a command of its own, or with `git -C <dir>`.
+- User action: none. Consider a session in a guarded clone that runs a function, `eval`, `source`, `trap`, `alias`, a script file, or an exported function, then a `cd` and a git write. It gets the refusal that names the unplaced call, and runs the write as a command of its own, or with `git -C <dir>`. In PowerShell the same holds after a dot-sourced script, a hyphenated name, or `Invoke-Expression`, and inside an `if` or `foreach` body after a `Set-Location`; and in the hub, `. git commit -m x` is refused like the write without the dot.
 - Pull request: #3337
 
 ### The hub guard follows the directory stack as Bash does and leaves the directory unknown after a callback builtin
 
 - Level: patch: the guard refuses a git write it used to place wrongly, and no repository script or documented command uses these forms.
 - Contract: `hub_guard.BUILTINS_NOT_FOLLOWED`, `hub_guard.FOLLOWED_BUILTINS`, `hub_guard.MOVES_NOTHING`, and `hub_guard.Directory`.
-- User action: none. A session that runs `mapfile -C`, `readarray -C`, `compgen -F`, `jobs -x`, `dirs`, a `pushd` or `popd` with an option, or an assignment to `DIRSTACK` before a `popd` and a git write in a guarded clone gets the refusal that names the unplaced call. It places the write again with `git -C <dir>` or `cd <dir> &&`.
+- User action: none. A session that runs `mapfile -C`, `readarray -C`, `compgen -F`, `jobs -x`, `dirs`, a `pushd` or `popd` with an option, or an assignment to `DIRSTACK` before a `popd` and a git write in a guarded clone gets the refusal that names the unplaced call. It places the write again with `git -C <dir>` or as a command of its own; after `dirs`, a `pushd` or `popd` with an option, or a `DIRSTACK` assignment, `cd <dir> &&` places it too, but not after a callback builtin (#3337).
 - Pull request: #3323
 
 ### update-coding-agent-skills lists exactly the pulled commits, returns to the branch beside a same-named tag, and ignores git's traces
@@ -378,8 +378,6 @@ Level: minor.
 - Level: patch, a refusal for a name git never lists, which the reader already refused or split.
 - Contract: `dotnet-format` `FAILED`, which `dotnet_format_targets.py resolve` now also prints for a changed file with an empty name or one holding a NUL.
 - User action: none.
-
-The manifest's new refusals on save need no entry: a deployment refuses an item two sources own, and a shared asset that shares a skill's name, while it plans, before any write, so no run reaches either.
 - Pull request: #3309
 
 ### Validation refuses more respellings of the retired workflow-token claims
@@ -391,8 +389,8 @@ The manifest's new refusals on save need no entry: a deployment refuses an item 
 
 ### review-repository reviews each added sentence about the workflow token
 
-- Level: minor, for a new reviewer route and its condition.
-- Contract: none
+- Level: patch, a repository skill's new reviewer route and its condition; nothing deployed changes.
+- Contract: none.
 - User action: none. A machine whose code-review configuration names review-repository runs the `workflow-token` route on a pull request whose added lines mention the token.
 - Pull request: #3298
 
@@ -428,7 +426,7 @@ The manifest's new refusals on save need no entry: a deployment refuses an item 
 
 - Level: patch, the update's pin check no longer runs the deployer of a branch the clone was left on, and its new `FAILED` reasons name failures that stop before anything changes.
 - Contract: `update-coding-agent-skills` `FAILED`.
-- User action: none. An update over a clone left on another branch, such as a pull request checked out with `gh pr checkout`, reads the installation's pin with `main`'s `deploy.py`, never the branch's, so that branch's code no longer runs when the update starts. A clone with neither a local `main` nor `origin/main` now stops with `FAILED cannot read the pin with main's deploy.py: ...` before anything runs.
+- User action: none once a run deploys this release; until then, switch the clone to `main` first, as the entry "Updates from an earlier release still run `check` from the branch the clone is on, until one deploys this release" says. From then on, an update over a clone left on another branch, such as a pull request checked out with `gh pr checkout`, reads the installation's pin with `main`'s `deploy.py`, never the branch's. A clone with neither a local `main` nor `origin/main` stops with `FAILED cannot read the pin with main's deploy.py: ...` before anything runs. A ref git cannot look up, a tree it cannot read, or a temporary folder or archive of `main`'s tree that cannot be made stops it the same way, with a `FAILED` line naming that step: `cannot look up <ref>`, `cannot read the tree the clone is on`, `cannot create a temporary folder for main's tree`, or `cannot write main's tree out to read the pin with its deploy.py`.
 - Pull request: #3265
 
 ### Validation refuses a skill script's exit code given through a constant outside 0, 1, and 2, or one it cannot read
@@ -490,8 +488,8 @@ The manifest's new refusals on save need no entry: a deployment refuses an item 
 ### The checkout trust refusal names a branch of another remote as its cause, and the way out
 
 - Level: patch, a fix to a refusal's wording that changes what the line says, not what is refused, and no exit code.
-- Contract: the `FAILED` refusal line of `tools/skill_evals.py`, `tools/runtime_canary.py`, and `tools/plugin_canary.py`. Its prefix `the checkout follows another repository's pull request: <why>` becomes `the checkout may follow another repository's pull request: <why>`. Its `<why>` for a branch of another remote changes from `its branch <b> follows <remote>, not origin` to `its branch <b> follows <remote>, a remote other than origin, as gh pr checkout sets for a fork's pull request; if the branch is your own, run git branch --unset-upstream, and push it to your fork without -u from then on`.
-- User action: none. A contributor whose branch follows their fork (`git push -u fork …`) runs `git branch --unset-upstream` before the model gates and pushes to the fork without `-u` from then on; a later push without `-u` alone leaves the upstream set. Anything matching the old prefix should match the new one.
+- Contract: none.
+- User action: none. The `FAILED` refusal line of `tools/skill_evals.py`, `tools/runtime_canary.py`, and `tools/plugin_canary.py`, repository tools, changes its prefix `the checkout follows another repository's pull request: <why>` to `the checkout may follow another repository's pull request: <why>`, and its `<why>` for a branch of another remote from `its branch <b> follows <remote>, not origin` to `its branch <b> follows <remote>, a remote other than origin, as gh pr checkout sets for a fork's pull request; if the branch is your own, run git branch --unset-upstream, and push it to your fork without -u from then on`. A contributor whose branch follows their fork (`git push -u fork …`) runs `git branch --unset-upstream` before the model gates and pushes to the fork without `-u` from then on; a later push without `-u` alone leaves the upstream set. Anything matching the old prefix should match the new one.
 - Pull request: #3229
 
 ### The twin sweep searches a construct line longer than git grep takes, and a git failure's reason is cut to one bounded line
