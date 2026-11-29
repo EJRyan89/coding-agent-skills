@@ -222,6 +222,48 @@ class CoreLifecycleTests(DeployerTestCase):
         self.assertFalse((self.skills_dir / "alpha").exists())
         self.assert_settled(result, "alpha", "plain")
 
+    def assert_adapter_kept(self, result: Result) -> None:
+        """The run kept alpha's runtime adapter's previous copy, with what plant_left_out planted, and only that."""
+        self.assertFalse((self.skills_dir / ".backups").exists(), result.output)
+        kept = sorted((self.agents_dir / ".backups").glob("*/*"))
+        self.assertEqual(["alpha"], [path.name for path in kept], result.output)
+        self.assertEqual(b"\x00user bytecode", (kept[0] / "local.pyc").read_bytes())
+        self.assertIn(
+            f"WARNING: alpha's previous copy holds ._SKILL.md, which the deployer's comparison leaves out, so it was "
+            f"kept at .backups/{kept[0].parent.name}/alpha instead of being deleted.",
+            " ".join(result.stderr.split()),
+        )
+
+    def test_a_runtime_adapter_holding_what_its_comparison_leaves_out_keeps_its_own_line_on_update(self) -> None:
+        # The skill's own copy holds nothing left out, so only the adapter's line names the backup the run keeps.
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha")
+        self.make_config()
+        self.deploy_ok("--all")
+        self.plant_left_out(self.agents_dir / "alpha")
+        self.make_skill("alpha", "Alpha", description='"Alpha, described anew"')
+        updated = ["alpha", f"alpha (runtime adapter, {HELD})"]
+        self.assertEqual(updated, self.report_groups(self.deploy_ok("--all", "--dry-run").output, "DRY RUN")["UPDATE"])
+        result = self.deploy_ok("--all")
+        self.assertEqual(updated, self.report_groups(result.output, "DEPLOYED")["UPDATED"])
+        self.assert_adapter_kept(result)
+
+    def test_a_runtime_adapter_holding_what_its_comparison_leaves_out_keeps_its_own_line_on_removal(self) -> None:
+        self.make_source_json()
+        for name in ("alpha", "beta"):
+            self.make_skill(name, name)
+        self.make_config()
+        self.deploy_ok("--all")
+        self.plant_left_out(self.agents_dir / "alpha")
+        selection = self.selection_number("beta") + "\n"
+        removed = ["alpha (deselected or absent from source)", f"alpha (runtime adapter, obsolete, {HELD})"]
+        self.assertEqual(
+            removed, self.report_groups(self.deploy_ok("--dry-run", stdin=selection).output, "DRY RUN")["REMOVE"]
+        )
+        result = self.deploy_ok(stdin=selection)
+        self.assertEqual(removed, self.report_groups(result.output, "DEPLOYED")["REMOVED"])
+        self.assert_adapter_kept(result)
+
     def test_a_copy_holding_what_its_comparison_leaves_out_stays_beside_its_item_when_it_cannot_be_kept(
         self,
     ) -> None:

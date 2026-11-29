@@ -25,6 +25,7 @@ from .report import (
     ACTION_LABELS,
     DRY_RUN,
     DRY_RUN_ACTIONS,
+    HELD,
     KEPT_WITH_SKILL,
     SKIPPED_WITH_SKILL,
     Action,
@@ -49,9 +50,6 @@ DIFF_LINES_REPORTED = 40
 DIFF_CUT = "... {count}; run with --dry-run for the whole diff"
 # An unmanaged copy whose hash matches the rendered one while it holds what the hash leaves out (hashing.left_out).
 ADOPTED_LEAVING_OUT = "identical but for files the comparison leaves out, previous copy backed up"
-# An unmodified owned copy that holds what the hash leaves out, whose backup finalization keeps
-# (journal.backup_disposition), so the dry run says so as the deployment's BACKED UP and warning will.
-HELD = "holds files the comparison leaves out, previous copy backed up"
 
 
 @dataclass(frozen=True)
