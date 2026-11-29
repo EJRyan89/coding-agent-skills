@@ -1478,9 +1478,7 @@ class UntestedChangesTests(unittest.TestCase):
         # Every suite this repository holds is a path the route reads, so a lazy snapshot gives the condition it.
         matchers = [glob_matcher(pattern) for pattern in MANIFEST["conditions"]["untested-functions"]["reads"]]
         suites = [
-            path
-            for path in tracked_files()
-            if conditions.is_suite(path) and not path.startswith(conditions.FIXTURES)
+            path for path in tracked_files() if conditions.is_suite(path) and not path.startswith(conditions.FIXTURES)
         ]
         self.assertIn(f"{SKILL}/scripts/test_untested_functions.py", suites)
         self.assertEqual([], [path for path in suites if not any(matches(path) for matches in matchers)])
