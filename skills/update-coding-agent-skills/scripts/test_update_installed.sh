@@ -153,9 +153,11 @@ expect_not_deployed "release commit unreadable"
 
 # A release_tags.py that prints nothing is named as one, never with an empty reason, whether it is asked for the release
 # reaching a commit or for the releases naming the update's own pin; one that fails on stderr alone, here an import that
-# fails, is named with its stderr. Either stops the update before anything is merged or deployed.
+# fails, is named with its stderr, and one that exits nonzero printing nothing at all is named with its exit status.
+# Each stops the update before anything is merged or deployed.
 begin_case 'release_tags.py answers nothing'
 for BROKEN in "release|reaching origin/main: release_tags.py printed nothing|" \
+  "release|reaching origin/main: release_tags.py exited 3 and printed nothing|raise SystemExit(3)" \
   "main|naming the pinned commit |" \
   "release|reaching origin/main: Traceback (most recent call last): |import not_a_module_anywhere"; do
   CHANNEL=${BROKEN%%|*}

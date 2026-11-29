@@ -369,7 +369,8 @@ fi
 # carriage returns removed, and its stderr kept apart in GIT_ERRORS, so what the interpreter writes there on a good run,
 # as under PYTHONVERBOSE, is never read as part of the answer. Its exit status is the helper's. HELPER_REASON is why an
 # answer the caller cannot read was given, for a FAILED line, with any FAILED that starts it left out: what it printed,
-# as one line, followed by its stderr when it exited nonzero, or, when that is empty, that it printed nothing.
+# as one line, followed by its stderr when it exited nonzero, or, when that is empty, that it printed nothing, or that
+# it exited nonzero and printed nothing.
 HELPER_OUT=
 HELPER_REASON=
 helper() {

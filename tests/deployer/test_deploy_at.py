@@ -460,14 +460,24 @@ class DeployAtTests(DeployerTestCase):
 
     def test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin(self) -> None:
         # The race the option closes: check named the update's own pin, then the user pinned by hand, here with the
-        # tag's short name at the same commit, which records the user's ref, a short name at another commit, a tag that
-        # is not a release, or a commit. The run is refused as any run over a user's pin is, with the line the update
-        # reads as DEPLOY_PINNED, and the user's pin stays.
+        # tag's short name at the same commit, which records the user's ref, a tag that is not a release, a commit, a
+        # release's short name at another commit, or a branch. The run is refused as any run over a user's pin is,
+        # with the line the update reads as DEPLOY_PINNED, and the user's pin stays.
         git(self.source, "tag", "latest", self.release)
-        described = f"{git(self.source, 'describe', '--tags', '--always', self.release)} ({self.release})"
+        git(self.source, "tag", "v1.1.0", self.head)
+        at_release = (self.release, "Alpha at the release")
+        at_head = (self.head, "Alpha on main")
         canary = self.root / "canary"
         canary.mkdir()
-        for pin in ("v1.0.0", "refs/tags/latest", self.release):
+        pins = (
+            ("v1.0.0", *at_release),
+            ("refs/tags/latest", *at_release),
+            (self.release, *at_release),
+            ("v1.1.0", *at_head),
+            ("main", *at_head),
+        )
+        for pin, commit, alpha in pins:
+            described = f"{git(self.source, 'describe', '--tags', '--always', commit)} ({commit})"
             with self.subTest(pin=pin):
                 self.deploy_ok("--all", "--at", "refs/tags/v1.0.0", "--unpin", "--canary-home", str(canary))
                 self.deploy_ok("--all", "--at", pin, "--canary-home", str(canary))
@@ -489,9 +499,9 @@ class DeployAtTests(DeployerTestCase):
                 )
                 self.assertNotIn("Rendered and validated", result.output)
                 entry = self.canary_entry(canary)
-                self.assertEqual((self.release, pin), (entry["source_commit"], entry["source_ref"]))
+                self.assertEqual((commit, pin), (entry["source_commit"], entry["source_ref"]))
                 skill = canary / ".claude" / "skills" / "alpha" / "SKILL.md"
-                self.assertIn("Alpha at the release", skill.read_text(encoding="utf-8"))
+                self.assertIn(alpha, skill.read_text(encoding="utf-8"))
         self.deploy_ok("--all", "--at", "v1.0.0")
         self.deploy_fails("--all", "--dry-run", "--unpin-release", pattern="without --unpin")
         self.assert_pinned_at_the_release()
