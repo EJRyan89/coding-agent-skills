@@ -1721,13 +1721,42 @@ class LanguageGuidanceTests(PlanFixture):
             self.text("generic-review.prompt.md"),
         )
 
-    def test_guidance_that_cannot_be_read_fails_the_plan_before_any_work_file(self) -> None:
-        missing = rl.Language("private:language/sql", self.root / "gone.md", 1, (r"\.sql$",), ())
+    def test_guidance_that_is_not_text_fails_the_plan_before_any_work_file(self) -> None:
+        # The map's read refuses such a file; a language a caller builds itself is held to the same rule.
+        broken = rl.Language("private:language/sql", self.root / "sql.md", b"\xff\xfe", (r"\.sql$",), ())
         self.diff("db/Procs.sql")
-        error, message = self.refused(None, languages=[missing])
+        error, message = self.refused(None, languages=[broken])
         self.assertIs(rs.SpecialistError, error)
-        self.assertTrue(message.startswith("Language guidance <root>/gone.md cannot be read: "), message)
+        self.assertEqual("Language guidance <root>/sql.md is not UTF-8 text", message)
         self.assertEqual([], self.work_files())
+
+    def test_two_roles_reviewing_files_of_one_language_embed_the_same_block_named_once(self) -> None:
+        # The map's read holds the bytes, so every role given a language embeds the same ones, and the plan names the
+        # file once whatever the number of roles.
+        reference, part, entry = shipped("csharp")
+        generated = {**TOOLS, "include": ["^src/Generated/"]}
+        files = {**{k: v for k, v in REVIEWER_FILES.items() if k != "agents/compat.md"}, "agents/tools.md": "Tools\n"}
+        result = self.build_languages(
+            self.reviewer(manifest(DB, CSHARP, generated, language_guidance=["suite:csharp"]), files=files)
+        )
+        given = [r["id"] for r in result["roles"] if r.get("language_guidance") == [reference]]
+        self.assertEqual(["csharp-review", "tools-review"], given)
+        self.assertEqual({reference: entry}, result["language_guidance"])
+        plan_file = json.loads((self.work / "plan.json").read_text(encoding="utf-8"))
+        self.assertEqual([reference], list(plan_file["language_guidance"]))
+        embedded = [self.text(f"{identity}.prompt.md").count(part) for identity in given]
+        self.assertEqual([1, 1], embedded)
+
+    def test_a_file_a_language_excludes_gives_its_role_no_block(self) -> None:
+        include, exclude = (r"\.cs$",), ("/Generated/",)
+        language = rl.Language("private:language/cs", self.root / "cs.md", b"# C#\n", include, exclude)
+        for changed, given in (("src/Generated/G.cs", False), ("src/A.cs", True)):
+            with self.subTest(changed=changed):
+                shutil.rmtree(self.work, ignore_errors=True)
+                self.diff(changed)
+                result = self.build(None, languages=[language])
+                self.assertEqual(given, "language_guidance" in result)
+                self.assertEqual(given, "<<< private:language/cs >>>" in self.text("generic-review.prompt.md"))
 
     def test_guidance_over_one_role_s_total_fails_the_plan_before_any_work_file(self) -> None:
         folder = self.root / "large guidance"

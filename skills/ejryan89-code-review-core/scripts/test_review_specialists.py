@@ -1469,7 +1469,7 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         # A specialist's introduction names its only instructions, so guidance embedded in its prompt is named there
         # too, never left to contradict it; without guidance each introduction is as before.
         request = {"repository": "example/one", "mode": "initial", "pull_request": {}, "source_snapshot": {"root": "S"}}
-        language = rl.Language("suite:language/python", Path("python.md"), 4, (r"\.py$",), ())
+        language = rl.Language("suite:language/python", Path("python.md"), b"Rule", (r"\.py$",), ())
         given = [rl.Guidance(language, "Rule", "0" * 64, 4)]
         suite = {"profile": "suite:design-review", "instructions": "C:/core/references/design-reviewer.md"}
         cases: tuple[tuple[dict[str, str], list[rl.Guidance], str], ...] = (

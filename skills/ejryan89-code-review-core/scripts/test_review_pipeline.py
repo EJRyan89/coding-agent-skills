@@ -8029,6 +8029,44 @@ class LanguageGuidanceRunTests(PipelineFixture):
                     str(raised.exception),
                 )
 
+    def test_a_guidance_root_overlapping_the_archive_s_mirror_is_refused(self) -> None:
+        mirror = self.root / "mirror"
+        for root, overlaps in ((mirror / "guidance", True), (self.root / "beside the mirror", False)):
+            with self.subTest(root=root):
+                self.configure(local_mirror_root=str(mirror), language_guidance_root=str(root))
+                if not overlaps:
+                    # Admitted: the folder is read, and its missing map is what fails the review.
+                    with self.assertRaises(review_run.PipelineError) as raised:
+                        self.prepare(force=True)
+                    self.assertTrue(str(raised.exception).startswith("Language map "), str(raised.exception))
+                    continue
+                with self.assertRaises(review_run.PipelineError) as raised:
+                    self.prepare(force=True)
+                self.assertEqual(
+                    f"language_guidance_root {root} overlaps the archive's mirror, {mirror.resolve()}; keep the "
+                    "guidance in a folder outside it",
+                    str(raised.exception),
+                )
+
+    def test_a_configured_guidance_file_that_is_not_text_fails_a_review_no_changed_file_selects_it_for(self) -> None:
+        # Every guidance file is read with its map, so whether a review refuses never depends on which files the pull
+        # request changes: the fixture changes a Python file, and the bad guidance is for SQL.
+        folder = self.root / "private guidance"
+        folder.mkdir()
+        (folder / "sql.md").write_bytes(b"\xff\xfe")
+        (folder / review_languages.LANGUAGE_MAP).write_text(
+            json.dumps({"schema_version": 1, "languages": {"sql": {"guidance": "sql.md", "include": ["\\.sql$"]}}}),
+            encoding="utf-8",
+        )
+        self.configure(language_guidance_root=str(folder))
+        with self.assertRaises(review_run.PipelineError) as raised:
+            self.prepare(force=True)
+        self.assertEqual(
+            f"{folder / review_languages.LANGUAGE_MAP}.languages.sql.guidance names {folder / 'sql.md'}, which is not "
+            "UTF-8 text",
+            str(raised.exception),
+        )
+
     def test_a_guidance_root_overlapping_the_run_is_refused_before_its_snapshot_is_written(self) -> None:
         # A folder in the run's snapshot would hold what the pull request's author wrote, as trusted guidance.
         run = self.root / "runs" / "one"

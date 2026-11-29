@@ -7,9 +7,10 @@ manifest receives none unless it names suite languages in `language_guidance`.
 
 Guidance is trusted instructions, never pull-request input. Every read of a map or a guidance file goes through
 `_contained_bytes`: the path, its links followed, must lie in its folder and be a regular file within its bound before
-anything opens it, and the file opened must be the one examined. Prepare reads each guidance file once, embeds the
-text of the bytes it read, and records their hash, which every later step holds the file to, as it holds the generic
-reviewer's instructions. Nothing here changes what a reviewer may read or run.
+anything opens it, and the file opened must be a regular file and the one examined. Each guidance file is read
+once, when its map is read, and every prompt embeds the text of those bytes, whose hash prepare records and every
+later step holds the file to, as it holds the generic reviewer's instructions. Nothing here changes what a reviewer
+may read or run.
 """
 
 from __future__ import annotations
@@ -66,19 +67,23 @@ READ = FieldReader(LanguageFieldError)
 
 @dataclass(frozen=True)
 class Language:
-    """One language's guidance: its record reference, the file and its size in bytes when the map was read, and the
-    patterns of the changed files it applies to, regular expressions searched in a path as a specialist's `include`
-    and `exclude` are."""
+    """One language's guidance: its record reference, the file and the bytes read from it when the map was read,
+    which every prompt that embeds it is given, and the patterns of the changed files it applies to, regular
+    expressions searched in a path as a specialist's `include` and `exclude` are."""
 
     reference: str
     path: Path
-    size: int
+    content: bytes
     include: tuple[str, ...]
     exclude: tuple[str, ...]
 
     @property
     def name(self) -> str:
         return self.reference.rsplit("/", 1)[1]
+
+    @property
+    def size(self) -> int:
+        return len(self.content)
 
 
 @dataclass(frozen=True)
@@ -125,13 +130,23 @@ def _contained(path: Path, folder: Path, limit: int, what: str) -> tuple[Path, o
     return resolved, status
 
 
-def _contained_bytes(path: Path, folder: Path, limit: int, what: str) -> bytes:
-    """The bytes of the file `_contained` admits, read only from the file it examined and only up to `limit` bytes
-    and one more, so a file swapped or grown after the examination is refused rather than read whole."""
+# How the file `_contained` admits is opened: read-only, in binary on Windows, and on POSIX without waiting, so a
+# pipe swapped in after the examination opens at once and is refused by the status of what was opened, never held
+# open waiting for a writer. Each flag the platform lacks is no flag.
+OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+
+
+def _contained_bytes(path: Path, folder: Path, limit: int, what: str) -> tuple[bytes, os.stat_result]:
+    """The bytes of the file `_contained` admits, with the status of the file opened: read only from a regular file
+    that is the one examined, and only up to `limit` bytes and one more, so a file swapped, made a pipe, or grown after
+    the examination is refused rather than read."""
     resolved, examined = _contained(path, folder, limit, what)
     try:
-        with resolved.open("rb") as stream:
+        descriptor = os.open(resolved, OPEN_FLAGS)
+        with os.fdopen(descriptor, "rb") as stream:
             opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                raise LanguageError(f"{what} {path} is not a regular file")
             if (opened.st_dev, opened.st_ino) != (examined.st_dev, examined.st_ino):
                 raise LanguageError(f"{what} {path} changed while it was read")
             data = stream.read(limit + 1)
@@ -139,14 +154,14 @@ def _contained_bytes(path: Path, folder: Path, limit: int, what: str) -> bytes:
         raise LanguageError(f"{what} {path} cannot be read: {exc}") from exc
     if len(data) > limit:
         raise LanguageError(f"{what} {path} is larger than {limit} bytes")
-    return data
+    return data, opened
 
 
 def _map_entries(folder: Path) -> tuple[str, dict[str, Any]]:
     """The map's path as its fields name it, and its languages, once it is a contained file of at most MAP_BYTES
     holding the map's shape."""
     map_path = folder / LANGUAGE_MAP
-    data = _contained_bytes(map_path, folder, MAP_BYTES, "Language map")
+    data, _ = _contained_bytes(map_path, folder, MAP_BYTES, "Language map")
     try:
         value = json_reader.loads(data.decode("utf-8-sig"))
     except json_reader.CONTENT_ERRORS as exc:
@@ -164,11 +179,13 @@ def read_languages(folder: Path, prefix: str) -> list[Language]:
     """The languages `folder`'s map names, in its order, each referenced under `prefix`. A map that is missing,
     unreadable, or of any other shape, and a guidance file it names that is not a regular file of the folder within
     GUIDANCE_BYTES, a link that leads out of it included, or that another of its languages names too, are refused,
-    naming the map: a configured folder that cannot be read never reviews as one with no guidance. Only the map is
-    read here; a guidance file's text is read when a review selects its language."""
+    naming the map: a configured folder that cannot be read never reviews as one with no guidance. Every guidance
+    file is read here, once, and must be UTF-8, so whether a review's guidance can be read never depends on which
+    files a pull request changes; each prompt embeds the bytes read here. Two languages name one file when the files
+    opened are one, a link or a hard link to it included."""
     where, entries = _map_entries(folder)
     languages: list[Language] = []
-    named: dict[Path, str] = {}
+    named: dict[tuple[int, int], str] = {}
     for name, entry in entries.items():
         field = f"{where}.languages.{name}"
         if not LANGUAGE_NAME.fullmatch(name):
@@ -184,15 +201,19 @@ def read_languages(folder: Path, prefix: str) -> list[Language]:
             f"{field}.guidance names a file the folder does not hold: {path}",
             f"{field}.guidance names {path}, which",
         )
-        resolved, status = _contained(path, folder, GUIDANCE_BYTES, f"{field}.guidance")
-        if (other := named.get(resolved)) is not None:
-            raise LanguageError(f"{field}.guidance names the file language {other} names, {resolved}")
-        named[resolved] = name
+        content, opened = _contained_bytes(path, folder, GUIDANCE_BYTES, f"{field}.guidance")
+        try:
+            content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise LanguageError(f"{field}.guidance names {path}, which is not UTF-8 text") from exc
+        if (other := named.get((opened.st_dev, opened.st_ino))) is not None:
+            raise LanguageError(f"{field}.guidance names the file language {other} names, {path}")
+        named[(opened.st_dev, opened.st_ino)] = name
         languages.append(
             Language(
                 reference(prefix, name),
                 path,
-                status.st_size,
+                content,
                 _patterns(entry["include"], f"{field}.include", required=True),
                 _patterns(entry.get("exclude", []), f"{field}.exclude", required=False),
             )
@@ -242,21 +263,20 @@ def opted_in(languages: Sequence[Language], names: Iterable[str]) -> list[Langua
 
 
 def read_guidance(language: Language) -> Guidance:
-    """The guidance file's text, read once through `_contained_bytes` from its map's folder, with the hash and the
-    number of the bytes read: at most GUIDANCE_BYTES of UTF-8."""
-    path = language.path
-    content = _contained_bytes(path, path.parent, GUIDANCE_BYTES, "Language guidance")
+    """The guidance the map's read took from the file, as a prompt embeds it, with the hash and the number of those
+    bytes: nothing is read again, so every role given it embeds the same bytes, which the run then pins."""
+    content = language.content
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise LanguageError(f"Language guidance {path} is not UTF-8 text") from exc
+        raise LanguageError(f"Language guidance {language.path} is not UTF-8 text") from exc
     return Guidance(language, text, hashlib.sha256(content).hexdigest(), len(content))
 
 
 def bounded(role: str, guidance: Sequence[Guidance]) -> None:
     """Refuse guidance for one role whose files come to more than ROLE_GUIDANCE_BYTES in all, naming the role and
-    each language, rather than cut any of it. The languages a review loads already fit together, so this holds only
-    when a file grew between the map's read and its own."""
+    each language, rather than cut any of it. The languages `available_languages` loads already fit together, so
+    this holds only for languages a caller gives the plan another way."""
     total = sum(given.size for given in guidance)
     if total > ROLE_GUIDANCE_BYTES:
         references = ", ".join(given.language.reference for given in guidance)
@@ -299,6 +319,6 @@ def verify_guidance(recorded: Mapping[str, str], applied: Mapping[str, str]) -> 
         expected = recorded.get(reference_name)
         if expected is None:
             raise LanguageError(f"Prepare recorded no hash of language guidance {reference_name}: {path}")
-        content = _contained_bytes(path, path.parent, GUIDANCE_BYTES, f"Language guidance {reference_name}")
+        content, _ = _contained_bytes(path, path.parent, GUIDANCE_BYTES, f"Language guidance {reference_name}")
         if hashlib.sha256(content).hexdigest() != expected:
             raise LanguageError(f"Language guidance does not match its hash at prepare: {path}")

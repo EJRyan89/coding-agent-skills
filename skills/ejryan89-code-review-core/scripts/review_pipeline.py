@@ -417,13 +417,17 @@ class ReviewerDefaults(NamedTuple):
 
 def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
     """The configured `language_guidance_root` with its links followed, refused when it is, holds, or lies in the run,
-    whose snapshot holds what the pull request's author wrote, or the review archive: a guidance file there could be
-    the author's. Checked before anything of the pull request is written, and the folder is read from this path."""
+    whose snapshot holds what the pull request's author wrote, the review archive, or its configured mirror: a
+    guidance file there could be the author's. Checked before anything of the pull request is written, and the folder
+    is read from this path."""
     configured = config.get("language_guidance_root")
     if configured is None:
         return None
     root = resolved_path(Path(configured))
-    for what, other in (("the run", run), ("the review archive", Path(config["archive_root"]))):
+    places = [("the run", run), ("the review archive", Path(config["archive_root"]))]
+    if config.get("local_mirror_root") is not None:
+        places.append(("the archive's mirror", Path(config["local_mirror_root"])))
+    for what, other in places:
         held = resolved_path(other)
         if within(root, held) or within(held, root):
             raise PipelineError(
@@ -437,8 +441,8 @@ def _languages(kind: str, root: Path | None) -> list[Language]:
     own; the suite's for a specialists manifest, which applies those it names; and for the generic reviewer, a
     repository's that falls back to it included, the suite's and those of `root`, the configured
     `language_guidance_root` as `_guidance_root` admitted it. A map that cannot be read, or a guidance file it names
-    that is not a contained regular file within its bound, fails the review; a guidance file's text is read only when
-    a role's files select its language, so a file that cannot be read fails only a review that selects it."""
+    that cannot be read, is not a contained regular file within its bound, or is not UTF-8, fails the review: every
+    guidance file is read with its map, so whether the review refuses never depends on the files it changes."""
     if kind == "entrypoint":
         return []
     try:
