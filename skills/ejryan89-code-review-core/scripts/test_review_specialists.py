@@ -182,6 +182,100 @@ class ManifestTests(unittest.TestCase):
         ):
             validate_adapter_manifest(sharing("yes"))
 
+    def test_size_effort_is_kept_only_when_given_and_a_malformed_one_is_refused(self) -> None:
+        # A size effort names the effort to use above a threshold on added lines, on the longest new file, or
+        # both. It is refused when it sets neither, names an unknown field or effort, or would not raise the
+        # specialist's own effort.
+        field = "specialists-manifest.specialists[1].size_effort"
+        lines = "must be an integer from 1 to 1000000, found"
+
+        def sized(value: object, **settings: object) -> dict[str, Any]:
+            given = manifest()
+            given["specialists"][1] = {**given["specialists"][1], "size_effort": value, **settings}
+            validated: dict[str, Any] = validate_adapter_manifest(given)["specialists"][1]
+            return validated
+
+        self.assertNotIn("size_effort", validate_adapter_manifest(manifest())["specialists"][1])
+        self.assertNotIn("size_effort", sized(None))
+        self.assertEqual(
+            {"added_lines": 400, "effort": "high"}, sized({"added_lines": 400, "effort": "high"})["size_effort"]
+        )
+        self.assertEqual(
+            {"new_file_lines": 1, "effort": "max"}, sized({"new_file_lines": 1, "effort": "max"})["size_effort"]
+        )
+        both = {"added_lines": 1_000_000, "new_file_lines": 150, "effort": "xhigh"}
+        self.assertEqual(both, sized(both, effort="high")["size_effort"])
+        efforts = '"high", "low", "max", "medium", "xhigh"'
+        for value, settings, message in (
+            ("high", {}, f'{field} must be an object or null, found string "high"'),
+            ({"effort": "high"}, {}, f"{field} needs added_lines or new_file_lines"),
+            ({"added_lines": 10}, {}, f"{field} must be an object with field effort, found an object without it"),
+            (
+                {"added_lines": 10, "effort": "high", "files": 3},
+                {},
+                f'{field} must be an object of known fields, found unknown field "files"',
+            ),
+            ({"added_lines": 0, "effort": "high"}, {}, f"{field}.added_lines {lines} integer 0"),
+            ({"new_file_lines": 1_000_001, "effort": "high"}, {}, f"{field}.new_file_lines {lines} integer 1000001"),
+            ({"added_lines": True, "effort": "high"}, {}, f"{field}.added_lines {lines} boolean true"),
+            ({"added_lines": None, "effort": "high"}, {}, f"{field}.added_lines {lines} null"),
+            (
+                {"added_lines": 10, "effort": "fast"},
+                {},
+                f'{field}.effort must be one of {efforts}, found string "fast"',
+            ),
+            ({"added_lines": 10, "effort": None}, {}, f"{field}.effort must be one of {efforts}, found null"),
+            (
+                {"added_lines": 10, "effort": "high"},
+                {"effort": "high"},
+                f"{field}.effort must be above the specialist's effort, high",
+            ),
+            (
+                {"added_lines": 10, "effort": "medium"},
+                {"effort": "xhigh"},
+                f"{field}.effort must be above the specialist's effort, xhigh",
+            ),
+        ):
+            with self.subTest(value=value, settings=settings):
+                with self.assertRaises(RuntimeContractError) as raised:
+                    sized(value, **settings)
+                self.assertEqual(message, str(raised.exception))
+
+    def test_a_size_effort_applies_above_either_threshold_over_the_roles_own_files(self) -> None:
+        # The added lines are counted over the files given, never the whole change, and only a new file counts
+        # toward the longest new file. A count equal to a threshold is not above it.
+        def block(path: str, added: int, *, new: bool) -> str:
+            header = f"diff --git a/{path} b/{path}\n" + (
+                f"new file mode 100644\n--- /dev/null\n+++ b/{path}\n" if new else f"--- a/{path}\n+++ b/{path}\n"
+            )
+            hunk = f"@@ -{0 if new else 1},0 +1,{added} @@\n"
+            return header + hunk + "".join(f"+line {number}\n" for number in range(added))
+
+        diff = rs.parse_unified_diff(
+            block("src/a.cs", 5, new=False) + block("src/New.cs", 12, new=True) + block("src/Big.cs", 30, new=False)
+        )
+        self.assertEqual([5, 12, 30], [len(entry["added"]) for entry in diff.values()])
+
+        def effort(size_effort: dict[str, Any] | None, files: list[str]) -> str | None:
+            specialist: dict[str, Any] = {"id": "csharp-review"}
+            if size_effort is not None:
+                specialist["size_effort"] = size_effort
+            return rs.size_effort(specialist, files, diff)
+
+        lines = {"added_lines": 17, "effort": "high"}
+        self.assertIsNone(effort(lines, ["src/a.cs", "src/New.cs"]))
+        self.assertEqual("high", effort(lines, ["src/a.cs", "src/New.cs", "src/Big.cs"]))
+        self.assertEqual("high", effort({**lines, "added_lines": 16}, ["src/a.cs", "src/New.cs"]))
+        self.assertIsNone(effort(lines, []))
+        longest = {"new_file_lines": 11, "effort": "xhigh"}
+        self.assertEqual("xhigh", effort(longest, ["src/New.cs"]))
+        self.assertIsNone(effort({**longest, "new_file_lines": 12}, ["src/New.cs"]))
+        self.assertIsNone(effort(longest, ["src/Big.cs"]), "a modified file is no new file, however much it adds")
+        either = {"added_lines": 100, "new_file_lines": 11, "effort": "max"}
+        self.assertEqual("max", effort(either, ["src/New.cs"]))
+        self.assertIsNone(effort(either, ["src/a.cs", "src/Big.cs"]))
+        self.assertIsNone(effort(None, ["src/a.cs", "src/New.cs", "src/Big.cs"]))
+
     def test_title_types_and_inputs_are_kept_only_when_given_each_in_its_catalogue_s_order(self) -> None:
         def specialist(**settings: object) -> dict[str, Any]:
             given = manifest()

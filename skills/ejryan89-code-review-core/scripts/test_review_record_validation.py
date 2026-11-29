@@ -332,6 +332,11 @@ ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
         )
     ],
     ("reads not recorded", _record, _set((*REVIEW, "reviewers"), [REVIEWER])),
+    # The reasoning effort a reviewer was started at, absent where none reached it.
+    *[
+        (f"reviewer effort {effort}", _record, _set((*REVIEW, "reviewers"), [{**REVIEWER, "effort": effort}]))
+        for effort in ("low", "medium", "high", "xhigh", "max")
+    ],
     ("coverage without uncovered files", _record, _set((*REVIEW, "coverage"), {"unavailable_sources": []})),
     # A version 1 record, written before unreviewed files were recorded, is still read, as is a version 2 one.
     ("version 2 record", _record, _set(("schema_version",), 2)),
@@ -1383,6 +1388,15 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         _wrong("record.review.reviewers[0].searches", f"{COUNT} or null", -1),
     ),
+    *[
+        (
+            f"effort {value!r}",
+            _set((*REVIEW, "reviewers"), [{**REVIEWER, "effort": value}]),
+            F,
+            'record.review.reviewers[0].effort must be one of "high", "low", "max", "medium", "xhigh", found ' + found,
+        )
+        for value, found in (("fast", 'string "fast"'), (None, "null"), ("", 'string ""'), ("High", 'string "High"'))
+    ],
     ("patches", _set((*REVIEW, "patches"), {}), R, "Review patches must be a non-empty object"),
     ("verdict", _set((*REVIEW, "verdict"), "MAYBE"), F, _wrong("record.review.verdict", VERDICT_KIND, "MAYBE")),
     ("coverage", _set((*REVIEW, "coverage"), []), F, "record.review.coverage must be an object, found an array"),

@@ -3123,6 +3123,17 @@ class InlineReviewTests(PipelineFixture):
         self.assertEqual("subagents", subagents["review"]["dispatch"])
         self.assertEqual(record_shape(subagents), record_shape(inline))
 
+    def test_an_inline_reviewer_records_no_effort_since_it_works_at_the_sessions(self) -> None:
+        # The record names the effort a reviewer was started at, and an inline role is started at none.
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        write_config({**config, "reviewer_effort": "high"}, self.config_path)
+        run = self.prepare_inline()
+        self.work_inline(run)
+        self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+        reviewers = archived_record(self.archive, 12)["review"]["reviewers"]
+        self.assertEqual([], [reviewer["id"] for reviewer in reviewers if "effort" in reviewer])
+        self.assertEqual(["python-reviewer", "generic-review"], [reviewer["id"] for reviewer in reviewers])
+
     def test_an_inline_reviewers_reads_are_recorded_as_unknown_not_zero(self) -> None:
         # No guard holds the session that works an inline role, so nothing counts what it reads.
         run = self.prepare_inline()
@@ -3773,9 +3784,9 @@ class CopilotHostTests(PipelineFixture):
 class ProfileModelTests(PipelineFixture):
     """A specialist profile's `model` is applied when its reviewer starts, natively and in a Workflow."""
 
-    def trusted_profile(self, header: str, **settings: str | None) -> str:
+    def trusted_profile(self, header: str, **settings: Any) -> str:
         """A trusted commit, off the base, whose specialist profile carries this frontmatter and whose manifest gives
-        the specialist these optional settings (model, effort), null included."""
+        the specialist these optional settings (model, effort, size_effort), null included."""
         git(self.checkout, "switch", "-c", "trusted", self.base)
         manifest = json.loads(json.dumps(SPECIALIST_MANIFEST))
         manifest["specialists"][0].update(settings)
@@ -3791,6 +3802,67 @@ class ProfileModelTests(PipelineFixture):
         git(self.checkout, "switch", "feature")
         self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
         return trusted
+
+    def reviewed_efforts(
+        self, effort: str | None, size_effort: dict[str, Any]
+    ) -> tuple[list[str], dict[str, str | None]]:
+        """Prepare, check, and finalize a review whose python specialist has this effort and size effort, under a
+        configured reviewer_effort of high: prepare's EFFORT lines, and the effort each reviewer's record names."""
+        self.trusted_profile("", effort=effort, size_effort=size_effort)
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        write_config({**config, "reviewer_effort": "high"}, self.config_path)
+        code, out, err = self.run_main("prepare", "--pull", SELECTOR)
+        self.assertEqual(0, code, err)
+        lines = out.splitlines()
+        run = Path(lines[0].removeprefix(f"RUN {SELECTOR} "))
+        state = json.loads((run / review_run.RUN_FILE).read_text(encoding="utf-8"))
+        _, _, workflow = workflow_output(self.run_main("workflow", "--run", str(run))[1])
+        self.assertEqual(
+            [role["effort"] for role in state["roles"]],
+            [role["effort"] for role in workflow],
+            "a Workflow agent starts at the effort a native subagent does",
+        )
+        for role in state["roles"]:
+            self.write_role_result(role)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+        reviewers = archived_record(self.archive, 12)["review"]["reviewers"]
+        return [line for line in lines if line.startswith("EFFORT ")], {
+            reviewer["id"]: reviewer.get("effort") for reviewer in reviewers
+        }
+
+    def route_line(self) -> str:
+        code, out, err = self.run_main("validate-reviewer", "--repository", REPOSITORY, "--pull", "12")
+        self.assertEqual(0, code, err)
+        return next(line for line in out.splitlines() if line.startswith("ROUTE python-review "))
+
+    def test_a_small_change_is_reviewed_at_the_base_effort_and_the_record_names_it(self) -> None:
+        # The feature adds two lines to app/service.py, below the size effort's threshold, so the specialist
+        # starts at its own effort and the generic reviewer at the configured one; each record names its effort.
+        efforts, recorded = self.reviewed_efforts("low", {"added_lines": 20, "effort": "xhigh"})
+        self.assertEqual([f"EFFORT {SELECTOR} python-review low", f"EFFORT {SELECTOR} generic-review high"], efforts)
+        self.assertEqual({"python-review": "low", "generic-review": "high"}, recorded)
+        self.assertEqual("ROUTE python-review files=1 effort=low", self.route_line())
+        report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
+        self.assertIn("| `python-review` | Python | fixture&#45;model (low effort) | 1 |", report)
+
+    def test_a_large_change_is_reviewed_at_the_size_effort_and_the_record_names_it(self) -> None:
+        # A new python file of thirty lines puts the specialist's own files over the threshold, so it starts at
+        # the size effort; the generic reviewer, which has no size effort, stays at the configured one.
+        self.push({"app/report.py": "".join(f"VALUE_{number} = {number}\n" for number in range(30))})
+        efforts, recorded = self.reviewed_efforts("low", {"added_lines": 20, "effort": "xhigh"})
+        self.assertEqual([f"EFFORT {SELECTOR} python-review xhigh", f"EFFORT {SELECTOR} generic-review high"], efforts)
+        self.assertEqual({"python-review": "xhigh", "generic-review": "high"}, recorded)
+        self.assertEqual("ROUTE python-review files=2 effort=xhigh", self.route_line())
+
+    def test_a_size_effort_never_lowers_the_configured_effort(self) -> None:
+        # A specialist without its own effort is based on the configured reviewer_effort, high here, so a
+        # size effort of medium leaves it there rather than lowering it.
+        self.push({"app/report.py": "".join(f"VALUE_{number} = {number}\n" for number in range(30))})
+        efforts, recorded = self.reviewed_efforts(None, {"new_file_lines": 10, "effort": "medium"})
+        self.assertEqual([f"EFFORT {SELECTOR} python-review high", f"EFFORT {SELECTOR} generic-review high"], efforts)
+        self.assertEqual({"python-review": "high", "generic-review": "high"}, recorded)
+        self.assertEqual("ROUTE python-review files=2 effort=high", self.route_line())
 
     def test_the_manifest_model_and_effort_win_for_that_specialist(self) -> None:
         # Settings for one specialist beat general ones: the manifest's model beats the profile's, and its effort

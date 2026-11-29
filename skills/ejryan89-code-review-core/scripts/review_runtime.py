@@ -46,6 +46,7 @@ from github_remote import github_repository
 from link_probe import is_link_or_junction
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
 from review_config import (
+    REVIEWER_EFFORT_ORDER,
     REVIEWER_EFFORTS,
     REVIEWER_MODELS,
     ConfigurationError,
@@ -191,7 +192,13 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # its files, and a title of another type takes no file's review away.
 # `inputs` names the pull-request texts the specialist is given, from PULL_REQUEST_INPUTS; without it the specialist
 # is given DEFAULT_PULL_REQUEST_INPUTS. One without `comments` shares its files, so it owns no comment to disposition.
-OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs"}
+# `size_effort` raises the specialist's effort for a large change: its `effort` applies when the files the specialist
+# reviews add more lines in all than its `added_lines`, or one of them is a new file adding more than its
+# `new_file_lines`. It names at least one threshold, and its effort ranks above the specialist's own `effort`; a
+# reviewer then starts at the higher of it and the effort it would have started at without it.
+OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs", "size_effort"}
+SIZE_EFFORT_THRESHOLDS = ("added_lines", "new_file_lines")
+MAX_SIZE_THRESHOLD = 1_000_000
 PULL_REQUEST_INPUTS = ("description", "comments", "closing-issues")
 DEFAULT_PULL_REQUEST_INPUTS = ("description", "comments")
 # The runtimes whose native delegation starts a subagent on one of MODEL_ALIASES. Codex's takes only its own model
@@ -547,6 +554,26 @@ def _pull_request_inputs(specialist: dict[str, Any], path: str, *, shares: bool)
     return settings
 
 
+def _size_effort(value: object, path: str, effort: str | None) -> dict[str, Any]:
+    """A specialist's `size_effort`, as `{"size_effort": {...}}` with only the thresholds it gives, or nothing when
+    the manifest leaves it out or null. Its effort must rank above the specialist's own `effort`, which it would
+    otherwise never raise."""
+    given = READ.optional(READ.json_object, value, path, required={"effort"}, optional=SIZE_EFFORT_THRESHOLDS)
+    if given is None:
+        return {}
+    raised = READ.one_of(given["effort"], f"{path}.effort", REVIEWER_EFFORTS)
+    size: dict[str, Any] = {
+        name: READ.integer(given[name], f"{path}.{name}", minimum=1, maximum=MAX_SIZE_THRESHOLD)
+        for name in SIZE_EFFORT_THRESHOLDS
+        if name in given
+    }
+    if not size:
+        raise RuntimeContractError(f"{path} needs {' or '.join(SIZE_EFFORT_THRESHOLDS)}")
+    if effort is not None and REVIEWER_EFFORT_ORDER.index(raised) <= REVIEWER_EFFORT_ORDER.index(effort):
+        raise RuntimeContractError(f"{path}.effort must be above the specialist's effort, {effort}")
+    return {"size_effort": {**size, "effort": raised}}
+
+
 def specialist_inputs(specialist: dict[str, Any]) -> tuple[str, ...]:
     """The pull-request texts a validated specialist, or a planned role, is given."""
     return tuple(specialist.get("inputs", DEFAULT_PULL_REQUEST_INPUTS))
@@ -602,6 +629,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
                 **({"effort": effort} if effort is not None else {}),
                 **({"shares_files": True} if shares else {}),
                 **_pull_request_inputs(specialist, path, shares=bool(shares)),
+                **_size_effort(specialist.get("size_effort"), f"{path}.size_effort", effort),
             }
         )
     return {
