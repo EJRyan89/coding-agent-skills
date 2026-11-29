@@ -220,7 +220,10 @@ class RefusalTests(unittest.TestCase):
             ):
                 with (
                     self.subTest(block=block),
-                    self.assertRaisesRegex(FrontmatterError, "^key: .*a `#` after a blank YAML reads as text"),
+                    self.assertRaisesRegex(
+                        FrontmatterError,
+                        "^key: a `#` after a blank YAML reads as text, not a comment, is not supported$",
+                    ),
                 ):
                     parse(block).value("key")
         # The nearest forms each reader reads: a `#` after spaces and a tab, and one inside a value's text.
@@ -229,6 +232,8 @@ class RefusalTests(unittest.TestCase):
             "key:\n  - a\n  \t# between\n  - b": ["a", "b"],
             "key: foo\n   # x": "foo",
             "key: foo\u00a0# x": "foo\u00a0# x",
+            # A letter before `#` is no blank, so the line is the value's text.
+            "key:\n  X# x\n  value": "X# x value",
         }
         for block, expected in cases.items():
             with self.subTest(block=block):
@@ -238,7 +243,13 @@ class RefusalTests(unittest.TestCase):
         # After a quoted scalar's closing quote, a line whose `#` follows U+00A0 or U+3000 is text YAML refuses there,
         # where str.strip made it a comment; a `#` inside the quotes is the value's own text, never a comment.
         for blank in ("\u00a0", "\u3000"):
-            for block in (f'key: "a"\n  {blank}# x', f"key: 'a'\n  {blank}# x", f'key:\n  "a"\n  {blank}# x'):
+            # A backslash ending a line inside double quotes escapes the line break, so the quote stays open.
+            for block in (
+                f'key: "a"\n  {blank}# x',
+                f"key: 'a'\n  {blank}# x",
+                f'key:\n  "a"\n  {blank}# x',
+                f'key: "a\\\n  b"\n  {blank}# x',
+            ):
                 with (
                     self.subTest(block=block),
                     self.assertRaisesRegex(FrontmatterError, "^key: .*a `#` after a blank YAML reads as text"),

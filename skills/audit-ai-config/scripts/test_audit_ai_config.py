@@ -1702,6 +1702,9 @@ class CopilotConfigurationTests(unittest.TestCase):
             "---\nname: d\n  \t# x\n---\n": [],
             "---\nname:\n  \t# x\n  - a\n---\n": [],
             "---\nname:\n  - a\n  \t# x\n  - b\n---\n": [],
+            "---\n  # x\nname: d\n---\n": [],
+            # A letter before `#` is no blank, so the line is an entry the reader cannot read.
+            "---\nname: d\nX# x\n---\n": [3],
         }
         skill = self.root / ".github/skills/demo/SKILL.md"
         skill.parent.mkdir(parents=True)
@@ -1718,6 +1721,8 @@ class CopilotConfigurationTests(unittest.TestCase):
                 skill.write_text(text, encoding="utf-8")
                 values, found = audit._frontmatter(self.root, skill)
                 self.assertEqual(("\u00a0# x", []), (values["description"], found))
+        skill.write_text("---\nname:\n  X# x\n---\n", encoding="utf-8")
+        self.assertEqual("X# x", audit._frontmatter(self.root, skill)[0]["name"])
         skill.write_text("---\nname: d\ndescription: # x\n---\n", encoding="utf-8")
         self.assertEqual("", audit._frontmatter(self.root, skill)[0]["description"])
         skill.write_text("---\nname: d\n\u00a0# x\n---\n", encoding="utf-8")

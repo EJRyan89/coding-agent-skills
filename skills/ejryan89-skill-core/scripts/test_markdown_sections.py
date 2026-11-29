@@ -1467,6 +1467,7 @@ def test_session_commands_read_a_command_bash_has_not_finished_on_through_the_li
         ("\x0b#a \\", True),
         ("\x0c#a \\", True),
         ("\x1c#a \\", True),
+        ("X#a \\", True),
         ("echo a \\", True),
         ("#a \\", False),
         (" \t#a \\", False),
