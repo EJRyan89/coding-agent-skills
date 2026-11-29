@@ -308,11 +308,15 @@ def _bound_commands() -> str:
 # Prints one JSON array of {source, name} for each external command run by the PowerShell sources in the JSON file
 # SOURCES_VARIABLE names, as PowerShell's own parser reads them, and {source, unread} for each program it cannot read. A
 # function a source defines at its top level, as a statement of its begin, process, end, or clean block, is its own in
-# a command that block or a later one holds, after the definition ends, in the order pwsh runs them (Test-OwnFunction);
-# anywhere else the command is read as the program's, since pwsh runs the program where the definition has not run or
-# ran in a scope the command is not in: a definition in dynamicparam, a command a trap holds, which may run before any
-# definition, and a command in a script block other than one `&` or `.` runs in place, which a cmdlet such as
-# ForEach-Object -Parallel or Start-Job may run in a runspace of its own. What Start-Process starts is always a program,
+# a command that same block holds after the definition ends (Test-OwnFunction); anywhere else the command is read as
+# the program's, since pwsh runs the program where the definition has not run or ran in a scope the command is not in:
+# a command in another named block, which pwsh runs even when an earlier one returned or threw before its definition,
+# and a process block may not run at all; a definition in dynamicparam; a command a trap holds, which may run before
+# any definition; a command in a class's method, which pwsh defines before the script runs; and a command in a script
+# block other than one `&` or `.` runs in place, which a cmdlet such as ForEach-Object -Parallel or Start-Job may run in
+# a runspace of its own. A function's body handed to a cmdlet as a script block, as
+# `Start-Job -ScriptBlock (Get-Command f).ScriptBlock` does, is read as the source's, though that cmdlet may run it in a
+# runspace without the source's functions, a stated limit. What Start-Process starts is always a program,
 # and so is what `& (Get-Command name -CommandType Application)` runs; a Get-Command given any other -CommandType is
 # read as never naming the source's function, so -CommandType Function reads more than pwsh runs. What PowerShell
 # ships is its own too, but for those two: its aliases and the commands of its core and of the modules under its home,
@@ -535,27 +539,24 @@ COMMANDS_RUN = (
     "$script = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null); "
     "return [bool]@($script.FindAll({ param($inner) $inner -is [Management.Automation.Language.CommandAst] -and "
     "(Test-VariableCommand $inner) }, $true)).Count }; "
-    # The order pwsh runs a source's named blocks in; a definition in its dynamicparam block is never its own.
-    "$blockOrder = @{ Begin = 0; Process = 1; End = 2; Clean = 3 }; "
-    # Whether the command runs the function of its name the source defines ($functions): one in a named block of the
-    # source that runs before the command's own, or in the same block and ending before the command starts, where no
-    # trap holds the command and every script block holding it is one `&` or `.` runs in place.
+    # Whether the command runs the function of its name the source defines ($functions): one in the command's own named
+    # block, but dynamicparam, ending before the command starts, where no trap or class holds the command and every
+    # script block holding it is one `&` or `.` runs in place.
     "function Test-OwnFunction($command, $name) { "
     "$at = $command; while ($null -ne $at.Parent -and -not [object]::ReferenceEquals($at.Parent, $tree)) { "
     "$parent = $at.Parent; "
-    "if ($parent -is [Management.Automation.Language.TrapStatementAst]) { return $false }; "
+    "if ($parent -is [Management.Automation.Language.TrapStatementAst] -or "
+    "$parent -is [Management.Automation.Language.FunctionMemberAst] -or "
+    "$parent -is [Management.Automation.Language.TypeDefinitionAst]) { return $false }; "
     "if ($at -is [Management.Automation.Language.ScriptBlockExpressionAst] -and -not "
     "($parent -is [Management.Automation.Language.CommandAst] -and "
     "[object]::ReferenceEquals($parent.CommandElements[0], $at))) { return $false }; "
     "$at = $parent }; "
-    "if ($at -isnot [Management.Automation.Language.NamedBlockAst] -or "
-    "-not $blockOrder.ContainsKey([string]$at.BlockKind)) { return $false }; "
-    "$order = $blockOrder[[string]$at.BlockKind]; "
+    "if ($at -isnot [Management.Automation.Language.NamedBlockAst] -or [string]$at.BlockKind -eq 'Dynamicparam') { "
+    "return $false }; "
     "foreach ($function in $functions) { "
-    "if ($function.Name -ne $name -or -not $blockOrder.ContainsKey([string]$function.Parent.BlockKind)) { continue }; "
-    "$before = $blockOrder[[string]$function.Parent.BlockKind]; "
-    "if ($before -lt $order -or ($before -eq $order -and "
-    "$function.Extent.EndOffset -le $command.Extent.StartOffset)) { return $true } }; "
+    "if ($function.Name -eq $name -and [object]::ReferenceEquals($function.Parent, $at) -and "
+    "$function.Extent.EndOffset -le $command.Extent.StartOffset) { return $true } }; "
     "return $false }; "
     "function Get-Literals($element) { "
     "while ($element -is [Management.Automation.Language.ParenExpressionAst] -or "

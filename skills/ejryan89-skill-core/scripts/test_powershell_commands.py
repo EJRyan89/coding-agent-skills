@@ -435,7 +435,7 @@ def test_a_function_is_the_source_s_own_only_where_defined_at_its_top_level_befo
         [
             "function git { }; git push origin main",
             "filter git { }; git push origin main",
-            "begin { function git { } } end { git push origin main }",
+            "end { function git { } git push origin main }",
             "git push origin main; function git { }",
             "if ($false) { function git { } }; git push origin main",
             "& { function git { } }; git push origin main",
@@ -455,15 +455,20 @@ def test_a_function_is_the_source_s_own_only_where_defined_at_its_top_level_befo
 
 
 # A definition counts only where pwsh would run it in place of the program: from the call's own named block, before
-# the call, or from one pwsh runs before that block, never from dynamicparam; never for a call a trap holds, or one in a
-# script block other than one `&` or `.` runs in place, which a cmdlet may run in a runspace of its own; and never for
-# a program Start-Process starts or a Get-Command given -CommandType names. Each refused form is beside its nearest
+# the call, never from another block, which pwsh runs even when an earlier one stopped before its definition, nor from
+# dynamicparam; never for a call a trap or a class's method holds, or one in a script block other than one `&` or `.`
+# runs in place, which a cmdlet may run in a runspace of its own; and never for a program Start-Process starts or a
+# Get-Command given -CommandType names. Each refused form is beside its nearest
 # admitted one.
 def test_a_function_counts_only_where_pwsh_runs_it_in_place_of_the_program() -> None:
     push = [["git", "push"]]
     cases = {
-        "begin { function git { } } end { git push }": [],
-        "process { function git { } } process { git push }": [],
+        "process { function git { } git push }": [],
+        "begin { function git { } } end { git push }": push,
+        "begin { return; function git { } } end { git push }": push,
+        "begin { if ($true) { return }; function git { } } process { git push }": push,
+        "begin { throw 'x' } end { function git { } } clean { git push }": push,
+        "process { function git { } } end { git push }": push,
         "end { function git { } } begin { git push }": push,
         "clean { function git { } } end { git push }": push,
         "dynamicparam { function git { } } end { git push }": push,
@@ -484,6 +489,8 @@ def test_a_function_counts_only_where_pwsh_runs_it_in_place_of_the_program() -> 
         "function git { }; Start-ThreadJob { git push } | Wait-Job": push,
         "function git { }; $block = { git push }; & $block": [*push, [UNREAD_WORD]],
         "function git { }; & { git push }": [[UNREAD_WORD]],
+        "[C]::M(); function git { }; class C { static M() { git push } }": push,
+        "function git { }; class C { static M() { git push } }; [C]::M()": push,
         "function git { }; function f { git push }; f": [],
         "git push": push,
     }
@@ -833,16 +840,33 @@ READ_RUNS = [
 FUNCTION_RUNS = [
     Run("top level, before", "function prog { }; prog push", (), ()),
     Run("top level, before", "filter prog { }; prog push", (), ()),
-    Run("top level, before", "begin { function prog { } } end { prog push }", (), ()),
+    Run("top level, before", "end { function prog { } prog push }", (), ()),
     Run("after", "prog push; function prog { }", ("prog push",), ("prog push",)),
     Run("nested", "if ($false) { function prog { } }; prog push", ("prog push",), ("prog push",)),
     Run("nested", "if ($true) { function prog { } }; prog push", (), ("prog push",)),
     Run("nested", "& { function prog { } }; prog push", ("prog push",), (UNREAD, "prog push")),
     Run("nested", "function f { function prog { } }; prog push", ("prog push",), ("prog push",)),
     # pwsh runs a source's named blocks as begin, process, end, then clean, whatever order the text gives them, and
-    # never runs dynamicparam's here, so a definition counts only from the call's own block or one run before it.
-    Run("block order", "process { function prog { } } end { prog push }", (), ()),
-    Run("block order", "end { function prog { } } clean { prog push }", (), ()),
+    # never runs dynamicparam's here. It runs a later block even when an earlier one returned or threw before its
+    # definition, and runs no process block without pipeline input, so a definition counts only from the call's own
+    # block, and one from an earlier block is read as the program, more than pwsh runs where the definition ran, as
+    # here, where the source is run with no pipeline, so its process block runs once.
+    Run("block order", "begin { function prog { } } end { prog push }", (), ("prog push",)),
+    Run("block order", "process { function prog { } } end { prog push }", (), ("prog push",)),
+    Run("block order", "end { function prog { } } clean { prog push }", (), ("prog push",)),
+    Run("block order", "begin { return; function prog { } } end { prog push }", ("prog push",), ("prog push",)),
+    Run(
+        "block order",
+        "begin { if ($true) { return }; function prog { } } process { prog push }",
+        ("prog push",),
+        ("prog push",),
+    ),
+    Run(
+        "block order",
+        "begin { throw 'x' } end { function prog { } } clean { prog push }",
+        ("prog push",),
+        ("prog push",),
+    ),
     Run("block order", "end { function prog { } } begin { prog push }", ("prog push",), ("prog push",)),
     Run("block order", "process { function prog { } } begin { prog push }", ("prog push",), ("prog push",)),
     Run("block order", "clean { function prog { } } end { prog push }", ("prog push",), ("prog push",)),
