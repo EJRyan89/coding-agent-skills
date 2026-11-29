@@ -1234,6 +1234,7 @@ class ToolsTests(TemporaryTestCase):
         cases = {
             '{"mode": "trigger", "requests": "Run it.", "near_misses": []}': "requests",
             '{"mode": "trigger", "requests": ["a"], "near_misses": {"d": 1}}': "near_misses",
+            '{"mode": "trigger", "requests": ["a"], "near_misses": [], "unserved": "e"}': "unserved",
             '{"mode": "trigger"}': None,
         }
         for text, field in cases.items():
@@ -1246,6 +1247,26 @@ class ToolsTests(TemporaryTestCase):
                     else f"TRIGGER_SCENARIO_UNREADABLE {spec.as_posix()} its {field} is not a list"
                 )
                 self.assertEqual([expected], [line for line in lines if line.startswith("TRIGGER")])
+
+    def test_a_trigger_scenario_counts_its_unserved_requests_among_its_near_misses(self) -> None:
+        # The evaluator runs the neighbours' requests and then the unserved ones as near misses, and the inventory
+        # counted only the first, so a scenario whose only near misses were unserved was reported as having none.
+        write(self.root / "deploy-meta" / "alpha.json", "{}")
+        skill = write(self.root / "skills" / "alpha" / "SKILL.md", "---\ndescription: Run.\n---\nBody.\n")
+        spec = self.root / "tests" / "fixtures" / "skill-evals" / "alpha" / "description" / "scenario.json"
+        cases = {
+            '{"mode": "trigger", "requests": ["a"], "near_misses": ["b", "c"], "unserved": ["d"]}': "1 3",
+            '{"mode": "trigger", "requests": ["a"], "near_misses": [], "unserved": ["d", "e"]}': "1 2",
+            '{"mode": "trigger", "requests": ["a"], "near_misses": ["b", "c"], "unserved": []}': "1 2",
+        }
+        for text, counts in cases.items():
+            with self.subTest(text=text):
+                write(spec, text)
+                _, lines, _ = run("tools", str(skill))
+                self.assertEqual(
+                    [f"TRIGGER_SCENARIO {spec.as_posix()} {counts}"],
+                    [line for line in lines if line.startswith("TRIGGER")],
+                )
 
     def test_a_user_only_repository_or_deployed_skill_names_no_trigger_scenario(self) -> None:
         write(self.root / "deploy-meta" / "alpha.json", "{}")
@@ -2648,7 +2669,15 @@ class SourceTreeTestCase(TemporaryTestCase):
 
 # The built-in subagents and the "Other" helper agents of Claude Code's sub-agents page, typed here rather than read
 # from the constant under test: https://code.claude.com/docs/en/sub-agents
-BUILT_IN_AGENTS = ("general-purpose", "Explore", "Plan", "claude", "statusline-setup", "claude-code-guide")
+BUILT_IN_AGENTS = (
+    "general-purpose",
+    "Explore",
+    "Plan",
+    "claude",
+    "statusline-setup",
+    "claude-code-guide",
+    "web-fetch",
+)
 
 
 class AgentTests(SourceTreeTestCase):
@@ -2849,7 +2878,7 @@ class AgentTests(SourceTreeTestCase):
 
     def test_no_built_in_type_is_undefined(self) -> None:
         # The list was general-purpose, Explore, and Plan, so a skill delegating to claude-code-guide drew a false
-        # AGENT_UNDEFINED.
+        # AGENT_UNDEFINED, and then left out web-fetch, which the page's Other table lists too.
         skill = self.skill("".join(f"Start a `{name}` subagent to look.\n" for name in BUILT_IN_AGENTS))
         self.assertEqual([], self.lines("scan", skill.parent, ("AGENT_UNDEFINED", "AGENT_UNDECLARED")))
 
