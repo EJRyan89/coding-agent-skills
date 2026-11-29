@@ -22,7 +22,7 @@
     "AGENT_UNDEFINED": [
       {
         "page": "https://code.claude.com/docs/en/sub-agents",
-        "passage": "Claude Code's built-in subagents are Explore, Plan, and general-purpose, and its helper agents claude, statusline-setup, and claude-code-guide, so a session has each of these types without a definition."
+        "passage": "Claude Code's built-in subagents are Explore, Plan, and general-purpose, and its helper agents claude, statusline-setup, claude-code-guide, and web-fetch, so a session has each of these types without a definition."
       },
       {
         "page": "https://code.claude.com/docs/en/sub-agents",

@@ -121,7 +121,8 @@ user-invocable: false); DESCRIPTION_LEAD <sentence> is a model-invocable descrip
 shortening its listing keeps longest; INTERNAL_LISTED marks internal wording in a model-invocable skill. For a
 model-invocable skill in its source tree, TRIGGER_SCENARIO <path> <requests> <near misses> is each scenario.json of the
 skill's folder under TRIGGER_SCENARIOS, the source tree's evaluation scenarios, whose mode is trigger, which judges
-whether the description starts the skill, TRIGGER_SCENARIO_UNREADABLE <path> <reason> each scenario.json there the
+whether the description starts the skill, its near misses being its near_misses and then its unserved requests, as the
+evaluator runs them, TRIGGER_SCENARIO_UNREADABLE <path> <reason> each scenario.json there the
 audit cannot use, the reason naming why, and NO_TRIGGER_SCENARIO <path> names that folder when it holds neither.
 
 Tool references: a tool counts as used on a line when its exact, case-sensitive name is
@@ -739,10 +740,13 @@ SAMPLE_SOURCE_PATH = re.compile(r"<source>[\\/]([^\s\"'`<>]+)")
 # prefix it resolves against the skill folder instead of the file that names it.
 # Where agent definitions sit beside a skills folder, and the subagent types a session has without one: the built-in
 # subagents of the sub-agents page (https://code.claude.com/docs/en/sub-agents), Explore, Plan, and the general-purpose
-# agent, which has every tool, and the helper agents its "Other" table lists, claude, statusline-setup, and
-# claude-code-guide. A type a delegation line names: "of type `x`", "`x` type", "`x` subagent", or subagent_type x.
+# agent, which has every tool, and the helper agents its "Other" table lists, claude, statusline-setup,
+# claude-code-guide, and web-fetch. A type a delegation line names: "of type `x`", "`x` type", "`x` subagent", or
+# subagent_type x.
 AGENTS_FOLDER = "agents"
-BUILTIN_AGENTS = frozenset({"general-purpose", "Explore", "Plan", "claude", "statusline-setup", "claude-code-guide"})
+BUILTIN_AGENTS = frozenset(
+    {"general-purpose", "Explore", "Plan", "claude", "statusline-setup", "claude-code-guide", "web-fetch"}
+)
 # A plugin's agent is named under the plugin, as <plugin>:<agent>.
 AGENT_NAME = r"[A-Za-z][A-Za-z0-9-]*(?::[A-Za-z][A-Za-z0-9-]*)?"
 # A type is a code span, as markdown_sections' code_spans reads one by whole backtick runs, whose whole text is an
@@ -2151,12 +2155,14 @@ def trigger_scenario_lines(directory: Path, invocation: str) -> list[str]:
         if not isinstance(spec, dict):
             output.append(f"TRIGGER_SCENARIO_UNREADABLE {posix(spec_file)} not a JSON object")
         elif spec.get("mode") == "trigger":
-            lists = {key: spec.get(key, []) for key in ("requests", "near_misses")}
+            lists = {key: spec.get(key, []) for key in ("requests", "near_misses", "unserved")}
             other = [key for key, value in lists.items() if not isinstance(value, list)]
             if other:
                 output.append(f"TRIGGER_SCENARIO_UNREADABLE {posix(spec_file)} its {other[0]} is not a list")
                 continue
-            output.append(f"TRIGGER_SCENARIO {posix(spec_file)} {len(lists['requests'])} {len(lists['near_misses'])}")
+            # The evaluator runs the neighbours' requests and then the unserved ones as the near misses.
+            near_misses = len(lists["near_misses"]) + len(lists["unserved"])
+            output.append(f"TRIGGER_SCENARIO {posix(spec_file)} {len(lists['requests'])} {near_misses}")
     return output or [f"NO_TRIGGER_SCENARIO {posix(scenarios)}"]
 
 
