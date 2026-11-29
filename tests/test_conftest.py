@@ -166,6 +166,10 @@ class ConfigTextTests(unittest.TestCase):
                 config_text({"user.name": value})
 
 
+# The variable the isolation names the shell's HOME in, for the PowerShell that runs PSScriptAnalyzer.
+SHELL_HOME_VARIABLE = "VALIDATION_SHELL_HOME"
+
+
 class IsolatedGitTests(unittest.TestCase):
     def test_each_variable_is_set_removed_or_kept_and_restored_afterwards(self) -> None:
         names = [*INHERITED, *SET, *KEPT, *HOME_VARIABLES]
@@ -224,6 +228,44 @@ class IsolatedGitTests(unittest.TestCase):
             raise LookupError("inside")
         self.assertEqual(before, dict(os.environ))
         self.assertFalse(isolated.home.exists())
+
+    def test_the_shells_home_is_named_for_pwsh_while_git_reads_the_temporary_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            shell_home = Path(directory).resolve()
+            (shell_home / ".gitconfig").write_text('[user]\n\tname = "Shell"\n', encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HOME": str(shell_home)}):
+                os.environ.pop(SHELL_HOME_VARIABLE, None)
+                # The shell's git reads the shell home's configuration.
+                os.environ.pop("GIT_CONFIG_GLOBAL", None)
+                self.assertEqual("Shell\n", git("config", "--get", "user.name").stdout)
+                with isolated_git() as outer:
+                    self.assertEqual(str(shell_home), os.environ[SHELL_HOME_VARIABLE])
+                    self.assertEqual(str(outer.home), os.environ["HOME"])
+                    # git reads the temporary home's configuration, never the shell home's.
+                    self.assertEqual("Fixture\n", git("config", "--get", "user.name").stdout)
+                    # A class or test isolated inside a module's names the shell's home, not the module's.
+                    with isolated_git() as inner:
+                        self.assertEqual(str(shell_home), os.environ[SHELL_HOME_VARIABLE])
+                        self.assertEqual(str(inner.home), os.environ["HOME"])
+                    self.assertEqual(str(shell_home), os.environ[SHELL_HOME_VARIABLE])
+                self.assertNotIn(SHELL_HOME_VARIABLE, os.environ)
+
+    def test_the_shells_data_folder_is_kept_for_pwsh(self) -> None:
+        # pwsh on macOS and Linux reads the modules installed for the user under XDG_DATA_HOME ahead of the home, so
+        # a data folder the shell names reaches it unchanged; git never reads the variable. Beside KEPT rather than in
+        # it, since a line added above run_child would move the start of pytest suite_discovery.py names by its line.
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "data home"}):
+            with isolated_git():
+                self.assertEqual("data home", os.environ.get("XDG_DATA_HOME"))
+            self.assertEqual("data home", os.environ.get("XDG_DATA_HOME"))
+
+    def test_a_shell_without_a_home_names_none(self) -> None:
+        with mock.patch.dict(os.environ):
+            os.environ.pop("HOME", None)
+            os.environ.pop(SHELL_HOME_VARIABLE, None)
+            with isolated_git():
+                self.assertNotIn(SHELL_HOME_VARIABLE, os.environ)
+            self.assertNotIn(SHELL_HOME_VARIABLE, os.environ)
 
     def test_a_class_settings_take_the_place_of_its_modules(self) -> None:
         module = mock.Mock(git_config={"init.defaultBranch": "main"})
