@@ -61,8 +61,10 @@ from review_specialists import (
     evaluate_condition,
     ignores_uncovered,
     parse_unified_diff,
+    raised_effort,
     renamed_from,
     route,
+    size_effort,
     specialist_model,
     title_routes,
     uncovered,
@@ -537,7 +539,8 @@ def validate_reviewer(
         for index, target in enumerate(targets):
             pull = target.pull
             diff_file = scratch / f"diff-{index}.patch"
-            changed, renamed, pull_lines = _pull_changes(repository, checkout, target, diff_file, services)
+            diff, renamed, pull_lines = _pull_changes(repository, checkout, target, diff_file, services)
+            changed = list(diff)
             if target.commit is None or target.resolved is None:
                 # The suite's generic reviewer stands in, on the lazy snapshot prepare gives it.
                 lines.extend(pull_lines)
@@ -604,6 +607,7 @@ def validate_reviewer(
                 default_effort,
                 default_model,
                 pull["title"],
+                diff,
             )
             lines.extend(_routing_lines(manifest, changed, renamed, routing))
     lines.append("VALID")
@@ -623,13 +627,13 @@ def _reviewed_commit(checkout: Path, pull: dict[str, Any] | None, services: Serv
 
 def _pull_changes(
     repository: str, checkout: Path, target: _ValidationTarget, diff_file: Path, services: Services
-) -> tuple[list[str], dict[str, list[str]], list[str]]:
-    """The changed paths of the pull request a validation target reviews, the earlier paths its renames give them,
-    and its PULL, BODY, and NOTE lines, with its diff, read as prepare reads it on the checkout route, written to
-    `diff_file`; none of them for a target without one."""
+) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]], list[str]]:
+    """The parsed diff of the pull request a validation target reviews, by changed path, the earlier paths its renames
+    give them, and its PULL, BODY, and NOTE lines, with its diff, read as prepare reads it on the checkout route,
+    written to `diff_file`; none of them for a target without one."""
     pull = target.pull
     if pull is None:
-        return [], {}, []
+        return {}, {}, []
     diff = read_pull_diff(repository, pull["number"], pull, checkout, services)
     parsed = parse_unified_diff(diff.text)
     atomic_write_text(diff_file, diff.text)
@@ -640,7 +644,7 @@ def _pull_changes(
         *(f"NOTE {note}" for note in target.notes),
         *([] if diff.fallback is None else [f"NOTE {describe_fallback(diff.fallback)}"]),
     ]
-    return list(parsed), renamed_from(parsed), lines
+    return parsed, renamed_from(parsed), lines
 
 
 def _body_line(body: str) -> str:
@@ -663,6 +667,7 @@ class _Routing(NamedTuple):
     default_effort: str | None  # the configuration's reviewer_effort, which a specialist without its own effort gets
     default_model: str | None  # the configuration's reviewer_model, which a specialist naming no model gets
     title: str  # the pull request's title, whose type a specialist's title_types are held to
+    diff: dict[str, dict[str, Any]]  # the pull request's parsed diff, whose sizes a specialist's size_effort reads
 
 
 def _routing_lines(
@@ -701,14 +706,19 @@ def _routing_lines(
         # A specialist naming no model gets the configuration's; `inherit`, either one's, is the session's.
         model = routing.default_model if model is None else model
         model = None if model == "inherit" else model
-        # The effort a Workflow agent would start on, as `workflow` resolves it; null leaves the session's.
-        effort = specialists[identity].get("effort") or routing.default_effort
+        # The effort a Workflow agent would start on, as `workflow` resolves it, raised as prepare raises it for a
+        # change its size effort names; null leaves the session's.
+        effort, effort_note = raised_effort(
+            identity,
+            specialists[identity].get("effort") or routing.default_effort,
+            size_effort(specialists[identity], files, routing.diff),
+        )
         lines.append(
             f"ROUTE {identity} files={len(files)}"
             + (f" model={model}" if model else "")
             + (f" effort={effort}" if effort else "")
         )
-        lines.extend([f"NOTE {note}"] if note else [])
+        lines.extend(f"NOTE {text}" for text in (note, effort_note) if text)
     outside = uncovered(manifest, changed, renamed)
     if len(outside) == len(changed):
         lines.append(f"GENERIC files={len(changed)} (no specialist matched; the generic reviewer reviews it)")

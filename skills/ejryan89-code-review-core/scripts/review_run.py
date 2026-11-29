@@ -304,6 +304,14 @@ def _unapplied_model_reason(runtime: str, dispatch: DispatchMode) -> str | None:
     return None
 
 
+def started_efforts(state: RunState) -> dict[str, str]:
+    """The reasoning effort each role of a run was started at, by role: none for a role started at the session's or
+    its agent's own, and none for any role of a run whose reviewers start at no effort the pipeline gives them."""
+    if not _starts_at_given_effort(state["runtime"], run_dispatch(state)):
+        return {}
+    return {role["id"]: effort for role in state["roles"] if (effort := role.get("effort"))}
+
+
 def _starts_at_given_effort(runtime: str, dispatch: DispatchMode) -> bool:
     """Whether a run's reviewers start at a reasoning effort the pipeline gives them: a native subagent of a runtime in
     NATIVE_EFFORT_RUNTIMES, from its `EFFORT` line, or the Copilot CLI host, from its command. The Workflow tool reads

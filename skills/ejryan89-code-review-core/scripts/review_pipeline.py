@@ -48,7 +48,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -160,6 +160,7 @@ from review_run import (
     remove_run,
     run_dispatch,
     self_check_command,
+    started_efforts,
     verify_seal,
 )
 from review_runtime import (
@@ -192,6 +193,7 @@ from review_specialists import (
     build_plan,
     generic_instructions_hashes,
     parse_unified_diff,
+    raised_effort,
     renamed_from,
     render_entrypoint_prompt,
     reviewer_models,
@@ -387,6 +389,14 @@ def _source_commands(run: Path, role: str, script: str, lazy: bool) -> tuple[str
     return (fetch if lazy else None), search
 
 
+class ReviewerDefaults(NamedTuple):
+    """The configuration's model and effort for a reviewer whose specialist names neither: its `reviewer_model` and
+    `reviewer_effort`, each None for the session's."""
+
+    model: str | None
+    effort: str | None
+
+
 def _write_roles(
     kind: str,
     run: Path,
@@ -404,7 +414,7 @@ def _write_roles(
     lazy: bool = False,
     document_stage: str | None = None,
     guarded: bool,
-    default_model: str | None = None,
+    defaults: ReviewerDefaults,
     closing_issues: Callable[[], None] | None = None,
 ) -> tuple[list[RunRole], list[str], dict[str, list[str]]]:
     """Each reviewer role with its prompt written: an entrypoint's one, or the specialists plan's. Returns the roles,
@@ -413,7 +423,8 @@ def _write_roles(
     `document_stage` reaches the design-review specialist's. A role withheld a pull-request text keeps the paths it may
     read, and the closing issues' file is restricted to the roles given it, which the reviewer guard holds them to
     when it is `guarded`; when it is not, a note says so. `closing_issues` writes them into the request, which the
-    plan calls only when it routes a role given them."""
+    plan calls only when it routes a role given them. A role its size effort raises starts at the higher of that and
+    its specialist's effort, else the configuration's `reviewer_effort` that `defaults` gives."""
     script = command_script("review_source.py")
     if kind == "entrypoint":
         if reviewer_root is None or entrypoint is None:
@@ -437,7 +448,7 @@ def _write_roles(
         entrypoint_roles: list[RunRole] = [
             {"id": adapter["name"], "prompt_file": str(prompt_path), "result_file": str(result_path)}
         ]
-        apply_default_model(entrypoint_roles, default_model)
+        apply_default_model(entrypoint_roles, defaults.model)
         return entrypoint_roles, [], {}
     plan = build_plan(
         request_path,
@@ -453,12 +464,20 @@ def _write_roles(
     )
     roles: list[RunRole] = []
     for planned in plan["roles"]:
+        # A size effort raises the effort the role would start at without it, the specialist's else the
+        # configuration's, and never lowers it; a role with neither keeps the session's, which a note explains.
+        effort, note = (
+            (planned["effort"], None)
+            if "size_effort" not in planned
+            else raised_effort(planned["id"], planned["effort"] or defaults.effort, planned["size_effort"])
+        )
+        notes.extend([note] if note else [])
         role: RunRole = {
             "id": planned["id"],
             "prompt_file": planned["prompt_file"],
             "result_file": planned["result_file"],
             "model": planned["model"],
-            "effort": planned["effort"],
+            "effort": effort,
         }
         if "reads" in planned:
             role["reads"] = planned["reads"]
@@ -476,7 +495,7 @@ def _write_roles(
             "keep it from the other reviewers."
         )
     notes.extend(plan["notes"])
-    apply_default_model(roles, default_model)
+    apply_default_model(roles, defaults.model)
     return roles, plan["uncovered_files"], restricted
 
 
@@ -833,7 +852,7 @@ def _prepare_run(
             lazy=lazy,
             document_stage=review.document_stage,
             guarded=guard_runs(runtime, dispatch),
-            default_model=config["reviewer_model"],
+            defaults=ReviewerDefaults(config["reviewer_model"], config["reviewer_effort"]),
             # Read only once the plan routes a specialist given them, never for one the manifest names but the plan
             # leaves out.
             closing_issues=(
@@ -969,6 +988,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         single=state["kind"] == "entrypoint",
         seconds=seconds,
         models=models,
+        efforts=started_efforts(state),
         own_summaries=summaries,
         reads=state.get("reads"),  # absent from runs prepared before reads were counted
     )

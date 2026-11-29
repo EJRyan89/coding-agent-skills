@@ -257,8 +257,20 @@ A repository reviewer's manifest, validated by `validate_adapter_manifest` in `r
 | `model` | string or null | no | One of `inherit`, `sonnet`, `opus`, `haiku`, or `fable`. Its reviewer's model, over its profile's; `inherit` uses the session's; null or absent keeps the profile's, else the configuration's `reviewer_model`, else the session's. |
 | `shares_files` | boolean or null | no | True has it review its matched files beside whoever else reviews them: its matches take no file from the generic reviewer, skip none when its condition is closed, and own no prior finding or comment. False, null, or absent: its matches are its own, as without it. |
 | `effort` | string or null | no | One of `low`, `medium`, `high`, `xhigh`, or `max`. Its reviewer's reasoning effort when the Workflow tool or a Claude Code or Codex native subagent starts it, over the configuration's `reviewer_effort`; null or absent keeps the configuration's `reviewer_effort`, else the session's effort. |
+| `size_effort` | object or null | no | The effort to use for a large change, as the table below gives it. The role starts at the higher of its `effort` and the effort it would start at without it (the specialist's `effort`, else the configuration's `reviewer_effort`), so it never lowers either. With neither, the role starts at the session's effort, which no setting ranks, so the size effort is left out and `prepare` and `validate-reviewer` print a `NOTE` saying so. The generic reviewer has no size effort. Null or absent: none. |
 | `title_types` | array or null | no | Conventional-commit types, each once, from `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, and `test`. The specialist runs only when the pull request's title opens with one of them, as well as when its paths match: the title's type is its lowercase letters before an optional `(scope)`, an optional `!`, a colon, and a space, read by position with no pattern, so `fix(core)!: ...` is `fix` and `Fix: ...`, `fixup: ...`, and `fix:...` are not. It needs `shares_files` true, since the author writes the title. Null or absent: no title route. |
 | `inputs` | array or null | no | The pull-request texts it is given, each once, from `description`, `comments`, and `closing-issues`; an empty list gives none. One left out is not named in its prompt and, where the reviewer guard runs, cannot be read in the run. Leaving out `comments` needs `shares_files` true, so the comments go to another reviewer. Null or absent: `description` and `comments`. |
+
+#### Size effort (`specialists-manifest.specialists[].size_effort`)
+
+At least one of `added_lines` and `new_file_lines` is given. The files counted are the role's own, never the whole
+change, and on a re-review those changed since the last review.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `effort` | string | yes | One of `low`, `medium`, `high`, `xhigh`, or `max`, above the specialist's own `effort` when it has one. |
+| `added_lines` | integer | no | From 1 to 1000000. The size effort applies when the role's files add more lines in all than this. |
+| `new_file_lines` | integer | no | From 1 to 1000000. The size effort applies when one of the role's files is a new file adding more lines than this. |
 
 #### Condition (`specialists-manifest.conditions.<condition>`)
 
@@ -481,6 +493,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 | `retries` | integer | yes | How many times it was rerun. |
 | `dispositions_only` | boolean | yes | Whether it only gave dispositions: the role reviews nothing new, because none of its files changed or every specialist matching them is closed (or, for the generic reviewer, the manifest sets `uncovered` to `ignore`). |
 | `model` | string | no | The model it reported running on: one trimmed line of at most 200 characters. Absent for a repository entrypoint reviewer and from older records. |
+| `effort` | string | no | The reasoning effort the run started it at, one of `low`, `medium`, `high`, `xhigh`, or `max`: its specialist's `effort`, else the configuration's `reviewer_effort`, raised by its `size_effort` for a large change. The report shows it beside the model. Absent where it started at the session's or its agent's own effort: an inline reviewer, a reviewer no effort names, a runtime whose reviewers take none, and older records. |
 | `summary` | string | no | Its own summary, which the report shows under its bold `id`. Present on each specialist of a review that ran more than one; absent for a single reviewer, whose summary is the review's, and from older records. Not blank. |
 | `seconds` | integer | no | Whole seconds from handing it the role to its accepted result, reruns included, and 0 for a result dated less than a second before it was handed out; absent when not timed or when the result is dated a second or more before. |
 | `files_read` | integer or null | with `bytes_read` | How many distinct files of the source snapshot, not counting its manifest, it opened, with Read or a Grep of one file, or fetched or found with `source-file`, as the reviewer guard logged them, reruns included. Null when no guard counted its reads (an inline, Copilot CLI host, Codex, or general-purpose fallback reviewer), which means unknown, not zero. Absent from older records. |
