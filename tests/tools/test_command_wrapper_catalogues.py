@@ -5,11 +5,11 @@ coreutils builds list, each taking its value as they take it, and read a dash wo
 The rows come from tests/fixtures/option-catalogues/option-catalogues.json, each program's options as its --help or its
 getopt table lists them; for the programs the Rust coreutils (uutils) replace, as ubuntu-26.04 does, from
 option-catalogues-uutils.json too; and for the wrappers macOS installs, Apple's builds of FreeBSD's, from
-option-catalogues-bsd.json; never from the rows themselves. Where the system installs a wrapper, Git Bash's on Windows
-and the system's elsewhere, the options it lists are read too, from its --help, or, for a BSD build, which has none,
-from the usage synopsis it prints for an option it does not take, and every one must be in the catalogue of its
-implementation: the one its --version names, or on macOS, where the system's builds name none, the BSD one. So a
-release of any of them that adds an option fails here until the fixture and the row decide it.
+option-catalogues-bsd.json. Where installed, env, nice, nohup, stdbuf, timeout, and xargs are checked against the
+options their programs list, using Git Bash on Windows and the system's programs elsewhere. The suite also checks
+installed BSD builds of chroot and time on macOS. For GNU and uutils builds it reads --help and selects the catalogue
+from --version. For BSD builds it checks the usage synopsis printed for an invalid option against the BSD catalogue.
+Other wrappers and GNU and uutils builds of chroot and time are held to their checked-in catalogues alone.
 
 The suite lives under tests/ rather than beside command_wrappers.py, since finding the system's Bash and naming its
 platform go through deployer/platform_support.py, which ejryan89-skill-core never imports.

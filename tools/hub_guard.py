@@ -4598,7 +4598,7 @@ def guard(stream: str) -> int:
         refused = closed(failed, closing)
     if refused is not None:
         # A reason JSON cannot carry, such as one naming a path whose name decoded to a lone surrogate, gives way to
-        # UNWRITABLE_REASON, so a refusal is always written: an error instead would let the command through.
+        # UNWRITABLE_REASON, so the refusal always gives a reason. A hook error blocks through onFailure: block.
         print(hook_decision.denial(refused, UNWRITABLE_REASON if closing else UNWRITABLE_ELSEWHERE))
     return 0
 
