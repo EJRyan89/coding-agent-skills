@@ -62,6 +62,7 @@ from review_flags import add_flag, load_store, validate_store
 from review_operation import legacy_index
 from review_records import (
     CarriedFinding,
+    CiResults,
     ClosingIssues,
     Comment,
     ReviewRecord,
@@ -530,6 +531,39 @@ CLOSING_ISSUES: ClosingIssues = review_runtime.given_closing_issues(
 )[1]
 
 
+def _ci_run(identity: int, conclusion: str | None, name: str) -> dict[str, Any]:
+    """A check run as GitHubClient.list_check_runs gives it."""
+    status = "completed" if conclusion else "in_progress"
+    url = f"{URL}/checks?check_run_id={identity}"
+    output = {"title": "", "summary": "", "annotations": 0}
+    return {"id": identity, "name": name, "status": status, "conclusion": conclusion, "url": url, **output}
+
+
+# The head's check runs as given_ci_results accounts for them: two failing, one passing, one running, one cancelled;
+# a read GitHub refused; and heads whose runs are all finished, still running, or none.
+CI_FAILING: CiResults = review_runtime.given_ci_results(
+    {
+        "runs": [
+            _ci_run(1, "failure", "Validation"),
+            _ci_run(2, "timed_out", "Integration"),
+            _ci_run(3, "success", "Lint"),
+            _ci_run(4, None, "Docs"),
+            _ci_run(5, "cancelled", "Superseded"),
+        ],
+        "total": 5,
+        "annotations": {},
+    }
+)[1]
+CI_UNREAD: CiResults = review_runtime.given_ci_results({"error": "HTTP 403: Resource not accessible"})[1]
+CI_PASSING: CiResults = review_runtime.given_ci_results(
+    {"runs": [_ci_run(3, "success", "Lint")], "total": 1, "annotations": {}}
+)[1]
+CI_PENDING: CiResults = review_runtime.given_ci_results(
+    {"runs": [_ci_run(4, None, "Docs")], "total": 1, "annotations": {}}
+)[1]
+CI_NONE: CiResults = review_runtime.given_ci_results({"runs": [], "total": 0, "annotations": {}})[1]
+
+
 def _record_request(mode: str, **extra: Any) -> dict[str, Any]:
     return {
         "repository": "example/one",
@@ -579,6 +613,7 @@ def record_fixtures() -> list[ReviewRecord]:
             body_characters=30_000,
             body_given=24_000,
             closing_issues=CLOSING_ISSUES,
+            ci=CI_FAILING,
             unavailable_sources=["assets/large.txt"],
             uncovered_files=["build/settings.props"],
             unreviewed_files={"assets/setup.msi": ".msi"},
@@ -640,6 +675,10 @@ def record_fixtures() -> list[ReviewRecord]:
                 _disposition("C1", "still_present", "comment_id"),
                 _disposition("C2", "superseded", "comment_id"),
             ],
+            ci_dispositions=[
+                {"check": "K1", "reviewer": "generic-review", "disposition": "reported", "finding": "a"},
+                {"check": "K2", "reviewer": "generic-review", "disposition": "unrelated", "rationale": "A timeout."},
+            ],
         ),
         version=1,
         policy={"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3},
@@ -667,6 +706,7 @@ def record_fixtures() -> list[ReviewRecord]:
                 "lines_total": 40,
             },
             dispatch="copilot-host",
+            ci=CI_UNREAD,
             snapshot={
                 "source": "tarball",
                 "files": 3,
@@ -695,12 +735,14 @@ def record_fixtures() -> list[ReviewRecord]:
     rooted["review"]["adapter"].update(
         {"source": "reviewer-root", "source_root": native("C:\\Repos\\Conventions"), "source_commit": "f" * 40}
     )
+    rooted["pull_request"]["ci"] = copy.deepcopy(CI_PENDING)
     uncompared = copy.deepcopy(rereview)
     uncompared["review"]["scope"].update(
         {"used": "full", "reason": "v1 has no patch fingerprints", "files_changed": None, "lines_changed": None}
     )
+    uncompared["pull_request"]["ci"] = copy.deepcopy(CI_PASSING)
     older = build_record(
-        _record_request("initial"),
+        _record_request("initial", ci=CI_NONE),
         _result([_finding("a", "SHOULD_FIX", 10)]),
         version=1,
         policy={},
@@ -970,6 +1012,33 @@ def fixture_pull_fixtures() -> list[dict[str, Any]]:
                 {"number": 9, "state": "CLOSED", "title": "", "body": "", "repository": "example/two"},
                 {"number": 5, "state": "OPEN", "title": "", "body": "", "unreadable": True},
             ],
+        },
+        {
+            **pull,
+            "check_runs": {
+                "total_count": 1,
+                "check_runs": [
+                    {
+                        "id": 7,
+                        "name": "Validation",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "html_url": None,
+                        "output": {"title": "1 failed", "summary": "test_total", "annotations_count": 1},
+                    }
+                ],
+                "annotations": {
+                    "7": [
+                        {
+                            "path": "app/service.py",
+                            "start_line": 2,
+                            "annotation_level": "failure",
+                            "title": "test_total",
+                            "message": "0 != 6",
+                        }
+                    ]
+                },
+            },
         },
     ]
 
@@ -1426,6 +1495,7 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
         "prior_severities": {"v1:F001": "MUST_FIX"},
         "comment_ids": ["C1"],
         "finding_categories": ["Correctness", "Style"],
+        "ci_ids": ["K1", "K2"],
     }
     initial = {
         **common,
@@ -1483,6 +1553,10 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
             {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "Line 3 still divides."}
         ],
         "comment_dispositions": [{"comment_id": "C1", "disposition": "addressed", "rationale": "Now guarded."}],
+        "ci_dispositions": [
+            {"check_id": "K1", "disposition": "reported", "finding": 0},
+            {"check_id": "K2", "disposition": "unrelated", "rationale": "A timeout in a job these files do not touch."},
+        ],
     }
     initial_result = {
         "model": "unknown",
@@ -1543,9 +1617,16 @@ def request_fixtures(scratch: Path, prior: list[CarriedFinding]) -> list[Adapter
             closing_issues=(closing, CLOSING_ISSUES),
             **common,
         )
+    full["pull_request"]["ci"] = {"file": str(scratch / "ci-results.json"), **CI_FAILING}
     with mock.patch.object(review_runtime, "verify_source_snapshot", return_value={"excluded_paths": {}}):
         plain = build_adapter_request(mode="initial", **common)
-    return [full, plain]
+    # The same request under each other state of the head's check runs, which prepare names beside the file.
+    stated = []
+    for ci in (CI_UNREAD, CI_PASSING, CI_PENDING, CI_NONE):
+        request = copy.deepcopy(plain)
+        request["pull_request"]["ci"] = {"file": str(scratch / "ci-results.json"), **ci}
+        stated.append(request)
+    return [full, plain, *stated]
 
 
 def adapter_fixtures() -> list[Fixture]:
@@ -1577,6 +1658,10 @@ def adapter_fixtures() -> list[Fixture]:
         ],
         [_disposition("v1:F001", "still_present"), _disposition("v1:F002", "addressed")],
         comment_dispositions=[_disposition("C1", "partially_addressed", "comment_id")],
+        ci_dispositions=[
+            {"check": "K1", "reviewer": "app-review", "disposition": "reported", "finding": "a"},
+            {"check": "K1", "reviewer": "generic-review", "disposition": "unrelated", "rationale": "Not these files."},
+        ],
         usage={"input_tokens": 1200, "output_tokens": 300},
     )
 
@@ -1637,6 +1722,7 @@ def schema_tables(schema: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         ("adapter-result.findings[].analyzer", findings["properties"]["analyzer"]),
         ("adapter-result.prior_dispositions[]", schema["properties"]["prior_dispositions"]["items"]),
         ("adapter-result.comment_dispositions[]", schema["properties"]["comment_dispositions"]["items"]),
+        ("adapter-result.ci_dispositions[]", schema["properties"]["ci_dispositions"]["items"]),
     ]
 
 
@@ -1763,8 +1849,9 @@ INTEGER_PROBES = (-1, 0, 1, 2)
 REQUEST_CHECKED = frozenset({"repository", "pull_number", "head_sha"})
 # The adapter-result fields the validator also checks against the request or the other findings, each of which says
 # so in its description: those above must be the request's, a candidate key must be unique, a repeats must name a
-# finding, and a disposition must answer one of the request's prior findings or comments.
-CROSS_CHECKED = REQUEST_CHECKED | {"candidate_key", "repeats", "finding_id", "comment_id"}
+# finding, a disposition must answer one of the request's prior findings or comments, and a CI disposition's finding
+# must name a finding of the result.
+CROSS_CHECKED = REQUEST_CHECKED | {"candidate_key", "repeats", "finding_id", "comment_id", "finding"}
 
 
 def schema_accepts(described: dict[str, Any], name: str, target: dict[str, Any], value: Any) -> bool:

@@ -14,6 +14,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import review_github
+import review_runtime
 from review_config import ConfigurationError
 from review_records import (
     RecordError,
@@ -270,12 +272,52 @@ def _chain(*mutations: Mutation) -> Mutation:
 
 PULL = ("pull_request",)
 REVIEW = ("review",)
+# The head's check runs as a record states them: none failing, and two failing that reviewers accounted for.
+CI_PASSING: dict[str, Any] = {
+    "state": "passing",
+    "total": 3,
+    "read": 3,
+    "failing": [],
+    "pending": [],
+    "cancelled": [],
+}
+CI_FAILING: dict[str, Any] = {
+    **CI_PASSING,
+    "state": "failing",
+    "failing": [
+        {"id": "K1", "name": "Validation", "conclusion": "failure", "url": "https://example.invalid/runs/1"},
+        {"id": "K2", "name": "Integration", "conclusion": "timed_out", "url": None},
+    ],
+    "pending": ["Lint"],
+    "cancelled": ["Docs"],
+}
+CI_REPORTED = {"check": "K1", "reviewer": "generic-review", "disposition": "reported", "finding": "F001"}
+CI_UNRELATED = {"check": "K2", "reviewer": "generic-review", "disposition": "unrelated", "rationale": "Flaky."}
+CI = (*PULL, "ci")
+ACCOUNTS = ("ci_dispositions",)
+
+
+def _without_ci(record: Any) -> Any:
+    """The record with no account of its head's check runs, which a later stage may have given it."""
+    record["pull_request"].pop("ci", None)
+    return record
+
+
 ADAPTER = ("review", "adapter")
 FINDING = ("findings", 0)
 PRIOR = {"finding_id": "v1:F001", "disposition": "addressed", "rationale": "Done."}
 
 # Records validate_record accepts, each built from the minimal record unless it starts from the full one.
 ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
+    ("ci passing", _record, _set(CI, CI_PASSING)),
+    ("ci none", _record, _set(CI, {**CI_PASSING, "state": "none", "total": 0, "read": 0})),
+    ("ci unread with its reason", _record, _set(CI, {**CI_PASSING, "state": "unread", "read": 1, "reason": "cut"})),
+    ("ci failing with no account", _record, _set(CI, CI_FAILING)),
+    (
+        "ci failing, each run accounted for",
+        _record,
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [CI_REPORTED, CI_UNRELATED])),
+    ),
     ("minimal record", _record, _chain()),
     *(
         (
@@ -513,6 +555,116 @@ def _unreviewed(files: Any) -> Mutation:
 
 
 REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
+    (
+        "ci state",
+        _set(CI, {**CI_PASSING, "state": "green"}),
+        F,
+        'record.pull_request.ci.state must be one of "failing", "passing", "pending", "none", "unread", '
+        'found string "green"',
+    ),
+    (
+        "ci read past total",
+        _set(CI, {**CI_PASSING, "read": 4}),
+        R,
+        "Review record.pull_request.ci.read is more than its total",
+    ),
+    (
+        "ci failing id out of place",
+        _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][1], "id": "K2"}]}),
+        R,
+        "Review record.pull_request.ci.failing[0].id must be K1, the run's place among the failing runs",
+    ),
+    (
+        "ci failing name empty",
+        _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][0], "name": ""}]}),
+        F,
+        "record.pull_request.ci.failing[0].name must be a non-empty string, found an empty string",
+    ),
+    (
+        "ci pending name empty",
+        _set(CI, {**CI_PASSING, "state": "pending", "pending": [""]}),
+        F,
+        "record.pull_request.ci.pending[0] must be a non-empty string, found an empty string",
+    ),
+    (
+        "ci cancelled counted failing",
+        _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][0], "conclusion": "cancelled"}]}),
+        F,
+        'record.pull_request.ci.failing[0].conclusion must be one of "failure", "timed_out", "action_required", '
+        '"startup_failure", found string "cancelled"',
+    ),
+    (
+        "ci failing state without runs",
+        _set(CI, {**CI_FAILING, "failing": []}),
+        R,
+        "Review record.pull_request.ci lists failing runs only when its state is failing",
+    ),
+    (
+        "ci passing state with runs",
+        _set(CI, {**CI_FAILING, "state": "passing"}),
+        R,
+        "Review record.pull_request.ci lists failing runs only when its state is failing",
+    ),
+    (
+        "ci unread without reason",
+        _set(CI, {**CI_PASSING, "state": "unread"}),
+        R,
+        "Review record.pull_request.ci gives a reason only when its state is unread",
+    ),
+    (
+        "ci reason when read",
+        _set(CI, {**CI_PASSING, "reason": "x"}),
+        R,
+        "Review record.pull_request.ci gives a reason only when its state is unread",
+    ),
+    (
+        "ci unknown field",
+        _set(CI, {**CI_PASSING, "log": "x"}),
+        F,
+        'record.pull_request.ci must be an object of known fields, found unknown field "log"',
+    ),
+    (
+        "ci dispositions without ci",
+        _set(ACCOUNTS, [CI_REPORTED]),
+        R,
+        "Review ci_dispositions need the pull request's ci they account for",
+    ),
+    (
+        "ci disposition of a run not failing",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "check": "K3"}])),
+        R,
+        "Review record.ci_dispositions[0].check names K3, which is no failing run the record lists",
+    ),
+    (
+        "ci disposition reporting an unknown finding",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "finding": "F009"}])),
+        R,
+        "Review record.ci_dispositions[0] reports K1 as a finding it does not name",
+    ),
+    (
+        "ci disposition reporting with a rationale",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "rationale": "x"}])),
+        R,
+        "Review record.ci_dispositions[0] reports K1 as a finding it does not name",
+    ),
+    (
+        "ci disposition unrelated naming a finding",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_UNRELATED, "finding": "F001"}])),
+        R,
+        "Review record.ci_dispositions[0] calls K2 unrelated, so it names no finding",
+    ),
+    (
+        "ci disposition unrelated without a rationale",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_UNRELATED, "rationale": None}])),
+        F,
+        "record.ci_dispositions[0].rationale must be a non-empty string, found null",
+    ),
+    (
+        "ci disposition twice",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [CI_REPORTED, CI_REPORTED])),
+        R,
+        "Review record.ci_dispositions[1] accounts for K1 by generic-review twice",
+    ),
     *(
         (
             f"schema_version {value!r}",
@@ -1264,6 +1416,52 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
     ("pull_request", _set(PULL, []), F, "record.pull_request must be an object, found an array"),
     ("review", _set(REVIEW, []), F, "record.review must be an object, found an array"),
     ("pull fields", _set((*PULL, "extra"), 1), F, _unknown("record.pull_request", "extra")),
+    ("ci fields", _set(CI, {**CI_PASSING, "log": "x"}), F, _unknown("record.pull_request.ci", "log")),
+    (
+        "ci state",
+        _set(CI, {**CI_PASSING, "state": "green"}),
+        F,
+        'record.pull_request.ci.state must be one of "failing", "passing", "pending", "none", "unread", '
+        'found string "green"',
+    ),
+    ("ci read", _set(CI, {**CI_PASSING, "read": 4}), R, "Review record.pull_request.ci.read is more than its total"),
+    (
+        "ci failing id",
+        _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][1], "id": "K2"}]}),
+        R,
+        "Review record.pull_request.ci.failing[0].id must be K1, the run's place among the failing runs",
+    ),
+    (
+        "ci failing name",
+        _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][0], "name": ""}]}),
+        F,
+        "record.pull_request.ci.failing[0].name must be a non-empty string, found an empty string",
+    ),
+    (
+        "ci failing conclusion",
+        _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][0], "conclusion": "cancelled"}]}),
+        F,
+        'record.pull_request.ci.failing[0].conclusion must be one of "failure", "timed_out", "action_required", '
+        '"startup_failure", found string "cancelled"',
+    ),
+    (
+        "ci pending name",
+        _set(CI, {**CI_PASSING, "state": "pending", "pending": [""]}),
+        F,
+        "record.pull_request.ci.pending[0] must be a non-empty string, found an empty string",
+    ),
+    (
+        "ci failing state",
+        _set(CI, {**CI_FAILING, "failing": []}),
+        R,
+        "Review record.pull_request.ci lists failing runs only when its state is failing",
+    ),
+    (
+        "ci reason",
+        _set(CI, {**CI_PASSING, "state": "unread"}),
+        R,
+        "Review record.pull_request.ci gives a reason only when its state is unread",
+    ),
     ("pull body counts", _set((*PULL, "body_characters"), 1), R, "Review pull-request fields are malformed"),
     ("head_ref", _set((*PULL, "head_ref"), ""), F, _wrong("record.pull_request.head_ref", TEXT, "")),
     ("number", _set((*PULL, "number"), 0), F, _wrong("record.pull_request.number", POSITIVE, 0)),
@@ -1592,6 +1790,42 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         _wrong("record.prior_dispositions[0].rationale", TEXT, ""),
     ),
+    (
+        "ci dispositions without ci",
+        _chain(_without_ci, _set(ACCOUNTS, [CI_REPORTED])),
+        R,
+        "Review ci_dispositions need the pull request's ci they account for",
+    ),
+    (
+        "ci disposition check",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "check": "K3"}])),
+        R,
+        "Review record.ci_dispositions[0].check names K3, which is no failing run the record lists",
+    ),
+    (
+        "ci disposition twice",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [CI_REPORTED, CI_REPORTED])),
+        R,
+        "Review record.ci_dispositions[1] accounts for K1 by generic-review twice",
+    ),
+    (
+        "ci disposition finding",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "finding": "F009"}])),
+        R,
+        "Review record.ci_dispositions[0] reports K1 as a finding it does not name",
+    ),
+    (
+        "ci disposition unrelated finding",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_UNRELATED, "finding": "F001"}])),
+        R,
+        "Review record.ci_dispositions[0] calls K2 unrelated, so it names no finding",
+    ),
+    (
+        "ci disposition rationale",
+        _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_UNRELATED, "rationale": None}])),
+        F,
+        "record.ci_dispositions[0].rationale must be a non-empty string, found null",
+    ),
     ("ledger", _set((*FINDING, "repeats"), {"version": 1, "id": "F001"}), R, "Review finding repeats need a ledger"),
     ("artifacts", _set(("artifacts",), []), F, "record.artifacts must be an object, found an array"),
     (
@@ -1789,6 +2023,44 @@ SHORT_ARTIFACT_HASH = (
 )
 
 
+class CiNameTests(unittest.TestCase):
+    """A run name the GitHub reader accepts is one the record accepts once given_ci_results has cut it."""
+
+    def test_a_name_blank_once_cut_is_given_a_placeholder_the_record_accepts(self) -> None:
+        def raw(identity: int, conclusion: str | None, name: str) -> dict[str, Any]:
+            return {
+                "id": identity,
+                "name": name,
+                "status": "completed" if conclusion else "in_progress",
+                "conclusion": conclusion,
+                "html_url": None,
+                "output": {},
+            }
+
+        names = (" " * 200 + "x", "　" * 200 + "x", "\n" * 200 + "x")
+        runs, total = review_github.read_check_runs(
+            {
+                "total_count": 3,
+                "check_runs": [raw(1, "failure", names[0]), raw(2, None, names[1]), raw(3, "cancelled", names[2])],
+            }
+        )
+        self.assertEqual(list(names), [run["name"] for run in runs], "the reader accepts each name whole")
+        _, account = review_runtime.given_ci_results({"runs": runs, "total": total, "annotations": {}})
+        blank = review_runtime.CI_BLANK_NAME
+        self.assertEqual(
+            ([blank], [blank], [blank]),
+            ([run["name"] for run in account["failing"]], account["pending"], account["cancelled"]),
+        )
+        record = _record()
+        record["pull_request"]["ci"] = account
+        validate_record(record)
+        # A name with text in its first 200 characters keeps it.
+        _, kept = review_runtime.given_ci_results(
+            {"runs": [{**runs[0], "name": " " * 199 + "x"}], "total": 1, "annotations": {}}
+        )
+        self.assertEqual(" " * 199 + "x", kept["failing"][0]["name"])
+
+
 class ArtifactPairValidationTests(unittest.TestCase):
     def test_written_artifact_hashes_are_full_sha256_and_the_pair_validates(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1909,6 +2181,18 @@ ACCEPTED_RESULTS: list[tuple[str, Callable[[], dict[str, Any]], Mutation, dict[s
         for path in ("src/space name.py", "src/a:b.py", "1:notes.md", "notes:archive/x.md", " ", "\N{NO-BREAK SPACE}")
     ),
     ("minimal result", _result, _chain(), {}),
+    (
+        "ci dispositions",
+        _result,
+        _set(
+            ("ci_dispositions",),
+            [
+                {"check": "K1", "reviewer": "python-review", "disposition": "reported", "finding": "key-a"},
+                {"check": "K1", "reviewer": "generic-review", "disposition": "unrelated", "rationale": "Not mine."},
+            ],
+        ),
+        {},
+    ),
     ("every optional field", _full_result, _chain(), FULL_REQUEST),
     ("no findings", _result, _set(("findings",), []), {}),
     ("partial status", _result, _set(("status",), "partial"), {}),
@@ -2531,6 +2815,18 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
     ),
     ("repeats kind", _set((*RESULT_FINDING, "repeats"), 1), F, _wrong("adapter-result.findings[0].repeats", TEXT, 1)),
     ("repeats", _set((*RESULT_FINDING, "repeats"), "key-z"), R, "Finding key-a repeats an unknown finding: key-z"),
+    (
+        "ci dispositions kind",
+        _set(("ci_dispositions",), {}),
+        F,
+        "adapter-result.ci_dispositions must be an array, found an object",
+    ),
+    (
+        "ci disposition finding",
+        _set(("ci_dispositions",), [{"check": "K1", "reviewer": "a", "disposition": "reported", "finding": "key-z"}]),
+        R,
+        "Review adapter-result.ci_dispositions[0] reports K1 as a finding it does not name",
+    ),
     ("usage", _set(("usage",), []), F, "adapter-result.usage must be an object or null, found an array"),
 ]
 

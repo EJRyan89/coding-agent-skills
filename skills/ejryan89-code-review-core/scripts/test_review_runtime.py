@@ -1907,6 +1907,169 @@ class WholeAnswerTests(unittest.TestCase):
         self.assertEqual(listing, review_runtime._run_git(Path("r"), run, "ls-tree", "--name-only", "-z", "HEAD"))
 
 
+def check_run(identity: int, conclusion: str | None, **fields: Any) -> dict[str, Any]:
+    """A check run as GitHubClient.list_check_runs gives it."""
+    return {
+        "id": identity,
+        "name": f"check {identity}",
+        "status": "completed" if conclusion else "in_progress",
+        "conclusion": conclusion,
+        "url": f"https://github.com/example/one/runs/{identity}",
+        "title": "",
+        "summary": "",
+        "annotations": 0,
+        **fields,
+    }
+
+
+class CiResultsFileTests(unittest.TestCase):
+    def given(
+        self,
+        runs: list[dict[str, Any]],
+        total: int | None = None,
+        annotations: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        read = {"runs": runs, "total": len(runs) if total is None else total, "annotations": annotations or {}}
+        given, account = review_runtime.given_ci_results(read)
+        self.assertEqual(
+            {key: value for key, value in given.items() if key != "failing"},
+            {key: value for key, value in account.items() if key != "failing"},
+        )
+        self.assertEqual(
+            [{key: run[key] for key in ("id", "name", "conclusion", "url")} for run in given["failing"]],
+            account["failing"],
+            "the account names each failing run as the file does, without its output",
+        )
+        return given
+
+    def test_each_state_is_read_from_the_runs_never_as_passing_unless_every_run_finished_clean(self) -> None:
+        success, neutral, skipped = check_run(1, "success"), check_run(2, "neutral"), check_run(3, "skipped")
+        for runs, total, state in (
+            ([], 0, "none"),
+            ([success, neutral, skipped], None, "passing"),
+            ([success, check_run(4, None)], None, "pending"),
+            ([success, check_run(5, "cancelled")], None, "pending"),
+            ([success, check_run(6, "failure"), check_run(7, None)], None, "failing"),
+            ([success], 150, "unread"),
+            ([success, check_run(8, "timed_out")], 150, "failing"),
+            # GitHub marks a run it left incomplete for 14 days stale; a completed run without a conclusion is no
+            # finished run either. Neither is a pass.
+            ([success, {**check_run(9, "stale"), "status": "completed"}], None, "pending"),
+            ([success, {**check_run(10, None), "status": "completed"}], None, "pending"),
+        ):
+            with self.subTest(state=state, runs=[run["conclusion"] for run in runs], total=total):
+                self.assertEqual(state, self.given(runs, total)["state"])
+
+    def test_a_failing_run_is_one_of_the_failing_conclusions_and_a_cancelled_one_is_named_without_one(self) -> None:
+        runs = [
+            check_run(identity, conclusion)
+            for identity, conclusion in enumerate(
+                ("failure", "timed_out", "action_required", "startup_failure", "cancelled", "stale", None), start=1
+            )
+        ]
+        given = self.given(runs)
+        self.assertEqual(
+            [("K1", "check 1"), ("K2", "check 2"), ("K3", "check 3"), ("K4", "check 4")],
+            [(run["id"], run["name"]) for run in given["failing"]],
+        )
+        self.assertEqual(["check 5"], given["cancelled"])
+        self.assertEqual(["check 6", "check 7"], given["pending"], "a stale run has not finished either")
+        self.assertEqual((7, 7), (given["total"], given["read"]))
+
+    def test_a_stale_or_conclusionless_run_is_named_as_not_finished(self) -> None:
+        stale = {**check_run(1, "stale"), "status": "completed"}
+        empty = {**check_run(2, None), "status": "completed"}
+        given = self.given([stale, empty, check_run(3, "success")])
+        self.assertEqual(["check 1", "check 2"], given["pending"])
+        self.assertEqual([], given["cancelled"])
+
+    def test_a_run_whose_annotations_could_not_be_read_keeps_its_place_and_says_why(self) -> None:
+        runs = [check_run(1, "failure", annotations=3), check_run(2, "failure", annotations=1)]
+        read = {
+            "runs": runs,
+            "total": 2,
+            "annotations": {"2": [{"path": "a.py", "line": 1, "level": "failure", "title": "", "message": "m"}]},
+            "annotation_errors": {"1": "HTTP 502: Bad Gateway\nretry later"},
+        }
+        given, account = review_runtime.given_ci_results(read)
+        self.assertEqual(("failing", ["K1", "K2"]), (account["state"], [run["id"] for run in account["failing"]]))
+        first, second = given["failing"]
+        self.assertEqual("annotations not read: HTTP 502: Bad Gateway retry later", first["annotations_unread"])
+        self.assertEqual(([], 0, 3), (first["annotations"], first["annotations_read"], first["annotations_total"]))
+        self.assertNotIn("annotations_unread", second)
+        self.assertEqual((1, 1), (len(second["annotations"]), second["failures_total"]))
+
+    def test_a_run_left_unread_past_the_page_says_so_and_is_never_passing(self) -> None:
+        given = self.given([check_run(1, "success")], 140)
+        self.assertEqual(
+            "GitHub lists 140 check runs at the head and the review read the first 1, none failing; the rest were "
+            "not read",
+            given["reason"],
+        )
+
+    def test_a_failed_read_is_unread_with_its_reason_on_one_bounded_line(self) -> None:
+        given, account = review_runtime.given_ci_results({"error": "HTTP 403: Resource not accessible\n" + "x" * 900})
+        self.assertEqual(given, account)
+        self.assertEqual("unread", account["state"])
+        self.assertEqual(
+            (0, 0, [], [], []), tuple(account[key] for key in ("total", "read", "failing", "pending", "cancelled"))
+        )
+        self.assertTrue(
+            account["reason"].startswith("the check runs could not be read: HTTP 403: Resource not accessible x")
+        )
+        self.assertNotIn("\n", account["reason"])
+        self.assertEqual(
+            len("the check runs could not be read: ") + review_runtime.CI_REASON_CHARACTERS, len(account["reason"])
+        )
+
+    def test_each_text_ci_wrote_is_bounded_says_it_was_cut_and_keeps_only_failure_annotations(self) -> None:
+        limits = review_runtime
+        annotation = {"path": "app/x.py", "line": 4, "level": "failure", "title": "t", "message": "m"}
+        run = check_run(
+            7,
+            "failure",
+            name="n" * (limits.CI_TEXT_CHARACTERS + 1),
+            title="T" * (limits.CI_TEXT_CHARACTERS + 1),
+            summary="line one\n" + "s" * limits.CI_SUMMARY_CHARACTERS,
+            annotations=30,
+        )
+        annotations = [
+            {**annotation, "level": "warning"},
+            {**annotation, "message": "\ud800" + "m" * limits.CI_MESSAGE_CHARACTERS},
+            *[annotation] * (limits.CI_ANNOTATIONS_GIVEN + 5),
+        ]
+        [failing] = self.given([run], annotations={"7": annotations})["failing"]
+        self.assertEqual("n" * limits.CI_TEXT_CHARACTERS, failing["name"])
+        self.assertEqual(("T" * limits.CI_TEXT_CHARACTERS, True), (failing["title"], failing["title_cut"]))
+        self.assertTrue(failing["summary_cut"])
+        self.assertEqual("line one", failing["summary_lines"][0])
+        self.assertEqual(limits.CI_SUMMARY_CHARACTERS, sum(len(line) for line in failing["summary_lines"]) + 1)
+        self.assertEqual(limits.CI_ANNOTATIONS_GIVEN, len(failing["annotations"]))
+        first = failing["annotations"][0]
+        self.assertEqual("�" + "m" * (limits.CI_MESSAGE_CHARACTERS - 1), "".join(first["message_lines"]))
+        self.assertTrue(first["message_cut"])
+        self.assertFalse(failing["annotations"][1]["message_cut"])
+        self.assertEqual((30, 27), (failing["annotations_total"], failing["annotations_read"]))
+        self.assertEqual(26, failing["failures_total"], "the cut list says how many failure annotations it left out")
+
+    def test_only_the_first_failing_runs_are_given_their_output_and_every_one_is_named(self) -> None:
+        runs = [check_run(identity, "failure") for identity in range(1, review_runtime.CI_FAILING_GIVEN + 3)]
+        failing = self.given(runs)["failing"]
+        self.assertEqual(review_runtime.CI_FAILING_GIVEN + 2, len(failing))
+        self.assertIn("summary_lines", failing[review_runtime.CI_FAILING_GIVEN - 1])
+        self.assertEqual(
+            {
+                "id": f"K{review_runtime.CI_FAILING_GIVEN + 1}",
+                "name": f"check {review_runtime.CI_FAILING_GIVEN + 1}",
+                "conclusion": "failure",
+                "url": f"https://github.com/example/one/runs/{review_runtime.CI_FAILING_GIVEN + 1}",
+                "output": f"not given: the file gives the output of the first {review_runtime.CI_FAILING_GIVEN} "
+                "failing runs",
+            },
+            failing[review_runtime.CI_FAILING_GIVEN],
+        )
+
+
 class ClosingIssuesFileTests(unittest.TestCase):
     def test_an_issue_of_another_repository_keeps_its_name_and_state_and_none_of_its_text(self) -> None:
         issue = {"repository": "other/two", "number": 2, "state": "OPEN", "title": "Secret", "body": "Hidden body"}

@@ -58,6 +58,7 @@ import private_folder
 import whole_number
 from console import run_main
 from flat_text import single_line
+from github_client import GitHubError
 from path_containment import resolved_path
 from review_archive import archive_head, commit_record, pull_records
 from review_batches import (
@@ -118,8 +119,10 @@ from review_operation import (
     validate_canary_pull,
 )
 from review_records import (
+    FAILING_CONCLUSIONS,
     RE_REVIEW_SCOPES,
     CarriedFinding,
+    CiResults,
     ClosingIssues,
     Comment,
     ReviewRecord,
@@ -164,6 +167,9 @@ from review_run import (
     verify_seal,
 )
 from review_runtime import (
+    CI_ANNOTATIONS_READ,
+    CI_FAILING_GIVEN,
+    CI_RESULTS_FILE,
     CLOSING_ISSUES_FILE,
     CLOSING_ISSUES_MAXIMUM,
     PULL_REQUEST_BODY_FILE,
@@ -172,6 +178,7 @@ from review_runtime import (
     PrepareGitRunner,
     build_adapter_request,
     given_body,
+    given_ci_results,
     given_closing_issues,
     stamp_source_snapshot,
     write_adapter_request,
@@ -342,11 +349,13 @@ def _write_request(
     gaps: list[str],
     unreviewed_suffixes: tuple[str, ...] = (),
     closing_issues: tuple[list[dict[str, Any]], int] | None = None,
+    ci: tuple[dict[str, Any], CiResults] | None = None,
 ) -> None:
     """The adapter request, whose unavailable sources include every changed path whose change no reviewer could be
     given whole, which is then no unreviewed file, and beside it the file of the pull request's description, which is
     never prompt text, and, when `closing_issues` gives them with how many GitHub links, the file of the closing
-    issues, which is never prompt text either."""
+    issues, which is never prompt text either, and, when `ci` gives the file and account `given_ci_results` writes
+    of the head's check runs, the file of them."""
     body = pull.get("body", "")
     body_path = request_path.parent / PULL_REQUEST_BODY_FILE
     atomic_write_text(body_path, given_body(body))
@@ -355,6 +364,10 @@ def _write_request(
         issues_file, account = given_closing_issues(*closing_issues, repository)
         closing = (request_path.parent / CLOSING_ISSUES_FILE, account)
         atomic_write_text(closing[0], json_writer.dumps(issues_file, indent=2, ensure_ascii=False) + "\n")
+    ci_named: tuple[Path, CiResults] | None = None
+    if ci is not None:
+        ci_named = (request_path.parent / CI_RESULTS_FILE, ci[1])
+        atomic_write_text(ci_named[0], json_writer.dumps(ci[0], indent=2, ensure_ascii=False) + "\n")
     request = build_adapter_request(
         mode=mode,
         repository=repository,
@@ -374,6 +387,8 @@ def _write_request(
         closing_issues=closing,
         unreviewed_suffixes=unreviewed_suffixes,
     )
+    if ci_named is not None:  # the file prepare wrote just above
+        request["pull_request"]["ci"] = {"file": str(ci_named[0]), **ci_named[1]}
     coverage = request["coverage"]
     coverage["unavailable_sources"] = sorted({*coverage["unavailable_sources"], *gaps})
     coverage["unreviewed_files"] = {
@@ -499,6 +514,29 @@ def _write_roles(
     return roles, plan["uncovered_files"], restricted
 
 
+def _read_ci(github: GitHubClient, repository: str, head: str) -> dict[str, Any]:
+    """What a review reads of the head's check runs, as `given_ci_results` takes it: one page of the runs, and the
+    first annotations of each failing run given its output; or `error`, why GitHub refused the listing, which the
+    reviewers are told of as an unread state, never as passing. A run whose annotations GitHub refuses keeps its place
+    among the failing runs, with why its annotations were not read, so no failure is lost to one failed read."""
+    try:
+        runs, total = github.list_check_runs(repository, head)
+    except GitHubError as exc:
+        return {"error": str(exc)}
+    annotations: dict[str, list[dict[str, Any]]] = {}
+    errors: dict[str, str] = {}
+    for run in [run for run in runs if run["conclusion"] in FAILING_CONCLUSIONS][:CI_FAILING_GIVEN]:
+        if not run["annotations"]:
+            continue
+        try:
+            annotations[str(run["id"])] = github.list_check_annotations(
+                repository, run["id"], first=CI_ANNOTATIONS_READ
+            )
+        except GitHubError as exc:
+            errors[str(run["id"])] = str(exc)
+    return {"runs": runs, "total": total, "annotations": annotations, "annotation_errors": errors}
+
+
 @dataclass
 class _Review:
     """What a run prepares to review, read from GitHub or from a fixture."""
@@ -519,6 +557,9 @@ class _Review:
     # The first issues of the number it is given that the pull request closes, and how many it closes in all; read
     # only for a reviewer one of whose specialists is given them.
     read_closing_issues: Callable[[int], tuple[list[dict[str, Any]], int]]
+    # What the review read of the head's check runs, as given_ci_results takes it, or None for a review given none, as
+    # a fixture without check runs is.
+    read_ci: Callable[[], dict[str, Any] | None]
     canary: bool
     fixture: dict[str, Any] | None = None  # run.json's record of a fixture canary
     prior_record: ReviewRecord | None = None  # a fixture re-review's prior record, which finalize archives first
@@ -612,6 +653,7 @@ def prepare(
         source=checkout,
         read_diff=lambda diff_path: _fetch_diff(repository, number, pull, checkout, diff_path, services, notes),
         read_closing_issues=lambda first: services.github.list_closing_issues(repository, number, first=first),
+        read_ci=lambda: _read_ci(services.github, repository, pull["headRefOid"]),
         canary=canary,
         snapshot_exclude=tuple(entry["snapshot_exclude"]),
         unreviewed_suffixes=tuple(entry["unreviewed_suffixes"]),
@@ -679,6 +721,7 @@ def prepare_fixture(
                 None,
             ),
             read_closing_issues=lambda first: (change.closing_issues[:first], len(change.closing_issues)),
+            read_ci=lambda: change.check_runs,
             canary=True,
             fixture={
                 "directory": str(resolved_path(directory)),
@@ -818,6 +861,8 @@ def _prepare_run(
             notes.append(f"Scope {describe_scope(scope_record)}.")
         request_path = run / "request.json"
         writing = services.timer()
+        # Every reviewer of specialists is given the head's check runs; an entrypoint's protocol names no such input.
+        read = review.read_ci() if kind != "entrypoint" else None
         write_request = functools.partial(
             _write_request,
             request_path,
@@ -832,6 +877,7 @@ def _prepare_run(
             comments=comments,
             gaps=gaps,
             unreviewed_suffixes=review.unreviewed_suffixes,
+            ci=None if read is None else given_ci_results(read),
         )
         write_request()
         fixture = _run_fixture(review, run)

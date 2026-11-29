@@ -243,6 +243,8 @@ def request_to_record_input(
             if pull.get("closing_issues") is None
             else {"total": pull["closing_issues"]["total"], "issues": pull["closing_issues"]["issues"]}
         ),
+        # The account of the head's check runs without the run's file, which the record has no use for.
+        "ci": None if pull.get("ci") is None else {key: value for key, value in pull["ci"].items() if key != "file"},
         "repository": request["repository"],
         "pull_number": request["pull_number"],
         "pull_url": pull["url"],
