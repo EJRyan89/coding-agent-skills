@@ -229,15 +229,16 @@ is not read. A Bash script, read through the Bash grammar, holds the status word
 names, and its here-documents' bodies, but none of a comment's; prints a line starting with the word an echo or printf
 command's first word after its options starts with; and exits with each code an exit command names, one in a trap's
 action included, and one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell script is read line
-by line, outside comment lines, and an exit given a variable, an expression, or a signed number, as `exit $rc`, is an
-unread exit. UNPRINTED <file> <line> <word> is a word that leads a code span on a prose line about output (one that says
-print, line, output, report, ends with, or exit) that no script prints, unless "such as" brings it in as an example.
-EXIT_MISMATCH <file> <line> <code> is an exit code the prose states that no script uses, and EXIT_UNREAD <file> <line>
-<code> one when some script has an unread exit, which may give it. UNEXPLAINED <script> <line> <word> is a line a script
-the Markdown runs starts with a word the Markdown never names, for a script in the skill's folder or outside every
-skills folder, such as a repository tool; a sibling skill's script is that skill's to explain. A skill with no script of
-its own that runs none prints none of these. SCRIPT_MISSING <file> <line> <script> is a command that runs, through
-${CLAUDE_SKILL_DIR} or from the repository root, a script that does not exist, so nothing it would print is compared.
+by line, outside comment lines, its exit keyword in any case, and an exit given anything but digits, as `exit $rc` or
+`Exit 3.5`, is an unread exit. UNPRINTED <file> <line> <word> is a word that leads a code span on a prose line about
+output (one that says print, line, output, report, ends with, or exit) that no script prints, unless "such as" brings it
+in as an example. EXIT_MISMATCH <file> <line> <code> is an exit code the prose states that no script uses, and
+EXIT_UNREAD <file> <line> <code> one when some script has an unread exit, which may give it. UNEXPLAINED <script> <line>
+<word> is a line a script the Markdown runs starts with a word the Markdown never names, for a script in the skill's
+folder or outside every skills folder, such as a repository tool; a sibling skill's script is that skill's to explain. A
+skill with no script of its own that runs none prints none of these. SCRIPT_MISSING <file> <line> <script> is a command
+that runs, through ${CLAUDE_SKILL_DIR} or from the repository root, a script that does not exist, so nothing it would
+print is compared.
 
 Runtime needs: in a skill source tree, tools derives what the skill needs through ejryan89-skill-core's
 runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capability> <evidence> for each: grant
@@ -693,10 +694,10 @@ EXIT_STATED = re.compile(
 SHELL_PRINT = re.compile(
     rf"\b(?:echo|printf|Write-Output|Write-Host)\s+(?:-\w+\s+)*[\"']?({STATUS_WORD})(?=[\s\"'=]|$)"
 )
-SHELL_EXIT = re.compile(r"\bexit\s+(\d+)\b")
-# A PowerShell exit given what only running settles: a variable, a subexpression, a cast or array, a string, or a
-# signed number, as `exit $code`, `exit ($code + 1)`, `exit [int]$code`, or `exit -1`.
-SHELL_EXIT_UNREAD = re.compile(r"\bexit\s+([-+$(\[@\"'][^\s;}]*)")
+# A PowerShell exit, by its keyword in any case, as PowerShell reads its keywords, and not as part of a variable, a
+# member, or a command's name, such as `$exit`, `$p.ExitCode`, or `Stop-Exit`; and the argument it takes, up to a
+# blank or the end of its statement, empty when it takes none.
+POWERSHELL_EXIT = re.compile(r"(?i)(?<![\w$.-])exit\b[ \t]*([^\s;}#)|]*)")
 # The Bash builtins that print their words, and the option words each may take first, as `-n` or `-e`.
 BASH_PRINTS = frozenset({"echo", "printf"})
 PRINT_OPTION = re.compile(r"-\w+")
@@ -3014,7 +3015,8 @@ def python_facts(text: str, locate: exit_constants.Locate = no_modules) -> Scrip
 def shell_facts(text: str, suffix: str) -> ScriptFacts:
     """What a shell script prints and exits with: a Bash script's as `bash_facts` reads it, and a PowerShell script's
     from each of its lines outside comment lines, which its tokenizer ends at CR, LF, and CRLF, as `text_lines` splits
-    them, an exit given anything but ASCII digits within the digit limit unread, by its line and its code as written."""
+    them, its exit keyword read in any case, as PowerShell reads its keywords, and an exit given anything but ASCII
+    digits within the digit limit unread, by its line and its code as written."""
     if suffix.casefold() != ".ps1":
         return bash_facts(text)
     facts = ScriptFacts()
@@ -3024,13 +3026,13 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
         facts.words.update(ANY_STATUS_WORD.findall(line))
         for match in SHELL_PRINT.finditer(line):
             facts.lines.setdefault(match.group(1), number)
-        # A code past the digit limit, in digits other than ASCII, or given what only running settles is unread.
-        for code in SHELL_EXIT.findall(line):
-            if (read := whole_number.parse(code)) is None:
-                facts.unread.append((number, code))
-            else:
+        # An exit given anything but ASCII digits within the digit limit, as `exit $rc`, `exit 3.5`, or `exit 0x3`,
+        # gives a code only running settles, so it is unread, never no exit and never a code.
+        for code in POWERSHELL_EXIT.findall(line):
+            if (read := whole_number.parse(code)) is not None:
                 facts.codes.add(read)
-        facts.unread += [(number, code) for code in SHELL_EXIT_UNREAD.findall(line)]
+            elif code:
+                facts.unread.append((number, code))
     return facts
 
 

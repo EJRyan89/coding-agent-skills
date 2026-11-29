@@ -23,12 +23,13 @@ one an import names, by name, through a parameter given a function, or through a
 up. A function that ends without a return returns None, which exits 0. Ctrl+C's 130 is run_main's alike for every entry
 point, stated once in "Script results", so a table names it only where the code gives it a meaning of its own.
 
-A return or an exit call whose code the reader cannot follow, such as an attribute of an object, is named with where
-its codes come from in a module-level `EXIT_CODES_ALLOWED = {"<expression as written>": "<reason>"}` in the module
-that holds it or in the entry point, each reason a non-empty string; an entry point that reaches one may name codes
-the reader does not see, and its table is held only to name each code the reader does see. An entry that sanctions
-no return fails, read in every module, whether or not an entry point still reaches it. A run that finds no entry
-point fails, since it read no table.
+A return or an exit call whose code the reader cannot follow, such as an attribute of an object, is named with where its
+codes come from in a module-level `EXIT_CODES_ALLOWED = {"<expression as written>": "<reason>"}` in the module that
+holds it or in the entry point, each reason a non-empty string; an entry point that reaches one may name codes the
+reader does not see, and its table is held only to name each code the reader does see. A dotted name whose root a
+function binds itself, a local, a parameter, or a class it defines, is read as the constant of the module of the root's
+name where one is found, a form no repository code writes. An entry that sanctions no return fails, read in every
+module, whether or not an entry point still reaches it. A run that finds no entry point fails, since it read no table.
 """
 
 from __future__ import annotations
