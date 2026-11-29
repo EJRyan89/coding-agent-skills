@@ -240,9 +240,19 @@ A repository reviewer's manifest, validated by `validate_adapter_manifest` in `r
 | `resources` | array | yes | Distinct files any specialist may read. |
 | `specialists` | array | yes | The specialists, at least one. |
 | `conditions` | object | yes | Keyed by condition name, a slug; each value is a [condition](#condition-specialists-manifestconditionscondition). May be empty. |
-| `uncovered` | string | no | One of `review` or `ignore`. What happens to changed files no specialist matches when some do, even if every matching specialist's condition is closed: `review`, the default, gives them to the generic reviewer, and `ignore` gives them to no generic reviewer and lists in the record those no specialist that shares its files reviews on an open condition, which are left unreviewed. Files matched only by closed-condition specialists stay skipped; a specialist that shares its files matches none for this. When no specialist matches at all, the generic reviewer reviews the whole change regardless of this setting. |
+| `uncovered` | string | no | One of `review` or `ignore`. What happens to changed files no specialist matches when some do, even if every matching specialist's condition is closed: `review`, the default, gives them to the generic reviewer, and `ignore` gives them to no generic reviewer, except the files a `design_pass` gives it, and lists in the record those no specialist that shares its files reviews on an open condition, which are left unreviewed. Files matched only by closed-condition specialists stay skipped; a specialist that shares its files matches none for this. When no specialist matches at all, the generic reviewer reviews the whole change regardless of this setting. |
 | `finding_categories` | array | no | Distinct one-line names (matched without regard to case) of at most 60 characters, without backticks, quotes, or pipes; at least one. When given, every role names one per finding as its `category`, which the record keeps; without it, a finding's category is its specialist's `category`. |
 | `fallback_finding_category` | string | no | A name that `finding_categories` lists, such as Other: the category reviewers are told to use only when no other fits. A finding must still name a listed category. |
+| `design_pass` | object or null | no | Gives the generic reviewer, beside whoever else reviews them, the changed files the pull request adds that it selects, for a design and ownership review of each new type, as the table below gives it. A design file reaches the generic reviewer even when the specialist that matches it is skipped by a closed condition, and even when `uncovered` is `ignore`, since the manifest asked for the pass; a specialist that reviews it keeps every prior finding and comment in it. Null or absent: none. An entrypoint manifest has no generic reviewer, so it is refused there as an unknown field. |
+
+#### Design pass (`specialists-manifest.design_pass`)
+
+A design file is a changed file whose diff block adds it, naming no old file, so a modified or renamed file never is one, and whose path `include` matches and `exclude` does not, both searched as a specialist's are. The generic reviewer's prompt names the run's `<role>.design-files.txt` as `DESIGN_FILES_LIST` and adds one fixed paragraph asking for a design and ownership review of those files, in no words the author wrote. `validate-reviewer` prints `DESIGN files=<n>` for how many the pull adds.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `include` | array | yes | Non-empty Python regular expressions searched against each added file's path; the file is a design file when one matches. |
+| `exclude` | array | no | Regular expressions for added files to leave out even when included, such as tests. Absent: none. |
 
 #### Specialist (`specialists-manifest.specialists[]`)
 

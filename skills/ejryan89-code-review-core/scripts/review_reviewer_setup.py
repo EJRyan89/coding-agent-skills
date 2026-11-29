@@ -58,6 +58,7 @@ from review_runtime import (
 from review_snapshot import _route_reads, describe_fallback, ensure_local_commit, lazy_upfront, read_pull_diff
 from review_specialists import (
     condition_reads,
+    design_files,
     evaluate_condition,
     ignores_uncovered,
     parse_unified_diff,
@@ -719,13 +720,19 @@ def _routing_lines(
             + (f" effort={effort}" if effort else "")
         )
         lines.extend(f"NOTE {text}" for text in (note, effort_note) if text)
+    design = design_files(manifest, routing.diff)
+    if design:
+        lines.append(
+            f"DESIGN files={len(design)} (added files the design pass selects; the generic reviewer reviews them too)"
+        )
     outside = uncovered(manifest, changed, renamed)
     if len(outside) == len(changed):
         lines.append(f"GENERIC files={len(changed)} (no specialist matched; the generic reviewer reviews it)")
         return lines
     lines.extend(f"UNCOVERED {path}" for path in outside)
     if ignores_uncovered(manifest, changed, outside):
-        left = unreviewed(manifest, outside, routes)
+        # A design file reaches the generic reviewer whatever `uncovered` says, as prepare plans it.
+        left = [path for path in unreviewed(manifest, outside, routes) if path not in design]
         if left:
             lines.append(f"UNREVIEWED files={len(left)} (the manifest sets uncovered to ignore; the record lists them)")
     elif outside:

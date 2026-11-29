@@ -178,7 +178,10 @@ SPECIALIST_MANIFEST_KEYS = {
 # `finding_categories` names the kinds of problem a finding may be, such as Style or Security; when a manifest gives
 # them, every specialist names one per finding instead of each finding taking its specialist's category.
 # `fallback_finding_category`, one of them, is the one a reviewer uses when no other fits, such as Other.
-OPTIONAL_SPECIALIST_MANIFEST_KEYS = {"uncovered", "finding_categories", "fallback_finding_category"}
+# `design_pass` gives the generic reviewer, beside whoever else reviews them, the changed files the pull request
+# adds whose path its `include` matches and its `exclude` does not, for a design and ownership review of each new
+# type. The manifest's `exclude` says which added files are tests or are otherwise left out.
+OPTIONAL_SPECIALIST_MANIFEST_KEYS = {"uncovered", "finding_categories", "fallback_finding_category", "design_pass"}
 FINDING_CATEGORY_MAXIMUM_LENGTH = 60
 UNCOVERED_POLICIES = ("review", "ignore")
 SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources", "when"}
@@ -729,6 +732,16 @@ def _normalized_specialists_manifest(value: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(value)
     normalized["resources"] = _path_list(value["resources"], f"{root}.resources")
     normalized.update(_validate_specialists(value))
+    design = READ.optional(
+        READ.json_object, value.get("design_pass"), f"{root}.design_pass", required={"include"}, optional={"exclude"}
+    )
+    if design is None:
+        normalized.pop("design_pass", None)
+    else:
+        normalized["design_pass"] = {
+            "include": _regex_list(design["include"], f"{root}.design_pass.include", required=True),
+            "exclude": _regex_list(design.get("exclude", []), f"{root}.design_pass.exclude", required=False),
+        }
     # A file has one role, so one purpose and one source: a guideline that is also a shared resource would be read
     # from the base for one and the trusted ref for the other. A list that names a file twice is a mistake.
     roles = [set(role) for role in _specialists_manifest_roles(normalized)]

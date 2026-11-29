@@ -916,9 +916,11 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "uncovered": "ignore",
         "finding_categories": ["Correctness", "Security", "Style", "Other"],
         "fallback_finding_category": "Other",
+        "design_pass": {"include": ["\\.cs$"], "exclude": ["(^|/)tests?/"]},
     }
     plain = copy.deepcopy(specialists)
     del plain["uncovered"]
+    del plain["design_pass"]
     del plain["finding_categories"]
     del plain["fallback_finding_category"]
     # Without agent-delegation, its specialists may also run inline.
