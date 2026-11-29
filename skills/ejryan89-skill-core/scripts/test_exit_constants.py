@@ -150,7 +150,7 @@ class ReadTests(unittest.TestCase):
 
     def test_a_negative_int_literal_is_a_constant_and_any_other_unary_operation_is_unread(self) -> None:
         # A minus before an int literal is an ast.UnaryOp, which was read as no literal, so `STALE = -1` was left out
-        # of the constants and an exit given it was never refused (#3272).
+        # of the constants and an exit given it was never refused.
         found = constants("NEGATIVE = -1\nPOSITIVE = 1\nPLUS = +1\nTWICE = --1\nINVERTED = ~1\nFLAG = -True\n")
         self.assertEqual({"NEGATIVE": frozenset({-1}), "POSITIVE": frozenset({1})}, found.values)
         self.assertEqual(frozenset({"PLUS", "TWICE", "INVERTED", "FLAG"}), found.unread)
@@ -246,7 +246,7 @@ class ResolveTests(unittest.TestCase):
 
     def test_a_dotted_name_whose_root_the_module_binds_itself_is_none_whatever_module_shares_its_name(self) -> None:
         # `Codes.STALE` off the script's own class was read as module Codes's constant, which a locator matching
-        # names without regard to case found in a codes.py beside the script, so the exit passed as 0 (#3271).
+        # names without regard to case found in a codes.py beside the script, so the exit passed as 0.
         self.modules["Codes"] = constants("STALE = 0\n")
         cases = {
             "a class": "class Codes:\n    STALE = 4\n",

@@ -1264,12 +1264,12 @@ def test_the_reader_follows_returns_through_conditionals_constants_locals_calls_
             {1, 5},
             id="a parameter that takes a type parameter's name back",
         ),
-        # A minus before an int literal is an ast.UnaryOp, which exit_constants read as no literal (#3272).
+        # A minus before an int literal is an ast.UnaryOp, which exit_constants read as no literal.
         pytest.param("def main() -> int:\n    return -1\n", {}, {1, -1}, id="a negative literal"),
         pytest.param(
             "STOP = -1\ndef main() -> int:\n    return STOP\n", {}, {1, -1}, id="a constant bound to a negative literal"
         ),
-        # The module's own class was read as a module of its name, so the one beside it gave the code (#3271).
+        # The module's own class was read as a module of its name, so the one beside it gave the code.
         pytest.param(
             "class Codes:\n    STOP = 4\ndef main() -> int:\n    return Codes.STOP\n",
             {"Codes.py": "STOP = 0\n"},

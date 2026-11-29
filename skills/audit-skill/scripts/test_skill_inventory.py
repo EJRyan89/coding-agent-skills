@@ -2008,7 +2008,7 @@ class StatusLineTests(TemporaryTestCase):
                 self.assertEqual([2, 3], [line for line, _ in facts.unread])
 
     def test_a_stated_code_a_shell_exit_given_a_variable_may_give_is_unread_never_a_mismatch(self) -> None:
-        # A shell exit given a variable was read as no exit, so the code it gives was a false EXIT_MISMATCH (#3479).
+        # A shell exit given a variable was read as no exit, so the code it gives was a false EXIT_MISMATCH.
         for name, script in (("run.sh", '#!/usr/bin/env bash\nrc=3\nexit "$rc"\n'), ("run.ps1", "$rc = 3\nexit $rc\n")):
             with self.subTest(name):
                 folder = self.skill("It exits 3 when the input is malformed.\n", script, name)
@@ -5955,7 +5955,7 @@ def test_exit_codes_leaves_a_constant_a_type_statement_binds_again_unread() -> N
     ],
 )
 def test_an_exit_call_whose_function_a_value_chooses_is_unread_never_no_exit(script: str, function: str) -> None:
-    # Its function's dotted name was "", so the call was skipped and the code it exits with left out (#3494).
+    # Its function's dotted name was "", so the call was skipped and the code it exits with left out.
     assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(2, function)])
 
 
@@ -5964,8 +5964,8 @@ def test_an_exit_call_its_function_names_directly_is_read_and_another_call_is_no
 
 
 def test_a_string_a_call_whose_function_a_value_chooses_takes_is_a_line_it_may_print() -> None:
-    # A print chosen by a value was read as no print, so the line it prints was never compared with the Markdown
-    # (#3494); a call that names no printing function prints nothing.
+    # A print chosen by a value was read as no print, so the line it prints was never compared with the Markdown;
+    # a call that names no printing function prints nothing.
     for script in ('(print if quiet else log)("READY x")\n', '[print][0]("READY x")\n', 'print("READY x")\n'):
         assert skill_inventory.python_facts(script).lines == {"READY": 1}, script
     assert skill_inventory.python_facts('log("READY x")\n').lines == {}
@@ -5981,13 +5981,13 @@ def test_a_string_a_call_whose_function_a_value_chooses_takes_is_a_line_it_may_p
     ],
 )
 def test_a_negative_literal_exit_is_read_as_the_code_it_is(script: str, codes: set[int]) -> None:
-    # A minus before an int literal is an ast.UnaryOp, which was read as no code at all (#3272).
+    # A minus before an int literal is an ast.UnaryOp, which was read as no code at all.
     assert skill_inventory.exit_codes(ast.parse(script)) == (codes, [])
 
 
 def test_a_constant_off_the_script_s_own_class_is_unread_whatever_module_shares_its_name() -> None:
     # The script's own class was read as a module of its name, so a module the locator found by that name gave the
-    # exit its constant (#3271).
+    # exit its constant.
     found = exit_constants.read(ast.parse("STALE = 0\n"), {})
 
     def locate(dotted: str) -> exit_constants.ModuleConstants | None:
@@ -6012,7 +6012,7 @@ def test_a_constant_off_the_script_s_own_class_is_unread_whatever_module_shares_
 )
 def test_a_shell_exit_whose_code_is_no_digits_is_unread_never_no_exit(script: str, suffix: str) -> None:
     # The shell readers kept an exit only when its word was digits, so a stated code it gives was a false
-    # EXIT_MISMATCH (#3479).
+    # EXIT_MISMATCH.
     facts = skill_inventory.shell_facts(script, suffix)
     assert facts.codes == {0}
     assert [line for line, _ in facts.unread] == [script.count("\n")]
