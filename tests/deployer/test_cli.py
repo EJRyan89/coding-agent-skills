@@ -66,7 +66,7 @@ class SingleEntryPointTests(DeployerTestCase):
             f"usage: {DEPLOY_COMMAND} [-h] [--all] [--include NAME] [--uninstall] [--dry-run]\n"
             f"{pad}[--force] [--force-item NAME] [--migrate-from ID]\n"
             f"{pad}[--take-over-source] [--canary-home DIR] [--at REF]\n"
-            f"{pad}[--unpin] [--debug]\n"
+            f"{pad}[--unpin] [--unpin-release] [--debug]\n"
             f"{pad}COMMAND ...\n"
         )
         options = (
@@ -86,6 +86,7 @@ class SingleEntryPointTests(DeployerTestCase):
             "  --canary-home DIR   deploy into a throwaway home under the temp directory\n"
             "  --at REF            deploy this commit, tag, or branch instead of the checkout\n"
             "  --unpin             let a deployment replace one you pinned with --at\n"
+            "  --unpin-release     replace the update skill's release pin, never yours\n"
             "  --debug             print the traceback when it fails; or set DEPLOYER_DEBUG=1\n"
             "\n"
             "commands:\n"

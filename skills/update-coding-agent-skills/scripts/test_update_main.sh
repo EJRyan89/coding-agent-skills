@@ -173,15 +173,19 @@ expect_failed "FAILED remote_refs.py fetch failed: error: cannot lock ref 'refs/
   "branch's deployer, failed"
 expect_main_deployer "branch's deployer, failed"
 
-# A clone with neither main nor origin/main has no main to read the pin with, so nothing runs.
+# A clone with neither main nor origin/main has no main to read the pin with, so nothing runs, and the stop names the
+# step past it.
+NO_MAIN="FAILED cannot read the pin with main's deploy.py: the clone has neither refs/heads/main nor"
+NO_MAIN+=" refs/remotes/origin/main; run 'git fetch origin' in the clone, whose origin must be the repository it was"
+NO_MAIN+=" cloned from, then retry"
 begin_case "no main to read the pin with"
 new_clone
 checkout_branch_deployer topic
 git_quiet -C "$CLONE" branch -D main
 git_quiet -C "$CLONE" update-ref -d refs/remotes/origin/main
 run_subject "$CLONE" main
-expect_failed "FAILED cannot read the pin with main's deploy.py: the clone has neither refs/heads/main nor refs/remotes/origin/main" \
-  "no main to read the pin with"
+expect_failed "$NO_MAIN" "no main to read the pin with"
+[ "$OUTPUT" = "$NO_MAIN" ] || fail "no main to read the pin with: got: $OUTPUT"
 expect_nothing_run "no main to read the pin with"
 # origin/main is looked up exactly too: a tag whose own name is refs/remotes/origin/main, at the branch's commit, which
 # git's lookup rules would find for the absent refs/remotes/origin/main, never stands in for it.
@@ -192,8 +196,8 @@ git_quiet -C "$CLONE" branch -D main
 git_quiet -C "$CLONE" update-ref -d refs/remotes/origin/main
 git_quiet -C "$CLONE" tag refs/remotes/origin/main
 run_subject "$CLONE" main
-expect_failed "FAILED cannot read the pin with main's deploy.py: the clone has neither refs/heads/main nor refs/remotes/origin/main" \
-  "no main, a tag named refs/remotes/origin/main"
+expect_failed "$NO_MAIN" "no main, a tag named refs/remotes/origin/main"
+[ "$OUTPUT" = "$NO_MAIN" ] || fail "no main, a tag named refs/remotes/origin/main: got: $OUTPUT"
 expect_nothing_run "no main, a tag named refs/remotes/origin/main"
 
 # deploy.py is read from main's tree, where the update runs it, never from the branch the clone was left on: a branch

@@ -51,12 +51,12 @@ expect_deployed "release again" "--all --at refs/tags/v4.2.0"
 [ "$(head_of "$CLONE" HEAD)" = "$(head_of "$SEED" HEAD)" ] || fail "release again: main not fast-forwarded"
 
 # For one run, --channel main follows main as the main channel always has, and replaces the release channel's own
-# pin, which the deployer refuses without --unpin.
+# pin, which the deployer replaces given --unpin-release, as it would any pin given --unpin.
 begin_case 'main for one run'
 run_subject "$CLONE" release --channel main
 expect_status 0 "main for one run"
 expect_first_line "UP_TO_DATE $(head_of "$CLONE" HEAD)" "main for one run"
-expect_deployed "main for one run" "--all --unpin"
+expect_deployed "main for one run" "--all --unpin-release"
 [ "$(recorded_line 1)" = "$(git -C "$CLONE" rev-parse HEAD)" ] || fail "main for one run: main's head not deployed"
 
 # Back on the release channel, an installation that followed main past the release steps back to it, and the commits
@@ -81,7 +81,7 @@ run_subject "$CLONE" main
 expect_status 0 "configured main"
 expect_first_line "UPDATED $BEFORE..$(head_of "$SEED" HEAD)" "configured main"
 grep -q " main channel change$" <<<"$OUTPUT" || fail "configured main: pulled commit not listed: $OUTPUT"
-expect_deployed "configured main" "--all --unpin"
+expect_deployed "configured main" "--all --unpin-release"
 FOLLOWED=$(head_of "$CLONE" HEAD)
 run_subject "$CLONE" main --channel release
 expect_status 0 "release for one run"
@@ -154,6 +154,52 @@ expect_first_line "UPDATED $(git -C "$CLONE" rev-parse --short "$V41")..v4.2.0" 
 grep -q " release four two$" <<<"$OUTPUT" || fail "user pin unpinned: commit since the pin not listed: $OUTPUT"
 expect_deployed "user pin unpinned" "--all --at refs/tags/v4.2.0 --unpin"
 [ "$(recorded_line 2)" = "refs/tags/v4.2.0" ] || fail "user pin unpinned: the pin is $(recorded_line 2)"
+
+# A pin the user makes over the update's own after check named it, here with the tag's short name in another session,
+# is not replaced by the main channel: the update passes --unpin-release, never --unpin, and the deployer, which decides
+# whose the pin is from the manifest it reads under its lock, refuses it, so the update ends with DEPLOY_PINNED.
+begin_case 'user pin made after check'
+FAKE_CHECK_THEN_PIN=v4.2.0 run_subject "$CLONE" main
+expect_status 1 "user pin made after check"
+[ "${OUTPUT##*$'\n'}" = "DEPLOY_PINNED v4.2.0 $RELEASE_COMMIT" ] ||
+  fail "user pin made after check: expected DEPLOY_PINNED v4.2.0 $RELEASE_COMMIT last, got: $OUTPUT"
+expect_deployed "user pin made after check" "--all --unpin-release"
+[ "$(recorded_line 1)" = "$RELEASE_COMMIT" ] || fail "user pin made after check: deployed $(recorded_line 1)"
+[ "$(recorded_line 2)" = "v4.2.0" ] || fail "user pin made after check: the pin is $(recorded_line 2)"
+
+# A deployer from before --unpin-release, which the update never meets over its own pin, since that pin's release
+# carried the update script that passes the option and main only moves past it, refuses the option as a usage error
+# before it reads anything: the update ends with DEPLOY_FAILED 2, deploys once, never retries with --unpin, and the
+# pin stays.
+begin_case 'deployer without --unpin-release'
+printf '%s\nrefs/tags/v4.2.0\n' "$RELEASE_COMMIT" >"$CLONE/.fake-deployed"
+FAKE_DEPLOY_WITHOUT_UNPIN_RELEASE=1 run_subject "$CLONE" main
+expect_status 1 "deployer without --unpin-release"
+[ "${OUTPUT##*$'\n'}" = "DEPLOY_FAILED 2" ] ||
+  fail "deployer without --unpin-release: expected DEPLOY_FAILED 2 last, got: $OUTPUT"
+grep -q -x -F -e "ERROR: unrecognized arguments: --unpin-release" "$FIXTURE/stderr" ||
+  fail "deployer without --unpin-release: the deployer's refusal not shown: $(<"$FIXTURE/stderr")"
+expect_deployed "deployer without --unpin-release" "--all --unpin-release"
+[ "$(recorded_line 2)" = "refs/tags/v4.2.0" ] ||
+  fail "deployer without --unpin-release: the pin is $(recorded_line 2)"
+
+# What the interpreter writes to stderr on a good run, here PYTHONVERBOSE's import lines, is never read as a Python
+# helper's answer: private_folder.py's, remote_refs.py's, and release_tags.py's for the release reaching a commit, the
+# releases naming the update's own pin, and the comparison of two releases.
+begin_case 'interpreter writes to stderr'
+printf '%s\nrefs/tags/v4.2.0\n' "$RELEASE_COMMIT" >"$CLONE/.fake-deployed"
+PYTHONVERBOSE=1 run_subject "$CLONE" main
+expect_status 0 "interpreter writes to stderr on main"
+[ "${OUTPUT##*$'\n'}" = "DEPLOYED" ] || fail "interpreter writes to stderr on main: expected DEPLOYED last, got: $OUTPUT"
+expect_deployed "interpreter writes to stderr on main" "--all --unpin-release"
+grep -q -e "^import " "$FIXTURE/stderr" || fail "interpreter writes to stderr: PYTHONVERBOSE wrote no import line"
+V41=$(git -C "$SEED" rev-parse "v4.1.0^{commit}")
+printf '%s\n' "$V41" >"$CLONE/.fake-deployed"
+PYTHONVERBOSE=1 run_subject "$CLONE" release
+expect_status 0 "interpreter writes to stderr on the release channel"
+expect_first_line "UPDATED $(git -C "$CLONE" rev-parse --short "$V41")..v4.2.0" \
+  "interpreter writes to stderr on the release channel"
+expect_deployed "interpreter writes to stderr on the release channel" "--all --at refs/tags/v4.2.0"
 
 # A release that raises the breaking component stops the release channel at that tag, listing the commits up to it
 # and none after, until --cross-major.
@@ -406,12 +452,23 @@ expect_failed "FAILED cannot look up the deployed commit $V71: $NOT_A_REPOSITORY
   "deployed commit git cannot look up"
 expect_not_deployed "deployed commit git cannot look up"
 
-# The major stop lists the commits from the deployed commit, and a lookup of it there that git cannot answer is an
-# UNLISTED line in place of the list.
-begin_case 'major stop list git cannot read'
+# The major stop lists the commits from the deployed commit, which the one lookup above found the clone holds, so a
+# second lookup, which the stand-in would fail, is never made, and the list is read.
+begin_case 'major stop list from the deployed commit'
 publish "eighth major"
 tag_upstream v8.0.0
 failing_git "rev-parse --verify --quiet $V71^{commit}" 2 "$CLONE" release
+expect_status 1 "major stop list from the deployed commit"
+expect_first_line "MAJOR_UPDATE v7.1.0..v8.0.0" "major stop list from the deployed commit"
+[ "$(printf '%s\n' "$OUTPUT" | sed -n 2p)" = "$(git -C "$SEED" rev-parse --short v8.0.0) eighth major" ] ||
+  fail "major stop list from the deployed commit: the commit not listed: $OUTPUT"
+[ "$(<"$FAKE_GIT_COUNT")" = "1" ] ||
+  fail "major stop list from the deployed commit: the deployed commit was looked up $(<"$FAKE_GIT_COUNT") times"
+expect_not_deployed "major stop list from the deployed commit"
+
+# A list git cannot read is an UNLISTED line in place of it.
+begin_case 'major stop list git cannot read'
+failing_git "log --oneline --no-decorate $V71..refs/tags/v8.0.0" 1 "$CLONE" release
 expect_status 1 "major stop list git cannot read"
 expect_first_line "MAJOR_UPDATE v7.1.0..v8.0.0" "major stop list git cannot read"
 case "$(printf '%s\n' "$OUTPUT" | sed -n 2p)" in

@@ -157,6 +157,9 @@ require_file() {
 # temporary folder ahead of TMPDIR. Where the platform has user ids, ejryan89-skill-core's private_folder.py judges that
 # folder first and names it resolved through every link, or refuses one whose folders another account could rename,
 # which could otherwise swap this script's copy between the cp and the exec; on Windows it lies under the user's profile.
+# Its answer, and its refusal, are its stdout alone: what the interpreter writes to stderr on a good run, as under
+# PYTHONVERBOSE, is never read as part of either. No temporary file can keep that stderr before the folder is judged, so
+# it goes to the update's own stderr, where it names why a run that printed nothing failed.
 TEMPORARY="${TMPDIR:-/tmp}"
 case "${OSTYPE:-}" in
   msys* | cygwin*) ;;
@@ -169,15 +172,20 @@ case "${OSTYPE:-}" in
     require_file "$PRIVATE_FOLDER" \
       "no ejryan89-skill-core private_folder.py deployed beside update.sh: $PRIVATE_FOLDER" \
       "ejryan89-skill-core private_folder.py beside update.sh at $PRIVATE_FOLDER"
-    if ! JUDGED=$("$PYTHON" -B "$PRIVATE_FOLDER" temporary-directory "$TEMPORARY" 2>&1); then
+    JUDGED_CODE=0
+    JUDGED=$("$PYTHON" -B "$PRIVATE_FOLDER" temporary-directory "$TEMPORARY") || JUDGED_CODE=$?
+    if [ "$JUDGED_CODE" -ne 0 ]; then
       REFUSAL=$(one_line "$JUDGED")
-      echo "FAILED cannot make update.sh's temporary files: ${REFUSAL#FAILED }"
+      REFUSAL=${REFUSAL#FAILED }
+      echo "FAILED cannot make update.sh's temporary files:" \
+        "${REFUSAL:-private_folder.py exited $JUDGED_CODE and printed nothing on stdout}"
       exit 1
     fi
     case "$JUDGED" in
       'TEMPORARY_DIRECTORY '?*) TEMPORARY=${JUDGED#TEMPORARY_DIRECTORY } ;;
       *)
-        echo "FAILED private_folder.py named no temporary directory: $(one_line "$JUDGED")"
+        NAMED=$(one_line "$JUDGED")
+        echo "FAILED private_folder.py named no temporary directory: ${NAMED:-private_folder.py printed nothing}"
         exit 1
         ;;
     esac
@@ -210,7 +218,8 @@ if ! DEPLOY_ERRORS=$(mktemp "$TEMPLATE" 2>&1); then
   DEPLOY_ERRORS=
   exit 1
 fi
-# git's stderr is kept apart from its output, so git_quiet below can tell git's "no" from its failure.
+# git's stderr is kept apart from its output, so git_quiet below can tell git's "no" from its failure, and so is each
+# Python helper's, so helper below reads its answer from its stdout alone.
 if ! GIT_ERRORS=$(mktemp "$TEMPLATE" 2>&1); then
   echo "FAILED cannot create a temporary file for git's errors: $(one_line "$GIT_ERRORS")"
   GIT_ERRORS=
@@ -356,31 +365,55 @@ if [ -n "$DIRTY" ]; then
   exit 1
 fi
 
+# A Python helper's answer: the script the first argument names, run with the rest, with HELPER_OUT its stdout alone,
+# carriage returns removed, and its stderr kept apart in GIT_ERRORS, so what the interpreter writes there on a good run,
+# as under PYTHONVERBOSE, is never read as part of the answer. Its exit status is the helper's. HELPER_REASON is why an
+# answer the caller cannot read was given, for a FAILED line, with any FAILED that starts it left out: what it printed,
+# as one line, followed by its stderr when it exited nonzero, or, when that is empty, that it printed nothing, or that
+# it exited nonzero and printed nothing.
+HELPER_OUT=
+HELPER_REASON=
+helper() {
+  local code=0
+  HELPER_OUT=$("$PYTHON" "$@" </dev/null 2>"$GIT_ERRORS") || code=$?
+  HELPER_OUT=$(printf '%s' "$HELPER_OUT" | tr -d '\r')
+  HELPER_REASON=$HELPER_OUT
+  if [ "$code" -ne 0 ]; then
+    HELPER_REASON+=$'\n'$(cat -- "$GIT_ERRORS")
+  fi
+  HELPER_REASON=$(one_line "$HELPER_REASON")
+  HELPER_REASON=${HELPER_REASON#FAILED }
+  if [ -z "$HELPER_REASON" ] && [ "$code" -ne 0 ]; then
+    HELPER_REASON="${1##*/} exited $code and printed nothing"
+  elif [ -z "$HELPER_REASON" ]; then
+    HELPER_REASON="${1##*/} printed nothing"
+  fi
+  return "$code"
+}
 # The highest release tag reachable from a commit, or nothing when there is none; when it cannot be read, a FAILED line
 # naming the second argument, and status 1.
 release_of() {
-  local answer
-  answer=$("$PYTHON" "$RELEASE_TAGS" "$CLONE" "$1" </dev/null 2>&1 | tr -d '\r')
-  if [[ "$answer" =~ ^RELEASE\ (v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+  helper "$RELEASE_TAGS" "$CLONE" "$1" || :
+  if [[ "$HELPER_OUT" =~ ^RELEASE\ (v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
     printf '%s\n' "${BASH_REMATCH[1]}"
-  elif [ "$answer" != NO_RELEASE ]; then
-    echo "FAILED cannot read the release tags reaching $2: $(one_line "${answer#FAILED }")"
+  elif [ "$HELPER_OUT" != NO_RELEASE ]; then
+    echo "FAILED cannot read the release tags reaching $2: $HELPER_REASON"
     return 1
   fi
 }
 # The release tags naming a commit, one a line in release order, or nothing when none does; when they cannot be read, a
-# FAILED line naming the second argument, and status 1.
+# FAILED line naming the second argument, and status 1. An answer of no lines is one that cannot be read.
 releases_naming() {
-  local answer line names=
-  answer=$("$PYTHON" "$RELEASE_TAGS" --naming "$CLONE" "$1" </dev/null 2>&1 | tr -d '\r')
-  if [ "$answer" != NO_RELEASE ]; then
+  local line names=
+  helper "$RELEASE_TAGS" --naming "$CLONE" "$1" || :
+  if [ "$HELPER_OUT" != NO_RELEASE ]; then
     while IFS= read -r line; do
       if ! [[ "$line" =~ ^RELEASE\ (v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-        echo "FAILED cannot read the release tags naming $2: $(one_line "${answer#FAILED }")"
+        echo "FAILED cannot read the release tags naming $2: $HELPER_REASON"
         return 1
       fi
       names+="${BASH_REMATCH[1]}"$'\n'
-    done <<<"$answer"
+    done <<<"$HELPER_OUT"
   fi
   printf '%s' "$names"
 }
@@ -414,13 +447,12 @@ short_name() {
 # release $1, or untagged: release_tags.py compares them, as the one reader of a version, which holds a number of any
 # length exactly. Status 0 when it does, 1 when it does not, and 2 with a FAILED line when the two cannot be compared.
 raises_breaking() {
-  local answer
-  answer=$("$PYTHON" "$RELEASE_TAGS" --raises "$1" "$2" </dev/null 2>&1 | tr -d '\r')
-  case "$answer" in
+  helper "$RELEASE_TAGS" --raises "$1" "$2" || :
+  case "$HELPER_OUT" in
     RAISES) return 0 ;;
     WITHIN) return 1 ;;
   esac
-  echo "FAILED cannot compare release $1 with $2: $(one_line "${answer#FAILED }")"
+  echo "FAILED cannot compare release $1 with $2: $HELPER_REASON"
   return 2
 }
 
@@ -447,7 +479,8 @@ if [ "$FOUND" -eq 1 ]; then
   ref_object "$ORIGIN_MAIN" || FOUND=$?
 fi
 if [ "$FOUND" -eq 1 ]; then
-  echo "FAILED cannot read the pin with main's deploy.py: the clone has neither $MAIN nor $ORIGIN_MAIN"
+  echo "FAILED cannot read the pin with main's deploy.py: the clone has neither $MAIN nor $ORIGIN_MAIN;" \
+    "run 'git fetch origin' in the clone, whose origin must be the repository it was cloned from, then retry"
   exit 1
 elif [ "$FOUND" -eq 2 ]; then
   echo "FAILED cannot look up $MAIN_SOURCE: $GIT_REASON"
@@ -567,7 +600,8 @@ fi
 # On the main channel a user's pin would be replaced by main, so the update stops before the fetch. The release channel
 # stops at a user's pin after the fetch, once it knows the release it would deploy. A pin check did not name, as when
 # the manifest changed after it ran, does not stop the update here; on either channel the deployer itself refuses to
-# replace a user's pin without --unpin, which ends the update with DEPLOY_PINNED below.
+# replace a user's pin without --unpin, which ends the update with DEPLOY_PINNED below. So does a pin the user made
+# over the update's own after check named it: the deployer decides whose the pin is under its lock.
 if [ "$CHANNEL" = main ] && [ -n "$USER_PIN" ]; then
   echo "PINNED $PIN_REF $DEPLOYED"
   exit 1
@@ -584,19 +618,19 @@ fi
 REMOTE_REFS="$SCRIPTS/remote_refs.py"
 REMOTE_OUT=
 remote_refs() {
-  local output last
-  output=$("$PYTHON" "$REMOTE_REFS" "$@" </dev/null 2>&1 | tr -d '\r')
-  last=$(printf '%s\n' "$output" | tail -n 1)
+  local last
+  helper "$REMOTE_REFS" "$@" || :
+  last=${HELPER_OUT##*$'\n'}
   case "$last" in
     CHECKED | FETCHED)
-      REMOTE_OUT=$output
+      REMOTE_OUT=$HELPER_OUT
       return 0
       ;;
   esac
   case "$last" in
     "ORIGIN_FAILED "*) printf 'FETCH_FAILED\n%s\n' "${last#ORIGIN_FAILED }" ;;
     "FAILED "*) printf 'FAILED remote_refs.py %s failed: %s\n' "$1" "${last#FAILED }" ;;
-    *) printf 'FAILED remote_refs.py %s printed no result: %s\n' "$1" "$(one_line "$output")" ;;
+    *) printf 'FAILED remote_refs.py %s printed no result: %s\n' "$1" "$HELPER_REASON" ;;
   esac
   return 1
 }
@@ -718,13 +752,11 @@ if [ -n "$TARGET" ] && [ "$CURRENT" != "$TARGET" ]; then
       # The commits the update would deploy: from the deployed commit, or from local main when check names none or
       # the clone does not hold it. A clone with no local main yet, which the exact lookup's quiet exit 1 alone says,
       # has none to list from, and any other answer of the lookup is git's reason; either is an UNLISTED line, never an
-      # empty list. The deployed commit is an object's full name, which git reads as that object, and main is looked
-      # up exactly.
+      # empty list. The deployed commit, an object's full name, is one the lookup above found the clone holds, and main
+      # is looked up exactly.
       LISTED_FROM=${KNOWN_COMMIT:-$MAIN}
       VERIFIED=0
-      if [ -n "$KNOWN_COMMIT" ]; then
-        git_quiet rev-parse --verify --quiet "$KNOWN_COMMIT^{commit}" || VERIFIED=$?
-      else
+      if [ -z "$KNOWN_COMMIT" ]; then
         ref_object "$MAIN" || VERIFIED=$?
       fi
       if [ "$VERIFIED" -eq 0 ]; then
@@ -871,16 +903,19 @@ fi
 
 # A fresh process runs the deployer exactly as it now is on main. On the release channel it deploys the release's tree
 # with --at, which moves the release channel's own pin and refuses to replace any other without --unpin. On the main
-# channel it refuses to replace any pin without --unpin, which it is given for the release channel's own pin. Either
-# way --unpin is given when the user passed it, and a pin check did not name stops there: the deployer exits 1 with the
-# line below, which names the ref the deployment was pinned with and its commit as check does, and which the deployer's
-# tests hold.
+# channel it refuses to replace any pin without --unpin, and, when check named the release channel's own pin, it is
+# given --unpin-release, which replaces that pin only while the manifest it reads under its lock still records it, so
+# a pin the user made since is refused. --unpin is given when the user passed it, and a pin check did not name, or
+# one made since check ran, stops there: the deployer exits 1 with the line below, which names the ref the deployment
+# was pinned with and its commit as check does, and which the deployer's tests hold.
 DEPLOY_OPTIONS=(--all)
 if [ "$CHANNEL" = release ]; then
   DEPLOY_OPTIONS+=(--at "$RELEASE_REF")
 fi
-if [ -n "$UNPIN" ] || { [ "$CHANNEL" = main ] && [ -n "$OWN_PIN" ]; }; then
+if [ -n "$UNPIN" ]; then
   DEPLOY_OPTIONS+=(--unpin)
+elif [ "$CHANNEL" = main ] && [ -n "$OWN_PIN" ]; then
+  DEPLOY_OPTIONS+=(--unpin-release)
 fi
 "$PYTHON" "$CLONE/deploy.py" "${DEPLOY_OPTIONS[@]}" </dev/null 2>"$DEPLOY_ERRORS"
 CODE=$?
