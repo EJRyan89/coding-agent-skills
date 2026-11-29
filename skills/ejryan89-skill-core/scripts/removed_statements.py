@@ -1,0 +1,226 @@
+"""The statements a change renames or removes, read from its diff, and the lines of a text that still state one.
+
+implement-change's `local_checks.py` sweeps the repository's text for them before a push, and review-repository's
+`doc_passages.py`, the documentation-drift route's condition, gives its reviewer each document line that states one, so
+the author and the reviewer read the same list. A line that states one is for its reader to judge: the old statement may
+be history, or another thing's of the same name.
+
+The extraction is conservative: a statement it misses is left to review and the audits, but one it gives wrongly would
+make a sweep nobody reads. It reads only the removed lines of a changed file that is not a suite, by suite_names'
+rule or under tests/fixtures/, whose trees are other repositories a review reads, and gives:
+
+    path        a deleted or renamed file's old path, whole
+    identifier  a top-level `def` or `class` a removed Python line opens, of a public name in more than one part (an
+                inner `_` or an inner capital, as `run_check` or `FileDiff`), so a removed `render` does not match
+                every sentence that says render, and only when no added line of the diff defines the name again at
+                the top of a module, so a moved definition is no statement removed
+    option      a long option a removed Python line declares with argparse's `add_argument`, such as
+                `"--title-file"`, that the changed file's new text no longer quotes; an option a script passes to
+                another program, such as git's, is that program's
+    word        an upper-case word of four or more characters, such as `NOT_READY`, opening a string a removed script
+                line holds, that the changed file's new text no longer holds at all
+    exit        a code of a removed `Exit status:` row (`  <code>  <meaning>`) of a Python file, when no added row of
+                that file gives the same code
+
+A text states an identifier only where it is not an attribute (`path.read_text` is another thing's), a path only
+where no folder precedes it (`.github/SECURITY.md` is another file than `SECURITY.md`, a link's `../` is none). An
+option, a word, and an exit code are a script's, so a text states one only when it also names that script's file
+name anywhere, and an exit code only where it says `exit <code>`, `exits <code>`, `exit status <code>`, or
+`exit code <code>`. A changed file whose new text cannot be read gives no option and no word.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+
+import whole_number
+from diff_paths import HUNK_HEADER
+from exit_status_table import ROW as EXIT_ROW
+from suite_names import SUITE_EXTENSIONS, is_suite_name
+from text_lines import LINE_BREAK
+from unified_diff import FileDiff
+
+PATH, IDENTIFIER, OPTION, WORD, EXIT = "path", "identifier", "option", "word", "exit"
+# The kinds a text states only where it also names the changed script.
+SCRIPT_KINDS = frozenset({OPTION, WORD, EXIT})
+# Trees of other repositories, which a review reads as inputs, so a path there is no statement of this repository's.
+FIXTURES = "tests/fixtures/"
+TOP_DEFINITION = re.compile(r"^(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
+# A name in more than one part: an inner underscore, or a capital after a lower-case letter or a digit.
+MULTI_PART = re.compile(r"[a-z0-9]_[A-Za-z0-9]|[a-z0-9][A-Z]")
+QUOTED_OPTION = re.compile(r"""["'](--[a-z][a-z0-9]*(?:-[a-z0-9]+)*)["']""")
+# An argparse declaration, the one place a script names an option it takes rather than one it passes on.
+DECLARES_OPTION = re.compile(r"\badd_argument\(")
+# A string literal that opens with an upper-case word, its prefix f, r, or b in either case aside.
+OPENING_WORD = re.compile(r"""(?<![\w])[fFrRbB]{0,2}["']([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)(?=[\s"'{:]|$)""")
+MIN_WORD_LENGTH = 4
+# The most digits a hunk header's line number has: git numbers no file past a billion lines.
+LINE_NUMBER_DIGITS = 10
+
+
+@dataclass(frozen=True)
+class Statement:
+    """One thing the change renames or removes: its kind, its text, and the changed file it was removed from."""
+
+    kind: str
+    text: str
+    source: str
+
+    @property
+    def script(self) -> str:
+        """The changed file's name, which a text names for an option, a word, or an exit code to be the script's."""
+        return self.source.rsplit("/", 1)[-1]
+
+    def pattern(self) -> re.Pattern[str]:
+        """Where a line states it: as a whole word or path, or, for an exit code, after an exit word."""
+        text = re.escape(self.text)
+        if self.kind == EXIT:
+            return re.compile(rf"(?i)\bexit(?:s|ed)?(?:\s+(?:with|status|code))*\s+`?{text}\b")
+        if self.kind == PATH:
+            # Not inside a longer path, so a file moved into a folder does not match its new path; a relative link's
+            # `./` or `../` is no folder.
+            return re.compile(rf"(?:(?<![\w./-])|(?<=\./)){text}(?![\w/-])")
+        if self.kind == IDENTIFIER:
+            # Not an attribute, so a removed function `read_text` does not match every `path.read_text`.
+            return re.compile(rf"(?<![\w.-]){text}(?![\w-])")
+        return re.compile(rf"(?<![\w-]){text}(?![\w-])")
+
+
+def removed_lines(file: FileDiff) -> Iterator[str]:
+    """The text of each line the file's hunks remove."""
+    for line in file.lines:
+        if line.startswith("-") and not HUNK_HEADER.match(line):
+            yield line[1:]
+
+
+def added_lines(file: FileDiff) -> dict[int, str]:
+    """Each line the file's hunks add, by its line number in the new text. A hunk header numbering a line past
+    LINE_NUMBER_DIGITS digits raises ValueError, so no line is numbered wrongly."""
+    added: dict[int, str] = {}
+    number = 0
+    for line in file.lines:
+        if match := HUNK_HEADER.match(line):
+            number = whole_number.read(
+                match.group(1),
+                ValueError(f"a hunk header numbers its lines past any file's: {match.group(0)}"),
+                limit=LINE_NUMBER_DIGITS,
+            )
+        elif line.startswith("+"):
+            added[number] = line[1:]
+            number += 1
+        elif not line.startswith(("-", "\\")):
+            number += 1
+    return added
+
+
+def _defined_again(files: Sequence[FileDiff]) -> set[str]:
+    """Each name an added line of the diff defines at the top of a module."""
+    return {
+        match.group(1) for file in files for line in added_lines(file).values() if (match := TOP_DEFINITION.match(line))
+    }
+
+
+def _identifiers(file: FileDiff, again: set[str]) -> Iterator[str]:
+    for line in removed_lines(file):
+        if (match := TOP_DEFINITION.match(line)) is not None:
+            name = match.group(1)
+            if not name.startswith("_") and MULTI_PART.search(name) and name not in again:
+                yield name
+
+
+def _option_candidates(file: FileDiff) -> list[str]:
+    """Each long option a removed line declares with argparse, once, in order."""
+    found: dict[str, None] = {}
+    for line in removed_lines(file):
+        if DECLARES_OPTION.search(line):
+            found.update(dict.fromkeys(QUOTED_OPTION.findall(line)))
+    return list(found)
+
+
+def _word_candidates(file: FileDiff) -> list[str]:
+    """Each upper-case word of MIN_WORD_LENGTH or more that opens a string a removed line holds, once, in order."""
+    found: dict[str, None] = {}
+    for line in removed_lines(file):
+        found.update(dict.fromkeys(word for word in OPENING_WORD.findall(line) if len(word) >= MIN_WORD_LENGTH))
+    return list(found)
+
+
+def _still_quoted(option: str, new_text: str) -> bool:
+    return f'"{option}"' in new_text or f"'{option}'" in new_text
+
+
+def _still_held(word: str, new_text: str) -> bool:
+    return re.search(rf"(?<![\w-]){word}(?![\w-])", new_text) is not None
+
+
+def _exit_codes(file: FileDiff) -> Iterator[str]:
+    kept = {match.group(1) for line in added_lines(file).values() if (match := EXIT_ROW.match(line))}
+    for line in removed_lines(file):
+        if (match := EXIT_ROW.match(line)) is not None and match.group(1) not in kept:
+            yield match.group(1)
+
+
+def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | None]) -> list[Statement]:
+    """Each statement the diff's files rename or remove, once, in diff order. `new_text` gives a changed file's text
+    after the change, asked only for a file a removed line of which holds an option or a word: "" for a deleted file,
+    None for one it cannot read, which then gives no option and no word."""
+    again = _defined_again(files)
+    found: dict[tuple[str, str], Statement] = {}
+
+    def add(kind: str, text: str, source: str) -> None:
+        found.setdefault((kind, text), Statement(kind, text, source))
+
+    for file in files:
+        if file.path.startswith(FIXTURES) or (file.old or "").startswith(FIXTURES):
+            continue
+        if file.old is not None and file.old != file.new:
+            add(PATH, file.old, file.path)
+        name = file.path.rsplit("/", 1)[-1]
+        if is_suite_name(name) or not name.endswith(tuple(SUITE_EXTENSIONS)):
+            continue
+        python = file.path.endswith(".py")
+        if python:
+            for name in _identifiers(file, again):
+                add(IDENTIFIER, name, file.path)
+            for code in _exit_codes(file):
+                add(EXIT, code, file.path)
+        options = _option_candidates(file) if python else []
+        words = _word_candidates(file)
+        # The new text is read only when a removed line holds an option or a word to look for in it.
+        text = new_text(file) if options or words else None
+        if text is None:
+            continue
+        for option in options:
+            if not _still_quoted(option, text):
+                add(OPTION, option, file.path)
+        for word in words:
+            if not _still_held(word, text):
+                add(WORD, word, file.path)
+    return list(found.values())
+
+
+def search_terms(found: Sequence[Statement]) -> list[str]:
+    """A fixed string each line stating one of `found` holds, for a search that narrows the files to read."""
+    return sorted({statement.text for statement in found})
+
+
+def stated(text: str, found: Sequence[Statement], skipped: frozenset[int] = frozenset()) -> list[tuple[int, Statement]]:
+    """Each line of `text` that states one of `found`, by its number from 1, once for each statement it states, in the
+    order of `found`; a line in `skipped`, such as one the change itself adds, is left out. An option, a word, or an
+    exit code counts only in a text that names its script's file name."""
+    named = {statement.script: statement.script in text for statement in found if statement.kind in SCRIPT_KINDS}
+    patterns = [
+        (statement, statement.pattern())
+        for statement in found
+        if statement.kind not in SCRIPT_KINDS or named[statement.script]
+    ]
+    hits: list[tuple[int, Statement]] = []
+    if not patterns:
+        return hits
+    for number, line in enumerate(LINE_BREAK.split(text), start=1):
+        if number in skipped:
+            continue
+        hits.extend((number, statement) for statement, pattern in patterns if pattern.search(line))
+    return hits

@@ -32,6 +32,17 @@ line for the rest.
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot
 gives no name, and gets a `REFUSED <path>: ...` line on stdout instead.
 
+It also gives the reviewer each line of the documents it searches that may still state what the change renames or
+removes, as ejryan89-skill-core's `removed_statements.py` takes those statements from the diff: a deleted or renamed
+file's old path, a removed identifier, a long option a script declares, a printed word, and an `Exit status:` code, each
+as that module says, the very list implement-change's `local_checks.py` sweeps the repository for before a push. A line
+the pull request adds is left out, and so is an option or a word of a changed file the snapshot records leaving out,
+such as a repository skill's script; a changed file it neither holds nor records leaving out fails the review, as a
+missing snapshot does. Each is written as `STATEMENT <document>:<line> states <kind> <text> (removed from <changed
+file>)`, then the line, after the EXCLUDED lines and before the passages, at most MAX_STATEMENTS of them in document
+order, with an `OMITTED <n> more statements` line for the rest. A STATEMENT opens the route as a passage does, and the
+run prints `STATEMENTS <found> given=<n>` when there is one.
+
 A snapshot it cannot read its evidence from, one that is not a directory or, when the diff gives a name, holds none of
 the documents it searches, or whose manifest cannot be read, ends it with `FAILED MissingEvidence: <what is missing>`,
 so an absent snapshot never reads as a change no document names.
@@ -39,8 +50,9 @@ so an absent snapshot never reads as a change no document names.
 Prints `PASSAGES <found> given=<n> excluded=<n>`.
 
 Exit status:
-  0  it wrote passages or excluded documents, which opens the route
-  1  every document it searches was read and none names what changed, which closes the route
+  0  it wrote passages, statements, or excluded documents, which opens the route
+  1  every document it searches was read and none names what changed or states what it removed, which closes the
+     route
   2  a usage error or a last line FAILED <reason>, which fails the review
 """
 
@@ -50,13 +62,14 @@ import argparse
 import os
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+import json_writer
 from conditions import (
     DIFF_VARIABLE,
     FAILURE_STATUS,
@@ -75,6 +88,7 @@ from conditions import (
 )
 from console import run_main
 from markdown_sections import CODE, HEADING, TABLE_ROW, blocks, code_spans
+from removed_statements import Statement, added_lines, stated, statements
 from text_lines import LINE_BREAK
 
 DUPLICATION_ALLOWED = {
@@ -110,6 +124,9 @@ IGNORED_NAMES = frozenset({"main"})
 # A reviewer compares each passage with the change in turn; past this many the comparisons cost more than reading the
 # area whole, which the release audit does, and the file stays under the CONDITION_FILE_BYTES a review gives it.
 MAX_PASSAGES = 20
+# The document lines that may still state what the change removed which a reviewer is given, each a line to compare,
+# so past this many the area is the release audit's.
+MAX_STATEMENTS = 20
 # A table row or a long paragraph is cut to this many characters around the name it matched.
 MAX_PASSAGE_CHARACTERS = 1200
 
@@ -302,6 +319,57 @@ def passages(root: Path, names: list[Name]) -> list[Passage]:
     return [items[index] for index in range(width) for items in found if index < len(items)]
 
 
+@dataclass(frozen=True)
+class StatedLine:
+    """A document line that may still state what the change removed."""
+
+    document: str
+    line: int
+    text: str
+    statement: Statement
+
+
+def head_texts(root: Path) -> Callable[[FileDiff], str | None]:
+    """A changed file's text after the change, as `statements` reads it: "" for a deleted file, and None for one the
+    snapshot records leaving out, such as a repository skill's script. A head the snapshot neither holds nor records
+    leaving out raises MissingEvidence, as an untested-functions read does, so a missing file never reads as one that
+    no longer states anything."""
+    excluded = snapshot_exclusions(root)
+
+    def head_text(file: FileDiff) -> str | None:
+        if file.new is None or file.head is None:
+            return ""
+        if file.new in excluded:
+            return None
+        reason = file_presence.refusal_reason(file.head)
+        if reason == file_presence.MISSING:
+            raise MissingEvidence(
+                f"the snapshot holds no {json_writer.dumps(file.new)}, which the diff leaves at the head"
+            )
+        if reason is not None:
+            raise MissingEvidence(f"the snapshot's {json_writer.dumps(file.new)} {reason}")
+        return file.head.read_bytes().decode("utf-8", errors="replace")
+
+    return head_text
+
+
+def stated_lines(root: Path, files: list[FileDiff], found: list[Statement]) -> list[StatedLine]:
+    """Each line of each document the route searches that states one of `found`, but a line the diff adds, in
+    document order."""
+    if not found:
+        return []
+    added = {file.new: frozenset(added_lines(file)) for file in files if file.new is not None}
+    hits: list[StatedLine] = []
+    for relative, path in documents(root):
+        text = path.read_bytes().decode("utf-8", errors="replace")
+        lines = LINE_BREAK.split(text)
+        hits.extend(
+            StatedLine(relative, number, lines[number - 1], statement)
+            for number, statement in stated(text, found, added.get(relative, frozenset()))
+        )
+    return hits
+
+
 def excerpt(passage: Passage) -> str:
     """The passage's text, or, past MAX_PASSAGE_CHARACTERS, that many characters around where the name matched."""
     text = passage.unit.text
@@ -312,9 +380,11 @@ def excerpt(passage: Passage) -> str:
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
-def render(found: list[Passage], excluded: list[tuple[str, str]]) -> str:
+def render(found: list[Passage], excluded: list[tuple[str, str]], hits: list[StatedLine] | None = None) -> str:
     """The file the route's reviewer reads: each document the snapshot leaves out, first so no bound cuts one, then
-    each passage given, then how many past the bound were not."""
+    each stated line given and how many past its bound were not, then each passage given and how many past its bound
+    were not."""
+    hits = hits or []
     blocks = []
     if excluded:
         blocks.append(
@@ -324,6 +394,14 @@ def render(found: list[Passage], excluded: list[tuple[str, str]]) -> str:
                 for document, reason in excluded
             )
         )
+    for hit in hits[:MAX_STATEMENTS]:
+        statement = hit.statement
+        blocks.append(
+            f"STATEMENT {hit.document}:{hit.line} states {statement.kind} {statement.text} (removed from "
+            f"{statement.source})\n{hit.text}\n"
+        )
+    if len(hits) > MAX_STATEMENTS:
+        blocks.append(f"OMITTED {len(hits) - MAX_STATEMENTS} more statements past the first {MAX_STATEMENTS}\n")
     for passage in found[:MAX_PASSAGES]:
         name, hunk = passage.name, passage.name.hunk
         renamed = f", renamed from {name.renamed_from}" if name.renamed_from else ""
@@ -350,14 +428,18 @@ def _run() -> int:
     for path in refused:
         print(refusal_line(path))
     names = names_to_find(files)
-    if names and not documents(arguments.source_root):
+    removed = statements(files, head_texts(arguments.source_root))
+    if (names or removed) and not documents(arguments.source_root):
         raise MissingEvidence("the snapshot holds none of the documents the route searches")
-    excluded = unsearched(arguments.source_root) if names else []
+    excluded = unsearched(arguments.source_root) if names or removed else []
     found = passages(arguments.source_root, names)
+    hits = stated_lines(arguments.source_root, files, removed)
     print(f"PASSAGES {len(found)} given={min(len(found), MAX_PASSAGES)} excluded={len(excluded)}")
-    if not found and not excluded:
+    if hits:
+        print(f"STATEMENTS {len(hits)} given={min(len(hits), MAX_STATEMENTS)}")
+    if not found and not excluded and not hits:
         return 1
-    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, excluded).encode("utf-8"))
+    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, excluded, hits).encode("utf-8"))
     return 0
 
 

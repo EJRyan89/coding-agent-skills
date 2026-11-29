@@ -3,7 +3,8 @@
     python -B .claude/skills/implement-change/scripts/local_checks.py --base origin/<branch>
         [--title-file <file>] [--body-file <file>]
 
-It fetches the base, then runs the validation runner, `tests/run_validation.py`, from the top of the repository:
+It fetches the base and sweeps the repository's text for each statement the change renames or removes, then runs the
+validation runner, `tests/run_validation.py`, from the top of the repository:
 
     pre-push       `--pre-push` against the base, which the runner reads as `origin/<GITHUB_BASE_REF>`. For a narrow
                    change it is the `--changed` selection: the policy checks, the static checks of each kind of file
@@ -24,9 +25,26 @@ beyond this process's environment as `bounded_process.run_bounded` hands it to e
 repository-selecting variables removed; a rerun in a shell that sets one of those for itself gets it. The runner
 selects what runs and decides when a change is wide; this script reads nothing of its selection.
 
+The sweep reads the change since the merge base with the base, committed and uncommitted, as `git diff --merge-base`
+gives it, through ejryan89-skill-core's `unified_diff.read_files`, and takes from it each statement
+ejryan89-skill-core's `removed_statements.py` names: a deleted or renamed file's old path, a removed public identifier
+in more than one part, a long option a script declares, a printed upper-case word, and an `Exit status:` code, each as
+that module says, the very list the documentation-drift reviewer is given. It searches, with one `git grep` for their
+fixed strings, the tracked text under `docs/`, `agents/`, and `.github/`, the Markdown at the top, every `SKILL.md` and
+file under a `references/` folder, and the docstrings of every Python file but a suite, leaving out SWEEP_LEFT_OUT: the
+fixtures, which are other repositories, the runtime-prompt samples, which their tool writes again, and the upgrade notes
+and evaluation results, which are records. A line the change itself adds is left out. Each line that still states one is
+a STATEMENT line for the author to judge, never a failure: the old statement may be history or another thing's of the
+same name. A file it cannot read is a FAILED line, never one that states nothing; a Python file that does not parse
+gives no hit, since only its docstrings are read.
+
 Every line of its own is one fact:
 
     BASE <remote>/<branch> <sha>    the base's tip after the fetch, which the changed files are read from
+    STATEMENT <file>:<line> <kind> <text> <changed file>
+                                    a line that may still state what the change renamed or removed: its kind (path,
+                                    identifier, option, word, or exit), the old text, and the changed file it was
+                                    removed from; nothing is printed when no line does
     RUN <name> <command>            a run starting, and its command: every variable the run is given beyond this
                                     process's environment, then the interpreter and its arguments, each word quoted
                                     by `shlex.quote`, so the line run in Bash from the top of the repository starts
@@ -47,6 +65,7 @@ Exit status:
 from __future__ import annotations
 
 import argparse
+import ast
 import shlex
 import subprocess
 import sys
@@ -60,7 +79,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 from bounded_process import non_interactive_environment, run_bounded
 from console import run_main
 from flat_text import LINE_UNSAFE, flat_text, single_line
-from git_client import GitClient
+from git_client import GitClient, GitError
 from job_tree import process_tree
 from pull_request import (
     VALIDATION_COMMAND,
@@ -73,6 +92,9 @@ from pull_request import (
     run_command,
     top_of,
 )
+from python_reader import PythonRefused, parse
+from removed_statements import Statement, added_lines, search_terms, stated, statements
+from suite_names import is_suite_name
 from type_check_roots import (
     JOB_PREFIX,
     MYPY_PATH_PREFIX,
@@ -82,6 +104,7 @@ from type_check_roots import (
     imported_folders,
     strict_type_check_areas,
 )
+from unified_diff import FileDiff, read_files
 
 # The messages that name a command's exit status without its output, with the reason.
 REASON_ALLOWED = {
@@ -99,6 +122,22 @@ WINDOWS = "win32"
 NATIVE = ""
 # Seconds a run may take before it is ended: longer than a whole local run of the runner takes.
 RUN_SECONDS = 4 * 60 * 60.0
+# The tracked text the sweep reads, as git pathspecs from the top of the repository, and what it leaves out of them.
+SWEPT = (
+    ":(top,glob)*.md",
+    ":(top)docs/",
+    ":(top)agents/",
+    ":(top).github/",
+    ":(top,glob)**/SKILL.md",
+    ":(top,glob)**/references/**",
+    ":(top,glob)**/*.py",
+)
+SWEEP_LEFT_OUT = (
+    ":(top,exclude)tests/fixtures/",
+    ":(top,exclude)docs/runtime-prompts/",
+    ":(top,exclude)docs/upgrade-notes.md",
+    ":(top,exclude)docs/skill-evaluations.md",
+)
 
 
 @dataclass(frozen=True)
@@ -215,6 +254,8 @@ def local_checks(git: GitClient, repository: Path, options: argparse.Namespace) 
     top = top_of(git, repository)
     commit = fetched_base(git, repository, base)
     print(single_line(f"BASE {base} {commit}"), flush=True)
+    for line in statement_lines(git, top, commit):
+        print(single_line(line), flush=True)
     changed = changed_files(git, top, commit)
     windows = windows_check(top, changed)
     checks = [pre_push_check(options.title_file, options.body_file), *([windows] if windows else [])]
@@ -229,6 +270,102 @@ def local_checks(git: GitClient, repository: Path, options: argparse.Namespace) 
     failed = [result for result in results if not result.startswith("PASSED ")]
     print(single_line(f"NOT_READY {len(failed)}" if failed else "READY"), flush=True)
     return 1 if failed else 0
+
+
+def change_diff(git: GitClient, top: Path, commit: str) -> str:
+    """The change since the merge base with `commit`, committed and uncommitted, as a unified diff with renames found
+    and git's own `a/` and `b/` prefixes whatever the configuration sets."""
+    arguments = [
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--find-renames",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--merge-base",
+        commit,
+    ]
+    try:
+        return git.output(arguments, directory=top)
+    except GitError as exc:
+        raise PullRequestError(f"git diff: {flat_text(str(exc))}") from exc
+
+
+def text_of(path: Path) -> str:
+    """A file's text as the sweep reads it, or a PullRequestError naming a file it cannot read, so an unreadable file
+    is never read as one that states nothing."""
+    try:
+        return path.read_bytes().decode("utf-8", errors="replace")
+    except OSError as exc:
+        raise PullRequestError(f'cannot read "{path}": {flat_text(str(exc))}') from exc
+
+
+def docstring_lines(source: str) -> frozenset[int] | None:
+    """The lines a Python module's docstrings span, its own, its classes', and its functions', or None when it does
+    not parse."""
+    try:
+        tree = parse(source)
+    except PythonRefused:
+        return None
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) and node.body:
+            first = node.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                lines.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
+    return frozenset(lines)
+
+
+def swept_files(git: GitClient, top: Path, found: list[Statement]) -> list[str]:
+    """Each tracked file SWEPT names, SWEEP_LEFT_OUT aside, that holds one of the statements' texts, by its path from
+    the top."""
+    terms = [argument for term in search_terms(found) for argument in ("-e", term)]
+    arguments = ["grep", "--no-color", "-l", "-z", "-I", "-F", *terms, "--", *SWEPT, *SWEEP_LEFT_OUT]
+    try:
+        listed = git.quiet_output(arguments, directory=top)
+    except GitError as exc:
+        raise PullRequestError(f"git grep: {flat_text(str(exc))}") from exc
+    return sorted(name for name in (listed or "").split("\0") if name)
+
+
+def statement_lines(git: GitClient, top: Path, commit: str) -> list[str]:
+    """A STATEMENT line for each line of the repository's text that may still state what the change renamed or
+    removed."""
+
+    def new_text(file: FileDiff) -> str:
+        return "" if file.new is None else text_of(top / file.new)
+
+    try:
+        files, _ = read_files(change_diff(git, top, commit), top)
+        found = statements(files, new_text)
+        added = {file.new: frozenset(added_lines(file)) for file in files if file.new is not None}
+    except ValueError as exc:  # a hunk header numbering past any file, which statements.added_lines refuses
+        raise PullRequestError(f"git diff: {flat_text(str(exc))}") from exc
+    if not found:
+        return []
+    lines: list[str] = []
+    for name in swept_files(git, top, found):
+        text = text_of(top / name)
+        skipped = added.get(name, frozenset())
+        if name.endswith(".py"):
+            if is_suite_name(name.rsplit("/", 1)[-1]):
+                continue
+            docstrings = docstring_lines(text)
+            if docstrings is None:
+                continue
+            hits = [hit for hit in stated(text, found, skipped) if hit[0] in docstrings]
+        else:
+            hits = stated(text, found, skipped)
+        lines.extend(
+            f"STATEMENT {name}:{number} {statement.kind} {statement.text} {statement.source}"
+            for number, statement in hits
+        )
+    return lines
 
 
 def build_parser() -> argparse.ArgumentParser:

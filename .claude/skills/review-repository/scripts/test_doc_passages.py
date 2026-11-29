@@ -364,7 +364,10 @@ class ConditionTests(unittest.TestCase):
         self.assertEqual(
             (
                 0,
-                "PASSAGES 1 given=1 excluded=0\n",
+                "PASSAGES 1 given=1 excluded=0\nSTATEMENTS 1 given=1\n",
+                # The line states the old path, which the sweep gives as well.
+                "STATEMENT docs/guide.md:1 states path tools/old_name.py (removed from tools/new_name.py)\n"
+                "Run `python -B tools/old_name.py` first.\n\n"
                 "PASSAGE docs/guide.md:1 names old_name.py (script in tools/new_name.py, renamed from "
                 "tools/old_name.py), hunk (no hunk) at new lines 0-0\nRun `python -B tools/old_name.py` first.\n",
             ),
@@ -389,6 +392,97 @@ class ConditionTests(unittest.TestCase):
                 "tools/old_name.py), hunk @@ -3,2 +3,2 @@ at new lines 3-4\nThe `old_name.report` call writes it.\n",
             ),
             self.run_condition(diff),
+        )
+
+    def removal(self) -> str:
+        """A diff that renames a script's option, a word it prints, and a function, and drops an exit code, with the
+        script's new text in the snapshot."""
+        self.document(
+            "tools/sweep.py", 'def run_checks():\n    print("UNFINISHED")\n    parser.add_argument("--check")\n'
+        )
+        return changed(
+            "tools/sweep.py",
+            (
+                "",
+                [
+                    "   0  done",
+                    "-  3  a timeout",
+                    "-def run_check():",
+                    "+def run_checks():",
+                    '-    print("NOT_READY")',
+                    '+    print("UNFINISHED")',
+                    '-    parser.add_argument("--dry-run")',
+                    '+    parser.add_argument("--check")',
+                ],
+            ),
+        )
+
+    def test_a_document_line_still_stating_what_the_change_removed_opens_the_route(self) -> None:
+        self.document(
+            "docs/guide.md",
+            "# Sweeping\n\nRun sweep.py with --dry-run first.\n\nIt prints NOT_READY when work is left.\n\n"
+            "It exits 3 on a timeout.\n\nCall run_check for one path.\n",
+        )
+        code, out, written = self.run_condition(self.removal())
+        self.assertEqual((0, "PASSAGES 0 given=0 excluded=0\nSTATEMENTS 4 given=4\n"), (code, out))
+        self.assertEqual(
+            "STATEMENT docs/guide.md:3 states option --dry-run (removed from tools/sweep.py)\n"
+            "Run sweep.py with --dry-run first.\n\n"
+            "STATEMENT docs/guide.md:5 states word NOT_READY (removed from tools/sweep.py)\n"
+            "It prints NOT_READY when work is left.\n\n"
+            "STATEMENT docs/guide.md:7 states exit 3 (removed from tools/sweep.py)\nIt exits 3 on a timeout.\n\n"
+            "STATEMENT docs/guide.md:9 states identifier run_check (removed from tools/sweep.py)\n"
+            "Call run_check for one path.\n",
+            written,
+        )
+
+    def test_a_line_the_pull_request_adds_states_nothing_and_the_route_closes(self) -> None:
+        self.document("docs/guide.md", "sweep.py no longer takes --dry-run.\n")
+        diff = self.removal() + changed("docs/guide.md", ("", ["+sweep.py no longer takes --dry-run."]))
+        self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
+
+    def test_a_changed_script_the_snapshot_leaves_out_gives_no_option_and_no_word(self) -> None:
+        self.document("docs/guide.md", "Run sweep.py with --dry-run.\nIt prints NOT_READY.\nIt exits 3.\n")
+        diff = self.removal()
+        (self.root / "tools" / "sweep.py").unlink()
+        self.exclude({"tools/sweep.py": "agent-instruction"})
+        code, out, written = self.run_condition(diff)
+        self.assertEqual((0, "PASSAGES 0 given=0 excluded=0\nSTATEMENTS 1 given=1\n"), (code, out))
+        self.assertTrue(written.startswith("STATEMENT docs/guide.md:3 states exit 3 "), written)
+
+    def test_a_changed_script_the_snapshot_lacks_unrecorded_fails_the_review(self) -> None:
+        self.document("docs/guide.md", "Run sweep.py with --dry-run.\n")
+        diff = self.removal()
+        (self.root / "tools" / "sweep.py").unlink()
+        self.assertEqual(
+            (
+                2,
+                'FAILED MissingEvidence: the snapshot holds no "tools/sweep.py", which the diff leaves at the head\n',
+                "",
+            ),
+            self.run_condition(diff),
+        )
+
+    def test_a_changed_script_the_snapshot_holds_as_a_folder_fails_the_review(self) -> None:
+        self.document("docs/guide.md", "Run sweep.py with --dry-run.\n")
+        diff = self.removal()
+        (self.root / "tools" / "sweep.py").unlink()
+        (self.root / "tools" / "sweep.py").mkdir()
+        code, out, written = self.run_condition(diff)
+        self.assertEqual((2, ""), (code, written))
+        self.assertRegex(out, r'^FAILED MissingEvidence: the snapshot\'s "tools/sweep.py" ')
+
+    def test_the_statements_are_bounded_and_the_rest_named(self) -> None:
+        count = doc_passages.MAX_STATEMENTS + 2
+        self.document("docs/guide.md", "".join(f"Call run_check, step {index}.\n" for index in range(count)))
+        code, out, written = self.run_condition(self.removal())
+        self.assertEqual(
+            (0, f"PASSAGES 0 given=0 excluded=0\nSTATEMENTS {count} given={doc_passages.MAX_STATEMENTS}\n"),
+            (code, out),
+        )
+        self.assertEqual(doc_passages.MAX_STATEMENTS, written.count("STATEMENT docs/guide.md:"))
+        self.assertTrue(
+            written.endswith(f"OMITTED 2 more statements past the first {doc_passages.MAX_STATEMENTS}\n"), written
         )
 
     def test_a_line_inside_a_hunk_is_content_however_it_begins(self) -> None:

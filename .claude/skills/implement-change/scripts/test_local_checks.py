@@ -88,7 +88,7 @@ def bash() -> str:
     return found
 
 
-class LocalChecksTests(unittest.TestCase):
+class ClonedRepository(unittest.TestCase):
     """A clone of a bare origin whose main holds a skill, a shared skill mypy_path lists, a suite, and a document; each
     test changes some of them and runs the script with the runner's process start replaced."""
 
@@ -143,6 +143,16 @@ class LocalChecksTests(unittest.TestCase):
     def base_line(self) -> str:
         return f"BASE origin/main {git(self.root, 'rev-parse', 'origin/main')}"
 
+    def based(self, files: Mapping[str, str]) -> None:
+        """Write `files` and make them part of the base: committed on the branch and pushed as origin's main."""
+        for name, text in files.items():
+            self.write(name, text)
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "--quiet", "-m", "based")
+        git(self.root, "push", "--quiet", "origin", "HEAD:main")
+
+
+class LocalChecksTests(ClonedRepository):
     def test_a_python_change_runs_the_changed_selection_then_its_type_checks_as_on_windows(self) -> None:
         self.write("skills/alpha/scripts/run.py", "# changed\n")
         git(self.root, "commit", "--quiet", "-am", "change")
@@ -395,6 +405,189 @@ class LocalChecksTests(unittest.TestCase):
             local_checks.main(["--repository", str(self.root), "--base", "upstream/main"])
         self.assertEqual(2, exited.exception.code)
         self.assertIn("the validation runner compares with origin, so give origin/<branch>", errors.getvalue())
+
+
+SWEEP_SCRIPT = '''"""Sweep the folder.
+
+    python tools/sweep.py [--dry-run]
+
+Prints NOT_READY when work is left.
+
+Exit status:
+  0  done
+  1  work is left
+  3  a timeout
+"""
+
+
+def run_check(parser, path):
+    """Check one path."""
+    parser.add_argument("--dry-run")
+    print(f"NOT_READY {path}")
+    return 0
+'''
+SWEEP_CHANGED = '''"""Sweep the folder.
+
+    python tools/sweep.py [--check]
+
+Prints UNFINISHED when work is left.
+
+Exit status:
+  0  done
+  1  work is left
+"""
+
+
+def run_checks(parser, path):
+    """Check one path."""
+    parser.add_argument("--check")
+    print(f"UNFINISHED {path}")
+    return 0
+'''
+GUIDE = (
+    "# Guide\n\nRun `python tools/sweep.py --dry-run` first.\n\n"
+    "It prints `NOT_READY` and exits 3 on a timeout.\n\nCall `run_check` for one path.\n"
+)
+GUIDE_CHANGED = (
+    "# Guide\n\nRun `python tools/sweep.py --check` first.\n\n"
+    "It prints `UNFINISHED` on work left.\n\nCall `run_checks` for one path.\n"
+)
+SKILL = "# Alpha\n\nIt calls `run_check` from `tools/sweep.py`.\n"
+SKILL_CHANGED = "# Alpha\n\nIt calls `run_checks` from `tools/sweep.py`.\n"
+
+
+class StatementSweepTests(ClonedRepository):
+    """The sweep, from a base that holds a script, a guide stating its option, its printed word, its exit code, and a
+    function, and a skill naming the function."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.based({"tools/sweep.py": SWEEP_SCRIPT, "docs/guide.md": GUIDE, "skills/alpha/SKILL.md": SKILL})
+
+    def statements(self, git_client: GitClient | None = None) -> tuple[int, list[str], list[str]]:
+        """The exit status, the STATEMENT lines, and every other line."""
+        code, lines = self.run_script(git_client=git_client)
+        return (
+            code,
+            [line for line in lines if line.startswith("STATEMENT ")],
+            [line for line in lines if not line.startswith("STATEMENT ")],
+        )
+
+    def test_a_change_that_leaves_documents_stating_the_old_forms_names_each_line_and_still_passes(self) -> None:
+        self.write("tools/sweep.py", SWEEP_CHANGED)
+        git(self.root, "commit", "--quiet", "-am", "rename")
+        code, lines = self.run_script()
+        self.assertEqual(
+            [
+                self.base_line(),
+                "STATEMENT docs/guide.md:3 option --dry-run tools/sweep.py",
+                "STATEMENT docs/guide.md:5 exit 3 tools/sweep.py",
+                "STATEMENT docs/guide.md:5 word NOT_READY tools/sweep.py",
+                "STATEMENT docs/guide.md:7 identifier run_check tools/sweep.py",
+                "STATEMENT skills/alpha/SKILL.md:3 identifier run_check tools/sweep.py",
+            ],
+            lines[:6],
+        )
+        # A hit is the author's to judge: the result is the runs' alone.
+        self.assertEqual((0, "READY"), (code, lines[-1]))
+
+    def test_a_change_that_updates_every_statement_prints_none(self) -> None:
+        self.write("tools/sweep.py", SWEEP_CHANGED)
+        self.write("docs/guide.md", GUIDE_CHANGED)
+        self.write("skills/alpha/SKILL.md", SKILL_CHANGED)
+        code, found, rest = self.statements()
+        self.assertEqual((0, [], self.base_line()), (code, found, rest[0]))
+
+    def test_a_line_the_change_adds_a_record_a_sample_and_a_fixture_are_left_out(self) -> None:
+        stale = "Call `run_check` from `tools/sweep.py`.\n"
+        self.based(
+            {
+                "docs/upgrade-notes.md": stale,
+                "docs/skill-evaluations.md": stale,
+                "docs/runtime-prompts/alpha/role.txt": stale,
+                "tests/fixtures/repo/README.md": stale,
+            }
+        )
+        self.write("tools/sweep.py", SWEEP_CHANGED)
+        self.write("docs/guide.md", GUIDE_CHANGED + "\n`run_check` was renamed `run_checks`.\n")
+        self.write("skills/alpha/SKILL.md", SKILL_CHANGED)
+        self.assertEqual([], self.statements()[1])
+
+    def test_a_python_file_states_one_only_in_a_docstring_and_a_suite_or_unparsed_file_never(self) -> None:
+        self.based(
+            {
+                "tools/caller.py": '"""Calls run_check."""\n\nNAME = "run_check"\n\n\nclass Caller:\n'
+                '    """Wraps run_check."""\n',
+                "tools/test_caller.py": '"""Tests run_check."""\n',
+                "tools/broken.py": '"""Calls run_check."""\ndef (\n',
+            }
+        )
+        self.write("tools/sweep.py", SWEEP_CHANGED)
+        self.write("docs/guide.md", GUIDE_CHANGED)
+        self.write("skills/alpha/SKILL.md", SKILL_CHANGED)
+        self.assertEqual(
+            [
+                "STATEMENT tools/caller.py:1 identifier run_check tools/sweep.py",
+                "STATEMENT tools/caller.py:7 identifier run_check tools/sweep.py",
+            ],
+            self.statements()[1],
+        )
+
+    def test_a_renamed_file_s_old_path_a_document_states_is_named(self) -> None:
+        git(self.root, "mv", "tools/sweep.py", "tools/sweeper.py")
+        git(self.root, "commit", "--quiet", "-m", "rename")
+        found = self.statements()[1]
+        self.assertIn("STATEMENT docs/guide.md:3 path tools/sweep.py tools/sweeper.py", found)
+        self.assertIn("STATEMENT skills/alpha/SKILL.md:3 path tools/sweep.py tools/sweeper.py", found)
+
+    def test_a_diff_git_cannot_give_is_a_failure_before_any_run(self) -> None:
+        def runner(command: Sequence[str], timeout: float) -> GitResult:
+            if "--merge-base" in command:
+                raise GitError("fatal: no merge base", kind="git", returncode=128)
+            return subprocess_runner(command, timeout)
+
+        code, lines = self.run_script(git_client=GitClient(runner=runner))
+        self.assertEqual((1, "FAILED git diff: fatal: no merge base"), (code, lines[-1]))
+        self.assertEqual([], self.runs)
+
+    def test_a_search_git_cannot_run_is_a_failure_before_any_run(self) -> None:
+        self.write("tools/sweep.py", SWEEP_CHANGED)
+
+        def runner(command: Sequence[str], timeout: float) -> GitResult:
+            if "grep" in command:
+                raise GitError("fatal: bad pathspec", kind="git", returncode=128)
+            return subprocess_runner(command, timeout)
+
+        code, lines = self.run_script(git_client=GitClient(runner=runner))
+        self.assertEqual((1, "FAILED git grep: fatal: bad pathspec"), (code, lines[-1]))
+        self.assertEqual([], self.runs)
+
+    def test_a_changed_file_it_cannot_read_is_a_failure_before_any_run(self) -> None:
+        self.write("tools/sweep.py", SWEEP_CHANGED)
+        read_bytes = Path.read_bytes
+
+        def unreadable(path: Path) -> bytes:
+            if path.name == "sweep.py":
+                raise PermissionError(13, "Permission denied", str(path))
+            return read_bytes(path)
+
+        with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=unreadable):
+            code, lines = self.run_script()
+        self.assertEqual(1, code)
+        self.assertRegex(lines[-1], r'^FAILED cannot read ".*sweep\.py": .*Permission denied')
+        self.assertEqual([], self.runs)
+
+    def test_a_hunk_header_past_any_file_is_a_failure_before_any_run(self) -> None:
+        diff = "diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n"
+        diff += "@@ -1 +12345678901 @@\n-def run_check():\n"
+        with mock.patch.object(local_checks, "change_diff", return_value=diff):
+            code, lines = self.run_script()
+        self.assertEqual(1, code)
+        self.assertEqual(
+            "FAILED git diff: a hunk header numbers its lines past any file's: @@ -1 +12345678901 @@", lines[-1]
+        )
+        self.assertEqual([], self.runs)
 
 
 class OutputTests(unittest.TestCase):
