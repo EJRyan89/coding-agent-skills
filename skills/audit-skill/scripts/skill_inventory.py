@@ -218,24 +218,28 @@ those, and ejryan89-skill-core's; it skips regression suites, and passes over a 
 link leads out of, as the Files paragraph says. A status word is an upper-case name of three or more characters, such as
 SKILL_FILE. A script prints every status word its strings hold, outside docstrings, and the FAILED line
 ejryan89-skill-core's run_main adds; it prints a line starting with a word when the word leads an f-string, a string a
-print, write, append, insert, extend, emit, or echo call takes, a listed string, or a string of a word, a space, and
-more. It exits 0, a code an int-returning function returns or an exit call takes, 1 and 130 with run_main, and 2 with
-argparse; a code is a literal or a name a constant binds, which ejryan89-skill-core's exit_constants reads as validation
-does, an int literal bound at the module's top or in a module-level block, annotated or not, or one an import names in a
-script the scan reads, from the script's own folder or ejryan89-skill-core's. A name no such reading reaches is an
-unread exit, never one the script does not take; a local or a parameter is not read. A Bash script, read through the
-Bash grammar, holds the status words of its commands' words, its functions' names, and its here-documents' bodies, but
-none of a comment's; prints a line starting with the word an echo or printf command's first word after its options
-starts with; and exits with each code an exit command names, one in a trap's action included. A PowerShell script is
-read line by line, outside comment lines. UNPRINTED <file> <line> <word> is a word that leads a code span on a prose
-line about output (one that says print, line, output, report, ends with, or exit) that no script prints, unless "such
-as" brings it in as an example. EXIT_MISMATCH <file> <line> <code> is an exit code the prose states that no script uses,
-and EXIT_UNREAD <file> <line> <code> one when some script has an unread exit, which may give it. UNEXPLAINED <script>
-<line> <word> is a line a script the Markdown runs starts with a word the Markdown never names, for a script in the
-skill's folder or outside every skills folder, such as a repository tool; a sibling skill's script is that skill's to
-explain. A skill with no script of its own that runs none prints none of these. SCRIPT_MISSING <file> <line> <script> is
-a command that runs, through ${CLAUDE_SKILL_DIR} or from the repository root, a script that does not exist, so nothing
-it would print is compared.
+print, write, append, insert, extend, emit, or echo call takes, or a call whose function a value chooses as
+python_names' chosen_callee reads it, which may be a print, a listed string, or a string of a word, a space, and more.
+It exits 0, a code an int-returning function returns or an exit call takes, 1 and 130 with run_main, and 2 with
+argparse; a code is a literal, negative or not, or a name a constant binds, which ejryan89-skill-core's exit_constants
+reads as validation does, an int literal bound at the module's top or in a module-level block, annotated or not, or one
+an import names in a script the scan reads, from the script's own folder or ejryan89-skill-core's. A name no such
+reading reaches is an unread exit, never one the script does not take, and so is an exit call whose function a value
+chooses as chosen_callee reads it, an `or`, an if-expression, `:=`, or a subscript of a literal; a local or a parameter
+is not read. A Bash script, read through the Bash grammar, holds the status words of its commands' words, its functions'
+names, and its here-documents' bodies, but none of a comment's; prints a line starting with the word an echo or printf
+command's first word after its options starts with; and exits with each code an exit command names, one in a trap's
+action included, and one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell script is read line
+by line, outside comment lines, its exit keyword in any case, and an exit given anything but digits, as `exit $rc` or
+`Exit 3.5`, is an unread exit. UNPRINTED <file> <line> <word> is a word that leads a code span on a prose line about
+output (one that says print, line, output, report, ends with, or exit) that no script prints, unless "such as" brings it
+in as an example. EXIT_MISMATCH <file> <line> <code> is an exit code the prose states that no script uses, and
+EXIT_UNREAD <file> <line> <code> one when some script has an unread exit, which may give it. UNEXPLAINED <script> <line>
+<word> is a line a script the Markdown runs starts with a word the Markdown never names, for a script in the skill's
+folder or outside every skills folder, such as a repository tool; a sibling skill's script is that skill's to explain. A
+skill with no script of its own that runs none prints none of these. SCRIPT_MISSING <file> <line> <script> is a command
+that runs, through ${CLAUDE_SKILL_DIR} or from the repository root, a script that does not exist, so nothing it would
+print is compared.
 
 Runtime needs: in a skill source tree, tools derives what the skill needs through ejryan89-skill-core's
 runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capability> <evidence> for each: grant
@@ -306,7 +310,7 @@ from path_containment import resolved_path, within
 from path_keys import path_key
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
 from prose_paths import PATH_CHARACTER, RELATIVE_PATH
-from python_names import import_aliases, qualified_name, type_parameter_names
+from python_names import chosen_callee, import_aliases, qualified_name, type_parameter_names
 from suite_names import is_suite_name
 from text_lines import LINE_FEED, line_index, line_starts, text_lines
 from tree_reader import TreeReader, TreeRefused
@@ -691,7 +695,14 @@ EXIT_STATED = re.compile(
 SHELL_PRINT = re.compile(
     rf"\b(?:echo|printf|Write-Output|Write-Host)\s+(?:-\w+\s+)*[\"']?({STATUS_WORD})(?=[\s\"'=]|$)"
 )
-SHELL_EXIT = re.compile(r"\bexit\s+(\d+)\b")
+# A PowerShell exit, by its keyword in any case, as PowerShell reads its keywords, and not as part of a variable, a
+# scoped variable, a member, or a command's name, such as `$exit`, `$global:exit`, `$p.ExitCode`, `Stop-Exit`, or
+# `Exit-PSSession`; and the argument it takes after any blank, a no-break space or a vertical tab included, up to a
+# blank or the end of its statement, empty when it takes none. It reads lines, not PowerShell's tokens, so a string or
+# a trailing or block comment that holds exit reads as a line of code does: as the code when the word after it is
+# plain digits, as unread when that word is anything else, a closing quote included, and as no exit when no word
+# follows.
+POWERSHELL_EXIT = re.compile(r"(?i)(?<![\w$.:-])exit(?![\w-])\s*([^\s;}#)|]*)")
 # The Bash builtins that print their words, and the option words each may take first, as `-n` or `-e`.
 BASH_PRINTS = frozenset({"echo", "printf"})
 PRINT_OPTION = re.compile(r"-\w+")
@@ -2819,6 +2830,12 @@ def call_name(node: ast.AST | None) -> str:
     return node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
 
 
+def may_print(node: ast.AST | None) -> bool:
+    """Whether a call may print what it takes: one of PRINTING_CALLS, or one whose function a value chooses, as
+    python_names' chosen_callee reads it, which may choose a print."""
+    return call_name(node) in PRINTING_CALLS or (isinstance(node, ast.Call) and bool(chosen_callee(node.func)))
+
+
 def printed_text(node: ast.Constant, parents: dict[int, ast.AST]) -> str | None:
     """The text a string constant gives a line the script prints, or None for a value it compares, looks up, or
     passes to anything but a print: an f-string's leading text, a printed or listed string, or one that starts with
@@ -2829,12 +2846,12 @@ def printed_text(node: ast.Constant, parents: dict[int, ast.AST]) -> str | None:
     if isinstance(parent, ast.JoinedStr):
         leading = parent.values[0] is node and re.match(rf"{STATUS_WORD}(?: |$)", node.value)
         return node.value if leading else None
-    if call_name(parent) in PRINTING_CALLS:
+    if may_print(parent):
         return node.value
     if isinstance(parent, ast.List):
         holder = parents.get(id(parent))
         lookup = isinstance(holder, ast.Call | ast.Compare | ast.Subscript | ast.keyword | ast.Dict)
-        return None if lookup and call_name(holder) not in PRINTING_CALLS else node.value
+        return None if lookup and not may_print(holder) else node.value
     if isinstance(parent, ast.Compare | ast.Subscript | ast.keyword | ast.Dict | ast.Call):
         return None
     return node.value if re.match(rf"{STATUS_WORD} \S", node.value) else None
@@ -2924,11 +2941,14 @@ class ExitReading:
         return False
 
     def literal(self, node: ast.expr) -> list[int]:
-        """The codes an exit expression gives: both arms of a conditional, an int literal, or a constant's values."""
+        """The codes an exit expression gives: both arms of a conditional, an int literal, negative or not, or a
+        constant's values."""
         if isinstance(node, ast.IfExp):
             return self.literal(node.body) + self.literal(node.orelse)
+        if (number := exit_constants.int_literal(node)) is not None:
+            return [number]
         if isinstance(node, ast.Constant):
-            return [node.value] if type(node.value) is int else []
+            return []
         root = node
         while isinstance(root, ast.Attribute):
             root = root.value
@@ -2948,11 +2968,12 @@ def exit_codes(tree: ast.Module, locate: exit_constants.Locate = no_modules) -> 
     read by ejryan89-skill-core's exit_calls as validation's exit tables read it: no code, or a SystemExit raised as
     the class, exits 0, a message exits 1, a call Python refuses for its arguments, such as `sys.exit(code=4)`, exits
     1, and otherwise a number or a name a constant binds, read by ejryan89-skill-core's exit_constants as validation's
-    exit tables read it: an int literal bound at the module's top or in a module-level block, annotated or not, or one
-    an import names in a module `locate` finds. A name no such reading reaches is unread, never a code the script does
-    not exit with; a name a function binds itself, a local or a parameter, is not read. A call is an exit call by the
-    dotted name the module's imports resolve it to, so `from sys import exit as leave` is one and a method such as
-    `smtp.quit()` or `parser.exit()` is not."""
+    exit tables read it: an int literal, negative or not, bound at the module's top or in a module-level block,
+    annotated or not, or one an import names in a module `locate` finds. A name no such reading reaches is unread, never
+    a code the script does not exit with; a name a function binds itself, a local or a parameter, is not read. A call is
+    an exit call by the dotted name the module's imports resolve it to, so `from sys import exit as leave` is one and a
+    method such as `smtp.quit()` or `parser.exit()` is not; a call whose function a value chooses, as python_names'
+    chosen_callee reads it, may be one, so it is unread, by its line and the function as written."""
     reading = ExitReading(tree, locate)
     aliases = reading.aliases
     codes: set[int] = set()
@@ -2964,6 +2985,9 @@ def exit_codes(tree: ast.Module, locate: exit_constants.Locate = no_modules) -> 
         elif isinstance(node, ast.Raise) and node.exc is not None and not isinstance(node.exc, ast.Call):
             raised = qualified_name(node.exc, aliases)
             codes.update([exit_calls.NO_CODE] if raised == exit_calls.SYSTEM_EXIT else [])
+        elif isinstance(node, ast.Call) and chosen_callee(node.func):
+            # A function a value chooses may be an exit call, whose code is then unread.
+            reading.unread[(node.lineno, ast.unparse(node.func))] = None
         elif isinstance(node, ast.Call) and (function := qualified_name(node.func, aliases)) in exit_calls.EXIT_CALLS:
             fixed = exit_calls.call_code(node, function)
             if fixed is not None:
@@ -3001,7 +3025,8 @@ def python_facts(text: str, locate: exit_constants.Locate = no_modules) -> Scrip
 def shell_facts(text: str, suffix: str) -> ScriptFacts:
     """What a shell script prints and exits with: a Bash script's as `bash_facts` reads it, and a PowerShell script's
     from each of its lines outside comment lines, which its tokenizer ends at CR, LF, and CRLF, as `text_lines` splits
-    them."""
+    them, its exit keyword read in any case, as PowerShell reads its keywords, and an exit given anything but ASCII
+    digits within the digit limit unread, by its line and its code as written."""
     if suffix.casefold() != ".ps1":
         return bash_facts(text)
     facts = ScriptFacts()
@@ -3011,9 +3036,13 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
         facts.words.update(ANY_STATUS_WORD.findall(line))
         for match in SHELL_PRINT.finditer(line):
             facts.lines.setdefault(match.group(1), number)
-        # A code past the digit limit, or in digits other than ASCII, is no code a shell exits with.
-        codes = (whole_number.parse(code) for code in SHELL_EXIT.findall(line))
-        facts.codes.update(code for code in codes if code is not None)
+        # An exit given anything but ASCII digits within the digit limit, as `exit $rc`, `exit 3.5`, or `exit 0x3`,
+        # gives a code only running settles, so it is unread, never no exit and never a code.
+        for code in POWERSHELL_EXIT.findall(line):
+            if (read := whole_number.parse(code)) is not None:
+                facts.codes.add(read)
+            elif code:
+                facts.unread.append((number, code))
     return facts
 
 
@@ -3021,7 +3050,8 @@ def bash_facts(text: str) -> ScriptFacts:
     """What a Bash script prints and exits with, read through the one Bash grammar, so a comment holds nothing and a
     line ends at LF alone: the status words of every word each command expands, a function's name, and each
     here-document's body; the status word each echo or printf starts its first word after its options with, on the
-    line its command starts on; and the code each exit command names, each wherever a command runs, in a substitution,
+    line its command starts on; and the code each exit command names, or, for one given anything but ASCII digits
+    within the digit limit, an unread exit by its line and its word, each wherever a command runs, in a substitution,
     past a wrapper, and in the script eval, a shell's -c, or a trap's action runs. Raises BashSyntaxError where the
     grammar refuses the script."""
     facts = ScriptFacts()
@@ -3038,9 +3068,12 @@ def bash_facts(text: str) -> ScriptFacts:
             printed = [PRINTED_STATUS.match(word) for word in dropwhile(PRINT_OPTION.fullmatch, words[1:])][:1]
             if printed and printed[0]:
                 facts.lines.setdefault(printed[0].group(1), line)
-        # A code past the digit limit, or in digits other than ASCII, is no code a shell exits with.
-        elif words[0] == "exit" and len(words) > 1 and (code := whole_number.parse(words[1])) is not None:
-            facts.codes.add(code)
+        # A code past the digit limit, in digits other than ASCII, or given what only running settles is unread.
+        elif words[0] == "exit" and len(words) > 1:
+            if (code := whole_number.parse(words[1])) is None:
+                facts.unread.append((line, words[1]))
+            else:
+                facts.codes.add(code)
     return facts
 
 
