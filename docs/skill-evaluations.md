@@ -14,8 +14,8 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   base is committed and the document is an uncommitted edit of it, so only the edit is reviewed. A scenario may name
   the document's stage, which the skill is started with as `--stage`. A document may be
   another scenario's file, so `review-document` reviews the `review-prs` design documents without copies.
-  The checkout's Git commands point at a temporary empty hook directory, so neither global nor template-installed
-  user hooks run; the base commit also disables signing, without changing the user's Git configuration.
+  The checkout's Git commands read hooks from the null device, which holds none. The base commit also disables
+  signing, and both settings apply only to those commands.
   `tools/skill_evals.py`'s docstring defines the format.
 - **A by-name document scenario** starts the skill with the document's file name alone, as a user who names a draft
   without its folder does, so `review-document` must find it with its `resolve` command. The run stages the document
@@ -182,8 +182,8 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
 - **What it prints** is `PASS` or `FAIL` per expectation and model, then a table. The tool's `MODELS` constant is the
   one place the models are named, and `tests/tools/test_skill_evals.py` covers the tool with a stub Claude Code and no
   model.
-- **What is recorded** is pass or fail per expectation, the model identifiers the reviewers and the session ran
-  on, the effort the reviewers ran at, the Claude Code version, and the date. Nothing else: no tokens, cost, or timings.
+- **What is recorded** in the result table is the skill, model, model ID, reviewer effort, route pins, expectations
+  passed, runs, results by scenario, session model, Claude Code version, and date. Tokens, cost, and timings are omitted.
 
 ## Latest result
 
@@ -266,9 +266,9 @@ session model and the judged one. A skill with no row has not been run since its
 
 ### Notes
 
-A note names the skill and the scenario it explains in its bold label, as `` `<skill>`, `<scenario>` ``, and one that
-says the scenario was not run explains a `not run` in that skill's rows: `tests/tools/test_skill_evals.py` fails while
-a scenario a row shows `not run` has no such note, or such a note names a scenario every row of its skill ran.
+A note explaining a `not run` names the skill and scenario in its bold label, as `` `<skill>`, `<scenario>` ``.
+`tests/tools/test_skill_evals.py` fails when a scenario marked `not run` has no such note or when the note names a
+scenario every row for that skill ran. A note about model behavior can name the model and its role instead.
 
 - **Haiku as a reviewer:** its misses are judgment misses that recur on a rerun and with the earlier wording of the
   shared reviewer guidance, so they are the model's, not the guidance's: it raises should-fix findings on a clean
