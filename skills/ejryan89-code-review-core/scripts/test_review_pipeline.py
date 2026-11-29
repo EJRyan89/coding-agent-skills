@@ -3192,6 +3192,22 @@ class InlineReviewTests(PipelineFixture):
             self.write_role_result(role, findings=[self.finding()] if identity == "python-reviewer" else [])
             worked.append(identity)
 
+    def test_an_inline_run_records_its_sealed_results_whatever_stands_at_a_copys_path(self) -> None:
+        # Another run's inline role, following its pull request's content, could write this run's copy path; the
+        # seal holds the results, so finalize records them and no copy, which nothing holds.
+        run = self.prepare_inline()
+        self.work_inline(run)
+        self.assertEqual(0, self.run_main("check", "--run", str(run))[0])
+        role = self.role(run, "python-reviewer")
+        copy = review_run.accepted_result(role)
+        self.assertFalse(copy.exists(), "check copies no inline result")
+        copy.write_text(json.dumps({"model": "m", "summary": "Edited.", "findings": [], "prior_dispositions": []}))
+        code, out, err = self.run_main("finalize", "--run", str(run))
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual(
+            ["Empty input returns an int"], [f["title"] for f in archived_record(self.archive, 12)["findings"]]
+        )
+
     def test_a_specialists_review_completes_inline_and_records_the_subagent_path_s_shape(self) -> None:
         run = self.prepare_inline()
         self.assertEqual("inline", review_run.load_run(run)["dispatch"])

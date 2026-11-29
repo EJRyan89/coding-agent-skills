@@ -380,7 +380,11 @@ def take_results(state: RunState) -> dict[str, Path]:
     """Copy each role's result, as it stands now, to the path check keeps it at, and name the path each role's result
     is then judged at: its copy, or, for a result that is missing or not a file, its own path, so the reason given is
     the one it always was, with any copy an earlier check left removed. The copy is judged rather than the file, so a
-    reviewer still writing after wait-reviewers reported it ready changes nothing check accepted or finalize records."""
+    reviewer still writing after wait-reviewers reported it ready changes nothing check accepted or finalize records.
+    An inline run's results are its own session's, written before check and held by its seal, which a copy would
+    escape: each is judged as itself, and no copy is made."""
+    if run_dispatch(state) == "inline":
+        return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
     paths: dict[str, Path] = {}
     for role in state["roles"]:
         result, copy = Path(role["result_file"]), accepted_result(role)
@@ -399,7 +403,11 @@ def take_results(state: RunState) -> dict[str, Path]:
 
 def checked_results(state: RunState) -> dict[str, Path]:
     """The path finalize reads each role's result at: the copy check accepted, or, for a run no check copied, as one
-    checked by an earlier version, the result itself. A copy it cannot stat raises, never reads as no copy."""
+    checked by an earlier version, the result itself. A copy it cannot stat raises, never reads as no copy. An inline
+    run's results are read as themselves, whatever stands at a copy's path: its seal, which finalize verifies first,
+    holds each result, and nothing holds a copy, which another run's inline role could write."""
+    if run_dispatch(state) == "inline":
+        return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
     return {
         role["id"]: copy if file_presence.is_present(copy := accepted_result(role)) else Path(role["result_file"])
         for role in state["roles"]
