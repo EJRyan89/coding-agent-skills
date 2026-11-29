@@ -2,8 +2,9 @@
 # compiled from this file with the development dependencies at the versions requirements-dev.txt locks: mutmut makes
 # the mutants on Linux, since it refuses to run on Windows, where the gate's Windows leg installs the lock for
 # coverage.py and never runs mutmut, and the libcst it parses with needs a PyYAML wheel that not every Python a
-# contributor runs validation on has, so they stay out of requirements-dev.txt. coverage.py measures which suites reach each changed
-# line, through subprocesses too, which needs its `patch = subprocess` setting.
+# contributor runs validation on has, so they stay out of requirements-dev.txt. The coverage.py wheel installs a
+# `.pth` file that starts coverage in each process using the configuration `COVERAGE_PROCESS_START` names. This lets
+# the gate measure which suites reach each changed line, including through subprocesses.
 # docs/dependency-updates.md owns these pins and says how to compile the lock; Dependabot reviews them weekly.
 -r requirements-dev.in
 -c requirements-dev.txt

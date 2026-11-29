@@ -10,7 +10,7 @@ sys.path and its arguments in sys.argv, after it has:
   or does not finish in time, as GitClient's runner reports each, and so does every git the deployer starts through
   its own tool runner when the entry point is deploy.py;
 - replaced gh's runner, for a gh fault: every gh command fails with an answer GitHub gives for a request it refuses;
-- made every stat of the fault's path raise, and every presence check of it answer False, as Python's own do, for
+- made every stat of the fault's path raise PermissionError and its os.path presence checks answer False, for
   that fault;
 - installed an audit hook that stops the run, past any handler the entry point has, when it starts a program other
   than git or the process probe PROBE_PROGRAMS names, macOS's /bin/ps, opens a network connection, or writes, makes,
@@ -285,8 +285,9 @@ def raise_on_stat(run: Run) -> None:
 
     os.stat = faulted(real_stat)
     os.lstat = faulted(real_lstat)
-    # The presence checks answer False for a path whose stat raises, as Python's own do, which Path.exists and its
-    # siblings call on Python 3.12 and later, so a script that reads presence through them meets the fault as absence.
+    # Path.exists and the default Path.is_file and Path.is_dir checks use os.path on Python 3.14 and later, so they
+    # see the fault as absence. On Python 3.12 and 3.13 those checks stat the path and raise the injected
+    # PermissionError.
     for name in PRESENCE_CHECKS:
         setattr(os.path, name, absent(run, getattr(os.path, name)))
 
