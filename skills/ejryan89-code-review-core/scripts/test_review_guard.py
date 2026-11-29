@@ -1172,8 +1172,9 @@ class ClaimTests(GuardFixture):
     def test_a_run_is_found_only_under_the_temporary_directory(self) -> None:
         # The fixture's runs sit in a folder of the temporary directory; held to another one, they are no runs.
         elsewhere = guard._spellings(self.root / "elsewhere")
-        with mock.patch.object(guard, "TEMPORARY_ROOTS", elsewhere):
-            self.assert_denied(self.decide("Read", file_path=self.prompt()), "is not a reviewer prompt")
+        with mock.patch.object(guard, "temporary_roots", return_value=elsewhere):
+            self.assertIsNone(guard.run_root(Path(self.prompt())))
+            self.assert_denied(self.decide("Read", file_path=self.prompt()), "is outside every folder it may use")
         self.assert_no_claim()
         self.claim()
 
@@ -2182,3 +2183,81 @@ def test_the_manifest_is_left_out_of_a_run_whose_folder_ends_in_a_dot(tmp_path: 
     manifest.parent.mkdir(parents=True)
     manifest.write_text("{}\n", encoding="utf-8")
     assert counted_reads(run, [review_runtime.SOURCE_SNAPSHOT_MANIFEST]) == {"files": 0, "bytes": 0, "searches": 0}
+
+
+# Starts the script its first argument names as its own `__main__`, with the rest as its arguments, where no temporary
+# directory can be found, as a sandbox that denies every write to TMPDIR, /tmp, /var/tmp, and the working directory
+# leaves it: `tempfile.gettempdir` raises FileNotFoundError.
+NO_TEMPORARY_DIRECTORY = (
+    "import runpy, sys, tempfile\n"
+    "def unusable():\n"
+    "    raise FileNotFoundError(2, 'No usable temporary directory found')\n"
+    "tempfile.gettempdir = unusable\n"
+    "script = sys.argv[1]\n"
+    "sys.argv = sys.argv[1:]\n"
+    "sys.path.insert(0, script.rpartition('/')[0])\n"
+    "runpy.run_path(script, run_name='__main__')\n"
+)
+
+
+def without_temporary_directory(script: Path, *arguments: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
+    """Run `script` with `arguments` where no temporary directory can be found and no runtime directory is set."""
+    environment = {name: value for name, value in os.environ.items() if name != "XDG_RUNTIME_DIR"}
+    return subprocess.run(
+        [sys.executable, "-B", "-c", NO_TEMPORARY_DIRECTORY, script.as_posix(), *arguments],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**environment, "PYTHONIOENCODING": "utf-8"},
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("script", ["review_pipeline.py", "review_source.py"])
+def test_a_command_importing_the_guard_starts_where_no_temporary_directory_can_be_found(script: str) -> None:
+    # Importing the guard looks up neither the claims folder nor the temporary directory, so a command that needs
+    # neither, as --help needs none, runs.
+    ran = without_temporary_directory(SCRIPT_DIRECTORY / script, "--help")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert ran.stdout.startswith("usage: "), ran.stdout
+
+
+def test_the_hook_denies_a_reviewer_where_no_temporary_directory_holds_its_claims() -> None:
+    event = {"tool_name": "Read", "tool_input": {"file_path": "/nowhere/x.md"}, "cwd": "/", "agent_id": AGENT}
+    ran = without_temporary_directory(SCRIPT_DIRECTORY / "review_guard.py", stdin=json.dumps(event))
+    assert (ran.returncode, ran.stderr) == (0, "")
+    decision = json.loads(ran.stdout)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    reason = decision["permissionDecisionReason"]
+    assert reason.startswith("Code-review reviewer boundary: the reviewer claims folder cannot be found: "), reason
+    assert reason.endswith("; set TMPDIR to a folder you can write."), reason
+
+
+def test_a_claimed_reviewer_is_denied_where_no_temporary_directory_can_be_found(tmp_path: Path) -> None:
+    # The claim is found, but no path can be judged inside the temporary directory, so the call fails closed.
+    root = tmp_path.resolve()
+    run = make_run(root / "code-review-run-abc", ["csharp-review"])
+    claims = root / "claims"
+    event = {
+        "tool_name": "Read",
+        "tool_input": {"file_path": str(run / "work" / "csharp-review.prompt.md")},
+        "cwd": str(root),
+        "agent_id": AGENT,
+    }
+    with mock.patch.object(guard, "CLAIMS", claims), mock.patch.object(tempfile, "tempdir", str(root)):
+        assert guard.decide(event) is None
+    unusable = mock.Mock(side_effect=FileNotFoundError(errno.ENOENT, "No usable temporary directory found"))
+    output = io.StringIO()
+    with (
+        mock.patch.object(guard, "CLAIMS", claims),
+        mock.patch.object(tempfile, "gettempdir", unusable),
+        contextlib.redirect_stdout(output),
+    ):
+        assert guard.main(json.dumps(event)) == 0
+    unusable.assert_called()
+    decision = json.loads(output.getvalue())["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert decision["permissionDecisionReason"] == (
+        "Code-review reviewer boundary: the guard could not evaluate this call (FileNotFoundError)."
+    )
