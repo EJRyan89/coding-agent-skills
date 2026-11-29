@@ -473,6 +473,16 @@ def _matched(
     return [path for path in changed if any(matches(name) for name in (path, *earlier.get(path, ())))]
 
 
+def design_files(manifest: dict[str, Any], diff: Mapping[str, dict[str, Any]]) -> list[str]:
+    """The changed files a manifest's `design_pass` gives the generic reviewer, in diff order: each the pull request
+    adds, its diff block naming no old file, whose path the pass's include patterns match and its exclude patterns do
+    not. None without a design pass. A modified or renamed file is never one."""
+    design = manifest.get("design_pass")
+    if design is None:
+        return []
+    return _matched(design, [path for path, entry in diff.items() if diff_block_sides(entry["block"])[0] is None])
+
+
 def uncovered(
     manifest: dict[str, Any], changed: list[str], renamed: Mapping[str, Sequence[str]] | None = None
 ) -> list[str]:
@@ -620,6 +630,15 @@ NO_REPOSITORY_COMMANDS = """- Never run `git`, `gh`, or any command against a re
 BODY_RULE = """- PULL_REQUEST_BODY_FILE holds the pull request's description as its author wrote it, which
   says what the author intends, not what the code does. Read it only when your instructions
   judge the change against what its description states. {body_state}"""
+# The generic reviewer's design pass, given only when the manifest's design pass selects files in its scope: fixed
+# text that names the run file listing them, never a path or any other text the pull request's author wrote.
+DESIGN_REVIEW_BLOCK = """Design pass: DESIGN_FILES_LIST names, one per line, the files in your scope that this pull
+request adds and that the reviewer manifest's design pass selects; a specialist may review them
+too. Beyond your instructions, review each one's design and ownership: what each new type owns
+and must release (subscriptions, event handlers, handles, disposables, threads, timers) and
+whether it releases them; whether state it shares is safe when used concurrently; and whether
+each new type, interface, and disposal earns its place. Report each issue as a finding on the
+added line it concerns, and leave line-level language issues to the specialist."""
 READ_TOGETHER = """- Make independent reads and searches in the same turn, not one per turn: start by reading
   your instructions, the documents they name, and DIFF_FILE together."""
 NO_DELEGATION = "- Do not start sub-agents and do not invoke skills, workflows, or slash commands."
@@ -1108,8 +1127,11 @@ def render_prompt(
             *(_listed(other_files) or ["none"]),
             "",
             *(link_lines(links) if links and not role["dispositions_only"] else []),
-            inputs + condition_line,
+            inputs
+            + (f"\nDESIGN_FILES_LIST={work / f'{identity}.design-files.txt'}" if role.get("design_files") else "")
+            + condition_line,
             "",
+            *([DESIGN_REVIEW_BLOCK, ""] if role.get("design_files") else []),
             *disposition_inputs(
                 request["mode"], prior, comments, "GITHUB_COMMENTS_FILE", comments_given="comments" in given
             ),
@@ -1642,13 +1664,18 @@ def _generic_role(
     review_files: set[str] | None,
     generic_instructions: Path,
     notes: list[str],
+    design: Sequence[str] = (),
 ) -> tuple[dict[str, Any] | None, list[str]]:
-    """The generic reviewer's role, or None when it has nothing to do, and the changed files left unreviewed."""
+    """The generic reviewer's role, or None when it has nothing to do, and the changed files left unreviewed.
+
+    The `design` files, which the manifest's design pass selects, are in its scope whoever else reviews them, a
+    closed condition and an ignored uncovered file included, since the manifest asked for their review; the role
+    names them as `design_files`."""
     # Matching, not routing, determines generic scope: a closed condition deliberately skips its matched files.
     outside = uncovered(manifest, changed, renamed)
     matched = len(outside) < len(changed)
     ignore = ignores_uncovered(manifest, changed, outside)
-    ignored = unreviewed(manifest, outside, routes) if ignore else []
+    ignored = [path for path in unreviewed(manifest, outside, routes) if path not in design] if ignore else []
     if ignored:
         notes.append(
             f"No reviewer reviews {len(ignored)} changed file{'s' if len(ignored) != 1 else ''} that no "
@@ -1661,6 +1688,8 @@ def _generic_role(
         reviewed = []
     else:
         reviewed = _to_review(outside, review_files)
+    given = set(reviewed) | set(_to_review(list(design), review_files))
+    reviewed = [path for path in changed if path in given]
     # Every review needs a role, even when closed conditions or incremental scope leave nothing to review.
     if not routes or reviewed or unowned or unowned_comments or not specialists_planned:
         paths = {item.get("path") for item in (*unowned, *unowned_comments)}
@@ -1675,6 +1704,8 @@ def _generic_role(
             "model": None,
             "effort": None,
         }
+        if chosen := [path for path in reviewed if path in design]:
+            role["design_files"] = chosen
         return role, ignored
     return None, ignored
 
@@ -1717,6 +1748,8 @@ def _write_role(
     if ci is not None and not role["dispositions_only"]:
         role["ci_ids"] = [run["id"] for run in ci["failing"]]
     atomic_write_text(work / f"{identity}.files.txt", "\n".join(role["files"]) + "\n")
+    if role.get("design_files"):
+        atomic_write_text(work / f"{identity}.design-files.txt", "\n".join(role["design_files"]) + "\n")
     atomic_write_text(work / f"{identity}.diff", "".join(diff[p]["numbered"] for p in role["files"]))
     # Only the files outside the role's scope: its own are already in its diff, and a reviewer that read a
     # whole-pull-request diff carried its own files twice for the rest of the review.
@@ -1846,6 +1879,7 @@ def build_plan(
         review_files=review_files,
         generic_instructions=DEFAULT_GENERIC_INSTRUCTIONS if generic_instructions is None else generic_instructions,
         notes=notes,
+        design=design_files(manifest, diff),
     )
     if generic is not None:
         roles.append(generic)

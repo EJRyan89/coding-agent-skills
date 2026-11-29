@@ -3880,6 +3880,33 @@ class ProfileModelTests(PipelineFixture):
         self.assertEqual([f"EFFORT {SELECTOR} python-review low"], efforts)
         self.assertEqual({"python-review": "low", "generic-review": None}, recorded)
 
+    def test_a_design_pass_gives_the_generic_reviewer_each_added_file_and_validate_reviewer_counts_them(self) -> None:
+        # The python specialist reviews app/report.py, which the pull request adds; the manifest's design pass also
+        # gives it to the generic reviewer, which a review without one leaves with CLAUDE.md alone.
+        git(self.checkout, "switch", "-c", "trusted", self.base)
+        manifest = {**json.loads(json.dumps(SPECIALIST_MANIFEST)), "design_pass": {"include": [r"\.py$"]}}
+        self.write({"review/specialists.json": json.dumps(manifest)})
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "design pass")
+        git(self.checkout, "switch", "feature")
+        self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
+        self.push({"app/report.py": "class Report:\n    pass\n"})
+        code, out, err = self.run_main("validate-reviewer", "--repository", REPOSITORY, "--pull", "12")
+        self.assertEqual(0, code, err)
+        self.assertIn(
+            "DESIGN files=1 (added files the design pass selects; the generic reviewer reviews them too)",
+            out.splitlines(),
+        )
+        code, out, err = self.run_main("prepare", "--pull", SELECTOR)
+        self.assertEqual(0, code, err)
+        run = Path(out.splitlines()[0].removeprefix(f"RUN {SELECTOR} "))
+        roles = {role[0]: (role[1], role[2]) for role in self.planned(run)}
+        self.assertIn("app/report.py", roles["python-review"][0])
+        self.assertEqual((["CLAUDE.md", "app/report.py"], False), roles["generic-review"])
+        prompt = (run / "work" / "generic-review.prompt.md").read_text(encoding="utf-8")
+        self.assertIn(f"\nDESIGN_FILES_LIST={run / 'work' / 'generic-review.design-files.txt'}\n", prompt)
+        self.assertEqual("app/report.py\n", (run / "work" / "generic-review.design-files.txt").read_text("utf-8"))
+
     def test_a_size_effort_with_no_effort_to_raise_leaves_the_session_s_and_says_why(self) -> None:
         # With neither the specialist's effort nor reviewer_effort, a reviewer starts at the session's effort, which
         # no setting ranks. A size effort of low might lower it, so it is left out, and prepare and validate-reviewer

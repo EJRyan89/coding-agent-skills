@@ -1208,6 +1208,57 @@ class SpecialistTests(PlanFixture):
         self.assert_plan(plan(roles, changed, notes=notes, uncovered=["README.md", "docs/guide.md"]), result)
         self.assert_written(roles)
 
+    def design_plan(self, *, claim: bool = True, **settings: Any) -> dict[str, dict[str, Any]]:
+        """The planned roles by ID of a review of CHANGED, whose C# specialist claims src/Generated/G.cs, the one
+        file the diff adds, unless `claim` is false; `settings` are the manifest's."""
+        self.diff(*CHANGED)
+        csharp = {**CSHARP, "exclude": []} if claim else CSHARP
+        options = settings.pop("options", {})
+        result = self.build(self.reviewer(manifest(DB, csharp, COMPAT, **settings)), **options)
+        return {value["id"]: value for value in result["roles"]}
+
+    def test_a_design_pass_gives_the_generic_reviewer_each_added_file_it_selects_beside_its_specialist(self) -> None:
+        roles = self.design_plan(design_pass={"include": [r"\.cs$"]})
+        self.assertIn("src/Generated/G.cs", roles["csharp-review"]["files"])
+        generic = roles["generic-review"]
+        # src/A.cs matches too, but the pull request modifies it rather than adding it.
+        self.assertEqual((["src/Generated/G.cs", "README.md"], False), (generic["files"], generic["dispositions_only"]))
+        self.assertEqual(["src/Generated/G.cs"], generic["design_files"])
+        self.assertNotIn("design_files", roles["csharp-review"])
+        self.assertEqual("src/Generated/G.cs\n", self.text("generic-review.design-files.txt"))
+        prompt = self.text("generic-review.prompt.md")
+        self.assertIn("\nDESIGN_FILES_LIST=<root>/work/generic-review.design-files.txt\n", prompt)
+        self.assertIn(f"\n{rs.DESIGN_REVIEW_BLOCK}\n", prompt)
+        self.assertNotIn("DESIGN_FILES_LIST", self.text("csharp-review.prompt.md"))
+
+    def test_without_a_design_pass_or_with_its_file_excluded_the_generic_reviewer_is_given_no_design_file(self) -> None:
+        cases: list[dict[str, Any]] = [{}, {"design_pass": {"include": [r"\.cs$"], "exclude": ["/Generated/"]}}]
+        for settings in cases:
+            with self.subTest(settings=settings):
+                self.work_reset()
+                generic = self.design_plan(**settings)["generic-review"]
+                self.assertEqual(["README.md"], generic["files"])
+                self.assertNotIn("design_files", generic)
+                self.assertNotIn("generic-review.design-files.txt", self.work_files())
+                self.assertNotIn("DESIGN_FILES_LIST", self.text("generic-review.prompt.md"))
+
+    def test_a_design_file_reaches_the_generic_reviewer_though_uncovered_files_are_ignored(self) -> None:
+        # The C# specialist leaves src/Generated/G.cs out, and the manifest ignores uncovered files, but it asked for
+        # the design pass, so the generic reviewer reviews that file and no note calls it unreviewed.
+        roles = self.design_plan(claim=False, uncovered="ignore", design_pass={"include": [r"\.cs$"]})
+        generic = roles["generic-review"]
+        self.assertEqual((["src/Generated/G.cs"], ["src/Generated/G.cs"]), (generic["files"], generic["design_files"]))
+        uncovered = json.loads((self.work / "plan.json").read_text(encoding="utf-8"))["uncovered_files"]
+        self.assertEqual(["README.md"], uncovered)
+
+    def test_a_re_review_gives_a_design_file_only_when_it_is_among_the_files_to_review(self) -> None:
+        roles = self.design_plan(design_pass={"include": [r"\.cs$"]}, options={"review_files": {"src/A.cs"}})
+        self.assertNotIn("generic-review", roles)
+
+    def work_reset(self) -> None:
+        if self.work.exists():
+            shutil.rmtree(self.work)
+
     def test_uncovered_ignore_of_one_file_says_file(self) -> None:
         result = self.build(self.reviewer(manifest(uncovered="ignore")))
         self.assertEqual(

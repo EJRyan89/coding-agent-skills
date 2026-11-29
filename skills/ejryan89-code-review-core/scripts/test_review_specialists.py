@@ -166,6 +166,73 @@ class ManifestTests(unittest.TestCase):
         for value in ("review", "ignore"):
             self.assertEqual(value, validate_adapter_manifest(manifest(uncovered=value))["uncovered"])
 
+    def test_design_pass_is_kept_only_when_given_and_a_malformed_one_is_refused(self) -> None:
+        field = "specialists-manifest.design_pass"
+        self.assertNotIn("design_pass", validate_adapter_manifest(manifest()))
+        self.assertNotIn("design_pass", validate_adapter_manifest(manifest(design_pass=None)))
+        self.assertEqual(
+            {"include": [r"\.cs$"], "exclude": [r"Tests?/"]},
+            validate_adapter_manifest(manifest(design_pass={"include": [r"\.cs$"], "exclude": [r"Tests?/"]}))[
+                "design_pass"
+            ],
+        )
+        self.assertEqual(
+            {"include": [r"\.py$"], "exclude": []},
+            validate_adapter_manifest(manifest(design_pass={"include": [r"\.py$"]}))["design_pass"],
+        )
+        for value, message in (
+            ("all", f'{field} must be an object or null, found string "all"'),
+            ({}, f"{field} must be an object with field include, found an object without it"),
+            ({"include": []}, f"{field}.include must be a non-empty array, found an empty array"),
+            ({"include": ["("]}, f"{field}.include[0] is not a valid regular expression"),
+            ({"include": [r"\.cs$"], "exclude": ["["]}, f"{field}.exclude[0] is not a valid regular expression"),
+            (
+                {"include": [r"\.cs$"], "tests": []},
+                f'{field} must be an object of known fields, found unknown field "tests"',
+            ),
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(RuntimeContractError) as raised:
+                    validate_adapter_manifest(manifest(design_pass=value))
+                self.assertIn(message, str(raised.exception))
+
+    def test_design_files_are_the_added_files_the_pass_selects_never_a_modified_or_renamed_one(self) -> None:
+        text = (
+            "diff --git a/src/New.cs b/src/New.cs\nnew file mode 100644\n--- /dev/null\n+++ b/src/New.cs\n"
+            "@@ -0,0 +1 @@\n+class New {}\n"
+            "diff --git a/tests/NewTests.cs b/tests/NewTests.cs\nnew file mode 100644\n--- /dev/null\n"
+            "+++ b/tests/NewTests.cs\n@@ -0,0 +1 @@\n+class NewTests {}\n"
+            "diff --git a/src/Old.cs b/src/Old.cs\n--- a/src/Old.cs\n+++ b/src/Old.cs\n@@ -1 +1 @@\n-a\n+b\n"
+            "diff --git a/src/Was.cs b/src/Now.cs\nsimilarity index 90%\nrename from src/Was.cs\nrename to src/Now.cs\n"
+            "--- a/src/Was.cs\n+++ b/src/Now.cs\n@@ -1 +1 @@\n-a\n+b\n"
+            "diff --git a/src/Other.py b/src/Other.py\nnew file mode 100644\n--- /dev/null\n+++ b/src/Other.py\n"
+            "@@ -0,0 +1 @@\n+x = 1\n"
+        )
+        diff = rs.parse_unified_diff(text)
+        selecting = {"design_pass": {"include": [r"\.cs$"], "exclude": [r"^tests/"]}}
+        self.assertEqual(["src/New.cs"], rs.design_files(selecting, diff))
+        self.assertEqual(
+            ["src/New.cs", "tests/NewTests.cs"],
+            rs.design_files({"design_pass": {"include": [r"\.cs$"], "exclude": []}}, diff),
+        )
+        self.assertEqual([], rs.design_files({}, diff))
+
+    def test_an_entrypoint_manifest_has_no_design_pass(self) -> None:
+        # An entrypoint reviewer has no generic reviewer to give the design files to, so the key is unknown there.
+        entrypoint = {
+            "schema_version": 1,
+            "id": "fixture-review",
+            "protocol_version": 1,
+            "supports": ["initial"],
+            "required_capabilities": ["read-diff", "write-result"],
+            "entrypoint": "review/SKILL.md",
+            "resources": [],
+            "agent_profiles": [],
+            "design_pass": {"include": [r"\.cs$"]},
+        }
+        with self.assertRaisesRegex(RuntimeContractError, 'unknown field "design_pass"'):
+            validate_adapter_manifest(entrypoint)
+
     def test_shares_files_is_a_boolean_kept_only_when_true(self) -> None:
         def sharing(value: object) -> dict[str, Any]:
             given = manifest()

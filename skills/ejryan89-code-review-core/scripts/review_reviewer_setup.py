@@ -58,6 +58,7 @@ from review_runtime import (
 from review_snapshot import _route_reads, describe_fallback, ensure_local_commit, lazy_upfront, read_pull_diff
 from review_specialists import (
     condition_reads,
+    design_files,
     evaluate_condition,
     ignores_uncovered,
     parse_unified_diff,
@@ -719,6 +720,10 @@ def _routing_lines(
             + (f" effort={effort}" if effort else "")
         )
         lines.extend(f"NOTE {text}" for text in (note, effort_note) if text)
+    if design := design_files(manifest, routing.diff):
+        lines.append(
+            f"DESIGN files={len(design)} (added files the design pass selects; the generic reviewer reviews them too)"
+        )
     outside = uncovered(manifest, changed, renamed)
     if len(outside) == len(changed):
         lines.append(f"GENERIC files={len(changed)} (no specialist matched; the generic reviewer reviews it)")
