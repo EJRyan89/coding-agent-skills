@@ -242,6 +242,9 @@ def validate_absolute_path(value: Any, field: str, *, nullable: bool = False) ->
     path = READ.optional(READ.string, value, reader_path) if nullable else READ.string(value, reader_path)
     if path is None:
         return None
+    # No file system names a path holding NUL; refused here, every later open or stat of it would raise ValueError.
+    if "\x00" in path:
+        raise ConfigurationError(f"{field} must not hold a NUL character")
     if sys.platform != "win32":
         return _posix_absolute_path(path, field)
     normalized = ntpath.normpath(path)

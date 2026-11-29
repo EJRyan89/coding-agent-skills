@@ -507,7 +507,7 @@ def _regex_list(value: Any, field: str, *, required: bool) -> list[str]:
     for index, pattern in enumerate(patterns):
         try:
             re.compile(pattern)
-        except re.error as exc:
+        except (re.error, OverflowError, RecursionError) as exc:
             raise RuntimeContractError(f"{field}[{index}] is not a valid regular expression: {exc}") from exc
     return patterns
 

@@ -45,6 +45,7 @@ import review_config
 import review_dispatch
 import review_flags
 import review_guard
+import review_languages
 import review_operation
 import review_records
 import review_reviewers
@@ -300,6 +301,18 @@ def _record_pair() -> tuple[bytes, str]:
 
 
 RECORD, REPORT = _record_pair()
+
+
+# A configured folder's language map naming one language, whose guidance file the map's folder holds.
+LANGUAGE_MAP = {"schema_version": 1, "languages": {"python": {"guidance": "python.md", "include": ["\\.py$"]}}}
+
+
+def _guidance_beside(path: Path) -> None:
+    path.with_name("python.md").write_bytes(b"# Python\n\nRule.\n")
+
+
+def _language_map(path: Path) -> object:
+    return review_languages.read_languages(path.parent, review_languages.PRIVATE_PREFIX)
 
 
 def _report(path: Path) -> None:
@@ -634,6 +647,16 @@ READERS = [
             "top_level_null": ANY_JSON,
         },
         open_fields=ANY_JSON,
+    ),
+    Reader(
+        "review_languages.read_languages",
+        "json",
+        _json(LANGUAGE_MAP),
+        _language_map,
+        (review_languages.LanguageError,),
+        filename=review_languages.LANGUAGE_MAP,
+        accepts={"bom": UTF8_SIG},
+        prepare=_guidance_beside,
     ),
     Reader(
         "review_operation.parse_pull_selector",

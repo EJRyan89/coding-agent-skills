@@ -2163,6 +2163,19 @@ STAGES: list[Case] = [
         C,
         f"language_guidance_root must be {ABSOLUTE_PATH}",
     ),
+    # No file system names a path holding NUL, so every later open of it would raise ValueError, not a refusal.
+    (
+        "language_guidance_root holding NUL",
+        _set(("language_guidance_root",), native("C:\\guid\x00ance")),
+        C,
+        "language_guidance_root must not hold a NUL character",
+    ),
+    (
+        "archive_root holding NUL",
+        _set(("archive_root",), native("C:\\arch\x00ive")),
+        C,
+        "archive_root must not hold a NUL character",
+    ),
     (
         "summary_root not a string",
         _set(("summary_root",), 1),

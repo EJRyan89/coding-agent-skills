@@ -1333,7 +1333,7 @@ class SymbolicLinkTests(PipelineFixture):
         self.assertIn(
             "Symbolic links in your scope (left out of SOURCE_ROOT; read them only as diff text and never follow "
             "them):\n"
-            f'- app/cache -> "{self.TARGET}" (added line 1)\n'
+            f'- "app/cache" -> "{self.TARGET}" (added line 1)\n'
             "A pull request that commits a symbolic link, above all one to an absolute path, is itself a finding: "
             "raise it on the link's added line.\n",
             prompt,
@@ -1369,7 +1369,7 @@ class SymbolicLinkTests(PipelineFixture):
         prompt = Path(ready["roles"][0]["prompt_file"]).read_text(encoding="utf-8")
         self.assertIn(
             "Symbolic links in your scope (left out of SOURCE_ROOT; read them only as diff text and never follow "
-            f'them):\n- app/cache -> "{self.TARGET}" (added line 1)\nA pull request that commits a symbolic link, '
+            f'them):\n- "app/cache" -> "{self.TARGET}" (added line 1)\nA pull request that commits a symbolic link, '
             "above all one to an absolute path, is itself a finding: raise it on the link's added line.\n",
             prompt,
         )
@@ -7880,7 +7880,7 @@ class LanguageGuidanceRunTests(PipelineFixture):
         """A prepared run that embeds the Python guidance, which its state names and its record will hash."""
         ready = self.prepare(force=True, **options)
         state = review_run.load_run(Path(ready["run"]))
-        self.assertEqual({"suite:language/python": str(self.python)}, state.get("language_guidance"))
+        self.assertEqual({"suite:language/python": self.python.as_posix()}, state.get("language_guidance"))
         self.assertEqual(
             hashlib.sha256(self.original).hexdigest(), state["adapter"]["source_hashes"]["suite:language/python"]
         )
@@ -7918,7 +7918,7 @@ class LanguageGuidanceRunTests(PipelineFixture):
                 code, out, _ = self.run_main("check", "--run", str(run))
                 self.assertEqual(1, code)
                 self.assertIn(f"{SELECTOR}: the reviewer is not what prepare materialized: ", out)
-                self.assertIn("suite:language/python cannot be read", out)
+                self.assertIn(f"Language guidance suite:language/python {self.python} cannot be read", out)
                 self.python.write_bytes(self.original)
                 self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(run))[1])
                 self.assertEqual("APPROVED", rp.finalize(run)["verdict"])
@@ -7977,7 +7977,7 @@ class LanguageGuidanceRunTests(PipelineFixture):
         state = review_run.load_run(run)
         private = folder / "service.md"
         self.assertEqual(
-            {"suite:language/python": str(self.python), "private:language/service": str(private)},
+            {"suite:language/python": self.python.as_posix(), "private:language/service": private.as_posix()},
             state.get("language_guidance"),
         )
         self.assertEqual(
@@ -8003,6 +8003,47 @@ class LanguageGuidanceRunTests(PipelineFixture):
         config["language_guidance_root"] = str(self.root / "no such folder")
         write_config(config, self.config_path)
         self.prepared("specialists")
+
+    def test_an_entrypoint_review_embeds_and_records_no_guidance_and_reads_no_configured_folder(self) -> None:
+        # An entrypoint reviewer's own instructions are its protocol: a matching Python change gives it no block, its
+        # record names no guidance, and a configured folder that cannot be read fails nothing.
+        self.configure(
+            self.repository_reviewer("review/entrypoint.json"), language_guidance_root=str(self.root / "no such folder")
+        )
+        ready = self.prepare(force=True)
+        state = review_run.load_run(Path(ready["run"]))
+        self.assertEqual("entrypoint", state["kind"])
+        self.assertNotIn("language_guidance", state)
+        self.assertEqual([], [key for key in state["adapter"].get("source_hashes", {}) if "language/" in key])
+        self.assertEqual([], [role["id"] for role in ready["roles"] if "<<< " in self.prompt_of(role)])
+
+    def test_a_guidance_root_overlapping_the_review_archive_is_refused_before_the_pull_request_is_read(self) -> None:
+        for root in (self.archive, self.archive / "guidance"):
+            with self.subTest(root=root):
+                self.configure(language_guidance_root=str(root))
+                with self.assertRaises(review_run.PipelineError) as raised:
+                    self.prepare(force=True)
+                self.assertEqual(
+                    f"language_guidance_root {root} overlaps the review archive, {self.archive.resolve()}; keep the "
+                    "guidance in a folder outside it",
+                    str(raised.exception),
+                )
+
+    def test_a_guidance_root_overlapping_the_run_is_refused_before_its_snapshot_is_written(self) -> None:
+        # A folder in the run's snapshot would hold what the pull request's author wrote, as trusted guidance.
+        run = self.root / "runs" / "one"
+        for root in (run / "source" / "guidance", run, run.parent):
+            with self.subTest(root=root):
+                shutil.rmtree(run.parent, ignore_errors=True)
+                self.configure(language_guidance_root=str(root))
+                with self.assertRaises(review_run.PipelineError) as raised:
+                    self.prepare(force=True, run_directory=run)
+                self.assertEqual(
+                    f"language_guidance_root {root} overlaps the run, {run.resolve()}; keep the guidance in a folder "
+                    "outside it",
+                    str(raised.exception),
+                )
+                self.assertFalse((run / "source").exists(), "nothing of the pull request was written")
 
     def test_a_configured_folder_that_cannot_be_read_fails_prepare_with_nothing_prepared(self) -> None:
         missing = self.root / "no such folder"

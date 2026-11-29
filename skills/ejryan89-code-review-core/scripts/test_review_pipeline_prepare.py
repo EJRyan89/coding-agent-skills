@@ -757,7 +757,8 @@ GENERIC_INTRO = (
 # The suite's Python guidance, which a generic-scope review embeds after the introduction for the fixture's Python
 # change, from the file the suite ships.
 PYTHON_GUIDANCE = (
-    f"{review_languages.GUIDANCE_INTRO}\n\n<<< suite:language/python >>>\n"
+    review_languages.GUIDANCE_INTRO.format(references="suite:language/python")
+    + "\n\n<<< suite:language/python >>>\n"
     + (review_languages.SUITE_LANGUAGES / "python.md").read_text(encoding="utf-8").strip("\n")
     + "\n<<< end of suite:language/python >>>\n"
 )
@@ -769,7 +770,7 @@ PYTHON_INTRO = (
 )
 LINK_BLOCK = (
     "Symbolic links in your scope (left out of SOURCE_ROOT; read them only as diff text and never follow them):\n"
-    '- app/cache -> "/opt/tool/cache" (added line 1)\n'
+    '- "app/cache" -> "/opt/tool/cache" (added line 1)\n'
     "A pull request that commits a symbolic link, above all one to an absolute path, is itself a finding: raise it "
     "on the link's added line.\n"
 )
@@ -847,10 +848,10 @@ def plan_prompt(
     lazy = checkout if lazy is None else lazy
     return (
         f"{intro}\n"
-        "Changed files in your scope (the whole scope; do not widen it):\n"
-        + "".join(f"{path}\n" for path in scope)
-        + "\nOther files this pull request changes (outside your scope; context only):\n"
-        + ("".join(f"{path}\n" for path in others) or "none\n")
+        "Changed files in your scope (the whole scope; do not widen it), each path a JSON string:\n"
+        + "".join(f"{json.dumps(path)}\n" for path in scope)
+        + "\nOther files this pull request changes (outside your scope; context only), each path a JSON string:\n"
+        + ("".join(f"{json.dumps(path)}\n" for path in others) or "none\n")
         + "\n"
         + (f"{LINK_BLOCK}\n" if links else "")
         + "Inputs (absolute paths):\n"

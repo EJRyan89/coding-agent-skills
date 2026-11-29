@@ -1,12 +1,12 @@
 You are the general-purpose reviewer for example/inventory. Follow <source>/skills/ejryan89-code-review-core/references/generic-reviewer.md for what to review and how to judge it, subject to the contracts below.
 
-Changed files in your scope (the whole scope; do not widen it):
-labels.go
-labels_test.go
-shortfalls.go
-shortfalls_test.go
+Changed files in your scope (the whole scope; do not widen it), each path a JSON string:
+"labels.go"
+"labels_test.go"
+"shortfalls.go"
+"shortfalls_test.go"
 
-Other files this pull request changes (outside your scope; context only):
+Other files this pull request changes (outside your scope; context only), each path a JSON string:
 none
 
 Inputs (absolute paths):

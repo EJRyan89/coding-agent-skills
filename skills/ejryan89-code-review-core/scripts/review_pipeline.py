@@ -59,7 +59,7 @@ import whole_number
 from console import run_main
 from flat_text import single_line
 from github_client import GitHubError
-from path_containment import resolved_path
+from path_containment import resolved_path, within
 from review_archive import archive_head, commit_record, pull_records
 from review_batches import (
     MAX_PREPARE_PULLS,
@@ -415,15 +415,34 @@ class ReviewerDefaults(NamedTuple):
     languages: Sequence[Language] = ()
 
 
-def _languages(kind: str, config: dict[str, Any]) -> list[Language]:
+def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
+    """The configured `language_guidance_root` with its links followed, refused when it is, holds, or lies in the run,
+    whose snapshot holds what the pull request's author wrote, or the review archive: a guidance file there could be
+    the author's. Checked before anything of the pull request is written, and the folder is read from this path."""
+    configured = config.get("language_guidance_root")
+    if configured is None:
+        return None
+    root = resolved_path(Path(configured))
+    for what, other in (("the run", run), ("the review archive", Path(config["archive_root"]))):
+        held = resolved_path(other)
+        if within(root, held) or within(held, root):
+            raise PipelineError(
+                f"language_guidance_root {configured} overlaps {what}, {held}; keep the guidance in a folder outside it"
+            )
+    return root
+
+
+def _languages(kind: str, root: Path | None) -> list[Language]:
     """The language guidance a review's roles may be given: none for an entrypoint reviewer, whose protocol is its
-    own; the suite's for a specialists manifest, which applies those it names; and for the generic reviewer the
-    suite's and the configured `language_guidance_root`'s. A map or file that cannot be read fails the review."""
+    own; the suite's for a specialists manifest, which applies those it names; and for the generic reviewer, a
+    repository's that falls back to it included, the suite's and those of `root`, the configured
+    `language_guidance_root` as `_guidance_root` admitted it. A map that cannot be read, or a guidance file it names
+    that is not a contained regular file within its bound, fails the review; a guidance file's text is read only when
+    a role's files select its language, so a file that cannot be read fails only a review that selects it."""
     if kind == "entrypoint":
         return []
-    root = config.get("language_guidance_root") if kind == "generic" else None
     try:
-        return available_languages(None if root is None else Path(root))
+        return available_languages(root if kind == "generic" else None)
     except LanguageError as exc:
         raise PipelineError(str(exc)) from exc
 
@@ -812,6 +831,7 @@ def _prepare_run(
     try:
         # A given run directory is made by the path as given, which never creates a folder through a link.
         (run if run_directory is None else run_directory).mkdir(parents=True, exist_ok=True)
+        guidance_root = _guidance_root(config, run)
         diff_path = run / "diff.patch"
         parsed, changed, gaps, patches, comments, fallback = review.read_diff(diff_path)
         source = run / "source"
@@ -918,7 +938,9 @@ def _prepare_run(
             lazy=lazy,
             document_stage=review.document_stage,
             guarded=guard_runs(runtime, dispatch),
-            defaults=ReviewerDefaults(config["reviewer_model"], config["reviewer_effort"], _languages(kind, config)),
+            defaults=ReviewerDefaults(
+                config["reviewer_model"], config["reviewer_effort"], _languages(kind, guidance_root)
+            ),
             # Read only once the plan routes a specialist given them, never for one the manifest names but the plan
             # leaves out.
             closing_issues=(
