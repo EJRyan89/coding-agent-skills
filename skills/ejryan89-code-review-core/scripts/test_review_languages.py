@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import review_languages as rl
+from review_records import SUITE_PROFILE_PREFIX
 
 SHIPPED = Path(__file__).resolve().parents[1] / "references" / "languages"
 
@@ -96,7 +97,7 @@ def language_of(name: str, prefix: str = rl.PRIVATE_PREFIX, size: int = 1) -> rl
 
 
 def test_a_guidance_block_names_exactly_the_references_it_embeds_and_none_is_empty() -> None:
-    python, sql = language_of("python", rl.SUITE_PROFILE_PREFIX), language_of("sql")
+    python, sql = language_of("python", SUITE_PROFILE_PREFIX), language_of("sql")
     block = rl.guidance_block(
         [rl.Guidance(python, "# Python\n\nRule.\n", "0" * 64, 16), rl.Guidance(sql, "SQL", "1", 3)]
     )

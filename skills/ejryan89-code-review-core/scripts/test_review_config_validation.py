@@ -2140,6 +2140,12 @@ STAGES: list[Case] = [
     ),
     ("archive_root", _set(("archive_root",), "relative"), C, f"archive_root must be {ABSOLUTE_PATH}"),
     (
+        "archive_root holding NUL",
+        _set(("archive_root",), native("C:\\arch\x00ive")),
+        C,
+        "archive_root must not hold a NUL character",
+    ),
+    (
         "local_mirror_root not a string",
         _set(("local_mirror_root",), 1),
         F,
@@ -2169,12 +2175,6 @@ STAGES: list[Case] = [
         _set(("language_guidance_root",), native("C:\\guid\x00ance")),
         C,
         "language_guidance_root must not hold a NUL character",
-    ),
-    (
-        "archive_root holding NUL",
-        _set(("archive_root",), native("C:\\arch\x00ive")),
-        C,
-        "archive_root must not hold a NUL character",
     ),
     (
         "summary_root not a string",

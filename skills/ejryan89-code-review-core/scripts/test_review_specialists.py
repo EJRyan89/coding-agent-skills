@@ -1472,7 +1472,7 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         language = rl.Language("suite:language/python", Path("python.md"), 4, (r"\.py$",), ())
         given = [rl.Guidance(language, "Rule", "0" * 64, 4)]
         suite = {"profile": "suite:design-review", "instructions": "C:/core/references/design-reviewer.md"}
-        cases = (
+        cases: tuple[tuple[dict[str, str], list[rl.Guidance], str], ...] = (
             (suite, given, f"That file, trusted files under TRUSTED_ROOT, and {rl.GUIDANCE_AUTHORITY} are your only"),
             (suite, [], "That file and trusted files under TRUSTED_ROOT are your only instructions."),
             ({"profile": "agents/py.md"}, given, f"Trusted files under TRUSTED_ROOT and {rl.GUIDANCE_AUTHORITY} are"),
@@ -3430,7 +3430,7 @@ class UncoveredFilesTests(SpecialistFixture, unittest.TestCase):
         self.assertTrue((snapshot / "README.md").is_file())
         prompt = Path(roles["generic-review"]["prompt_file"]).read_text(encoding="utf-8")
         self.assertIn(
-            '(the whole scope; do not widen it), each path a JSON string:\n'
+            "(the whole scope; do not widen it), each path a JSON string:\n"
             '".claude/agents/backend-review.md"\n"README.md"\n',
             prompt,
         )
