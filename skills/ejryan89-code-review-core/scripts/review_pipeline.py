@@ -82,10 +82,12 @@ from review_dispatch import (
     SCRIPT_BEGIN,
     SCRIPT_END,
     check_run,
+    checked_results,
     count_reads,
     dispatch_copilot,
     guard_runs,
     next_role,
+    read_plan,
     reviewer_seconds,
     role_errors,
     run_host,
@@ -1049,7 +1051,9 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     if run_dispatch(state) == "inline":
         verify_seal(run, state)
     verify_reviewer(state)  # in every dispatch mode, before the adapter result is committed
-    errors = role_errors(run, state)
+    # The copies check accepted, so a reviewer still writing its own file after check changes nothing recorded.
+    results = checked_results(state)
+    errors = role_errors(run, state, results)
     errors.update(unguarded_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
     if errors:
         raise PipelineError("Reviewer results are invalid: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
@@ -1059,7 +1063,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     request_path = Path(state["request_path"])
     result_path = Path(state["result_path"])
     if state["kind"] != "entrypoint":
-        plan = read_json(run / "work" / "plan.json", maximum_bytes=64 * 1024 * 1024)
+        plan = read_plan(run, results)
         result = assemble(plan, read_json(request_path))
         if result["status"] != "complete":
             raise PipelineError(result["summary"])
@@ -1068,6 +1072,8 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         models = reviewer_models(plan)
         summaries = role_summaries(plan)
     else:
+        # The entrypoint reviewer writes the result itself, so the copy check accepted is what is read and recorded.
+        result_path = results[state["roles"][0]["id"]]
         result = read_json(result_path)
         request = read_json(request_path)
         roles = [

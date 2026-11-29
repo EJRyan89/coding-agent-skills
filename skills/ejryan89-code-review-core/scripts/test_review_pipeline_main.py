@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import review_batches
 import review_dispatch
+import review_io
 import review_pipeline as rp
 import review_run
 from github_client import GitHubError
@@ -826,7 +827,7 @@ class PrepareTests(RunListCase):
     def test_a_run_list_write_that_fails_part_way_leaves_every_unrecorded_pull_request_pending(self) -> None:
         self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
         self.stub("mark_dispatched")
-        real_write = rp.atomic_write_json
+        real_write = review_io.atomic_write_json
         writes: list[Path] = []
 
         def write(path: Path, value: Any, **options: Any) -> None:
@@ -886,13 +887,12 @@ class PrepareTests(RunListCase):
         with contextlib.redirect_stdout(out), self.assertRaises(KeyboardInterrupt):
             rp.main(["prepare", "--pull", "example/app#1", "--pull", "example/app#2"], services=SERVICES)
         # The recorded run's lines, then the RUNS line an interrupted call still prints.
-        self.assertEqual(["RUN example/app#1 run 1", self.runs_line(1).rstrip("\n")], [
-            line for line in out.getvalue().splitlines() if line.startswith(("RUN ", "RUNS "))
-        ])
-        self.assertEqual([{"kind": "pull", "target": "example/app#2"}], self.listed()["pending"])
         self.assertEqual(
-            [{"run": "run 1", "selector": "example/app#1", "status": "published"}], self.listed()["runs"]
+            ["RUN example/app#1 run 1", self.runs_line(1).rstrip("\n")],
+            [line for line in out.getvalue().splitlines() if line.startswith(("RUN ", "RUNS "))],
         )
+        self.assertEqual([{"kind": "pull", "target": "example/app#2"}], self.listed()["pending"])
+        self.assertEqual([{"run": "run 1", "selector": "example/app#1", "status": "published"}], self.listed()["runs"])
 
     def test_a_batch_file_is_prepared_in_the_order_enumerate_printed_it(self) -> None:
         batch = self.directory / "batch.json"

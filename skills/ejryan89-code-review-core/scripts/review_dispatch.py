@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import json_reader
 import json_writer
+from atomic_file import replace_bytes
 from path_containment import resolved_path
 from path_keys import path_key
 from review_config import ConfigurationError, load_config
@@ -49,6 +50,7 @@ from review_run import (
     _inside,
     _is_copilot_host_run,
     _sha256,
+    accepted_result,
     load_run,
     mark_dispatched,
     run_dispatch,
@@ -144,15 +146,30 @@ def _materialized_hashes(state: RunState) -> dict[str, str]:
     return {**metadata["source_hashes"], **metadata.get("suite_profiles", {})}
 
 
-def role_errors(run: Path, state: RunState) -> dict[str, str]:
-    """Each role whose result is missing or invalid, with the reason."""
+def with_results(plan: dict[str, Any], results: Mapping[str, Path] | None) -> dict[str, Any]:
+    """`plan` with each role's result read from the path `results` names for it, as check's copy, instead of the file
+    its reviewer writes; `plan` itself when `results` is None."""
+    if results is None:
+        return plan
+    roles = [{**role, "result_file": str(results.get(role["id"], role["result_file"]))} for role in plan["roles"]]
+    return {**plan, "roles": roles}
+
+
+def read_plan(run: Path, results: Mapping[str, Path] | None = None) -> dict[str, Any]:
+    """A specialist run's plan, each role's result read from `results` where it names one."""
+    return with_results(read_json(run / "work" / "plan.json", maximum_bytes=64 * 1024 * 1024), results)
+
+
+def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None = None) -> dict[str, str]:
+    """Each role whose result is missing or invalid, with the reason, each result read from the path `results` names
+    for its role, by default the file its reviewer writes."""
     if state["kind"] != "entrypoint":
-        return check(read_json(run / "work" / "plan.json", maximum_bytes=64 * 1024 * 1024))
+        return check(read_plan(run, results))
     role = state["roles"][0]
     request = read_json(Path(state["request_path"]))
     try:
         result = validate_adapter_result(
-            read_json(Path(role["result_file"])),
+            read_json((results or {}).get(role["id"], Path(role["result_file"]))),
             expected_repository=request["repository"],
             expected_number=request["pull_number"],
             expected_head_sha=request["pull_request"]["head_sha"],
@@ -359,9 +376,40 @@ def check_run(run: Path, services: Services | None = None) -> dict[str, Any]:
         return _check_roles(run, state)
 
 
+def take_results(state: RunState) -> dict[str, Path]:
+    """Copy each role's result, as it stands now, to the path check keeps it at, and name the path each role's result
+    is then judged at: its copy, or, for a result that is missing or not a file, its own path, so the reason given is
+    the one it always was, with any copy an earlier check left removed. The copy is judged rather than the file, so a
+    reviewer still writing after wait-reviewers reported it ready changes nothing check accepted or finalize records."""
+    paths: dict[str, Path] = {}
+    for role in state["roles"]:
+        result, copy = Path(role["result_file"]), accepted_result(role)
+        try:
+            present = file_presence.is_present(result)
+        except file_presence.NotAFile:
+            present = False
+        if present:
+            replace_bytes(copy, result.read_bytes())
+            paths[role["id"]] = copy
+        else:
+            copy.unlink(missing_ok=True)
+            paths[role["id"]] = result
+    return paths
+
+
+def checked_results(state: RunState) -> dict[str, Path]:
+    """The path finalize reads each role's result at: the copy check accepted, or, for a run no check copied, as one
+    checked by an earlier version, the result itself. A copy it cannot stat raises, never reads as no copy."""
+    return {
+        role["id"]: copy if file_presence.is_present(copy := accepted_result(role)) else Path(role["result_file"])
+        for role in state["roles"]
+    }
+
+
 def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     verify_reviewer(state)  # before any result counts
-    errors = role_errors(run, state)
+    results = take_results(state)
+    errors = role_errors(run, state, results)
     errors.update(unguarded_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
     retry: list[RunRole] = []
     failed: dict[str, str] = {}
@@ -377,6 +425,7 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
             continue
         if seal is not None:
             seal["results"].pop(identity, None)  # set aside, so next-role hands the role out again
+        accepted_result(role).unlink(missing_ok=True)  # check's copy of a result it set aside
         if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
             result.replace(result.with_name(f"{result.name}.rejected-{state['attempts'][identity] + 1}"))
         if state["attempts"][identity] < MAX_RETRIES:

@@ -545,6 +545,13 @@ def _files_below(run: Path) -> list[Path]:
     return found
 
 
+def accepted_result(role: Mapping[str, Any]) -> Path:
+    """Where check keeps the copy of a role's result it judged, beside the result: a path the reviewer guard never lets
+    a reviewer write, so finalize records the bytes check accepted even while the reviewer still edits its own file."""
+    result = Path(role["result_file"])
+    return result.with_name(f"{result.name}.accepted")
+
+
 def sealed_files(run: Path, state: RunState) -> dict[str, str]:
     """The SHA-256 of each file of an inline run its reviewers must not change, by path relative to the run.
 
