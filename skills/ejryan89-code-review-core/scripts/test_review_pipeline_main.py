@@ -848,9 +848,10 @@ class PrepareTests(RunListCase):
         code, out, _ = self.run_main("prepare", "--pull", "example/app#1", "--pull", "example/app#2")
         self.assertEqual(1, code)
         # The run that could not be recorded is never printed as ready, and is removed, since no list names it; the
-        # RUNS line is still the last, counting what the list holds.
+        # RUNS line is still the last, counting what the list holds. OSError names the file by its repr, which doubles
+        # each backslash of a Windows path.
         self.assertEqual(
-            f"FAILED [Errno 28] No space left on device: '{self.run_list}'\n{self.runs_line(2)}",
+            f"FAILED [Errno 28] No space left on device: {str(self.run_list)!r}\n{self.runs_line(2)}",
             out,
         )
         self.assertEqual([((Path("run 1"),), {})], removed.calls)
