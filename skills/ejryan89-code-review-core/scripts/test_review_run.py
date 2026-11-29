@@ -81,6 +81,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
         "archive_base": {"version": 1, "ledger_sha256": "d" * 64},
         "documents": {"docs/spec.pdf": ["page 1, line 1", ""]},
         "restricted": {"/runs/one/closing-issues.json": ["completeness"]},
+        "language_guidance": {"suite:language/python": "/suite/references/languages/python.md"},
         "seal": {
             "files": {"request.json": "a" * 64, "work/plan.json": "b" * 64},
             "results": {"generic-review": "e" * 64},
@@ -186,6 +187,7 @@ OPTIONAL_FIELDS = (
     "documents",
     "restricted",
     "seal",
+    "language_guidance",
 )
 
 
@@ -195,6 +197,17 @@ def test_a_run_prepared_before_an_optional_field_loads_without_it(tmp_path: Path
     del state[name]
     write_run(tmp_path, state)
     assert state == review_run.load_run(tmp_path)
+
+
+@pytest.mark.parametrize("value", [[], "python.md", {"suite:language/python": 5}, {"suite:language/python": ""}])
+def test_language_guidance_of_another_shape_is_refused(tmp_path: Path, value: Any) -> None:
+    # Each reference names the file a later step holds to its recorded hash, so a run naming no file for it is refused.
+    state = prepared_state()
+    state["language_guidance"] = value
+    write_run(tmp_path, state)
+    with pytest.raises(review_run.PipelineFieldError) as raised:
+        review_run.load_run(tmp_path)
+    assert "run.language_guidance" in str(raised.value)
 
 
 @pytest.mark.parametrize("path", [" ", "\u00a0", "folder/ "])

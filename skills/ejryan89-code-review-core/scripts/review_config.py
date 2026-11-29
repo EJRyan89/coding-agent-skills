@@ -84,6 +84,7 @@ TOP_LEVEL_KEYS = {
     "re_review_scope",
     "model_names",
     "unread_source_lines",
+    "language_guidance_root",
 }
 # A model identifier reviewers report (up to the 200 characters a record allows) and the shorter name reports show.
 MODEL_IDENTIFIER_MAXIMUM_LENGTH = 200
@@ -334,6 +335,10 @@ def validate_config(value: Any) -> dict[str, Any]:
     normalized["archive_root"] = validate_absolute_path(config.get("archive_root"), "archive_root")
     normalized["local_mirror_root"] = validate_absolute_path(
         config.get("local_mirror_root"), "local_mirror_root", nullable=True
+    )
+    # A folder of language guidance this machine adds to the suite's for generic-scope reviews, read at prepare.
+    normalized["language_guidance_root"] = validate_absolute_path(
+        config.get("language_guidance_root"), "language_guidance_root", nullable=True
     )
     normalized["summary_root"] = validate_absolute_path(config.get("summary_root"), "summary_root")
     normalized["dashboard_file"] = validate_absolute_path(config.get("dashboard_file"), "dashboard_file")

@@ -185,6 +185,9 @@ class RunState(TypedDict):
     # Each file only some roles are given, such as the closing issues, with the roles given it.
     restricted: NotRequired[dict[str, list[str]]]
     seal: NotRequired[Seal]
+    # Each language guidance the prompts embed, by its reference, with the file it was read from, which every later
+    # step holds to the hash `adapter.source_hashes` records for that reference.
+    language_guidance: NotRequired[dict[str, str]]
 
 
 def _fields(shape: type) -> tuple[frozenset[str], frozenset[str]]:
@@ -388,6 +391,10 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         )
     if "seal" in state:
         read["seal"] = _read_seal(state["seal"], "run.seal", identities)
+    if "language_guidance" in state:
+        read["language_guidance"] = _object_of(
+            state["language_guidance"], "run.language_guidance", lambda value, path: READ.string(value, path)
+        )
 
 
 def _read_adapter(value: object, path: str) -> dict[str, Any]:

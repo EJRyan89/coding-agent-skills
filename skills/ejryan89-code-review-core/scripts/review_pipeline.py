@@ -45,7 +45,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -109,6 +109,7 @@ from review_io import (
     read_json,
     working_path,
 )
+from review_languages import Language, LanguageError, available_languages
 from review_operation import (
     ReportInputs,
     ReviewedCommits,
@@ -406,10 +407,25 @@ def _source_commands(run: Path, role: str, script: str, lazy: bool) -> tuple[str
 
 class ReviewerDefaults(NamedTuple):
     """The configuration's model and effort for a reviewer whose specialist names neither: its `reviewer_model` and
-    `reviewer_effort`, each None for the session's."""
+    `reviewer_effort`, each None for the session's; and the language guidance the review's scope may give its roles,
+    as `_languages` reads it."""
 
     model: str | None
     effort: str | None
+    languages: Sequence[Language] = ()
+
+
+def _languages(kind: str, config: dict[str, Any]) -> list[Language]:
+    """The language guidance a review's roles may be given: none for an entrypoint reviewer, whose protocol is its
+    own; the suite's for a specialists manifest, which applies those it names; and for the generic reviewer the
+    suite's and the configured `language_guidance_root`'s. A map or file that cannot be read fails the review."""
+    if kind == "entrypoint":
+        return []
+    root = config.get("language_guidance_root") if kind == "generic" else None
+    try:
+        return available_languages(None if root is None else Path(root))
+    except LanguageError as exc:
+        raise PipelineError(str(exc)) from exc
 
 
 def _write_roles(
@@ -431,7 +447,7 @@ def _write_roles(
     guarded: bool,
     defaults: ReviewerDefaults,
     closing_issues: Callable[[], None] | None = None,
-) -> tuple[list[RunRole], list[str], dict[str, list[str]]]:
+) -> tuple[list[RunRole], list[str], dict[str, list[str]], dict[str, dict[str, str]]]:
     """Each reviewer role with its prompt written: an entrypoint's one, or the specialists plan's. Returns the roles,
     the changed files the plan leaves unreviewed, and the run's restricted paths, each with the roles that may read it.
     Every prompt names the `source-search` command, and a `lazy` snapshot's its `source-file` command too; a
@@ -439,7 +455,10 @@ def _write_roles(
     read, and the closing issues' file is restricted to the roles given it, which the reviewer guard holds them to
     when it is `guarded`; when it is not, a note says so. `closing_issues` writes them into the request, which the
     plan calls only when it routes a role given them. A role its size effort raises starts at the higher of that and
-    its specialist's effort, else the configuration's `reviewer_effort` that `defaults` gives."""
+    its specialist's effort, else the configuration's `reviewer_effort` that `defaults` gives. Each role is given the
+    languages of `defaults` whose patterns match its files, of those its scope applies, and the language guidance the
+    prompts embed is returned last, by reference, with each file's path and hash; an entrypoint reviewer is given
+    none."""
     script = command_script("review_source.py")
     if kind == "entrypoint":
         if reviewer_root is None or entrypoint is None:
@@ -464,7 +483,7 @@ def _write_roles(
             {"id": adapter["name"], "prompt_file": str(prompt_path), "result_file": str(result_path)}
         ]
         apply_default_model(entrypoint_roles, defaults.model)
-        return entrypoint_roles, [], {}
+        return entrypoint_roles, [], {}, {}
     plan = build_plan(
         request_path,
         reviewer_root,
@@ -476,6 +495,7 @@ def _write_roles(
         source_commands=lambda identity: _source_commands(run, identity, script, lazy),
         document_stage=document_stage,
         closing_issues=closing_issues,
+        languages=defaults.languages,
     )
     roles: list[RunRole] = []
     for planned in plan["roles"]:
@@ -511,7 +531,7 @@ def _write_roles(
         )
     notes.extend(plan["notes"])
     apply_default_model(roles, defaults.model)
-    return roles, plan["uncovered_files"], restricted
+    return roles, plan["uncovered_files"], restricted, plan.get("language_guidance", {})
 
 
 def _read_ci(github: GitHubClient, repository: str, head: str) -> dict[str, Any]:
@@ -882,7 +902,7 @@ def _prepare_run(
         write_request()
         fixture = _run_fixture(review, run)
         result_path = run / "result.json"
-        roles, uncovered_files, restricted = _write_roles(
+        roles, uncovered_files, restricted, guidance = _write_roles(
             kind,
             run,
             request_path,
@@ -898,7 +918,7 @@ def _prepare_run(
             lazy=lazy,
             document_stage=review.document_stage,
             guarded=guard_runs(runtime, dispatch),
-            defaults=ReviewerDefaults(config["reviewer_model"], config["reviewer_effort"]),
+            defaults=ReviewerDefaults(config["reviewer_model"], config["reviewer_effort"], _languages(kind, config)),
             # Read only once the plan routes a specialist given them, never for one the manifest names but the plan
             # leaves out.
             closing_issues=(
@@ -910,7 +930,11 @@ def _prepare_run(
         snapshot["seconds"] = snapshot_seconds({**snapshot["seconds"], "prompts": services.timer() - writing})
         # A generic role, alone or beside specialists, follows the suite's instructions where the suite keeps them, so
         # their hash joins the reviewer's, which check, finalize, and next-role hold them to.
-        generic = generic_instructions_hashes(role["id"] for role in roles)
+        # So does each language guidance a prompt embeds, read once at prepare.
+        generic = {
+            **generic_instructions_hashes(role["id"] for role in roles),
+            **{reference: applied["sha256"] for reference, applied in guidance.items()},
+        }
         adapter = {**adapter, "source_hashes": {**adapter["source_hashes"], **generic}} if generic else adapter
         state: RunState = {
             "schema_version": RUN_SCHEMA_VERSION,
@@ -949,6 +973,9 @@ def _prepare_run(
             # Each file only some roles are given, with those roles, which the reviewer guard holds the others from.
             "restricted": restricted,
         }
+        if guidance:
+            # Each language guidance the prompts embed, with the file later steps hold to the hash recorded for it.
+            state["language_guidance"] = {reference: applied["path"] for reference, applied in guidance.items()}
         _write_run(run, state, default_effort=config["reviewer_effort"])
     except BaseException:
         if created:

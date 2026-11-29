@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "languages": {
+    "typescript": {
+      "guidance": "typescript.md",
+      "include": ["\\.[cm]?[jt]sx?$"],
+      "exclude": []
+    },
+    "python": {
+      "guidance": "python.md",
+      "include": ["\\.pyi?$"],
+      "exclude": []
+    },
+    "csharp": {
+      "guidance": "csharp.md",
+      "include": ["\\.csx?$"],
+      "exclude": []
+    }
+  }
+}

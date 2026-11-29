@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import job_tree
+import review_languages as rl
 import review_runtime
 import review_specialists as rs
 from review_records import CarriedFinding, Comment, validate_adapter_result
@@ -195,6 +196,45 @@ class ManifestTests(unittest.TestCase):
                 with self.assertRaises(RuntimeContractError) as raised:
                     validate_adapter_manifest(manifest(design_pass=value))
                 self.assertIn(message, str(raised.exception))
+
+    def test_language_guidance_names_suite_languages_only_and_a_malformed_one_is_refused(self) -> None:
+        field = "specialists-manifest.language_guidance"
+        self.assertNotIn("language_guidance", validate_adapter_manifest(manifest()))
+        self.assertNotIn("language_guidance", validate_adapter_manifest(manifest(language_guidance=None)))
+        self.assertEqual(
+            ["suite:python", "suite:typescript"],
+            validate_adapter_manifest(manifest(language_guidance=["suite:python", "suite:typescript"]))[
+                "language_guidance"
+            ],
+        )
+        shipped = "suite:typescript, suite:python, suite:csharp"
+        for value, message in (
+            ("suite:python", f'{field} must be a non-empty array, found string "suite:python"'),
+            ([], f"{field} must be a non-empty array, found an empty array"),
+            ([1], f"{field}[0] must be a non-empty string, found integer 1"),
+            (["suite:python", "suite:python"], f"{field} names a language twice"),
+            (["suite:ruby"], f"{field}[0] names no language the suite ships: 'suite:ruby'; the suite ships {shipped}"),
+            # A name, never a path or a configured folder's language: only the suite's catalogue resolves.
+            (["python"], f"{field}[0] names no language the suite ships: 'python'"),
+            (["suite:language/python"], f"{field}[0] names no language the suite ships"),
+            (["private:sql"], f"{field}[0] names no language the suite ships: 'private:sql'"),
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(RuntimeContractError) as raised:
+                    validate_adapter_manifest(manifest(language_guidance=value))
+                self.assertIn(message, str(raised.exception))
+
+    def test_language_guidance_is_refused_when_the_suite_map_cannot_be_read(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(rl, "SUITE_LANGUAGES", Path(folder)),
+            self.assertRaises(RuntimeContractError) as raised,
+        ):
+            validate_adapter_manifest(manifest(language_guidance=["suite:python"]))
+        self.assertTrue(
+            str(raised.exception).startswith("specialists-manifest.language_guidance cannot be checked: Language map "),
+            str(raised.exception),
+        )
 
     def test_design_files_are_the_added_files_the_pass_selects_never_a_modified_or_renamed_one(self) -> None:
         text = (

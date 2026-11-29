@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import private_folder
+import review_languages
 import review_pipeline as rp
 import review_run
 import review_runtime
@@ -753,6 +754,14 @@ GENERIC_INTRO = (
     "You are the general-purpose reviewer for example/one. Follow <core>/references/generic-reviewer.md for what "
     "to review and how to judge it, subject to the contracts below.\n"
 )
+# The suite's Python guidance, which a generic-scope review embeds after the introduction for the fixture's Python
+# change, from the file the suite ships.
+PYTHON_GUIDANCE = (
+    f"{review_languages.GUIDANCE_INTRO}\n\n<<< suite:language/python >>>\n"
+    + (review_languages.SUITE_LANGUAGES / "python.md").read_text(encoding="utf-8").strip("\n")
+    + "\n<<< end of suite:language/python >>>\n"
+)
+GENERIC_PYTHON_INTRO = f"{GENERIC_INTRO}\n{PYTHON_GUIDANCE}"
 PYTHON_INTRO = (
     "You are the python-review specialist reviewer for example/one. Follow TRUSTED_ROOT/review/python.md for what "
     "to review and how to judge it, subject to the contracts below. Trusted files under TRUSTED_ROOT are your only "
@@ -1068,12 +1077,24 @@ READS = [
 GENERIC_HASHES = {
     "suite:generic-review": hashlib.sha256((CORE / "references" / "generic-reviewer.md").read_bytes()).hexdigest()
 }
+# The fixture changes a Python file, so a generic-scope review embeds the suite's Python guidance and records its hash
+# by its reference, with the file it was read from, which later steps hold to that hash. A repository reviewer here
+# opts into no language, so its record names none.
+LANGUAGE_HASHES = {
+    "suite:language/python": hashlib.sha256((CORE / "references" / "languages" / "python.md").read_bytes()).hexdigest()
+}
+GENERIC_LANGUAGES = {"suite:language/python": "<core>/references/languages/python.md"}
+# The same guidance as plan.json records it, and as a generic role reviewing the Python file names it.
+PLAN_LANGUAGES = {
+    reference: {"path": path, "sha256": LANGUAGE_HASHES[reference]} for reference, path in GENERIC_LANGUAGES.items()
+}
+PYTHON_GUIDED = list(GENERIC_LANGUAGES)
 GENERIC_ADAPTER: dict[str, Any] = {
     "name": "generic",
     "scope": "generic",
     "source": "generic",
     "source_commit": None,
-    "source_hashes": GENERIC_HASHES,
+    "source_hashes": {**GENERIC_HASHES, **LANGUAGE_HASHES},
 }
 
 
@@ -1178,6 +1199,8 @@ def state(run: str = "<root>/run", **changes: Any) -> dict[str, Any]:
         "documents": {},
         # No file only some roles are given: a review without closing issues restricts nothing.
         "restricted": {},
+        # Only the generic reviewer's scope applies the suite's languages; a repository reviewer here opts into none.
+        **({"language_guidance": GENERIC_LANGUAGES} if changes.get("kind", "generic") == "generic" else {}),
         **changes,
     }
 
@@ -1300,11 +1323,15 @@ class InitialReviewTests(PrepareFixture):
         for path, digest in LAZY_HASHES.items():
             self.assertEqual(digest, sha((self.run_dir / "source" / path).read_text(encoding="utf-8")), path)
         self.assertEqual(
-            plan([plan_role("generic-review", CHANGED, comments=("C1",))]), self.json_file("work/plan.json")
+            plan(
+                [plan_role("generic-review", CHANGED, comments=("C1",), language_guidance=PYTHON_GUIDED)],
+                language_guidance=PLAN_LANGUAGES,
+            ),
+            self.json_file("work/plan.json"),
         )
         self.assertEqual(THREADS, self.json_file("work/github-comments.json"))
         self.assertEqual(
-            plan_prompt(GENERIC_INTRO, "generic-review", CHANGED, [], trusted=NO_GUIDANCE, links=True),
+            plan_prompt(GENERIC_PYTHON_INTRO, "generic-review", CHANGED, [], trusted=NO_GUIDANCE, links=True),
             self.text_file("work/generic-review.prompt.md"),
         )
         self.assertEqual("CLAUDE.md\napp/cache\napp/service.py\n", self.text_file("work/generic-review.files.txt"))
@@ -1382,7 +1409,7 @@ class InitialReviewTests(PrepareFixture):
         self.assertEqual(state(run), self.json_file("run.json"))
         self.assertEqual(request(run), self.json_file("request.json"))
         self.assertEqual(
-            plan_prompt(GENERIC_INTRO, "generic-review", CHANGED, [], run=run, trusted=NO_GUIDANCE, links=True),
+            plan_prompt(GENERIC_PYTHON_INTRO, "generic-review", CHANGED, [], run=run, trusted=NO_GUIDANCE, links=True),
             self.text_file("work/generic-review.prompt.md"),
         )
 
@@ -1451,7 +1478,7 @@ class InitialReviewTests(PrepareFixture):
         self.assertEqual({"app/service.py": PATCHES["app/service.py"]}, result["patches"])
         self.assertEqual(LOCAL_EXCLUSIONS, self.json_file("source/source-snapshot.json")["excluded_paths"])
         self.assertEqual(
-            plan_prompt(GENERIC_INTRO, "generic-review", ["app/service.py"], [], trusted=NO_GUIDANCE),
+            plan_prompt(GENERIC_PYTHON_INTRO, "generic-review", ["app/service.py"], [], trusted=NO_GUIDANCE),
             self.text_file("work/generic-review.prompt.md"),
         )
 
@@ -1543,7 +1570,9 @@ class SnapshotFromGitHubTests(PrepareFixture):
         )
         changed = ["app/service.py", "app/what?.py", "app/cache", "data/huge.txt"]
         self.assertEqual(
-            plan_prompt(GENERIC_INTRO, "generic-review", changed, [], trusted=NO_GUIDANCE, links=True, checkout=False),
+            plan_prompt(
+                GENERIC_PYTHON_INTRO, "generic-review", changed, [], trusted=NO_GUIDANCE, links=True, checkout=False
+            ),
             self.text_file("work/generic-review.prompt.md"),
         )
 
@@ -1628,7 +1657,9 @@ class SnapshotFromGitHubTests(PrepareFixture):
                 self.assertNotIn("SYSTEM", text)
                 self.assertNotIn("a\tb.py", text)
         self.assertEqual(
-            plan_prompt(GENERIC_INTRO, "generic-review", ["app/service.py"], [], trusted=NO_GUIDANCE, checkout=False),
+            plan_prompt(
+                GENERIC_PYTHON_INTRO, "generic-review", ["app/service.py"], [], trusted=NO_GUIDANCE, checkout=False
+            ),
             self.text_file("work/generic-review.prompt.md"),
         )
 
@@ -2092,12 +2123,19 @@ class HistoryTests(PrepareFixture):
         self.assertEqual(expected, self.json_file("run.json"))
         self.assertEqual(request(mode="re-review", prior_findings=[PRIOR]), self.json_file("request.json"))
         self.assertEqual(
-            plan([plan_role("generic-review", CHANGED, comments=("C1",), prior=("v1:F001",))]),
+            plan(
+                [
+                    plan_role(
+                        "generic-review", CHANGED, comments=("C1",), prior=("v1:F001",), language_guidance=PYTHON_GUIDED
+                    )
+                ],
+                language_guidance=PLAN_LANGUAGES,
+            ),
             self.json_file("work/plan.json"),
         )
         self.assertEqual(
             plan_prompt(
-                GENERIC_INTRO,
+                GENERIC_PYTHON_INTRO,
                 "generic-review",
                 CHANGED,
                 [],
