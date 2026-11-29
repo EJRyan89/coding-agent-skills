@@ -235,6 +235,37 @@ CODES_MODULE = "STALE = 4\nDONE = 0\nMADE = int('4')\n"
             [],
             id="a return of a method named main",
         ),
+        # A minus before an int literal is an ast.UnaryOp, which neither the policy's literal branch nor
+        # exit_constants read, so each of these passed (#3272).
+        pytest.param({"run.py": "import sys\ndef main():\n    sys.exit(-1)\n"}, [exits(-1)], id="a negative literal"),
+        pytest.param({"run.py": "def main():\n    return -1\n"}, [exits(-1)], id="main returns a negative literal"),
+        pytest.param(
+            {"run.py": "import sys\nSTALE = -1\ndef main():\n    sys.exit(STALE)\n"},
+            [exits(-1)],
+            id="a constant bound to a negative literal",
+        ),
+        pytest.param(
+            {"run.py": "import sys\ndef main():\n    sys.exit(1 if sys.argv else -2)\n"},
+            [exits(-2)],
+            id="a negative literal in a conditional's arm",
+        ),
+        pytest.param({"run.py": "import sys\ndef main():\n    sys.exit(1)\n"}, [], id="a positive literal"),
+        # The script's own class was read as a module of its name, so a module beside the script that holds the
+        # constant gave the exit 0, and a codes.py did on a file system that matches names without regard to case
+        # (#3271).
+        pytest.param(
+            {
+                "run.py": "import sys\nclass Codes:\n    STALE = 4\ndef main():\n    sys.exit(Codes.STALE)\n",
+                "Codes.py": "STALE = 0\n",
+            },
+            [exits_unread("Codes.STALE")],
+            id="a constant off the script's own class",
+        ),
+        pytest.param(
+            {"run.py": "import sys\nimport Codes\ndef main():\n    sys.exit(Codes.STALE)\n", "Codes.py": "STALE = 0\n"},
+            [],
+            id="a constant off a module the script imports",
+        ),
     ],
 )
 def test_script_contract_policy_reads_an_exit_code_given_through_a_name(

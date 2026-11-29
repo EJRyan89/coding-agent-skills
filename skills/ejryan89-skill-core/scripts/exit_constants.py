@@ -5,7 +5,8 @@ Validation's exit tables (`tests/validation/exit_tables.py`) and script-results 
 (`tests/validation/skill_scripts.py`) and audit-skill's inventory (`skills/audit-skill/scripts/skill_inventory.py`)
 read an exit code given by a name here, so a form any of them learns reaches all three.
 `read` takes a module's constants: each name its own scope binds, at the top or in a module-level `if`, `try`, `with`,
-loop, or `match` block, by a plain, chained, or annotated assignment of an int literal, `Final` or not. A name a binding
+loop, or `match` block, by a plain, chained, or annotated assignment of an int literal, `Final` or not, a minus sign
+before the literal, as `-1`, included. A name a binding
 of any other form reaches, an unpacking, an augmented assignment, a loop or `with` target, a walrus, a `del`, an
 `except ... as`, a match capture, a function or class definition, a `type` statement, an import beside an assignment, or
 a `global` statement in any function, is unread, never the literal another binding gives it; a type parameter binds in
@@ -16,7 +17,8 @@ manager may leave by suppressing an error, and a loop's body and `else`, which `
 every value the name held before or was bound in it, so a handler, the code after the loop, and the code after the
 `with` see each. `resolve` gives what an expression stands for: an int literal, a name of the module's own constants, or
 one an import names, followed through each module a caller's `locate` finds, re-exports included; None for anything it
-cannot read, which the caller reports as unread, never as a code the program does not exit with.
+cannot read, a dotted name whose root the module binds itself, such as `Codes.STALE` off its own class, among them,
+which the caller reports as unread, never as a code the program does not exit with.
 
 Stated limits, each a form no repository code writes: a name rebound through `globals()`, `setattr` on the module, or
 `exec`, a star import after the name's assignment, or an attribute write from another module, such as `codes.STALE = 9`
@@ -56,8 +58,13 @@ class ModuleConstants:
 Locate = Callable[[str], ModuleConstants | None]
 
 
-def _int_literal(node: ast.expr | None) -> int | None:
-    """The value of an int literal, a bool, which is an int to Python but no exit code anyone writes, excluded."""
+def int_literal(node: ast.expr | None) -> int | None:
+    """The value of an int literal, or of one minus sign before one, as `-1`, which Python parses as a unary operation
+    on the literal; a bool, which is an int to Python but no exit code anyone writes, excluded, and any other unary
+    operation, such as `+1` or `--1`, read as no literal."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        number = int_literal(node.operand) if isinstance(node.operand, ast.Constant) else None
+        return None if number is None else -number
     return node.value if isinstance(node, ast.Constant) and type(node.value) is int else None
 
 
@@ -109,7 +116,7 @@ def _step(statement: ast.stmt, state: State, whole: bool) -> State:
     keeps what it is given and adds what it binds; a `try`'s handlers start from what its body held at any point, its
     `else` from what the body leaves, and its `finally` from what either leaves."""
     if isinstance(statement, ast.Assign | ast.AnnAssign):
-        number = _int_literal(statement.value)
+        number = int_literal(statement.value)
         if number is None:
             return state
         targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
@@ -140,7 +147,7 @@ def read(tree: ast.Module, aliases: dict[str, str]) -> ModuleConstants:
     unread: set[str] = set()
     for node in _module_scope(tree):
         if isinstance(node, ast.Assign | ast.AnnAssign):
-            if node.value is None or _int_literal(node.value) is not None:
+            if node.value is None or int_literal(node.value) is not None:
                 continue
             for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
                 unread.update(_stored(target))
@@ -177,14 +184,22 @@ def resolve(node: ast.expr, module: ModuleConstants, locate: Locate) -> frozense
     """The numbers an expression of `module` stands for: an int literal's value, the values a name of the module's
     own constants is bound to, or those of the constant an import names, `from codes import USAGE` or `codes.USAGE`
     after `import codes`, followed through each module `locate` finds by its dotted name, as many re-exports deep as
-    they go, and through none twice. None for any other expression, and for a name no module it finds binds to int
-    literals alone: one bound otherwise, one of a module `locate` does not find, a relative import's, or a builtin's.
+    they go, and through none twice. None for any other expression, a dotted name whose root the module binds otherwise
+    than by import, as a class or a value, among them, and for a name no module it finds binds to int literals alone:
+    one bound otherwise, one of a module `locate` does not find, a relative import's, or a builtin's.
     """
-    number = _int_literal(node)
+    number = int_literal(node)
     if number is not None:
         return frozenset({number})
     if isinstance(node, ast.Name) and _bound(module, node.id):
         return module.values.get(node.id)
+    root = node
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    # A dotted name off a class, a function, or a value the module binds itself is that object's attribute, never a
+    # module's constant, whatever module shares the root's name.
+    if isinstance(root, ast.Name) and root is not node and _bound(module, root.id):
+        return None
     dotted = qualified_name(node, module.aliases)
     seen: set[str] = set()
     while dotted and dotted not in seen:

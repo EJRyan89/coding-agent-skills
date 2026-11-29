@@ -1999,12 +1999,21 @@ class StatusLineTests(TemporaryTestCase):
         folder = self.skill("A stale plan is exit code of 5.\n", "import sys\n\nsys.exit(1)\n")
         self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 4 5"], self.status(folder))
 
-    def test_a_shell_exit_past_the_digit_limit_or_in_other_digits_is_no_exit_code(self) -> None:
+    def test_a_shell_exit_past_the_digit_limit_or_in_other_digits_is_no_code_read_but_an_unread_exit(self) -> None:
         script = "exit 3\nexit 1" + "0" * 5000 + "\nexit " + chr(0x0663) + "\n"
-        self.assertEqual(
-            skill_inventory.shell_facts("exit 3\n", ".sh").codes, skill_inventory.shell_facts(script, ".sh").codes
-        )
-        self.assertIn(3, skill_inventory.shell_facts(script, ".sh").codes)
+        for suffix in (".sh", ".ps1"):
+            with self.subTest(suffix):
+                facts = skill_inventory.shell_facts(script, suffix)
+                self.assertEqual({0, 3}, facts.codes)
+                self.assertEqual([2, 3], [line for line, _ in facts.unread])
+
+    def test_a_stated_code_a_shell_exit_given_a_variable_may_give_is_unread_never_a_mismatch(self) -> None:
+        # A shell exit given a variable was read as no exit, so the code it gives was a false EXIT_MISMATCH (#3479).
+        for name, script in (("run.sh", '#!/usr/bin/env bash\nrc=3\nexit "$rc"\n'), ("run.ps1", "$rc = 3\nexit $rc\n")):
+            with self.subTest(name):
+                folder = self.skill("It exits 3 when the input is malformed.\n", script, name)
+                self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+                (folder / "scripts" / name).unlink()
 
     def test_exit_codes_come_from_exit_calls_and_named_constants(self) -> None:
         folder = self.skill(
@@ -5932,6 +5941,87 @@ def test_exit_codes_reads_returns_conditionals_and_each_function_s_own_names(scr
 def test_exit_codes_leaves_a_constant_a_type_statement_binds_again_unread() -> None:
     script = "import sys\n\nSTALE = 3\ntype STALE = int\n\ndef stop() -> None:\n    sys.exit(STALE)\n"
     assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(7, "STALE")])
+
+
+@pytest.mark.parametrize(
+    ("script", "function"),
+    [
+        pytest.param("import sys\n(sys.exit if quiet else print)(3)\n", "sys.exit if quiet else print", id="an if"),
+        pytest.param("import sys\n(sys.exit or print)(3)\n", "sys.exit or print", id="an or"),
+        pytest.param("import sys\n(leave := sys.exit)(3)\n", "(leave := sys.exit)", id="an assignment expression"),
+        pytest.param("import sys\n[sys.exit][0](3)\n", "[sys.exit][0]", id="a subscript of a literal list"),
+        pytest.param("import sys\n{'x': sys.exit}['x'](3)\n", "{'x': sys.exit}['x']", id="a subscript of a dict"),
+        pytest.param("import sys\n(s := sys).exit(3)\n", "(s := sys).exit", id="an attribute of a walrus's value"),
+    ],
+)
+def test_an_exit_call_whose_function_a_value_chooses_is_unread_never_no_exit(script: str, function: str) -> None:
+    # Its function's dotted name was "", so the call was skipped and the code it exits with left out (#3494).
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(2, function)])
+
+
+def test_an_exit_call_its_function_names_directly_is_read_and_another_call_is_no_exit() -> None:
+    assert skill_inventory.exit_codes(ast.parse("import sys\n(sys.exit)(3)\nprint(4)\n")) == ({3}, [])
+
+
+def test_a_string_a_call_whose_function_a_value_chooses_takes_is_a_line_it_may_print() -> None:
+    # A print chosen by a value was read as no print, so the line it prints was never compared with the Markdown
+    # (#3494); a call that names no printing function prints nothing.
+    for script in ('(print if quiet else log)("READY x")\n', '[print][0]("READY x")\n', 'print("READY x")\n'):
+        assert skill_inventory.python_facts(script).lines == {"READY": 1}, script
+    assert skill_inventory.python_facts('log("READY x")\n').lines == {}
+
+
+@pytest.mark.parametrize(
+    ("script", "codes"),
+    [
+        pytest.param("import sys\nsys.exit(-1)\n", {-1}, id="an exit call"),
+        pytest.param("def main() -> int:\n    return -1\n", {-1}, id="a return"),
+        pytest.param("import sys\nSTALE = -1\nsys.exit(STALE)\n", {-1}, id="a constant"),
+        pytest.param("import sys\nsys.exit(1)\n", {1}, id="a positive literal"),
+    ],
+)
+def test_a_negative_literal_exit_is_read_as_the_code_it_is(script: str, codes: set[int]) -> None:
+    # A minus before an int literal is an ast.UnaryOp, which was read as no code at all (#3272).
+    assert skill_inventory.exit_codes(ast.parse(script)) == (codes, [])
+
+
+def test_a_constant_off_the_script_s_own_class_is_unread_whatever_module_shares_its_name() -> None:
+    # The script's own class was read as a module of its name, so a module the locator found by that name gave the
+    # exit its constant (#3271).
+    found = exit_constants.read(ast.parse("STALE = 0\n"), {})
+
+    def locate(dotted: str) -> exit_constants.ModuleConstants | None:
+        return found if dotted == "Codes" else None
+
+    own = "import sys\nclass Codes:\n    STALE = 4\nsys.exit(Codes.STALE)\n"
+    assert skill_inventory.exit_codes(ast.parse(own), locate) == (set(), [(4, "Codes.STALE")])
+    imported = "import sys\nimport Codes\nsys.exit(Codes.STALE)\n"
+    assert skill_inventory.exit_codes(ast.parse(imported), locate) == ({0}, [])
+
+
+@pytest.mark.parametrize(
+    ("script", "suffix"),
+    [
+        pytest.param('#!/usr/bin/env bash\nrc=3\nexit "$rc"\n', ".sh", id="a Bash variable"),
+        pytest.param("exit $((1 + 2))\n", ".sh", id="a Bash arithmetic expansion"),
+        pytest.param("exit -1\n", ".sh", id="a Bash word that is no whole number"),
+        pytest.param("$rc = 3\nexit $rc\n", ".ps1", id="a PowerShell variable"),
+        pytest.param("exit ($rc + 1)\n", ".ps1", id="a PowerShell expression"),
+        pytest.param("exit -1\n", ".ps1", id="a PowerShell negative number"),
+    ],
+)
+def test_a_shell_exit_whose_code_is_no_digits_is_unread_never_no_exit(script: str, suffix: str) -> None:
+    # The shell readers kept an exit only when its word was digits, so a stated code it gives was a false
+    # EXIT_MISMATCH (#3479).
+    facts = skill_inventory.shell_facts(script, suffix)
+    assert facts.codes == {0}
+    assert [line for line, _ in facts.unread] == [script.count("\n")]
+
+
+@pytest.mark.parametrize("suffix", [".sh", ".ps1"])
+def test_a_shell_exit_given_digits_is_read_and_unread_nothing(suffix: str) -> None:
+    facts = skill_inventory.shell_facts("exit 3\n", suffix)
+    assert (facts.codes, facts.unread) == ({0, 3}, [])
 
 
 def test_python_constants_reads_each_python_script_past_a_shell_script_or_one_that_does_not_parse(
