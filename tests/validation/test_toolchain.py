@@ -6,6 +6,7 @@ Each policy fails on a violating input and passes on a conforming one.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -128,6 +129,24 @@ class ToolchainFixtures(unittest.TestCase):
             # PowerShell ends a line at a lone CR, so ModuleVersion after one starts a line.
             manifest.write_bytes(b"@{\r    RootModule = 'PSScriptAnalyzer.psm1'\r    ModuleVersion = '1.25.0'\r}\r")
             self.assertEqual((1, 25, 0), read_tool_version(str(manifest)))
+
+    def test_the_probe_looks_for_the_analyzer_in_the_shell_homes_data_folder(self) -> None:
+        shell_home = Path(tempfile.gettempdir()).resolve() / "shell home"
+        listed = platform_support.ToolResult(0, "\n")
+        with (
+            mock.patch.dict(os.environ, {"VALIDATION_SHELL_HOME": str(shell_home)}),
+            mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
+            mock.patch.object(platform_support, "run_tool", return_value=listed) as run_tool,
+        ):
+            os.environ.pop("XDG_DATA_HOME", None)
+            self.assertIsNone(find_psscriptanalyzer())
+            # A data folder the shell names is read by pwsh as it is, so nothing is added.
+            os.environ["XDG_DATA_HOME"] = str(shell_home / "data")
+            self.assertIsNone(find_psscriptanalyzer())
+        self.assertEqual(
+            [{"XDG_DATA_HOME": str(shell_home / ".local" / "share")}, {}],
+            [call.args[1] for call in run_tool.call_args_list],
+        )
 
     def test_prerequisite_check_reports_every_tool_older_than_its_floor(self) -> None:
         self.assertEqual(
