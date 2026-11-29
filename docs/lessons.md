@@ -9,9 +9,11 @@ search for, not which issues happened.
 ## Using the catalogue
 
 A defect or drift found after merge is an instance of a pattern. The pull request that fixes it cites the pattern it
-violated and runs that pattern's **Search for** across the repository, fixing or filing each hit, or, when no pattern
-covers it, adds one here, as [Validation](implementing-changes.md#validation) in the implementation profile and the
-release procedure in [releasing.md](releasing.md) say. A fix that adds a mechanism or a guard adds it to its pattern.
+violated and runs that pattern's **Search for** across the repository, fixing each mechanical hit and filing the rest,
+or, when no pattern covers it, adds one here, as [Validation](implementing-changes.md#validation) in the implementation
+profile and the release procedure in [releasing.md](releasing.md) say. Every such fix leaves a regression test; it
+leaves a guard only for a class that has escaped at least twice or one that reaches a user, so a pattern may name the
+reason under **No guard** instead. A fix that adds a mechanism or a guard adds it to its pattern.
 
 Each pattern is a `###` heading under [Patterns](#patterns), or, for a pattern of the prompts that do the work, under
 [Prompt patterns](#prompt-patterns), that names it. A `###` heading under any other `##` heading, a misspelled or
@@ -1502,7 +1504,8 @@ or removed fails validation until its pattern follows it.
 ### A fix reaches every sibling of its construct
 
 - **Rule:** A defect's fix starts by searching for the same construct elsewhere, the other callers of the same reader
-  or writer, and its twin in the other shell or runtime, and fixes each sibling or files it.
+  or writer, and its twin in the other shell or runtime, fixes each sibling whose fix is mechanical, and files one
+  whose fix changes a design or needs a larger rework.
 - **Why:** A fix that reaches only the reported instance leaves the rest to be found again; the twin sweep before each
   tag searches every fix since the last one again, for the twins its own search missed.
 - **Guard:** `.claude/skills/implement-change/SKILL.md#3-bug-class`,

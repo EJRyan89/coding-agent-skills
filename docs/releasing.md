@@ -39,11 +39,18 @@ Each release has a GitHub milestone, and its description holds these sections an
 
 The other records live elsewhere. What shipped is the milestone's closed issues and the pull requests that closed them. An audit's record is the issues it filed, each naming in its body the audit, its scope, and its date. A release's by-hand obligations, such as a corrected generated entry, an upgrade note a pull request omitted, or the README's cells, are one preparation issue on the release's milestone, which the release pull request closes. A vulnerability follows [.github/SECURITY.md](../.github/SECURITY.md): before `1.0.0` it is filed as a public issue onto a milestone like any other defect, and a private report, the route from `1.0.0`, is never named on a milestone. A milestone is a GitHub record, so it carries dates; the documents still do not.
 
+At the cut, each open infrastructure issue, one for the validation policies or tools no user meets, that the release
+being cut carried over from the release before it is either placed on the next release's milestone among its first
+rounds' work or closed with the reason, so infrastructure is never carried into a third release by default. The order
+of work this serves is in [An orchestrator and a shepherd](parallel-sessions.md#an-orchestrator-and-a-shepherd).
+
 The [project board](../.github/CONTRIBUTING.md#issues-and-pull-requests) groups its items by its `Release` field, not by milestone, so each milestone needs an option of the same name in that field, at its place in version order, added in the board's settings when the milestone is created. Step 4 of [After tagging](#after-tagging) confirms it for the next release.
 
 ## Outside review
 
-The sessions that write this repository run on one model family, which shares its blind spots, so every release is read by other coding agents before it is cut. The pass runs once the milestone's last issue has merged and before [Before tagging](#before-tagging) starts; the maintainer approves its prompt, and the cut waits for its findings to be filed.
+The sessions that write this repository run on one model family, which shares its blind spots, so the repository is read by other coding agents as it changes, not only before a release. A pass runs over each round's merged diff once the round's pull requests have merged, and over the whole release once the milestone's last issue has merged and before [Before tagging](#before-tagging) starts; the maintainer approves its prompt, and the cut waits for the release pass's findings to be filed. A round's pass gives the agents the diff from the round's first merge base to `main` and asks about it; it files its findings as below, onto the milestone under way. The same Codex run, given a trust-boundary pull request's head, is that pull request's second-family review ([Pull requests](implementing-changes.md#pull-requests)).
+
+A Codex implementation pilot takes one documentation batch: a Codex session does the batch through the pull request, and the record is how much rework its pull requests needed before merging and each step of the process that assumed Claude Code, each filed as an issue.
 
 1. **Clones.** Clone `main` twice into a new folder under the system temporary directory, one clone per agent, never inside the hub or a worktree, and record the commit both read. Keep the folder's path short: Windows' path limit refuses the skill-evaluation fixtures' deeper paths under a long one.
 2. **Read-only runs.** Give each agent the approved prompt on its standard input, which asks for defects with a reproduction, each finding's location on both sides, and, for every finding, which of this repository's own checks should have caught it and why it did not. Run Codex with its read-only sandbox, no approvals, and the user's configuration and rules ignored, so the effort is set on the command line:
