@@ -307,12 +307,16 @@ def _bound_commands() -> str:
 
 # Prints one JSON array of {source, name} for each external command run by the PowerShell sources in the JSON file
 # SOURCES_VARIABLE names, as PowerShell's own parser reads them, and {source, unread} for each program it cannot read. A
-# function a source defines at its top level, as a statement of one of its named blocks, is its own in each command
-# after the definition ends ($functions), and anywhere else the command is read as the program's, since pwsh runs the
-# program where the definition has not run or ran in a scope the command is not in. What PowerShell ships is its own
-# too: its aliases and the commands of its core and of the modules under its home, such as Get-ChildItem and
-# ForEach-Object. A module installed elsewhere, such as
-# PSScriptAnalyzer, is not standard. What Start-Process starts, what `& (Get-Command name)` runs, and every command of
+# function a source defines at its top level, as a statement of its begin, process, end, or clean block, is its own in
+# a command that block or a later one holds, after the definition ends, in the order pwsh runs them (Test-OwnFunction);
+# anywhere else the command is read as the program's, since pwsh runs the program where the definition has not run or
+# ran in a scope the command is not in: a definition in dynamicparam, a command a trap holds, which may run before any
+# definition, and a command in a script block other than one `&` or `.` runs in place, which a cmdlet such as
+# ForEach-Object -Parallel or Start-Job may run in a runspace of its own. What Start-Process starts is always a program,
+# and so is what `& (Get-Command name -CommandType Application)` runs; a Get-Command given any other -CommandType is
+# read as never naming the source's function, so -CommandType Function reads more than pwsh runs. What PowerShell
+# ships is its own too, but for those two: its aliases and the commands of its core and of the modules under its home,
+# such as Get-ChildItem and ForEach-Object. A module installed elsewhere, such as PSScriptAnalyzer, is not standard. What Start-Process starts, what `& (Get-Command name)` runs, and every command of
 # a string Invoke-Expression runs are read as commands too, each command's arguments bound by Get-Bound as pwsh binds
 # them (BOUND_COMMANDS); a program any of these, or `&` or `.`, names other than by a literal is unread, as is a
 # Get-Command name holding a wildcard, but for a .ps1 script a path names, whose own commands the policy reads in its
@@ -530,6 +534,28 @@ COMMANDS_RUN = (
     "$script = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null); "
     "return [bool]@($script.FindAll({ param($inner) $inner -is [Management.Automation.Language.CommandAst] -and "
     "(Test-VariableCommand $inner) }, $true)).Count }; "
+    # The order pwsh runs a source's named blocks in; a definition in its dynamicparam block is never its own.
+    "$blockOrder = @{ Begin = 0; Process = 1; End = 2; Clean = 3 }; "
+    # Whether the command runs the function of its name the source defines ($functions): one in a named block of the
+    # source that runs before the command's own, or in the same block and ending before the command starts, where no
+    # trap holds the command and every script block holding it is one `&` or `.` runs in place.
+    "function Test-OwnFunction($command, $name) { "
+    "$at = $command; while ($null -ne $at.Parent -and -not [object]::ReferenceEquals($at.Parent, $tree)) { "
+    "$parent = $at.Parent; "
+    "if ($parent -is [Management.Automation.Language.TrapStatementAst]) { return $false }; "
+    "if ($at -is [Management.Automation.Language.ScriptBlockExpressionAst] -and -not "
+    "($parent -is [Management.Automation.Language.CommandAst] -and "
+    "[object]::ReferenceEquals($parent.CommandElements[0], $at))) { return $false }; "
+    "$at = $parent }; "
+    "if ($at -isnot [Management.Automation.Language.NamedBlockAst] -or "
+    "-not $blockOrder.ContainsKey([string]$at.BlockKind)) { return $false }; "
+    "$order = $blockOrder[[string]$at.BlockKind]; "
+    "foreach ($function in $functions) { "
+    "if ($function.Name -ne $name -or -not $blockOrder.ContainsKey([string]$function.Parent.BlockKind)) { continue }; "
+    "$before = $blockOrder[[string]$function.Parent.BlockKind]; "
+    "if ($before -lt $order -or ($before -eq $order -and "
+    "$function.Extent.EndOffset -le $command.Extent.StartOffset)) { return $true } }; "
+    "return $false }; "
     "function Get-Literals($element) { "
     "while ($element -is [Management.Automation.Language.ParenExpressionAst] -or "
     "$element -is [Management.Automation.Language.ArrayExpressionAst]) { "
@@ -564,8 +590,11 @@ COMMANDS_RUN = (
     "$node -is [Management.Automation.Language.CommandAst] }, $true)) { "
     "$name = $command.GetCommandName(); $elements = $command.CommandElements; "
     "if (-not $name -and $elements[0].Extent.Text -match '\\.ps1\\W*$') { continue }; "
+    "$started = $false; $typed = $false; "
     "if (-not $name) { $first = $elements[0]; $call = Get-NamingCall $first; "
-    "if ($null -ne $call) { $name = Get-Named $call }; "
+    "if ($null -ne $call) { $name = Get-Named $call; $bound = Get-Bound $call $specs['Get-Command']; "
+    "$typed = $null -ne $bound -and $bound.ContainsKey('CommandType'); "
+    "$started = $typed -and (Get-Literal $bound.CommandType) -eq 'Application' }; "
     "if (-not $name) { $found.Add([ordered]@{ source = $index; unread = $first.Extent.Text }); continue } }; "
     # A name whose module part only running settles is unread, unless its last part names a defining cmdlet or
     # New-PSDrive, which pwsh may run as itself: that is refused as the cmdlet is.
@@ -590,13 +619,13 @@ COMMANDS_RUN = (
     "if ($spec -and $spec[0] -eq 'Start-Process') { $bound = Get-Bound $command $spec; "
     "$name = if ($null -ne $bound) { Get-Literal $bound.FilePath } else { $null }; "
     "if (-not $name) { $found.Add([ordered]@{ source = $index; unread = $command.Extent.Text }); continue }; "
-    "$arguments = Get-Literals $bound.ArgumentList }; "
+    "$started = $true; $arguments = Get-Literals $bound.ArgumentList }; "
     "if ($spec -and $spec[0] -eq 'Invoke-Expression') { $bound = Get-Bound $command $spec; "
     "$text = if ($null -ne $bound) { Get-Literal $bound.Command } else { $null }; "
     "if ($null -eq $text) { $found.Add([ordered]@{ source = $index; unread = $command.Extent.Text }) } "
     "else { $queue.Enqueue(@($index, $text)) }; continue }; "
-    "if ($own.Contains($name) -or @($functions | Where-Object { "
-    "$_.Name -eq $name -and $_.Extent.EndOffset -le $command.Extent.StartOffset }).Count) { continue }; "
+    "if (-not $started -and ($own.Contains($name) -or (-not $typed -and (Test-OwnFunction $command $name)))) { "
+    "continue }; "
     "if ($null -ne $arguments) { "
     "$found.Add([ordered]@{ source = $index; name = $name; arguments = $arguments }); continue }; "
     "$words = @(for ($at = 1; $at -lt $elements.Count; $at++) { $element = $elements[$at]; "
