@@ -2,9 +2,9 @@
 
 implement-change's `local_checks.py` sweeps the repository's text for them before a push, and review-repository's
 `doc_passages.py`, the documentation-drift route's condition, gives its reviewer each document line that states one, so
-the author and the reviewer read hits of the same statements, the reviewer's only in the documents its condition reads.
-A line that states one is for its reader to judge: the old statement may be history, or another thing's of the same
-name.
+the author and the reviewer read hits of the same statements, the reviewer's only in the documents its condition reads
+and with no option or word of a changed script the snapshot leaves out, such as a `.claude/` script. A line that states
+one is for its reader to judge: the old statement may be history, or another thing's of the same name.
 
 The extraction is conservative: a statement it misses is left to review and the audits, but one it gives wrongly would
 make a sweep nobody reads. It reads only the removed lines of a changed file that is not a suite, by suite_names'
@@ -170,14 +170,15 @@ def _exit_codes(file: FileDiff) -> Iterator[str]:
 
 
 def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | None]) -> list[Statement]:
-    """Each statement the diff's files rename or remove, once, in diff order. `new_text` gives a changed file's text
-    after the change, asked only for a file a removed line of which holds an option or a word: "" for a deleted file,
-    None for one it cannot read, which then gives no option and no word."""
+    """Each statement the diff's files rename or remove, once for each changed file it was removed from, in diff
+    order, so a document naming only the second of two scripts that drop the same word still states it. `new_text`
+    gives a changed file's text after the change, asked only for a file a removed line of which holds an option or a
+    word: "" for a deleted file, None for one it cannot read, which then gives no option and no word."""
     again = _defined_again(files)
-    found: dict[tuple[str, str], Statement] = {}
+    found: dict[tuple[str, str, str], Statement] = {}
 
     def add(kind: str, text: str, source: str) -> None:
-        found.setdefault((kind, text), Statement(kind, text, source))
+        found.setdefault((kind, text, source), Statement(kind, text, source))
 
     for file in files:
         if file.old is not None and file.old != file.new:

@@ -242,3 +242,12 @@ class StatedTests(unittest.TestCase):
         self.assertEqual(
             [(1, word)], statements.stated("`deployer/config.py` prints STALE.\n`config.py` too.\n", [word])
         )
+
+    def test_two_scripts_dropping_the_same_word_each_give_it(self) -> None:
+        diff = changed("tools/first.py", ['-    print("STALE")']) + changed("tools/second.py", ['-    print("STALE")'])
+        found_here = found(diff)
+        self.assertEqual([("word", "STALE", "tools/first.py"), ("word", "STALE", "tools/second.py")], found_here)
+        files, _ = read_files(diff, ROOT)
+        removed = statements.statements(files, lambda file: "")
+        # A document naming only the second script still states its word.
+        self.assertEqual([(1, removed[1])], statements.stated("`second.py` prints STALE.\n", removed))

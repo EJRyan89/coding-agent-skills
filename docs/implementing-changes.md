@@ -97,7 +97,8 @@ states one prints as `STATEMENT <file>:<line> <kind> <text> <changed file>`, and
 `UNSWEPT <path> <why>` line names a changed path the diff reader refuses, whose statements are then searched for by
 hand. A hit is the author's to judge and never changes the result: update the line, or leave history and another thing
 of the same name as they are. The `documentation-drift` reviewer is given the hits in the documents it searches, up to a
-bound, so a hit left unjudged there is judged again in review.
+bound, but no option or word of a changed script the snapshot leaves out, such as a `.claude/` script, so a hit left
+unjudged there is judged again in review, and one of those it is not given is the author's alone.
 
 `--changed`, from the files changed since `origin/main`, committed, uncommitted, or untracked, selects the policy checks, the static checks that read the kinds of file changed (for Python, the format,
 lint, and type checks), and the suites the change reaches: a changed suite, a suite that imports a changed module

@@ -35,13 +35,14 @@ gives no name, and gets a `REFUSED <path>: ...` line on stdout instead.
 It also gives the reviewer each line of the documents it searches that may still state what the change renames or
 removes, as ejryan89-skill-core's `removed_statements.py` takes those statements from the diff: a deleted or renamed
 file's old path, a removed identifier, a long option a script declares, a printed word, and an `Exit status:` code, each
-as that module says, the very list implement-change's `local_checks.py` sweeps the repository for before a push. A line
-the pull request adds is left out, and so is an option or a word of a changed file the snapshot records leaving out,
-such as a repository skill's script; a changed file it neither holds nor records leaving out fails the review, as a
-missing snapshot does. Each is written as `STATEMENT <document>:<line> states <kind> <text> (removed from <changed
-file>)`, then the line, after the EXCLUDED lines and before the passages, at most MAX_STATEMENTS of them in document
-order, with an `OMITTED <n> more statements` line for the rest. A STATEMENT opens the route as a passage does, and the
-run prints `STATEMENTS <found> given=<n>` when there is one.
+as that module says, the statements implement-change's `local_checks.py` sweeps the repository for before a push, of
+which this route gives a subset: the hits in the documents it searches, up to MAX_STATEMENTS. A line the pull request
+adds is left out, and so is an option or a word of a changed file the snapshot records leaving out, such as a repository
+skill's script; a changed file it neither holds nor records leaving out fails the review, as a missing snapshot does.
+Each is written as `STATEMENT <document>:<line> states <kind> <text> (removed from <changed file>)`, then the line,
+after the EXCLUDED lines and before the passages, at most MAX_STATEMENTS of them in document order, with an `OMITTED <n>
+more statements` line for the rest. A STATEMENT opens the route as a passage does, and the run prints `STATEMENTS
+<found> given=<n>` when there is one.
 
 A snapshot it cannot read its evidence from, one that is not a directory or, when the diff gives a name, holds none of
 the documents it searches, or whose manifest cannot be read, ends it with `FAILED MissingEvidence: <what is missing>`,
