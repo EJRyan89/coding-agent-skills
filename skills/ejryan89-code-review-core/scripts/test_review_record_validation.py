@@ -2061,6 +2061,67 @@ class CiNameTests(unittest.TestCase):
         self.assertEqual(" " * 199 + "x", kept["failing"][0]["name"])
 
 
+class CiFieldMessageTests(unittest.TestCase):
+    """Each malformed field of a record's ci and ci_dispositions is refused by its whole path and bound."""
+
+    def test_each_ci_field_is_refused_by_its_whole_path(self) -> None:
+        ci, account = "record.pull_request.ci", "record.ci_dispositions[0]"
+        run = CI_FAILING["failing"][0]
+        for given, accounts, message in (
+            ({**CI_PASSING, "total": "x"}, None, f'{ci}.total must be an integer of at least 0, found string "x"'),
+            ({**CI_PASSING, "total": -1}, None, f"{ci}.total must be an integer of at least 0, found integer -1"),
+            ({**CI_PASSING, "read": "x"}, None, f'{ci}.read must be an integer of at least 0, found string "x"'),
+            ({**CI_PASSING, "read": -1}, None, f"{ci}.read must be an integer of at least 0, found integer -1"),
+            ({**CI_FAILING, "failing": {}}, None, f"{ci}.failing must be an array, found an object"),
+            ({**CI_FAILING, "failing": [[]]}, None, f"{ci}.failing[0] must be an object, found an array"),
+            (
+                {**CI_FAILING, "failing": [{**run, "id": 3}]},
+                None,
+                f"{ci}.failing[0].id must be a non-empty string, found integer 3",
+            ),
+            (
+                {**CI_FAILING, "failing": [{**run, "url": 3}]},
+                None,
+                f"{ci}.failing[0].url must be a non-empty string or null, found integer 3",
+            ),
+            (
+                {**CI_PASSING, "state": "unread", "reason": 3},
+                None,
+                f"{ci}.reason must be a non-empty string, found integer 3",
+            ),
+            (CI_FAILING, [[]], f"{account} must be an object, found an array"),
+            (CI_FAILING, [{**CI_REPORTED, "check": 3}], f"{account}.check must be a non-empty string, found integer 3"),
+            (
+                CI_FAILING,
+                [{**CI_REPORTED, "reviewer": 3}],
+                f"{account}.reviewer must be a non-empty string, found integer 3",
+            ),
+            (
+                CI_FAILING,
+                [{**CI_REPORTED, "disposition": 3}],
+                f'{account}.disposition must be one of "reported", "unrelated", found integer 3',
+            ),
+            (
+                CI_FAILING,
+                [{**CI_REPORTED, "finding": 3}],
+                f"{account}.finding must be a non-empty string, found integer 3",
+            ),
+        ):
+            with self.subTest(message=message):
+                record = _record()
+                record["pull_request"]["ci"] = copy.deepcopy(given)
+                if accounts is not None:
+                    record["ci_dispositions"] = copy.deepcopy(accounts)
+                with self.assertRaises(RecordFieldError) as raised:
+                    validate_record(record)
+                self.assertEqual(message, str(raised.exception))
+
+    def test_a_zero_total_and_read_are_a_head_with_no_check_run(self) -> None:
+        record = _record()
+        record["pull_request"]["ci"] = {**CI_PASSING, "state": "none", "total": 0, "read": 0}
+        validate_record(record)
+
+
 class ArtifactPairValidationTests(unittest.TestCase):
     def test_written_artifact_hashes_are_full_sha256_and_the_pair_validates(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

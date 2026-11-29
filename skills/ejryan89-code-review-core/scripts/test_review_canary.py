@@ -209,6 +209,12 @@ class PullTests(unittest.TestCase):
                 {**given, "annotations": {"7": [{**annotation, "annotation_level": "error"}]}},
                 "fixture-pull.check_runs is not GitHub's shape: annotations\\[0\\].annotation_level",
             ),
+            (
+                # One page of a run's annotations, as GitHub gives at most.
+                {**given, "annotations": {"7": [annotation] * 101}},
+                "fixture-pull.check_runs is not GitHub's shape: annotations must be an array of at most 100 items, "
+                "found an array of 101 items",
+            ),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(FixtureError, message):
                 validate_fixture_pull({**copy.deepcopy(PULL), "check_runs": fault})
