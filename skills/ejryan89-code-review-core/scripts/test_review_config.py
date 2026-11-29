@@ -178,7 +178,7 @@ class ConfigCommandTests(unittest.TestCase):
     def test_a_configured_folder_or_file_inside_a_skills_directory_is_refused_by_validate_and_write(self) -> None:
         output = self.root / "config.json"
         for root in self.skills_directories():
-            for field in ("archive_root", "summary_root", "dashboard_file"):
+            for field in ("archive_root", "local_mirror_root", "summary_root", "dashboard_file"):
                 inside = str(root / "review-prs" / field)
                 candidate = self.write_json("candidate.json", {**valid_config(), field: inside})
                 refusal = f"FAILED {field} {inside} is inside the skills directory {root}; configure another\n"

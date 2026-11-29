@@ -346,8 +346,9 @@ def validate_config(value: Any) -> dict[str, Any]:
     )
     normalized["summary_root"] = validate_absolute_path(config.get("summary_root"), "summary_root")
     normalized["dashboard_file"] = validate_absolute_path(config.get("dashboard_file"), "dashboard_file")
-    for field in ("archive_root", "summary_root", "dashboard_file"):
-        _refuse_in_skills_directory(normalized[field], field)
+    for field in ("archive_root", "local_mirror_root", "summary_root", "dashboard_file"):
+        if normalized[field] is not None:  # local_mirror_root may be null, for no mirror
+            _refuse_in_skills_directory(normalized[field], field)
     normalized["verdict_policy"] = verdict_policy
     READ.optional(READ.string, config.get("github_login"), "config.github_login")
     normalized["dashboard"] = _validate_dashboard(config.get("dashboard", {}))
