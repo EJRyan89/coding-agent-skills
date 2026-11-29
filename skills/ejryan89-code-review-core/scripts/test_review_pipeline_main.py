@@ -5,6 +5,7 @@ Every function main calls is replaced by a recording stub, so these tests exerci
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import shutil
@@ -802,7 +803,7 @@ class PrepareTests(RunListCase):
         self.assertEqual((0, self.runs_line(), ""), self.run_main("prepare", "--runs", str(self.run_list)))
         self.assertEqual([], prepare.calls)
 
-    def test_the_run_list_drops_a_group_before_preparing_it(self) -> None:
+    def test_the_run_list_keeps_a_group_pending_while_it_is_prepared_and_drops_its_failures_after(self) -> None:
         seen: list[list[dict[str, str]]] = []
 
         def prepare(selector: str, **_: Any) -> dict[str, Any]:
@@ -816,9 +817,82 @@ class PrepareTests(RunListCase):
         self.assertEqual(
             "".join(f"FAILED example/app#{number} gh down\n" for number in range(1, 5)) + self.runs_line(1), out
         )
-        # A call stopped mid-group never prepares that group again: the list already moved past it.
-        self.assertEqual([[{"kind": "pull", "target": "example/app#5"}]] * 4, seen)
+        # A call stopped mid-group leaves the group pending, so unfinalized reports it and a later call prepares it.
+        every = [{"kind": "pull", "target": f"example/app#{number}"} for number in range(1, 6)]
+        self.assertEqual([every] * 4, seen)
         self.assertEqual([], self.listed()["runs"], "a failed pull request publishes no run")
+        self.assertEqual(every[4:], self.listed()["pending"], "a failed pull request is reported, not left pending")
+
+    def test_a_run_list_write_that_fails_part_way_leaves_every_unrecorded_pull_request_pending(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        real_write = rp.atomic_write_json
+        writes: list[Path] = []
+
+        def write(path: Path, value: Any, **options: Any) -> None:
+            writes.append(path)
+            if len(writes) == 2:
+                raise OSError(errno.ENOSPC, "No space left on device", str(path))
+            real_write(path, value, **options)
+
+        self.stub("atomic_write_json", effect=write)
+        code, out, _ = self.run_main("prepare", "--pull", "example/app#1", "--pull", "example/app#2")
+        self.assertEqual(1, code)
+        # The run that could not be recorded is never printed as ready, and the RUNS line counts what the list holds.
+        self.assertEqual(
+            f"{self.runs_line(2)}FAILED [Errno 28] No space left on device: '{self.run_list}'\n",
+            out,
+        )
+        pending = [{"kind": "pull", "target": "example/app#1"}, {"kind": "pull", "target": "example/app#2"}]
+        self.assertEqual((pending, []), (self.listed()["pending"], self.listed()["runs"]))
+        self.assertEqual(
+            (1, "UNPREPARED example/app#1\nUNPREPARED example/app#2\n", ""),
+            self.run_main("unfinalized", "--runs", str(self.run_list)),
+        )
+
+    def test_a_call_stopped_while_preparing_leaves_its_group_pending_and_each_recorded_run_listed(self) -> None:
+        selectors = [f"example/app#{number}" for number in range(1, 9)]
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        arguments = [part for selector in selectors for part in ("--pull", selector)]
+        code, out, _ = self.run_main("prepare", *arguments)
+        self.assertEqual((0, self.runs_line(4)), (code, out[-len(self.runs_line(4)) :]))
+
+        def stopped(selector: str, **_: Any) -> dict[str, Any]:
+            raise KeyboardInterrupt
+
+        self.stub("prepare", effect=stopped)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_main("prepare", "--runs", str(self.run_list))
+        self.assertEqual([{"kind": "pull", "target": selector} for selector in selectors[4:]], self.listed()["pending"])
+        self.assertEqual(selectors[:4], [entry["selector"] for entry in self.listed()["runs"]])
+        self.stub("unfinalized_selector")  # the first group's runs are finalized
+        self.assertEqual(
+            (1, "".join(f"UNPREPARED {selector}\n" for selector in selectors[4:]), ""),
+            self.run_main("unfinalized", "--runs", str(self.run_list)),
+        )
+
+    def test_a_run_stopped_after_its_record_keeps_the_runs_recorded_before_it(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        marked: list[Path] = []
+
+        def mark(run: Path) -> None:
+            marked.append(run)
+            if len(marked) == 2:
+                raise KeyboardInterrupt
+
+        self.stub("mark_dispatched", effect=mark)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(KeyboardInterrupt):
+            rp.main(["prepare", "--pull", "example/app#1", "--pull", "example/app#2"], services=SERVICES)
+        # The recorded run's lines, then the RUNS line an interrupted call still prints.
+        self.assertEqual(["RUN example/app#1 run 1", self.runs_line(1).rstrip("\n")], [
+            line for line in out.getvalue().splitlines() if line.startswith(("RUN ", "RUNS "))
+        ])
+        self.assertEqual([{"kind": "pull", "target": "example/app#2"}], self.listed()["pending"])
+        self.assertEqual(
+            [{"run": "run 1", "selector": "example/app#1", "status": "published"}], self.listed()["runs"]
+        )
 
     def test_a_batch_file_is_prepared_in_the_order_enumerate_printed_it(self) -> None:
         batch = self.directory / "batch.json"

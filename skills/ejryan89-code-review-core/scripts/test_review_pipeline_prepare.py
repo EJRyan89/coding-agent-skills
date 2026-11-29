@@ -1890,8 +1890,17 @@ class FailureCleanupTests(PrepareFixture):
         self.github.pulls = list(self.pulls)
         self.assert_fails(
             review_run.PipelineError,
-            # The message names the head even when only the base moved.
-            "example/one#12 changed while it was being prepared (head <head12> is now <head12>); run prepare again",
+            "example/one#12 changed while it was being prepared (base <base12> is now cccccccccccc); run prepare again",
+            [],
+            READS[:3],
+        )
+
+    def test_a_head_and_a_base_that_both_move_while_preparing_name_the_head(self) -> None:
+        self.pulls = [pull(self.head, self.base), pull("b" * 40, "c" * 40)]
+        self.github.pulls = list(self.pulls)
+        self.assert_fails(
+            review_run.PipelineError,
+            "example/one#12 changed while it was being prepared (head <head12> is now bbbbbbbbbbbb); run prepare again",
             [],
             READS[:3],
         )

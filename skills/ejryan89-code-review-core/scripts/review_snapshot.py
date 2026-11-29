@@ -136,9 +136,11 @@ class ChangeRead(NamedTuple):
     fallback: DiffFallback | None
 
 
-def _moved(selector: str, head: str, now: str) -> PipelineError:
+def _moved(selector: str, name: str, was: str, now: str) -> PipelineError:
+    """The refusal of a pull request whose `name`, its head or its base, is now `now`, not the commit `was` prepare
+    began with: the shape of review_document.py's `moved`."""
     return PipelineError(
-        f"{selector} changed while it was being prepared (head {head[:12]} is now {now[:12]}); run prepare again"
+        f"{selector} changed while it was being prepared ({name} {was[:12]} is now {now[:12]}); run prepare again"
     )
 
 
@@ -160,7 +162,7 @@ def read_pull_diff(
         return PullDiff(text, undecodable, {"source": "checkout", "limit": limit})
     listing = services.github.list_pull_files(repository, number)
     if listing.moved_from(pull["headRefOid"]):
-        raise _moved(selector, pull["headRefOid"], listing.head)
+        raise _moved(selector, "head", pull["headRefOid"], listing.head)
     if listing.cut:
         raise PipelineError(
             f"{over}, and GitHub's files API lists {len(listing.files):,} of its {listing.changed:,} changed files; "
@@ -257,13 +259,14 @@ def _fetch_diff(
     """Write the pull request's diff to `diff_path` once the pull is confirmed unmoved, as `read_pull_diff` reads it.
     Returns what prepare reads of the change."""
     selector = f"{repository}#{number}"
-    head = pull["headRefOid"]
     diff = read_pull_diff(repository, number, pull, checkout, services)
     # GitHub serves the diff and the files by pull number, which follows pushes. Confirm the pull did not move after
     # its head was read, so a new diff is never archived under the old head SHA.
     current = validate_canary_pull(services.github.get_pull(repository, number), repository=repository, number=number)
-    if (current["headRefOid"], current["baseRefOid"]) != (head, pull["baseRefOid"]):
-        raise _moved(selector, head, current["headRefOid"])
+    # The head is named first when both moved, as review_document.py names it.
+    for name, key in (("head", "headRefOid"), ("base", "baseRefOid")):
+        if current[key] != pull[key]:
+            raise _moved(selector, name, pull[key], current[key])
     parsed, changed, gaps, patches = _write_diff(selector, diff, diff_path, notes)
     comments = services.github.list_open_review_threads(repository, number)
     return ChangeRead(parsed, changed, gaps, patches, comments, diff.fallback)

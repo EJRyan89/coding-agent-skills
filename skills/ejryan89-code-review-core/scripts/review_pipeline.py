@@ -1402,8 +1402,9 @@ def _run_enumerate(args: argparse.Namespace, services: Services | None) -> int:
     return 1 if failed else 0
 
 
-def _publish_prepared(result: dict[str, Any], failure_label: str | Path) -> bool:
-    """Publish only after marking succeeds; a failed unpublished run has no reviewer work to keep."""
+def _publish_prepared(result: dict[str, Any], failure_label: str | Path, record: Callable[[], None]) -> bool:
+    """Publish only after marking succeeds; a failed unpublished run has no reviewer work to keep. `record` writes
+    the run to the run list before its lines are printed, so a run printed ready is always one the list holds."""
     if result["dispatch"] != "inline":
         try:
             # Other pulls may have taken longer; every reviewer starts from publication, not preparation.
@@ -1418,6 +1419,7 @@ def _publish_prepared(result: dict[str, Any], failure_label: str | Path) -> bool
                 )
             print(single_line(f"FAILED {failure_label} {reason}"))
             return False
+    record()
     _print_ready(result)
     return True
 
@@ -1473,34 +1475,65 @@ def _prepare_item(item: dict[str, str], options: dict[str, Any], services: Servi
 
 def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
     """Prepare the next group of a run list, a new one from the arguments or the one --runs names, and record every
-    run it publishes there. The list is written before the group is prepared, so it never names a group twice."""
+    run it publishes there. The group stays pending while it is prepared, and each run leaves `pending` in the same
+    write that lists it, before its lines are printed, so a call stopped or failing part way leaves every pull request
+    it did not record still pending, for `unfinalized` to report as UNPREPARED and a later call to prepare. Only once
+    the whole group is settled are its failed and skipped pull requests dropped, as the lines printed for them."""
     if args.run_list is None:
         runs = _first_run_list(args)
         path = working_path(None, RUN_LIST_PREFIX, RUN_LIST_FILE)
     else:
         path = args.run_list
         runs = load_run_list(path)
-    group, runs["pending"] = runs["pending"][:MAX_PREPARE_PULLS], runs["pending"][MAX_PREPARE_PULLS:]
-    atomic_write_json(path, runs)
+    group, rest = runs["pending"][:MAX_PREPARE_PULLS], runs["pending"][MAX_PREPARE_PULLS:]
+    unrecorded = list(group)
+    atomic_write_json(path, runs)  # a new list exists before anything is prepared
+    written = [len(runs["pending"])]  # what the list on disk counts as pending
+
+    def record(item: dict[str, str], entry: dict[str, str]) -> None:
+        unrecorded.remove(item)
+        runs["pending"] = [*unrecorded, *rest]
+        runs["runs"].append(entry)
+        atomic_write_json(path, runs)
+        written[0] = len(runs["pending"])
+
+    # Once the list exists, its RUNS line is printed however the call ends, a failed write or an interruption
+    # included, so only a prepare that failed before writing its list prints none, and `unfinalized` then reports
+    # each pull request the list still holds as pending.
+    try:
+        failed = _prepare_group(group, runs["options"], services, record)
+        runs["pending"] = rest
+        atomic_write_json(path, runs)
+        written[0] = len(rest)
+    finally:
+        print(single_line(f"RUNS {path} pending={written[0]}"))
+    return 1 if failed else 0
+
+
+def _prepare_group(
+    group: list[dict[str, str]],
+    options: dict[str, Any],
+    services: Services | None,
+    record: Callable[[dict[str, str], dict[str, str]], None],
+) -> bool:
+    """Prepare and publish each pull request of `group`, printing its lines, and record each run it publishes through
+    `record` before its lines are printed. Returns whether any failed."""
     failed = False
-    outcomes = map_in_order(lambda item: _prepare_item(item, runs["options"], services), group, catch=EXPECTED_ERRORS)
+    outcomes = map_in_order(lambda item: _prepare_item(item, options, services), group, catch=EXPECTED_ERRORS)
     for item, (result, error) in zip(group, outcomes, strict=True):
         if error is not None or result is None:  # prepare returns a result whenever it raises nothing
             print(single_line(f"FAILED {item['target']} {error}"))
             failed = True
         elif result["status"] == "skip":
             print(single_line(f"SKIP {result['selector']} {result['reason']}"))
-        elif _publish_prepared(result, item["target"]):
+        else:
             entry = {"run": str(result["run"]), "selector": result["selector"], "status": "published"}
             # A fixture's run names its fixture, so a later command pairs the run's report with the fixture it reviewed.
             if item["kind"] == "fixture":
                 entry["fixture"] = item["target"]
-            runs["runs"].append(entry)
-        else:
-            failed = True
-    atomic_write_json(path, runs)
-    print(single_line(f"RUNS {path} pending={len(runs['pending'])}"))
-    return 1 if failed else 0
+            if not _publish_prepared(result, item["target"], functools.partial(record, item, entry)):
+                failed = True
+    return failed
 
 
 def _run_next_role(args: argparse.Namespace, services: Services | None) -> int:
