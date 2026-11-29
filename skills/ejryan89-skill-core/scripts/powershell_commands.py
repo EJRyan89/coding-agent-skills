@@ -316,8 +316,9 @@ def _bound_commands() -> str:
 # and so is what `& (Get-Command name -CommandType Application)` runs; a Get-Command given any other -CommandType is
 # read as never naming the source's function, so -CommandType Function reads more than pwsh runs. What PowerShell
 # ships is its own too, but for those two: its aliases and the commands of its core and of the modules under its home,
-# such as Get-ChildItem and ForEach-Object. A module installed elsewhere, such as PSScriptAnalyzer, is not standard. What Start-Process starts, what `& (Get-Command name)` runs, and every command of
-# a string Invoke-Expression runs are read as commands too, each command's arguments bound by Get-Bound as pwsh binds
+# such as Get-ChildItem and ForEach-Object. A module installed elsewhere, such as PSScriptAnalyzer, is not standard.
+# What Start-Process starts, what `& (Get-Command name)` runs, and every command of a string Invoke-Expression runs
+# are read as commands too, each command's arguments bound by Get-Bound as pwsh binds
 # them (BOUND_COMMANDS); a program any of these, or `&` or `.`, names other than by a literal is unread, as is a
 # Get-Command name holding a wildcard, but for a .ps1 script a path names, whose own commands the policy reads in its
 # file. Each external command carries its words after its name, a literal's text or null for any other, and one
