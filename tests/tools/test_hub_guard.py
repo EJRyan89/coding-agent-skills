@@ -4227,6 +4227,26 @@ class UnderstoodSetTests(GuardTestCase):
                     self.assertIsNone(self.powershell(f"{prefix} {option} status", outside, unshared))
                     self.assertEqual("deny", self.powershell(f"{prefix} {option} --% status", outside, unshared))
                     self.assertIn("could not tell which git subcommand runs", self.reason)
+        # A shell's or a start-up's script before --% runs as written, so it is read as it is without --%, and its
+        # -WorkingDirectory places it: the hub's commit each one makes is refused from outside every repository too.
+        for command in (
+            f"pwsh -c \"git -C '{self.hub}' commit -m x\" --%",
+            f"powershell -c \"git -C '{self.hub}' commit -m x\" --%",
+            f"bash -c \"git -C '{self.hub}' commit -m x\" --%",
+            f"sh -c \"git -C '{self.hub}' commit -m x\" --% y",
+            f"env pwsh -c \"git -C '{self.hub}' commit -m x\" --%",
+            f"timeout 5 bash -c \"git -C '{self.hub}' commit -m x\" --%",
+            f"pwsh -wd '{self.hub}' -c 'git commit -m x' --%",
+        ):
+            with self.subTest(command=command, outside=True):
+                self.assertEqual("deny", self.powershell(command, outside, unshared))
+        # The same scripts on a folder outside every repository, with no hub in view, stay allowed.
+        for command in (
+            f"pwsh -c \"git -C '{outside}' status\" --% x",
+            f"bash -c \"git -C '{outside}' status\" --% x",
+        ):
+            with self.subTest(command=command, outside=True):
+                self.assertIsNone(self.powershell(command, outside, unshared))
         # The nearest admitted forms: the same programs given literal words, --% before a program the guard does not
         # read, which runs no git call the guard could read either way, and a --% among the words a wrapper hands on,
         # here a pathspec env -S splits from its string, which PowerShell hands env as one word.

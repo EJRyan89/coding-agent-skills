@@ -694,6 +694,9 @@ POWERSHELL_SCRIPT = ".ps1"
 # PowerShell's stop-parsing token, after which it hands a native program the rest of the line verbatim, split and with
 # each %NAME% expanded, and never the token itself. The reader reports it as a word, and the text after it as another.
 STOP_PARSING = "--%"
+# What a start-up's -Command script is read with in place of the text after --% that pwsh joins to it: a variable,
+# which PowerShell's reader takes as a word the text does not settle wherever it stands as an argument.
+UNSETTLED_TAIL = "$UnsettledTail"
 # A PowerShell path on a provider other than the file system: a drive whose name is more than one letter, such as
 # env:, alias:, or HKLM:, or a provider-qualified path such as Environment::. A location there is no checkout.
 PROVIDER_PATH = re.compile(r"^(?:(?:[\w.]+\\)?[A-Za-z]\w*::|[A-Za-z][\w-]+:)")
@@ -3812,16 +3815,25 @@ def wrapped_command(wrapper: str, arguments: list[Word]) -> Wrapped | None:
     return Wrapped(command, assignments, moved)
 
 
-def read_powershell_start(program: str, arguments: list[Word], cwd: Path | None, reading: Reading, depth: int) -> None:
+def read_powershell_start(
+    program: str, arguments: list[Word], cwd: Path | None, reading: Reading, depth: int, *, stopped: bool = False
+) -> None:
     """The script a pwsh or Windows PowerShell start-up runs, read by PowerShell's reader where its text is literal:
     -Command, -CommandWithArgs, and -EncodedCommand by any prefix PowerShell reads as one, past every other start-up
     parameter and its value, as ejryan89-skill-core's powershell_startup.startup_command reads them for every reader
     in the repository, and Windows PowerShell's script given by position. An -EncodedCommand, whose text is Base64,
     runs a script the text does not settle, so it is read as a git call whose subcommand the text does not settle,
     refused while a hub is guarded; a start-up that runs no script the words hold, and a script a word the text does
-    not settle holds, are not read."""
+    not settle holds, are not read.
+
+    A start-up PowerShell hands the text after --% (stopped), whose last word here stands for that text, runs words
+    the text does not settle: they are read as a git call whose subcommand it does not settle, where the start-up
+    starts, and a script its words before --% give is read as well, a -Command script with the tail pwsh joins to it
+    read as an expression the text does not settle (UNSETTLED_TAIL)."""
     command = startup_command(arguments, positional_command=program == "powershell", positional_file=program == "pwsh")
     if command is None or isinstance(command, UnknownWord):
+        if stopped:
+            read_git([None], cwd, reading)
         return
     start = startup_directory(program, arguments, command, cwd, reading.environment)
     if command.encoded:
@@ -3829,9 +3841,12 @@ def read_powershell_start(program: str, arguments: list[Word], cwd: Path | None,
         read_git([None], start, reading)
         return
     script = arguments[command.start : command.start + 1 if command.with_arguments else len(arguments)]
-    if not script or None in script or script == ["-"]:
-        return
-    read_powershell(" ".join(str(word) for word in script), start, reading, depth)
+    if stopped and not command.with_arguments and script[-1:] == [None]:
+        script = [*script[:-1], UNSETTLED_TAIL]
+    if script and None not in script and script != ["-"]:
+        read_powershell(" ".join(str(word) for word in script), start, reading, depth)
+    if stopped:
+        read_git([None], start, reading)
 
 
 def startup_directory(
@@ -4419,8 +4434,9 @@ class PowerShellReader:
         command it runs, and a literal bash -c or pwsh -Command script by its shell's reader, each from a directory of
         its own, since a native program never moves the session's location. A program whose words end in the text
         after --% (stopped) is read as git is, its location options before --% included, where it is git or a wrapper
-        names git before --%; any other, gh, a shell, a start-up, or a wrapper whose program follows --%, runs a script
-        or a command the text does not settle, read as a git call whose subcommand it does not settle."""
+        names git before --%; any other, gh, a shell, a start-up, or a wrapper whose program follows --%, runs words the
+        text does not settle, read as a git call whose subcommand it does not settle, from where it starts, and a
+        shell's or a start-up's script its words before --% give is read as well (read_powershell_start)."""
         program = command_name(words[0]) or ""
         arguments = words[1:]
         wrapper = command_wrappers.wrapper_name(program)
@@ -4438,18 +4454,23 @@ class PowerShellReader:
                 self.read_native_program(wrapped.words, elsewhere(directory) if wrapped.moved else directory, stopped)
             elif stopped:
                 read_git([None], directory.cwd, self.reading)
-        elif stopped:
+        elif stopped and (program == "gh" or wrapper in command_wrappers.COMMAND_WRAPPERS):
             read_git([None], directory.cwd, self.reading)
         elif program == "gh":
             read_gh(arguments, directory, self.reading)
         elif self.depth >= NESTING_LIMIT:
-            return
+            if stopped:
+                read_git([None], directory.cwd, self.reading)
         elif program in command_wrappers.SCRIPT_SHELLS:
+            # A shell's -c script before --% runs as written, and the text after it, its positional parameters, may be
+            # handed to a command the script runs.
             script = shell_script(arguments)
             if script is not None:
                 read_bash(script, directory.cwd, self.reading, self.depth + 1)
+            if stopped:
+                read_git([None], directory.cwd, self.reading)
         elif program in POWERSHELL_PROGRAMS:
-            read_powershell_start(program, arguments, directory.cwd, self.reading, self.depth + 1)
+            read_powershell_start(program, arguments, directory.cwd, self.reading, self.depth + 1, stopped=stopped)
 
     def read_cmdlet(self, cmdlet: str, arguments: list[Word], directory: Directory) -> Outcome:
         """A cmdlet POWERSHELL_MOVES names, followed."""
