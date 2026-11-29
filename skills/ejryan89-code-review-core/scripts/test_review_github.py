@@ -266,6 +266,114 @@ class GitHubTests(unittest.TestCase):
         self.assertEqual(["-F", "number=12", "-F", "first=10"], call[-4:])
         self.assertIn("closingIssuesReferences(first: $first)", call[call.index("-f") + 1])
 
+    def test_check_runs_are_read_from_one_page_of_the_head_and_annotations_per_run(self) -> None:
+        head = "a" * 40
+        run = {
+            "id": 7,
+            "name": "Validation (ubuntu)",
+            "status": "completed",
+            "conclusion": "failure",
+            "html_url": "https://github.com/example/one/runs/7",
+            "output": {"title": "2 tests failed", "summary": "test_total failed", "annotations_count": 2},
+        }
+        pending = {"id": 8, "name": "Lint", "status": "in_progress", "conclusion": None, "html_url": None, "output": {}}
+        annotation = {
+            "path": "app/service.py",
+            "start_line": 3,
+            "annotation_level": "failure",
+            "title": "test_total",
+            "message": "AssertionError: 0 != 1",
+        }
+        calls: list[list[str]] = []
+
+        def runner(arguments: Sequence[str]) -> CommandResult:
+            calls.append(list(arguments))
+            if arguments[-1].endswith("/annotations?per_page=20"):
+                return CommandResult(0, json.dumps([annotation, {**annotation, "annotation_level": "warning"}]), "")
+            return CommandResult(0, json.dumps({"total_count": 140, "check_runs": [run, pending]}), "")
+
+        client = GitHubClient(runner)
+        runs, total = client.list_check_runs("Example/One", head)
+        self.assertEqual(140, total, "GitHub's count says how many the one page left out")
+        self.assertEqual(
+            [
+                {
+                    "id": 7,
+                    "name": "Validation (ubuntu)",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "url": "https://github.com/example/one/runs/7",
+                    "title": "2 tests failed",
+                    "summary": "test_total failed",
+                    "annotations": 2,
+                },
+                {
+                    "id": 8,
+                    "name": "Lint",
+                    "status": "in_progress",
+                    "conclusion": None,
+                    "url": None,
+                    "title": "",
+                    "summary": "",
+                    "annotations": 0,
+                },
+            ],
+            runs,
+        )
+        self.assertEqual(
+            [
+                {
+                    "path": "app/service.py",
+                    "line": 3,
+                    "level": "failure",
+                    "title": "test_total",
+                    "message": "AssertionError: 0 != 1",
+                },
+                {
+                    "path": "app/service.py",
+                    "line": 3,
+                    "level": "warning",
+                    "title": "test_total",
+                    "message": "AssertionError: 0 != 1",
+                },
+            ],
+            client.list_check_annotations("example/one", 7, first=20),
+        )
+        self.assertEqual(
+            [
+                ["gh", "api", f"repos/example/one/commits/{head}/check-runs?per_page=100"],
+                ["gh", "api", "repos/example/one/check-runs/7/annotations?per_page=20"],
+            ],
+            calls,
+        )
+
+    def test_a_check_run_or_annotation_of_a_shape_the_reader_does_not_know_fails_the_read(self) -> None:
+        run = {"id": 7, "name": "CI", "status": "completed", "conclusion": "failure", "html_url": None, "output": {}}
+        annotation = {"path": "a.py", "start_line": 1, "annotation_level": "failure", "title": None, "message": "m"}
+        cases: list[tuple[Any, str]] = [
+            ({"total_count": 1, "check_runs": [{**run, "conclusion": "exploded"}]}, "conclusion"),
+            ({"total_count": 1, "check_runs": [{**run, "status": "done"}]}, "status"),
+            ({"total_count": 1, "check_runs": [{**run, "id": 0}]}, "id"),
+            ({"total_count": 1, "check_runs": [{**run, "name": 3}]}, "name"),
+            ({"total_count": None, "check_runs": [run]}, "total_count"),
+            ({"total_count": 1, "check_runs": [run] * 101}, "at most 100 items"),
+            ([{**annotation, "annotation_level": "error"}], "annotation_level"),
+            ([{**annotation, "start_line": -1}], "start_line"),
+            ([annotation] * 21, "at most 20 items"),
+        ]
+        for answer, message in cases:
+            with self.subTest(message=message):
+                client = GitHubClient(answering(CommandResult(0, json.dumps(answer), "")))
+                with self.assertRaises(GitHubFieldError) as raised:
+                    if isinstance(answer, dict):
+                        client.list_check_runs("example/one", "a" * 40)
+                    else:
+                        client.list_check_annotations("example/one", 7, first=20)
+                self.assertEqual("malformed", raised.exception.kind)
+                self.assertIn(message, str(raised.exception))
+        with self.assertRaises(GitHubInputError):
+            GitHubClient(answering(CommandResult(0, "{}", ""))).list_check_runs("example/one", "not a commit")
+
     def test_a_closing_issue_the_viewer_may_not_read_is_counted_and_never_fails_the_read(self) -> None:
         # A private repository's issue: GitHub answers its node null with a FORBIDDEN error at that node, and gh exits
         # 1 with the body. The rest are kept, and GitHub's count keeps the one it would not show.

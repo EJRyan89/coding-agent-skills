@@ -145,6 +145,22 @@
         }
       }
     },
+    "ci_dispositions": {
+      "description": "How each of the suite's specialists accounted for each failing check run of the head the request's pull_request.ci lists: reported as a finding of this result, or unrelated to its files. A repository entrypoint reviewer is given no CI results and gives none.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["check", "reviewer", "disposition"],
+        "properties": {
+          "check": { "description": "The failing run's ID, as in K1.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" },
+          "reviewer": { "description": "The specialist that accounted for it.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" },
+          "disposition": { "type": "string", "enum": ["reported", "unrelated"] },
+          "finding": { "description": "The candidate_key of the finding that reports it, only when reported.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" },
+          "rationale": { "description": "Why it is unrelated, only when unrelated.", "type": "string", "minLength": 1, "pattern": "[^\\t-\\r\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]" }
+        }
+      }
+    },
     "usage": { "type": ["object", "null"] }
   }
 }

@@ -185,6 +185,7 @@ class FilesApiTests(LargeChangeFixture):
                 ("list_pull_files", REPOSITORY, NUMBER),
                 ("get_pull", REPOSITORY, NUMBER),
                 ("list_open_review_threads", REPOSITORY, NUMBER),
+                ("list_check_runs", REPOSITORY),
             ],
             self.over.calls,
         )

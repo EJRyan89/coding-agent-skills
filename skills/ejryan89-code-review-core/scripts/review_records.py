@@ -6,7 +6,7 @@ import copy
 import hashlib
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, NotRequired, TypedDict, cast
@@ -85,6 +85,14 @@ LEDGER_FIELDS = frozenset({"version", "id", "severity", "category", "state", "ju
 # A ledger entry's key: the version and finding ID where the finding first appeared.
 LedgerKey = tuple[int, str]
 COMMENT_FIELDS = ("id", "author", "path", "line", "outdated", "body", "url")
+# What the reviewers were told of the head's check runs: a run failed; every run finished and none failed; none
+# failed but one has not finished or was cancelled; the head has none; or the read failed or left runs unread.
+CI_STATES = ("failing", "passing", "pending", "none", "unread")
+# The conclusions a check run fails with, each of which a reviewer accounts for. A cancelled run is not one: most are
+# superseded by a later push's run, so it counts as not finished, named without a disposition.
+FAILING_CONCLUSIONS = ("failure", "timed_out", "action_required", "startup_failure")
+# How a reviewer accounts for a failing check run.
+CI_DISPOSITIONS = ("reported", "unrelated")
 REVIEWER_FIELDS = frozenset({"id", "category", "files", "findings", "retries", "dispositions_only"})
 # Records written before reviewer timing, model reporting, or read counts existed, or by a reviewer that does not
 # report them (a repository entrypoint reviewer has no model field in its protocol), omit them. Only a specialist of a
@@ -219,6 +227,7 @@ class AdapterResult(TypedDict):
     findings: list[AdapterFinding]
     prior_dispositions: NotRequired[list[PriorDisposition]]
     comment_dispositions: NotRequired[list[CommentDisposition]]
+    ci_dispositions: NotRequired[list[CiDisposition]]
     usage: NotRequired[dict[str, object] | None]
 
 
@@ -259,6 +268,7 @@ class PullRequest(TypedDict):
     body_characters: NotRequired[int]
     body_given: NotRequired[int]
     closing_issues: NotRequired[ClosingIssues]
+    ci: NotRequired[CiResults]
 
 
 class ClosingIssue(TypedDict):
@@ -279,6 +289,41 @@ class ClosingIssues(TypedDict):
 
     total: int
     issues: list[ClosingIssue]
+
+
+class CiRun(TypedDict):
+    """A check run that failed at the reviewed head: the ID the reviewers' dispositions name it by, as in K1, its
+    name, conclusion, and page on GitHub, None when it gives none."""
+
+    id: str
+    name: str
+    conclusion: str
+    url: str | None
+
+
+class CiResults(TypedDict):
+    """The check runs of the reviewed head, as the reviewers were given them: `state` (CI_STATES), the `total`
+    GitHub counts and how many were `read`, each failing run, the names of the runs not finished and of those
+    cancelled, and for an unread state the `reason`."""
+
+    state: str
+    total: int
+    read: int
+    failing: list[CiRun]
+    pending: list[str]
+    cancelled: list[str]
+    reason: NotRequired[str]
+
+
+class CiDisposition(TypedDict):
+    """How one reviewer accounted for one failing check run: `reported` as a finding, which `finding` names, or
+    `unrelated` to its files, which `rationale` explains."""
+
+    check: str
+    reviewer: str
+    disposition: str
+    finding: NotRequired[str]
+    rationale: NotRequired[str]
 
 
 class Coverage(TypedDict):
@@ -420,6 +465,7 @@ class ReviewRecord(TypedDict):
     prior_dispositions: list[PriorDisposition]
     github_comments: NotRequired[list[Comment]]
     comment_dispositions: NotRequired[list[CommentDisposition]]
+    ci_dispositions: NotRequired[list[CiDisposition]]
     artifacts: NotRequired[Artifacts | None]
     ledger: NotRequired[list[LedgerEntry]]
 
@@ -565,6 +611,7 @@ ADAPTER_RESULT_FIELDS = frozenset(
         "findings",
         "prior_dispositions",
         "comment_dispositions",
+        "ci_dispositions",
         "usage",
     }
 )
@@ -595,6 +642,9 @@ def validate_adapter_result(
     findings = _validate_result_findings(result.get("findings"))
     _validate_result_dispositions(result, prior_ids, comment_ids, require_comment_dispositions)
     _validate_result_repeats(findings, result.get("prior_dispositions", []), prior_severities or {}, set(prior_ids))
+    if "ci_dispositions" in result:
+        keys = {finding["candidate_key"] for finding in findings}
+        _validate_ci_dispositions(result["ci_dispositions"], "adapter-result.ci_dispositions", keys, None)
     READ.optional(READ.json_object, result.get("usage"), "adapter-result.usage")
     # Every field the shape gives a type was read above.
     return cast(AdapterResult, result)
@@ -1098,6 +1148,10 @@ def build_record(
     if request.get("body_characters") is not None:
         record["pull_request"]["body_characters"] = request["body_characters"]
         record["pull_request"]["body_given"] = request["body_given"]
+    if request.get("ci") is not None:
+        record["pull_request"]["ci"] = copy.deepcopy(request["ci"])
+    if adapter_result.get("ci_dispositions"):
+        record["ci_dispositions"] = _record_ci_dispositions(adapter_result["ci_dispositions"], identifiers)
     if request.get("closing_issues") is not None:
         closing = request["closing_issues"]
         record["pull_request"]["closing_issues"] = {
@@ -1121,6 +1175,24 @@ def build_record(
         record["github_comments"] = [_comment(comment) for comment in request.get("github_comments", [])]
         record["comment_dispositions"] = copy.deepcopy(adapter_result["comment_dispositions"])
     return record
+
+
+def _record_ci_dispositions(accounts: list[CiDisposition], identifiers: dict[str, str]) -> list[CiDisposition]:
+    """The reviewers' accounts of failing check runs as the record keeps them: each reported one naming the record's
+    ID of the finding whose candidate key the result named."""
+    kept: list[CiDisposition] = []
+    for account in accounts:
+        entry: CiDisposition = {
+            "check": account["check"],
+            "reviewer": account["reviewer"],
+            "disposition": account["disposition"],
+        }
+        if "finding" in account:
+            entry["finding"] = identifiers[account["finding"]]
+        if "rationale" in account:
+            entry["rationale"] = account["rationale"]
+        kept.append(entry)
+    return kept
 
 
 def _comment(comment: dict[str, Any]) -> Comment:
@@ -1623,10 +1695,72 @@ RECORD_FIELDS = frozenset(
         "prior_dispositions",
         "github_comments",
         "comment_dispositions",
+        "ci_dispositions",
         "artifacts",
         "ledger",
     }
 )
+
+
+def _validate_ci(value: Any) -> set[str]:
+    """The record's account of the head's check runs: a state CI_STATES names, a reason only and always when it is
+    unread, failing runs only when it is failing, each with a failing conclusion and its own ID, and no more runs read
+    than GitHub counts. Returns the failing runs' IDs."""
+    path = "record.pull_request.ci"
+    ci = READ.json_object(
+        value, path, required={"state", "total", "read", "failing", "pending", "cancelled"}, optional={"reason"}
+    )
+    state = READ.one_of(ci["state"], f"{path}.state", CI_STATES)
+    total = READ.integer(ci["total"], f"{path}.total", minimum=0)
+    if READ.integer(ci["read"], f"{path}.read", minimum=0) > total:
+        raise RecordError(f"Review {path}.read is more than its total")
+    ids: set[str] = set()
+    for index, run in enumerate(READ.array(ci["failing"], f"{path}.failing")):
+        where = f"{path}.failing[{index}]"
+        READ.json_object(run, where, required={"id", "name", "conclusion", "url"})
+        identity = READ.string(run["id"], f"{where}.id")
+        if identity != f"K{index + 1}":
+            raise RecordError(f"Review {where}.id must be K{index + 1}, the run's place among the failing runs")
+        ids.add(identity)
+        READ.string(run["name"], f"{where}.name", empty=True)
+        READ.one_of(run["conclusion"], f"{where}.conclusion", FAILING_CONCLUSIONS)
+        READ.optional(READ.string, run["url"], f"{where}.url")
+    for field in ("pending", "cancelled"):
+        READ.array(ci[field], f"{path}.{field}", lambda item, where: READ.string(item, where, empty=True))
+    if (state == "failing") != bool(ids):
+        raise RecordError(f"Review {path} lists failing runs only when its state is failing")
+    if (state == "unread") != ("reason" in ci):
+        raise RecordError(f"Review {path} gives a reason only when its state is unread")
+    if "reason" in ci:
+        READ.string(ci["reason"], f"{path}.reason")
+    return ids
+
+
+def _validate_ci_dispositions(value: Any, path: str, findings: Set[str], checks: Set[str] | None) -> None:
+    """Each reviewer's account of a failing check run: `reported` with the finding that reports it, or `unrelated`
+    with a rationale; at most one per reviewer and run, and, with `checks`, only of the runs the record lists
+    failing."""
+    seen: set[tuple[str, str]] = set()
+    for index, entry in enumerate(READ.array(value, path)):
+        where = f"{path}[{index}]"
+        item = READ.json_object(
+            entry, where, required={"check", "reviewer", "disposition"}, optional={"finding", "rationale"}
+        )
+        check = READ.string(item["check"], f"{where}.check")
+        reviewer = READ.string(item["reviewer"], f"{where}.reviewer")
+        if checks is not None and check not in checks:
+            raise RecordError(f"Review {where}.check names {check}, which is no failing run the record lists")
+        if (check, reviewer) in seen:
+            raise RecordError(f"Review {where} accounts for {check} by {reviewer} twice")
+        seen.add((check, reviewer))
+        disposition = READ.one_of(item["disposition"], f"{where}.disposition", CI_DISPOSITIONS)
+        if disposition == "reported":
+            if "rationale" in item or READ.string(item.get("finding"), f"{where}.finding") not in findings:
+                raise RecordError(f"Review {where} reports {check} as a finding it does not name")
+        elif "finding" in item:
+            raise RecordError(f"Review {where} calls {check} unrelated, so it names no finding")
+        else:
+            READ.string(item.get("rationale"), f"{where}.rationale")
 
 
 def _validate_closing_issues(value: Any) -> None:
@@ -1660,10 +1794,12 @@ def _validate_pull_request(pull: dict[str, Any]) -> None:
         pull,
         "record.pull_request",
         required=pull_fields,
-        optional={"head_ref", "body_characters", "body_given", "closing_issues"},
+        optional={"head_ref", "body_characters", "body_given", "closing_issues", "ci"},
     )
     if "closing_issues" in pull:
         _validate_closing_issues(pull["closing_issues"])
+    if "ci" in pull:
+        _validate_ci(pull["ci"])
     if ("body_characters" in pull) != ("body_given" in pull):
         raise RecordError("Review pull-request fields are malformed")
     if "head_ref" in pull:
@@ -1854,6 +1990,12 @@ def validate_record(value: object) -> ReviewRecord:
     findings = _validate_findings(record.get("findings"))
     _validate_counts(review["counts"], findings)
     _validate_prior_dispositions(record.get("prior_dispositions"))
+    if "ci_dispositions" in record:
+        if "ci" not in pull:
+            raise RecordError("Review ci_dispositions need the pull request's ci they account for")
+        failing = {run["id"] for run in pull["ci"]["failing"]}
+        identifiers = {finding["id"] for finding in findings}
+        _validate_ci_dispositions(record["ci_dispositions"], "record.ci_dispositions", identifiers, failing)
     _validate_ledger(record, review["version"], review["mode"])
     _validate_artifacts(record.get("artifacts"))
     # Every field the shape gives a type was read above.
@@ -1961,6 +2103,77 @@ def _description_row(pull: PullRequest) -> list[str]:
     else:
         stated = f"{characters:,} characters, of which reviewers were given the first {given:,}"
     return [f"| **Description** | {stated} |"]
+
+
+# How the report's CI row states each state of the head's check runs.
+CI_STATE_PHRASES = {
+    "failing": "failing",
+    "passing": "passing",
+    "pending": "not finished",
+    "none": "no check runs",
+    "unread": "not read",
+}
+
+
+def _ci_row(pull: PullRequest) -> list[str]:
+    """The report's row stating the head's check runs as the reviewers were given them; none for a review given
+    none."""
+    ci = pull.get("ci")
+    if ci is None:
+        return []
+    parts = [f"{CI_STATE_PHRASES[ci['state']]}: {ci['read']:,} of {ci['total']:,} runs read"]
+    parts.extend(f"{run['id']} {run['name']} ({run['conclusion']})" for run in ci["failing"])
+    if ci["pending"]:
+        parts.append(f"{len(ci['pending']):,} not finished")
+    if ci["cancelled"]:
+        parts.append(f"{len(ci['cancelled']):,} cancelled")
+    if "reason" in ci:
+        parts.append(ci["reason"])
+    return [f"| **CI** | {_text('; '.join(parts))} |"]
+
+
+def _comments_section(record: ReviewRecord) -> list[str]:
+    """The report's table of the open review comments and each one's disposition; none for a review given none."""
+    comments = {comment["id"]: comment for comment in record.get("github_comments", [])}
+    if not comments:
+        return []
+    lines = [
+        "## Review Comments",
+        "",
+        "| # | Comment | Status | Rationale |",
+        "|---|---------|--------|-----------|",
+    ]
+    for disposition in record["comment_dispositions"]:
+        comment = comments[disposition["comment_id"]]
+        location = comment["path"] + (f":{comment['line']}" if comment["line"] else "")
+        excerpt = flat_text(comment["body"])
+        excerpt = excerpt if len(excerpt) <= 120 else excerpt[:117].rstrip() + "..."
+        outdated = " (outdated)" if comment["outdated"] else ""
+        lines.append(
+            f"| {_comment_link(comment)} | {_text('@' + comment['author'])} on "
+            f"{_code_cell(location)}{outdated}: {_text(excerpt)} | {_label(disposition['disposition'])} "
+            f"| {_prose(disposition['rationale'], table=True)} |"
+        )
+    return [*lines, "", _addressed(record["comment_dispositions"]), ""]
+
+
+def _ci_section(record: ReviewRecord) -> list[str]:
+    """The report's table of how each reviewer accounted for each failing check run: the finding that reports it, or
+    why it is unrelated; none for a review whose reviewers gave no account."""
+    accounts = record.get("ci_dispositions", [])
+    if not accounts:
+        return []
+    names = {run["id"]: run["name"] for run in record["pull_request"]["ci"]["failing"]}
+    lines = ["## CI Failures", "", "| Run | Reviewer | Account |", "|-----|----------|---------|"]
+    for account in accounts:
+        said = (
+            f"Reported as {_code_cell(account['finding'])}"
+            if "finding" in account
+            else f"Unrelated: {_prose(account['rationale'], table=True)}"
+        )
+        run = f"{account['check']} {_text(names.get(account['check'], ''))}"
+        lines.append(f"| {run} | {_code_cell(account['reviewer'])} | {said} |")
+    return [*lines, ""]
 
 
 def _closing_issues_row(pull: PullRequest) -> list[str]:
@@ -2155,6 +2368,7 @@ def render_markdown(
         f"| **URL** | {_navigation_url(pull['url']) or _text(pull['url'])} |",
         *_description_row(pull),
         *_closing_issues_row(pull),
+        *_ci_row(pull),
         f"| **Reviewed** | {_reviewed_at(review['reviewed_at'])} |",
         f"| **Verdict** | {_label(review['verdict'])}{', ' + ledger.counts() if re_review else ''} |",
         *([f"| **Scope** | {_prose(describe_scope(review['scope']), table=True)} |"] if "scope" in review else []),
@@ -2205,28 +2419,7 @@ def render_markdown(
     lines.extend(_unread_source(review, unread_source_lines))
     lines.extend(["---", "", "## Summary", "", _summary(review), "", "## Findings", ""])
     lines.extend(_findings_section(ledger, re_review))
-    comments = {comment["id"]: comment for comment in record.get("github_comments", [])}
-    if comments:
-        lines.extend(
-            [
-                "## Review Comments",
-                "",
-                "| # | Comment | Status | Rationale |",
-                "|---|---------|--------|-----------|",
-            ]
-        )
-        for disposition in record["comment_dispositions"]:
-            comment = comments[disposition["comment_id"]]
-            location = comment["path"] + (f":{comment['line']}" if comment["line"] else "")
-            excerpt = flat_text(comment["body"])
-            excerpt = excerpt if len(excerpt) <= 120 else excerpt[:117].rstrip() + "..."
-            outdated = " (outdated)" if comment["outdated"] else ""
-            lines.append(
-                f"| {_comment_link(comment)} | {_text('@' + comment['author'])} on "
-                f"{_code_cell(location)}{outdated}: {_text(excerpt)} | {_label(disposition['disposition'])} "
-                f"| {_prose(disposition['rationale'], table=True)} |"
-            )
-        lines.extend(["", _addressed(record["comment_dispositions"]), ""])
+    lines.extend([*_comments_section(record), *_ci_section(record)])
     names = model_names or {}
     mapped: list[str] = []
     if review.get("reviewers"):

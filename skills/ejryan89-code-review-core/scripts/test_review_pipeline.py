@@ -305,6 +305,9 @@ class FakeGitHub:
         self.after_diff: dict[str, Any] | None = None  # a push that lands right after the diff is served
         self.diff_error: Exception | None = None  # raised by the runner instead of serving the diff
         self.diff_refusal: str | None = None  # gh's stderr when GitHub's diff endpoint refuses the diff
+        # The head's check runs and each run's annotations by its ID, as GitHub's checks API pages them.
+        self.check_runs: dict[str, Any] = {"total_count": 0, "check_runs": []}
+        self.annotations: dict[int, list[dict[str, Any]]] = {}
 
     def __call__(self, arguments: Sequence[str]) -> CommandResult:
         arguments = list(arguments)
@@ -320,6 +323,10 @@ class FakeGitHub:
             listed = [pull for pull in self.listing if state in {"all", pull["state"]}]
             # Every listing fits one page: a paginated one arrives slurped, a closed walk's first page as it is.
             return CommandResult(0, json.dumps([listed] if "--paginate" in arguments else listed), "")
+        if "/check-runs" in endpoint:
+            run = endpoint.split("/check-runs/", 1)[1].split("/", 1)[0] if "/check-runs/" in endpoint else None
+            served = self.check_runs if run is None else self.annotations.get(int(run), [])
+            return CommandResult(0, json.dumps(served), "")
         if endpoint.startswith(f"repos/{REPOSITORY}/compare/"):
             base, head = endpoint.rsplit("/", 1)[1].removesuffix("?per_page=1").split("...")
             merge_base = subprocess_runner(["git", "-C", str(self.checkout), "merge-base", base, head])
@@ -355,6 +362,8 @@ class FakeGitHub:
         return CommandResult(0, json.dumps(pull), "")
 
 
+# GitHub's page of a head's check runs when it has none, as a fixture's pull.json may give it.
+NO_CHECK_RUNS = {"total_count": 0, "check_runs": []}
 BASE_FILES = {
     "app/service.py": "def total(items):\n    return sum(items)\n",
     "CLAUDE.md": "Base instructions\n",
@@ -5588,7 +5597,9 @@ class FixtureCanaryTests(PipelineFixture):
 
     def test_a_fixture_with_a_planted_defect_runs_through_every_step_with_no_gh_call(self) -> None:
         body = "Totals the items.\n\n## Upgrade note\n\nNone\n"
-        state = self.prepare_fixture_run("--fixture", str(self.fixture("planted", FIXTURE_HEAD, body=body)))
+        # The fixture's head has no check run, as the real pull request's below has none, so both records state it.
+        fixture = self.fixture("planted", FIXTURE_HEAD, body=body, check_runs=NO_CHECK_RUNS)
+        state = self.prepare_fixture_run("--fixture", str(fixture))
         self.assertEqual(("example/fixture#3", "initial", True), (state["selector"], state["mode"], state["canary"]))
         self.assertEqual(
             {"directory": str(self.root / "fixtures" / "planted"), "prior": None, "prior_record": None},
@@ -5927,9 +5938,9 @@ class FixtureCanaryTests(PipelineFixture):
         prior_path.write_text(json.dumps(prior), encoding="utf-8")
 
         fixed = {**FIXTURE_HEAD, "app/service.py": "def total(items):\n    return eval('+'.join(items)) or 0\n"}
-        state = self.prepare_fixture_run(
-            "--fixture", str(self.fixture("again", fixed)), "--re-review", "--prior", str(prior_path)
-        )
+        # The fixture's head has no check run, as the real pull request's below has none, so both records state it.
+        later = self.fixture("again", fixed, check_runs=NO_CHECK_RUNS)
+        state = self.prepare_fixture_run("--fixture", str(later), "--re-review", "--prior", str(prior_path))
         self.assertEqual("re-review", state["mode"])
         self.assertEqual(("full", 1), (state["scope"]["used"], state["scope"]["since_version"]))
         self.assertEqual(

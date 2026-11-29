@@ -31,6 +31,23 @@ NOT_FILE_ENTRIES = {"symlink": "symbolic link", "submodule": "submodule"}
 DIFF_LIMIT = re.compile(r"diff exceeded the maximum number of ([a-z]+) \((\d+)\)", re.IGNORECASE)
 # Each status GitHub's files endpoint gives a changed file.
 FILE_STATUSES = ("added", "removed", "modified", "renamed", "copied", "changed", "unchanged")
+# A check run's status and conclusion as GitHub's checks API names them, and an annotation's level. A value outside
+# them fails the read, so a run GitHub reports in a way this reader does not know is never read as passing.
+CHECK_RUN_STATUSES = ("queued", "in_progress", "completed", "waiting", "requested", "pending")
+CHECK_RUN_CONCLUSIONS = (
+    "success",
+    "failure",
+    "neutral",
+    "cancelled",
+    "skipped",
+    "timed_out",
+    "action_required",
+    "stale",
+    "startup_failure",
+)
+ANNOTATION_LEVELS = ("notice", "warning", "failure")
+# The one page of a commit's check runs read: GitHub's largest. Its total_count says how many the page leaves out.
+CHECK_RUN_PAGE = 100
 
 
 class GitHubFieldError(FieldError, GitHubError):
@@ -484,6 +501,24 @@ class GitHubClient:
         total = READ.integer(connection.get("totalCount"), f"{path}.totalCount", minimum=0)
         return [issue for issue in nodes if issue is not None], total
 
+    def list_check_runs(self, repository: str, head: str) -> tuple[list[dict[str, Any]], int]:
+        """The first CHECK_RUN_PAGE check runs of a commit, GitHub's latest run of each check, and how many it has in
+        all: each run's `id`, `name`, `status`, `conclusion` (None until it completes), `url`, its output's `title`
+        and `summary` (empty when it gives none), and how many `annotations` it has."""
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.hex_digest(head, "head commit", 40, 64)
+        return read_check_runs(self.api_json(f"repos/{repository}/commits/{head}/check-runs?per_page={CHECK_RUN_PAGE}"))
+
+    def list_check_annotations(self, repository: str, run: int, *, first: int) -> list[dict[str, Any]]:
+        """The first `first` annotations of a check run: each one's `path`, `line`, `level`, `title` (empty when it
+        gives none), and `message`."""
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.integer(run, "check run", minimum=1)
+        ARGUMENTS.integer(first, "annotations", minimum=1, maximum=CHECK_RUN_PAGE)
+        return read_annotations(
+            self.api_json(f"repos/{repository}/check-runs/{run}/annotations?per_page={first}"), first
+        )
+
     def list_pulls(self, repository: str, *, state: str) -> PullListing:
         """Every pull request in `state`, through every page; closed pull requests that were not merged are dropped."""
         repository = validate_repository_identity(repository)
@@ -535,6 +570,51 @@ class GitHubClient:
         # where an author's text has no place.
         body = READ.optional(READ.string, value.get("body"), "pull.body", empty=True)
         return {**pull, "body": body or ""}
+
+
+def read_check_runs(value: Any) -> tuple[list[dict[str, Any]], int]:
+    """One page of GitHub's check runs of a commit, as `GitHubClient.list_check_runs` gives it, and the total it
+    counts. A run of a shape this reader does not know fails the read as malformed."""
+    page = READ.json_object(value, "check runs")
+    total = READ.integer(page.get("total_count"), "check runs.total_count", minimum=0)
+    return READ.array(page.get("check_runs"), "check runs.check_runs", _check_run, maximum=CHECK_RUN_PAGE), total
+
+
+def read_annotations(value: Any, maximum: int) -> list[dict[str, Any]]:
+    """One page of a check run's annotations, at most `maximum`, as `GitHubClient.list_check_annotations` gives
+    them."""
+    return READ.array(value, "annotations", _annotation, maximum=maximum)
+
+
+def _check_run(value: Any, path: str) -> dict[str, Any]:
+    """One check run of GitHub's listing, as `list_check_runs` gives it."""
+    run = READ.json_object(value, path)
+    output = READ.optional(READ.json_object, run.get("output"), f"{path}.output") or {}
+    return {
+        "id": READ.integer(run.get("id"), f"{path}.id", minimum=1),
+        "name": READ.string(run.get("name"), f"{path}.name"),
+        "status": READ.one_of(run.get("status"), f"{path}.status", CHECK_RUN_STATUSES),
+        "conclusion": READ.optional(READ.one_of, run.get("conclusion"), f"{path}.conclusion", CHECK_RUN_CONCLUSIONS),
+        "url": READ.optional(READ.string, run.get("html_url"), f"{path}.html_url"),
+        "title": READ.optional(READ.string, output.get("title"), f"{path}.output.title", empty=True) or "",
+        "summary": READ.optional(READ.string, output.get("summary"), f"{path}.output.summary", empty=True) or "",
+        "annotations": READ.optional(
+            READ.integer, output.get("annotations_count"), f"{path}.output.annotations_count", minimum=0
+        )
+        or 0,
+    }
+
+
+def _annotation(value: Any, path: str) -> dict[str, Any]:
+    """One annotation of a check run, as `list_check_annotations` gives it."""
+    annotation = READ.json_object(value, path)
+    return {
+        "path": READ.string(annotation.get("path"), f"{path}.path", empty=True),
+        "line": READ.integer(annotation.get("start_line"), f"{path}.start_line", minimum=0),
+        "level": READ.one_of(annotation.get("annotation_level"), f"{path}.annotation_level", ANNOTATION_LEVELS),
+        "title": READ.optional(READ.string, annotation.get("title"), f"{path}.title", empty=True) or "",
+        "message": READ.string(annotation.get("message"), f"{path}.message", empty=True),
+    }
 
 
 def _open_thread_comment(thread: dict[str, Any], path: str) -> dict[str, Any] | None:

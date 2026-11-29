@@ -39,10 +39,11 @@ import apple_double
 import file_presence
 import private_folder
 from git_client import GitClient, GitError, Runner, command_name, output_line, output_lines
-from github_client import replace_undecodable
+from github_client import GitHubError, replace_undecodable
 from link_probe import is_link_or_junction
 from path_containment import resolved_path
 from review_config import ConfigurationError, validate_repository_identity
+from review_github import CHECK_RUN_PAGE, read_annotations, read_check_runs
 from review_io import PersistenceError, read_json
 from review_records import Comment, RecordError, ReviewRecord, validate_record
 from review_runtime import DOCUMENT_STAGES, GIT_DIFF_OPTIONS, RuntimeContractError, _safe_relative_path
@@ -55,7 +56,11 @@ PULL_FIELDS = frozenset({"schema_version", "repository", "number", "title", "bas
 # the pull request's description, which reviewers are given as they are a real one's, and the stage of a design
 # document, one of review_runtime.DOCUMENT_STAGES, which the design-review specialist's prompt names, and the issues
 # the pull request closes, which a specialist whose `inputs` name `closing-issues` is given as GitHub's would be.
-OPTIONAL_PULL_FIELDS = frozenset({"manifest_path", "body", "document_stage", "closing_issues"})
+OPTIONAL_PULL_FIELDS = frozenset({"manifest_path", "body", "document_stage", "closing_issues", "check_runs"})
+# A fixture's check runs at its head, as GitHub's checks API gives them: `total_count` and `check_runs`, as one page
+# of a commit's runs, and `annotations`, each run's annotations by its ID. A fixture that names them gives every
+# reviewer of specialists the CI results, as a review of GitHub's pull request does; one that does not gives none.
+CHECK_RUNS_FIELDS = frozenset({"total_count", "check_runs"})
 THREAD_FIELDS = frozenset({"author", "path", "line", "outdated", "body", "url"})
 # A closing issue's `repository` defaults to the fixture's own, so a fixture names another only to show one.
 CLOSING_ISSUE_FIELDS = frozenset({"number", "state", "title", "body"})
@@ -95,6 +100,7 @@ class FixtureChange:
     manifest_path: str | None = None  # the reviewer manifest in the base tree, or None for the generic reviewer
     document_stage: str | None = None  # the stage pull.json names, or None
     closing_issues: list[dict[str, Any]] = field(default_factory=list)  # as the GitHub client lists them
+    check_runs: dict[str, Any] | None = None  # as given_ci_results reads them, or None for a fixture without them
 
 
 def _closing_issue(value: Any, path: str) -> dict[str, Any]:
@@ -147,12 +153,26 @@ def validate_fixture_pull(value: Any) -> dict[str, Any]:
     if "closing_issues" in given:
         issues = READ.array(given["closing_issues"], "fixture-pull.closing_issues", _closing_issue)
         pull["closing_issues"] = [{"repository": repository, **issue} for issue in issues]
+    if "check_runs" in given:
+        pull["check_runs"] = _check_runs(given["check_runs"])
     if "manifest_path" in given:
         try:
             pull["manifest_path"] = _safe_relative_path(given["manifest_path"], "fixture-pull.manifest_path", READ)
         except RuntimeContractError as exc:
             raise FixtureError(str(exc)) from exc
     return pull
+
+
+def _check_runs(value: Any) -> dict[str, Any]:
+    """A fixture's check runs, read as a review reads GitHub's, into the form `given_ci_results` takes."""
+    given = READ.json_object(value, "fixture-pull.check_runs", required=CHECK_RUNS_FIELDS, optional={"annotations"})
+    listed = READ.json_object(given.get("annotations", {}), "fixture-pull.check_runs.annotations")
+    try:
+        runs, total = read_check_runs({name: given[name] for name in CHECK_RUNS_FIELDS})
+        annotations = {str(key): read_annotations(entries, CHECK_RUN_PAGE) for key, entries in listed.items()}
+    except GitHubError as exc:
+        raise FixtureError(f"fixture-pull.check_runs is not GitHub's shape: {exc}") from exc
+    return {"runs": runs, "total": total, "annotations": annotations}
 
 
 def validate_prior_record(value: object, *, repository: str, number: int) -> ReviewRecord:
@@ -328,4 +348,5 @@ def fixture_change(directory: Path, runner: Runner, pull: dict[str, Any] | None 
             manifest_path=pull.get("manifest_path"),
             document_stage=pull.get("document_stage"),
             closing_issues=pull.get("closing_issues", []),
+            check_runs=pull.get("check_runs"),
         )

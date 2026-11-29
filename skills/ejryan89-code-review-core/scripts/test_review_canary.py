@@ -153,6 +153,66 @@ class PullTests(unittest.TestCase):
         with self.assertRaisesRegex(FixtureError, "closing_issues"):
             validate_fixture_pull({**copy.deepcopy(PULL), "closing_issues": {"number": 4}})
 
+    def test_check_runs_are_read_as_github_gives_them_and_a_fixture_without_them_gives_none(self) -> None:
+        run = {
+            "id": 7,
+            "name": "CI",
+            "status": "completed",
+            "conclusion": "failure",
+            "html_url": None,
+            "output": {"title": "1 failed", "summary": "", "annotations_count": 1},
+        }
+        annotation = {"path": "app/x.py", "start_line": 2, "annotation_level": "failure", "title": "t", "message": "m"}
+        given = {"total_count": 1, "check_runs": [run], "annotations": {"7": [annotation]}}
+        pull = validate_fixture_pull({**copy.deepcopy(PULL), "check_runs": given})
+        self.assertEqual(
+            {
+                "runs": [
+                    {
+                        "id": 7,
+                        "name": "CI",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "url": None,
+                        "title": "1 failed",
+                        "summary": "",
+                        "annotations": 1,
+                    }
+                ],
+                "total": 1,
+                "annotations": {
+                    "7": [{"path": "app/x.py", "line": 2, "level": "failure", "title": "t", "message": "m"}]
+                },
+            },
+            pull["check_runs"],
+        )
+        self.assertEqual(
+            {"runs": [], "total": 0, "annotations": {}},
+            validate_fixture_pull({**copy.deepcopy(PULL), "check_runs": {"total_count": 0, "check_runs": []}})[
+                "check_runs"
+            ],
+        )
+        self.assertNotIn("check_runs", validate_fixture_pull(copy.deepcopy(PULL)))
+        for fault, message in (
+            ([], "fixture-pull.check_runs must be an object"),
+            ({"check_runs": []}, "fixture-pull.check_runs must be an object with field total_count"),
+            (
+                {**given, "logs": {}},
+                'fixture-pull.check_runs must be an object of known fields, found unknown field "logs"',
+            ),
+            ({**given, "annotations": []}, "fixture-pull.check_runs.annotations must be an object"),
+            (
+                {**given, "check_runs": [{**run, "conclusion": "exploded"}]},
+                "fixture-pull.check_runs is not GitHub's shape: check runs.check_runs\\[0\\].conclusion",
+            ),
+            (
+                {**given, "annotations": {"7": [{**annotation, "annotation_level": "error"}]}},
+                "fixture-pull.check_runs is not GitHub's shape: annotations\\[0\\].annotation_level",
+            ),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(FixtureError, message):
+                validate_fixture_pull({**copy.deepcopy(PULL), "check_runs": fault})
+
     def test_a_reviewer_manifest_in_the_base_tree_is_named_by_a_safe_relative_path(self) -> None:
         pull = validate_fixture_pull({**copy.deepcopy(PULL), "manifest_path": "./review//specialists.json"})
         self.assertEqual("review/specialists.json", pull["manifest_path"])
