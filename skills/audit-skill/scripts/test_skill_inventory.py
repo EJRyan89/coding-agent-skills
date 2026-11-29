@@ -6051,7 +6051,7 @@ def test_a_constant_off_the_script_s_own_class_is_unread_whatever_module_shares_
         pytest.param("exit rc\n", ".ps1", id="a PowerShell bare word"),
         pytest.param("exit {3}\n", ".ps1", id="a PowerShell script block"),
         pytest.param("exit 3.5\n", ".ps1", id="a PowerShell fraction"),
-        pytest.param("exit\f$rc\n", ".ps1", id="a PowerShell variable after a form feed"),
+        pytest.param("exit\x0c$rc\n", ".ps1", id="a PowerShell variable after a form feed"),
     ],
 )
 def test_a_shell_exit_whose_code_is_no_digits_is_unread_never_no_exit(script: str, suffix: str) -> None:
@@ -6077,7 +6077,7 @@ def test_a_shell_exit_given_digits_is_read_and_unread_nothing(suffix: str) -> No
         # PowerShell reads any blank between the keyword and its argument, a no-break space and a vertical tab
         # among them.
         "exit\u00a03\n",
-        "exit\v3\n",
+        "exit\x0b3\n",
     ],
 )
 def test_a_powershell_exit_given_digits_is_read_in_any_case_and_before_a_statement_s_end(script: str) -> None:
