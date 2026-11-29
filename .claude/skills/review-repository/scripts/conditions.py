@@ -1,6 +1,7 @@
-"""What this skill's conditions share: the variables a review sets for a condition, the reader of the diff it names,
-the scripts they read, the paths the snapshot records it leaves out and how a route's `reads` glob matches one, this
-repository's rule for a suite, and how a condition fails.
+"""What this skill's conditions share: the variables a review sets for a condition, the reader of the diff it names
+(ejryan89-skill-core's unified_diff, which implement-change's local checks read too), the scripts they read, the
+paths the snapshot records it leaves out and how a route's `reads` glob matches one, this repository's rule for a
+suite, and how a condition fails.
 
 doc_passages.py, untested_functions.py, and token_mentions.py import it, and the specialists manifest declares it as a
 resource, so it sits beside them in the reviewer folder a review materializes.
@@ -12,15 +13,17 @@ import fnmatch
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 import file_presence
 import json_writer
 from console import failed_line
-from diff_paths import header_path, snapshot_path, unquote
 from json_reader import read_file
 from suite_names import is_suite_name
+
+# Re-exported: each condition reads the diff through this module, beside the rest it shares.
+from unified_diff import FileDiff as FileDiff
+from unified_diff import read_files as read_files
 
 # The variables are ejryan89-code-review-core's side of the condition protocol as much as this one's.
 DUPLICATION_ALLOWED = {
@@ -56,6 +59,9 @@ OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
 # and why.
 SNAPSHOT_MANIFEST = "source-snapshot.json"
 SCRIPT_SUFFIXES = (".py", ".ps1", ".sh")
+# Review inputs: their trees are other repositories, and validation runs no suite there, so no condition reads
+# their names or what they state.
+FIXTURES = "tests/fixtures/"
 # Whether a snapshot-relative path matches a glob.
 Exclusion = Callable[[str], bool]
 # A condition's exit status 1 closes its route, so a failure exits with this instead and fails the review.
@@ -139,56 +145,6 @@ def run_condition(run: Callable[[], int]) -> int:
     except Exception as error:  # noqa: BLE001 - a condition reports any failure as its FAILED line and FAILURE_STATUS
         print(failed_line(error))
         return FAILURE_STATUS
-
-
-@dataclass(frozen=True)
-class FileDiff:
-    """One file's part of a unified diff: the paths its headers name, where the head's lands in the snapshot, and
-    its hunks."""
-
-    old: str | None  # the path before the change: None for an added file
-    new: str | None  # the path at the head: None for a deleted file
-    head: Path | None  # where `new` lands in the snapshot, the one place a condition reads the file from
-    lines: tuple[str, ...]  # its lines from its first hunk header on
-
-    @property
-    def path(self) -> str:
-        """The path a reviewer knows the file by: the head's, or a deleted file's old one."""
-        return self.new or self.old or ""
-
-
-def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
-    """Each file a unified diff changes, in diff order, and each path refused, once.
-
-    A file's paths come from its `---`, `+++`, `rename from`, and `rename to` lines before its first hunk, decoded
-    through diff_paths; inside a hunk, an added line that begins `++ ` or a removed one that begins `-- ` is content.
-    A file any of whose paths `snapshot_path` refuses, as one that could land outside the snapshot at `root`, is left
-    out whole and its path refused, so no condition reads it or names it."""
-    files: list[FileDiff] = []
-    refused: list[str] = []
-    for section in re.split(r"^diff --git .*$", text.replace("\r\n", "\n"), flags=re.MULTILINE):
-        lines = section.split("\n")
-        first = next((index for index, line in enumerate(lines) if line.startswith("@@")), len(lines))
-        old = new = None
-        for line in lines[:first]:
-            if line.startswith("--- "):
-                old = header_path(line[4:])
-            elif line.startswith("+++ "):
-                new = header_path(line[4:])
-            elif line.startswith("rename from "):
-                old = unquote(line[len("rename from ") :])
-            elif line.startswith("rename to "):
-                new = unquote(line[len("rename to ") :])
-        if old is None and new is None:
-            continue
-        landed = {path: snapshot_path(root, path) for path in (new, old) if path is not None}
-        unsafe = next((path for path, place in landed.items() if place is None), None)
-        if unsafe is not None:
-            if unsafe not in refused:
-                refused.append(unsafe)
-            continue
-        files.append(FileDiff(old, new, None if new is None else landed[new], tuple(lines[first:])))
-    return files, refused
 
 
 def refusal_line(path: str) -> str:

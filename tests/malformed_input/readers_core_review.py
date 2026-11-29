@@ -27,8 +27,10 @@ import check_provenance
 import frontmatter
 import guidance_record
 import hub_state
+import removed_statements
 import skill_menu
 import skill_roots
+import unified_diff
 from dotnet_solution import FileRefused, read_listed_projects
 from github_client import CommandResult, GitHubClient, GitHubError, body_reasons, json_body
 from skill_roots import sibling_scripts
@@ -79,6 +81,30 @@ def _menu(path: Path) -> object:
 def _plugin_name(path: Path) -> object:
     with mock.patch.object(skill_roots, "SKILLS_ROOT", path.parents[1] / "skills"):
         return skill_roots.plugin_name()
+
+
+# A diff of one changed file, which the diff reader and the statement list read.
+DIFF = (
+    b"diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n@@ -1 +1 @@\n-a\n+b\n"
+)
+
+# What unified_diff.read_files documents accepting, which the statement list reads after it.
+DIFF_ACCEPTS = {
+    "empty": "text with no `diff --git` line changes no file",
+    "truncated": "a diff cut off part way is read as the files and lines it holds",
+    "long_line": "text with no `diff --git` line changes no file",
+    "bom": "a byte-order mark before the first `diff --git` line leaves that file's `---` and `+++` lines naming it",
+    "nul_bytes": "a NUL byte after a hunk's last line is that hunk's content",
+}
+
+
+def _diff_files(path: Path) -> object:
+    return unified_diff.read_files(text_of(path), path.parent)
+
+
+def _added_lines(path: Path) -> object:
+    files, _ = unified_diff.read_files(text_of(path), path.parent)
+    return [removed_statements.added_lines(file) for file in files]
 
 
 def _pull_selector(path: Path) -> object:
@@ -436,6 +462,24 @@ def _partial_graphql(path: Path) -> object:
 
 
 READERS = [
+    Reader(
+        "unified_diff.read_files",
+        "text",
+        DIFF,
+        _diff_files,
+        (),
+        accepts=DIFF_ACCEPTS,
+    ),
+    Reader(
+        "removed_statements.added_lines",
+        "text",
+        DIFF,
+        _added_lines,
+        # A hunk header numbering a line past any file's is refused by name.
+        (ValueError,),
+        accepts=DIFF_ACCEPTS,
+        number=lambda digits: b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +" + digits + b" @@\n+a\n",
+    ),
     Reader(
         "check_provenance.load",
         "json",

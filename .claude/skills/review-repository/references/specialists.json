@@ -15,6 +15,7 @@
     "skills/ejryan89-skill-core/scripts/console.py",
     "skills/ejryan89-skill-core/scripts/device_names.py",
     "skills/ejryan89-skill-core/scripts/diff_paths.py",
+    "skills/ejryan89-skill-core/scripts/exit_status_table.py",
     "skills/ejryan89-skill-core/scripts/file_presence.py",
     "skills/ejryan89-skill-core/scripts/flat_text.py",
     "skills/ejryan89-skill-core/scripts/folder_walk.py",
@@ -27,8 +28,10 @@
     "skills/ejryan89-skill-core/scripts/path_containment.py",
     "skills/ejryan89-skill-core/scripts/path_keys.py",
     "skills/ejryan89-skill-core/scripts/python_reader.py",
+    "skills/ejryan89-skill-core/scripts/removed_statements.py",
     "skills/ejryan89-skill-core/scripts/suite_names.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
+    "skills/ejryan89-skill-core/scripts/unified_diff.py",
     "skills/ejryan89-skill-core/scripts/whole_number.py"
   ],
   "finding_categories": [

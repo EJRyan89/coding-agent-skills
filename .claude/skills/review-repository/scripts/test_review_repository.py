@@ -965,6 +965,7 @@ class DocumentationDriftTests(unittest.TestCase):
                 f"{SKILL_CORE}/console.py",
                 f"{SKILL_CORE}/device_names.py",
                 f"{SKILL_CORE}/diff_paths.py",
+                f"{SKILL_CORE}/exit_status_table.py",
                 f"{SKILL_CORE}/file_presence.py",
                 f"{SKILL_CORE}/flat_text.py",
                 f"{SKILL_CORE}/folder_walk.py",
@@ -977,8 +978,10 @@ class DocumentationDriftTests(unittest.TestCase):
                 f"{SKILL_CORE}/path_containment.py",
                 f"{SKILL_CORE}/path_keys.py",
                 f"{SKILL_CORE}/python_reader.py",
+                f"{SKILL_CORE}/removed_statements.py",
                 f"{SKILL_CORE}/suite_names.py",
                 f"{SKILL_CORE}/text_lines.py",
+                f"{SKILL_CORE}/unified_diff.py",
                 f"{SKILL_CORE}/whole_number.py",
             },
             needed,
@@ -1034,7 +1037,11 @@ class DocumentationDriftScenarioTests(unittest.TestCase):
         self.assertIn("documentation-drift", route(MANIFEST, ["tools/export_sweep.sh"], lambda name: True))
         with tempfile.TemporaryDirectory() as temporary:
             code, out, written = run_condition(REPOSITORY / CONDITION, directory / "head", diff, Path(temporary))
-        self.assertEqual((0, "PASSAGES 2 given=2 excluded=0\n"), (code, out))
+        self.assertEqual((0, "PASSAGES 2 given=2 excluded=0\nSTATEMENTS 1 given=1\n"), (code, out))
+        # The word the script no longer prints is stated where the guide still promises it.
+        self.assertIn(
+            "STATEMENT docs/exports.md:6 states word WOULD_DELETE (removed from tools/export_sweep.sh)", written
+        )
         self.assertIn("PASSAGE docs/exports.md:3 names export_sweep.sh (script in tools/export_sweep.sh)", written)
         head = (directory / "head" / "tools" / "export_sweep.sh").read_text(encoding="utf-8").splitlines()
         base = (directory / "base" / "tools" / "export_sweep.sh").read_text(encoding="utf-8").splitlines()
@@ -1471,9 +1478,7 @@ class UntestedChangesTests(unittest.TestCase):
         # Every suite this repository holds is a path the route reads, so a lazy snapshot gives the condition it.
         matchers = [glob_matcher(pattern) for pattern in MANIFEST["conditions"]["untested-functions"]["reads"]]
         suites = [
-            path
-            for path in tracked_files()
-            if conditions.is_suite(path) and not path.startswith(untested_functions.FIXTURES)
+            path for path in tracked_files() if conditions.is_suite(path) and not path.startswith(conditions.FIXTURES)
         ]
         self.assertIn(f"{SKILL}/scripts/test_untested_functions.py", suites)
         self.assertEqual([], [path for path in suites if not any(matches(path) for matches in matchers)])

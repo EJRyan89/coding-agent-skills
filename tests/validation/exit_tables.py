@@ -4,7 +4,8 @@ exit with.
 An entry point is a Python module whose `if __name__ == "__main__":` block calls ejryan89-skill-core's run_main,
 resolved through its imports, found by reading every Python file of the repository outside its suites and fixtures:
 nothing registers one by hand, so a new entry point is held from the pull request that adds it. Its module docstring
-holds one table, in the form "Script results" in docs/adding-a-skill.md settles:
+holds one table, in the form "Script results" in docs/adding-a-skill.md settles, which ejryan89-skill-core's
+exit_status_table reads:
 
     Exit status:
       0  what exit 0 means
@@ -34,7 +35,6 @@ from __future__ import annotations
 
 import ast
 import functools
-import re
 import unittest
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -42,12 +42,11 @@ from pathlib import Path
 
 import exit_constants
 import file_presence
-import whole_number
 from exit_calls import EXIT_CALLS, NO_CODE, SYSTEM_EXIT, call_code, exit_argument
+from exit_status_table import TableUnreadable, exit_table
 from path_containment import within
 from python_names import type_parameter_names
 from skill_scripts import RESULTS_DOC, ParserBindings, Spellings, main_blocks, parser_names
-from text_lines import text_lines
 from validation_support import (
     REPOSITORY_ROOT,
     UnreadablePython,
@@ -62,9 +61,6 @@ from validation_support import (
 )
 
 RUNNER = "console.run_main"
-TABLE_HEADING = "Exit status:"
-ROW = re.compile(r"^  (\d+) +(\S.*)$")
-CONTINUATION = re.compile(r"^ {4,}\S")
 ALLOWANCE = "EXIT_CODES_ALLOWED"
 # An error's code, which a return reads as each code a reached call passes by this keyword, and each default a
 # parameter of this name takes.
@@ -134,42 +130,6 @@ def entry_points(
         if runs_the_runner(tree):
             found.append(EntryPoint(name, path, tree))
     return found
-
-
-class TableUnreadable(ValueError):
-    """A docstring's exit table that is not in the settled form; the message says what is wrong."""
-
-
-def exit_table(docstring: str | None) -> dict[int, str]:
-    """The exit table a module docstring holds, each code with what it means; TableUnreadable when it holds none, more
-    than one, or one out of form."""
-    lines = text_lines(docstring or "")
-    starts = [index for index, line in enumerate(lines) if line.strip() == TABLE_HEADING]
-    if not starts:
-        raise TableUnreadable(f"has no `{TABLE_HEADING}` table in its module docstring")
-    if len(starts) > 1:
-        raise TableUnreadable(f"has {len(starts)} `{TABLE_HEADING}` tables in its module docstring, not one")
-    table: dict[int, str] = {}
-    last: int | None = None
-    for line in lines[starts[0] + 1 :]:
-        if not line.strip():
-            break
-        row = ROW.match(line)
-        if row is not None:
-            code = whole_number.read(row.group(1), TableUnreadable(f"names exit {row.group(1)}, which is no exit code"))
-            if last is not None and code <= last:
-                raise TableUnreadable(f"names exit {code} after exit {last}; list each code once, in ascending order")
-            table[code] = row.group(2)
-            last = code
-        elif last is not None and CONTINUATION.match(line):
-            table[last] += " " + line.strip()
-        else:
-            raise TableUnreadable(
-                f"holds the line {line.strip()!r} in its exit table, which is no row: `  <code>  ...`"
-            )
-    if not table:
-        raise TableUnreadable(f"has a `{TABLE_HEADING}` heading with no row below it")
-    return table
 
 
 @dataclass

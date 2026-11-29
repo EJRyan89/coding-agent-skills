@@ -86,6 +86,20 @@ changed since the base, it refuses with exit 2 and names the base to fetch, rath
 gate's reach leaves out the whole-tree suites, which execute no mutated module, so a later change only they read keeps
 its verdict.
 
+Before those runs, `local_checks.py` sweeps the repository's text for each statement the change renames or removes,
+since a document left stating the old one is the drift audits most often find after a merge. It takes the statements
+from the change since the merge base, as ejryan89-skill-core's `removed_statements.py` lists them: a deleted or renamed
+file's old path, a removed public identifier in more than one part, a long option a script declares, a printed
+upper-case word, and an `Exit status:` code. It searches `docs/`, `agents/`, `.github/`, the top-level Markdown, every
+`SKILL.md` and `references/` file, and the docstrings of every Python file but a suite. It leaves out the fixtures, the
+runtime-prompt samples, the upgrade notes, the evaluation results, and every line the change adds. Each line that still
+states one prints as `STATEMENT <file>:<line> <kind> <text> <changed file>`, and nothing prints when none does; an
+`UNSWEPT <path> <why>` line names a changed path the diff reader refuses, whose statements are then searched for by
+hand. A hit is the author's to judge and never changes the result: update the line, or leave history and another thing
+of the same name as they are. The `documentation-drift` reviewer is given the hits in the documents it searches, up to a
+bound, but no option or word of a changed script the snapshot leaves out, such as a `.claude/` script, so a hit left
+unjudged there is judged again in review, and one of those it is not given is the author's alone.
+
 `--changed`, from the files changed since `origin/main`, committed, uncommitted, or untracked, selects the policy checks, the static checks that read the kinds of file changed (for Python, the format,
 lint, and type checks), and the suites the change reaches: a changed suite, a suite that imports a changed module
 directly or through others, one that names a changed file or such an importer, one in the `scripts/` of the skill a

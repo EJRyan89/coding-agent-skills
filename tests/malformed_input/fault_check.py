@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import corpus
+import exit_status_table
 import exit_tables
 import faults
 import private_folder
@@ -276,8 +277,8 @@ def judged(
     if not record["reached"]:
         problems.append("it never reached the fault: the driver's arguments or inputs do not reach it")
     try:
-        table = exit_tables.exit_table(docstring)
-    except exit_tables.TableUnreadable as error:
+        table = exit_status_table.exit_table(docstring)
+    except exit_status_table.TableUnreadable as error:
         table = {}
         problems.append(f"its docstring {error}")
     if record["exit"] == 0:
@@ -316,8 +317,8 @@ def read_as_absent(docstring: str, finished: subprocess.CompletedProcess[str], r
     if not record["reached"]:
         problems.append("it never reached the fault: the driver's arguments or inputs do not reach it")
     try:
-        table = exit_tables.exit_table(docstring)
-    except exit_tables.TableUnreadable as error:
+        table = exit_status_table.exit_table(docstring)
+    except exit_status_table.TableUnreadable as error:
         table = {}
         problems.append(f"its docstring {error}")
     if record["exit"] not in table and not record["stopped"]:
