@@ -2234,6 +2234,23 @@ def test_the_hook_denies_a_reviewer_where_no_temporary_directory_holds_its_claim
     assert reason.endswith("; set TMPDIR to a folder you can write."), reason
 
 
+def test_the_claims_folder_is_the_users_own_named_folder_unless_a_caller_sets_one(tmp_path: Path) -> None:
+    # Compared as text, so a name differing only in case is told apart even where the file system folds case.
+    with mock.patch.object(guard, "CLAIMS", None):
+        assert str(guard.claims_location()) == str(private_folder.location(CLAIMS_NAME))
+    with mock.patch.object(guard, "CLAIMS", tmp_path):
+        assert guard.claims_location() == tmp_path
+
+
+def test_a_path_in_a_sibling_skill_is_outside_every_folder_a_reviewer_may_use(tmp_path: Path) -> None:
+    # Only this skill's own folder and the temporary directory are roots; the skills directory around it is not.
+    sibling = SCRIPT_DIRECTORY.parents[1] / "review-prs" / "SKILL.md"
+    with mock.patch.object(tempfile, "tempdir", str(tmp_path)), pytest.raises(guard.Denied) as denied:
+        guard._resolve_local(sibling)
+    assert "is outside every folder it may use" in str(denied.value)
+    assert guard._resolve_local(SCRIPT_DIRECTORY / "review_guard.py") == SCRIPT_DIRECTORY / "review_guard.py"
+
+
 def test_a_claimed_reviewer_is_denied_where_no_temporary_directory_can_be_found(tmp_path: Path) -> None:
     # The claim is found, but no path can be judged inside the temporary directory, so the call fails closed.
     root = tmp_path.resolve()
