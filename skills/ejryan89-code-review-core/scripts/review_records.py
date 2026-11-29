@@ -20,6 +20,7 @@ from markdown_literal import markdown_line as _text
 from markdown_literal import markdown_literal as _literal
 from markdown_literal import navigation_url as _navigation_url
 from review_config import (
+    REVIEWER_EFFORTS,
     VerdictPolicy,
     is_unreviewed_suffix,
     read_source_root,
@@ -90,8 +91,10 @@ REVIEWER_FIELDS = frozenset({"id", "category", "files", "findings", "retries", "
 # review that ran more than one has its own summary, and records written before it was kept omit it. The read counts are
 # null together when no guard counted the reviewer's reads: an inline, Copilot CLI host, or unguarded reviewer. Its
 # searches of the snapshot are counted apart, come only with the read counts, and are null whenever they are, and when
-# a run counted reads before it counted searches; a record written before searches were counted omits them.
-OPTIONAL_REVIEWER_FIELDS = frozenset({"seconds", "model", "summary", "files_read", "bytes_read", "searches"})
+# a run counted reads before it counted searches; a record written before searches were counted omits them. A
+# reviewer's `effort` is the reasoning effort the run started it at, absent where it started at the session's or its
+# agent's own, as an inline reviewer does, and in a record written before efforts were recorded.
+OPTIONAL_REVIEWER_FIELDS = frozenset({"seconds", "model", "effort", "summary", "files_read", "bytes_read", "searches"})
 READ_COUNT_FIELDS = ("files_read", "bytes_read")
 # What the Reviewers table's read columns measure, below the table of a record that has them.
 READ_COUNTS_LEGEND = (
@@ -295,6 +298,7 @@ class ReviewerRun(TypedDict):
     dispositions_only: bool
     seconds: NotRequired[int]
     model: NotRequired[str]
+    effort: NotRequired[str]
     summary: NotRequired[str]
     files_read: NotRequired[int | None]
     bytes_read: NotRequired[int | None]
@@ -1287,6 +1291,8 @@ def _validate_reviewers(value: object) -> None:
             READ.integer(reviewer["seconds"], f"{path}.seconds", minimum=0)
         if "model" in reviewer:
             read_model(READ, reviewer["model"], f"{path}.model")
+        if "effort" in reviewer:
+            READ.one_of(reviewer["effort"], f"{path}.effort", REVIEWER_EFFORTS)
         if "summary" in reviewer:
             READ.string(reviewer["summary"], f"{path}.summary")
         _validate_read_counts(reviewer, path)
@@ -2237,9 +2243,12 @@ def render_markdown(
             model = reviewer.get("model", "-")
             if model in names and model not in mapped:
                 mapped.append(model)
+            # The effort the reviewer started at shares the model's column, so a report of a record without one
+            # reads as before.
+            effort = f" ({reviewer['effort']} effort)" if "effort" in reviewer else ""
             lines.append(
                 f"| {_code_cell(reviewer['id'])} | {_text(focus)} "
-                f"| {_text(names.get(model, model)) if 'model' in reviewer else '-'} "
+                f"| {_text(names.get(model, model)) if 'model' in reviewer else '-'}{effort} "
                 f"| {reviewer['files']} "
                 f"| {reviewer['findings']} | {reviewer['retries']} | {_duration(reviewer.get('seconds'))} "
                 f"| {_files_read(reviewer)} | {_searches(reviewer)} |"

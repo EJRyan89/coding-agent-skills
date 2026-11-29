@@ -592,6 +592,7 @@ def record_fixtures() -> list[ReviewRecord]:
                     "retries": 0,
                     "dispositions_only": False,
                     "model": "claude-opus-5-5",
+                    "effort": "high",
                     "summary": "Reviewed the changed code.",
                     "seconds": 95,
                     "files_read": 4,
@@ -861,6 +862,7 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "shares_files": True,
                 "title_types": ["fix"],
                 "inputs": ["description", "closing-issues"],
+                "size_effort": {"added_lines": 400, "new_file_lines": 150, "effort": "xhigh"},
             },
         ],
         "conditions": {
@@ -881,6 +883,8 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     plain["required_capabilities"] = ["read-diff", "write-result"]
     # A sharing specialist with no title route and every default text, whose shares_files may then be null.
     del plain["specialists"][1]["title_types"], plain["specialists"][1]["inputs"]
+    # A specialist that reviews every change at one effort.
+    del plain["specialists"][1]["size_effort"]
     return entrypoint, [specialists, plain]
 
 

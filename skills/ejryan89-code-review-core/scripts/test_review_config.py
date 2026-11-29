@@ -1234,3 +1234,21 @@ class RepositoryCharacterTests(unittest.TestCase):
         except ConfigurationError:
             return False
         return True
+
+
+class EffortOrderTests(unittest.TestCase):
+    """A size effort raises a reviewer's effort, never lowers it, so the efforts are ranked."""
+
+    def test_the_efforts_rank_from_low_to_max(self) -> None:
+        self.assertEqual(("low", "medium", "high", "xhigh", "max"), review_config.REVIEWER_EFFORT_ORDER)
+        self.assertEqual({"low", "medium", "high", "xhigh", "max"}, review_config.REVIEWER_EFFORTS)
+
+    def test_the_higher_effort_wins(self) -> None:
+        for base, raised, expected in (
+            ("low", "max", "max"),
+            ("xhigh", "high", "xhigh"),
+            ("medium", "medium", "medium"),
+            ("max", "low", "max"),
+        ):
+            with self.subTest(base=base, raised=raised):
+                self.assertEqual(expected, review_config.higher_effort(base, raised))

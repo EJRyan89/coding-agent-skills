@@ -88,8 +88,10 @@ TOP_LEVEL_KEYS = {
 # A model identifier reviewers report (up to the 200 characters a record allows) and the shorter name reports show.
 MODEL_IDENTIFIER_MAXIMUM_LENGTH = 200
 MODEL_NAME_MAXIMUM_LENGTH = 100
-# Reasoning effort for the reviewers a session starts and the Copilot CLI host; null keeps the session's effort.
-REVIEWER_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+# Reasoning effort for the reviewers a session starts and the Copilot CLI host; null keeps the session's effort. The
+# order ranks them, lowest first, so a specialist's size effort raises a reviewer's effort and never lowers it.
+REVIEWER_EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
+REVIEWER_EFFORTS = set(REVIEWER_EFFORT_ORDER)
 # The model aliases every way of starting a Claude subagent accepts (the Agent tool takes no other value; on Bedrock
 # a bare model name can be silently ignored). The configuration's `reviewer_model` and a specialist's `model` also
 # take `inherit` for the session's model.
@@ -174,6 +176,11 @@ DASHBOARD_AI_REVIEW_STATES = (
     DASHBOARD_AI_REVIEW_STALE,
     DASHBOARD_AI_REVIEW_INCOMPLETE,
 )
+
+
+def higher_effort(base: str, raised: str) -> str:
+    """The higher of two efforts REVIEWER_EFFORT_ORDER ranks: `raised`, unless `base` ranks above it."""
+    return max(base, raised, key=REVIEWER_EFFORT_ORDER.index)
 
 
 def dashboard_status_heading(status: str) -> str:
