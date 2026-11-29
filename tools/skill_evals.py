@@ -23,14 +23,13 @@ writes it under its own file name into a new folder and starts the skill with th
 folder is in the run's folder and is a new git checkout whose one commit holds the base under the same name, and the
 document is written over it uncommitted, so the skill reviews only the edit; without one, the folder is in a throwaway
 folder outside the home, which is a git repository of its own, so nothing encloses it and the skill reviews it whole,
-and it is removed when the run ends. The checkout's Git commands use a temporary empty hook directory, overriding
-global and template-installed hooks, and the base commit disables signing. A finding's path is then the document's
-file name.
+and it is removed when the run ends. The checkout's Git commands read hooks from the null device, which holds none,
+and the base commit disables signing. A finding's path is then the document's file name.
 A by-name document scenario, `"by_name": true` beside a document and no base, starts the skill with the document's
 file name alone, as a user who names a draft without its folder does, so review-document's first step must find it
 with `resolve`. The session's working directory is the model's home, so the run stages the document there, one folder
 down in drafts/, with a copy under the same name in each of two decoys `resolve` passes over: .drafts-old/, a hidden
-folder, and old-checkout/, a new git checkout of its own, whose Git command uses the same empty hook directory. The
+folder, and old-checkout/, a new git checkout of its own, whose Git command reads hooks from the null device too. The
 three folders are removed when the run ends, however it ends, and one already in the home fails the run's staging
 rather than being reused. The home is a git repository with no commit, so the skill reviews the document whole, and a
 finding's path is its path in the home, drafts/<document>. By-name runs on one model share its home, so they run one at
@@ -415,10 +414,8 @@ Exit status:
   1  a FAIL, FAILED, or DEPLOY_FAILED line
   2  a usage error
 
-It records pass or fail, the model identifiers, the reviewers' effort, the route pins, the runtime version, and the
-date,
-and nothing else: no tokens,
-cost, or timings. It calls models, so it is never part of validation; see .claude/skills/evaluate-skill/SKILL.md.
+The result table's fields are described in docs/skill-evaluations.md. The tool calls models, so it is never part of
+validation. See .claude/skills/evaluate-skill/SKILL.md for the workflow.
 """
 
 from __future__ import annotations
