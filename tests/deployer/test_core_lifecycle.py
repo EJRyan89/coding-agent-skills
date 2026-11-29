@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from unittest import mock
 
-from harness import DeployerTestCase, forward, tree_state
+from harness import DeployerTestCase, Result, forward, tree_state
 
 from deployer import fsops, journal
+from deployer.names import transient_name
+
+# The first bytes macOS writes in an AppleDouble sidecar on a FAT, exFAT, or SMB volume, written out so the deployer is
+# held to the bytes macOS writes, not to the constant it uses.
+SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
 
 
 class CoreLifecycleTests(DeployerTestCase):
@@ -101,6 +107,147 @@ class CoreLifecycleTests(DeployerTestCase):
         result = self.deploy_ok("--all")
         self.assertIn("alpha", self.owned("skills"))
         self.assertIn("ADOPTED (1):\n  alpha (byte-identical)\n", result.output)
+        self.assertFalse((self.skills_dir / ".backups").exists(), "a copy holding nothing left out keeps no backup")
+
+    def plant_left_out(self, folder: Path) -> None:
+        """What the tree hash leaves out, planted in folder: a sourceless .pyc, a bytecode cache, and a sidecar."""
+        (folder / "local.pyc").write_bytes(b"\x00user bytecode")
+        (folder / "__pycache__").mkdir()
+        (folder / "__pycache__" / "x.pyc").write_bytes(b"\x00cache")
+        (folder / "._SKILL.md").write_bytes(SIDECAR_BYTES)
+
+    def assert_settled(self, result: Result, planted: str, plain: str) -> None:
+        """The run kept planted's previous copy, with everything plant_left_out planted, under .backups, and said so in
+        its report and a warning, and deleted plain's, which held nothing left out, leaving nothing of it behind."""
+        kept = sorted((self.skills_dir / ".backups").glob("*/*"))
+        self.assertEqual([planted], [path.name for path in kept], result.output)
+        self.assertEqual(b"\x00user bytecode", (kept[0] / "local.pyc").read_bytes())
+        self.assertEqual(b"\x00cache", (kept[0] / "__pycache__" / "x.pyc").read_bytes())
+        self.assertEqual(SIDECAR_BYTES, (kept[0] / "._SKILL.md").read_bytes())
+        kept_at = f".backups/{kept[0].parent.name}/{planted}"
+        self.assertIn(f"BACKED UP (1):\n  {planted}: {kept_at}\n", result.output)
+        warnings = " ".join(result.stderr.split()).split("WARNING: ")[1:]
+        self.assertEqual(
+            [
+                f"{planted}'s previous copy holds ._SKILL.md, which the deployer's comparison leaves out, so it was "
+                f"kept at {kept_at} instead of being deleted."
+            ],
+            [warning.strip() for warning in warnings],
+        )
+        leftovers = [path.name for path in self.skills_dir.iterdir() if path.name.startswith((".", plain + "."))]
+        self.assertEqual([".backups", ".deploy-manifest.json"], sorted(leftovers), "no transient copy is left")
+
+    def unmanaged_copy(self, name: str) -> Path:
+        """An unmanaged copy of name identical to what the source renders."""
+        folder = self.skills_dir / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_bytes((self.source / "skills" / name / "SKILL.md").read_bytes())
+        return folder
+
+    def test_an_adopted_copy_holding_what_its_comparison_leaves_out_is_backed_up_not_called_byte_identical(
+        self,
+    ) -> None:
+        self.make_source_json()
+        self.make_skill("alpha", "No tokens here")
+        self.make_skill("plain", "Plain")
+        self.make_config()
+        self.plant_left_out(self.unmanaged_copy("alpha"))
+        self.unmanaged_copy("plain")
+        dry = self.deploy_ok("--all", "--dry-run")
+        adopted = [
+            "alpha (identical but for files the comparison leaves out, previous copy backed up)",
+            "plain (byte-identical)",
+        ]
+        self.assertEqual(adopted, self.report_groups(dry.output, "DRY RUN")["ADOPT"])
+        result = self.deploy_ok("--all")
+        self.assertEqual(["alpha", "plain"], sorted(self.owned("skills")))
+        self.assertEqual(adopted, self.report_groups(result.output, "DEPLOYED")["ADOPTED"])
+        self.assert_settled(result, "alpha", "plain")
+
+    def test_an_unmodified_owned_copy_holding_what_its_comparison_leaves_out_is_backed_up_on_update(self) -> None:
+        self.make_source_json()
+        for name in ("alpha", "plain"):
+            self.make_skill(name, f"{name} v1")
+        self.make_config()
+        self.deploy_ok("--all")
+        self.plant_left_out(self.skills_dir / "alpha")
+        for name in ("alpha", "plain"):
+            self.make_skill(name, f"{name} v2")
+        result = self.deploy_ok("--all")
+        self.assertEqual(["alpha", "plain"], self.report_groups(result.output, "DEPLOYED")["UPDATED"])
+        self.assertIn("v2", self.skill_text("alpha"))
+        self.assert_settled(result, "alpha", "plain")
+
+    def test_an_unmodified_owned_copy_holding_what_its_comparison_leaves_out_is_backed_up_on_removal(self) -> None:
+        self.make_source_json()
+        for name in ("alpha", "beta", "plain"):
+            self.make_skill(name, name)
+        self.make_config()
+        self.deploy_ok("--all")
+        self.plant_left_out(self.skills_dir / "alpha")
+        result = self.deploy_ok(stdin=self.selection_number("beta") + "\n")
+        removed = self.report_groups(result.output, "DEPLOYED")["REMOVED"]
+        self.assertEqual(["alpha", "plain"], [line.split(" ")[0] for line in removed])
+        self.assertFalse((self.skills_dir / "alpha").exists())
+        self.assert_settled(result, "alpha", "plain")
+
+    def test_an_unmodified_owned_copy_holding_what_its_comparison_leaves_out_is_backed_up_on_rename(self) -> None:
+        self.make_source_json()
+        for name in ("alpha", "plain"):
+            self.make_skill(name, name)
+        self.make_config()
+        self.deploy_ok("--all")
+        self.plant_left_out(self.skills_dir / "alpha")
+        for old, new in (("alpha", "omega"), ("plain", "renamed")):
+            self.remove_skill(old)
+            self.make_skill(new, old)
+        self.make_source_json(renamed={"alpha": "omega", "plain": "renamed"})
+        result = self.deploy_ok("--all")
+        renamed = ["omega (from alpha)", "renamed (from plain)"]
+        self.assertEqual(renamed, self.report_groups(result.output, "DEPLOYED")["RENAMED"])
+        self.assertFalse((self.skills_dir / "alpha").exists())
+        self.assert_settled(result, "alpha", "plain")
+
+    def test_a_copy_holding_what_its_comparison_leaves_out_stays_beside_its_item_when_it_cannot_be_kept(
+        self,
+    ) -> None:
+        # Fails closed: a backup that cannot be moved under .backups stays where it is, never deleted.
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha v1")
+        self.make_config()
+        self.deploy_ok("--all")
+        self.plant_left_out(self.skills_dir / "alpha")
+        self.make_skill("alpha", "Alpha v2")
+        real_move = fsops.move
+
+        def move(source: Path, destination: Path) -> None:
+            if ".backups" in destination.parts:
+                raise PermissionError(13, "Access is denied", str(destination))
+            real_move(source, destination)
+
+        with mock.patch.object(fsops, "move", side_effect=move):
+            result = self.deploy_ok("--all")
+        beside = self.skills_dir / transient_name("alpha")
+        self.assertEqual(b"\x00user bytecode", (beside / "local.pyc").read_bytes())
+        self.assertEqual(SIDECAR_BYTES, (beside / "._SKILL.md").read_bytes())
+        self.assertIn("alpha's previous copy is kept at", result.stderr)
+
+    def test_an_unusable_backups_folder_refuses_an_adoption_before_anything_changes(self) -> None:
+        # Fails closed before the first change: the copy a run must keep has nowhere to go.
+        self.make_source_json()
+        self.make_skill("alpha", "No tokens here")
+        self.make_config()
+        (self.skills_dir / "alpha").mkdir(parents=True)
+        (self.skills_dir / "alpha" / "SKILL.md").write_bytes(
+            (self.source / "skills" / "alpha" / "SKILL.md").read_bytes()
+        )
+        self.plant_left_out(self.skills_dir / "alpha")
+        self.write(self.skills_dir / ".backups", "not a folder\n")
+        before = tree_state(self.home)
+        result = self.deploy("--all")
+        self.assertNotEqual(0, result.code)
+        self.assertIn("Backup path is not a directory", result.stderr)
+        self.assertEqual(before, tree_state(self.home))
 
     def test_differing_unmanaged_skill_is_skipped_with_diff(self) -> None:
         self.make_source_json()
