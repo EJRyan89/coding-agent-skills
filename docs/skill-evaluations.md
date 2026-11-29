@@ -253,7 +253,7 @@ session model and the judged one. A skill with no row has not been run since its
 | review-insights | haiku | claude-haiku-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-haiku-5-5, claude-opus-5-5 | 2.1.323 | 2026-11-21 |
 | review-insights | sonnet | claude-sonnet-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
 | review-insights | opus | claude-opus-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5 | 2.1.323 | 2026-11-21 |
-| review-prs | haiku | claude-haiku-5-5 | high | none | 89/96 | 3 | clean-change 6/6 (3/3 runs), description 20/21 (2/3 runs), design-clean 3/6 (0/3 runs), design-gaps 15/15 (3/3 runs), planted-defects 12/15 (0/3 runs), re-review 24/24 (3/3 runs), typescript-guidance 9/9 (3/3 runs) | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-11-29 |
+| review-prs | haiku | claude-haiku-5-5 | high | none | 90/96 | 3 | clean-change 6/6 (3/3 runs), description 21/21 (3/3 runs), design-clean 3/6 (0/3 runs), design-gaps 15/15 (3/3 runs), planted-defects 12/15 (0/3 runs), re-review 24/24 (3/3 runs), typescript-guidance 9/9 (3/3 runs) | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-11-29 |
 | review-prs | sonnet | claude-sonnet-5-5 | high | none | 96/96 | 3 | clean-change 6/6 (3/3 runs), description 21/21 (3/3 runs), design-clean 6/6 (3/3 runs), design-gaps 15/15 (3/3 runs), planted-defects 15/15 (3/3 runs), re-review 24/24 (3/3 runs), typescript-guidance 9/9 (3/3 runs) | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-11-29 |
 | review-prs | opus | claude-opus-5-5 | high | none | 96/96 | 3 | clean-change 6/6 (3/3 runs), description 21/21 (3/3 runs), design-clean 6/6 (3/3 runs), design-gaps 15/15 (3/3 runs), planted-defects 15/15 (3/3 runs), re-review 24/24 (3/3 runs), typescript-guidance 9/9 (3/3 runs) | claude-opus-5-5 | 2.1.332 | 2026-11-29 |
 | review-repository | haiku | claude-haiku-5-5 | high | none | 50/57 | 3 | branch-name-command 3/3 (3/3 runs), build-grant 3/3 (3/3 runs), closed-spellings 3/3 (3/3 runs), drifted-guide 6/6 (3/3 runs), input-body 0/3 (0/3 runs), missed-sibling 3/3 (3/3 runs), misstated-exit-status 3/3 (3/3 runs), open-spelling 3/3 (3/3 runs), tested-change 3/6 (0/3 runs), text-read-policy 3/3 (3/3 runs), token-respelling 3/3 (3/3 runs), token-statement 3/3 (3/3 runs), undocumented-change 5/6 (2/3 runs), unnoted-flag-rename 3/3 (3/3 runs), untested-change 3/3 (3/3 runs), write-before-refusal 3/3 (3/3 runs) | claude-opus-5-5 | 2.1.332 | 2026-11-28 |
@@ -297,7 +297,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
 | review-document | design-draft | opus | 1 | 2026-11-25 | agrees |
 | review-insights | synthesis | haiku | 1 | 2026-11-21 | agrees |
-| review-prs | design-clean | opus | 1 | 2026-11-29 | agrees |
+| review-prs | design-gaps | haiku | 1 | 2026-11-29 | agrees |
 | review-repository | open-spelling | opus | 1 | 2026-11-28 | agrees |
 | update-pr-dashboard | description | opus | 1 | 2026-11-22 | agrees |
 <!-- skill-evals-samples:end -->
