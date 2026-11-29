@@ -174,7 +174,6 @@ case "${OSTYPE:-}" in
       "ejryan89-skill-core private_folder.py beside update.sh at $PRIVATE_FOLDER"
     JUDGED_CODE=0
     JUDGED=$("$PYTHON" -B "$PRIVATE_FOLDER" temporary-directory "$TEMPORARY") || JUDGED_CODE=$?
-    JUDGED=$(printf '%s' "$JUDGED" | tr -d '\r')
     if [ "$JUDGED_CODE" -ne 0 ]; then
       REFUSAL=$(one_line "$JUDGED")
       REFUSAL=${REFUSAL#FAILED }
