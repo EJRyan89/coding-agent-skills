@@ -1,8 +1,9 @@
 """The one writer of a PreToolUse hook's denial, the line a guard prints so Claude Code refuses the call.
 
-A guard that ends in an error instead of a denial lets the call through, so the denial is always written. A reason
-JSON cannot carry, such as one naming a path whose name decoded to a lone surrogate, which `json_writer` refuses,
-gives way to the fixed reason the guard states for that case.
+A hook error lets the call through by default on most Claude Code events. This repository's guard hooks set
+onFailure: block, so an error blocks the call without the guard's reason. The guard always writes the denial to
+give that reason. A reason JSON cannot carry, such as one naming a path whose name decoded to a lone surrogate,
+which `json_writer` refuses, gives way to the fixed reason the guard states for that case.
 """
 
 from __future__ import annotations

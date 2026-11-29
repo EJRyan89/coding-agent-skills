@@ -940,7 +940,7 @@ class ReaderFailureTests(GuardTestCase):
 
     def test_a_refusal_whose_reason_json_cannot_carry_still_refuses_with_the_fixed_reason(self) -> None:
         # A reason can quote an error naming a path whose name decoded to a lone surrogate, which json_writer
-        # refuses; the guard must still print its refusal, since an error would let the command through.
+        # refuses. The guard still prints its refusal so the blocked call has a reason.
         with mock.patch.object(hub_guard, "denied", side_effect=OSError("cannot read /hub/x\udcff")):
             self.assertEqual("deny", self.shell("Bash", "git commit -m x", self.hub))
         self.assertEqual(

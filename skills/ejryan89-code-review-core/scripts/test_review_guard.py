@@ -2019,7 +2019,7 @@ class HookTests(GuardFixture):
         self.assertTrue((private_folder.location(CLAIMS_NAME, self.root) / f"{OTHER_AGENT}.json").is_file())
 
     def test_a_stream_the_console_cannot_decode_is_denied_not_left_to_the_runner(self) -> None:
-        # The runner's FAILED line and exit 1 would read to Claude Code as a hook error, which lets the call through.
+        # The runner's FAILED line and exit 1 would block the call through onFailure: block without the guard's reason.
         # 0x81 is undefined in code page 1252.
         result = self.hook(b'{"tool_name": "Read", "x": "\x81"}', PYTHONIOENCODING="cp1252")
         self.assertEqual((0, b""), (result.returncode, result.stderr))
