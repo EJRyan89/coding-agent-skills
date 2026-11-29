@@ -1255,8 +1255,7 @@ class ChangeSizeTests(AdversarialFixture):
         with mock.patch.object(self.github, "list_pull_files", retargeting):
             self.assert_prepare_fails(
                 re.escape(
-                    f"{SELECTOR} changed while it was being prepared (head {self.github.head[:12]} is now "
-                    f"{self.github.head[:12]}); run prepare again"
+                    f"{SELECTOR} changed while it was being prepared (base {tip[:12]} is now eeeeeeeeeeee); run prepare again"
                 )
             )
         self.github.base = tip
