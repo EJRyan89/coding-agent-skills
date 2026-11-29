@@ -152,6 +152,8 @@ class ScratchGitHub(GitHubClient):
         self.check_total: int | None = None
         self.annotations: dict[int, list[dict[str, Any]]] = {}
         self.annotations_read: list[int] = []  # each run whose annotations were read, in order
+        self.annotations_asked: list[int] = []  # how many annotations each of those reads asked for
+        self.annotation_errors: dict[int, GitHubError] = {}  # a run whose annotation read GitHub refuses
         self.check_error: GitHubError | None = None
 
     def _refuse(self, arguments: Sequence[str]) -> CommandResult:
@@ -185,6 +187,9 @@ class ScratchGitHub(GitHubClient):
     @override
     def list_check_annotations(self, repository: str, run: int, *, first: int) -> list[dict[str, Any]]:
         self.annotations_read.append(run)
+        self.annotations_asked.append(first)
+        if run in self.annotation_errors:
+            raise self.annotation_errors[run]
         return copy.deepcopy(self.annotations.get(run, [])[:first])
 
     @override
@@ -1978,6 +1983,37 @@ class CiResultsTests(AdversarialFixture):
         record = self.finish(ready)
         self.assertEqual("unread", record["pull_request"]["ci"]["state"])
         self.assertNotIn("ci_dispositions", record)
+
+    def test_a_refused_annotation_read_keeps_every_failing_run_and_says_whose_annotations_are_missing(self) -> None:
+        self.github.check_runs = [
+            self.check_run(101, "failure", annotations=2),
+            self.check_run(102, "timed_out", annotations=1),
+        ]
+        self.github.annotations = {
+            102: [{"path": "app/service.py", "line": 2, "level": "failure", "title": "t", "message": "slow"}]
+        }
+        self.github.annotation_errors = {101: GitHubError("HTTP 502: Bad Gateway")}
+        self.change()
+        ready = self.prepare()
+        self.assertEqual([101, 102], self.github.annotations_read)
+        given = json.loads((ready["run"] / "ci-results.json").read_text(encoding="utf-8"))
+        self.assertEqual(("failing", ["K1", "K2"]), (given["state"], [run["id"] for run in given["failing"]]))
+        first, second = given["failing"]
+        self.assertTrue(first["annotations_unread"].startswith("annotations not read: HTTP 502: Bad Gateway"))
+        self.assertEqual([], first["annotations"])
+        self.assertNotIn("annotations_unread", second)
+        self.assertEqual(["slow"], [line for item in second["annotations"] for line in item["message_lines"]])
+        self.assertIn("2 of the 2 runs read failed: K1 and K2.", " ".join(self.prompts(ready).split()))
+
+    def test_annotations_are_read_a_page_each_for_only_the_failing_runs_given_their_output(self) -> None:
+        given = review_runtime.CI_FAILING_GIVEN
+        self.github.check_runs = [self.check_run(identity, "failure", annotations=1) for identity in range(given + 2)]
+        self.change()
+        ready = self.prepare()
+        self.assertEqual(list(range(given)), self.github.annotations_read)
+        self.assertEqual([review_runtime.CI_ANNOTATIONS_READ] * given, self.github.annotations_asked)
+        failing = json.loads((ready["run"] / "ci-results.json").read_text(encoding="utf-8"))["failing"]
+        self.assertEqual(given + 2, len(failing), "every failing run is named, past those given their output too")
 
     def test_a_head_whose_runs_all_passed_says_so_and_needs_no_account(self) -> None:
         self.github.check_runs = [

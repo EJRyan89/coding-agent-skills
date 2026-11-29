@@ -284,7 +284,7 @@ CI_FAILING: dict[str, Any] = {
     "state": "failing",
     "failing": [
         {"id": "K1", "name": "Validation", "conclusion": "failure", "url": "https://example.invalid/runs/1"},
-        {"id": "K2", "name": "", "conclusion": "timed_out", "url": None},
+        {"id": "K2", "name": "Integration", "conclusion": "timed_out", "url": None},
     ],
     "pending": ["Lint"],
     "cancelled": ["Docs"],
@@ -571,6 +571,18 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][1], "id": "K2"}]}),
         R,
         "Review record.pull_request.ci.failing[0].id must be K1, the run's place among the failing runs",
+    ),
+    (
+        "ci failing name empty",
+        _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][0], "name": ""}]}),
+        F,
+        "record.pull_request.ci.failing[0].name must be a non-empty string, found an empty string",
+    ),
+    (
+        "ci pending name empty",
+        _set(CI, {**CI_PASSING, "state": "pending", "pending": [""]}),
+        F,
+        "record.pull_request.ci.pending[0] must be a non-empty string, found an empty string",
     ),
     (
         "ci cancelled counted failing",
@@ -1418,11 +1430,23 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "Review record.pull_request.ci.failing[0].id must be K1, the run's place among the failing runs",
     ),
     (
+        "ci failing name",
+        _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][0], "name": ""}]}),
+        F,
+        "record.pull_request.ci.failing[0].name must be a non-empty string, found an empty string",
+    ),
+    (
         "ci failing conclusion",
         _set(CI, {**CI_FAILING, "failing": [{**CI_FAILING["failing"][0], "conclusion": "cancelled"}]}),
         F,
         'record.pull_request.ci.failing[0].conclusion must be one of "failure", "timed_out", "action_required", '
         '"startup_failure", found string "cancelled"',
+    ),
+    (
+        "ci pending name",
+        _set(CI, {**CI_PASSING, "state": "pending", "pending": [""]}),
+        F,
+        "record.pull_request.ci.pending[0] must be a non-empty string, found an empty string",
     ),
     (
         "ci failing state",

@@ -2783,6 +2783,14 @@ CI_SUMMARY_CHARACTERS = 2000
 CI_MESSAGE_CHARACTERS = 500
 # The characters of a failed read's reason the file and the record keep.
 CI_REASON_CHARACTERS = 500
+# The conclusions of a completed run that has not finished either: none at all, which GitHub gives no completed run
+# but this reader does not take on trust, and `stale`, which GitHub sets on a run it left incomplete for 14 days.
+UNFINISHED_CONCLUSIONS = (None, "stale")
+
+
+def _unfinished(run: Mapping[str, Any]) -> bool:
+    """Whether a check run has not finished: still queued or running, or completed with no conclusion or stale."""
+    return run["status"] != "completed" or run["conclusion"] in UNFINISHED_CONCLUSIONS
 
 
 def _ci_text(text: str, limit: int) -> tuple[str, bool]:
@@ -2810,7 +2818,8 @@ def _ci_state(failing: Sequence[CiRun], total: int, read: int, unfinished: bool)
 def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults]:
     """The CI results' file and the request's account of it, from what a review read of the head's check runs:
     `runs`, as `GitHubClient.list_check_runs` gives them, of the `total` GitHub counts, with the `annotations` read
-    of each failing run by its ID; or `error`, why the read failed, which makes the state `unread`, never passing.
+    of each failing run by its ID, and optionally `annotation_errors`, why a run's annotations could not be read, by
+    its ID; or `error`, why the listing failed, which makes the state `unread`, never passing.
 
     The account names each failing run, as K1, K2, and so on, in GitHub's order, by which reviewers account for it,
     and the runs not finished and cancelled, so a prompt states them from the request, never from the file."""
@@ -2838,7 +2847,7 @@ def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults
         }
         for index, run in enumerate(failing_runs, start=1)
     ]
-    pending = [_ci_text(run["name"], CI_TEXT_CHARACTERS)[0] for run in runs if run["status"] != "completed"]
+    pending = [_ci_text(run["name"], CI_TEXT_CHARACTERS)[0] for run in runs if _unfinished(run)]
     cancelled = [_ci_text(run["name"], CI_TEXT_CHARACTERS)[0] for run in runs if run["conclusion"] == "cancelled"]
     state, reason = _ci_state(failing, total, len(runs), bool(pending or cancelled))
     account: CiResults = {
@@ -2851,16 +2860,28 @@ def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults
     }
     if reason is not None:
         account["reason"] = reason
+    errors = read.get("annotation_errors", {})
     entries = [
-        {**named, **_ci_output(run, read["annotations"].get(str(run["id"]), []), index < CI_FAILING_GIVEN)}
+        {
+            **named,
+            **_ci_output(
+                run,
+                read["annotations"].get(str(run["id"]), []),
+                index < CI_FAILING_GIVEN,
+                errors.get(str(run["id"])),
+            ),
+        }
         for index, (named, run) in enumerate(zip(failing, failing_runs, strict=True))
     ]
     return {**account, "failing": entries}, account
 
 
-def _ci_output(run: Mapping[str, Any], annotations: Sequence[Mapping[str, Any]], given: bool) -> dict[str, Any]:
+def _ci_output(
+    run: Mapping[str, Any], annotations: Sequence[Mapping[str, Any]], given: bool, unread: str | None = None
+) -> dict[str, Any]:
     """A failing run's output as the file gives it: its title, its summary's lines, and its failure annotations,
-    each bounded and saying whether it was cut; or, past the runs given their output, why none is."""
+    each bounded and saying whether it was cut, with how many failure annotations it had of those read; or, past the
+    runs given their output, why none is. When its annotations could not be read, `unread` says why, in their place."""
     if not given:
         return {"output": f"not given: the file gives the output of the first {CI_FAILING_GIVEN} failing runs"}
     title, title_cut = _ci_text(run["title"], CI_TEXT_CHARACTERS)
@@ -2878,7 +2899,7 @@ def _ci_output(run: Mapping[str, Any], annotations: Sequence[Mapping[str, Any]],
                 "message_cut": message_cut,
             }
         )
-    return {
+    output = {
         "title": title,
         "title_cut": title_cut,
         "summary_lines": body_lines(summary),
@@ -2886,7 +2907,11 @@ def _ci_output(run: Mapping[str, Any], annotations: Sequence[Mapping[str, Any]],
         "annotations": given_annotations,
         "annotations_total": max(run["annotations"], len(annotations)),
         "annotations_read": len(annotations),
+        "failures_total": len(failures),
     }
+    if unread is not None:
+        output["annotations_unread"] = f"annotations not read: {_ci_text(flat_text(unread), CI_REASON_CHARACTERS)[0]}"
+    return output
 
 
 class RequestCiResults(CiResults):

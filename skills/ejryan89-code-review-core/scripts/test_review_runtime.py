@@ -1952,6 +1952,10 @@ class CiResultsFileTests(unittest.TestCase):
             ([success, check_run(6, "failure"), check_run(7, None)], None, "failing"),
             ([success], 150, "unread"),
             ([success, check_run(8, "timed_out")], 150, "failing"),
+            # GitHub marks a run it left incomplete for 14 days stale; a completed run without a conclusion is no
+            # finished run either. Neither is a pass.
+            ([success, {**check_run(9, "stale"), "status": "completed"}], None, "pending"),
+            ([success, {**check_run(10, None), "status": "completed"}], None, "pending"),
         ):
             with self.subTest(state=state, runs=[run["conclusion"] for run in runs], total=total):
                 self.assertEqual(state, self.given(runs, total)["state"])
@@ -1969,8 +1973,31 @@ class CiResultsFileTests(unittest.TestCase):
             [(run["id"], run["name"]) for run in given["failing"]],
         )
         self.assertEqual(["check 5"], given["cancelled"])
-        self.assertEqual(["check 7"], given["pending"])
+        self.assertEqual(["check 6", "check 7"], given["pending"], "a stale run has not finished either")
         self.assertEqual((7, 7), (given["total"], given["read"]))
+
+    def test_a_stale_or_conclusionless_run_is_named_as_not_finished(self) -> None:
+        stale = {**check_run(1, "stale"), "status": "completed"}
+        empty = {**check_run(2, None), "status": "completed"}
+        given = self.given([stale, empty, check_run(3, "success")])
+        self.assertEqual(["check 1", "check 2"], given["pending"])
+        self.assertEqual([], given["cancelled"])
+
+    def test_a_run_whose_annotations_could_not_be_read_keeps_its_place_and_says_why(self) -> None:
+        runs = [check_run(1, "failure", annotations=3), check_run(2, "failure", annotations=1)]
+        read = {
+            "runs": runs,
+            "total": 2,
+            "annotations": {"2": [{"path": "a.py", "line": 1, "level": "failure", "title": "", "message": "m"}]},
+            "annotation_errors": {"1": "HTTP 502: Bad Gateway\nretry later"},
+        }
+        given, account = review_runtime.given_ci_results(read)
+        self.assertEqual(("failing", ["K1", "K2"]), (account["state"], [run["id"] for run in account["failing"]]))
+        first, second = given["failing"]
+        self.assertEqual("annotations not read: HTTP 502: Bad Gateway retry later", first["annotations_unread"])
+        self.assertEqual(([], 0, 3), (first["annotations"], first["annotations_read"], first["annotations_total"]))
+        self.assertNotIn("annotations_unread", second)
+        self.assertEqual((1, 1), (len(second["annotations"]), second["failures_total"]))
 
     def test_a_run_left_unread_past_the_page_says_so_and_is_never_passing(self) -> None:
         given = self.given([check_run(1, "success")], 140)
@@ -2023,6 +2050,7 @@ class CiResultsFileTests(unittest.TestCase):
         self.assertTrue(first["message_cut"])
         self.assertFalse(failing["annotations"][1]["message_cut"])
         self.assertEqual((30, 27), (failing["annotations_total"], failing["annotations_read"]))
+        self.assertEqual(26, failing["failures_total"], "the cut list says how many failure annotations it left out")
 
     def test_only_the_first_failing_runs_are_given_their_output_and_every_one_is_named(self) -> None:
         runs = [check_run(identity, "failure") for identity in range(1, review_runtime.CI_FAILING_GIVEN + 3)]

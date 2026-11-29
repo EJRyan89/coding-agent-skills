@@ -1722,11 +1722,11 @@ def _validate_ci(value: Any) -> set[str]:
         if identity != f"K{index + 1}":
             raise RecordError(f"Review {where}.id must be K{index + 1}, the run's place among the failing runs")
         ids.add(identity)
-        READ.string(run["name"], f"{where}.name", empty=True)
+        READ.string(run["name"], f"{where}.name")
         READ.one_of(run["conclusion"], f"{where}.conclusion", FAILING_CONCLUSIONS)
         READ.optional(READ.string, run["url"], f"{where}.url")
     for field in ("pending", "cancelled"):
-        READ.array(ci[field], f"{path}.{field}", lambda item, where: READ.string(item, where, empty=True))
+        READ.array(ci[field], f"{path}.{field}", lambda item, where: READ.string(item, where))
     if (state == "failing") != bool(ids):
         raise RecordError(f"Review {path} lists failing runs only when its state is failing")
     if (state == "unread") != ("reason" in ci):
