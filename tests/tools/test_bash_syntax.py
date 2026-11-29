@@ -1059,6 +1059,8 @@ EXPANDING_WORDS = [
     ('{push,"x"}', None),
     ("{pu\\,sh,x}", None),
     ("{a..c}", None),
+    ("{push,{x}}", None),
+    ("{{a},extglob}", None),
     ('{a,"$HOME"}', None),
     ("pu?h", None),
     ("p[u]sh", None),
@@ -1838,6 +1840,7 @@ def test_a_quoted_here_document_s_body_assigns_nothing() -> None:
         # A quoted or escaped part between the braces splits no expansion whose braces and a comma stay unquoted.
         ("shopt -s {'extglob',x}", "shopt"),
         ("shopt -s {x\\,y,extglob}", "shopt"),
+        ("shopt -s {{a},extglob}", "shopt"),
     ],
 )
 def test_set_or_shopt_given_a_word_the_text_does_not_settle_is_not_read(text: str, builtin: str) -> None:

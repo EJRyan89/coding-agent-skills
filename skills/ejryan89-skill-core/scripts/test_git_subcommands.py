@@ -490,6 +490,7 @@ def test_the_git_command_a_wrapper_runs_is_read(script: str) -> None:
     ("script", "expected"),
     [
         ("git {push,x}", {UNREAD_WORD}),
+        ("git {push,{x}}", {UNREAD_WORD}),
         ('git {push,"x"}', {UNREAD_WORD}),
         ("git pu?h", {UNREAD_WORD}),
         ("git p[u]sh", {UNREAD_WORD}),

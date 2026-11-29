@@ -142,8 +142,6 @@ checks for quoting. Where they differ is a limit stated here and pinned there:
   declaration that gives no value, a `{NAME}>` redirection, `read`, `printf -v`, a loop, a name reference, or an
   arithmetic assignment, or by ${NAME:=word} in an array assignment's element or inside `$(( ))`, as
   `x=( ${POSIXLY_CORRECT:=1} )`, is not seen.
-- A brace expansion whose inner braces split it, as `shopt -s {{a},extglob}`, is read as the one word its text spells,
-  so set or shopt given one is read as given that word.
 """
 
 from __future__ import annotations
@@ -376,8 +374,9 @@ COMMAND_OPENERS = frozenset({"!", "{", "if", "then", "elif", "else", "while", "u
 # second -p or -- among them, is the timed command's own.
 TIME_OPTIONS = {"-p": ("time",), "--": ("time", "-p")}
 # Unquoted text Bash expands into other words when the command runs: a glob, which names the files it matches, and a
-# brace expansion, `{a,b}` or `{1..3}`.
-EXPANDS_TO_WORDS = re.compile(r"[*?]|\[.*\]|\{[^{}]*(?:,|\.\.)[^{}]*\}")
+# brace expansion, `{a,b}` or `{1..3}`, read as any `{` with a later `,` or `..` and a later `}`, so nested braces, as
+# `{push,{x}}`, are one too; a word read so that Bash leaves as written, as `{a},{b}`, is only read as unsettled.
+EXPANDS_TO_WORDS = re.compile(r"[*?]|\[.*\]|\{.*(?:,|\.\.).*\}")
 # What a quoted part or an expansion stands as where expands_to_words reads a word whole: a character that is no glob's
 # or brace expansion's.
 ORDINARY = "_"
