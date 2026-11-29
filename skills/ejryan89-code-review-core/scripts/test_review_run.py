@@ -463,6 +463,16 @@ DAMAGED = [
         id="seal-unknown-role",
     ),
     pytest.param(
+        _set("accepted", "generic-review", value="abc"),
+        f"run.accepted.generic-review must be {DIGEST}, found a string of 3 characters",
+        id="accepted-digest",
+    ),
+    pytest.param(
+        _set("accepted", "ghost", value="f" * 64),
+        'run.accepted must be an object of known fields, found unknown field "ghost"',
+        id="accepted-unknown-role",
+    ),
+    pytest.param(
         _set("notes", 0, value=""), "run.notes[0] must be a non-empty string, found an empty string", id="note"
     ),
     pytest.param(

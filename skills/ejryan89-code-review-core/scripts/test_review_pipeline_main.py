@@ -908,6 +908,17 @@ class PrepareTests(RunListCase):
         self.assertTrue(out.getvalue().endswith(self.runs_line(1)), out.getvalue())
         self.assertEqual(["example/app#1"], [entry["selector"] for entry in self.listed()["runs"]])
 
+    def test_an_interruption_during_a_record_removes_its_run_and_every_later_one(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        self.failing_second_write(KeyboardInterrupt())
+        output = self.interrupted("--pull", "example/app#1", "--pull", "example/app#2")
+        self.assertEqual(f"FAILED interrupted\n{self.runs_line(2)}", output)
+        self.assertEqual(
+            [((Path("run 1"),), {"ignore_errors": True}), ((Path("run 2"),), {"ignore_errors": True})], removed.calls
+        )
+
     def test_an_unrecorded_run_that_cannot_be_removed_is_named_with_the_write_that_failed(self) -> None:
         self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
         self.stub("mark_dispatched")

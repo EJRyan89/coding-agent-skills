@@ -1082,6 +1082,7 @@ class GenericReviewTests(PipelineFixture):
             ),
             encoding="utf-8",
         )
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         rp.finalize(ready["run"])
         record = archived_record(self.archive, 12)
         self.assertEqual(["C1", "C2"], [comment["id"] for comment in record["github_comments"]])
@@ -1104,6 +1105,7 @@ class GenericReviewTests(PipelineFixture):
         self.write_role_result(ready["roles"][0], findings=[self.finding()], model="claude-haiku-4-5")
         # The rerun does not restart the clock: the role's time runs from its first dispatch to its accepted result.
         self.finish_after(ready["run"], ready["roles"][0], 125.4)
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         rp.finalize(ready["run"])
         record = archived_record(self.archive, 12)
         self.assertEqual(
@@ -1833,7 +1835,7 @@ class RetryTests(PipelineFixture):
         code, out, err = self.run_main("check", "--run", str(ready["run"]))  # the retry wrote nothing
         self.assertEqual((1, ""), (code, err))
         self.assertIn(f"FAILED {SELECTOR} generic-review", out)
-        with self.assertRaisesRegex(review_run.PipelineError, "invalid"):
+        with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
             rp.finalize(ready["run"])
         self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
         self.assertTrue(ready["run"].exists(), "a failed run is kept for inspection")
@@ -1971,8 +1973,37 @@ class CheckedResultTests(PipelineFixture):
         state = json.loads((ready["run"] / review_run.RUN_FILE).read_text(encoding="utf-8"))
         del state["accepted"][role["id"]]
         (ready["run"] / review_run.RUN_FILE).write_text(json.dumps(state), encoding="utf-8")
-        with self.assertRaisesRegex(review_run.PipelineError, "changed or is gone since check"):
+        with self.assertRaises(review_run.PipelineError) as raised:
             rp.finalize(ready["run"])
+        self.assertEqual(
+            f"{SELECTOR} {role['id']}: check has accepted no result of this role; run check, and rerun the role for "
+            "any RETRY it prints",
+            str(raised.exception),
+        )
+
+    def test_a_result_that_appears_after_check_looked_for_it_is_set_aside_never_judged_live(self) -> None:
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        role = ready["roles"][0]
+        take = review_dispatch.take_results
+
+        def late(state: Any) -> dict[str, Path]:
+            paths = take(state)
+            self.write_role_result(role, findings=[self.finding()])  # written once check found none
+            return paths
+
+        with mock.patch.object(review_dispatch, "take_results", side_effect=late):
+            code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        self.assertEqual(
+            f"RETRY {SELECTOR} {role['id']} {role['prompt_file']} result file appeared while check ran, after it "
+            "looked for one; rerun the role\n",
+            out,
+        )
+        self.assertFalse(review_run.accepted_result(role).exists())
+        with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
+            rp.finalize(ready["run"])
+        self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
 
     def test_a_reviewer_that_removes_its_own_file_after_check_is_timed_by_the_copy(self) -> None:
         ready = self.prepare()
@@ -2016,6 +2047,7 @@ class ReReviewTests(PipelineFixture):
             role,
             dispositions=[{"finding_id": "v1:F001", "disposition": "addressed", "rationale": "Now returns a float."}],
         )
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         rp.finalize(ready["run"])
         record = archived_record(self.archive, 12)
         self.assertEqual((2, "re-review"), (record["review"]["version"], record["review"]["mode"]))
@@ -2772,7 +2804,7 @@ class RepositoryReviewerTests(PipelineFixture):
         # check set the result aside for the retry; a reviewer that writes it again cannot have it recorded.
         claim(ready["roles"][0])
         Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
-        with self.assertRaisesRegex(review_run.PipelineError, "is not on a file the pull request changes"):
+        with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
             rp.finalize(ready["run"])
         self.assertFalse(pull_directory(self.archive, REPOSITORY, 12).exists())
         # The same finding on a changed file is accepted and recorded.
@@ -4933,6 +4965,7 @@ class ReviewerSourceTests(PipelineFixture):
         self.assertEqual(1, code, err)
         self.assertIn("disposition-only review returned findings", out)
         self.write_role_result(generic)
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
         self.assertEqual(0, code, err)
         record = archived_record(self.archive, 12)
@@ -7286,7 +7319,12 @@ class BatchTests(PipelineFixture):
         code, out, err = self.run_main("finalize", "--run", first, "--run", second)
         self.assertEqual((1, ""), (code, err))
         self.assertIn("RECORDED example/one#12 verdict=APPROVED new=1 open=1 addressed=0", out)
-        self.assertTrue(out.splitlines()[-1].startswith(f"FAILED {second} Reviewer results are invalid"), out)
+        self.assertTrue(
+            out.splitlines()[-1].startswith(
+                f"FAILED {second} example/one#13 generic-review: check has accepted no result"
+            ),
+            out,
+        )
         self.assertIsNotNone(latest_record(self.archive, REPOSITORY, 12))
         self.assertIsNone(latest_record(self.archive, REPOSITORY, 13))
         self.assertFalse(Path(first).exists())

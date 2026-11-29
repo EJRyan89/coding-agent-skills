@@ -1431,8 +1431,11 @@ def _publish_prepared(result: dict[str, Any], failure_label: str | Path, record:
             raise
     try:
         record()
-    except Exception as exc:
+    except BaseException as exc:
         # A run the list could not record is in no list, so nothing would ever finalize or remove it.
+        if not isinstance(exc, Exception):  # an interruption, which stays the error the call ends with
+            remove_run(result["run"], ignore_errors=True)
+            raise
         try:
             remove_run(result["run"])
         except OSError as cleanup_error:
@@ -1559,7 +1562,8 @@ def _prepare_group(
     `record` before its lines are printed. Returns whether any failed. A pull request whose preparation raises
     anything but an interruption fails alone, named with its error, and its type when it is not one prepare expects,
     so one that always raises is reported and dropped rather than met again by every later call. A call that ends
-    before the group is settled removes every run it prepared and never recorded, which no list would name."""
+    after the group is prepared but before it is settled removes every run it prepared and never recorded, which no
+    list would name; an interruption while `map_in_order` still prepares the group can leave a prepared run behind."""
     failed = False
     outcomes = map_in_order(lambda item: _prepare_item(item, options, services), group, catch=(Exception,))
     settled = 0  # how many of the group's outcomes are reported, published, or left to _publish_prepared

@@ -415,25 +415,30 @@ def take_results(state: RunState) -> dict[str, Path]:
 
 def checked_results(state: RunState) -> dict[str, Path]:
     """The path finalize reads each role's result at: the copy check accepted, or, for a run no check copied, as one
-    checked by an earlier version, the result itself. A copy it cannot stat raises, never reads as no copy. An inline
-    run's results are read as themselves, whatever stands at a copy's path: its seal, which finalize verifies first,
-    holds each result, and nothing holds a copy, which another run's inline role could write."""
+    checked by an earlier version, the result itself; once a check of this version ran, every role must have the
+    copy it accepted, matching its digest, so a role it set aside, or never accepted, is refused rather than read from
+    the file its reviewer writes. A copy it cannot stat raises, never reads as no copy. An inline run's results are
+    read as themselves, whatever stands at a copy's path: its seal, which finalize verifies first, holds each result,
+    and nothing holds a copy, which another run's inline role could write."""
     if run_dispatch(state) == "inline":
         return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
-    digests = state.get("accepted", {})
+    if "accepted" not in state:  # no check of this version copied this run's results
+        return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
+    digests = state["accepted"]
     paths: dict[str, Path] = {}
     for role in state["roles"]:
         copy, digest = accepted_result(role), digests.get(role["id"])
-        present = file_presence.is_present(copy)
-        if digest is None and not present:
-            paths[role["id"]] = Path(role["result_file"])
-        elif digest is None or not present or _sha256(copy) != digest:
+        if digest is None:
+            raise PipelineError(
+                f"{state['selector']} {role['id']}: check has accepted no result of this role; run check, and rerun "
+                "the role for any RETRY it prints"
+            )
+        if not file_presence.is_present(copy) or _sha256(copy) != digest:
             raise PipelineError(
                 f"{state['selector']} {role['id']}: {copy}, the copy of its result check accepted, changed or is gone "
                 "since check; run check again"
             )
-        else:
-            paths[role["id"]] = copy
+        paths[role["id"]] = copy
     return paths
 
 
@@ -441,6 +446,12 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     verify_reviewer(state)  # before any result counts
     results = take_results(state)
     errors = role_errors(run, state, results)
+    if run_dispatch(state) != "inline":
+        # A result that appeared after take_results found none was judged as its reviewer may still write it, with no
+        # copy for finalize to read, so its role is set aside like any other result check cannot accept.
+        for role in state["roles"]:
+            if role["id"] not in errors and role["id"] not in state.get("accepted", {}):
+                errors[role["id"]] = "result file appeared while check ran, after it looked for one; rerun the role"
     errors.update(unguarded_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
     retry: list[RunRole] = []
     failed: dict[str, str] = {}
