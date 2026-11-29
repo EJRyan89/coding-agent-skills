@@ -208,6 +208,32 @@ class RefusalTests(unittest.TestCase):
             with self.subTest(block=block):
                 self.assertEqual(expected, parse(block).value("key"))
 
+    def test_a_hash_after_a_blank_yaml_reads_as_text_is_refused_rather_than_read_as_a_comment(self) -> None:
+        # YAML's blanks before a comment are a space and a tab. U+0085, U+00A0, U+2003, and U+3000 are text to it, so a
+        # line whose `#` follows one starts or goes on with a value, where str.strip would make it a comment.
+        for blank in ("\u0085", "\u00a0", "\u2003", "\u3000"):
+            for block in (
+                f"key:\n  {blank}# Use it when asked.",
+                f"key:\n  - a\n  {blank}# between\n  - b",
+                f"key: {blank}# x",
+                f"key: foo\n  {blank}# x",
+            ):
+                with (
+                    self.subTest(block=block),
+                    self.assertRaisesRegex(FrontmatterError, "^key: .*a `#` after a blank YAML reads as text"),
+                ):
+                    parse(block).value("key")
+        # The nearest forms each reader reads: a `#` after spaces and a tab, and one inside a value's text.
+        cases = {
+            "key:\n  \t# Use it when asked.\n  value": "value",
+            "key:\n  - a\n  \t# between\n  - b": ["a", "b"],
+            "key: foo\n   # x": "foo",
+            "key: foo\u00a0# x": "foo\u00a0# x",
+        }
+        for block, expected in cases.items():
+            with self.subTest(block=block):
+                self.assertEqual(expected, parse(block).value("key"))
+
     def test_a_comment_at_column_0_after_a_value_ends_it_before_the_next_key(self) -> None:
         document = parse("first: |\n  one\n# ends the block\nsecond: two\n# ends the plain value\nthird:\n  - x")
         self.assertEqual(

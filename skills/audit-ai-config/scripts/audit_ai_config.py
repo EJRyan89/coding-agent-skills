@@ -1056,7 +1056,8 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
         line = lines[index]
         index += 1
         number = index
-        if not line.strip() or line.lstrip().startswith("#"):
+        # YAML reads a line as a comment only where its `#` follows spaces and tabs.
+        if not line.strip() or line.lstrip(" \t").startswith("#"):
             continue
         match = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*?)\s*$", line)
         if not match:
@@ -1114,7 +1115,7 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
     content = [
         (offset, line)
         for offset, line in enumerate(body, start=1)
-        if line.strip() and not line.lstrip().startswith("#")
+        if line.strip() and not line.lstrip(" \t").startswith("#")
     ]
     if not content and (not inline or inline[0] not in "\"'["):
         return inline, None

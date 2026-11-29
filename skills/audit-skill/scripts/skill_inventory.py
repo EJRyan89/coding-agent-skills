@@ -1248,7 +1248,8 @@ def fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
             lines = [(index, fence.content(body[index])) for index in fence.body()]
         for index, text in continued_commands(lines) if label in BACKSLASH_FENCES else lines:
             command = COMMAND_JOIN.sub("", text.strip())
-            if command and not command.startswith("#"):
+            # A line is a comment only where its `#` follows Bash's and PowerShell's blanks, spaces and tabs.
+            if command and not text.lstrip(" \t").startswith("#"):
                 commands.append((start + index + 1, command))
     return commands
 
@@ -3031,7 +3032,9 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
         return bash_facts(text)
     facts = ScriptFacts()
     for number, line in enumerate(text_lines(text), start=1):
-        if line.lstrip().startswith("#"):
+        # PowerShell reads a line as a comment only where its `#` follows spaces and tabs, never the file, group, or
+        # record separators str.lstrip also skips.
+        if line.lstrip(" \t").startswith("#"):
             continue
         facts.words.update(ANY_STATUS_WORD.findall(line))
         for match in SHELL_PRINT.finditer(line):
