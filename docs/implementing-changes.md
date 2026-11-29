@@ -112,9 +112,14 @@ A guard, gate, verdict, count, or measurement has a test in which its evidence n
 
 A defect or drift found after its change merged is an instance of a pattern in the [lessons catalogue](lessons.md).
 The pull request that fixes it cites the pattern it violated and runs that pattern's **Search for** forms across the
-repository, fixing each hit or filing it, which is the sibling search the fix names; when no pattern covers the
-defect, the pull request adds one, with its rule, any mechanism that applies it, the guard that refuses it or the reason
-no guard can yet, and the forms to search for. A fix that adds a mechanism or a guard adds it to its pattern.
+repository, which is the sibling search the fix names, deciding each hit as [Pull requests](#pull-requests) says; when
+no pattern covers the defect, the pull request adds one, with its rule, any mechanism that applies it, the guard that
+refuses it or the reason it has none, and the forms to search for. The fix always leaves a regression test that fails
+with it reverted. It leaves a new guard, a validation policy, a reader, or another mechanism, only for a defect class
+that has escaped at least twice or one that reaches a user, and the pull request that proposes one states what it
+stops and what it costs to keep, its parser, its fixtures, and its false positives, for the maintainer to approve as a
+standing rule ([Decisions](design.md#decisions)); a pattern with no guard names its reason under **No guard**. A fix
+that adds a mechanism or a guard adds it to its pattern.
 Validation fails a pattern with no search, one with neither a guard nor the reason no guard can yet, whatever
 mechanism it names, a prompt pattern that names no prompt, and each prompt, mechanism, or guard that does not
 resolve. A course-correction a prompt caused, such as a check named without its command or a rule the followed prompt
@@ -332,9 +337,18 @@ the same construct elsewhere, as the pattern of the [lessons catalogue](lessons.
 hit, fixed here, filed as #N, or not a sibling and why; a sibling filed as #N is a bug written from the bug template,
 its `## Introduced` section filled as the template's comment asks and filed with `--label bug` and the origin label
 that comment names, since `--body-file` applies none of the template's labels. A fix that reaches one instance of a construct
-leaves its twin wrong, and the author, with the code in hand, is the one placed to look. It is the author's judgment,
+leaves its twin wrong, and the author, with the code in hand, is the one placed to look. A sibling whose fix is
+mechanical, the same flawed form in another place, is fixed in the same pull request; one whose fix changes a design or
+needs a larger rework is filed as an issue of its own. It is the author's judgment,
 never an automated result, and no check reads it: `review-repository`'s `sibling-search` reviewer holds the search
 against a change to a script.
+
+A fix stays narrow. It adds no allowance: whatever lets more through, a read allowance, a narrower refusal, or a
+reader learning a new form, is a change of its own, with its own adversarial check. It states whether it fails open or
+closed, with a test for each, and fails closed by default at a trust boundary or a write. A reader of another
+program's language, such as the Bash grammar, the PowerShell reader, the hub guard, or a command reader, keeps the
+forms it reads and refuses the rest; it learns a new form only when a skill this repository ships writes that form, and
+any other crafted form is a stated limit in its contract. [Decisions](design.md#decisions) gives the reasons.
 
 A `fix` pull request also fills the body's `## Forms considered` section, which the template holds: the construct the
 fix corrects and the catalogue its spellings come from, such as builtins, options, binding modes, import forms,
@@ -375,6 +389,10 @@ blocks a merge.
 The author answers the report. A SHOULD FIX needs a disposition: fixed, which the pull request's next review judges
 `addressed`, or not applicable, recorded with its reason through `flag-review-finding` against that finding. A MUST
 FIX is answered the same way while its kind is report-only, and a SUGGESTION needs no answer.
+
+A pull request that reaches a trust boundary is also read by Codex, a reviewer of a second model family, beside its
+adversarial check: headless and read-only in a throwaway clone, as [Outside review](releasing.md#outside-review) runs
+it. Its findings are answered as a review's are.
 
 A kind of finding is one of the reviewer manifest's `finding_categories`, and its acceptance rate is read from a
 `review-insights` report over this repository: the `REVIEWER` rows of that category's `RECOMMENDATION` count the
