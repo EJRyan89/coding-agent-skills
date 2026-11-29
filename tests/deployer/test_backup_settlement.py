@@ -36,6 +36,8 @@ class Row:
 
     retain: bool
     changed: bool = False
+    # Whether the copy holds a sourceless .pyc, which its hash leaves out (hashing.left_out).
+    left_out: bool = False
     # What goes wrong while settling it: "stat" for a hash that cannot be read, "occupied" for something already at
     # the copy's place under .backups, "hold" for a copy that cannot be renamed to its deletion name, as Windows refuses
     # for a folder holding a file another program has open, "remove" for a deletion that fails partway, and "kill" for
@@ -59,6 +61,12 @@ ROWS = {
     ),
     "kept, its place taken": Row(
         retain=True, fault="occupied", ends="beside", warnings=("alpha's previous copy is kept at",)
+    ),
+    "unkept unchanged, holding what its hash leaves out": Row(
+        retain=False, left_out=True, warnings=("alpha's previous copy holds local.pyc, which the deployer's",)
+    ),
+    "unkept unchanged, holding what its hash leaves out, its place taken": Row(
+        retain=False, left_out=True, fault="occupied", ends="beside", warnings=("alpha's previous copy is kept at",)
     ),
     "unkept unchanged, held open": Row(
         retain=False, fault="hold", ends="beside", warnings=("alpha's previous copy could not be deleted, so it stays",)
@@ -93,6 +101,8 @@ class SettlementTests(DeployerTestCase):
         self.write(self.transient / "SKILL.md", PREVIOUS)
         # A second file, so a deletion stopped after the first leaves part of the copy.
         self.write(self.transient / "notes.md", PREVIOUS)
+        if row.left_out:
+            (self.transient / "local.pyc").write_bytes(b"\x00user bytecode")
         entry = backup_entry("alpha", hashing.hash_path(self.transient), row.retain, RUN)
         if row.changed:
             self.write(self.transient / "SKILL.md", CHANGED)
@@ -157,6 +167,7 @@ class SettlementTests(DeployerTestCase):
                 warnings += recovered
             if self.transient.exists():
                 ends = "beside"
+                self.assertEqual(row.left_out, (self.transient / "local.pyc").exists())
             elif self.deletion.exists():
                 ends = "deleting"
                 self.assertFalse((self.deletion / "SKILL.md").exists())
@@ -164,6 +175,7 @@ class SettlementTests(DeployerTestCase):
                 ends = "kept"
                 content = CHANGED if row.changed else PREVIOUS
                 self.assertEqual(content, (self.destination / "SKILL.md").read_text(encoding="utf-8"))
+                self.assertEqual(row.left_out, (self.destination / "local.pyc").exists())
             else:
                 ends = "deleted"
         finally:
