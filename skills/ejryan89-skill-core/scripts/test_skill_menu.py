@@ -64,6 +64,7 @@ def test_the_plan_names_the_default_plugin_each_opt_in_plugin_and_each_item_left
         "PYTHON": "python",
         "REPOS_ROOT": "${user_config.repos_root}",
         "REPO_CLEANUP_REGENERABLE": "",
+        "REPO_CLEANUP_REGENERABLE_FILES": "",
         "REPO_CLEANUP_PROTECTED": "",
     }
     closures, left_out = skill_menu.plugin_plan(menu())

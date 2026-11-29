@@ -335,7 +335,7 @@ class ConfigurationRemedyTests(RemedyTestCase):
         self.assert_refusal(self.deploy_fails("--all", pattern="does not match source.json").output, message, RESET)
         # configure reads the same file, so only the remedy's --reset gets past it.
         self.assert_refusal(self.configure().output, message, RESET)
-        self.assertEqual(0, self.configure("--reset", stdin=f"{forward(self.repos)}\n\n\n\n").code)
+        self.assertEqual(0, self.configure("--reset", stdin=f"{forward(self.repos)}\n\n\n\n\n").code)
         self.deploy_ok("--all")
 
     def test_unrecognized_key_names_configure_which_drops_it(self) -> None:
@@ -442,7 +442,7 @@ class RefusalStepTests(RemedyTestCase):
         self.make_source_json()
         self.make_skill("alpha", "Test")
         missing = self.root / "missing"
-        result = self.configure(stdin=f"{forward(missing)}\n\n\n\n")
+        result = self.configure(stdin=f"{forward(missing)}\n\n\n\n\n")
         self.assertEqual(1, result.code, result.output)
         self.assert_refusal(
             result.output,

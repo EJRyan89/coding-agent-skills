@@ -352,15 +352,16 @@ class ConfigurationRoundTripTests(DeployerTestCase):
         # example, and every character its allowlist takes; configure refuses the rest before it writes.
         folders = ("repos", "Repos Root (main) @x.y_z-1")
         regenerable = ("-", ".venv .tox=tox.ini,setup.cfg", "*.tmp a/b=c,d e.f_g-h")
+        files = ("-", "coverage.xml .DS_Store", "a.b_c-d e")
         protected = ("-", "hotfix/ support/", "a.b_c-d/e f")
         self.make_source_json()
-        for folder, channel, regenerated, kept in itertools.product(
-            folders, ("release", "main"), regenerable, protected
+        for folder, channel, regenerated, named, kept in itertools.product(
+            folders, ("release", "main"), regenerable, files, protected
         ):
-            with self.subTest(folder=folder, channel=channel, regenerable=regenerated, protected=kept):
+            with self.subTest(folder=folder, channel=channel, regenerable=regenerated, files=named, protected=kept):
                 repos = self.root / folder
                 repos.mkdir(exist_ok=True)
-                answers = [forward(repos), channel, regenerated, kept]
+                answers = [forward(repos), channel, regenerated, named, kept]
                 result = self.configure(stdin="".join(f"{answer}\n" for answer in answers))
                 self.assertEqual(0, result.code, result.output)
                 expected = {
@@ -371,12 +372,12 @@ class ConfigurationRoundTripTests(DeployerTestCase):
                 expected.update(
                     {
                         key: value
-                        for key, value in zip(config.OPTIONAL_VARIABLES, (regenerated, kept), strict=True)
+                        for key, value in zip(config.OPTIONAL_VARIABLES, (regenerated, named, kept), strict=True)
                         if value != "-"
                     }
                 )
                 self.assertEqual(expected, config.read(self.config_file(), SOURCE_ID))
                 saved = self.config_file().read_bytes()
-                rerun = self.configure(stdin="\n\n\n\n")
+                rerun = self.configure(stdin="\n\n\n\n\n")
                 self.assertEqual(0, rerun.code, rerun.output)
                 self.assertEqual(saved, self.config_file().read_bytes())

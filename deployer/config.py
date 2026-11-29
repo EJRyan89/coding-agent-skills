@@ -32,6 +32,7 @@ CONFIGURED_VARIABLES: dict[str, str] = {
     "REPOS_ROOT": ALLOW_PATH,
     "UPDATE_CHANNEL": "[a-z]",
     "REPO_CLEANUP_REGENERABLE": "[A-Za-z0-9 ._*=,/-]",
+    "REPO_CLEANUP_REGENERABLE_FILES": "[A-Za-z0-9 ._-]",
     "REPO_CLEANUP_PROTECTED": "[A-Za-z0-9 ._/-]",
 }
 DIRECTORY_VARIABLES = ("REPOS_ROOT",)
@@ -39,7 +40,7 @@ DIRECTORY_VARIABLES = ("REPOS_ROOT",)
 # both held to.
 CHOICE_VARIABLES: dict[str, tuple[str, ...]] = {"UPDATE_CHANNEL": ("release", "main")}
 # The configured variables an empty value answers, meaning none, rather than leaving unset.
-OPTIONAL_VARIABLES = ("REPO_CLEANUP_REGENERABLE", "REPO_CLEANUP_PROTECTED")
+OPTIONAL_VARIABLES = ("REPO_CLEANUP_REGENERABLE", "REPO_CLEANUP_REGENERABLE_FILES", "REPO_CLEANUP_PROTECTED")
 # The value a configuration without the key takes, so a configuration saved before the key existed needs no change.
 DEFAULTS: dict[str, str] = {"UPDATE_CHANNEL": "release", **dict.fromkeys(OPTIONAL_VARIABLES, "")}
 PROMPTS: dict[str, str] = {
@@ -48,6 +49,8 @@ PROMPTS: dict[str, str] = {
     "REPO_CLEANUP_REGENERABLE": "ignored directories repo-cleanup may delete with a worktree, besides the ones it "
     "ships with, separated by spaces: a directory, or a directory, an equals sign, and the project files one of which "
     "must sit beside it, such as .venv .tox=tox.ini,setup.cfg",
+    "REPO_CLEANUP_REGENERABLE_FILES": "ignored files repo-cleanup may delete with a worktree, besides the ones it "
+    "ships with, separated by spaces: each a file name, matched exactly in any folder, such as coverage.xml .DS_Store",
     "REPO_CLEANUP_PROTECTED": "branch prefixes repo-cleanup never deletes, besides the ones it ships with, separated "
     "by spaces, such as hotfix/ support/",
 }
