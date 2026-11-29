@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import itertools
+import os
 import re
 import tempfile
 import unittest
@@ -34,6 +35,7 @@ from bash_syntax import (
 )
 from job_pool import refuse_termination, run_process
 from path_containment import posix_within
+from shell_home import user_modules_environment
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, program_lines
 from toolchain import (
     VALIDATION_FLOORS,
@@ -557,7 +559,11 @@ def script_analyzer_check(root: Path, files: list[Path]) -> None:
         [{"path": str(target.path) if target.path else None, "text": target.text} for target in targets],
         "PSSA_TARGETS",
         "PSScriptAnalyzer could not run",
-        {"PSSA_FLOOR": tools.format_version(VALIDATION_FLOORS["PSScriptAnalyzer"])},
+        # The data folder the shell's pwsh reads, so a module installed for the current user loads (shell_home.py).
+        {
+            "PSSA_FLOOR": tools.format_version(VALIDATION_FLOORS["PSScriptAnalyzer"]),
+            **user_modules_environment(os.environ),
+        },
     )
     if findings:
         reported = [

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import sysconfig
@@ -16,6 +17,7 @@ import file_presence
 import json_reader
 import json_writer
 from job_pool import Terminated, refuse_termination, run_process
+from shell_home import user_modules_environment
 from text_lines import program_lines, text_lines
 from validation_support import REPOSITORY_ROOT, continued_lines, find_fences, markdown_section, repository_files
 
@@ -84,10 +86,12 @@ MODULE_VERSION = re.compile(r"\s*ModuleVersion\s*=\s*['\"]([0-9.]+)['\"]", re.IG
 def find_psscriptanalyzer() -> str | None:
     """The manifest of the newest PSScriptAnalyzer pwsh can load, or None when pwsh lists none.
 
-    Raises Terminated when pwsh was ended before it wrote anything, which says nothing about the module.
+    pwsh is given the data folder of the shell that started the run (shell_home.py), so it lists a module installed
+    for the current user while a suite's git runs in a temporary home. Raises Terminated when pwsh was ended before it
+    wrote anything, which says nothing about the module.
     """
     probe = [find_powershell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", NEWEST_SCRIPT_ANALYZER]
-    result = platform_support.run_tool(probe)
+    result = platform_support.run_tool(probe, user_modules_environment(os.environ))
     refuse_termination(probe, result.returncode, result.output)
     lines = [line.strip() for line in program_lines(result.output) if line.strip()]
     found = lines[-1] if result.returncode == 0 and lines else ""
