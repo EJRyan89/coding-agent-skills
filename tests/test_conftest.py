@@ -250,6 +250,15 @@ class IsolatedGitTests(unittest.TestCase):
                     self.assertEqual(str(shell_home), os.environ[SHELL_HOME_VARIABLE])
                 self.assertNotIn(SHELL_HOME_VARIABLE, os.environ)
 
+    def test_the_shells_data_folder_is_kept_for_pwsh(self) -> None:
+        # pwsh on macOS and Linux reads the modules installed for the user under XDG_DATA_HOME ahead of the home, so
+        # a data folder the shell names reaches it unchanged; git never reads the variable. Beside KEPT rather than in
+        # it, since a line added above run_child would move the start of pytest suite_discovery.py names by its line.
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "data home"}):
+            with isolated_git():
+                self.assertEqual("data home", os.environ.get("XDG_DATA_HOME"))
+            self.assertEqual("data home", os.environ.get("XDG_DATA_HOME"))
+
     def test_a_shell_without_a_home_names_none(self) -> None:
         with mock.patch.dict(os.environ):
             os.environ.pop("HOME", None)

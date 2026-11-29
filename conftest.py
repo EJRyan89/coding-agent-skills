@@ -35,9 +35,10 @@ Variables git reads that stay as the shell gave them, and why: `EDITOR` and `VIS
 `PAGER`, since git pages only to a terminal and a suite captures its output; `EMAIL`, since `user.email` is set;
 `HOMEDRIVE`, `HOMEPATH`, and `USERPROFILE`, which git reads only without `HOME`, and the last of which also places the
 profile folder where per-user installs such as PowerShell's modules live on Windows, so a suite still finds the tools it
-runs; `XDG_DATA_HOME`, which git never reads and pwsh on macOS and Linux reads ahead of the home; and
-`SSH_ASKPASS` and the proxy variables, since no suite reaches a network remote and no credential helper is configured.
-A suite whose code writes under the profile folder gives that code a temporary home itself, as the deployer suites do.
+runs; and `SSH_ASKPASS` and the proxy variables, since no suite reaches a network remote and no credential helper is
+configured. `XDG_DATA_HOME`, which git never reads, stays as the shell gave it too, since pwsh on macOS and Linux reads
+the modules installed for the user under it ahead of the home. A suite whose code writes under the profile folder gives
+that code a temporary home itself, as the deployer suites do.
 
 A test reads the home its git uses as `self.git_home` on a test case, or through the `git_home` fixture.
 tests/validation/suite_discovery.py holds that these fixtures exist here, autouse, and that no suite or other
