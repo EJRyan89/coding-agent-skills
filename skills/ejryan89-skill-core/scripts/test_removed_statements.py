@@ -234,3 +234,11 @@ class StatedTests(unittest.TestCase):
         files, _ = read_files(changed("docs/guide.md", ["+one"], start=10**10), ROOT)
         with self.assertRaisesRegex(ValueError, "a hunk header numbers its lines past any file's: @@ -10000000000"):
             statements.added_lines(files[0])
+
+    def test_a_script_is_named_by_its_whole_file_name(self) -> None:
+        word = statements.Statement("word", "STALE", "deployer/config.py")
+        text = "`review_config.py` prints STALE.\n`config.pyc` prints STALE.\n"
+        self.assertEqual([], statements.stated(text, [word]))
+        self.assertEqual(
+            [(1, word)], statements.stated("`deployer/config.py` prints STALE.\n`config.py` too.\n", [word])
+        )

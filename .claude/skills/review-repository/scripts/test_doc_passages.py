@@ -479,6 +479,34 @@ class ConditionTests(unittest.TestCase):
         diff = changed("tests/fixtures/repo/tools/planted.py", ("", ['-print("PLANTED_WORD")', '+print("OTHER_WORD")']))
         self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
 
+    def test_a_deleted_script_s_option_and_word_a_guide_keeps_are_named(self) -> None:
+        # A deleted file has no head to read: its new text is empty, so each option and word it removed is gone.
+        self.document("docs/guide.md", "Run sweep.py with --dry-run.\nIt prints NOT_READY.\n")
+        diff = (
+            "diff --git a/tools/sweep.py b/tools/sweep.py\ndeleted file mode 100644\n--- a/tools/sweep.py\n"
+            '+++ /dev/null\n@@ -1,2 +0,0 @@\n-    parser.add_argument("--dry-run")\n-    print("NOT_READY")\n'
+        )
+        code, out, written = self.run_condition(diff)
+        self.assertEqual((0, "PASSAGES 0 given=0 excluded=0\nSTATEMENTS 2 given=2\n"), (code, out))
+        self.assertEqual(
+            "STATEMENT docs/guide.md:1 states option --dry-run (removed from tools/sweep.py)\n"
+            "Run sweep.py with --dry-run.\n\n"
+            "STATEMENT docs/guide.md:2 states word NOT_READY (removed from tools/sweep.py)\nIt prints NOT_READY.\n",
+            written,
+        )
+
+    def test_a_file_renamed_out_of_the_fixtures_states_nothing(self) -> None:
+        # Its old side was a fixture, another repository's tree, so what it stopped printing is no statement here.
+        self.document("docs/fixtures.md", "planted.py prints PLANTED_WORD.\n")
+        self.document("tools/planted.py", 'print("OTHER_WORD")\n')
+        diff = (
+            "diff --git a/tests/fixtures/repo/tools/planted.py b/tools/planted.py\n"
+            "rename from tests/fixtures/repo/tools/planted.py\nrename to tools/planted.py\n"
+            "--- a/tests/fixtures/repo/tools/planted.py\n+++ b/tools/planted.py\n"
+            '@@ -1 +1 @@\n-print("PLANTED_WORD")\n+print("OTHER_WORD")\n'
+        )
+        self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
+
     def test_the_statements_are_bounded_and_the_rest_named(self) -> None:
         count = doc_passages.MAX_STATEMENTS + 2
         self.document("docs/guide.md", "".join(f"Call run_check, step {index}.\n" for index in range(count)))

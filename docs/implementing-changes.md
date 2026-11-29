@@ -93,10 +93,11 @@ file's old path, a removed public identifier in more than one part, a long optio
 upper-case word, and an `Exit status:` code. It searches `docs/`, `agents/`, `.github/`, the top-level Markdown, every
 `SKILL.md` and `references/` file, and the docstrings of every Python file but a suite. It leaves out the fixtures, the
 runtime-prompt samples, the upgrade notes, the evaluation results, and every line the change adds. Each line that still
-states one prints as `STATEMENT <file>:<line> <kind> <text> <changed file>`, and nothing prints when none does. A hit is
-the author's to judge and never changes the result: update the line, or leave history and another thing of the same name
-as they are. The `documentation-drift` reviewer is given the same lines of the documents it searches, so a hit left
-unjudged is judged again in review.
+states one prints as `STATEMENT <file>:<line> <kind> <text> <changed file>`, and nothing prints when none does; an
+`UNSWEPT <path> <why>` line names a changed path the diff reader refuses, whose statements are then searched for by
+hand. A hit is the author's to judge and never changes the result: update the line, or leave history and another thing
+of the same name as they are. The `documentation-drift` reviewer is given the hits in the documents it searches, up to a
+bound, so a hit left unjudged there is judged again in review.
 
 `--changed`, from the files changed since `origin/main`, committed, uncommitted, or untracked, selects the policy checks, the static checks that read the kinds of file changed (for Python, the format,
 lint, and type checks), and the suites the change reaches: a changed suite, a suite that imports a changed module

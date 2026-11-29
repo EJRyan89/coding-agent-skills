@@ -2,15 +2,17 @@
 
 implement-change's `local_checks.py` sweeps the repository's text for them before a push, and review-repository's
 `doc_passages.py`, the documentation-drift route's condition, gives its reviewer each document line that states one, so
-the author and the reviewer read the same list. A line that states one is for its reader to judge: the old statement may
-be history, or another thing's of the same name.
+the author and the reviewer read hits of the same statements, the reviewer's only in the documents its condition reads.
+A line that states one is for its reader to judge: the old statement may be history, or another thing's of the same
+name.
 
 The extraction is conservative: a statement it misses is left to review and the audits, but one it gives wrongly would
 make a sweep nobody reads. It reads only the removed lines of a changed file that is not a suite, by suite_names'
 rule, and gives the following; a caller leaves out the files whose statements are no one's to keep, such as
 another repository's tree a test reads:
 
-    path        a deleted or renamed file's old path, whole
+    path        a deleted or renamed file's old path, whole, when the diff names it on a `---` or `rename from`
+                line
     identifier  a top-level `def` or `class` a removed Python line opens, of a public name in more than one part (an
                 inner `_` or an inner capital, as `run_check` or `FileDiff`), so a removed `render` does not match
                 every sentence that says render, and only when no added line of the diff defines the name again at
@@ -27,7 +29,13 @@ A text states an identifier only where it is not an attribute (`path.read_text` 
 where no folder precedes it (`.github/SECURITY.md` is another file than `SECURITY.md`, a link's `../` is none). An
 option, a word, and an exit code are a script's, so a text states one only when it also names that script's file
 name anywhere, and an exit code only where it says `exit <code>`, `exits <code>`, `exit status <code>`, or
-`exit code <code>`. A changed file whose new text cannot be read gives no option and no word.
+`exit code <code>`. A text names a script by its whole file name, never as the end of a longer one
+(`review_config.py` does not name `config.py`). A changed file whose new text cannot be read gives no option
+and no word.
+
+Stated limits, each a form the sweep does not see: a deleted binary or empty file, for which git prints no `---`
+line, so unified_diff reads no path for it; a path unified_diff refuses, which its caller names instead; and a
+file name that is not UTF-8, which no text's line matches.
 """
 
 from __future__ import annotations
@@ -46,7 +54,6 @@ from unified_diff import FileDiff
 PATH, IDENTIFIER, OPTION, WORD, EXIT = "path", "identifier", "option", "word", "exit"
 # The kinds a text states only where it also names the changed script.
 SCRIPT_KINDS = frozenset({OPTION, WORD, EXIT})
-# Trees of other repositories, which a review reads as inputs, so a path there is no statement of this repository's.
 TOP_DEFINITION = re.compile(r"^(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
 # A name in more than one part: an inner underscore, or a capital after a lower-case letter or a digit.
 MULTI_PART = re.compile(r"[a-z0-9]_[A-Za-z0-9]|[a-z0-9][A-Z]")
@@ -210,7 +217,11 @@ def stated(text: str, found: Sequence[Statement], skipped: frozenset[int] = froz
     """Each line of `text` that states one of `found`, by its number from 1, once for each statement it states, in the
     order of `found`; a line in `skipped`, such as one the change itself adds, is left out. An option, a word, or an
     exit code counts only in a text that names its script's file name."""
-    named = {statement.script: statement.script in text for statement in found if statement.kind in SCRIPT_KINDS}
+    named = {
+        statement.script: re.search(rf"(?<![\w.-]){re.escape(statement.script)}(?![\w-])", text) is not None
+        for statement in found
+        if statement.kind in SCRIPT_KINDS
+    }
     patterns = [
         (statement, statement.pattern())
         for statement in found

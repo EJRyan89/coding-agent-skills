@@ -552,6 +552,38 @@ class StatementSweepTests(ClonedRepository):
         self.write("tests/fixtures/repo/tools/planted.py", 'print("OTHER_WORD")\n')
         self.assertEqual([], self.statements()[1])
 
+    def test_a_deleted_script_s_statements_are_each_named_where_a_document_keeps_them(self) -> None:
+        # A deleted file's new text is empty, so each option and word its removed lines held is a statement.
+        git(self.root, "rm", "--quiet", "tools/sweep.py")
+        found = [line for line in self.statements()[1] if line.startswith("STATEMENT docs/guide.md:")]
+        self.assertEqual(
+            [
+                "STATEMENT docs/guide.md:3 path tools/sweep.py tools/sweep.py",
+                "STATEMENT docs/guide.md:3 option --dry-run tools/sweep.py",
+                "STATEMENT docs/guide.md:5 exit 3 tools/sweep.py",
+                "STATEMENT docs/guide.md:5 word NOT_READY tools/sweep.py",
+                "STATEMENT docs/guide.md:7 identifier run_check tools/sweep.py",
+            ],
+            found,
+        )
+
+    def test_a_path_the_diff_reader_refuses_is_named_unswept(self) -> None:
+        diff = "diff --git a/x b/x\nrename from ../outside.py\nrename to tools/inside.py\n"
+        diff += "diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n"
+        diff += "@@ -14 +14 @@\n-def run_check(parser, path):\n+def run_checks(parser, path):\n"
+        with mock.patch.object(local_checks, "change_diff", return_value=diff):
+            code, lines = self.run_script()
+        self.assertEqual(0, code)
+        self.assertEqual(
+            [
+                self.base_line(),
+                "UNSWEPT ../outside.py a path the diff reader refuses, so its statements were not read",
+                "STATEMENT docs/guide.md:7 identifier run_check tools/sweep.py",
+                "STATEMENT skills/alpha/SKILL.md:3 identifier run_check tools/sweep.py",
+            ],
+            lines[:4],
+        )
+
     def test_a_diff_git_cannot_give_is_a_failure_before_any_run(self) -> None:
         def runner(command: Sequence[str], timeout: float) -> GitResult:
             if "--merge-base" in command:

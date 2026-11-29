@@ -29,14 +29,14 @@ The sweep reads the change since the merge base with the base, committed and unc
 gives it, through ejryan89-skill-core's `unified_diff.read_files`, and takes from it each statement
 ejryan89-skill-core's `removed_statements.py` names: a deleted or renamed file's old path, a removed public identifier
 in more than one part, a long option a script declares, a printed upper-case word, and an `Exit status:` code, each as
-that module says, the very list the documentation-drift reviewer is given. It searches, with one `git grep` for their
-fixed strings, the tracked text under `docs/`, `agents/`, and `.github/`, the Markdown at the top, every `SKILL.md` and
-file under a `references/` folder, and the docstrings of every Python file but a suite, leaving out SWEEP_LEFT_OUT: the
-fixtures, which are other repositories, the runtime-prompt samples, which their tool writes again, and the upgrade notes
-and evaluation results, which are records. A line the change itself adds is left out. Each line that still states one is
-a STATEMENT line for the author to judge, never a failure: the old statement may be history or another thing's of the
-same name. A file it cannot read is a FAILED line, never one that states nothing; a Python file that does not parse
-gives no hit, since only its docstrings are read.
+that module says, the statements the documentation-drift reviewer's hits are taken from too. It searches, with one `git
+grep` for their fixed strings, the tracked text under `docs/`, `agents/`, and `.github/`, the Markdown at the top, every
+`SKILL.md` and file under a `references/` folder, and the docstrings of every Python file but a suite, leaving out
+SWEEP_LEFT_OUT: the fixtures, which are other repositories, the runtime-prompt samples, which their tool writes again,
+and the upgrade notes and evaluation results, which are records. A line the change itself adds is left out. Each line
+that still states one is a STATEMENT line for the author to judge, never a failure: the old statement may be history or
+another thing's of the same name. A file it cannot read is a FAILED line, never one that states nothing; a Python file
+that does not parse gives no hit, since only its docstrings are read.
 
 Every line of its own is one fact:
 
@@ -45,6 +45,9 @@ Every line of its own is one fact:
                                     a line that may still state what the change renamed or removed: its kind (path,
                                     identifier, option, word, or exit), the old text, and the changed file it was
                                     removed from; nothing is printed when no line does
+    UNSWEPT <path> <why>            a changed path the diff reader refuses as one that could name a file outside
+                                    the checkout, so the sweep read no statement from it; printed before the
+                                    STATEMENT lines
     RUN <name> <command>            a run starting, and its command: every variable the run is given beyond this
                                     process's environment, then the interpreter and its arguments, each word quoted
                                     by `shlex.quote`, so the line run in Bash from the top of the repository starts
@@ -340,21 +343,21 @@ def swept_files(git: GitClient, top: Path, found: list[Statement]) -> list[str]:
 
 
 def statement_lines(git: GitClient, top: Path, commit: str) -> list[str]:
-    """A STATEMENT line for each line of the repository's text that may still state what the change renamed or
-    removed."""
+    """An UNSWEPT line for each changed path the diff reader refuses, whose statements are not read, then a STATEMENT
+    line for each line of the repository's text that may still state what the change renamed or removed."""
 
     def new_text(file: FileDiff) -> str:
         return "" if file.new is None else text_of(top / file.new)
 
     try:
-        files, _ = read_files(change_diff(git, top, commit), top)
+        files, refused = read_files(change_diff(git, top, commit), top)
         found = statements(files, new_text)
         added = {file.new: frozenset(added_lines(file)) for file in files if file.new is not None}
     except ValueError as exc:  # a hunk header numbering past any file, which statements.added_lines refuses
         raise PullRequestError(f"git diff: {flat_text(str(exc))}") from exc
+    lines = [f"UNSWEPT {path} a path the diff reader refuses, so its statements were not read" for path in refused]
     if not found:
-        return []
-    lines: list[str] = []
+        return lines
     for name in swept_files(git, top, found):
         text = text_of(top / name)
         skipped = added.get(name, frozenset())
