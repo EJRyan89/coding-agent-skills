@@ -3658,6 +3658,8 @@ class WithheldReadsTests(SpecialistFixture, unittest.TestCase):
         own = [
             "compat-review.prompt.md",
             "compat-review.files.txt",
+            # Its design file list, which only a role given design files has.
+            "compat-review.design-files.txt",
             "compat-review.diff",
             "compat-review.other-changes.diff",
             "compat-review.other-files.txt",

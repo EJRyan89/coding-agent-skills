@@ -3907,6 +3907,36 @@ class ProfileModelTests(PipelineFixture):
         self.assertIn(f"\nDESIGN_FILES_LIST={run / 'work' / 'generic-review.design-files.txt'}\n", prompt)
         self.assertEqual("app/report.py\n", (run / "work" / "generic-review.design-files.txt").read_text("utf-8"))
 
+    def test_validate_reviewer_counts_a_design_file_as_reviewed_though_uncovered_files_are_ignored(self) -> None:
+        # The manifest ignores uncovered files but selects added Markdown for the design pass: the pull request
+        # modifies CLAUDE.md, which no reviewer reviews, and adds docs/new.md, which the generic reviewer reviews.
+        # validate-reviewer counts what prepare plans: one file unreviewed.
+        git(self.checkout, "switch", "-c", "trusted", self.base)
+        manifest = {
+            **json.loads(json.dumps(SPECIALIST_MANIFEST)),
+            "uncovered": "ignore",
+            "design_pass": {"include": [r"\.md$"]},
+        }
+        self.write({"review/specialists.json": json.dumps(manifest)})
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "design pass, ignoring uncovered files")
+        git(self.checkout, "switch", "feature")
+        self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
+        self.push({"docs/new.md": "# New\n"})
+        code, out, err = self.run_main("validate-reviewer", "--repository", REPOSITORY, "--pull", "12")
+        self.assertEqual(0, code, err)
+        lines = out.splitlines()
+        self.assertIn(
+            "DESIGN files=1 (added files the design pass selects; the generic reviewer reviews them too)", lines
+        )
+        self.assertIn("UNREVIEWED files=1 (the manifest sets uncovered to ignore; the record lists them)", lines)
+        code, out, err = self.run_main("prepare", "--pull", SELECTOR)
+        self.assertEqual(0, code, err)
+        run = Path(out.splitlines()[0].removeprefix(f"RUN {SELECTOR} "))
+        plan = json.loads((run / "work" / "plan.json").read_text(encoding="utf-8"))
+        self.assertEqual(["CLAUDE.md"], plan["uncovered_files"])
+        self.assertEqual(["docs/new.md"], {role["id"]: role["files"] for role in plan["roles"]}["generic-review"])
+
     def test_a_size_effort_with_no_effort_to_raise_leaves_the_session_s_and_says_why(self) -> None:
         # With neither the specialist's effort nor reviewer_effort, a reviewer starts at the session's effort, which
         # no setting ranks. A size effort of low might lower it, so it is left out, and prepare and validate-reviewer

@@ -638,7 +638,8 @@ too. Beyond your instructions, review each one's design and ownership: what each
 and must release (subscriptions, event handlers, handles, disposables, threads, timers) and
 whether it releases them; whether state it shares is safe when used concurrently; and whether
 each new type, interface, and disposal earns its place. Report each issue as a finding on the
-added line it concerns, and leave line-level language issues to the specialist."""
+added line it concerns, and leave line-level language issues to the specialist that reviews
+the file, if one does."""
 READ_TOGETHER = """- Make independent reads and searches in the same turn, not one per turn: start by reading
   your instructions, the documents they name, and DIFF_FILE together."""
 NO_DELEGATION = "- Do not start sub-agents and do not invoke skills, workflows, or slash commands."
@@ -1788,7 +1789,7 @@ def role_reads(role: dict[str, Any], work: Path, request: dict[str, Any], review
     them, and the head's check runs, which every role is given. The rest of the run, whose request, description,
     comments, and other roles' prompts hold the texts it is withheld, stays out of its reach."""
     identity = role["id"]
-    own = ["prompt.md", "files.txt", "diff", "other-changes.diff", "other-files.txt", "result.json"]
+    own = ["prompt.md", "files.txt", "design-files.txt", "diff", "other-changes.diff", "other-files.txt", "result.json"]
     paths = [work / f"{identity}.{suffix}" for suffix in own]
     if "condition" in role:
         paths.append(Path(role["condition"]["file"]))

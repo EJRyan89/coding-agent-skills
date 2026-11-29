@@ -1284,6 +1284,18 @@ class SpecialistTests(PlanFixture):
         )
         self.assertEqual(1, self.effects.count(("condition", "tools/window.py")))
 
+    def test_a_design_file_a_closed_condition_skips_still_reaches_the_generic_reviewer(self) -> None:
+        # The compatibility specialist matches src/Generated/G.cs, which the pull request adds, but its condition is
+        # closed, which skips the file. The manifest's design pass still gives it to the generic reviewer, as the
+        # contract promises.
+        changed = ["src/Generated/G.cs", "README.md"]
+        self.diff(*changed)
+        result = self.build(self.reviewer(manifest(design_pass={"include": [r"\.cs$"]})))
+        [generic] = result["roles"]
+        self.assertEqual(("generic-review", changed), (generic["id"], generic["files"]))
+        self.assertEqual(["src/Generated/G.cs"], generic["design_files"])
+        self.assertEqual(1, self.effects.count(("condition", "tools/window.py")))
+
     def test_closed_conditions_and_ignored_files_allow_no_new_findings(self) -> None:
         changed = ["src/Generated/G.cs", "README.md"]
         self.diff(*changed)

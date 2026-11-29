@@ -720,7 +720,8 @@ def _routing_lines(
             + (f" effort={effort}" if effort else "")
         )
         lines.extend(f"NOTE {text}" for text in (note, effort_note) if text)
-    if design := design_files(manifest, routing.diff):
+    design = design_files(manifest, routing.diff)
+    if design:
         lines.append(
             f"DESIGN files={len(design)} (added files the design pass selects; the generic reviewer reviews them too)"
         )
@@ -730,7 +731,8 @@ def _routing_lines(
         return lines
     lines.extend(f"UNCOVERED {path}" for path in outside)
     if ignores_uncovered(manifest, changed, outside):
-        left = unreviewed(manifest, outside, routes)
+        # A design file reaches the generic reviewer whatever `uncovered` says, as prepare plans it.
+        left = [path for path in unreviewed(manifest, outside, routes) if path not in design]
         if left:
             lines.append(f"UNREVIEWED files={len(left)} (the manifest sets uncovered to ignore; the record lists them)")
     elif outside:
