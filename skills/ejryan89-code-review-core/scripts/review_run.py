@@ -185,6 +185,8 @@ class RunState(TypedDict):
     # Each file only some roles are given, such as the closing issues, with the roles given it.
     restricted: NotRequired[dict[str, list[str]]]
     seal: NotRequired[Seal]
+    # The SHA-256 of each copy check made of a role's result and accepted, which finalize verifies.
+    accepted: NotRequired[dict[str, str]]
     # Each language guidance the prompts embed, by its reference, with the file it was read from, which every later
     # step holds to the hash `adapter.source_hashes` records for that reference.
     language_guidance: NotRequired[dict[str, str]]
@@ -391,6 +393,8 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         )
     if "seal" in state:
         read["seal"] = _read_seal(state["seal"], "run.seal", identities)
+    if "accepted" in state:
+        read["accepted"] = _by_role(state["accepted"], "run.accepted", identities, _sha256_digest)
     if "language_guidance" in state:
         read["language_guidance"] = _object_of(
             state["language_guidance"], "run.language_guidance", lambda value, path: READ.string(value, path)

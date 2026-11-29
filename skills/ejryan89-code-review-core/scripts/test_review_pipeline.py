@@ -708,6 +708,28 @@ class PipelineFixture(unittest.TestCase):
         started = json.loads((Path(run) / review_run.RUN_FILE).read_text(encoding="utf-8"))["dispatched_at"][role["id"]]
         os.utime(role["result_file"], (started + seconds, started + seconds))
 
+    def entrypoint_result(self, ready: dict[str, Any], head: str) -> None:
+        """A complete repository entrypoint reviewer's result at `head`, finished five seconds after dispatch."""
+        claim(ready["roles"][0])
+        Path(ready["result_path"]).write_text(
+            json.dumps(
+                {
+                    "protocol_version": 1,
+                    "repository": REPOSITORY,
+                    "pull_number": 12,
+                    "head_sha": head,
+                    "summary": "Fine.",
+                    "reviewer": "fixture-review",
+                    "status": "complete",
+                    "findings": [],
+                    "prior_dispositions": [],
+                    "usage": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.finish_after(ready["run"], ready["roles"][0], 5)
+
     def run_main(self, *arguments: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1227,27 +1249,6 @@ class UndecodableDiffTests(PipelineFixture):
         head = git(self.checkout, "rev-parse", "HEAD")
         self.github.pulls[12] = rest_pull(12, head, self.base)
         return head
-
-    def entrypoint_result(self, ready: dict[str, Any], head: str) -> None:
-        claim(ready["roles"][0])
-        Path(ready["result_path"]).write_text(
-            json.dumps(
-                {
-                    "protocol_version": 1,
-                    "repository": REPOSITORY,
-                    "pull_number": 12,
-                    "head_sha": head,
-                    "summary": "Fine.",
-                    "reviewer": "fixture-review",
-                    "status": "complete",
-                    "findings": [],
-                    "prior_dispositions": [],
-                    "usage": None,
-                }
-            ),
-            encoding="utf-8",
-        )
-        self.finish_after(ready["run"], ready["roles"][0], 5)
 
     def test_prepare_replaces_undecodable_bytes_and_says_how_many(self) -> None:
         code, out, err = self.run_main("prepare", "--pull", SELECTOR)
@@ -1850,9 +1851,19 @@ class RetryTests(PipelineFixture):
         self.assertTrue(result.is_file())
 
 
-class CheckedResultTests(UndecodableDiffTests):
+class CheckedResultTests(PipelineFixture):
     """A reviewer may still be writing its result after wait-reviewers and check accept it, so check takes a copy of
     each result it judges and finalize records that copy, never the file as it stands later."""
+
+    def codex_run(self) -> tuple[dict[str, Any], review_run.RunRole, Path]:
+        """A run whose reviewers are Codex subagents, which no guard holds to their own result file, checked with a
+        valid result; returns it, its role, and the copy check accepted."""
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        return ready, role, review_run.accepted_result(role)
 
     def test_a_result_its_reviewer_breaks_after_check_is_recorded_as_check_accepted_it(self) -> None:
         ready = self.prepare()
@@ -1929,6 +1940,49 @@ class CheckedResultTests(UndecodableDiffTests):
         self.assertEqual(1, code)
         self.assertIn("not a file", out)
         self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
+
+    def test_check_records_the_digest_of_each_copy_it_accepts(self) -> None:
+        ready, role, copy = self.codex_run()
+        digest = hashlib.sha256(copy.read_bytes()).hexdigest()
+        self.assertEqual({role["id"]: digest}, review_run.load_run(ready["run"])["accepted"])
+
+    def test_an_unguarded_reviewer_that_rewrites_or_removes_the_copy_after_check_fails_finalize(self) -> None:
+        edited = {"model": "m", "summary": "Edited.", "findings": [], "prior_dispositions": []}
+        changes: dict[str, Callable[[Path], object]] = {
+            "rewritten": lambda copy: copy.write_text(json.dumps(edited), encoding="utf-8"),
+            "removed": lambda copy: copy.unlink(),
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                ready, role, copy = self.codex_run()
+                change(copy)
+                with self.assertRaises(review_run.PipelineError) as raised:
+                    rp.finalize(ready["run"])
+                self.assertEqual(
+                    f"{SELECTOR} {role['id']}: {copy}, the copy of its result check accepted, changed or is gone since "
+                    "check; run check again",
+                    str(raised.exception),
+                )
+                self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
+                review_run.remove_run(ready["run"])
+
+    def test_a_copy_with_no_digest_check_recorded_fails_finalize(self) -> None:
+        ready, role, _ = self.codex_run()
+        state = json.loads((ready["run"] / review_run.RUN_FILE).read_text(encoding="utf-8"))
+        del state["accepted"][role["id"]]
+        (ready["run"] / review_run.RUN_FILE).write_text(json.dumps(state), encoding="utf-8")
+        with self.assertRaisesRegex(review_run.PipelineError, "changed or is gone since check"):
+            rp.finalize(ready["run"])
+
+    def test_a_reviewer_that_removes_its_own_file_after_check_is_timed_by_the_copy(self) -> None:
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        self.finish_after(ready["run"], role, 30)
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        Path(role["result_file"]).unlink()
+        rp.finalize(ready["run"])
+        self.assertEqual(30, archived_record(self.archive, 12)["review"]["reviewers"][0]["seconds"])
 
     def test_a_run_finalized_without_a_check_records_its_result_as_it_stands(self) -> None:
         ready = self.prepare()
@@ -2652,8 +2706,9 @@ class RepositoryReviewerTests(PipelineFixture):
             ),
             encoding="utf-8",
         )
-        self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(ready["run"]))[1])
+        # Dated before check, which copies the result with its date, as a reviewer's last write precedes check.
         self.finish_after(ready["run"], ready["roles"][0], 42)
+        self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(ready["run"]))[1])
         self.assertEqual("APPROVED", rp.finalize(ready["run"])["verdict"])
         record = archived_record(self.archive, 12)
         self.assertEqual(

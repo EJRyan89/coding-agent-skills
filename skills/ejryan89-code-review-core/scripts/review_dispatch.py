@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from collections.abc import Mapping, Sequence
@@ -296,8 +297,10 @@ def unguarded_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[st
     return {role: reason for role in roles if role not in counted and not claimed(run, role)}
 
 
-def reviewer_seconds(state: RunState) -> dict[str, int]:
-    """Whole seconds from each role's dispatch to the last write of its result; untimed roles are left out.
+def reviewer_seconds(state: RunState, results: Mapping[str, Path] | None = None) -> dict[str, int]:
+    """Whole seconds from each role's dispatch to the last write of its result; untimed roles are left out. Each
+    result is dated at the path `results` names for its role, as finalize reads check's copy, which check dates as the
+    result it copied, so a reviewer that removes or rewrites its own file after check changes nothing.
 
     Windows dates a file from a coarser clock than the one dispatch reads, so a result written at once can carry an
     mtime a few milliseconds early: under a second early counts as zero. A second or more early is a result written
@@ -308,7 +311,7 @@ def reviewer_seconds(state: RunState) -> dict[str, int]:
         started = state.get("dispatched_at", {}).get(role["id"])
         if started is None:
             continue
-        elapsed = Path(role["result_file"]).stat().st_mtime - started
+        elapsed = (results or {}).get(role["id"], Path(role["result_file"])).stat().st_mtime - started
         if elapsed > -1:
             seconds[role["id"]] = max(0, round(elapsed))
     return seconds
@@ -386,6 +389,7 @@ def take_results(state: RunState) -> dict[str, Path]:
     if run_dispatch(state) == "inline":
         return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
     paths: dict[str, Path] = {}
+    digests = state.setdefault("accepted", {})
     for role in state["roles"]:
         result, copy = Path(role["result_file"]), accepted_result(role)
         try:
@@ -393,10 +397,18 @@ def take_results(state: RunState) -> dict[str, Path]:
         except file_presence.NotAFile:
             present = False
         if present:
-            replace_bytes(copy, result.read_bytes())
+            status = result.stat()
+            data = result.read_bytes()
+            replace_bytes(copy, data)
+            # Dated as the result it copies, so a role's time is its reviewer's, not check's.
+            os.utime(copy, ns=(status.st_atime_ns, status.st_mtime_ns))
+            # The digest of the bytes written, so a copy rewritten before or after it is judged fails finalize: no
+            # guard holds a Codex subagent or the Copilot CLI host to its own result file.
+            digests[role["id"]] = hashlib.sha256(data).hexdigest()
             paths[role["id"]] = copy
         else:
             copy.unlink(missing_ok=True)
+            digests.pop(role["id"], None)
             paths[role["id"]] = result
     return paths
 
@@ -408,10 +420,21 @@ def checked_results(state: RunState) -> dict[str, Path]:
     holds each result, and nothing holds a copy, which another run's inline role could write."""
     if run_dispatch(state) == "inline":
         return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
-    return {
-        role["id"]: copy if file_presence.is_present(copy := accepted_result(role)) else Path(role["result_file"])
-        for role in state["roles"]
-    }
+    digests = state.get("accepted", {})
+    paths: dict[str, Path] = {}
+    for role in state["roles"]:
+        copy, digest = accepted_result(role), digests.get(role["id"])
+        present = file_presence.is_present(copy)
+        if digest is None and not present:
+            paths[role["id"]] = Path(role["result_file"])
+        elif digest is None or not present or _sha256(copy) != digest:
+            raise PipelineError(
+                f"{state['selector']} {role['id']}: {copy}, the copy of its result check accepted, changed or is gone "
+                "since check; run check again"
+            )
+        else:
+            paths[role["id"]] = copy
+    return paths
 
 
 def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
@@ -434,6 +457,7 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
         if seal is not None:
             seal["results"].pop(identity, None)  # set aside, so next-role hands the role out again
         accepted_result(role).unlink(missing_ok=True)  # check's copy of a result it set aside
+        state.get("accepted", {}).pop(identity, None)
         if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
             result.replace(result.with_name(f"{result.name}.rejected-{state['attempts'][identity] + 1}"))
         if state["attempts"][identity] < MAX_RETRIES:

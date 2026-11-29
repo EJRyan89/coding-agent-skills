@@ -1057,7 +1057,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     errors.update(unguarded_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
     if errors:
         raise PipelineError("Reviewer results are invalid: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
-    seconds = reviewer_seconds(state)
+    seconds = reviewer_seconds(state, results)
     if count_reads(run, state, [role["id"] for role in state["roles"]]):  # any log check did not reach
         atomic_write_json(run / RUN_FILE, state)
     request_path = Path(state["request_path"])
@@ -1425,6 +1425,10 @@ def _publish_prepared(result: dict[str, Any], failure_label: str | Path, record:
                 )
             print(single_line(f"FAILED {failure_label} {reason}"))
             return False
+        except BaseException:
+            # A bug or an interruption ends the call; the run, never published, is removed first.
+            remove_run(result["run"], ignore_errors=True)
+            raise
     try:
         record()
     except Exception as exc:
@@ -1499,12 +1503,12 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
     if args.run_list is None:
         runs = _first_run_list(args)
         path = working_path(None, RUN_LIST_PREFIX, RUN_LIST_FILE)
+        atomic_write_json(path, runs)  # a new list exists before anything is prepared
     else:
         path = args.run_list
-        runs = load_run_list(path)
+        runs = load_run_list(path)  # left as it is until a run is recorded in it
     group, rest = runs["pending"][:MAX_PREPARE_PULLS], runs["pending"][MAX_PREPARE_PULLS:]
     unrecorded = list(group)
-    atomic_write_json(path, runs)  # a new list exists before anything is prepared
     written = [len(runs["pending"])]  # what the list on disk counts as pending
 
     def record(item: dict[str, str], entry: dict[str, str]) -> None:
@@ -1516,22 +1520,24 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
         runs.update(listed)
         written[0] = len(listed["pending"])
 
-    # Once the list exists, the RUNS line is the call's last however it ends, short of a killed process or an error
-    # no prepare expects, which is a bug run_main reports: the FAILED line of a write that failed or an interruption
-    # comes before it. So `unfinalized` reports each pull request the list still holds as pending.
+    # Once the list exists, its RUNS line is printed however the call ends, short of a killed process, so only a
+    # prepare that failed before writing its list prints none, and `unfinalized` reports each pull request the list
+    # still holds as pending. It is the last line, after the FAILED line of a write that failed or an interruption,
+    # except after an error no prepare expects, a bug whose FAILED line run_main prints after it.
+    failed = True
     try:
-        failed = _prepare_group(group, runs["options"], services, record)
-        runs["pending"] = rest
-        atomic_write_json(path, runs)
-        written[0] = len(rest)
-    except KeyboardInterrupt:
-        print(single_line(INTERRUPTED_LINE), flush=True)
+        try:
+            failed = _prepare_group(group, runs["options"], services, record)
+            runs["pending"] = rest
+            atomic_write_json(path, runs)
+            written[0] = len(rest)
+        except KeyboardInterrupt:
+            print(single_line(INTERRUPTED_LINE), flush=True)
+            raise SystemExit(INTERRUPTED_EXIT) from None
+        except EXPECTED_ERRORS as exc:
+            print(single_line(f"FAILED {exc}"))
+    finally:
         print(single_line(f"RUNS {path} pending={written[0]}"), flush=True)
-        raise SystemExit(INTERRUPTED_EXIT) from None
-    except EXPECTED_ERRORS as exc:
-        print(single_line(f"FAILED {exc}"))
-        failed = True
-    print(single_line(f"RUNS {path} pending={written[0]}"))
     return 1 if failed else 0
 
 
@@ -1552,22 +1558,33 @@ def _prepare_group(
     """Prepare and publish each pull request of `group`, printing its lines, and record each run it publishes through
     `record` before its lines are printed. Returns whether any failed. A pull request whose preparation raises
     anything but an interruption fails alone, named with its error, and its type when it is not one prepare expects,
-    so one that always raises is reported and dropped rather than met again by every later call."""
+    so one that always raises is reported and dropped rather than met again by every later call. A call that ends
+    before the group is settled removes every run it prepared and never recorded, which no list would name."""
     failed = False
     outcomes = map_in_order(lambda item: _prepare_item(item, options, services), group, catch=(Exception,))
-    for item, (result, error) in zip(group, outcomes, strict=True):
-        if error is not None or result is None:  # prepare returns a result whenever it raises nothing
-            print(single_line(f"FAILED {item['target']} {_item_reason(error)}"))
-            failed = True
-        elif result["status"] == "skip":
-            print(single_line(f"SKIP {result['selector']} {result['reason']}"))
-        else:
-            entry = {"run": str(result["run"]), "selector": result["selector"], "status": "published"}
-            # A fixture's run names its fixture, so a later command pairs the run's report with the fixture it reviewed.
-            if item["kind"] == "fixture":
-                entry["fixture"] = item["target"]
-            if not _publish_prepared(result, item["target"], functools.partial(record, item, entry)):
+    settled = 0  # how many of the group's outcomes are reported, published, or left to _publish_prepared
+    try:
+        for item, (result, error) in zip(group, outcomes, strict=True):
+            # Whatever happens to this outcome is _publish_prepared's or this loop's to report or remove.
+            settled += 1
+            if error is not None or result is None:  # prepare returns a result whenever it raises nothing
+                print(single_line(f"FAILED {item['target']} {_item_reason(error)}"))
                 failed = True
+            elif result["status"] == "skip":
+                print(single_line(f"SKIP {result['selector']} {result['reason']}"))
+            else:
+                entry = {"run": str(result["run"]), "selector": result["selector"], "status": "published"}
+                # A fixture's run names its fixture, so a later command pairs the run's report with the fixture it
+                # reviewed.
+                if item["kind"] == "fixture":
+                    entry["fixture"] = item["target"]
+                if not _publish_prepared(result, item["target"], functools.partial(record, item, entry)):
+                    failed = True
+    finally:
+        # Best effort while another error ends the call: that error is the one reported.
+        for result, _ in outcomes[settled:]:
+            if result is not None and result["status"] != "skip":
+                remove_run(result["run"], ignore_errors=True)
     return failed
 
 

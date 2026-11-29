@@ -86,6 +86,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
             "files": {"request.json": "a" * 64, "work/plan.json": "b" * 64},
             "results": {"generic-review": "e" * 64},
         },
+        "accepted": {"generic-review": "f" * 64},
     }
     state.update(fields)
     return state
@@ -188,6 +189,7 @@ OPTIONAL_FIELDS = (
     "restricted",
     "seal",
     "language_guidance",
+    "accepted",
 )
 
 
