@@ -3201,7 +3201,8 @@ class InlineReviewTests(PipelineFixture):
         role = self.role(run, "python-reviewer")
         copy = review_run.accepted_result(role)
         self.assertFalse(copy.exists(), "check copies no inline result")
-        copy.write_text(json.dumps({"model": "m", "summary": "Edited.", "findings": [], "prior_dispositions": []}))
+        edited = {"model": "m", "summary": "Edited.", "findings": [], "prior_dispositions": []}
+        copy.write_text(json.dumps(edited), encoding="utf-8")
         code, out, err = self.run_main("finalize", "--run", str(run))
         self.assertEqual((0, ""), (code, err), out)
         self.assertEqual(

@@ -1415,8 +1415,8 @@ def _publish_prepared(result: dict[str, Any], failure_label: str | Path, record:
         try:
             # Other pulls may have taken longer; every reviewer starts from publication, not preparation.
             mark_dispatched(result["run"])
-        except Exception as exc:  # noqa: BLE001 - this pull request fails alone, named, so no later call meets it again
-            reason = _item_reason(exc)
+        except EXPECTED_ERRORS as exc:
+            reason = str(exc)
             try:
                 remove_run(result["run"])
             except OSError as cleanup_error:
@@ -1516,21 +1516,20 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
         runs.update(listed)
         written[0] = len(listed["pending"])
 
-    # Once the list exists, the RUNS line is the call's last however it ends, short of a killed process: the FAILED
-    # line of a write that failed, an unexpected error, or an interruption comes before it. So only a prepare that
-    # failed before writing its list, or was killed, prints none, and `unfinalized` reports each pull request the list
-    # still holds as pending.
+    # Once the list exists, the RUNS line is the call's last however it ends, short of a killed process or an error
+    # no prepare expects, which is a bug run_main reports: the FAILED line of a write that failed or an interruption
+    # comes before it. So `unfinalized` reports each pull request the list still holds as pending.
     try:
         failed = _prepare_group(group, runs["options"], services, record)
         runs["pending"] = rest
         atomic_write_json(path, runs)
         written[0] = len(rest)
     except KeyboardInterrupt:
-        print(INTERRUPTED_LINE, flush=True)
+        print(single_line(INTERRUPTED_LINE), flush=True)
         print(single_line(f"RUNS {path} pending={written[0]}"), flush=True)
         raise SystemExit(INTERRUPTED_EXIT) from None
-    except Exception as exc:  # noqa: BLE001 - its FAILED line, as run_main would print it, comes before RUNS
-        print(single_line(f"FAILED {exc}") if isinstance(exc, EXPECTED_ERRORS) else failed_line(exc))
+    except EXPECTED_ERRORS as exc:
+        print(single_line(f"FAILED {exc}"))
         failed = True
     print(single_line(f"RUNS {path} pending={written[0]}"))
     return 1 if failed else 0

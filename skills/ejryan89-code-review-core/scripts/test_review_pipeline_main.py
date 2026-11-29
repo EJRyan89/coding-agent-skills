@@ -736,16 +736,13 @@ class PrepareTests(RunListCase):
         )
         self.assertEqual([((Path("run three"),), {})], removed.calls)
 
-    def test_an_unexpected_marking_error_fails_only_its_pull_request_and_removes_its_run(self) -> None:
+    def test_an_unexpected_marking_error_escapes(self) -> None:
+        error = RuntimeError("bug")
         self.stub("prepare", ready("example/app#3", "run three"))
-        self.stub("mark_dispatched", effect=raising(RuntimeError("bug")))
-        removed = self.stub("remove_run")
-        self.assertEqual(
-            (1, "FAILED example/app#3 RuntimeError: bug\n" + self.runs_line(), ""),
-            self.run_main("prepare", "--pull", "example/app#3"),
-        )
-        self.assertEqual([((Path("run three"),), {})], removed.calls)
-        self.assertEqual(([], []), (self.listed()["pending"], self.listed()["runs"]))
+        self.stub("mark_dispatched", effect=raising(error))
+        with self.assertRaises(RuntimeError) as caught:
+            self.run_main("prepare", "--pull", "example/app#3")
+        self.assertIs(error, caught.exception)
 
     def test_a_malformed_selector_is_not_a_duplicate(self) -> None:
         prepare = self.stub(
@@ -877,13 +874,15 @@ class PrepareTests(RunListCase):
             out,
         )
 
-    def test_an_unexpected_error_while_recording_ends_with_its_failed_line_before_the_runs_line(self) -> None:
+    def test_an_unexpected_error_while_recording_removes_the_run_it_could_not_record_and_escapes(self) -> None:
         self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
         self.stub("mark_dispatched")
         removed = self.stub("remove_run")
-        self.failing_second_write(LookupError("no such key"))
-        code, out, _ = self.run_main("prepare", "--pull", "example/app#1")
-        self.assertEqual((1, f"FAILED LookupError: no such key\n{self.runs_line(1)}"), (code, out))
+        error = LookupError("no such key")
+        self.failing_second_write(error)
+        with self.assertRaises(LookupError) as caught:
+            self.run_main("prepare", "--pull", "example/app#1")
+        self.assertIs(error, caught.exception)
         self.assertEqual([((Path("run 1"),), {})], removed.calls)
 
     def test_a_pull_request_whose_preparation_raises_unexpectedly_fails_alone_and_leaves_the_list(self) -> None:
