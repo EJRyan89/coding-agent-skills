@@ -1480,7 +1480,7 @@ class UntestedChangesTests(unittest.TestCase):
         suites = [
             path
             for path in tracked_files()
-            if conditions.is_suite(path) and not path.startswith(untested_functions.FIXTURES)
+            if conditions.is_suite(path) and not path.startswith(conditions.FIXTURES)
         ]
         self.assertIn(f"{SKILL}/scripts/test_untested_functions.py", suites)
         self.assertEqual([], [path for path in suites if not any(matches(path) for matches in matchers)])

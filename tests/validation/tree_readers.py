@@ -160,9 +160,9 @@ TREE_READERS: dict[str, dict[str, str]] = {
         "search_construct": COMMITTED,
     },
     ".claude/skills/change-skill/scripts/change_skill.py": {"Tree.base": COMMITTED},
-    # The pre-push statement sweep, which asks git grep which tracked files of the checkout hold an old statement and
-    # then reads them there: the files as the checkout holds them.
-    ".claude/skills/implement-change/scripts/local_checks.py": {"swept_files": CHECKOUT},
+    # The pre-push statement sweep, which asks git grep, with no filter or textconv, which tracked files hold an old
+    # statement's search term: the bytes with no attribute applied, which it then reads from the checkout.
+    ".claude/skills/implement-change/scripts/local_checks.py": {"swept_files": COMMITTED},
     # deploy.py --at: the tree a deployment from a checkout of the commit reads, and the paths whose attributes it
     # asks git archive about.
     "deployer/source_ref.py": {"export": CHECKOUT, "_tree_paths": ENTRIES},
