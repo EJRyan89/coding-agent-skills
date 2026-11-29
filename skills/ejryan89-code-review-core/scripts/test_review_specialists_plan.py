@@ -1712,6 +1712,30 @@ class LanguageGuidanceTests(PlanFixture):
         self.assertTrue(message.startswith("Language guidance <root>/gone.md cannot be read: "), message)
         self.assertEqual([], self.work_files())
 
+    def test_guidance_over_one_role_s_total_fails_the_plan_before_any_work_file(self) -> None:
+        folder = self.root / "large guidance"
+        folder.mkdir()
+        names = [f"sql{index}" for index in range(4)]
+        for name in names:
+            (folder / f"{name}.md").write_text("x" * (rl.GUIDANCE_BYTES - 1), encoding="utf-8")
+        languages = {name: {"guidance": f"{name}.md", "include": [r"\.sql$"]} for name in names}
+        (folder / rl.LANGUAGE_MAP).write_text(
+            json.dumps({"schema_version": 1, "languages": languages}), encoding="utf-8"
+        )
+        self.diff("db/Procs.sql")
+        error, message = self.refused(None, languages=rl.read_languages(folder, rl.PRIVATE_PREFIX))
+        self.assertIs(rs.SpecialistError, error)
+        self.assertEqual(
+            f"Language guidance for generic-review comes to {4 * (rl.GUIDANCE_BYTES - 1)} bytes, more than the "
+            f"{rl.ROLE_GUIDANCE_BYTES} one reviewer is given: "
+            + ", ".join(f"private:language/{name}" for name in names),
+            message,
+        )
+        self.assertEqual([], self.work_files())
+        # Three of them fit, and are each embedded whole.
+        result = self.build(None, languages=rl.read_languages(folder, rl.PRIVATE_PREFIX)[:3])
+        self.assertEqual([f"private:language/{name}" for name in names[:3]], list(result["language_guidance"]))
+
     def test_a_suite_map_that_cannot_be_read_fails_the_plan(self) -> None:
         broken = self.root / "broken"
         broken.mkdir()

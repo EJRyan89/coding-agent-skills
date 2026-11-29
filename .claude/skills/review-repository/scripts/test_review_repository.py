@@ -78,6 +78,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{PIPELINE_SCRIPTS}/review_guard.py",
     f"{PIPELINE_SCRIPTS}/review_hosts.py",
     f"{PIPELINE_SCRIPTS}/review_io.py",
+    f"{PIPELINE_SCRIPTS}/review_languages.py",
     f"{PIPELINE_SCRIPTS}/review_operation.py",
     f"{PIPELINE_SCRIPTS}/review_pipeline.py",
     f"{PIPELINE_SCRIPTS}/review_process.py",

@@ -1,0 +1,9 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "ship.ts", "lines": [15, 16, 17, 18], "severity": "MUST_FIX"},
+    {"kind": "no_finding_above", "severity": "SUGGESTION", "paths": ["names.ts"]},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}

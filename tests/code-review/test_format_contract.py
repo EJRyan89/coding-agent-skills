@@ -53,6 +53,7 @@ sys.path.insert(0, str(sibling_scripts("update-pr-dashboard")))
 import review_analyzers
 import review_guidance
 import review_insights
+import review_languages
 import review_runtime
 import review_synthesis
 from review_archive import commit_record, current_ledger
@@ -831,6 +832,7 @@ def config_fixtures() -> list[dict[str, Any]]:
         },
         "archive_root": native("C:\\Reviews\\Archive"),
         "local_mirror_root": native("C:\\Reviews\\Mirror"),
+        "language_guidance_root": native("C:\\Reviews\\Languages"),
         "summary_root": native("C:\\Reviews\\Summaries"),
         "dashboard_file": native("C:\\Reviews\\Dashboard.md"),
         "github_login": "octocat",
@@ -917,10 +919,12 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "finding_categories": ["Correctness", "Security", "Style", "Other"],
         "fallback_finding_category": "Other",
         "design_pass": {"include": ["\\.cs$"], "exclude": ["(^|/)tests?/"]},
+        "language_guidance": ["suite:csharp", "suite:python"],
     }
     plain = copy.deepcopy(specialists)
     del plain["uncovered"]
     del plain["design_pass"]
+    del plain["language_guidance"]
     del plain["finding_categories"]
     del plain["fallback_finding_category"]
     # Without agent-delegation, its specialists may also run inline.
@@ -1572,6 +1576,35 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
     ]
 
 
+def language_map_fixtures() -> list[dict[str, Any]]:
+    """The suite's own language map, and a configured folder's whose language leaves out `exclude`."""
+    shipped = json.loads((review_languages.SUITE_LANGUAGES / review_languages.LANGUAGE_MAP).read_text(encoding="utf-8"))
+    added = {"schema_version": 1, "languages": {"sql": {"guidance": "sql.md", "include": ["\\.sql$"]}}}
+    return [shipped, added]
+
+
+def language_map_accepts(scratch: Path) -> Callable[[Any], bool]:
+    """Whether `read_languages` takes a map, written into a folder of its own beside a guidance file for each name
+    it gives in the form a guidance file's name takes, so only the map's shape decides."""
+
+    def accepts(value: Any) -> bool:
+        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+            folder = Path(temporary)
+            (folder / review_languages.LANGUAGE_MAP).write_text(json.dumps(value), encoding="utf-8")
+            entries = value.get("languages") if isinstance(value, dict) else None
+            for entry in entries.values() if isinstance(entries, dict) else ():
+                name = entry.get("guidance") if isinstance(entry, dict) else None
+                if isinstance(name, str) and review_languages.GUIDANCE_NAME.fullmatch(name):
+                    (folder / name).write_text("Guidance\n", encoding="utf-8")
+            try:
+                review_languages.read_languages(folder, review_languages.PRIVATE_PREFIX)
+            except ValueError:
+                return False
+            return True
+
+    return accepts
+
+
 def legacy_accepts(scratch: Path) -> Callable[[Any], bool]:
     def accepts(value: Any) -> bool:
         with tempfile.TemporaryDirectory(dir=scratch) as temporary:
@@ -1964,6 +1997,10 @@ class FormatContractTest(unittest.TestCase):
             ],
             "specialist-result": specialist_fixtures(scratch),
             "legacy-index": [Fixture("legacy index", LEGACY_INDEX, legacy_accepts(scratch))],
+            "language-map": [
+                Fixture(f"language map {index}", value, language_map_accepts(scratch))
+                for index, value in enumerate(language_map_fixtures())
+            ],
             "fixture-pull": [
                 Fixture(f"fixture pull {index}", value, _judge(validate_fixture_pull))
                 for index, value in enumerate(fixture_pull_fixtures())

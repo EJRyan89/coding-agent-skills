@@ -43,6 +43,7 @@ from review_io import (
     read_json,
 )
 from review_languages import Guidance, Language, LanguageError, available_languages, guidance_block, opted_in
+from review_languages import bounded as bounded_guidance
 from review_languages import read_guidance as read_language_guidance
 from review_records import (
     CI_DISPOSITIONS,
@@ -1844,6 +1845,10 @@ def role_languages(
                 except LanguageError as exc:
                     raise SpecialistError(str(exc)) from exc
         given[role["id"]] = [read[language.reference] for language in matching]
+        try:
+            bounded_guidance(role["id"], given[role["id"]])
+        except LanguageError as exc:
+            raise SpecialistError(str(exc)) from exc
         if matching:
             role["language_guidance"] = [language.reference for language in matching]
     return given

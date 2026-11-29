@@ -1754,10 +1754,11 @@ class ReviewPrsScenarioTests(unittest.TestCase):
             for name, scenario in self.scenarios.items()
         }
 
-    def test_the_five_scenarios(self) -> None:
+    def test_the_review_prs_scenarios(self) -> None:
         self.assertEqual(
             {
                 "planted-defects": "initial",
+                "typescript-guidance": "initial",
                 "clean-change": "initial",
                 "re-review": "re-review",
                 "design-gaps": "initial",
@@ -4065,7 +4066,14 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual([f"DEPLOYED {model} {source}" for model in skill_evals_records.MODELS], lines[1:4])
         self.assertEqual("RUNTIME claude 2.1.291", lines[4])
         ended = [line.split(" ")[1:3] for line in lines if line.startswith("TRANSCRIPT ")]
-        scenarios = ["clean-change", "design-clean", "design-gaps", "planted-defects", "re-review"]
+        scenarios = [
+            "clean-change",
+            "design-clean",
+            "design-gaps",
+            "planted-defects",
+            "re-review",
+            "typescript-guidance",
+        ]
         self.assertEqual([[scenario, model] for scenario in scenarios for model in skill_evals_records.MODELS], ended)
         # A design scenario's manifest routes its one changed document to the suite's design specialist alone.
         role = {"design-clean": "design-review", "design-gaps": "design-review"}
@@ -4099,6 +4107,7 @@ class EvaluateTests(unittest.TestCase):
                 "| design-gaps | 5/5 | 5/5 | 5/5 |",
                 "| planted-defects | 5/5 | 5/5 | 5/5 |",
                 "| re-review | 8/8 | 8/8 | 8/8 |",
+                "| typescript-guidance | 3/3 | 3/3 | 3/3 |",
                 "",
                 "```text",
                 "RUNTIME claude 2.1.291",
@@ -4112,8 +4121,9 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 22/22 | 1 | clean-change 2/2, design-clean 2/2, "
-            "design-gaps 5/5, planted-defects 5/5, re-review 8/8 | claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 25/25 | 1 | clean-change 2/2, design-clean 2/2, "
+            "design-gaps 5/5, planted-defects 5/5, re-review 8/8, typescript-guidance 3/3 | claude-opus-5-5 | "
+            "2.1.291 | 2026-10-08 |",
             written,
         )
         self.assertEqual(
@@ -4282,10 +4292,11 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(any(line.startswith(("PASS", "REMOVED")) for line in lines))
         # Each run that counts for nothing is told once before the outcomes, and the citation follows them.
         told = [line for line in lines if line.startswith("NOT_COUNTED ")]
-        self.assertEqual(15, len(told))
+        runs = len(review_scenarios("review-prs")) * len(skill_evals_records.MODELS)
+        self.assertEqual(runs, len(told))
         first = lines.index(told[0])
-        self.assertEqual(told, lines[first : first + 15])
-        self.assertTrue(lines[first + 15].startswith("FAIL "), lines[first + 15])
+        self.assertEqual(told, lines[first : first + runs])
+        self.assertTrue(lines[first + runs].startswith("FAIL "), lines[first + runs])
         self.assertEqual(told, [line for line in self.cited if line.startswith("NOT_COUNTED ")])
         self.assertTrue(self.output[self.output.index("CITATION BEGIN") - 1].startswith("FAIL "))
         # No run passed, so nothing is sampled and the skill's samples row, which it has none of, is not written. No
@@ -4297,7 +4308,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/22 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/25 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -4356,7 +4367,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/22 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/25 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -4448,7 +4459,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/22 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/25 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,

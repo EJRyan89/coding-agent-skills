@@ -22,7 +22,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
-from review_io import CONTENT_ERRORS, PersistenceError, read_json
+import json_reader
+from path_containment import strictly_resolved_path, within
 from review_records import SUITE_PROFILE_PREFIX
 from typed_fields import FieldError, FieldReader
 
@@ -38,9 +39,11 @@ LANGUAGE_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 GUIDANCE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\.md")
 MAX_LANGUAGES = 100
 MAX_PATTERNS = 100
-# Bytes of one guidance file. Each is embedded in a reviewer's prompt, which the reviewer carries on every turn.
+# Bytes of one guidance file, and of all the guidance one role is given. Each is embedded in a reviewer's prompt,
+# which the reviewer carries on every turn, so a role whose files match more than the total refuses the review rather
+# than have its guidance cut.
 GUIDANCE_BYTES = 16 * 1024
-MAP_BYTES = 256 * 1024
+ROLE_GUIDANCE_BYTES = 48 * 1024
 
 
 class LanguageError(ValueError):
@@ -93,15 +96,30 @@ def _patterns(value: object, field: str, *, required: bool) -> tuple[str, ...]:
     return tuple(patterns)
 
 
+def _inside(path: Path, folder: Path, what: str) -> None:
+    """Refuse `path` unless it, with every link followed, lies below `folder`, its links followed too: a link in a
+    configured folder that leads elsewhere would put a file its owner never placed there into a reviewer's prompt."""
+    try:
+        resolved, tree = strictly_resolved_path(path), strictly_resolved_path(folder)
+    except OSError as exc:
+        raise LanguageError(f"{what} {path} cannot be resolved: {exc}") from exc
+    if not within(resolved, tree, strict=True):
+        raise LanguageError(f"{what} {path} leads outside {folder}, to {resolved}")
+
+
 def read_languages(folder: Path, prefix: str) -> list[Language]:
     """The languages `folder`'s map names, in its order, each referenced under `prefix`. A map that is missing,
-    unreadable, or of any other shape, and a guidance file it names that is not in the folder, are refused, naming the
-    map: a configured folder that cannot be read never reviews as one with no guidance."""
+    unreadable, or of any other shape, and a guidance file it names that is not a file of the folder, a link that
+    leads out of it included, are refused, naming the map: a configured folder that cannot be read never reviews as
+    one with no guidance."""
     map_path = folder / LANGUAGE_MAP
     try:
-        value = read_json(map_path, maximum_bytes=MAP_BYTES)
-    except (PersistenceError, OSError, *CONTENT_ERRORS) as exc:
+        value = json_reader.read_file(map_path, byte_order_mark=True)
+    except OSError as exc:
         raise LanguageError(f"Language map {map_path} cannot be read: {exc}") from exc
+    except json_reader.CONTENT_ERRORS as exc:
+        raise LanguageError(f"Language map {map_path} cannot be read: {exc}") from exc
+    _inside(map_path, folder, "Language map")
     where = str(map_path)
     document = READ.json_object(value, where, required={"schema_version", "languages"})
     READ.one_of(document["schema_version"], f"{where}.schema_version", (MAP_SCHEMA_VERSION,))
@@ -124,6 +142,7 @@ def read_languages(folder: Path, prefix: str) -> list[Language]:
             f"{field}.guidance names a file the folder does not hold: {path}",
             f"{field}.guidance names {path}, which",
         )
+        _inside(path, folder, f"{field}.guidance")
         languages.append(
             Language(
                 reference(prefix, name),
@@ -182,6 +201,18 @@ def read_guidance(language: Language) -> Guidance:
     except UnicodeDecodeError as exc:
         raise LanguageError(f"Language guidance {path} is not UTF-8 text") from exc
     return Guidance(language, text, hashlib.sha256(content).hexdigest())
+
+
+def bounded(role: str, guidance: Sequence[Guidance]) -> None:
+    """Refuse guidance for one role that comes to more than ROLE_GUIDANCE_BYTES in all, naming the role and each
+    language, rather than cut any of it."""
+    total = sum(len(given.text.encode("utf-8")) for given in guidance)
+    if total > ROLE_GUIDANCE_BYTES:
+        references = ", ".join(given.language.reference for given in guidance)
+        raise LanguageError(
+            f"Language guidance for {role} comes to {total} bytes, more than the {ROLE_GUIDANCE_BYTES} one reviewer "
+            f"is given: {references}"
+        )
 
 
 GUIDANCE_INTRO = (

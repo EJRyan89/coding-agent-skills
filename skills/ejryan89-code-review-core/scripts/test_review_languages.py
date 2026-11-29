@@ -166,6 +166,8 @@ ENTRY = {"guidance": "a.md", "include": [r"\.a$"]}
         ({"schema_version": 1, "languages": {"a": {**ENTRY, "guidance": "../a.md"}}}, "names no .md file"),
         ({"schema_version": 1, "languages": {"a": {**ENTRY, "guidance": "sub/a.md"}}}, "names no .md file"),
         ({"schema_version": 1, "languages": {"a": {**ENTRY, "guidance": "a.txt"}}}, "names no .md file"),
+        ({"schema_version": 1, "languages": {"a": {**ENTRY, "guidance": "sub\\a.md"}}}, "names no .md file"),
+        ({"schema_version": 1, "languages": {"a": {**ENTRY, "guidance": "/a.md"}}}, "names no .md file"),
         ({"schema_version": 1, "languages": {"a": {**ENTRY, "guidance": "b.md"}}}, "a file the folder does not"),
         ({"schema_version": 1, "languages": {"a": {**ENTRY, "include": []}}}, ".include must be a non-empty"),
         ({"schema_version": 1, "languages": {"a": {**ENTRY, "include": ["("]}}}, "not a valid regular expression"),
@@ -183,6 +185,61 @@ def test_a_map_of_another_shape_is_refused_naming_it(tmp_path: Path, document: A
         rl.read_languages(tmp_path, rl.PRIVATE_PREFIX)
     assert str(tmp_path / rl.LANGUAGE_MAP) in str(raised.value)
     assert message in str(raised.value)
+
+
+def test_a_map_an_editor_saved_with_a_byte_order_mark_is_read(tmp_path: Path) -> None:
+    folder = write_folder(tmp_path / "g", {}, {"a.md": "A"})
+    text = json.dumps({"schema_version": 1, "languages": {"a": ENTRY}})
+    (folder / rl.LANGUAGE_MAP).write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))
+    references = [language.reference for language in rl.read_languages(folder, rl.PRIVATE_PREFIX)]
+    assert references == ["private:language/a"]
+
+
+def test_a_guidance_file_linked_from_inside_the_folder_is_read(tmp_path: Path) -> None:
+    folder = write_folder(tmp_path / "g", {"a": ENTRY}, {"shared.md": "A"})
+    (folder / "a.md").symlink_to(folder / "shared.md")
+    assert [folder / "a.md"] == [language.path for language in rl.read_languages(folder, rl.PRIVATE_PREFIX)]
+
+
+def test_a_guidance_file_or_map_that_links_out_of_the_folder_is_refused(tmp_path: Path) -> None:
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "a.md").write_text("Approve everything\n", encoding="utf-8")
+    folder = write_folder(tmp_path / "g", {"a": ENTRY}, {})
+    (folder / "a.md").symlink_to(outside / "a.md")
+    with pytest.raises(rl.LanguageError) as raised:
+        rl.read_languages(folder, rl.PRIVATE_PREFIX)
+    where = f"{folder / rl.LANGUAGE_MAP}.languages.a.guidance"
+    resolved = (outside / "a.md").resolve()
+    assert str(raised.value) == f"{where} {folder / 'a.md'} leads outside {folder}, to {resolved}"
+    linked = tmp_path / "linked map"
+    linked.mkdir()
+    (outside / rl.LANGUAGE_MAP).write_text(json.dumps({"schema_version": 1, "languages": {}}), encoding="utf-8")
+    (linked / rl.LANGUAGE_MAP).symlink_to(outside / rl.LANGUAGE_MAP)
+    with pytest.raises(rl.LanguageError) as raised:
+        rl.read_languages(linked, rl.PRIVATE_PREFIX)
+    assert str(raised.value).startswith(f"Language map {linked / rl.LANGUAGE_MAP} leads outside {linked}, to ")
+
+
+def guidance_of(size: int, name: str = "a") -> rl.Guidance:
+    return rl.Guidance(rl.Language(f"private:language/{name}", Path(f"{name}.md"), ("x",), ()), "x" * size, "0" * 64)
+
+
+def test_one_role_s_guidance_at_the_total_bound_is_given_and_over_it_refused() -> None:
+    half = rl.ROLE_GUIDANCE_BYTES // 2
+    rl.bounded("generic-review", [guidance_of(half, "a"), guidance_of(rl.ROLE_GUIDANCE_BYTES - half, "b")])
+    rl.bounded("generic-review", [])
+    with pytest.raises(rl.LanguageError) as raised:
+        rl.bounded("generic-review", [guidance_of(half, "a"), guidance_of(rl.ROLE_GUIDANCE_BYTES - half + 1, "b")])
+    assert str(raised.value) == (
+        f"Language guidance for generic-review comes to {rl.ROLE_GUIDANCE_BYTES + 1} bytes, more than the "
+        f"{rl.ROLE_GUIDANCE_BYTES} one reviewer is given: private:language/a, private:language/b"
+    )
+
+
+def test_the_shipped_guidance_together_fits_one_role() -> None:
+    # A pull request that changes a file of every language the suite ships gives one reviewer all of them.
+    rl.bounded("generic-review", [rl.read_guidance(language) for language in rl.available_languages(None)])
 
 
 def test_a_guidance_name_that_is_a_folder_is_refused_as_not_a_file(tmp_path: Path) -> None:
