@@ -544,7 +544,9 @@ def test_a_start_up_whose_script_no_reader_sees_gives_no_subcommand(words: list[
         # PowerShell finds the program in any case, so Git and GIT, .exe already dropped, run git.
         ([["Git", "push"]], {"push"}),
         ([["GIT", "-C", "dir", "fetch"]], {"fetch"}),
-        ([[UNREAD_WORD, "push"]], set()),
+        # A command whose program only running names, as `read` keeps it, may be git running any subcommand.
+        ([[UNREAD_WORD]], {UNREAD_WORD}),
+        ([[UNREAD_WORD, "push"]], {UNREAD_WORD}),
         # A program named by a path, either slash, or with .exe in any case is the program its file name names.
         ([["C:/Program Files/Git/cmd/git", "push"]], {"push"}),
         ([["C:\\Program Files\\Git\\cmd\\GIT.EXE", "fetch"]], {"fetch"}),
@@ -616,6 +618,18 @@ def test_pwsh_lists_the_external_commands_each_source_runs() -> None:
     )
     assert commands == [[["git", "push", "origin"]], [["git", "fetch", UNREAD_WORD]], [], []]
     assert powershell_commands.read([]) == []
+
+
+def test_a_program_only_running_names_in_a_powershell_script_may_run_any_git_subcommand() -> None:
+    def reader(script: str) -> Sequence[Sequence[str]]:
+        return powershell_commands.read([script])[0]
+
+    unread, literal = powershell_commands.read(["$git = 'git'; & $git push origin main", "& 'git' status"])
+    assert git_subcommands.powershell_git_subcommands(unread, reader) == {UNREAD_WORD}
+    assert git_subcommands.powershell_git_subcommands(literal, reader) == {"status"}
+    # A start-up's script is read so too.
+    (started,) = powershell_commands.read(["pwsh -c '& $git push'"])
+    assert git_subcommands.powershell_git_subcommands(started, reader) == {UNREAD_WORD}
 
 
 def test_a_git_push_a_start_up_runs_in_a_powershell_script_is_read_through_pwsh() -> None:

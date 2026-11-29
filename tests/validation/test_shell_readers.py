@@ -794,6 +794,20 @@ def test_a_placed_part_reaches_the_git_subcommand_reader_as_one_only_running_set
         assert _powershell_git_subcommands(reading) == expected, source
 
 
+# A program only running names is refused by the command policy and kept in the reading as a command whose program
+# is UNREAD_WORD, which the runtime-support reader reads as a git subcommand that may be any, as audit-skill's reader
+# does; a literal program after `&` is read as itself.
+def test_an_unread_powershell_program_reaches_the_git_subcommand_reader_as_one_that_may_be_any() -> None:
+    unread, literal = skill_scripts.prime(
+        lambda: skill_scripts.powershell_readings(["$git = 'git'; & $git push", "& 'git' status"])
+    )
+    assert (powershell_commands.UNREAD_WORD,) in unread.commands
+    assert f"{UNREAD_PROGRAM}$git" in unread.programs
+    assert _powershell_git_subcommands(unread) == {powershell_commands.UNREAD_WORD}
+    assert literal.commands == (("git", "status"),)
+    assert _powershell_git_subcommands(literal) == {"status"}
+
+
 # Git named by a path is no declared tool's name, so the command policy reads no program of it, but it runs git, so
 # the runtime-support reader reads its subcommand.
 POWERSHELL_GIT_PATH_SOURCES = (

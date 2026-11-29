@@ -307,10 +307,22 @@ def _bound_commands() -> str:
 
 # Prints one JSON array of {source, name} for each external command run by the PowerShell sources in the JSON file
 # SOURCES_VARIABLE names, as PowerShell's own parser reads them, and {source, unread} for each program it cannot read. A
-# function a source defines is its own, and so is what PowerShell ships: its aliases and the commands of its core and
-# of the modules under its home, such as Get-ChildItem and ForEach-Object. A module installed elsewhere, such as
-# PSScriptAnalyzer, is not standard. What Start-Process starts, what `& (Get-Command name)` runs, and every command of
-# a string Invoke-Expression runs are read as commands too, each command's arguments bound by Get-Bound as pwsh binds
+# function a source defines at its top level, as a statement of its begin, process, end, or clean block, is its own in
+# a command that same block holds after the definition ends (Test-OwnFunction); anywhere else the command is read as
+# the program's, since pwsh runs the program where the definition has not run or ran in a scope the command is not in:
+# a command in another named block, which pwsh runs even when an earlier one returned or threw before its definition,
+# and a process block may not run at all; a definition in dynamicparam; a command a trap holds, which may run before
+# any definition; a command in a class's method, which pwsh defines before the script runs; and a command in a script
+# block other than one `&` or `.` runs in place, which a cmdlet such as ForEach-Object -Parallel or Start-Job may run in
+# a runspace of its own. A function's body handed to a cmdlet as a script block, as
+# `Start-Job -ScriptBlock (Get-Command f).ScriptBlock` does, is read as the source's, though that cmdlet may run it in a
+# runspace without the source's functions, a stated limit. What Start-Process starts is always a program,
+# and so is what `& (Get-Command name -CommandType Application)` runs; a Get-Command given any other -CommandType is
+# read as never naming the source's function, so -CommandType Function reads more than pwsh runs. What PowerShell
+# ships is its own too, but for those two: its aliases and the commands of its core and of the modules under its home,
+# such as Get-ChildItem and ForEach-Object. A module installed elsewhere, such as PSScriptAnalyzer, is not standard.
+# What Start-Process starts, what `& (Get-Command name)` runs, and every command of a string Invoke-Expression runs
+# are read as commands too, each command's arguments bound by Get-Bound as pwsh binds
 # them (BOUND_COMMANDS); a program any of these, or `&` or `.`, names other than by a literal is unread, as is a
 # Get-Command name holding a wildcard, but for a .ps1 script a path names, whose own commands the policy reads in its
 # file. Each external command carries its words after its name, a literal's text or null for any other, and one
@@ -527,6 +539,25 @@ COMMANDS_RUN = (
     "$script = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null); "
     "return [bool]@($script.FindAll({ param($inner) $inner -is [Management.Automation.Language.CommandAst] -and "
     "(Test-VariableCommand $inner) }, $true)).Count }; "
+    # Whether the command runs the function of its name the source defines ($functions): one in the command's own named
+    # block, but dynamicparam, ending before the command starts, where no trap or class holds the command and every
+    # script block holding it is one `&` or `.` runs in place.
+    "function Test-OwnFunction($command, $name) { "
+    "$at = $command; while ($null -ne $at.Parent -and -not [object]::ReferenceEquals($at.Parent, $tree)) { "
+    "$parent = $at.Parent; "
+    "if ($parent -is [Management.Automation.Language.TrapStatementAst] -or "
+    "$parent -is [Management.Automation.Language.FunctionMemberAst] -or "
+    "$parent -is [Management.Automation.Language.TypeDefinitionAst]) { return $false }; "
+    "if ($at -is [Management.Automation.Language.ScriptBlockExpressionAst] -and -not "
+    "($parent -is [Management.Automation.Language.CommandAst] -and "
+    "[object]::ReferenceEquals($parent.CommandElements[0], $at))) { return $false }; "
+    "$at = $parent }; "
+    "if ($at -isnot [Management.Automation.Language.NamedBlockAst] -or [string]$at.BlockKind -eq 'Dynamicparam') { "
+    "return $false }; "
+    "foreach ($function in $functions) { "
+    "if ($function.Name -eq $name -and [object]::ReferenceEquals($function.Parent, $at) -and "
+    "$function.Extent.EndOffset -le $command.Extent.StartOffset) { return $true } }; "
+    "return $false }; "
     "function Get-Literals($element) { "
     "while ($element -is [Management.Automation.Language.ParenExpressionAst] -or "
     "$element -is [Management.Automation.Language.ArrayExpressionAst]) { "
@@ -554,13 +585,18 @@ COMMANDS_RUN = (
     "if ($null -ne $definition) { "
     "$found.Add([ordered]@{ source = $index; unread = $definition[1]; refused = $definition[0] }); continue }; "
     "$functions = @($tree.FindAll({ param($node) "
-    "$node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name); "
+    "$node -is [Management.Automation.Language.FunctionDefinitionAst] -and "
+    "$node.Parent -is [Management.Automation.Language.NamedBlockAst] -and "
+    "[object]::ReferenceEquals($node.Parent.Parent, $tree) }, $false)); "
     "foreach ($command in $tree.FindAll({ param($node) "
     "$node -is [Management.Automation.Language.CommandAst] }, $true)) { "
     "$name = $command.GetCommandName(); $elements = $command.CommandElements; "
     "if (-not $name -and $elements[0].Extent.Text -match '\\.ps1\\W*$') { continue }; "
+    "$started = $false; $typed = $false; "
     "if (-not $name) { $first = $elements[0]; $call = Get-NamingCall $first; "
-    "if ($null -ne $call) { $name = Get-Named $call }; "
+    "if ($null -ne $call) { $name = Get-Named $call; $bound = Get-Bound $call $specs['Get-Command']; "
+    "$typed = $null -ne $bound -and $bound.ContainsKey('CommandType'); "
+    "$started = $typed -and (Get-Literal $bound.CommandType) -eq 'Application' }; "
     "if (-not $name) { $found.Add([ordered]@{ source = $index; unread = $first.Extent.Text }); continue } }; "
     # A name whose module part only running settles is unread, unless its last part names a defining cmdlet or
     # New-PSDrive, which pwsh may run as itself: that is refused as the cmdlet is.
@@ -585,12 +621,13 @@ COMMANDS_RUN = (
     "if ($spec -and $spec[0] -eq 'Start-Process') { $bound = Get-Bound $command $spec; "
     "$name = if ($null -ne $bound) { Get-Literal $bound.FilePath } else { $null }; "
     "if (-not $name) { $found.Add([ordered]@{ source = $index; unread = $command.Extent.Text }); continue }; "
-    "$arguments = Get-Literals $bound.ArgumentList }; "
+    "$started = $true; $arguments = Get-Literals $bound.ArgumentList }; "
     "if ($spec -and $spec[0] -eq 'Invoke-Expression') { $bound = Get-Bound $command $spec; "
     "$text = if ($null -ne $bound) { Get-Literal $bound.Command } else { $null }; "
     "if ($null -eq $text) { $found.Add([ordered]@{ source = $index; unread = $command.Extent.Text }) } "
     "else { $queue.Enqueue(@($index, $text)) }; continue }; "
-    "if ($functions -contains $name -or $own.Contains($name)) { continue }; "
+    "if (-not $started -and ($own.Contains($name) -or (-not $typed -and (Test-OwnFunction $command $name)))) { "
+    "continue }; "
     "if ($null -ne $arguments) { "
     "$found.Add([ordered]@{ source = $index; name = $name; arguments = $arguments }); continue }; "
     "$words = @(for ($at = 1; $at -lt $elements.Count; $at++) { $element = $elements[$at]; "
@@ -696,7 +733,8 @@ def read(sources: Sequence[str], timeout: float = READ_SECONDS) -> list[list[lis
     """The words of each external command each PowerShell source runs, as command_words gives them, read by pwsh's
     parser in one call for them all, as `listed` lists them; raises PowerShellUnread as it does, and for the first
     source that holds a form DEFINITIONS_REFUSED names, naming the source by its place among them, from 1, the form,
-    and the text holding it. A program the parser leaves unread names no command, so it is left out."""
+    and the text holding it. A command whose program the parser leaves unread may run any program with any words, so
+    it is kept as UNREAD_WORD alone, never left out."""
     if not sources:
         return []
     found = listed(sources, timeout)
@@ -709,6 +747,6 @@ def read(sources: Sequence[str], timeout: float = READ_SECONDS) -> list[list[lis
         )
     commands: list[list[list[str]]] = [[] for _ in sources]
     for item in found:
-        if (words := command_words(item)) is not None:
-            commands[item["source"]].append(words)
+        words = command_words(item)
+        commands[item["source"]].append([UNREAD_WORD] if words is None else words)
     return commands
