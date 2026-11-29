@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import override
 from unittest import mock
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -28,6 +30,7 @@ from test_repo_cleanup import (
     build_template,
     facts,
     git,
+    link_folder,
     remove_tree,
     written_plan,
 )
@@ -87,6 +90,8 @@ class RegenerableHelpTests(CleanupTestCase):
             rc.main(["sweep", "--help"])
         text = " ".join(output.getvalue().split())
         self.assertIn("each <directory> or <directory>=<project file>,<project file>", text)
+        self.assertIn("--regenerable-files REGENERABLE_FILES regenerable files to add to the shipped list", text)
+        self.assertIn("each a file name matched exactly", text)
         (entry,) = cleanup_policy.configured(".tox=tox.ini,setup.cfg").added_regenerable()
         self.assertEqual(".tox=tox.ini,setup.cfg", entry, "the form the help shows is read as one entry with projects")
 
@@ -195,6 +200,186 @@ class AddedRegenerableTests(WorktreeTestCase):
         self.assertTrue((path / "cache" / "data.bin").is_file())
 
 
+class RegenerableFileTests(WorktreeTestCase):
+    """A regenerable file lets a worktree go only as a plain, untracked file its exact name names; anything else Git
+    ignores keeps the worktree."""
+
+    def kept(self, name: str, path: Path, *ignored: str) -> None:
+        removed, events, _ = self.remove(name)
+        self.assertEqual(rc.Removal(removed=False, refused=False), removed)
+        self.assertEqual(
+            [
+                [
+                    "PRESERVED",
+                    name,
+                    f"worktree {path} holds {len(ignored)} ignored path{'' if len(ignored) == 1 else 's'} git worktree "
+                    f"remove would delete: {', '.join(ignored)}",
+                ]
+            ],
+            events,
+        )
+        self.assertTrue(path.is_dir())
+        self.assertIsNotNone(self.tip(name))
+
+    def test_a_worktree_whose_only_ignored_path_is_the_shipped_file_goes_and_names_it(self) -> None:
+        self.ignore(".coverage")
+        path = self.add("covered")
+        self.fill(path, ".coverage")
+        removed, events, _ = self.remove("covered")
+        self.assertEqual(rc.Removal(removed=True, refused=False), removed)
+        self.assertEqual(
+            [["REMOVED", str(path), "covered", "deleted 1 regenerable path: .coverage"], ["DELETED", "covered"]],
+            events,
+        )
+        self.assertFalse(path.exists())
+
+    def test_the_file_counts_inside_plain_folders_beside_regenerable_directories(self) -> None:
+        self.ignore(".coverage", "__pycache__/")
+        path = self.add("nested")
+        self.fill(path, "pkg/.coverage", "pkg/__pycache__/a.pyc", ".coverage")
+        removed, events, _ = self.remove("nested")
+        self.assertEqual(rc.Removal(removed=True, refused=False), removed)
+        self.assertEqual(
+            ["REMOVED", str(path), "nested", "deleted 3 regenerable paths: .coverage, pkg/.coverage, pkg/__pycache__/"],
+            events[0],
+        )
+
+    def test_any_other_ignored_path_beside_the_file_keeps_the_worktree_and_names_both(self) -> None:
+        self.ignore(".coverage", ".env")
+        path = self.add("secret")
+        self.fill(path, ".coverage", ".env")
+        removed, events, _ = self.remove("secret")
+        self.assertEqual(rc.Removal(removed=False, refused=False), removed)
+        self.assertEqual(
+            [
+                [
+                    "PRESERVED",
+                    "secret",
+                    f"worktree {path} holds 1 ignored path git worktree remove would delete: .env; also 1 regenerable "
+                    "path: .coverage",
+                ]
+            ],
+            events,
+        )
+        self.assertTrue((path / ".coverage").is_file())
+
+    def test_only_the_exact_name_counts_never_a_pattern_or_another_letter_case(self) -> None:
+        self.ignore(".coverage*", "*.coverage", ".Coverage")
+        for index, name in enumerate((".coverage.1234", "x.coverage", ".Coverage")):
+            with self.subTest(name=name):
+                self.plan["events"].clear()
+                path = self.add(f"near{index}")
+                self.fill(path, name)
+                self.kept(f"near{index}", path, name)
+
+    def test_a_directory_with_the_file_s_name_keeps_the_worktree(self) -> None:
+        self.ignore(".coverage/", "cache/")
+        self.plan["policy"] = {"regenerable": "", "protected": "", "regenerable_files": "cache"}
+        path = self.add("folders")
+        self.fill(path, ".coverage/data", "cache/data")
+        self.kept("folders", path, ".coverage/", "cache/")
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a file link needs a privilege Windows does not grant")
+    def test_a_link_with_the_file_s_name_keeps_the_worktree_and_what_it_leads_to(self) -> None:
+        self.ignore(".coverage")
+        outside = self.root / "outside.dat"
+        outside.write_text("work", encoding="utf-8")
+        path = self.add("linked")
+        (path / ".coverage").symlink_to(outside)
+        self.kept("linked", path, ".coverage")
+        self.assertEqual("work", outside.read_text(encoding="utf-8"))
+
+    def test_a_file_reached_through_a_linked_folder_does_not_count(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / ".coverage").write_text("work", encoding="utf-8")
+        path = self.add("through")
+        link_folder(outside, path / "pkg")
+        policy = cleanup_policy.configured()
+        self.assertFalse(rc.regenerable_file(rc.Services(), str(path), "pkg/.coverage", policy))
+        self.assertEqual((set(), {}), rc.regenerable_under(rc.Services(), str(path), ["pkg/.coverage"], policy))
+        self.assertTrue((outside / ".coverage").is_file())
+
+    def test_a_file_git_tracks_does_not_count_even_when_listed_as_ignored(self) -> None:
+        (self.repo / ".coverage").write_text("tracked", encoding="utf-8")
+        git(self.repo, "add", ".coverage")
+        git(self.repo, "commit", "--quiet", "-m", "tracked data")
+        path = self.add("tracked")
+        policy = cleanup_policy.configured()
+        self.assertTrue((path / ".coverage").is_file())
+        self.assertFalse(rc.regenerable_file(rc.Services(), str(path), ".coverage", policy))
+        self.assertEqual((set(), {}), rc.regenerable_under(rc.Services(), str(path), [".coverage"], policy))
+
+    def test_a_file_git_cannot_be_asked_about_fails_rather_than_counting_and_keeps_the_worktree(self) -> None:
+        self.ignore(".coverage")
+        path = self.add("unasked")
+        self.fill(path, ".coverage")
+
+        def failing(command: Sequence[str], timeout: float) -> GitResult:
+            return GitResult(128, "", "fatal: index file corrupt")
+
+        services = rc.Services(git=GitClient(failing))
+        with self.assertRaises(rc.CleanupError) as raised:
+            rc.regenerable_file(services, str(path), ".coverage", cleanup_policy.configured())
+        self.assertEqual(f"git ls-files failed in {path}: fatal: index file corrupt", str(raised.exception))
+        with mock.patch.object(rc, "tracked_below", side_effect=rc.CleanupError("git ls-files failed")):
+            removed, events, _ = self.remove("unasked")
+        self.assertEqual(rc.Removal(removed=False, refused=False), removed)
+        self.assertEqual([["PRESERVED", "unasked", "git ls-files failed"]], events)
+        self.assertTrue((path / ".coverage").is_file())
+
+    def test_a_listed_path_that_is_gone_or_not_a_plain_relative_path_does_not_count(self) -> None:
+        path = self.add("odd")
+        policy = cleanup_policy.configured()
+        for listed in (".coverage", "pkg/.coverage", "./.coverage", "pkg/../.coverage", "pkg//.coverage", ".coverage/"):
+            with self.subTest(listed=listed):
+                self.assertFalse(rc.regenerable_file(rc.Services(), str(path), listed, policy))
+
+    def test_an_added_file_lets_a_worktree_go_and_a_refused_one_never_does(self) -> None:
+        self.ignore("coverage.xml")
+        path = self.add("report")
+        self.fill(path, "coverage.xml")
+        self.kept("report", path, "coverage.xml")
+        for policy in (
+            {"regenerable_files": "*.xml"},
+            {"regenerable_files": "./coverage.xml"},
+            {"regenerable_files": "../coverage.xml"},
+            {"regenerable_files": "coverage.xml/"},
+            {"regenerable": "coverage.xml"},
+        ):
+            with self.subTest(policy=policy):
+                self.plan["events"].clear()
+                self.plan["policy"] = policy
+                self.kept("report", path, "coverage.xml")
+        self.plan["events"].clear()
+        self.plan["policy"] = {"regenerable": "", "protected": "", "regenerable_files": "coverage.xml"}
+        removed, events, _ = self.remove("report")
+        self.assertEqual(rc.Removal(removed=True, refused=False), removed)
+        self.assertEqual(["REMOVED", str(path), "report", "deleted 1 regenerable path: coverage.xml"], events[0])
+        self.assertFalse(path.exists())
+
+    def test_the_lists_name_an_added_file_as_written_and_a_refused_one_with_its_reason(self) -> None:
+        lines = rc.policy_lines(cleanup_policy.configured(regenerable_files="coverage.xml build/coverage.xml"))
+        self.assertEqual(
+            [
+                f"POLICY\tdefaults+additions\t{cleanup_policy.POLICY_FILE.as_posix()}",
+                "ADDED\tregenerable-files\tcoverage.xml",
+                "REFUSED_ENTRY\tregenerable-files\tbuild/coverage.xml\tis not a file name; a file is matched by its "
+                "file name alone, never a path",
+            ],
+            lines,
+        )
+        lines = rc.policy_lines(cleanup_policy.configured(regenerable_files=".coverage"))
+        self.assertEqual(
+            [
+                f"POLICY\tdefaults\t{cleanup_policy.POLICY_FILE.as_posix()}",
+                "REFUSED_ENTRY\tregenerable-files\t.coverage\tis a shipped entry",
+            ],
+            lines,
+            "a refused file alone adds nothing to the defaults",
+        )
+
+
 class AddedProtectedTests(Fixture):
     """An added protected prefix keeps the branches and worktrees the shipped list lets go."""
 
@@ -218,7 +403,7 @@ class AddedProtectedTests(Fixture):
             {branch["name"]: (branch["action"], branch["detail"]) for branch in plan["branches"]},
         )
         self.assertEqual(["protected"], [entry["action"] for entry in plan["worktrees"]])
-        self.assertEqual({"regenerable": "", "protected": "hotfix/"}, plan["policy"])
+        self.assertEqual({"regenerable": "", "protected": "hotfix/", "regenerable_files": ""}, plan["policy"])
         rc.save_plan(self.plan_file, plan)
         _, applied = self.apply()
         self.assertEqual([], facts(applied, "DELETED") + facts(applied, "REMOVED"))
@@ -251,21 +436,36 @@ class PolicyLinesTests(Fixture):
         self.assertEqual(0, code, lines)
         self.assertEqual(f"POLICY\tdefaults\t{policy_file}", lines[1], "it follows PLANS")
         self.assertEqual([], facts(lines, "ADDED") + facts(lines, "REFUSED_ENTRY"))
-        self.assertEqual({"regenerable": "", "protected": ""}, rc.load_plan(self.plan_file)["policy"])
+        self.assertEqual(
+            {"regenerable": "", "protected": "", "regenerable_files": ""}, rc.load_plan(self.plan_file)["policy"]
+        )
 
-        code, lines = self.sweep("--regenerable", ".venv ../cache bin .tox=tox.ini", "--protected", "hotfix/ Release/")
+        code, lines = self.sweep(
+            "--regenerable",
+            ".venv ../cache bin .tox=tox.ini",
+            "--regenerable-files",
+            "coverage.xml *.xml",
+            "--protected",
+            "hotfix/ Release/",
+        )
         self.assertEqual(0, code, lines)
         used = [
             f"POLICY\tdefaults+additions\t{policy_file}",
             "ADDED\tregenerable\t.venv",
             "ADDED\tregenerable\t.tox=tox.ini",
+            "ADDED\tregenerable-files\tcoverage.xml",
             "ADDED\tprotected\thotfix/",
             "REFUSED_ENTRY\tregenerable\t../cache\tis a parent-relative path, which reaches outside the worktree",
             "REFUSED_ENTRY\tregenerable\tbin\tis a shipped entry; an addition cannot change the project files it needs",
+            "REFUSED_ENTRY\tregenerable-files\t*.xml\tholds a wildcard; a file is matched by its name as written",
         ]
-        self.assertEqual(used, lines[1:7])
+        self.assertEqual(used, lines[1:9])
         self.assertEqual(
-            {"regenerable": ".venv ../cache bin .tox=tox.ini", "protected": "hotfix/ Release/"},
+            {
+                "regenerable": ".venv ../cache bin .tox=tox.ini",
+                "protected": "hotfix/ Release/",
+                "regenerable_files": "coverage.xml *.xml",
+            },
             rc.load_plan(self.plan_file)["policy"],
         )
         code, reported = self.report()
@@ -274,14 +474,25 @@ class PolicyLinesTests(Fixture):
 
     def test_lists_joined_to_their_options_read_as_the_skill_renders_them_empty_or_set(self) -> None:
         # SKILL.md joins each list to its option, so an empty setting arrives as --regenerable= in every shell.
-        code, lines = self.sweep("--regenerable=", "--protected=")
+        code, lines = self.sweep("--regenerable=", "--regenerable-files=", "--protected=")
         self.assertEqual(0, code, lines)
         self.assertEqual(f"POLICY\tdefaults\t{cleanup_policy.POLICY_FILE.as_posix()}", lines[1])
-        self.assertEqual({"regenerable": "", "protected": ""}, rc.load_plan(self.plan_file)["policy"])
-        code, lines = self.sweep("--regenerable=.venv .tox=tox.ini", "--protected=hotfix/")
+        self.assertEqual(
+            {"regenerable": "", "protected": "", "regenerable_files": ""}, rc.load_plan(self.plan_file)["policy"]
+        )
+        code, lines = self.sweep(
+            "--regenerable=.venv .tox=tox.ini", "--regenerable-files=coverage.xml .DS_Store", "--protected=hotfix/"
+        )
         self.assertEqual(0, code, lines)
         self.assertEqual(
-            ["ADDED\tregenerable\t.venv", "ADDED\tregenerable\t.tox=tox.ini", "ADDED\tprotected\thotfix/"], lines[2:5]
+            [
+                "ADDED\tregenerable\t.venv",
+                "ADDED\tregenerable\t.tox=tox.ini",
+                "ADDED\tregenerable-files\tcoverage.xml",
+                "ADDED\tregenerable-files\t.DS_Store",
+                "ADDED\tprotected\thotfix/",
+            ],
+            lines[2:7],
         )
 
     def test_a_broken_shipped_policy_stops_the_sweep_before_anything_runs(self) -> None:
@@ -315,11 +526,23 @@ class RecordedPolicyTests(CleanupTestCase):
         self.addCleanup(remove_tree, root)
         plan = root / "plan.json"
         recorded = written_plan()
-        for policy in ({}, {"regenerable": ".venv"}, {"regenerable": ".venv", "protected": "hotfix/"}):
+        for policy in (
+            {},
+            {"regenerable": ".venv"},
+            {"regenerable": ".venv", "protected": "hotfix/"},
+            {"regenerable_files": "coverage.xml"},
+        ):
             with self.subTest(policy=policy):
                 rc.save_plan(plan, {**recorded, "policy": policy})
                 self.assertEqual(policy, rc.load_plan(plan)["policy"])
-        malformed_policies: list[object] = [[], "x", {"regenerable": 1}, {"regenerable": None}, {"other": ""}]
+        malformed_policies: list[object] = [
+            [],
+            "x",
+            {"regenerable": 1},
+            {"regenerable": None},
+            {"regenerable_files": ["coverage.xml"]},
+            {"other": ""},
+        ]
         for malformed in malformed_policies:
             with self.subTest(policy=malformed):
                 rc.save_plan(plan, {**recorded, "policy": malformed})
@@ -333,4 +556,11 @@ class RecordedPolicyTests(CleanupTestCase):
         self.assertEqual(
             cleanup_policy.configured(".venv", "hotfix/"),
             rc.policy_of({"policy": {"regenerable": ".venv", "protected": "hotfix/"}}),
+        )
+        self.assertEqual(
+            cleanup_policy.configured(".venv", "hotfix/", regenerable_files="coverage.xml"),
+            rc.policy_of(
+                {"policy": {"regenerable": ".venv", "protected": "hotfix/", "regenerable_files": "coverage.xml"}}
+            ),
+            "each recorded value reaches its own list",
         )

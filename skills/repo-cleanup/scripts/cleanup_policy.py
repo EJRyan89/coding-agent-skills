@@ -5,22 +5,27 @@ The file is one JSON object, read strictly and never executed:
 
     {"schema_version": 1,
      "protected_prefixes": ["<prefix>", ...],
-     "regenerable": [{"directory": "<directory>", "projects": ["<project file pattern>", ...]}, ...]}
+     "regenerable": [{"directory": "<directory>", "projects": ["<project file pattern>", ...]}, ...],
+     "regenerable_files": ["<file name>", ...]}
 
 A regenerable directory is one a tool rebuilds from what the worktree holds, named by its path from the folder that
 holds it, with the files one of which must sit beside it for it to count: the project the build or the package
 manager rebuilds it from, or none. An ignored path inside one carries no work of the user's, so a worktree holding
 only such paths is removed with them; any other ignored path, such as a `.env` or a `bin` with no project beside it,
-preserves the worktree. A protected prefix is one a branch name, or a folder of a worktree's path, starts with, in any
-letter case: such a branch is never deleted and such a worktree never removed.
+preserves the worktree. A regenerable file is a single file a tool writes and rewrites, such as a coverage data file,
+named by its exact file name, never a pattern or a path: an ignored path counts as one only when its last component is
+that name exactly, it is a plain file, no link or junction, reached from the worktree through plain directories, and
+Git tracks no file at it. A protected prefix is one a branch name, or a folder of a worktree's path, starts with, in
+any letter case: such a branch is never deleted and such a worktree never removed.
 
-The user adds to both lists through the deployer's configured variables, which the skill passes to `sweep`: the
-regenerable additions as entries separated by spaces, each a directory or a directory, an equals sign, and its
-project files separated by commas (`.venv .tox=tox.ini,setup.cfg`), and the protected additions as prefixes separated
-by spaces. An addition never removes or changes a shipped entry. An added regenerable entry that could hold work is
-refused, with its reason, and not used, so every worktree holding paths only it would have covered is kept;
-`refusal` names what it refuses. The shipped entries are held to the same rules, so a file that breaks one stops the
-skill.
+The user adds to the three lists through the deployer's configured variables, which the skill passes to `sweep`: the
+regenerable directories as entries separated by spaces, each a directory or a directory, an equals sign, and its
+project files separated by commas (`.venv .tox=tox.ini,setup.cfg`), the regenerable files as file names separated by
+spaces (`coverage.xml .DS_Store`), and the protected additions as prefixes separated by spaces. An addition never
+removes or changes a shipped entry. An added regenerable directory or file that could hold work is refused, with its
+reason, and not used, so every worktree holding paths only it would have covered is kept; `refusal` and
+`file_refusal` name what they refuse. The shipped entries are held to the same rules, so a file that breaks one stops
+the skill.
 """
 
 from __future__ import annotations
@@ -40,6 +45,9 @@ SCHEMA_VERSION = 1
 # What a directory name may not hold: it is matched by its name as written, never as a pattern.
 WILDCARDS = re.compile(r"[*?\[\]]")
 BACKSLASH = chr(92)
+# What a file name may not hold besides a wildcard: a folder separator, which would make it a path, and a colon, which
+# names a drive or, on Windows, a file's alternate stream.
+FILE_NAME_SEPARATORS = "/\\:"
 
 
 class PolicyError(ValueError):
@@ -69,6 +77,15 @@ class Regenerable:
 
 
 @dataclass(frozen=True)
+class RegenerableFile:
+    """A regenerable file, by its exact file name; `added` when the user's configuration, not the shipped file, names
+    it."""
+
+    name: str
+    added: bool = False
+
+
+@dataclass(frozen=True)
 class Refused:
     """A configured entry that is not used, as written, and why."""
 
@@ -80,19 +97,25 @@ class Refused:
 class Policy:
     """The lists a sweep uses: the shipped ones with the accepted additions, and each refused addition.
 
-    `given` holds the configured values as they were given, regenerable then protected, so a plan records them and
-    every later command rebuilds the same policy from them.
+    `given` holds the configured values as they were given, regenerable directories, protected prefixes, then
+    regenerable files, so a plan records them and every later command rebuilds the same policy from them.
     """
 
     regenerable: tuple[Regenerable, ...]
+    regenerable_files: tuple[RegenerableFile, ...]
     protected: tuple[str, ...]
     added_protected: tuple[str, ...]
     refused: tuple[Refused, ...]
-    given: tuple[str, str]
+    refused_files: tuple[Refused, ...]
+    given: tuple[str, str, str]
 
     def added_regenerable(self) -> list[str]:
-        """The accepted regenerable additions, as written."""
+        """The accepted regenerable directory additions, as written."""
         return [entry.written() for entry in self.regenerable if entry.added]
+
+    def added_regenerable_files(self) -> list[str]:
+        """The accepted regenerable file additions, as written."""
+        return [entry.name for entry in self.regenerable_files if entry.added]
 
     def protecting(self, name: str) -> str | None:
         """The protected prefix `name` starts with, in any letter case, or None.
@@ -135,19 +158,51 @@ def refusal(directory: str, projects: list[str], shipped_names: set[tuple[str, .
     return ""
 
 
+def file_refusal(name: str, shipped_names: set[str]) -> str:
+    """Why a regenerable file entry could hold work, or an empty string when it may be used.
+
+    A file is named by its exact file name: not empty, `.`, or `..`, and holding no folder separator, drive or stream
+    colon, or wildcard; an addition may not name a shipped file.
+    """
+    if not name:
+        return "names no file"
+    if name.startswith(("/", BACKSLASH)) or DRIVE.match(name):
+        return "is an absolute path; name a file by its file name alone"
+    if ".." in name.replace(BACKSLASH, "/").split("/"):
+        return "is a parent-relative path, which reaches outside the worktree"
+    if name == ".":
+        return "names the whole worktree"
+    if WILDCARDS.search(name):
+        return "holds a wildcard; a file is matched by its name as written"
+    if any(character in name for character in FILE_NAME_SEPARATORS):
+        return "is not a file name; a file is matched by its file name alone, never a path"
+    if name in shipped_names:
+        return "is a shipped entry"
+    return ""
+
+
 def shipped(path: Path | None = None) -> tuple[tuple[Regenerable, ...], tuple[str, ...]]:
-    """The shipped regenerable entries and protected prefixes, read from `path`, POLICY_FILE when None; PolicyError
-    when the file cannot be read, is not in the documented shape, or holds an entry that could hold work."""
-    return _read(path or POLICY_FILE)
+    """The shipped regenerable directories and protected prefixes, read from `path`, POLICY_FILE when None;
+    PolicyError when the file cannot be read, is not in the documented shape, or holds an entry that could hold
+    work."""
+    regenerable, _, prefixes = _read(path or POLICY_FILE)
+    return regenerable, prefixes
+
+
+def shipped_files(path: Path | None = None) -> tuple[RegenerableFile, ...]:
+    """The shipped regenerable files, read from `path`, POLICY_FILE when None, as `shipped` reads it."""
+    return _read(path or POLICY_FILE)[1]
 
 
 @functools.cache
-def _read(path: Path) -> tuple[tuple[Regenerable, ...], tuple[str, ...]]:
+def _read(path: Path) -> tuple[tuple[Regenerable, ...], tuple[RegenerableFile, ...], tuple[str, ...]]:
     try:
         document = json_reader.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise PolicyError(f"cannot read the cleanup policy {path.as_posix()}: {exc}") from exc
-    fields = READ.json_object(document, "$", required={"schema_version", "protected_prefixes", "regenerable"})
+    fields = READ.json_object(
+        document, "$", required={"schema_version", "protected_prefixes", "regenerable", "regenerable_files"}
+    )
     READ.one_of(fields["schema_version"], "$.schema_version", (SCHEMA_VERSION,))
     prefixes = READ.array(fields["protected_prefixes"], "$.protected_prefixes", _prefix, nonempty=True)
     entries = READ.array(fields["regenerable"], "$.regenerable", _entry, nonempty=True)
@@ -158,8 +213,16 @@ def _read(path: Path) -> tuple[tuple[Regenerable, ...], tuple[str, ...]]:
     names = [tuple(directory.replace(BACKSLASH, "/").split("/")) for directory, _ in entries]
     if len(set(names)) != len(names):
         raise PolicyError(f"{path.as_posix()}: $.regenerable names a directory more than once")
+    files = READ.array(fields["regenerable_files"], "$.regenerable_files", _prefix)
+    for index, name in enumerate(files):
+        reason = file_refusal(name, set())
+        if reason:
+            raise PolicyError(f"{path.as_posix()}: $.regenerable_files[{index}] {name} {reason}")
+    if len(set(files)) != len(files):
+        raise PolicyError(f"{path.as_posix()}: $.regenerable_files names a file more than once")
     return (
         tuple(Regenerable(name, tuple(projects)) for name, (_, projects) in zip(names, entries, strict=True)),
+        tuple(RegenerableFile(name) for name in files),
         tuple(dict.fromkeys(prefixes)),
     )
 
@@ -175,11 +238,14 @@ def _entry(value: Any, path: str) -> tuple[str, list[str]]:
     return directory, projects
 
 
-def configured(regenerable: str = "", protected: str = "", path: Path | None = None) -> Policy:
-    """The shipped lists from `path`, POLICY_FILE when None, with the configured additions: `regenerable` entries and
-    `protected` prefixes, each separated by whitespace. A refused regenerable entry is named in `refused` and left
-    out."""
+def configured(
+    regenerable: str = "", protected: str = "", path: Path | None = None, *, regenerable_files: str = ""
+) -> Policy:
+    """The shipped lists from `path`, POLICY_FILE when None, with the configured additions: `regenerable` directory
+    entries, `protected` prefixes, and `regenerable_files` file names, each separated by whitespace. A refused
+    directory entry is named in `refused`, a refused file in `refused_files`, and either is left out."""
     defaults, prefixes = shipped(path)
+    default_files = shipped_files(path)
     shipped_names = {entry.directory for entry in defaults}
     added: list[Regenerable] = []
     refused: list[Refused] = []
@@ -193,12 +259,23 @@ def configured(regenerable: str = "", protected: str = "", path: Path | None = N
         entry = Regenerable(tuple(directory.replace(BACKSLASH, "/").split("/")), tuple(projects), added=True)
         if entry not in added:
             added.append(entry)
+    shipped_file_names = {entry.name for entry in default_files}
+    added_files: list[RegenerableFile] = []
+    refused_files: list[Refused] = []
+    for name in dict.fromkeys(regenerable_files.split()):
+        reason = file_refusal(name, shipped_file_names)
+        if reason:
+            refused_files.append(Refused(name, reason))
+        else:
+            added_files.append(RegenerableFile(name, added=True))
     known = {prefix.casefold() for prefix in prefixes}
     added_prefixes = [prefix for prefix in dict.fromkeys(protected.split()) if prefix.casefold() not in known]
     return Policy(
         regenerable=(*defaults, *added),
+        regenerable_files=(*default_files, *added_files),
         protected=(*prefixes, *added_prefixes),
         added_protected=tuple(added_prefixes),
         refused=tuple(refused),
-        given=(regenerable, protected),
+        refused_files=tuple(refused_files),
+        given=(regenerable, protected, regenerable_files),
     )
