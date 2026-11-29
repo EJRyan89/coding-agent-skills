@@ -724,6 +724,8 @@ class PlanFixture(unittest.TestCase):
         if not isinstance(value, str):
             return value
         value = value.replace(str(self.root), "<root>").replace(str(CORE), "<core>")
+        # A plan records a guidance file's path with `/` on every platform, so the paths are written that way too.
+        value = value.replace(self.root.as_posix(), "<root>").replace(CORE.as_posix(), "<core>")
         return re.sub(r"<(?:root|core)>[^\s\"']*", lambda path: path.group(0).replace("\\", "/"), value)
 
     def build(self, reviewer: Path | None, **options: Any) -> dict[str, Any]:

@@ -494,6 +494,9 @@ class PrepareFixture(unittest.TestCase):
         for real, name in (
             (str(self.root), "<root>"),
             (str(CORE), "<core>"),
+            # A run records a guidance file's path with `/` on every platform.
+            (self.root.as_posix(), "<root>"),
+            (CORE.as_posix(), "<core>"),
             *((sha, f"<{name}>") for name, sha in self.commits.items()),
             *((sha[:12], f"<{name}12>") for name, sha in self.commits.items()),
         ):
