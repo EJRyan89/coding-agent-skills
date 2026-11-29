@@ -698,7 +698,9 @@ SHELL_PRINT = re.compile(
 # scoped variable, a member, or a command's name, such as `$exit`, `$global:exit`, `$p.ExitCode`, `Stop-Exit`, or
 # `Exit-PSSession`; and the argument it takes after any blank, a no-break space or a vertical tab included, up to a
 # blank or the end of its statement, empty when it takes none. It reads lines, not PowerShell's tokens, so a string or
-# a trailing or block comment that holds exit reads as that code when digits follow it, and as unread otherwise.
+# a trailing or block comment that holds exit reads as a line of code does: as the code when the word after it is
+# plain digits, as unread when that word is anything else, a closing quote included, and as no exit when no word
+# follows.
 POWERSHELL_EXIT = re.compile(r"(?i)(?<![\w$.:-])exit(?![\w-])\s*([^\s;}#)|]*)")
 # The Bash builtins that print their words, and the option words each may take first, as `-n` or `-e`.
 BASH_PRINTS = frozenset({"echo", "printf"})
