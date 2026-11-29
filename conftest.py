@@ -14,7 +14,10 @@ its setUp, tearDown, and cleanups, a setUpClass and its class's cleanups, and a 
 all run isolated, whatever they build. pytest runs unittest's test and class cleanups but never its module cleanups,
 those `unittest.addModuleCleanup` and `unittest.enterModuleContext` register, so the module fixture runs them:
 
-- `HOME` names that home, where git looks for the user's files when nothing else names them;
+- `HOME` names that home, where git looks for the user's files when nothing else names them, and
+  `VALIDATION_SHELL_HOME` names the shell's own, a variable git never reads, so the PowerShell that runs
+  PSScriptAnalyzer, and only that one, is given the data folder the shell's pwsh reads and finds a module installed for
+  the current user, which pwsh on macOS and Linux looks for under the home (tests/validation/shell_home.py);
 - `GIT_CONFIG_GLOBAL` names a `.gitconfig` in it holding the fixture identity, `core.hooksPath` set to an empty
   directory, git's automatic maintenance turned off, and the settings a test class or suite module names as its
   `git_config`, such as a default branch its fixtures name; `GIT_CONFIG_NOSYSTEM` and `GIT_ATTR_NOSYSTEM` keep the
@@ -31,7 +34,8 @@ those `unittest.addModuleCleanup` and `unittest.enterModuleContext` register, so
 Variables git reads that stay as the shell gave them, and why: `EDITOR` and `VISUAL`, which `GIT_EDITOR` outranks;
 `PAGER`, since git pages only to a terminal and a suite captures its output; `EMAIL`, since `user.email` is set;
 `HOMEDRIVE`, `HOMEPATH`, and `USERPROFILE`, which git reads only without `HOME`, and the last of which also places the
-profile folder where per-user installs such as PowerShell's modules live, so a suite still finds the tools it runs; and
+profile folder where per-user installs such as PowerShell's modules live on Windows, so a suite still finds the tools it
+runs; `XDG_DATA_HOME`, which git never reads and pwsh on macOS and Linux reads ahead of the home; and
 `SSH_ASKPASS` and the proxy variables, since no suite reaches a network remote and no credential helper is configured.
 A suite whose code writes under the profile folder gives that code a temporary home itself, as the deployer suites do.
 
@@ -64,6 +68,7 @@ from bounded_process import REPOSITORY_VARIABLES
 from credentials import is_credential
 from dealing import deal, shard_of
 from seconds_option import positive_seconds
+from shell_home import SHELL_HOME_VARIABLE
 
 # The deployer suites check each run through the plain asserts in tests/deployer/harness.py, which they import by its
 # bare name; pytest rewrites an assert to show both sides only in a test module or one named to it before its import.
@@ -161,6 +166,10 @@ def isolated_git(settings: Mapping[str, str] | None = None) -> Iterator[GitHome]
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_EDITOR": ":",
         }
+        # The shell's HOME, which an isolation inside another finds named already, for the pwsh that runs the analyzer.
+        shell_home = os.environ.get(SHELL_HOME_VARIABLE) or os.environ.get("HOME")
+        if shell_home:
+            patch[SHELL_HOME_VARIABLE] = shell_home
         removed = [name for name in os.environ if _removed(name)]
         saved = {name: os.environ.get(name) for name in [*removed, *patch]}
         try:
