@@ -691,6 +691,9 @@ POWERSHELL_MOVES = frozenset({"set-location", "push-location", "pop-location"})
 # The extension of a PowerShell script file, which runs in the session itself, so a Set-Location in it moves the
 # session, however it is invoked.
 POWERSHELL_SCRIPT = ".ps1"
+# PowerShell's stop-parsing token, after which it hands a native program the rest of the line verbatim, split and with
+# each %NAME% expanded, and never the token itself. The reader reports it as a word, and the text after it as another.
+STOP_PARSING = "--%"
 # A PowerShell path on a provider other than the file system: a drive whose name is more than one letter, such as
 # env:, alias:, or HKLM:, or a provider-qualified path such as Environment::. A location there is no checkout.
 PROVIDER_PATH = re.compile(r"^(?:(?:[\w.]+\\)?[A-Za-z]\w*::|[A-Za-z][\w-]+:)")
@@ -2822,7 +2825,7 @@ class Judge:
                     f"{UNREAD_CONFIGURATION_IT}"
                 )
             # A folder a write names holds what a copy into it, a move, or a removal reaches. Inside refuses here, so
-            # every spelling some file system may read as the folder's counts, the include's folder not yet made too.
+            # a spelling of the folder's that may_lie_in folds counts, the include's folder not yet made too.
             if any(may_lie_in(include, Path(os.path.realpath(path))) for path in written):
                 return (
                     f"The command writes {include}, a file the git configuration {call_named(call)} reads in "
@@ -3073,7 +3076,7 @@ class Judge:
             )
         written = Path(os.path.realpath(path))
         files = [file for file in self.configuration if file is not None]
-        # Inside refuses here, so every spelling some file system may read as the written folder's counts.
+        # Inside refuses here, so a spelling of the written folder's that may_lie_in folds counts.
         if not any(same_path(written, file) for file in files) and any(may_lie_in(file, written) for file in files):
             return (
                 f"{writer} {path}, which holds a file git reads its system or global configuration from, and a "
@@ -3897,7 +3900,8 @@ def powershell_command(name: str) -> bool:
     A module PowerShell loads on demand may define a function by such a name whatever its verb, as Windows' own
     BitLocker, DeliveryOptimization, and EventTracing modules define Backup-, Delete-, and Flush- ones, and which
     modules a machine holds the text does not show. A program's name written with the extension Windows lets a caller
-    add (platform_support.program_name), as dotnet-format.exe, or as a path names the program alone."""
+    add (platform_support.program_name), as dotnet-format.exe, or as a path names the program alone, unless the path
+    is a single part before a backslash, which pwsh may take as a module by its name (qualified_name)."""
     lowered = name.lower()
     with_extension = platform_support.program_name(lowered) != lowered
     bare = "-" in lowered and "/" not in lowered and "\\" not in lowered and not with_extension
@@ -3912,18 +3916,26 @@ def qualified_name(name: str) -> tuple[str, str] | None:
     module there by its name, by none, as in \\Set-Location, or by its path, a folder, a .psd1, or a .psm1, as in
     ./Place.psm1\\Enter-Place, and runs that module's command; which a path or a drive names, on Windows as elsewhere,
     the text does not settle, so every such module part is one, never matching the module that defines a cmdlet. A
-    module by its path (module_path) runs the command it exports by whatever name, git's included. Any other name is
-    None: one with no backslash, one whose last part is a program's name, as C:\\tools\\git, and . or .. before a
-    single backslash, as .\\Set-Location, a file pwsh runs as a program."""
+    module by its path (module_path) or by its name (module_name) runs the command it exports by whatever name, git's
+    and a hyphen-free function's included, as Fn3\\goplace3 runs goplace3 of the module Fn3 on PSModulePath. Any other
+    name is None: one with no backslash, one whose last part is a program's name after a path of backslashes, as
+    C:\\tools\\git, and . or .. before a single backslash, as .\\Set-Location, a file pwsh runs as a program."""
     lowered = name.lower()
     module, separator, command = lowered.rpartition("\\")
     if not separator:
         return None
-    if module_path(module):
+    if module_path(module) or (module_name(module) and "/" not in command):
         return module, command
     if "/" in command or module in {".", ".."} or not powershell_command(command):
         return None
     return module, command
+
+
+def module_name(module: str) -> bool:
+    """Whether the part of a name before its last backslash names a module by its name, which pwsh looks for on
+    PSModulePath and loads on demand: a single part holding no separator, no drive's colon, and none of `~`, `.`, or
+    `..`, each of which names a folder by its path, as C:\\goplace does, which the text cannot tell from a program's."""
+    return bool(module) and not any(mark in module for mark in "\\/:") and module not in {"~", ".", ".."}
 
 
 def module_path(module: str) -> bool:
@@ -3933,12 +3945,25 @@ def module_path(module: str) -> bool:
     return "/" in module or module.rpartition("\\")[2].endswith((".psm1", ".psd1"))
 
 
+def reads_native_words(program: str, wrapper: str) -> bool:
+    """Whether the guard reads a native program's words for a git call: git's own, gh's, a wrapper's of
+    command_wrappers.COMMAND_WRAPPERS, a shell's that runs a script, or a PowerShell start-up's."""
+    return (
+        program in GIT_NAMES
+        or program == "gh"
+        or wrapper in command_wrappers.COMMAND_WRAPPERS
+        or program in command_wrappers.SCRIPT_SHELLS
+        or program in POWERSHELL_PROGRAMS
+    )
+
+
 def also_a_program(name: str) -> bool:
-    """Whether a name of a module by its path, which PowerShell may run as that module's command, may also be a
-    program, its last part a name PowerShell keeps for none of its own commands, as C:/Program Files/Git/cmd\\git.exe
-    is on Windows: its git call is read as well, and the location is left where the text does not settle."""
-    module, separator, command = name.lower().rpartition("\\")
-    return bool(separator) and module_path(module) and not powershell_command(command)
+    """Whether a name of a module by its path or by its name, which PowerShell may run as that module's command, may
+    also be a program, its last part a name PowerShell keeps for none of its own commands, as
+    C:/Program Files/Git/cmd\\git.exe is on Windows and Fn3\\git is in a folder Fn3 where no module Fn3 is found: its
+    git call is read as well, and the location is left where the text does not settle."""
+    qualified = qualified_name(name)
+    return qualified is not None and not powershell_command(qualified[1])
 
 
 def powershell_cmdlet(name: str) -> str | None:
@@ -4375,11 +4400,18 @@ class PowerShellReader:
     def read_native(self, words: list[Word], directory: Directory) -> None:
         """A native program a command starts, read as the Bash reader reads one: git and a gh checkout as git calls, a
         wrapper as the command it runs, and a literal bash -c or pwsh -Command script by its shell's reader, each from
-        a directory of its own, since a native program never moves the session's location."""
+        a directory of its own, since a native program never moves the session's location. Any of those handed --%
+        (STOP_PARSING) runs words the text does not settle, read as a git call whose subcommand it does not settle."""
         program = command_name(words[0]) or ""
         arguments = words[1:]
         wrapper = command_wrappers.wrapper_name(program)
-        if program in GIT_NAMES:
+        if STOP_PARSING in arguments and reads_native_words(program, wrapper):
+            # PowerShell hands the program the rest of the line after --% verbatim, split and with each %NAME%
+            # expanded, and never --% itself, so the words read here are not the program's: git's options and
+            # subcommand, a start-up's script, the command a wrapper or a shell runs, or gh's subcommand may be any.
+            self.reading.notes.append(f"{program} is handed words after --% that the text does not settle")
+            read_git([None], directory.cwd, self.reading)
+        elif program in GIT_NAMES:
             # A native program is handed ~ as written; whether pwsh expands it first differs by release.
             handed = [None if word is not None and word.startswith("~") else word for word in arguments]
             read_git(handed, directory.cwd, self.reading)

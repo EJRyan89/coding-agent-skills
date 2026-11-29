@@ -3513,9 +3513,9 @@ class WriteGuardTests(GuardTestCase):
 
     def test_a_write_to_another_spelling_of_an_include_s_folder_not_yet_made_is_refused(self) -> None:
         # Every platform: no directory holds the include's folder yet, so none can say whether the written spelling is
-        # its own. APFS and NTFS take the two for one folder, so the guard takes every spelling some file system may
-        # read as the include's for it and refuses; on a case-sensitive file system, which keeps them apart, the
-        # refusal is the cautious answer.
+        # its own. APFS and NTFS take the two for one folder, so the guard takes each spelling may_lie_in folds to the
+        # include's for it and refuses; on a case-sensitive file system, which keeps them apart, the refusal is the
+        # cautious answer.
         other = self.root / "other"
         run_git(self.root, self.environment, "init", "-q", str(other)).check_returncode()
         for folder, written in (("incÉ", "incé"), ("café", "café")):
@@ -3531,7 +3531,7 @@ class WriteGuardTests(GuardTestCase):
 
     def test_a_write_to_another_spelling_of_the_folder_holding_the_global_configuration_is_refused(self) -> None:
         # Every platform: the home is not made yet, so no directory can say whether the folder written is the one
-        # holding the global configuration; the guard takes every spelling some file system may read as it for it.
+        # holding the global configuration; the guard takes each spelling may_lie_in folds to it for it.
         located = {
             **{name: value for name, value in self.environment.items() if name != "GIT_CONFIG_GLOBAL"},
             "HOME": str(self.root / "hÖme"),
@@ -4148,6 +4148,54 @@ class UnderstoodSetTests(GuardTestCase):
         for command in ("pwsh -NoProfile -Command 'git status'", "pwsh -File x.ps1", 'pwsh -c "$SCRIPT"', "pwsh"):
             with self.subTest(command=command):
                 self.assertIsNone(self.bash(command, self.hub))
+
+    def test_stop_parsing_hands_a_program_the_guard_reads_words_the_text_does_not_settle(self) -> None:
+        # PowerShell's --% hands a native program the rest of the line verbatim, split and with each %NAME% expanded,
+        # and passes no --% itself, so `pwsh -c --% git commit -m x` starts pwsh with -c git commit -m x. The reader
+        # once handed --% and the text after it on as literal words, so a start-up's -c was not where its reader looks,
+        # a wrapper's or gh's words named no git call, and git's own named no option; each program whose words the
+        # guard reads runs a git call whose subcommand the text does not settle, refused while a hub is guarded, from
+        # the hub and from a worktree alike.
+        for command in (
+            "pwsh -c --% git commit -m x",
+            "pwsh --% -c git commit -m x",
+            "pwsh -nop --% -c git commit -m x",
+            "pwsh -Command --% git commit -m x",
+            "pwsh -EncodedCommand --% ZwBpAHQA",
+            "pwsh.exe -c --% git commit -m x",
+            "powershell -NoProfile --% git commit -m x",
+            "powershell.exe -c --% git commit -m x",
+            "& pwsh -c --% git commit -m x",
+            "env --% git commit -m x",
+            "env --% pwsh -c git commit -m x",
+            "env timeout --% 60 git commit -m x",
+            "timeout --% 60 git commit -m x",
+            "nohup --% git commit -m x",
+            "xargs --% git commit -m x",
+            "gh --% pr checkout 12",
+            "gh pr --% checkout 12",
+            "bash --% -c 'git commit -m x'",
+            "sh -c --% 'git commit -m x'",
+            "git --% commit -m x",
+            "git status --% --short",
+            # git's own words after --% once went unread, so a read-only form's write into the hub ran from a worktree.
+            f'git log --% -n 1 "--output={self.hub}/x"',
+        ):
+            for cwd in (self.hub, self.tree):
+                with self.subTest(command=command, cwd=cwd.name):
+                    self.assertEqual("deny", self.powershell(command, cwd))
+                    self.assertIn("could not tell which git subcommand runs", self.reason)
+            with self.subTest(command=command, through="pwsh -c"):
+                self.assertEqual("deny", self.bash("pwsh -NoProfile -c " + shlex.quote(command), self.tree))
+        # The nearest admitted forms: the same programs given literal words, and --% before a program the guard does
+        # not read, which runs no git call the guard could read either way.
+        for command in ("pwsh -c 'git status'", "env git status", "gh pr list", "git status --short", "node --% x"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.powershell(command, self.hub))
+        self.assertIsNone(self.powershell(f'git log -n 1 "--output={self.tree}/x"', self.tree))
+        # Bash hands --% to pwsh as a literal word, which pwsh's parser refuses at the start of a script, so it runs
+        # none of it.
+        self.assertIsNone(self.bash("pwsh -c --% git commit -m x", self.hub))
 
     def test_a_powershell_start_up_s_script_starts_where_its_working_directory_is(self) -> None:
         # pwsh runs Set-Location -LiteralPath on the last -WorkingDirectory value before its script, in any spelling
@@ -4815,6 +4863,46 @@ class PowerShellUnderstoodSetTests(GuardTestCase):
         self.assertEqual("deny", self.powershell(f"while ($false) {{ }}; {folder}/git\\git commit -m x", self.hub))
         self.assertIn(WRITES.format("commit"), self.reason)
         self.assertIsNone(self.powershell(f"while ($false) {{ }}; {folder}/git\\git status", self.hub))
+
+    def test_a_command_of_a_module_by_its_name_leaves_the_commit_after_it_unplaced_whatever_its_name(self) -> None:
+        # pwsh runs Module\name as the command a module by that name on PSModulePath exports, a hyphen-free function
+        # included, loading the module on demand; the guard once read such a name as a program's path, which moves
+        # nothing, when its last part had no hyphen, and the commit after Fn3\goplace3 ran in the hub.
+        for command in (
+            f"Fn3\\goplace3 '{self.hub}'; git commit -m x",
+            f"fn3\\GOPLACE3 '{self.hub}'; git commit -m x",
+            f"& 'Fn3\\goplace3' '{self.hub}'; git commit -m x",
+            f"git status && Fn3\\goplace3 '{self.hub}' && git commit -m x",
+            f"Write-Output $(Fn3\\goplace3 '{self.hub}'); git commit -m x",
+            f"Fn3\\goplace3.exe '{self.hub}'; git commit -m x",
+        ):
+            for through in ("PowerShell", "pwsh -c"):
+                with self.subTest(command=command, through=through):
+                    if through == "PowerShell":
+                        outcome = self.powershell(command, self.tree)
+                    else:
+                        outcome = self.bash("pwsh -NoProfile -c " + shlex.quote(command), self.tree)
+                    self.assertEqual("deny", outcome)
+                    self.assertIn(UNPLACED.format("commit"), self.reason)
+        # Its last part a program's name, the name may also be that program in a folder by that name, so its git call is
+        # read as one too, in a tree the guard follows and in one it does not.
+        self.assertEqual("deny", self.powershell("Fn3\\git commit -m x", self.hub))
+        self.assertIn(WRITES.format("commit"), self.reason)
+        self.assertEqual("deny", self.powershell("while ($false) { }; Fn3\\git commit -m x", self.hub))
+        self.assertIn(WRITES.format("commit"), self.reason)
+        self.assertIsNone(self.powershell("Fn3\\git status", self.hub))
+        # The nearest admitted forms: the same function called bare, a stated limit, a file by . before a single
+        # backslash, which pwsh runs as a program, and a folder by a path of backslashes alone, a drive's or home's
+        # included, another stated limit.
+        for command in (
+            f"goplace3 '{self.hub}'; git commit -m x",
+            f".\\goplace3 '{self.hub}'; git commit -m x",
+            f"C:\\goplace3 '{self.hub}'; git commit -m x",
+            f"~\\goplace3 '{self.hub}'; git commit -m x",
+            f"C:\\mods\\Place\\goplace '{self.hub}'; git commit -m x",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.powershell(command, self.tree))
 
     def test_a_chain_follows_each_operator_to_the_side_it_runs_on(self) -> None:
         # The pipeline after && runs where the one before it succeeded, and the one after || where it failed. A move to
@@ -5552,8 +5640,8 @@ class WithinTests(unittest.TestCase):
     """The guard compares through path_containment. Where inside admits, as for an index in the session's own git
     directory or a git call in a guarded hub, `within` counts a spelling as a folder's only where the folder's own
     directory finds one entry under both, `..` folded first. Where inside refuses, as for a write reaching an include
-    or the folder holding the global configuration, `may_lie_in` counts every spelling some file system may read as
-    the folder's, asking no directory."""
+    or the folder holding the global configuration, `may_lie_in` counts each spelling it folds to the folder's, by
+    case as NTFS's letter table or Unicode's case folding maps it and by composition, asking no directory."""
 
     @override
     def setUp(self) -> None:
