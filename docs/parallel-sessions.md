@@ -557,9 +557,12 @@ The configuration's limits:
   a `powershell` that is pwsh starts in `<dir>`; a Windows PowerShell start-up's script therefore starts where both
   readings agree, unsettled wherever the two differ, and is read whole, as pwsh runs it. An `-EncodedCommand` runs a script
   the text does not settle, so it is judged as a git call whose subcommand the text does not settle, placed where its
-  start-up starts; so is, in PowerShell, git, a start-up, a wrapper, a shell, or `gh` whose words hold `--%`, after which
-  PowerShell hands the program the rest of the line split and with each `%NAME%` expanded, never `--%` itself, placed
-  where the program starts; a wrapper whose
+  start-up starts; so is, in PowerShell, a start-up, a shell, `gh`, or a wrapper not given git before it, called with
+  `--%` among its words, after which PowerShell hands the program the rest of the line split and with each `%NAME%`
+  expanded, never `--%` itself, placed where the program starts, while git, by itself or after a wrapper, has its
+  words before `--%` read as written, its `-C`, `--git-dir`, and `--work-tree` among them, and the text after it read
+  as a word the text does not settle; a `--%` among the words a wrapper or a shell hands on, as in
+  `env -S 'git status -- --%'`, is a word like any other; a wrapper whose
   words do not settle its program, and any other script the text does not settle, are not read. Any other command is a program the guard does not
   read. A word is read as literal text or `~`; an expansion, a glob, or
   a brace expansion leaves its word one the text does not settle. Such a word may stand among a git call's words
@@ -827,6 +830,13 @@ Within what it reads, it judges only what the text shows, so these too are left 
 - in PowerShell, an assignment a wrapper hands git through another wrapper, as `env GIT_DIR=<dir> timeout 5 git ...`;
 - in PowerShell, a module folder given by a path of backslashes alone before a command whose name has no hyphen, as
   `C:\mods\Place\goplace` or `~\goplace`, which the text cannot tell from a program's path and is read as that program;
+- in PowerShell, a command a module given by its name exports under a name holding `/`, as `Fn3\a/goplace`, which pwsh
+  runs as that module's and the guard reads as a program's path;
+- in PowerShell, a word a value makes `--%` or drops, as `env ('--%') git ...`, `pwsh -c --%$null ...`, or
+  `& ('pwsh') -Command --% ...`, before the program a wrapper, a start-up, or `gh` runs, where the guard reads a word
+  the text does not settle;
+- in PowerShell, a directory a wrapper or a start-up is given before `--%`, as `env -C <dir> --% git status` or
+  `pwsh -wd <dir> --% -c ...`, which the guard does not read, so a hub it names is not brought into view by it;
 - a script a shell reads from its standard input, from a here-document or a pipe, as `bash <<'EOF'` or
   `echo '...' | bash`;
 - where a here-document's delimiter line, or its delimiter word, ends in a CR, the lines after it, which Git Bash runs and Bash elsewhere

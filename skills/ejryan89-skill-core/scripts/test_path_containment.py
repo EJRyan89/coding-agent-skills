@@ -273,6 +273,12 @@ class MayLieInTests(unittest.TestCase):
         self.assertTrue(may_lie_in(self.root / f"stra{sharp_s}e" / "x", self.root / "STRASSE"))
         self.assertFalse(may_lie_in(self.root / ".claude" / "tkills" / "a" / "SKILL.md", tree))
         self.assertFalse(may_lie_in(self.root / ".claude" / f"{long_s}kill" / "a", tree))
+        # Case folding may decompose: the long s with an acute folds to s and the acute, composed again to the s with
+        # an acute, so the two lie in each other whichever is the tree.
+        acute, s_acute = "\N{COMBINING ACUTE ACCENT}", "\N{LATIN SMALL LETTER S WITH ACUTE}"
+        self.assertTrue(may_lie_in(self.root / f"{long_s}{acute}" / "x", self.root / s_acute))
+        self.assertTrue(may_lie_in(self.root / s_acute / "x", self.root / f"{long_s}{acute}"))
+        self.assertFalse(may_lie_in(self.root / f"t{acute}" / "x", self.root / s_acute))
 
     def test_no_directory_is_asked(self) -> None:
         tree = self.root / "tree"

@@ -3540,6 +3540,23 @@ class WriteGuardTests(GuardTestCase):
         self.assertEqual("deny", self.bash(f'git init -q "{self.root / "höme"}"', self.tree, located))
         self.assertIn("which holds a file git reads its system or global configuration from", self.reason)
 
+    def test_a_write_to_a_spelling_that_case_folds_to_the_global_configuration_s_is_refused(self) -> None:
+        # Every platform: the long s with a combining acute (U+017F U+0301) case-folds to s and the acute, which
+        # composes to the s with an acute (U+015B) the home is spelled with; case folding once left the two apart, one
+        # composed and one not, so the write reached the global configuration unrefused. A name that folds to no part
+        # of the home's stays allowed.
+        long_s, acute = "\N{LATIN SMALL LETTER LONG S}", "\N{COMBINING ACUTE ACCENT}"
+        s_acute = "\N{LATIN SMALL LETTER S WITH ACUTE}"
+        located = {
+            **{name: value for name, value in self.environment.items() if name != "GIT_CONFIG_GLOBAL"},
+            "HOME": str(self.root / s_acute),
+            "XDG_CONFIG_HOME": str(self.root / "xdg"),
+        }
+        written = self.root / f"{long_s}{acute}" / ".gitconfig"
+        self.assertEqual("deny", self.bash(f'printf x > "{written}"', self.tree, located))
+        self.assertIn("a file git reads its system or global configuration from", self.reason)
+        self.assertIsNone(self.bash(f'printf x > "{self.root / f"t{acute}" / ".gitconfig"}"', self.tree, located))
+
     def test_a_git_call_s_configuration_git_cannot_read_is_refused_while_a_hub_is_guarded(self) -> None:
         other = self.root / "other"
         run_git(self.root, self.environment, "init", "-q", str(other)).check_returncode()
@@ -4177,9 +4194,7 @@ class UnderstoodSetTests(GuardTestCase):
             "bash --% -c 'git commit -m x'",
             "sh -c --% 'git commit -m x'",
             "git --% commit -m x",
-            "git status --% --short",
-            # git's own words after --% once went unread, so a read-only form's write into the hub ran from a worktree.
-            f'git log --% -n 1 "--output={self.hub}/x"',
+            "env git --% commit -m x",
         ):
             for cwd in (self.hub, self.tree):
                 with self.subTest(command=command, cwd=cwd.name):
@@ -4187,11 +4202,45 @@ class UnderstoodSetTests(GuardTestCase):
                     self.assertIn("could not tell which git subcommand runs", self.reason)
             with self.subTest(command=command, through="pwsh -c"):
                 self.assertEqual("deny", self.bash("pwsh -NoProfile -c " + shlex.quote(command), self.tree))
-        # The nearest admitted forms: the same programs given literal words, and --% before a program the guard does
-        # not read, which runs no git call the guard could read either way.
-        for command in ("pwsh -c 'git status'", "env git status", "gh pr list", "git status --short", "node --% x"):
+        # git's words before --% are read as written, its subcommand among them, and the text after it as a word the
+        # text does not settle, which may be an option that writes: git's own words after --% once went unread, so a
+        # read-only form's write into the hub ran from a worktree. In a worktree, git status given such a word is
+        # allowed, as `git status "$X"` is there.
+        for command, cwd in (
+            ("git status --% --short", self.hub),
+            (f'git log --% -n 1 "--output={self.hub}/x"', self.hub),
+            (f'git log --% -n 1 "--output={self.hub}/x"', self.tree),
+        ):
+            with self.subTest(command=command, cwd=cwd.name):
+                self.assertEqual("deny", self.powershell(command, cwd))
+                self.assertIn("a word the text does not settle", self.reason)
+        self.assertIsNone(self.powershell("git status --% --short", self.tree))
+        # The location options before --% still bring the hub they name into view: from a folder outside every
+        # repository, the same command without --% is a read-only form there, and with it the hub's git call runs a
+        # subcommand the text does not settle.
+        outside = self.root / "outside"
+        outside.mkdir(exist_ok=True)
+        unshared = {name: value for name, value in self.environment.items() if name != "CLAUDE_PROJECT_DIR"}
+        for option in (f"-C '{self.hub}'", f"--git-dir '{self.hub}/.git'", f"--work-tree '{self.hub}' -C '{self.hub}'"):
+            for prefix in ("git --no-optional-locks", "env git"):
+                with self.subTest(option=option, prefix=prefix):
+                    self.assertIsNone(self.powershell(f"{prefix} {option} status", outside, unshared))
+                    self.assertEqual("deny", self.powershell(f"{prefix} {option} --% status", outside, unshared))
+                    self.assertIn("could not tell which git subcommand runs", self.reason)
+        # The nearest admitted forms: the same programs given literal words, --% before a program the guard does not
+        # read, which runs no git call the guard could read either way, and a --% among the words a wrapper hands on,
+        # here a pathspec env -S splits from its string, which PowerShell hands env as one word.
+        for command in (
+            "pwsh -c 'git status'",
+            "env git status",
+            "gh pr list",
+            "git status --short",
+            "node --% x",
+            "env -S 'git status -- --%'",
+        ):
             with self.subTest(command=command):
                 self.assertIsNone(self.powershell(command, self.hub))
+        self.assertEqual("deny", self.powershell("env --% git status", self.hub))
         self.assertIsNone(self.powershell(f'git log -n 1 "--output={self.tree}/x"', self.tree))
         # Bash hands --% to pwsh as a literal word, which pwsh's parser refuses at the start of a script, so it runs
         # none of it.

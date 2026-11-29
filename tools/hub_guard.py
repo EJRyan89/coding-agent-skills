@@ -4398,25 +4398,36 @@ class PowerShellReader:
         return certain(UNREAD_CODE) if directory.unread_code else outcome
 
     def read_native(self, words: list[Word], directory: Directory) -> None:
-        """A native program a command starts, read as the Bash reader reads one: git and a gh checkout as git calls, a
-        wrapper as the command it runs, and a literal bash -c or pwsh -Command script by its shell's reader, each from
-        a directory of its own, since a native program never moves the session's location. Any of those handed --%
-        (STOP_PARSING) runs words the text does not settle, read as a git call whose subcommand it does not settle."""
+        """A native program a command starts, as PowerShell hands it its words (read_native_program). Where a word after
+        the program is --% (STOP_PARSING) and the guard reads the program's words (reads_native_words), PowerShell
+        hands the program the rest of the line after --% verbatim, split and with each %NAME% expanded, and never --%
+        itself, so the words before it are read as written and the rest as one word the text does not settle. Only
+        here, where PowerShell itself calls the program, is --% PowerShell's; one among the words a wrapper or a shell
+        hands on, as in env -S 'git status -- --%', is a word like any other."""
+        program = command_name(words[0]) or ""
+        arguments = words[1:]
+        if STOP_PARSING in arguments and reads_native_words(program, command_wrappers.wrapper_name(program)):
+            self.reading.notes.append(f"{program} is handed words after --% that the text does not settle")
+            self.read_native_program(
+                [words[0], *arguments[: arguments.index(STOP_PARSING)], None], directory, stopped=True
+            )
+        else:
+            self.read_native_program(words, directory, stopped=False)
+
+    def read_native_program(self, words: list[Word], directory: Directory, stopped: bool) -> None:
+        """A native program read as the Bash reader reads one: git and a gh checkout as git calls, a wrapper as the
+        command it runs, and a literal bash -c or pwsh -Command script by its shell's reader, each from a directory of
+        its own, since a native program never moves the session's location. A program whose words end in the text
+        after --% (stopped) is read as git is, its location options before --% included, where it is git or a wrapper
+        names git before --%; any other, gh, a shell, a start-up, or a wrapper whose program follows --%, runs a script
+        or a command the text does not settle, read as a git call whose subcommand it does not settle."""
         program = command_name(words[0]) or ""
         arguments = words[1:]
         wrapper = command_wrappers.wrapper_name(program)
-        if STOP_PARSING in arguments and reads_native_words(program, wrapper):
-            # PowerShell hands the program the rest of the line after --% verbatim, split and with each %NAME%
-            # expanded, and never --% itself, so the words read here are not the program's: git's options and
-            # subcommand, a start-up's script, the command a wrapper or a shell runs, or gh's subcommand may be any.
-            self.reading.notes.append(f"{program} is handed words after --% that the text does not settle")
-            read_git([None], directory.cwd, self.reading)
-        elif program in GIT_NAMES:
+        if program in GIT_NAMES:
             # A native program is handed ~ as written; whether pwsh expands it first differs by release.
             handed = [None if word is not None and word.startswith("~") else word for word in arguments]
             read_git(handed, directory.cwd, self.reading)
-        elif program == "gh":
-            read_gh(arguments, directory, self.reading)
         elif wrapper in command_wrappers.COMMAND_WRAPPERS and wrapper not in SHELL_WRAPPERS:
             wrapped = wrapped_command(wrapper, arguments)
             if wrapped is not None and wrapped.words and wrapped.words[0] is not None:
@@ -4424,7 +4435,13 @@ class PowerShellReader:
                     names = ", ".join(name for name, _ in wrapped.assignments if git_reads(name))
                     if names:
                         self.reading.cannot_read(f"an assignment before git, {names}, which git reads")
-                self.read_native(wrapped.words, elsewhere(directory) if wrapped.moved else directory)
+                self.read_native_program(wrapped.words, elsewhere(directory) if wrapped.moved else directory, stopped)
+            elif stopped:
+                read_git([None], directory.cwd, self.reading)
+        elif stopped:
+            read_git([None], directory.cwd, self.reading)
+        elif program == "gh":
+            read_gh(arguments, directory, self.reading)
         elif self.depth >= NESTING_LIMIT:
             return
         elif program in command_wrappers.SCRIPT_SHELLS:
