@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import errno
 import itertools
 import json
+import os
 import re
 import stat
 import sys
@@ -876,18 +878,24 @@ class DashboardReadRefusedForAMomentTests(unittest.TestCase):
 
     DASHBOARD = f"Before\n{START_MARKER}\nold\n{END_MARKER}\nAfter\n".encode()
 
-    def update(self, refusals: int | None) -> tuple[Any, list[float], list[OSError], bytes]:
-        """update_dashboard_rows over a dashboard whose reads are refused with PermissionError `refusals` times, or
-        every time for None. Returns its rows or what it raised, the waits, each refusal, and the dashboard's bytes."""
+    def update(
+        self, refusals: int | None, kinds: Sequence[type[OSError]] = (PermissionError,)
+    ) -> tuple[Any, list[float], list[OSError], bytes]:
+        """update_dashboard_rows over a dashboard whose reads are refused `refusals` times, or every time for None,
+        each try with the next of `kinds` in turn: PermissionError as Windows refuses an open that meets the replace,
+        FileNotFoundError as it hides the name while the replace runs. Returns its rows or what it raised, the waits,
+        each refusal, and the dashboard's bytes."""
         real_read_bytes = Path.read_bytes
         raised: list[OSError] = []
         waits: list[float] = []
+        codes = {PermissionError: errno.EACCES, FileNotFoundError: errno.ENOENT, IsADirectoryError: errno.EISDIR}
         with tempfile.TemporaryDirectory() as temporary:
             source, dashboard = dashboard_files(Path(temporary), self.DASHBOARD)
 
             def read_bytes(self: Path) -> bytes:
                 if self == dashboard and (refusals is None or len(raised) < refusals):
-                    raised.append(PermissionError(13, "Permission denied", str(self)))
+                    kind = kinds[len(raised) % len(kinds)]
+                    raised.append(kind(codes[kind], os.strerror(codes[kind]), str(self)))
                     raise raised[-1]
                 return real_read_bytes(self)
 
@@ -912,6 +920,34 @@ class DashboardReadRefusedForAMomentTests(unittest.TestCase):
         self.assertEqual([0.01, 0.02, 0.04, 0.08, 0.16], waits)
         self.assertEqual(6, len(raised))
         self.assertIs(raised[-1], error.__cause__, "the failure names the last try's refusal")
+        self.assertEqual(self.DASHBOARD, written)
+
+    def test_a_dashboard_whose_name_is_absent_for_a_while_is_read_after_short_waits(self) -> None:
+        # Holds on every platform, by injected errors: Windows may hide the name while a concurrent run's replace
+        # runs, alone or between refusals, and the dashboard was there throughout.
+        for kinds in ((FileNotFoundError,), (FileNotFoundError, PermissionError)):
+            with self.subTest(kinds=[kind.__name__ for kind in kinds]):
+                rows, waits, raised, written = self.update(3, kinds)
+                self.assertIsInstance(rows, list)
+                self.assertEqual([0.01, 0.02, 0.04], waits)
+                self.assertEqual(3, len(raised))
+                self.assertNotEqual(self.DASHBOARD, written, "the update wrote the dashboard")
+
+    def test_a_dashboard_absent_throughout_fails_from_the_last_absence_after_the_back_off(self) -> None:
+        # Holds on every platform. A dashboard that is not there fails as before, only after the same five waits.
+        error, waits, raised, written = self.update(None, (FileNotFoundError,))
+        self.assertIsInstance(error, TrackerError)
+        self.assertEqual([0.01, 0.02, 0.04, 0.08, 0.16], waits)
+        self.assertEqual(6, len(raised))
+        self.assertIs(raised[-1], error.__cause__, "the failure names the last try's error")
+        self.assertEqual(self.DASHBOARD, written)
+
+    def test_another_read_error_fails_at_once(self) -> None:
+        # Holds on every platform: only a refusal or an absent name is waited out.
+        error, waits, raised, written = self.update(None, (IsADirectoryError,))
+        self.assertIsInstance(error, TrackerError)
+        self.assertEqual(([], 1), (waits, len(raised)))
+        self.assertIs(raised[-1], error.__cause__)
         self.assertEqual(self.DASHBOARD, written)
 
 
@@ -1382,6 +1418,136 @@ class PullRequestTextTests(unittest.TestCase):
             f"\n| {literal} | [#2 Improve &#124; behavior](https://github.com/{repository}/pull/2) |", content
         )
         self.assertEqual({"To Review": [f"{repository}#1"], "My PRs": [f"{repository}#2"]}, sections(content))
+
+
+class WholeLineMarkerTests(unittest.TestCase):
+    """A marker is a boundary only as a whole line: the line holds the marker and nothing else, but its line ending,
+    and the first line a byte order mark before it. Text holding a marker inside a longer line, the user's prose or a
+    title the tracker writes, is never a boundary, so it can neither splice the user's text nor block an update."""
+
+    START = "PR TRACKER START"
+    END = "PR TRACKER END"
+
+    def update(
+        self, document: str, items: list[dict[str, Any]] | None = None, *, start: str = START, end: str = END
+    ) -> tuple[Any, str]:
+        """update_dashboard_rows over `document` with the markers `start` and `end`. Returns its rows or the
+        TrackerError it raised, and the dashboard's text afterwards, line endings kept."""
+        with tempfile.TemporaryDirectory() as temporary:
+            source, dashboard = dashboard_files(Path(temporary), document.encode(), items)
+            try:
+                result: Any = update_dashboard_rows(
+                    source,
+                    dashboard,
+                    "reviewer",
+                    detector=FakeDetector(),
+                    start_marker=start,
+                    end_marker=end,
+                )
+            except TrackerError as error:
+                result = error
+            return result, dashboard.read_bytes().decode()
+
+    def test_prose_holding_the_start_marker_is_no_boundary_so_nothing_is_spliced(self) -> None:
+        for name, document, start, end in (
+            ("short markers", "We START the week with a review.\nKeep this.\nEND\nAfter\n", "START", "END"),
+            ("custom", f"We {self.START} the week.\nKeep this.\n{self.END}\nAfter\n", self.START, self.END),
+        ):
+            with self.subTest(name):
+                error, written = self.update(document, start=start, end=end)
+                self.assertIsInstance(error, TrackerError)
+                self.assertRegex(str(error), "exactly one marker pair")
+                self.assertEqual(document, written)
+
+    def test_prose_holding_a_marker_beside_the_marker_lines_is_kept(self) -> None:
+        document = (
+            f"The section between {self.START} and {self.END} is the tracker's.\n"
+            f"{self.START}\nold\n{self.END}\nAfter {self.END} too.\n"
+        )
+        rows, written = self.update(document)
+        self.assertIsInstance(rows, list)
+        self.assertTrue(written.startswith(f"The section between {self.START} and {self.END} is the tracker's.\n"))
+        self.assertTrue(written.endswith(f"\n{self.END}\nAfter {self.END} too.\n"))
+        self.assertNotIn("\nold\n", written)
+
+    def test_a_title_holding_a_custom_marker_does_not_block_the_next_update(self) -> None:
+        for marker in (self.START, self.END):
+            first = item(number=1)
+            first["title"] = f"Rename {marker} label"
+            document = f"Before\n{self.START}\nold\n{self.END}\nAfter\n"
+            with self.subTest(marker), tempfile.TemporaryDirectory() as temporary:
+                source, dashboard = dashboard_files(Path(temporary), document.encode(), [first])
+                for _ in range(2):
+                    rows = update_dashboard_rows(
+                        source,
+                        dashboard,
+                        "reviewer",
+                        detector=FakeDetector(),
+                        start_marker=self.START,
+                        end_marker=self.END,
+                    )
+                    self.assertEqual(1, len(rows))
+                written = dashboard.read_text(encoding="utf-8")
+                self.assertIn(f"Rename {marker} label", written)
+                self.assertTrue(written.startswith(f"Before\n{self.START}\n"))
+                self.assertTrue(written.endswith(f"\n{self.END}\nAfter\n"))
+
+    def test_a_marker_line_with_a_crlf_ending_or_after_a_byte_order_mark_is_a_boundary(self) -> None:
+        for name, document in (
+            ("crlf", f"Before\r\n{self.START}\r\nold\r\n{self.END}\r\nAfter\r\n"),
+            ("bom", f"﻿{self.START}\nold\n{self.END}\nAfter\n"),
+            ("end of file", f"{self.START}\nold\n{self.END}"),
+        ):
+            with self.subTest(name):
+                rows, written = self.update(document)
+                self.assertIsInstance(rows, list)
+                self.assertNotIn("old", written)
+                prefix = document[: document.index(self.START)]
+                suffix = document[document.index(self.END) + len(self.END) :]
+                self.assertTrue(written.startswith(prefix + self.START), written)
+                self.assertTrue(written.endswith(self.END + suffix), written)
+
+    def test_a_line_holding_more_than_the_marker_is_no_boundary(self) -> None:
+        for name, line in (
+            ("trailing text", f"{self.START} here"),
+            ("leading text", f"- {self.START}"),
+            ("trailing space", f"{self.START} "),
+            ("indented", f"  {self.START}"),
+            ("byte order mark not at the start", f"﻿{self.START}"),
+        ):
+            document = f"Before\n{line}\nold\n{self.END}\nAfter\n"
+            with self.subTest(name):
+                error, written = self.update(document)
+                self.assertIsInstance(error, TrackerError)
+                self.assertRegex(str(error), "exactly one marker pair")
+                self.assertEqual(document, written)
+
+    def test_two_marker_lines_or_an_end_before_the_start_fail_without_writing(self) -> None:
+        for name, document, reason in (
+            ("two starts", f"{self.START}\n{self.START}\n{self.END}\n", "exactly one marker pair"),
+            ("two ends", f"{self.START}\n{self.END}\n{self.END}\n", "exactly one marker pair"),
+            ("end first", f"{self.END}\nold\n{self.START}\n", "malformed"),
+        ):
+            with self.subTest(name):
+                error, written = self.update(document)
+                self.assertIsInstance(error, TrackerError)
+                self.assertRegex(str(error), reason)
+                self.assertEqual(document, written)
+
+    def test_a_marker_a_rendered_line_equals_is_refused_before_the_dashboard_is_written(self) -> None:
+        # A marker the configuration accepts can equal a line the tracker renders. Writing it would leave a second
+        # marker line, which would fail every later update, so the update is refused and the file left as it was.
+        for name, items, start, end in (
+            ("a section opener", None, "<details open>", self.END),
+            ("a section closer", None, self.START, "</details>"),
+            ("the empty notice", [], self.START, "_No matching open pull requests_"),
+        ):
+            document = f"Before\n{start}\nold\n{end}\nAfter\n"
+            with self.subTest(name):
+                error, written = self.update(document, items, start=start, end=end)
+                self.assertIsInstance(error, TrackerError)
+                self.assertRegex(str(error), "rendered section holds a line equal to a dashboard marker")
+                self.assertEqual(document, written)
 
 
 def statuses(content: str) -> dict[int, str]:

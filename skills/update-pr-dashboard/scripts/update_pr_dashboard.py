@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-from atomic_file import refuse_uncreatable, while_refused
+from atomic_file import read_refusals, refuse_uncreatable, while_refused
 from file_presence import is_occupied
 from markdown_literal import markdown_line, navigation_url
 from skill_roots import sibling_scripts
@@ -939,17 +939,33 @@ def _computed_section(section: str, rows: list[Row]) -> tuple[str, list[Row], st
     return section, [row for row in rows if row.section == section and not row.overridden], SECTION_SUMMARIES[section]
 
 
+def _marker_lines(document: str, marker: str) -> list[int]:
+    """The offset of each line of `document` that holds `marker` and nothing else but its line ending, a line feed
+    with or without a carriage return before it, or, on the first line, a byte order mark before the marker. A line
+    holding more than the marker, such as prose naming it or a row whose title spells it, is no marker line."""
+    offsets: list[int] = []
+    position = 0
+    for line in document.split("\n"):
+        text = line.removesuffix("\r")
+        lead = 1 if position == 0 and text.startswith("﻿") else 0
+        if text[lead:] == marker:
+            offsets.append(position + lead)
+        position += len(line) + 1
+    return offsets
+
+
 def _owned_span(document: str, start_marker: str, end_marker: str) -> tuple[int, int]:
-    if document.count(start_marker) != 1 or document.count(end_marker) != 1:
-        raise TrackerError("Dashboard must contain exactly one marker pair")
-    start = document.index(start_marker)
-    try:
-        end = document.index(end_marker, start) + len(end_marker)
-    except ValueError as exc:
-        raise TrackerError("Dashboard markers are malformed") from exc
-    if end <= start:
-        raise TrackerError("Dashboard markers are malformed")
-    return start, end
+    """Where the owned section is: from its start marker line's marker to the end of its end marker line's marker,
+    each the one line of `_marker_lines` for its marker, the start first."""
+    starts, ends = _marker_lines(document, start_marker), _marker_lines(document, end_marker)
+    if len(starts) != 1 or len(ends) != 1:
+        raise TrackerError(
+            "Dashboard must contain exactly one marker pair: one line holding only the start marker and one holding "
+            "only the end marker"
+        )
+    if ends[0] < starts[0]:
+        raise TrackerError("Dashboard markers are malformed: the end marker line comes before the start marker line")
+    return starts[0], ends[0] + len(end_marker)
 
 
 def splice(
@@ -959,8 +975,18 @@ def splice(
     start_marker: str = DASHBOARD_START_MARKER,
     end_marker: str = DASHBOARD_END_MARKER,
 ) -> str:
-    """The document with its owned section replaced, written with the document's dominant line ending."""
+    """The document with its owned section replaced, written with the document's dominant line ending. The owned
+    section must hold its start marker alone on its first line, its end marker alone on its last, and no other marker
+    line: one that holds another, as a marker equal to a line the tracker renders gives, is refused, since the
+    document it would leave holds a second marker line and every later update would fail on it."""
     start, end = _owned_span(document, start_marker, end_marker)
+    if _marker_lines(owned_section, start_marker) != [0] or _marker_lines(owned_section, end_marker) != [
+        len(owned_section) - len(end_marker)
+    ]:
+        raise TrackerError(
+            "The rendered section holds a line equal to a dashboard marker, so the next update would find two; "
+            "choose markers that no line the tracker writes equals"
+        )
     crlf = document.count("\r\n")
     if crlf > document.count("\n") - crlf:
         owned_section = owned_section.replace("\n", "\r\n")
@@ -968,11 +994,13 @@ def splice(
 
 
 def _read_dashboard(dashboard: Path) -> str:
-    """The dashboard exactly as stored: decoded without newline translation, so its line endings survive. A read
-    refused with PermissionError is tried again after `atomic_file.while_refused`'s short waits, since on Windows a read
-    that meets a concurrent run's replace of the dashboard may be refused while the replace runs."""
+    """The dashboard exactly as stored: decoded without newline translation, so its line endings survive. A read that
+    meets a concurrent run's replace of the dashboard is tried again after `atomic_file.while_refused`'s short waits
+    while it fails with one of `atomic_file.read_refusals` for a replaced file, since on Windows such a read may be
+    refused while the replace runs, or find the name absent for a moment. A dashboard absent throughout fails once the
+    waits are spent; any other error fails at once."""
     try:
-        return while_refused(lambda: dashboard.read_bytes()).decode("utf-8")
+        return while_refused(lambda: dashboard.read_bytes(), read_refusals(replaced=True)).decode("utf-8")
     except (OSError, UnicodeError) as exc:
         raise TrackerError(str(exc)) from exc
 

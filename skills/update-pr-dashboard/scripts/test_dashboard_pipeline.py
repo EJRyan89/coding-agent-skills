@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -26,6 +27,7 @@ import dashboard_pipeline as tp
 import path_keys
 import review_archive
 import review_config
+import review_io
 import test_review_fixture as review_fixture
 from github_client import CommandResult, GitHubError, GitHubErrorKind
 from pr_change import ChangeDetector
@@ -513,6 +515,46 @@ class CollectTests(TrackerPipelineFixture):
         )
         self.assertNotIn("INPUT", out)
         self.assertEqual("[]", self.input.read_text(encoding="utf-8"), "the previous input is left untouched")
+
+    def test_an_archive_that_cannot_be_read_fails_its_own_repository_and_keeps_the_others(self) -> None:
+        # example/two#5's archive folder is a plain file, so listing it raises NotADirectoryError, an OSError no
+        # narrower error wraps: the healthy repository keeps its line and the failing one is named.
+        self.serve_default_pages()
+        pulls = self.archive / "example" / "two" / "pulls"
+        pulls.mkdir(parents=True)
+        (pulls / "5").write_text("not a folder", encoding="utf-8")
+        code, out, err = self.run_main("collect", "--output", str(self.input))
+        self.assertEqual((1, ""), (code, err))
+        self.assert_one_fact_per_line(out)
+        lines = out.splitlines()
+        self.assertEqual("REPOSITORY example/one pulls=3", lines[0])
+        self.assertTrue(lines[1].startswith("REPOSITORY_FAILED example/two "), lines)
+        self.assertIn(str(pulls / "5"), lines[1])
+        self.assertTrue(lines[-1].startswith("FAILED 1 of 2 repositories"), lines)
+        self.assertFalse(self.input.exists())
+
+    def test_an_archive_read_error_of_each_os_kind_fails_only_its_repository(self) -> None:
+        # Holds on every platform, by an injected error from the archive read of example/two alone.
+        self.serve_default_pages()
+        real = review_archive.pull_records
+        for error in (
+            PermissionError(errno.EACCES, os.strerror(errno.EACCES), "pulls/5"),
+            NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), "pulls/5"),
+            OSError(errno.EIO, os.strerror(errno.EIO), "pulls/5"),
+        ):
+
+            def pull_records(root: Path, repository: str, number: int, error: OSError = error) -> Any:
+                if repository == "example/two":
+                    raise error
+                return real(root, repository, number)
+
+            with self.subTest(type(error).__name__), mock.patch.object(tp, "pull_records", pull_records):
+                code, out, err = self.run_main("collect", "--output", str(self.input))
+                self.assertEqual((1, ""), (code, err))
+                lines = out.splitlines()
+                self.assertEqual("REPOSITORY example/one pulls=3", lines[0])
+                self.assertEqual(f"REPOSITORY_FAILED example/two {error}", lines[1])
+                self.assertTrue(lines[-1].startswith("FAILED 1 of 2 repositories"), lines)
 
     def crowded(self) -> None:
         """example/one#1 with a second page of review requests."""
@@ -1692,6 +1734,99 @@ class UpdateTests(TrackerPipelineFixture):
         self.assertEqual(
             [f"UPDATED {self.dashboard} rows=0", "GITHUB_CALLS 0"], result.stdout.decode("utf-8").splitlines()
         )
+
+
+class ConfigurationRewriteReadRefusedForAMomentTests(TrackerPipelineFixture):
+    """`rewrite_config` reads the configuration that a concurrent override or repository change replaces through
+    atomic_file. Holds on every platform, by injected errors."""
+
+    def rewrite(self, absences: int | None) -> tuple[Any, list[float], int]:
+        """rewrite_config, adding an author name, over a configuration whose read finds its name absent `absences`
+        times, or every time for None. Returns the path or what it raised, the waits, and the absences."""
+        real_read_text = Path.read_text
+        raised: list[OSError] = []
+        waits: list[float] = []
+        config = self.config_path
+
+        def read_text(self: Path, *arguments: Any, **keywords: Any) -> str:
+            if self == config and (absences is None or len(raised) < absences):
+                raised.append(FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self)))
+                raise raised[-1]
+            return real_read_text(self, *arguments, **keywords)
+
+        def edit(raw: dict[str, Any], _: dict[str, Any]) -> None:
+            raw["dashboard"]["author_names"] = {"bob": "Bob"}
+
+        with mock.patch.object(Path, "read_text", read_text), mock.patch.object(time, "sleep", waits.append):
+            try:
+                result: Any = tp.rewrite_config(edit, config)
+            except review_io.PersistenceError as error:
+                result = error
+        return result, waits, len(raised)
+
+    def test_a_configuration_whose_name_is_absent_for_a_while_is_rewritten_after_short_waits(self) -> None:
+        before = load_config(self.config_path)
+        self.assertEqual((self.config_path, [0.01, 0.02], 2), self.rewrite(2))
+        self.assertEqual({"bob": "Bob"}, load_config(self.config_path)["dashboard"]["author_names"])
+        self.assertEqual(before["repositories"], load_config(self.config_path)["repositories"])
+
+    def test_a_configuration_absent_throughout_is_unreadable_after_the_back_off_and_nothing_is_written(self) -> None:
+        before = self.config_path.read_bytes()
+        error, waits, absences = self.rewrite(None)
+        self.assertIsInstance(error, review_io.FileUnreadable)
+        self.assertEqual(([0.01, 0.02, 0.04, 0.08, 0.16], 6), (waits, absences))
+        self.assertEqual(before, self.config_path.read_bytes())
+
+
+class TrackerRecordReadRefusedForAMomentTests(unittest.TestCase):
+    """The tracker record, which a concurrent update replaces through atomic_file, read while Windows refuses its read
+    or hides its name for a moment. Holds on every platform, by injected errors."""
+
+    RECORD: ClassVar[dict[str, Any]] = {"schema_version": 1, "pulls": ["example/one#1"]}
+
+    def read(self, refusals: int | None, kinds: Sequence[type[OSError]]) -> tuple[Any, list[float], list[OSError]]:
+        """read_tracker_record over a record whose reads fail `refusals` times, or every time for None, each try with
+        the next of `kinds` in turn. Returns the record or what it raised, the waits, and each error."""
+        real_read_text = Path.read_text
+        raised: list[OSError] = []
+        waits: list[float] = []
+        codes = {PermissionError: errno.EACCES, FileNotFoundError: errno.ENOENT, IsADirectoryError: errno.EISDIR}
+        with tempfile.TemporaryDirectory() as temporary:
+            record = Path(temporary) / "tracker.json"
+            record.write_text(json.dumps(self.RECORD), encoding="utf-8")
+
+            def read_text(self: Path, *arguments: Any, **keywords: Any) -> str:
+                if self == record and (refusals is None or len(raised) < refusals):
+                    kind = kinds[len(raised) % len(kinds)]
+                    raised.append(kind(codes[kind], os.strerror(codes[kind]), str(self)))
+                    raise raised[-1]
+                return real_read_text(self, *arguments, **keywords)
+
+            with mock.patch.object(Path, "read_text", read_text), mock.patch.object(time, "sleep", waits.append):
+                try:
+                    result: Any = tp.read_tracker_record(record)
+                except review_io.PersistenceError as error:
+                    result = error
+        return result, waits, raised
+
+    def test_a_record_whose_name_is_absent_for_a_while_is_read_after_short_waits(self) -> None:
+        for kinds in ((FileNotFoundError,), (FileNotFoundError, PermissionError), (PermissionError,)):
+            with self.subTest(kinds=[kind.__name__ for kind in kinds]):
+                record, waits, raised = self.read(3, kinds)
+                self.assertEqual(["example/one#1"], record["pulls"])
+                self.assertEqual(([0.01, 0.02, 0.04], 3), (waits, len(raised)))
+
+    def test_a_record_absent_throughout_is_unreadable_from_the_last_absence_after_the_back_off(self) -> None:
+        error, waits, raised = self.read(None, (FileNotFoundError,))
+        self.assertIsInstance(error, review_io.FileUnreadable)
+        self.assertEqual([0.01, 0.02, 0.04, 0.08, 0.16], waits)
+        self.assertEqual(6, len(raised))
+        self.assertIs(raised[-1], error.__cause__, "the failure names the last try's error")
+
+    def test_another_read_error_is_unreadable_at_once(self) -> None:
+        error, waits, raised = self.read(None, (IsADirectoryError,))
+        self.assertIsInstance(error, review_io.FileUnreadable)
+        self.assertEqual(([], 1), (waits, len(raised)))
 
 
 class BaselineTests(unittest.TestCase):
