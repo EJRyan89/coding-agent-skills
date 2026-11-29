@@ -25,6 +25,7 @@ from .report import (
     ACTION_LABELS,
     DRY_RUN,
     DRY_RUN_ACTIONS,
+    HELD,
     KEPT_WITH_SKILL,
     SKIPPED_WITH_SKILL,
     Action,
@@ -47,6 +48,8 @@ KINDS_ALLOWED = {
 DIFF_LINES_REPORTED = 40
 # The line that ends a deployment report's diff past DIFF_LINES_REPORTED, with the count of the lines it leaves out.
 DIFF_CUT = "... {count}; run with --dry-run for the whole diff"
+# An unmanaged copy whose hash matches the rendered one while it holds what the hash leaves out (hashing.left_out).
+ADOPTED_LEAVING_OUT = "identical but for files the comparison leaves out, previous copy backed up"
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,7 @@ class PlanEntry:
     staged: str = ""  # the rendered copy's hash, for an item this run selects
     diff: tuple[str, ...] = ()
     previous: str = ""  # for a rename, the owned item's old name, whose copy the rendered one replaces
+    held: bool = False  # the current copy holds what its hash leaves out (hashing.left_out), so its backup is kept
 
     def report_line(self, title: str) -> ReportLine:
         dry = title == DRY_RUN
@@ -131,12 +135,18 @@ def _plan_selected(
     forced = context.forced(kind, name)
     if owned_hash is not None:
         if existing == owned_hash:
-            return found("unmodified", "UNCHANGED" if existing == staged_hash else "UPDATE")
+            if existing == staged_hash:
+                return found("unmodified", "UNCHANGED")
+            # An update replaces the copy, and finalization keeps its backup when it holds what the hash leaves out.
+            return found("unmodified", "UPDATE", HELD if hashing.left_out(destination) else "")
         if forced:
             return found("modified", "REPLACE", "forced, previous copy backed up")
         return found("modified", "SKIP", MODIFIED)
     if existing == staged_hash:
-        return found("unmanaged and identical", "ADOPT", "byte-identical")
+        # The hash leaves bytecode and sidecars out, so a copy holding any is not byte-identical, and finalization
+        # keeps its backup (journal.backup_disposition).
+        reason = ADOPTED_LEAVING_OUT if hashing.left_out(destination) else "byte-identical"
+        return found("unmanaged and identical", "ADOPT", reason)
     if forced:
         return found("unmanaged and differs", "REPLACE", "forced, was unmanaged, previous copy backed up")
     diff = _tree_diff(destination, staged_tree, f"staged/{name}") if staged_tree is not None else []
@@ -169,7 +179,9 @@ def _plan_unselected(context: Context, kind: ItemKind, name: str, owned_hash: st
     if kind.has_expected_type(destination):
         existing = hashing.hash_path(destination)
         if existing == owned_hash:
-            return PlanEntry(name, kind, "unmodified", "REMOVE", kind.removal_reason, existing)
+            held = bool(hashing.left_out(destination))
+            reason = f"{kind.removal_reason}, {HELD}" if held else kind.removal_reason
+            return PlanEntry(name, kind, "unmodified", "REMOVE", reason, existing, held=held)
         renamed = context.source.renamed.get(name)
         reason = f"{MODIFIED}, renamed '{renamed}' in the source" if renamed else MODIFIED
         return PlanEntry(name, kind, "modified", "PRESERVE", reason, existing)
@@ -290,9 +302,10 @@ def _renames(context: Context, entries: list[PlanEntry]) -> list[PlanEntry]:
                 install,
                 state="renamed",
                 action="RENAME",
-                reason=f"from {entry.name}",
+                reason=f"from {entry.name}, {HELD}" if entry.held else f"from {entry.name}",
                 existing=entry.existing,
                 previous=entry.name,
+                held=entry.held,
             )
     joined = {(entry.kind, entry.previous) for entry in renamed.values()}
     return [

@@ -104,6 +104,12 @@ def _hashable_name(root: Path, path: Path) -> str:
     return relative
 
 
+def _shown_name(root: Path, path: Path) -> str:
+    """The POSIX relative name of what read_tree leaves out, a character UTF-8 cannot encode written as its escape:
+    nothing hashes it, so it is named, never refused as _hashable_name refuses a name it hashes."""
+    return path.relative_to(root).as_posix().encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _walk(root: Path) -> Iterator[tuple[str, list[str], list[str]]]:
     return os.walk(root, onerror=_refuse_unlisted, followlinks=False)
 
@@ -144,6 +150,27 @@ def read_tree(root: Path) -> dict[str, bytes]:
     two steps, so a file replaced by a FIFO between them is opened: a stated limit, since a non-blocking open is a flag
     only POSIX defines, and only a local process can plant one, git committing none.
     """
+    return _read(root)[0]
+
+
+def left_out(path: Path) -> tuple[str, ...]:
+    """The POSIX relative names of what read_tree leaves out beneath a folder at `path`, sorted: each `__pycache__`
+    folder, each other `*.pyc` file, and each AppleDouble sidecar. Nothing for a file. It refuses what read_tree
+    refuses, a link included.
+
+    A hash that leaves these out says whether a copy changed, never alone that a committed run's transient backup may
+    be deleted: one that holds any of them is kept, since a user's sourceless `.pyc` or a sidecar's Finder metadata
+    would otherwise be lost. A rollback's removal of what the run installed still decides by the hash alone: refusing
+    there would stop recovery, a design choice left open.
+    """
+    # A link is read, so read_tree refuses it; a path whose stat fails raises its OSError, never read as no folder.
+    if platform_support.is_link_or_junction(path) or file_presence.is_directory(path, other_is_absent=True):
+        return tuple(sorted(_read(path)[1], key=lambda name: name.encode("utf-8")))
+    return ()
+
+
+def _read(root: Path) -> tuple[dict[str, bytes], list[str]]:
+    """read_tree's walk: the files it hashes, and the names of what it leaves out, as left_out gives them."""
     link = find_link(root)
     if link is not None:
         raise DeployError(
@@ -151,19 +178,20 @@ def read_tree(root: Path) -> dict[str, bytes]:
             LINKED_REMEDY,
         )
     files: dict[str, bytes] = {}
+    skipped: list[str] = []
     for directory, subdirectories, names in _walk(root):
         listing = frozenset((*subdirectories, *names))
-        subdirectories[:] = [name for name in subdirectories if name != "__pycache__"]
         base = Path(directory)
+        skipped += [_shown_name(root, base / name) for name in subdirectories if name == "__pycache__"]
+        subdirectories[:] = [name for name in subdirectories if name != "__pycache__"]
         for name in names:
             path = base / name
             refuse_special(path)
-            if name.endswith(".pyc"):
-                continue
-            if apple_double.is_sidecar(path, listing):
+            if name.endswith(".pyc") or apple_double.is_sidecar(path, listing):
+                skipped.append(_shown_name(root, path))
                 continue
             files[_hashable_name(root, path)] = path.read_bytes()
-    return files
+    return files, skipped
 
 
 def hash_path(path: Path) -> str:
