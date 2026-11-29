@@ -163,6 +163,14 @@ GIT_SUBCOMMAND_SCRIPTS: tuple[tuple[str, str, set[str]], ...] = (
     ("update.sh", "git.exe push origin\n", {"sandbox-network"}),
     ("update.sh", '/bin/bash -c "git push"\n', {"sandbox-network"}),
     ("update.ps1", "& 'C:/Program Files/Git/cmd/git' push\n", {"sandbox-network"}),
+    # A program only running names may be git running any subcommand, so both fail closed; a literal one is read.
+    ("update.ps1", "$git = 'git'; & $git push origin main\n", {"sandbox-network"}),
+    ("update.ps1", "\\Invoke-Expression 'git push origin main'\n", {"sandbox-network"}),
+    ("update.ps1", "& 'git' status\n", set()),
+    # A function is the script's own only where it is defined at the script's top level before the call.
+    ("update.ps1", "git push origin main; function git { }\n", {"sandbox-network"}),
+    ("update.ps1", "if ($true) { function git { } }; git push origin main\n", {"sandbox-network"}),
+    ("update.ps1", "function git { }; git push origin main\n", set()),
 )
 
 # The row each derivation reads with its own pwsh start: the prime leaves its script out.

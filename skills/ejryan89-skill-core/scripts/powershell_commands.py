@@ -307,8 +307,11 @@ def _bound_commands() -> str:
 
 # Prints one JSON array of {source, name} for each external command run by the PowerShell sources in the JSON file
 # SOURCES_VARIABLE names, as PowerShell's own parser reads them, and {source, unread} for each program it cannot read. A
-# function a source defines is its own, and so is what PowerShell ships: its aliases and the commands of its core and
-# of the modules under its home, such as Get-ChildItem and ForEach-Object. A module installed elsewhere, such as
+# function a source defines at its top level, as a statement of one of its named blocks, is its own in each command
+# after the definition ends ($functions), and anywhere else the command is read as the program's, since pwsh runs the
+# program where the definition has not run or ran in a scope the command is not in. What PowerShell ships is its own
+# too: its aliases and the commands of its core and of the modules under its home, such as Get-ChildItem and
+# ForEach-Object. A module installed elsewhere, such as
 # PSScriptAnalyzer, is not standard. What Start-Process starts, what `& (Get-Command name)` runs, and every command of
 # a string Invoke-Expression runs are read as commands too, each command's arguments bound by Get-Bound as pwsh binds
 # them (BOUND_COMMANDS); a program any of these, or `&` or `.`, names other than by a literal is unread, as is a
@@ -554,7 +557,9 @@ COMMANDS_RUN = (
     "if ($null -ne $definition) { "
     "$found.Add([ordered]@{ source = $index; unread = $definition[1]; refused = $definition[0] }); continue }; "
     "$functions = @($tree.FindAll({ param($node) "
-    "$node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name); "
+    "$node -is [Management.Automation.Language.FunctionDefinitionAst] -and "
+    "$node.Parent -is [Management.Automation.Language.NamedBlockAst] -and "
+    "[object]::ReferenceEquals($node.Parent.Parent, $tree) }, $false)); "
     "foreach ($command in $tree.FindAll({ param($node) "
     "$node -is [Management.Automation.Language.CommandAst] }, $true)) { "
     "$name = $command.GetCommandName(); $elements = $command.CommandElements; "
@@ -590,7 +595,8 @@ COMMANDS_RUN = (
     "$text = if ($null -ne $bound) { Get-Literal $bound.Command } else { $null }; "
     "if ($null -eq $text) { $found.Add([ordered]@{ source = $index; unread = $command.Extent.Text }) } "
     "else { $queue.Enqueue(@($index, $text)) }; continue }; "
-    "if ($functions -contains $name -or $own.Contains($name)) { continue }; "
+    "if ($own.Contains($name) -or @($functions | Where-Object { "
+    "$_.Name -eq $name -and $_.Extent.EndOffset -le $command.Extent.StartOffset }).Count) { continue }; "
     "if ($null -ne $arguments) { "
     "$found.Add([ordered]@{ source = $index; name = $name; arguments = $arguments }); continue }; "
     "$words = @(for ($at = 1; $at -lt $elements.Count; $at++) { $element = $elements[$at]; "
@@ -696,7 +702,8 @@ def read(sources: Sequence[str], timeout: float = READ_SECONDS) -> list[list[lis
     """The words of each external command each PowerShell source runs, as command_words gives them, read by pwsh's
     parser in one call for them all, as `listed` lists them; raises PowerShellUnread as it does, and for the first
     source that holds a form DEFINITIONS_REFUSED names, naming the source by its place among them, from 1, the form,
-    and the text holding it. A program the parser leaves unread names no command, so it is left out."""
+    and the text holding it. A command whose program the parser leaves unread may run any program with any words, so
+    it is kept as UNREAD_WORD alone, never left out."""
     if not sources:
         return []
     found = listed(sources, timeout)
@@ -709,6 +716,6 @@ def read(sources: Sequence[str], timeout: float = READ_SECONDS) -> list[list[lis
         )
     commands: list[list[list[str]]] = [[] for _ in sources]
     for item in found:
-        if (words := command_words(item)) is not None:
-            commands[item["source"]].append(words)
+        words = command_words(item)
+        commands[item["source"]].append([UNREAD_WORD] if words is None else words)
     return commands

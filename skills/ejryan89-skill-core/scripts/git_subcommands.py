@@ -67,15 +67,21 @@ def bash_git_subcommands(text: str, read_powershell: PowerShellReader) -> set[st
 def powershell_git_subcommands(commands: Iterable[Sequence[str]], read_powershell: PowerShellReader) -> set[str]:
     """The subcommand of each git command a PowerShell script runs, given the words of each external command it runs:
     git's own, and one a wrapper, find's actions, a shell's -c script, or a PowerShell start-up runs. A word that is
-    no literal is the parser's UNREAD_WORD, so a subcommand no literal names is read as that word. PowerShell finds
+    no literal is the parser's UNREAD_WORD, so a subcommand no literal names is read as that word, and a command whose
+    program is UNREAD_WORD, one only running names, may be git running any subcommand, so it is read as UNREAD_WORD
+    too. PowerShell finds
     the program a command names in any case and by a path with either slash, so `Git`, `GIT.EXE`, and
     `C:/Program Files/Git/cmd/git` run git; a Bash script's program is matched as written."""
     return {
         subcommand
         for words in commands
         if words
-        for subcommand in program_git_subcommands(
-            [bash_word(word) for word in [powershell_program(words[0]), *words[1:]]], read_powershell
+        for subcommand in (
+            {UNREAD_WORD}
+            if words[0] == UNREAD_WORD
+            else program_git_subcommands(
+                [bash_word(word) for word in [powershell_program(words[0]), *words[1:]]], read_powershell
+            )
         )
     }
 

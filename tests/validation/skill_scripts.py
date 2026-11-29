@@ -1340,7 +1340,7 @@ def skill_client_classes(root: Path) -> tuple[tuple[str, str], ...]:
 class PowerShellReading:
     """What one PowerShell source runs: `programs`, as powershell_commands gives them, and `commands`, the words of
     each external command it runs, its program's name or path first and UNREAD_WORD for a word that is no literal, a
-    command a script it starts runs included."""
+    command a script it starts runs included, and UNREAD_WORD alone for a command whose program it cannot read."""
 
     programs: frozenset[str]
     commands: tuple[tuple[str, ...], ...]
@@ -1358,6 +1358,8 @@ def powershell_readings(sources: list[str]) -> list[PowerShellReading]:
         source = item["source"]
         if (words := powershell_command_words(item)) is None:
             programs[source].add(f"{UNREAD_PROGRAM}{item['unread']}")
+            # A program only running names may run any git subcommand, as powershell_commands.read keeps it.
+            commands[source].append([UNREAD_WORD])
         elif name := _program_name(item["name"]):
             texts = [name, *words[1:]]
             programs[source].add(name)

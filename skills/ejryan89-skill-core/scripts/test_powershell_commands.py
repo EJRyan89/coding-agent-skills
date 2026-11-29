@@ -18,7 +18,7 @@ import powershell_commands
 import powershell_startup
 from bounded_process import Finished
 from flat_text import REASON_CHARACTERS
-from powershell_commands import PowerShellUnread
+from powershell_commands import UNREAD_WORD, PowerShellUnread
 
 PREFIX = "pwsh could not list the commands: "
 
@@ -387,8 +387,9 @@ def test_each_binding_mode_pwsh_binds_has_a_row_pwsh_binds(mode: str) -> None:
 
 
 def test_a_splat_the_source_settles_keeps_the_command_read_for_audit_skill() -> None:
-    # audit-skill reads a script's git calls through `read`, which drops what is unread, so a splat of options the
-    # source settles must leave the command it binds read, and one it does not settle must leave it out.
+    # audit-skill reads a script's git calls through `read`, which keeps what is unread as a command whose program is
+    # UNREAD_WORD, so a splat of options the source settles must leave the command it binds read, and one it does not
+    # settle must leave the program unread.
     assert powershell_commands.read(
         [
             "$o = @{ Wait = $true; NoNewWindow = $true }; Start-Process git -ArgumentList 'push' @o",
@@ -396,13 +397,61 @@ def test_a_splat_the_source_settles_keeps_the_command_read_for_audit_skill() -> 
             "$o = @{ Verbose = $true }; iex 'git push' @o",
             "$o = @{ Wait = $true }; $o.FilePath = 'rm'; Start-Process git 'push' @o",
         ]
-    ) == [[["git", "push"]], [["git", "push"]], [["git", "push"]], []]
+    ) == [[["git", "push"]], [["git", "push"]], [["git", "push"]], [[UNREAD_WORD]]]
 
 
 def test_only_the_bare_call_in_parentheses_runs_the_command_get_command_names() -> None:
     assert powershell_commands.read(
         ["& (Get-Command git) push", "& (Get-Command git).Source push", "& (Get-Command git)[0] push"]
-    ) == [[["git", "push"]], [], []]
+    ) == [[["git", "push"]], [[UNREAD_WORD]], [[UNREAD_WORD]]]
+
+
+# The issue's forms: a program only running names, by a variable, by a name an alias only running defines, or by a
+# module part only running settles, is kept as a command whose program is UNREAD_WORD, so audit-skill reads it as one
+# that may run any git subcommand rather than as running nothing; a literal one stays read.
+def test_read_keeps_each_command_whose_program_only_running_names_as_unread() -> None:
+    assert powershell_commands.read(
+        [
+            "$git = 'git'; & $git push origin main",
+            "\\Invoke-Expression 'git push origin main'",
+            "\\Start-Process git push",
+            "$c = 'Set-Alias'; & $c foo git; foo push origin main",
+            "& 'git' push origin main",
+        ]
+    ) == [
+        [[UNREAD_WORD]],
+        [[UNREAD_WORD]],
+        [[UNREAD_WORD]],
+        [[UNREAD_WORD], ["foo", "push", "origin", "main"]],
+        [["git", "push", "origin", "main"]],
+    ]
+
+
+# A function the source defines is its own only where it is defined at the source's top level, a statement of one of
+# its named blocks, and ends before the call; anywhere else the call is read as the program's, as pwsh runs it where
+# the definition has not run, or in a scope the call is not in.
+def test_a_function_is_the_source_s_own_only_where_defined_at_its_top_level_before_the_call() -> None:
+    assert powershell_commands.read(
+        [
+            "function git { }; git push origin main",
+            "filter git { }; git push origin main",
+            "begin { function git { } } end { git push origin main }",
+            "git push origin main; function git { }",
+            "if ($false) { function git { } }; git push origin main",
+            "& { function git { } }; git push origin main",
+            "function f { function git { } }; git push origin main",
+            "function git { git push origin main }",
+        ]
+    ) == [
+        [],
+        [],
+        [],
+        [["git", "push", "origin", "main"]],
+        [["git", "push", "origin", "main"]],
+        [[UNREAD_WORD], ["git", "push", "origin", "main"]],
+        [["git", "push", "origin", "main"]],
+        [["git", "push", "origin", "main"]],
+    ]
 
 
 def test_a_get_command_name_holding_a_wildcard_leaves_the_command_unread() -> None:
@@ -446,7 +495,8 @@ RUNS = (
 )
 # What a row's reading is when the reader refuses its source, as `read` raises for it.
 REFUSED = "refused"
-# What a row's reading is when the reader leaves a program unread, which `read` drops and validation refuses.
+# What a row's reading is when the reader leaves a program unread, which `read` keeps as UNREAD_WORD and validation
+# refuses.
 UNREAD = "unread"
 
 
@@ -740,6 +790,22 @@ READ_RUNS = [
 ]
 
 
+# A function the source defines, which pwsh runs in place of the program of its name where the definition has run in
+# the call's scope or one around it, and the reader takes as the source's own only where it is defined at the source's
+# top level before the call: elsewhere it reads the program, which pwsh may not run, as in a branch that defines the
+# function in the call's scope, so the reader reads more than pwsh runs, never less.
+FUNCTION_RUNS = [
+    Run("top level, before", "function prog { }; prog push", (), ()),
+    Run("top level, before", "filter prog { }; prog push", (), ()),
+    Run("top level, before", "begin { function prog { } } end { prog push }", (), ()),
+    Run("after", "prog push; function prog { }", ("prog push",), ("prog push",)),
+    Run("nested", "if ($false) { function prog { } }; prog push", ("prog push",), ("prog push",)),
+    Run("nested", "if ($true) { function prog { } }; prog push", (), ("prog push",)),
+    Run("nested", "& { function prog { } }; prog push", ("prog push",), (UNREAD, "prog push")),
+    Run("nested", "function f { function prog { } }; prog push", ("prog push",), ("prog push",)),
+]
+
+
 def reads(items: list[dict[str, Any]]) -> tuple[str, ...]:
     """What the reader read of one source, as a Run's `reads` holds it."""
     return tuple(
@@ -755,7 +821,7 @@ def reads(items: list[dict[str, Any]]) -> tuple[str, ...]:
 @functools.cache
 def judged_runs() -> list[tuple[Run, tuple[str, ...], tuple[str, ...]]]:
     """Each run, with what pwsh ran of it and what the reader read of it."""
-    found = [*QUALIFIED_RUNS, *DEFINITION_RUNS, *READ_RUNS]
+    found = [*QUALIFIED_RUNS, *DEFINITION_RUNS, *READ_RUNS, *FUNCTION_RUNS]
     ran = powershell_commands.listed([run.source for run in found], script=RUNS)
     items: list[list[dict[str, Any]]] = [[] for _ in found]
     for item in powershell_commands.listed([run.source for run in found]):
@@ -781,8 +847,9 @@ def test_every_form_that_changes_what_a_later_name_runs_is_refused_or_not_read()
 
 
 def test_a_refused_source_fails_read_naming_why_so_audit_skill_fails_closed() -> None:
-    # audit-skill reads a script's git calls through `read`, which drops what is unread, so a source that may change
-    # what a later name runs raises, as bash_syntax raises NotRead after expand_aliases, rather than read git push.
+    # audit-skill reads a script's git calls through `read`, which reads a later name as the program it names, so a
+    # source that may change what that name runs raises, as bash_syntax raises NotRead after expand_aliases, rather
+    # than read git push.
     with pytest.raises(PowerShellUnread) as raised:
         powershell_commands.read(["git status", "Set-Alias git curl; git push"])
     assert str(raised.value) == (
