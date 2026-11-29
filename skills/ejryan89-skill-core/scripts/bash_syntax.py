@@ -2284,17 +2284,18 @@ def command_words(command: Simple, unsettled: str | None = None) -> list[str]:
     """The words of a simple command from its program's name, each as word_text gives it: past the assignments Bash
     reads before the name, which run nothing; empty for a command of assignments and redirections alone. Given
     `unsettled`, each part whose text names only its form, FORM_ONLY, such as a substitution, is that text in its
-    word instead, and a word Bash makes other words of, a glob or a brace expansion (expands_to_words), opens with
+    word instead, and a word Bash makes other words of, a glob or a brace expansion (expands_to_words), ends with
     that text, for a reader that must not read the form's own text as a script or a word as the literal it is written
-    as; the word's own text follows it, so a substitution in an array subscript, as `a['$(x)']`, stays where a reader
-    of subscripts finds it. A special parameter or a `${ }` expansion keeps its text."""
+    as. The word's own text stands before it, so a substitution in an array subscript, as `a['$(x)']`, stays where a
+    reader of subscripts finds it, and a script eval, a shell's -c, or a trap runs from such a word, as
+    `eval 'git push '*`, keeps its first program's name. A special parameter or a `${ }` expansion keeps its text."""
     words = list(command.words)
     while words and words[0].assignment is not None:
         words.pop(0)
     if unsettled is None:
         return [word_text(word) for word in words]
     return [
-        unsettled + unsettled_text(word, unsettled) if expands_to_words(word) else unsettled_text(word, unsettled)
+        unsettled_text(word, unsettled) + unsettled if expands_to_words(word) else unsettled_text(word, unsettled)
         for word in words
     ]
 

@@ -1392,7 +1392,7 @@ class ScanTests(TemporaryTestCase):
     def test_a_program_no_reader_reads_is_named_among_the_programs_a_command_runs(self) -> None:
         # A wrapper option the table does not settle, or a builtin's use that runs text no reader reads, leaves its
         # program unread, so the reader names it by its UNREAD_PROGRAM word rather than passing it; a glob or brace
-        # program's word opens with the marker for a part only running settles.
+        # program's word ends with the marker for a part only running settles.
         unread = command_wrappers.UNREAD_PROGRAM
         self.assertEqual(
             [
@@ -1400,7 +1400,7 @@ class ScanTests(TemporaryTestCase):
                 (1, [f"{unread}timeout --sig"]),
                 (2, ["source", "lib.sh"]),
                 (2, [f"{unread}source runs a file's commands"]),
-                (3, [f"{git_subcommands.UNREAD_PART}{{git,x}}", "push"]),
+                (3, [f"{{git,x}}{git_subcommands.UNREAD_PART}", "push"]),
                 (4, ["timeout", "--signal", "TERM", "5", "git", "push"]),
                 (4, ["git", "push"]),
             ],

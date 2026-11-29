@@ -1088,19 +1088,20 @@ def test_a_word_bash_makes_other_words_of_settles_to_no_text(word: str, settled:
     assert (printed == f"{settled}\n") == (settled is not None), printed
 
 
-# A word that is a glob or a brace expansion, given an unsettled marker, opens with the marker, so no reader takes it
-# for the literal it is written as, and keeps its own text after it, so a substitution in a quoted part of a subscript
-# stays where a reader of subscripts finds it; the program word is the first past the assignments.
+# A word that is a glob or a brace expansion, given an unsettled marker, ends with the marker, so no reader takes it
+# for the literal it is written as, and keeps its own text before it, so a substitution in a quoted part of a subscript
+# stays where a reader of subscripts finds it and a script eval runs keeps its first program's name; the program word
+# is the first past the assignments.
 def test_command_words_mark_a_word_bash_makes_other_words_of_as_unsettled() -> None:
     command = bash_syntax.simple_commands('A=1 {git,x} pu?h "pu?h" p[u"]"sh $(x)y a[\'$(z)\'] a[$(z)]')[0]
     assert bash_syntax.command_words(command, "?") == [
-        "?{git,x}",
-        "?pu?h",
+        "{git,x}?",
+        "pu?h?",
         "pu?h",
         "p[u]sh",
         "?y",
-        "?a[$(z)]",
-        "?a[?]",
+        "a[$(z)]?",
+        "a[?]?",
     ]
     assert bash_syntax.command_words(command) == ["{git,x}", "pu?h", "pu?h", "p[u]sh", "$(y", "a[$(z)]", "a[$(]"]
     program = bash_syntax.program_word(command)

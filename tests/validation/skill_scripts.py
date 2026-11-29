@@ -397,8 +397,9 @@ PLACED_PART = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?")
 def reading_words(command: Simple) -> tuple[list[str], dict[str, str]]:
     """A simple command's words from its program, as command_words gives them, with each part only running settles
     UNREAD_PART, then the word's place among them and a %, so each word holding one is told apart from another, and a
-    word Bash makes other words of, a glob or a brace expansion (expands_to_words), that text before its own, so a
-    subscript's substitution stays read; and each such word beside the word as the script writes it."""
+    word Bash makes other words of, a glob or a brace expansion (expands_to_words), that text after its own, so a
+    subscript's substitution stays read and a script eval, a shell's -c, or a trap runs from such a word keeps its
+    first program's name; and each such word beside the word as the script writes it."""
     words = command.words[len(command.words) - len(command_words(command)) :]
     reading: list[str] = []
     written: dict[str, str] = {}
@@ -407,7 +408,7 @@ def reading_words(command: Simple) -> tuple[list[str], dict[str, str]]:
         parts = tuple(Part("text", placed) if unsettled_part(part) else part for part in word.parts)
         text = word_text(Word(word.raw, parts))
         if expands_to_words(word):
-            text = placed + text
+            text += placed
         reading.append(text)
         if placed in text:
             written[text] = word.raw

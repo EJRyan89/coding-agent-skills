@@ -1439,6 +1439,22 @@ def test_a_quoted_glob_or_brace_program_and_a_glob_operand_are_read_as_written(s
     assert shell_commands(script) == read
 
 
+# A glob or brace word that is eval's, a shell's -c, or a trap's script keeps its first program's name.
+@pytest.mark.parametrize(
+    "script",
+    [
+        "eval 'git push origin '*",
+        "eval git\\ push\\ *",
+        "sh -c 'git push origin '*",
+        "bash -c 'git push '{a,b}",
+        "sh -c 'git push; ls '*.md",
+        "trap 'git push; rm -f '*.tmp EXIT",
+    ],
+)
+def test_a_glob_word_that_is_a_script_keeps_its_first_program(script: str) -> None:
+    assert "git" in shell_commands(script)
+
+
 # A declaration builtin's value whose text opens with `(`, quoted or from a variable, is a compound assignment Bash
 # expands, so the declaration is a program the policy cannot read; an unquoted array is the grammar's to read.
 def test_a_declaration_whose_quoted_value_spells_a_compound_assignment_is_a_program_the_policy_cannot_read() -> None:

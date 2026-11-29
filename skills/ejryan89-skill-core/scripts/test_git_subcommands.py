@@ -499,6 +499,14 @@ def test_the_git_command_a_wrapper_runs_is_read(script: str) -> None:
         ("A=1 gi? push", {UNREAD_WORD}),
         ("env {git,x} push", {UNREAD_WORD}),
         ("xargs gi? push", {UNREAD_WORD}),
+        # A glob or brace word that is eval's, a shell's -c, or a trap's script keeps its first program's name.
+        ("eval 'git push origin '*", {"push"}),
+        ("eval git\\ push\\ *", {"push"}),
+        ("sh -c 'git push origin '*", {"push"}),
+        ("bash -c 'git push '{a,b}", {"push"}),
+        ("bash -c git\\ pu?h", {UNREAD_WORD}),
+        ("sh -c 'git push; ls '*.md", {"push"}),
+        ("trap 'git push; rm -f '*.tmp EXIT", {"push"}),
         ("git '{push,x}'", {"{push,x}"}),
         ('git "pu?h"', {"pu?h"}),
         ('git p[u"]"sh', {"p[u]sh"}),
@@ -534,6 +542,8 @@ def test_a_glob_or_brace_word_is_read_as_one_the_text_does_not_settle(script: st
         ("declare -A h[k]='($(git push))'", {UNREAD_WORD}),
         ("declare -a 'b'[0]='($(git push))'", {UNREAD_WORD}),
         ("n=b; declare -a \"$n\"='($(git push) 1)'", {UNREAD_WORD}),
+        # Bash drops a backslash and its line break as it reads the compound assignment's words.
+        ("declare -a a='($\\\n(git push))'", {UNREAD_WORD}),
         ('env "$tool" push', {UNREAD_WORD}),
         ("xargs `which git` push", {UNREAD_WORD}),
         ('exec "$@"', {UNREAD_WORD}),
@@ -546,6 +556,10 @@ def test_a_glob_or_brace_word_is_read_as_one_the_text_does_not_settle(script: st
         ("read a[1] <<< 1", set()),
         ("local re='(^|/)x$'", set()),
         ("readonly PATTERN='(feat|fix)'", set()),
+        ("declare -a b[0]='(1 2)'", set()),
+        # A value a variable gives whole is read as data, though Bash runs the compound assignment it expands to: a
+        # design question, stated among builtin_refusal's limits.
+        ("v='($(git push))'; declare -a b=$v", set()),
         ("env git push", {"push"}),
         ("find . -exec git push \\;", {"push"}),
         # A command whose own program no literal names is read as running nothing, so a script's `"$@"` needs no

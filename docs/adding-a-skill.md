@@ -248,12 +248,13 @@ Bash reads as a compound assignment when the variable is an array, by `-a` or `-
 word it holds; a quoted value holding neither, as the regex `local re='(^|/)x$'`, runs nothing and is read. An unquoted
 subscript is a glob or a brace expansion's word, read with its text, so `read a['$(x)']` is refused too. Every builtin Bash's `compgen -b` lists is decided there. The policy does not see, and no script here
 writes: an ANSI-C `$'...'` word whose escape spells such a substitution, or an ANSI-C `$'...'` value whose escape
-spells a compound assignment's `(` or its substitution, as `declare -a a=$'\x28$(x))'`; text an integer variable
-receives as data, as
+spells a compound assignment's `(` or its substitution, as `declare -a a=$'\x28$(x))'`; a declaration's value a
+variable gives whole, as `v='($(x))'; declare -a b=$v`, which Bash reads as a compound assignment once it expands
+the variable, a design question #3716 holds; text an integer variable receives as data, as
 `declare -i i; read i <<< 'a[$(x)]'`; a quoted subscript's substitution outside a builtin's words, as
 `[[ -v 'a[$(x)]' ]]`, `[[ 'a[$(x)]' -eq 1 ]]`, an assignment to an integer variable, or the quoted, escaped, or
-ANSI-C subscript of a declaration builtin's `NAME[...]=value` argument or an array assignment's `[...]=value`
-element, as `declare a['$(x)']=1` or `a=(['$(x)']=1)`, which Bash 5.3 runs, while `bash_syntax.py` reads the
+ANSI-C subscript of an element inside an array assignment, as `a=(['$(x)']=1)` or `declare -a a=(['$(x)']=1)`,
+which Bash 5.3 runs, while `bash_syntax.py` reads the
 single-quoted substitution of an array's subscript in an assignment before a command's name or in a `${ }`, as
 `a['$(x)']=1` or `${a['$(x)']}`, as Bash 5.3 runs it, and refuses an ANSI-C string spelling one in any subscript;
 a process substitution in a double-quoted `${ }`'s pattern or replacement word or an unquoted here-document's
