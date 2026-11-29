@@ -529,7 +529,8 @@ class CollectTests(TrackerPipelineFixture):
         lines = out.splitlines()
         self.assertEqual("REPOSITORY example/one pulls=3", lines[0])
         self.assertTrue(lines[1].startswith("REPOSITORY_FAILED example/two "), lines)
-        self.assertIn(str(pulls / "5"), lines[1])
+        # The reason names the folder; Windows prints its path's separators escaped, as a repr does.
+        self.assertRegex(lines[1], r"two[\\/]+pulls[\\/]+5\b")
         self.assertTrue(lines[-1].startswith("FAILED 1 of 2 repositories"), lines)
         self.assertFalse(self.input.exists())
 
