@@ -138,6 +138,12 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
 # What a reader records for a program a wrapper runs but that no literal names, such as `xargs "$tool"`, so the command
 # policy refuses it rather than passing it unseen; it never names a program.
 UNREAD_PROGRAM = "<unread> "
+# A part of a Bash word only running settles, such as a substitution, as it stands in the word: one Bash word, free of
+# quotes and metacharacters, so the script eval or a shell's -c runs keeps it one word wherever it stands, and no
+# subcommand's name, so a git subcommand holding it is read as UNREAD_WORD, one that may be any. A PowerShell command's
+# word no literal holds, the parser's UNREAD_WORD, is read in this form too, as git_subcommands' bash_word renders it.
+# A Bash word Bash makes other words of, a glob or a brace expansion, is this before the word's own text.
+UNREAD_PART = "%unread%"
 
 # Every Bash builtin is decided here, in exactly one table, as tests/tools/test_command_wrapper_catalogues.py holds to
 # each builtin the validated Bash's `compgen -b` prints and to a pinned list of the newest Bash's:
@@ -173,6 +179,14 @@ SUBSCRIPT_SUBSTITUTION = re.compile(r"\[.*(?:\$\(|`|[<>]\(|\$\{[\s|])", re.DOTAL
 # variable is an array only running settles, so every such argument is refused; an unquoted array assignment,
 # `a=( ... )`, is the grammar's, whose substitutions each reader reads.
 COMPOUND_REASON = "expands each word of a compound assignment a quoted value spells"
+# A declaration builtin's argument that assigns a compound value, as its text reads after quote removal: a name part,
+# which may hold a subscript or an expansion, as `b[0]`, `$n`, or a reader's marker before a glob word's text, then `=(`
+# or `+=(`.
+COMPOUND_ASSIGNMENT = re.compile(r"\A(?:[^=\[]|\[[^\]]*\])*=\(")
+# What in a compound assignment's value only running settles: a command or process substitution, a `${ }` expansion,
+# a parameter, whose value Bash reads as the compound assignment's words and expands again, or a reader's marker for a
+# substitution (UNREAD_PART); a value holding none, as a quoted regex `(feat|fix)` or `(^|/)x$`, runs nothing.
+COMPOUND_EXPANSION = re.compile(r"\$[({A-Za-z_0-9@*#?$!-]|`|[<>]\(|" + re.escape(UNREAD_PART))
 # The builtins that run text no reader reads given one of these option letters, each with the letters and why.
 OPTION_RUNNERS = {
     **dict.fromkeys(("mapfile", "readarray"), ("C", "runs its -C callback in the shell itself")),
@@ -193,7 +207,8 @@ REFUSED_BUILTINS = {
     **dict.fromkeys(
         ASSIGNING_BUILTINS,
         "given a word whose array subscript holds a command or process substitution, or an assignment whose value's "
-        "text opens with `(` beyond an unquoted array's: expands each word such a compound assignment holds",
+        "text opens with `(` and holds a substitution or a parameter expansion: expands each word such a compound "
+        "assignment holds",
     ),
 }
 # The builtins that run no command but themselves, whatever their words.
@@ -299,8 +314,9 @@ def builtin_refusal(words: list[str]) -> str | None:
     data, as `declare -i i; read i <<< 'a[$(x)]'` or a mapfile into an integer array; none of which is refused, since a
     reader sees no substitution in the word; an option word a variable or a substitution fills, as
     `o=-W; compgen "$o" '$(x)' x`, `mapfile "$o" cb`, or `enable "$o" lib.so`, which a reader takes as the literal its
-    text is; and `enable -n`, which makes a later name run the program of that name in the builtin's place, as
-    `hash -p` makes one run another file, since no reader follows what a later name runs."""
+    text is; an ANSI-C `$'...'` value whose escape spells a compound assignment's `(` or its substitution, as
+    `declare -a a=$'\\x28$(x))'`; and `enable -n`, which makes a later name run the program of that name in the
+    builtin's place, as `hash -p` makes one run another file, since no reader follows what a later name runs."""
     head, rest = words[0], words[1:]
     letters = {letter for word in rest if word.startswith("-") and word not in {"-", "--"} for letter in word[1:]}
     if head in {".", "source"}:
@@ -317,12 +333,14 @@ def builtin_refusal(words: list[str]) -> str | None:
 
 
 def compound_value(word: str) -> bool:
-    """Whether a declaration builtin's word assigns a value whose text opens with `(` and goes on: one Bash reads as
-    a compound assignment when the variable is an array, as `a=($(x) 1)` from `a='($(x) 1)'` or `a="($v)"`. An
-    unquoted array assignment's value is the grammar's dynamic `(`, so its word is `a=(` alone, or holds the marker a
-    reader gives that part, and is not one."""
-    assignment = ASSIGNMENT.match(word)
-    return assignment is not None and word[assignment.end() :].startswith("(") and len(word) > assignment.end() + 1
+    """Whether a declaration builtin's word assigns a value whose text opens with `(` (COMPOUND_ASSIGNMENT) and holds
+    what only running settles (COMPOUND_EXPANSION): one Bash reads as a compound assignment when the variable is an
+    array, expanding each word, as `a=($(x) 1)` from `a='($(x) 1)'`, `a="($v)"`, `b[0]='($(x))'`, or `"$n"='($(x))'`.
+    The name part is read whatever it holds, so a name a variable gives, a subscript, and a glob word a reader marked
+    are each read, erring toward refusing. An unquoted array assignment's value is the grammar's dynamic `(`, so its
+    word is `a=(` alone, or holds the marker a reader gives that part, and is not one."""
+    assignment = COMPOUND_ASSIGNMENT.match(word)
+    return assignment is not None and COMPOUND_EXPANSION.search(word, assignment.end()) is not None
 
 
 def looks_up(word: str) -> bool:

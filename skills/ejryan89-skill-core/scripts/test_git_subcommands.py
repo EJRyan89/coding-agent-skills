@@ -522,6 +522,18 @@ def test_a_glob_or_brace_word_is_read_as_one_the_text_does_not_settle(script: st
         (". lib.sh", {UNREAD_WORD}),
         ("printf -v 'a[$(git push)]' x", {UNREAD_WORD}),
         ("declare -a a='($(git push) 1)'", {UNREAD_WORD}),
+        # An unquoted subscript is a glob word, whose quoted or escaped substitution Bash expands as it reads the name.
+        ("read a['$(git push)'] <<< 1", {UNREAD_WORD}),
+        ("read a[\\$\\(git\\ push\\)]", {UNREAD_WORD}),
+        ("declare a['$(git push)']=1", {UNREAD_WORD}),
+        ("let a['$(git push)']=1", {UNREAD_WORD}),
+        ("printf -v a['$(git push)'] x", {UNREAD_WORD}),
+        ("test -v a['$(git push)']", {UNREAD_WORD}),
+        # A compound assignment to an element, or to a name a variable gives.
+        ("declare -a b[i]+='($(git push))'", {UNREAD_WORD}),
+        ("declare -A h[k]='($(git push))'", {UNREAD_WORD}),
+        ("declare -a 'b'[0]='($(git push))'", {UNREAD_WORD}),
+        ("n=b; declare -a \"$n\"='($(git push) 1)'", {UNREAD_WORD}),
         ('env "$tool" push', {UNREAD_WORD}),
         ("xargs `which git` push", {UNREAD_WORD}),
         ('exec "$@"', {UNREAD_WORD}),
@@ -531,6 +543,9 @@ def test_a_glob_or_brace_word_is_read_as_one_the_text_does_not_settle(script: st
         ("printf -v 'a[1]' x", set()),
         ("declare -a a=($(git push) 1)", {"push"}),
         ("declare a=' (1)'", set()),
+        ("read a[1] <<< 1", set()),
+        ("local re='(^|/)x$'", set()),
+        ("readonly PATTERN='(feat|fix)'", set()),
         ("env git push", {"push"}),
         ("find . -exec git push \\;", {"push"}),
         # A command whose own program no literal names is read as running nothing, so a script's `"$@"` needs no

@@ -242,10 +242,14 @@ listing, `mapfile -C` or `readarray -C`, `compgen -C`, `-F`, or `-W`, whose word
 subscript's included, for `let`, `declare`, `typeset`, `local`, `read`, `printf`, `unset`, `test`, `[`, `wait -p`,
 `export`, `readonly`, or `getopts`, which Bash expands even where the word is quoted, for the last three once the
 variable has the integer attribute; and, for `declare`, `typeset`, `local`, `readonly`, or `export`, an assignment
-whose value's text opens with `(` beyond an unquoted array's, as `declare -a a='($(x) 1)'` or `declare -a a="($v)"`,
-which Bash reads as a compound assignment when the variable is an array, by `-a` or `-A` or as it already is,
-expanding each word it holds. Every builtin Bash's `compgen -b` lists is decided there. The policy does not see, and no script here
-writes: an ANSI-C `$'...'` word whose escape spells such a substitution; text an integer variable receives as data, as
+whose value's text opens with `(` and holds a substitution or a parameter expansion, whatever its name part, as
+`declare -a a='($(x) 1)'`, `declare -a a="($v)"`, `declare -a b[0]='($(x))'`, or `declare -a "$n"='($(x))'`, which
+Bash reads as a compound assignment when the variable is an array, by `-a` or `-A` or as it already is, expanding each
+word it holds; a quoted value holding neither, as the regex `local re='(^|/)x$'`, runs nothing and is read. An unquoted
+subscript is a glob or a brace expansion's word, read with its text, so `read a['$(x)']` is refused too. Every builtin Bash's `compgen -b` lists is decided there. The policy does not see, and no script here
+writes: an ANSI-C `$'...'` word whose escape spells such a substitution, or an ANSI-C `$'...'` value whose escape
+spells a compound assignment's `(` or its substitution, as `declare -a a=$'\x28$(x))'`; text an integer variable
+receives as data, as
 `declare -i i; read i <<< 'a[$(x)]'`; a quoted subscript's substitution outside a builtin's words, as
 `[[ -v 'a[$(x)]' ]]`, `[[ 'a[$(x)]' -eq 1 ]]`, an assignment to an integer variable, or the quoted, escaped, or
 ANSI-C subscript of a declaration builtin's `NAME[...]=value` argument or an array assignment's `[...]=value`

@@ -38,7 +38,7 @@ import bash_syntax
 import command_wrappers
 import option_reader
 from bash_agreement import PINNED_BUILTINS, PINNED_FROM_BASH
-from command_wrappers import COMMAND_WRAPPERS, UNREAD_PROGRAM, unwrapped
+from command_wrappers import COMMAND_WRAPPERS, UNREAD_PART, UNREAD_PROGRAM, unwrapped
 
 from deployer import platform_support
 
@@ -638,6 +638,18 @@ REFUSED_PROBES = [
     ("local", "f() { local -a b='($(touch M))'; }; f", (3, 2)),
     ("readonly", "readonly -a b='($(touch M))'", (3, 2)),
     ("export", "export -a b='($(touch M))'", (3, 2)),
+    # An element's, or a name a variable gives, as Bash reads each declaration argument after its expansion.
+    ("declare", "declare -a b[i]+='($(touch M))'", (3, 2)),
+    ("declare", "declare -A h[k]='($(touch M))'", (4, 0)),
+    ("declare", "declare -a 'b'[0]='($(touch M))'", (3, 2)),
+    ("declare", "n=b; declare -a \"$n\"='($(touch M) 1)'", (3, 2)),
+    # An unquoted subscript is a glob word whose substitution, quoted or escaped, Bash expands as it reads the name.
+    ("read", "read a['$(touch M)'] <<< x", (3, 2)),
+    ("read", "read a[\\$\\(touch\\ M\\)] <<< x", (3, 2)),
+    ("declare", "declare a['$(touch M)']=1", (3, 2)),
+    ("let", "let a['$(touch M)']=1", (3, 2)),
+    ("printf", "printf -v a['$(touch M)'] x", PINNED_FROM_BASH),
+    ("test", "test -v a['$(touch M)']", PINNED_FROM_BASH),
 ]
 # Builtins that RUNS_NOTHING holds, given a word whose subscript holds a command, which no Bash expands.
 QUIET_PROBES = {
@@ -646,8 +658,16 @@ QUIET_PROBES = {
     "ulimit": "ulimit 'a[$(touch M)]'",
 }
 # The nearest declarations each reader reads, which no Bash runs a hidden command for: a value that opens with a blank
-# or a letter, not `(`, and an unquoted array, whose substitutions the grammar reads as its own.
-QUIET_DECLARATIONS = ["declare -a b=' ($(touch M))'", "declare -a b='x($(touch M))'", "declare -a b=(1 '$(touch M)')"]
+# or a letter, not `(`, an unquoted array, whose substitutions the grammar reads as its own, and a value that opens with
+# `(` but holds no expansion, as a regex does.
+QUIET_DECLARATIONS = [
+    ("declare", "declare -a b=' ($(touch M))'"),
+    ("declare", "declare -a b='x($(touch M))'"),
+    ("declare", "declare -a b=(1 '$(touch M)')"),
+    ("local", "f() { local re='(^|/)x$'; }; f"),
+    ("readonly", "readonly PATTERN='(feat|fix)'"),
+    ("declare", "declare -a b='(a$|b)'"),
+]
 
 
 def runs_hidden_command(script: str, folder: Path) -> bool:
@@ -658,8 +678,9 @@ def runs_hidden_command(script: str, folder: Path) -> bool:
 
 
 def builtin_words(script: str, name: str) -> list[str]:
-    """The words of the simple command in `script` whose program is the builtin `name`."""
-    commands = [bash_syntax.command_words(command) for command in bash_syntax.simple_commands(script)]
+    """The words of the simple command in `script` whose program is the builtin `name`, each part only running
+    settles UNREAD_PART, as the readers give them to command_wrappers."""
+    commands = [bash_syntax.command_words(command, UNREAD_PART) for command in bash_syntax.simple_commands(script)]
     return next(words for words in commands if words[:1] == [name])
 
 
@@ -682,11 +703,11 @@ def test_a_builtin_that_runs_nothing_runs_no_command_a_subscript_holds_and_is_re
     assert not runs_hidden_command(script, tmp_path), f"Bash {runner_builtins()[0]} ran {script}"
 
 
-@pytest.mark.parametrize("script", QUIET_DECLARATIONS)
+@pytest.mark.parametrize(("name", "script"), QUIET_DECLARATIONS)
 def test_a_declaration_with_no_quoted_compound_value_runs_nothing_hidden_and_is_read(
-    script: str, tmp_path: Path
+    name: str, script: str, tmp_path: Path
 ) -> None:
-    assert unwrapped(builtin_words(script, "declare")) == []
+    assert unwrapped(builtin_words(script, name)) == []
     assert not runs_hidden_command(script, tmp_path), f"Bash {runner_builtins()[0]} ran {script}"
 
 
@@ -710,6 +731,12 @@ def test_a_declaration_with_no_quoted_compound_value_runs_nothing_hidden_and_is_
         ["declare", "a= (1)"],
         ["declare", "a=x(1)"],
         ["declare", "(1)"],
+        # A value that opens with `(` but holds no expansion runs nothing, as a regex's does.
+        ["local", "re=(^|/)x$"],
+        ["readonly", "PATTERN=(feat|fix)"],
+        ["declare", "-a", "a=()"],
+        ["declare", "-a", "a=(1 2)"],
+        ["typeset", "-A", "h=([k]=v)"],
     ],
 )
 def test_a_builtin_use_that_runs_no_hidden_text_is_read(words: list[str]) -> None:
@@ -739,12 +766,13 @@ def test_a_builtin_use_that_runs_no_hidden_text_is_read(words: list[str]) -> Non
         (["test", "-v", "a[<(x)]"], "expands a command substitution in an array subscript"),
         (["declare", "a[>(x)]=1"], "expands a command substitution in an array subscript"),
         (["declare", "-a", "a=($(x) 1)"], COMPOUND_REASON),
-        (["declare", "a=(1 2)"], COMPOUND_REASON),
-        (["typeset", "-A", "h=([k]=v)"], COMPOUND_REASON),
-        (["local", "a[0]+=(x)"], COMPOUND_REASON),
+        (["declare", "a=(1 `x`)"], COMPOUND_REASON),
+        (["typeset", "-A", "h=([k]=${x})"], COMPOUND_REASON),
+        (["local", "a+=(<(x))"], COMPOUND_REASON),
         (["readonly", "-a", "a=(%unread%)"], COMPOUND_REASON),
         (["export", "-a", "a=($v)"], COMPOUND_REASON),
-        (["declare", "-a", "a=()"], COMPOUND_REASON),
+        (["declare", "-a", "$n=($(x) 1)"], COMPOUND_REASON),
+        (["declare", "-a", "%unread%b=($(x))"], COMPOUND_REASON),
     ],
 )
 def test_each_refused_builtin_use_is_an_unread_program_naming_why(words: list[str], reason: str) -> None:

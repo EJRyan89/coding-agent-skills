@@ -1445,4 +1445,29 @@ def test_a_declaration_whose_quoted_value_spells_a_compound_assignment_is_a_prog
     reason = "expands each word of a compound assignment a quoted value spells"
     assert f"{UNREAD_PROGRAM}declare {reason}" in shell_commands("declare -a a='($(git push) 1)'")
     assert f"{UNREAD_PROGRAM}local {reason}" in shell_commands('f() { local -a a="($v)"; }')
+    assert f"{UNREAD_PROGRAM}declare {reason}" in shell_commands("n=b; declare -a \"$n\"='($(git push) 1)'")
     assert shell_commands("declare -a a=($(date) 1)") == {"declare", "date"}
+    # A value that opens with `(` but holds no expansion runs nothing, as a regex's does.
+    assert shell_commands("f() { local re='(^|/)x$'; }; readonly PATTERN='(feat|fix)'") == {"local", "readonly"}
+
+
+# An unquoted subscript is a glob word, whose substitution, quoted or escaped, Bash expands as it reads the name, so the
+# builtin's use is a program the policy cannot read; the same subscript holding none is read.
+@pytest.mark.parametrize(
+    ("script", "builtin", "admitted"),
+    [
+        ("read a['$(git push)'] <<< 1", "read", "read a['1'] <<< 1"),
+        ("read a[\\$\\(git\\ push\\)]", "read", "read a[\\$1]"),
+        ("declare a['$(git push)']=1", "declare", "declare a['1']=1"),
+        ("let a['$(git push)']=1", "let", "let a['1']=1"),
+        ("printf -v a['$(git push)'] x", "printf", "printf -v a['1'] x"),
+        ("test -v a['$(git push)']", "test", "test -v a['1']"),
+        ("declare -a 'b'[0]='($(git push))'", "declare", "declare -a 'b'[0]='(1)'"),
+    ],
+)
+def test_a_glob_subscript_s_substitution_is_a_program_the_policy_cannot_read(
+    script: str, builtin: str, admitted: str
+) -> None:
+    reason = "expands a command substitution in an array subscript"
+    assert f"{UNREAD_PROGRAM}{builtin} {reason}" in shell_commands(script)
+    assert shell_commands(admitted) == {builtin}

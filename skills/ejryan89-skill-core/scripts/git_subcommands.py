@@ -16,6 +16,9 @@ trap's action, or a pwsh or Windows PowerShell start-up runs. A program is the o
 named by a path or with .exe is git, in Bash as written and in PowerShell in any case. The script a start-up runs is
 PowerShell, which the caller's PowerShellReader lists the commands of, so validation reads it through its toolchain and
 a skill's script through powershell_commands.read.
+
+A stated limit: PowerShell's `--%` before a native program's words is read as a literal word, so `env --% git push`
+names no git call.
 """
 
 from __future__ import annotations
@@ -26,16 +29,12 @@ from pathlib import PureWindowsPath
 import bash_syntax
 import command_wrappers
 import git_client
+from command_wrappers import UNREAD_PART as UNREAD_PART  # re-exported: every reader of a script's words names it here
 from command_wrappers import bash_program
 from executable_locator import program_name
 from powershell_commands import UNREAD_WORD
 from powershell_startup import POWERSHELL_PROGRAMS, UnknownWord, startup_command
 
-# A part of a Bash word only running settles, such as a substitution, as it stands in the word: one Bash word, free of
-# quotes and metacharacters, so the script eval or a shell's -c runs keeps it one word wherever it stands, and no
-# subcommand's name, so a git subcommand holding it is read as UNREAD_WORD, one that may be any. A PowerShell command's
-# word no literal holds, the parser's UNREAD_WORD, is read in this form too, as bash_word renders it.
-UNREAD_PART = "%unread%"
 # The words of each external command a PowerShell script runs, its program's name first, as
 # powershell_commands.command_words gives them.
 PowerShellReader = Callable[[str], Sequence[Sequence[str]]]
