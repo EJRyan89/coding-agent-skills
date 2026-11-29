@@ -158,8 +158,9 @@ def left_out(path: Path) -> tuple[str, ...]:
     folder, each other `*.pyc` file, and each AppleDouble sidecar. Nothing for a file. It refuses what read_tree
     refuses, a link included.
 
-    A hash that leaves these out says whether a copy changed, never that it may be deleted: a copy that holds any of
-    them is kept, since a user's sourceless `.pyc` or a sidecar's Finder metadata would otherwise be lost.
+    A hash that leaves these out says whether a copy changed, never alone that a committed run's transient backup may
+    be deleted: one that holds any of them is kept, since a user's sourceless `.pyc` or a sidecar's Finder metadata
+    would otherwise be lost. A rollback's removal of what the run installed still decides by the hash alone (#3696).
     """
     # A link is read, so read_tree refuses it; a path whose stat fails raises its OSError, never read as no folder.
     if platform_support.is_link_or_junction(path) or file_presence.is_directory(path, other_is_absent=True):

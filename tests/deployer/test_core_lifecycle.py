@@ -9,6 +9,10 @@ from harness import DeployerTestCase, Result, forward, tree_state
 from deployer import fsops, journal
 from deployer.names import transient_name
 
+# The reason an unmodified owned copy's plan line gives when it holds what the hash leaves out, written out so the
+# report is held to the words a user reads, not to the constant the planner uses.
+HELD = "holds files the comparison leaves out, previous copy backed up"
+
 # The first bytes macOS writes in an AppleDouble sidecar on a FAT, exFAT, or SMB volume, written out so the deployer is
 # held to the bytes macOS writes, not to the constant it uses.
 SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
@@ -173,8 +177,11 @@ class CoreLifecycleTests(DeployerTestCase):
         self.plant_left_out(self.skills_dir / "alpha")
         for name in ("alpha", "plain"):
             self.make_skill(name, f"{name} v2")
+        # The dry run names the backup the deployment keeps, so it shows what the deployment will do.
+        updated = [f"alpha ({HELD})", "plain"]
+        self.assertEqual(updated, self.report_groups(self.deploy_ok("--all", "--dry-run").output, "DRY RUN")["UPDATE"])
         result = self.deploy_ok("--all")
-        self.assertEqual(["alpha", "plain"], self.report_groups(result.output, "DEPLOYED")["UPDATED"])
+        self.assertEqual(updated, self.report_groups(result.output, "DEPLOYED")["UPDATED"])
         self.assertIn("v2", self.skill_text("alpha"))
         self.assert_settled(result, "alpha", "plain")
 
@@ -185,9 +192,15 @@ class CoreLifecycleTests(DeployerTestCase):
         self.make_config()
         self.deploy_ok("--all")
         self.plant_left_out(self.skills_dir / "alpha")
-        result = self.deploy_ok(stdin=self.selection_number("beta") + "\n")
-        removed = self.report_groups(result.output, "DEPLOYED")["REMOVED"]
-        self.assertEqual(["alpha", "plain"], [line.split(" ")[0] for line in removed])
+        selection = self.selection_number("beta") + "\n"
+        removed = [
+            f"alpha (deselected or absent from source, {HELD})",
+            "plain (deselected or absent from source)",
+        ]
+        dry = self.deploy_ok("--dry-run", stdin=selection)
+        self.assertEqual(removed, self.report_groups(dry.output, "DRY RUN")["REMOVE"])
+        result = self.deploy_ok(stdin=selection)
+        self.assertEqual(removed, self.report_groups(result.output, "DEPLOYED")["REMOVED"])
         self.assertFalse((self.skills_dir / "alpha").exists())
         self.assert_settled(result, "alpha", "plain")
 
@@ -202,8 +215,9 @@ class CoreLifecycleTests(DeployerTestCase):
             self.remove_skill(old)
             self.make_skill(new, old)
         self.make_source_json(renamed={"alpha": "omega", "plain": "renamed"})
+        renamed = [f"omega (from alpha, {HELD})", "renamed (from plain)"]
+        self.assertEqual(renamed, self.report_groups(self.deploy_ok("--all", "--dry-run").output, "DRY RUN")["RENAME"])
         result = self.deploy_ok("--all")
-        renamed = ["omega (from alpha)", "renamed (from plain)"]
         self.assertEqual(renamed, self.report_groups(result.output, "DEPLOYED")["RENAMED"])
         self.assertFalse((self.skills_dir / "alpha").exists())
         self.assert_settled(result, "alpha", "plain")
