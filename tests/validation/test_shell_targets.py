@@ -561,6 +561,24 @@ class ShellTargetsFixtures(unittest.TestCase):
             targets,
         )
 
+    def test_the_analyzer_runs_with_the_shell_homes_data_folder_beside_its_floor(self) -> None:
+        shell_home = Path(tempfile.gettempdir()).resolve() / "shell home"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "tools").mkdir()
+            (root / "tools" / "run.ps1").write_text("Get-Date\n", encoding="utf-8")
+            with (
+                mock.patch.dict(os.environ, {"VALIDATION_SHELL_HOME": str(shell_home)}),
+                mock.patch.object(shell_targets, "find_psscriptanalyzer", return_value="C:/m/PSScriptAnalyzer.psd1"),
+                mock.patch.object(shell_targets, "powershell_json", return_value=[]) as analyzer,
+            ):
+                os.environ.pop("XDG_DATA_HOME", None)
+                script_analyzer_check(root, [root / "tools" / "run.ps1"])
+        self.assertEqual(
+            {"PSSA_FLOOR": "1.25.0", "XDG_DATA_HOME": str(shell_home / ".local" / "share")},
+            analyzer.call_args.args[4],
+        )
+
     def test_missing_script_analyzer_is_reported_with_the_install_command(self) -> None:
         self.assertIn(("PSScriptAnalyzer", "PSScriptAnalyzer", find_psscriptanalyzer), PREREQUISITES)
         install = "pwsh -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'"
