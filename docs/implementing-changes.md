@@ -380,7 +380,8 @@ body its check passes is one this check passes; it holds the section's shape,
 never its judgment: it refuses a body whose title is a `fix`, or with no title, whose branch is a `fix/<name>` one, when
 the section is missing, empty, a filler such as `None` or `TBD`, or still the template's placeholder, and reads nothing
 else in it. It reads the section as GitHub renders it: the heading is `## Forms considered` written with hashes, so a
-setext `Forms considered` underlined with `---` reads as missing, and the section ends at the next first- or
+setext `Forms considered` underlined with `---` reads as missing, as does `##<TAB>Forms considered`, since the heading is
+read with spaces after its hashes, and the section ends at the next first- or
 second-level heading GitHub shows, whether written with hashes, underlined, or in HTML. A comment GitHub hides, one
 that opens a block left unclosed running to the end of the body, and text that renders as nothing, such as an empty
 tag, `&nbsp;`, or a zero-width space, count as no text, while a `<!--` inside a paragraph that ends before any `-->`
@@ -437,7 +438,9 @@ deleted it, the newest such commit with it: a file brought back as it stood at i
 one equal to an earlier version names the change that replaced that version. A deliberate revert is declared on a
 line of the body of its own, optionally as a list item, outside an HTML comment and a code block, as
 ``Reverts `<path>` to its state before <commit>``, with seven or more hexadecimal digits of the commit the check
-names. The check reads the body from `--pr-body <file>` locally, otherwise the branch's commit messages, and the pull
+names. A declaration is read only as a line of its own or a `-` or `*` list item, so a `+` or numbered item is not read,
+and a line that starts with a declaration is read as one whatever follows it. The check reads the body from
+`--pr-body <file>` locally, otherwise the branch's commit messages, and the pull
 request in continuous integration.
 
 A pull request that closes an issue a known failure of the malformed-input suite still names, in

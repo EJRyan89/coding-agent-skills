@@ -710,6 +710,15 @@ refuses:
   its git calls name reach, each git call of theirs given no more than the time left; and a command either reader
   fails on with an error of its own.
 
+These forms are read more coarsely than the shell runs them, so a git call they reach is refused as above:
+
+- `mapfile` or `readarray` filling `DIRSTACK`, or a `DIRSTACK[` element word, is read as code the guard does not read,
+  so a git call after it is unplaced, even after a `cd` to a literal directory;
+- a dot-sourced native program, as `. git status`, inside a block or before another command, is read as code the guard
+  does not read, so a git call after it is unplaced;
+- a PowerShell array argument holding a non-constant item, as `Set-Location a,$x`, is read as words the text does not
+  settle.
+
 The refusal names what it could not settle or place, and asks for the git call to be written with literal words, or
 for the directory to be written out, as `git -C <dir>` or `cd <dir> &&`. With no guarded hub in view, the same is
 allowed with a note on stderr. Each refusal, a file tool's as a command's, names what it refused, then ends with the
@@ -802,6 +811,8 @@ Within what it reads, it judges only what the text shows, so these too are left 
   `git commit -m x; echo ${x%$[}`, which Bash 5.3 refuses and Bash 3.2 runs up to the `}` that ends the `${` there,
   or a backslash and newline that split an unquoted `$` from the `(` or `{` after it, which Bash joins: the whole
   command is not read, though Bash runs the lines before a syntax error;
+- Bash nested more than about a hundred levels deep, which is refused or let through by where Python's recursion limit
+  stops the reader, not by a stated depth;
 - a PowerShell file redirection the reader's statements do not reach, which is allowed with a note;
 - the words `xargs` adds from its input, which the guard takes as one word after the command it runs, and the string
   its `-I`, `-i`, or `--replace` replaces, which it reads as the literal it is;
@@ -835,6 +846,8 @@ Within what it reads, it judges only what the text shows, so these too are left 
   configuration a command writes into a repository it makes by any means but a redirection or a git call's words;
 - in PowerShell, a script file found on the path by a name written without `.ps1`, which runs in the session and may
   move its location, where the guard reads the name as a program's, which moves nothing;
+- in PowerShell, a hyphen-free function a module on `PSModulePath` exports, called bare, which is read as a program, so
+  a move it makes goes unseen;
 - in PowerShell, a method that moves the location, as `$ExecutionContext.SessionState.Path.SetLocation(...)`, or runs
   a script that does in the session, as `[scriptblock]::Create(...).Invoke()` and
   `$ExecutionContext.InvokeCommand.InvokeScript(...)` do, none of which is a command;
@@ -856,6 +869,9 @@ Within what it reads, it judges only what the text shows, so these too are left 
   to `POSIXLY_CORRECT`, `keyword`, or `histexpand`: the guard reads every command at Bash's default options, so an
   alias a later word names, a word `set -k` takes for an assignment, or a line history expansion replaces runs where
   the guard reads another command;
+- a shell's `-c` script, which is read at Bash's default options, whatever options or environment start the shell, as
+  `bash -O expand_aliases -c`, `bash -k -c`, `bash --posix -c`, or `SHELLOPTS`, `BASHOPTS`, `POSIXLY_CORRECT`, or
+  `BASH_COMPAT` set for it;
 - `set -P` before a `cd` through a symbolic link and `..`, which Bash then resolves through the link, where the guard
   places the `cd` by the path's text;
 - `set -x` with a command substitution in `PS4`, which Bash expands before each command it traces, so a git call
