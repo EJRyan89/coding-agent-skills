@@ -4238,7 +4238,7 @@ class UnderstoodSetTests(GuardTestCase):
             f"timeout 5 bash -c \"git -C '{self.hub}' commit -m x\" --%",
             f"pwsh -wd '{self.hub}' -c 'git commit -m x' --%",
             # A -Command script that ends inside a quote or a comment the text after --% closes does not parse with
-            # that text standing as an unsettled word, so it is read again joined with the text itself, as pwsh joins it.
+            # that text standing as an unsettled word, so it is read again joined with the text itself, as pwsh does.
             f"pwsh -c \"git -C '{self.hub}' commit -m 'x\" --% y'",
             f"pwsh -c \"git -C '{self.hub}' commit -m x <#\" --% y #>",
         ):
