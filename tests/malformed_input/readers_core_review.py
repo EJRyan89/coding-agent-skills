@@ -84,7 +84,9 @@ def _plugin_name(path: Path) -> object:
 
 
 # A diff of one changed file, which the diff reader and the statement list read.
-DIFF = b"diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n@@ -1 +1 @@\n-a\n+b\n"
+DIFF = (
+    b"diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n@@ -1 +1 @@\n-a\n+b\n"
+)
 
 # What unified_diff.read_files documents accepting, which the statement list reads after it.
 DIFF_ACCEPTS = {

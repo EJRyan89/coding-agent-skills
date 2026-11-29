@@ -17,6 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import exit_status_table
 import exit_tables
 from skill_scripts import parser_names
 from validation_support import import_aliases, write_fixture_tree
@@ -1099,7 +1100,12 @@ def test_a_table_out_of_form_or_that_misnames_a_code_fails(table: str, expected:
 
 def test_a_row_continues_on_lines_indented_further_and_130_may_be_named() -> None:
     table = "Exit status:\n  0    done, every\n       part of it\n  1    failed\n  2    usage\n  130  cancelled\n"
-    assert exit_tables.exit_table(table) == {0: "done, every part of it", 1: "failed", 2: "usage", 130: "cancelled"}
+    assert exit_status_table.exit_table(table) == {
+        0: "done, every part of it",
+        1: "failed",
+        2: "usage",
+        130: "cancelled",
+    }
     assert problems({"tools/tool.py": script(f"A tool.\n\n{table}")}) == []
 
 

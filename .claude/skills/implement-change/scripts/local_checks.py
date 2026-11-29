@@ -132,8 +132,10 @@ SWEPT = (
     ":(top,glob)**/references/**",
     ":(top,glob)**/*.py",
 )
+# The fixtures, other repositories' trees a test reads, whose statements are no one's to keep here.
+FIXTURES_LEFT_OUT = ":(top,exclude)tests/fixtures/"
 SWEEP_LEFT_OUT = (
-    ":(top,exclude)tests/fixtures/",
+    FIXTURES_LEFT_OUT,
     ":(top,exclude)docs/runtime-prompts/",
     ":(top,exclude)docs/upgrade-notes.md",
     ":(top,exclude)docs/skill-evaluations.md",
@@ -273,8 +275,8 @@ def local_checks(git: GitClient, repository: Path, options: argparse.Namespace) 
 
 
 def change_diff(git: GitClient, top: Path, commit: str) -> str:
-    """The change since the merge base with `commit`, committed and uncommitted, as a unified diff with renames found
-    and git's own `a/` and `b/` prefixes whatever the configuration sets."""
+    """The change since the merge base with `commit`, committed and uncommitted, but the fixtures, as a unified diff
+    with renames found and git's own `a/` and `b/` prefixes whatever the configuration sets."""
     arguments = [
         "diff",
         "--no-color",
@@ -285,6 +287,9 @@ def change_diff(git: GitClient, top: Path, commit: str) -> str:
         "--dst-prefix=b/",
         "--merge-base",
         commit,
+        "--",
+        ":(top)",
+        FIXTURES_LEFT_OUT,
     ]
     try:
         return git.output(arguments, directory=top)
@@ -322,12 +327,13 @@ def docstring_lines(source: str) -> frozenset[int] | None:
 
 
 def swept_files(git: GitClient, top: Path, found: list[Statement]) -> list[str]:
-    """Each tracked file SWEPT names, SWEEP_LEFT_OUT aside, that holds one of the statements' texts, by its path from
-    the top."""
-    terms = [argument for term in search_terms(found) for argument in ("-e", term)]
-    arguments = ["grep", "--no-color", "-l", "-z", "-I", "-F", *terms, "--", *SWEPT, *SWEEP_LEFT_OUT]
+    """Each tracked file SWEPT names, SWEEP_LEFT_OUT aside, that holds one of the statements' search terms in the
+    checkout, by its path from the top. The terms reach git grep on its stdin, so no command line limits them, and it
+    exits 1 when nothing matches, which is no hit, not a failure."""
+    arguments = ["grep", "--no-color", "-l", "-z", "-I", "-F", "-f", "-", "--", *SWEPT, *SWEEP_LEFT_OUT]
+    patterns = "".join(f"{term}\n" for term in search_terms(found)).encode("utf-8")
     try:
-        listed = git.quiet_output(arguments, directory=top)
+        listed = git.quiet_output(arguments, directory=top, input_bytes=patterns)
     except GitError as exc:
         raise PullRequestError(f"git grep: {flat_text(str(exc))}") from exc
     return sorted(name for name in (listed or "").split("\0") if name)

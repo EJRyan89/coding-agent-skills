@@ -73,6 +73,7 @@ import json_writer
 from conditions import (
     DIFF_VARIABLE,
     FAILURE_STATUS,
+    FIXTURES,
     OUTPUT_VARIABLE,
     SCRIPT_SUFFIXES,
     FileDiff,
@@ -428,7 +429,10 @@ def _run() -> int:
     for path in refused:
         print(refusal_line(path))
     names = names_to_find(files)
-    removed = statements(files, head_texts(arguments.source_root))
+    removed = statements(
+        [file for file in files if not file.path.startswith(FIXTURES) and not (file.old or "").startswith(FIXTURES)],
+        head_texts(arguments.source_root),
+    )
     if (names or removed) and not documents(arguments.source_root):
         raise MissingEvidence("the snapshot holds none of the documents the route searches")
     excluded = unsearched(arguments.source_root) if names or removed else []

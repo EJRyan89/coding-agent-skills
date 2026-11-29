@@ -7,7 +7,8 @@ be history, or another thing's of the same name.
 
 The extraction is conservative: a statement it misses is left to review and the audits, but one it gives wrongly would
 make a sweep nobody reads. It reads only the removed lines of a changed file that is not a suite, by suite_names'
-rule or under tests/fixtures/, whose trees are other repositories a review reads, and gives:
+rule, and gives the following; a caller leaves out the files whose statements are no one's to keep, such as
+another repository's tree a test reads:
 
     path        a deleted or renamed file's old path, whole
     identifier  a top-level `def` or `class` a removed Python line opens, of a public name in more than one part (an
@@ -46,7 +47,6 @@ PATH, IDENTIFIER, OPTION, WORD, EXIT = "path", "identifier", "option", "word", "
 # The kinds a text states only where it also names the changed script.
 SCRIPT_KINDS = frozenset({OPTION, WORD, EXIT})
 # Trees of other repositories, which a review reads as inputs, so a path there is no statement of this repository's.
-FIXTURES = "tests/fixtures/"
 TOP_DEFINITION = re.compile(r"^(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
 # A name in more than one part: an inner underscore, or a capital after a lower-case letter or a digit.
 MULTI_PART = re.compile(r"[a-z0-9]_[A-Za-z0-9]|[a-z0-9][A-Z]")
@@ -173,8 +173,6 @@ def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | N
         found.setdefault((kind, text), Statement(kind, text, source))
 
     for file in files:
-        if file.path.startswith(FIXTURES) or (file.old or "").startswith(FIXTURES):
-            continue
         if file.old is not None and file.old != file.new:
             add(PATH, file.old, file.path)
         name = file.path.rsplit("/", 1)[-1]
@@ -202,8 +200,10 @@ def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | N
 
 
 def search_terms(found: Sequence[Statement]) -> list[str]:
-    """A fixed string each line stating one of `found` holds, for a search that narrows the files to read."""
-    return sorted({statement.text for statement in found})
+    """A fixed string each text stating one of `found` holds, for a search that narrows the files to read: a path's
+    or an identifier's own text, and for an option, a word, or an exit code the script's file name, which `stated`
+    requires of a text that states one, so a short code such as `3` does not select every file."""
+    return sorted({statement.script if statement.kind in SCRIPT_KINDS else statement.text for statement in found})
 
 
 def stated(text: str, found: Sequence[Statement], skipped: frozenset[int] = frozenset()) -> list[tuple[int, Statement]]:

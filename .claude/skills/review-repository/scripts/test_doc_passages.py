@@ -472,6 +472,13 @@ class ConditionTests(unittest.TestCase):
         self.assertEqual((2, ""), (code, written))
         self.assertRegex(out, r'^FAILED MissingEvidence: the snapshot\'s "tools/sweep.py" ')
 
+    def test_a_fixture_s_change_states_nothing(self) -> None:
+        # A fixture is another repository's tree a review reads: what it stops printing is no statement of this one's.
+        self.document("docs/fixtures.md", "planted.py prints PLANTED_WORD.\n")
+        self.document("tests/fixtures/repo/tools/planted.py", 'print("OTHER_WORD")\n')
+        diff = changed("tests/fixtures/repo/tools/planted.py", ("", ['-print("PLANTED_WORD")', '+print("OTHER_WORD")']))
+        self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
+
     def test_the_statements_are_bounded_and_the_rest_named(self) -> None:
         count = doc_passages.MAX_STATEMENTS + 2
         self.document("docs/guide.md", "".join(f"Call run_check, step {index}.\n" for index in range(count)))

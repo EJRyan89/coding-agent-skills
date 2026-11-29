@@ -127,10 +127,8 @@ class ExtractionTests(unittest.TestCase):
             found(diff),
         )
 
-    def test_a_fixture_s_path_and_a_suite_s_contents_are_left_out(self) -> None:
-        diff = deleted("tests/fixtures/demo/run.py", ['print("STALE")']) + changed(
-            "tools/test_sweep.py", ['-    run("--dry-run")', "-def check_output_lines():"]
-        )
+    def test_a_suite_s_contents_are_left_out(self) -> None:
+        diff = changed("tools/test_sweep.py", ['-    run("--dry-run")', "-def check_output_lines():"])
         self.assertEqual([], found(diff))
 
     def test_a_new_text_it_cannot_read_gives_no_option_and_no_word(self) -> None:
@@ -192,14 +190,16 @@ class StatedTests(unittest.TestCase):
         text = "`sweep.py` prints READY.\nIt prints NOT_READY.\nIt prints READY_SOON.\n"
         self.assertEqual([1], [number for number, _ in statements.stated(text, [word])])
 
-    def test_the_search_terms_are_each_statement_s_text_once(self) -> None:
+    def test_the_search_terms_are_a_path_s_or_identifier_s_text_and_a_script_kind_s_script_once(self) -> None:
         self.assertEqual(
-            ["--dry-run", "READY"],
+            ["a.py", "b.py", "run_check", "tools/old.py"],
             statements.search_terms(
                 [
-                    statements.Statement("word", "READY", "a.py"),
-                    statements.Statement("option", "--dry-run", "a.py"),
-                    statements.Statement("word", "READY", "b.py"),
+                    statements.Statement("word", "READY", "tools/a.py"),
+                    statements.Statement("option", "--dry-run", "tools/a.py"),
+                    statements.Statement("exit", "3", "skills/x/scripts/b.py"),
+                    statements.Statement("identifier", "run_check", "tools/a.py"),
+                    statements.Statement("path", "tools/old.py", "tools/new.py"),
                 ]
             ),
         )

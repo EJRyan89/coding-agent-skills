@@ -541,6 +541,17 @@ class StatementSweepTests(ClonedRepository):
         self.assertIn("STATEMENT docs/guide.md:3 path tools/sweep.py tools/sweeper.py", found)
         self.assertIn("STATEMENT skills/alpha/SKILL.md:3 path tools/sweep.py tools/sweeper.py", found)
 
+    def test_a_fixture_s_change_states_nothing(self) -> None:
+        # A fixture is another repository's tree a test reads: what it stops printing is no statement of this one's.
+        self.based(
+            {
+                "tests/fixtures/repo/tools/planted.py": 'print("PLANTED_WORD")\n',
+                "docs/fixtures.md": "`planted.py` prints PLANTED_WORD.\n",
+            }
+        )
+        self.write("tests/fixtures/repo/tools/planted.py", 'print("OTHER_WORD")\n')
+        self.assertEqual([], self.statements()[1])
+
     def test_a_diff_git_cannot_give_is_a_failure_before_any_run(self) -> None:
         def runner(command: Sequence[str], timeout: float) -> GitResult:
             if "--merge-base" in command:
@@ -554,14 +565,20 @@ class StatementSweepTests(ClonedRepository):
     def test_a_search_git_cannot_run_is_a_failure_before_any_run(self) -> None:
         self.write("tools/sweep.py", SWEEP_CHANGED)
 
-        def runner(command: Sequence[str], timeout: float) -> GitResult:
-            if "grep" in command:
-                raise GitError("fatal: bad pathspec", kind="git", returncode=128)
-            return subprocess_runner(command, timeout)
+        given: list[bytes] = []
 
-        code, lines = self.run_script(git_client=GitClient(runner=runner))
+        def input_runner(command: Sequence[str], timeout: float, *, input_bytes: bytes) -> GitResult:
+            if "grep" in command:
+                given.append(input_bytes)
+                raise GitError("fatal: bad pathspec", kind="git", returncode=128)
+            return subprocess_runner(command, timeout, input_bytes=input_bytes)
+
+        code, lines = self.run_script(git_client=GitClient(input_runner=input_runner))
         self.assertEqual((1, "FAILED git grep: fatal: bad pathspec"), (code, lines[-1]))
         self.assertEqual([], self.runs)
+        # The search terms reach git grep on its stdin, one fixed string a line, so no command line limits them: the
+        # identifier's own text, and the script's name for its option, word, and exit code.
+        self.assertEqual([b"run_check\nsweep.py\n"], given)
 
     def test_a_changed_file_it_cannot_read_is_a_failure_before_any_run(self) -> None:
         self.write("tools/sweep.py", SWEEP_CHANGED)

@@ -95,6 +95,7 @@ from bash_syntax import FunctionDefinition, every_command, uncommented_text
 from conditions import (
     DIFF_VARIABLE,
     FAILURE_STATUS,
+    FIXTURES,
     OUTPUT_VARIABLE,
     SCRIPT_SUFFIXES,
     MissingEvidence,
@@ -130,8 +131,6 @@ SUITE_ROOTS = ("tests", "skills/**/scripts", ".claude/skills/*/scripts")
 # extension, since a glob cannot test a stem, so a suite-name pattern that ends in its stem takes any extension; the
 # suite rule then picks the suites from what the snapshot holds.
 SUITE_READ_NAMES = tuple(pattern if pattern.endswith("*") else f"{pattern}.*" for pattern in SUITE_NAME_PATTERNS)
-# Review inputs: their trees are other repositories, and validation runs no suite there.
-FIXTURES = "tests/fixtures/"
 # A reviewer asks for a test for each entry in turn; past this many, the change is one to review whole.
 MAX_ENTRIES = 20
 # Each entry's hunk is cut to this many characters, so the file stays under the CONDITION_FILE_BYTES a review gives.

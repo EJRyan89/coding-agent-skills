@@ -59,6 +59,9 @@ OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
 # and why.
 SNAPSHOT_MANIFEST = "source-snapshot.json"
 SCRIPT_SUFFIXES = (".py", ".ps1", ".sh")
+# Review inputs: their trees are other repositories, and validation runs no suite there, so no condition reads
+# their names or what they state.
+FIXTURES = "tests/fixtures/"
 # Whether a snapshot-relative path matches a glob.
 Exclusion = Callable[[str], bool]
 # A condition's exit status 1 closes its route, so a failure exits with this instead and fails the review.
