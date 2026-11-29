@@ -24,6 +24,7 @@ class Options:
     canary_home: str | None = None
     at: str | None = None
     unpin: bool = False
+    unpin_release: bool = False
     debug: bool = False
 
 

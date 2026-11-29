@@ -136,14 +136,14 @@ EOF
 # The upstream carries a stand-in deploy.py that records its arguments, prints $FAKE_DEPLOY_STDERR to stderr when it is
 # set, and exits with $FAKE_DEPLOY_EXIT. A deployment that succeeds records the commit it ran from, or the commit --at
 # names and the ref as its pin, keeping a user's recorded pin's ref at its own commit unless --unpin is given, as the
-# real one does, and check names that commit and the pin, or prints
-# $FAKE_CHECK_OUTPUT when it is set, prints $FAKE_CHECK_STDERR to stderr, as the real one prints its errors, when it is
-# set, sends the update that started it TERM when $FAKE_CHECK_TERM is set, and exits with $FAKE_CHECK_EXIT. Like the real
-# one, it refuses to replace a
-# recorded pin without --unpin: with --at only a pin at another commit that is not the full name of a release tag
-# naming its commit, and without --at any pin. The record stands for the manifest in the home, which the real one reads
-# wherever it runs from, so it is the file $FAKE_DEPLOY_RECORD names, which run_subject sets to the clone's for the run,
-# and without it the one beside the deploy.py that runs.
+# real one does, and check names that commit and the pin, or prints $FAKE_CHECK_OUTPUT when it is set, prints
+# $FAKE_CHECK_STDERR to stderr, as the real one prints its errors, when it is set, sends the update that started it TERM
+# when $FAKE_CHECK_TERM is set, records $FAKE_CHECK_THEN_PIN as the pin after it answers, as a user pinning in another
+# session then would, and exits with $FAKE_CHECK_EXIT. Like the real one, it refuses to replace a recorded pin without
+# --unpin, but for one whose ref is the full name of a release tag naming its commit, which --at or --unpin-release
+# replaces, and with --at, a pin at the commit --at names. The record stands for the manifest in the home, which the
+# real one reads wherever it runs from, so it is the file $FAKE_DEPLOY_RECORD names, which run_subject sets to the
+# clone's for the run, and without it the one beside the deploy.py that runs.
 UPSTREAM="$FIXTURE/upstream.git"
 SEED="$FIXTURE/seed"
 git_quiet init --bare -b main "$UPSTREAM"
@@ -169,6 +169,9 @@ if arguments == ["check"]:
     if "FAKE_CHECK_STDERR" in os.environ:
         for line in ("", os.environ["FAKE_CHECK_STDERR"], ""):
             print(line, file=sys.stderr)
+    if os.environ.get("FAKE_CHECK_THEN_PIN"):
+        with open(record, "w", encoding="utf-8") as recorded:
+            recorded.write(commit + "\n" + os.environ["FAKE_CHECK_THEN_PIN"])
     if os.environ.get("FAKE_CHECK_TERM"):
         import signal
         # The update runs check in a command substitution, so the update is the parent of check's parent.
@@ -188,7 +191,8 @@ def release_pin():
     releases = [tag for tag in git_lines("tag", "--points-at", commit) if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)]
     return any(pin == "refs/tags/" + tag for tag in releases)
 named = git_lines("rev-parse", "--verify", (at or "HEAD") + "^{commit}")[0] if code == 0 else None
-if code == 0 and pin and "--unpin" not in arguments and (at is None or (named != commit and not release_pin())):
+movable = bool(pin) and (at is not None or "--unpin-release" in arguments) and release_pin()
+if code == 0 and pin and "--unpin" not in arguments and (at is None or named != commit) and not movable:
     print(f"ERROR: Refusing to replace the deployment pinned with --at {pin} to {commit} without --unpin.", file=sys.stderr)
     code = 1
 ref = pin if at and pin and named == commit and "--unpin" not in arguments and not release_pin() else at

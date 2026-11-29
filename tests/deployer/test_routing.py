@@ -168,6 +168,11 @@ class DeployUsageErrorTests(DeployerTestCase):
             (("--uninstall", "--migrate-from", ""), "ERROR: --uninstall cannot be combined with --migrate-from"),
             (("--at", "v1.0.0", "--migrate-from", ""), "ERROR: --at cannot be combined with --migrate-from"),
             (("--unpin", "--migrate-from", ""), "ERROR: --unpin cannot be combined with --migrate-from"),
+            (("--unpin-release", "--unpin"), "ERROR: --unpin-release cannot be combined with --unpin"),
+            (
+                ("--unpin-release", "--migrate-from", ""),
+                "ERROR: --unpin-release cannot be combined with --migrate-from",
+            ),
         ):
             with self.subTest(arguments=arguments):
                 self.assert_usage_error(arguments, message)

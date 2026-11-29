@@ -135,6 +135,11 @@ def parser() -> _Parser:
             "--at", default=None, metavar="REF", help="deploy this commit, tag, or branch instead of the checkout"
         ),
         top.add_argument("--unpin", action="store_true", help="let a deployment replace one you pinned with --at"),
+        top.add_argument(
+            "--unpin-release",
+            action="store_true",
+            help="replace the update skill's release pin, never yours",
+        ),
     ]
     _add_debug(top)
     commands = top.add_subparsers(
@@ -202,6 +207,7 @@ _EXCLUSIVE = (
     ("--canary-home", ("--dry-run", "--migrate-from", "--take-over-source")),
     ("--at", ("--migrate-from",)),
     ("--unpin", ("--migrate-from",)),
+    ("--unpin-release", ("--unpin", "--migrate-from")),
 )
 
 

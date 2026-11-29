@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import io
 import itertools
+import json
 import os
 import re
 import shutil
@@ -424,6 +425,111 @@ class DeployAtTests(DeployerTestCase):
             with self.subTest(arguments=arguments):
                 self.assertNotIn("Replaced the deployment pinned", self.deploy_ok(*arguments).output)
 
+    def canary_entry(self, canary: Path) -> dict[str, Any]:
+        """This source's entry in the manifest of the canary home `canary`."""
+        manifest_file = canary / ".claude" / "skills" / ".deploy-manifest.json"
+        entry: dict[str, Any] = json.loads(manifest_file.read_text(encoding="utf-8"))["sources"][SOURCE_ID]
+        return entry
+
+    def test_unpin_release_replaces_the_updates_own_pin_and_says_so(self) -> None:
+        # update-coding-agent-skills on the main channel passes --unpin-release over the pin check named as its
+        # own, and the deployer decides whose the pin is from the manifest it reads under its lock.
+        canary = self.root / "canary"
+        canary.mkdir()
+        self.deploy_ok("--all", "--at", "refs/tags/v1.0.0", "--canary-home", str(canary))
+        output = self.deploy_ok("--all", "--unpin-release", "--canary-home", str(canary)).output
+        self.assertIn(
+            f"\nReplaced the deployment pinned with --at refs/tags/v1.0.0 to v1.0.0 ({self.release}).\n", output
+        )
+        entry = self.canary_entry(canary)
+        self.assertEqual(self.head, entry["source_commit"])
+        self.assertNotIn("source_ref", entry)
+        skill = canary / ".claude" / "skills" / "alpha" / "SKILL.md"
+        self.assertIn("Alpha on main", skill.read_text(encoding="utf-8"))
+        # Over a deployment that is not pinned, it changes nothing about the run.
+        self.assertNotIn("Replaced", self.deploy_ok("--all", "--unpin-release", "--canary-home", str(canary)).output)
+
+    def test_unpin_release_previews_the_replacement_and_changes_nothing(self) -> None:
+        self.deploy_ok("--all", "--at", "refs/tags/v1.0.0")
+        output = self.deploy_ok("--all", "--dry-run", "--unpin-release").output
+        self.assertIn(
+            f"\nWould replace the deployment pinned with --at refs/tags/v1.0.0 to v1.0.0 ({self.release}).\n", output
+        )
+        entry = self.manifest()["sources"][SOURCE_ID]
+        self.assertEqual((self.release, "refs/tags/v1.0.0"), (entry["source_commit"], entry["source_ref"]))
+
+    def test_unpin_release_over_a_users_pin_made_since_the_updates_check_is_refused_until_unpin(self) -> None:
+        # The race the option closes: check named the update's own pin, then the user pinned by hand, here with the
+        # tag's short name at the same commit, which records the user's ref, a short name at another commit, a tag that
+        # is not a release, or a commit. The run is refused as any run over a user's pin is, with the line the update
+        # reads as DEPLOY_PINNED, and the user's pin stays.
+        git(self.source, "tag", "latest", self.release)
+        described = f"{git(self.source, 'describe', '--tags', '--always', self.release)} ({self.release})"
+        canary = self.root / "canary"
+        canary.mkdir()
+        for pin in ("v1.0.0", "refs/tags/latest", self.release):
+            with self.subTest(pin=pin):
+                self.deploy_ok("--all", "--at", "refs/tags/v1.0.0", "--unpin", "--canary-home", str(canary))
+                self.deploy_ok("--all", "--at", pin, "--canary-home", str(canary))
+                self.assertEqual(pin, self.canary_entry(canary)["source_ref"])
+                result = self.deploy_fails(
+                    "--all",
+                    "--unpin-release",
+                    "--canary-home",
+                    str(canary),
+                    pattern=r"ERROR: Refusing to replace the deployment pinned",
+                )
+                self.assertEqual(1, result.code)
+                self.assertIn(
+                    f"\nERROR: Refusing to replace the deployment pinned with --at {pin} to {described} without "
+                    "--unpin.\n"
+                    f"To move it to this checkout's HEAD, rerun with --unpin, as in '{DEPLOY_COMMAND} --all --unpin'; "
+                    "to keep the pin, change nothing.\n",
+                    result.output,
+                )
+                self.assertNotIn("Rendered and validated", result.output)
+                entry = self.canary_entry(canary)
+                self.assertEqual((self.release, pin), (entry["source_commit"], entry["source_ref"]))
+                skill = canary / ".claude" / "skills" / "alpha" / "SKILL.md"
+                self.assertIn("Alpha at the release", skill.read_text(encoding="utf-8"))
+        self.deploy_ok("--all", "--at", "v1.0.0")
+        self.deploy_fails("--all", "--dry-run", "--unpin-release", pattern="without --unpin")
+        self.assert_pinned_at_the_release()
+
+    def test_unpin_release_over_a_pin_whose_tags_git_cannot_read_is_refused_with_gits_reason(self) -> None:
+        # Whose the pin is cannot be told, so the run is refused and the pin kept, never replaced on a guess.
+        canary = self.root / "canary"
+        canary.mkdir()
+        self.deploy_ok("--all", "--at", "refs/tags/v1.0.0", "--canary-home", str(canary))
+        with self.tags_unreadable():
+            result = self.deploy_fails(
+                "--all", "--unpin-release", "--canary-home", str(canary), pattern=r"ERROR: Refusing to replace"
+            )
+        self.assertEqual(1, result.code)
+        self.assertIn(
+            f"\nERROR: Refusing to replace the deployment pinned with --at refs/tags/v1.0.0 to v1.0.0 ({self.release})"
+            ": Git could not read the release tags naming it, so whether it is update-coding-agent-skills' own pin "
+            "is unknown: fatal: refused by the test\n"
+            "Put right what Git reports in the checkout, then retry; nothing was replaced.\n",
+            result.output,
+        )
+        entry = self.canary_entry(canary)
+        self.assertEqual((self.release, "refs/tags/v1.0.0"), (entry["source_commit"], entry["source_ref"]))
+        self.assertFalse((canary / ".claude" / "skills" / "beta").exists())
+
+    def test_unpin_release_cannot_be_combined_with_unpin_or_migrate_from(self) -> None:
+        for other, arguments in (
+            ("--unpin", ("--all", "--unpin")),
+            ("--migrate-from", ("--migrate-from", "old/skills")),
+        ):
+            with self.subTest(other=other):
+                self.deploy_fails(
+                    "--unpin-release",
+                    *arguments,
+                    code=2,
+                    pattern=f"ERROR: --unpin-release cannot be combined with {other}",
+                )
+
     def test_another_ref_over_a_users_pin_is_refused_until_unpin(self) -> None:
         # update-coding-agent-skills' release channel deploys with --at, so a copy of it that could not read a pin, or
         # one from a commit before it stopped at a pin on that channel, is held here: the refusal ends that update with
@@ -632,13 +738,14 @@ class DeployAtTests(DeployerTestCase):
     def test_the_update_skill_pins_a_release_by_its_tags_full_name_and_moves_it_without_unpin(self) -> None:
         # update-coding-agent-skills on the release channel deploys with --at refs/tags/<tag>, which the manifest and
         # check keep as given, so the update tells its own pin from one made with the tag's short name; the next
-        # release's --at moves it without --unpin, and the main channel replaces it with --unpin.
+        # release's --at moves it without --unpin, and the main channel replaces it with --unpin-release.
         script = REPOSITORY_ROOT / "skills" / "update-coding-agent-skills" / "scripts" / "update.sh"
         text = script.read_text(encoding="utf-8")
         self.assertIn('RELEASE_REF="refs/tags/$TARGET"', text)
         self.assertIn('DEPLOY_OPTIONS+=(--at "$RELEASE_REF")', text)
+        self.assertIn("DEPLOY_OPTIONS+=(--unpin-release)", text)
         self.assertIn('[ "$PIN_REF" = "refs/tags/$PINNED_RELEASE" ]', text)
-        self.assertIn('"$PYTHON" "$RELEASE_TAGS" --naming "$CLONE" "$1"', text)
+        self.assertIn('helper "$RELEASE_TAGS" --naming "$CLONE" "$1"', text)
         self.deploy_ok("--all", "--at", "refs/tags/v1.0.0")
         self.assertEqual("refs/tags/v1.0.0", self.manifest()["sources"][SOURCE_ID]["source_ref"])
         self.assertIn(
@@ -651,7 +758,8 @@ class DeployAtTests(DeployerTestCase):
         )
         self.assertEqual("refs/tags/v1.1.0", self.manifest()["sources"][SOURCE_ID]["source_ref"])
         self.assertIn(
-            "\nReplaced the deployment pinned with --at refs/tags/v1.1.0 to ", self.deploy_ok("--all", "--unpin").output
+            "\nReplaced the deployment pinned with --at refs/tags/v1.1.0 to ",
+            self.deploy_ok("--all", "--unpin-release").output,
         )
         self.assertNotIn("source_ref", self.manifest()["sources"][SOURCE_ID])
 

@@ -106,8 +106,8 @@ begin_case 'remote_refs.py fails on its own'
 CHECKS='import sys
 if sys.argv[1] == "shadows":
     print("CHECKED")'
-for BROKEN in 'shadows|printed no result: |import not_a_module_anywhere' \
-  "fetch|printed no result: |$CHECKS" \
+for BROKEN in 'shadows|printed no result: Traceback (most recent call last): |import not_a_module_anywhere' \
+  "fetch|printed no result: remote_refs.py printed nothing|$CHECKS" \
   "fetch|failed: RuntimeError: broken|$CHECKS
 else:
     print(\"FAILED RuntimeError: broken\")
@@ -123,6 +123,12 @@ else:
   printf '%s\n' "${REST#*|}" >"$INSTALLED_SKILLS/update-coding-agent-skills/scripts/remote_refs.py"
   SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" main
   expect_failed "$EXPECTED" "$COMMAND failing on its own"
+  case "$EXPECTED" in
+    *"Traceback (most recent call last): ")
+      [[ "$OUTPUT" == *"ModuleNotFoundError: No module named 'not_a_module_anywhere'" ]] ||
+        fail "$COMMAND failing on its own: its stderr is not the reason: $OUTPUT"
+      ;;
+  esac
   [ "$(git -C "$CLONE" rev-parse origin/main)" = "$FETCHED" ] || fail "$COMMAND failing on its own: fetched"
   expect_not_deployed "$COMMAND failing on its own"
 done
@@ -144,6 +150,68 @@ chmod +x "$TAG_WRAPPER/git"
 PATH="$TAG_WRAPPER:$PATH" run_subject "$CLONE" release
 expect_failed "FAILED cannot read the commit of refs/tags/v6.0.1: fatal: Needed a single revision"   "release commit unreadable"
 expect_not_deployed "release commit unreadable"
+
+# A release_tags.py that prints nothing is named as one, never with an empty reason, whether it is asked for the release
+# reaching a commit or for the releases naming the update's own pin; one that fails on stderr alone, here an import that
+# fails, is named with its stderr. Either stops the update before anything is merged or deployed.
+begin_case 'release_tags.py answers nothing'
+for BROKEN in "release|reaching origin/main: release_tags.py printed nothing|" \
+  "main|naming the pinned commit |" \
+  "release|reaching origin/main: Traceback (most recent call last): |import not_a_module_anywhere"; do
+  CHANNEL=${BROKEN%%|*}
+  REST=${BROKEN#*|}
+  new_clone
+  INSTALLED_SKILLS="$FIXTURE/installed (release_tags $(cksum <<<"$BROKEN" | cut -d' ' -f1))/skills"
+  install_update "$INSTALLED_SKILLS"
+  printf '%s\n' "${REST#*|}" >"$INSTALLED_SKILLS/ejryan89-skill-core/scripts/release_tags.py"
+  EXPECTED="FAILED cannot read the release tags ${REST%%|*}"
+  if [ "$CHANNEL" = main ]; then
+    # The update's own pin, whose releases are read before the fetch.
+    PINNED=$(git -C "$CLONE" rev-parse HEAD)
+    printf '%s\nrefs/tags/v6.0.0\n' "$PINNED" >"$CLONE/.fake-deployed"
+    EXPECTED+="$PINNED: release_tags.py printed nothing"
+  fi
+  FETCHED=$(git -C "$CLONE" rev-parse origin/main)
+  publish "change while release_tags.py answers nothing on $CHANNEL"
+  SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" "$CHANNEL"
+  expect_failed "$EXPECTED" "release_tags.py answers nothing on $CHANNEL"
+  case "$EXPECTED" in
+    *"Traceback (most recent call last): ")
+      [[ "$OUTPUT" == *"ModuleNotFoundError: No module named 'not_a_module_anywhere'" ]] ||
+        fail "release_tags.py fails on stderr alone: its stderr is not the reason: $OUTPUT"
+      ;;
+    *) [ "$OUTPUT" = "$EXPECTED" ] || fail "release_tags.py answers nothing on $CHANNEL: got: $OUTPUT" ;;
+  esac
+  expect_not_deployed "release_tags.py answers nothing on $CHANNEL"
+done
+
+# Where the platform has user ids, a private_folder.py that prints nothing is named as one: one that exits 0 named no
+# temporary directory, and one that fails on stderr alone, here an import that fails, leaves that stderr on the
+# update's own stderr, since no temporary file can keep it yet. Either stops the update before anything is run.
+case "${OSTYPE:-}" in
+  msys* | cygwin*) ;;
+  *)
+    begin_case 'private_folder.py answers nothing'
+    NAMED_NONE="FAILED private_folder.py named no temporary directory: private_folder.py printed nothing"
+    EXITED="FAILED cannot make update.sh's temporary files: private_folder.py exited 1 and printed nothing on stdout"
+    for BROKEN in "$NAMED_NONE|" "$EXITED|import not_a_module_anywhere"; do
+      new_clone
+      INSTALLED_SKILLS="$FIXTURE/installed (private_folder $(cksum <<<"$BROKEN" | cut -d' ' -f1))/skills"
+      install_update "$INSTALLED_SKILLS"
+      printf '%s\n' "${BROKEN#*|}" >"$INSTALLED_SKILLS/ejryan89-skill-core/scripts/private_folder.py"
+      SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" main
+      expect_status 1 "private_folder.py answers nothing"
+      [ "$OUTPUT" = "${BROKEN%%|*}" ] || fail "private_folder.py answers nothing: got: $OUTPUT"
+      if [ -z "${BROKEN#*|}" ]; then
+        expect_no_stderr "private_folder.py answers nothing"
+      else
+        grep -q -F -e "ModuleNotFoundError: No module named 'not_a_module_anywhere'" "$FIXTURE/stderr" ||
+          fail "private_folder.py fails on stderr alone: its stderr not shown: $(<"$FIXTURE/stderr")"
+      fi
+      expect_nothing_run "private_folder.py answers nothing"
+    done
+    ;;
+esac
 
 # The deploy can back up the installed skill directory the script runs from, and the temporary copy is removed.
 begin_case 'self backup'
