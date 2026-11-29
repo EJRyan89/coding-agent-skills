@@ -2060,6 +2060,15 @@ class CiPromptTests(unittest.TestCase):
                 self.assertEqual(text, self.state(ci))
                 self.assertNotIn(hostile, self.state(ci))
 
+    def test_a_long_state_is_wrapped_to_the_prompt_s_width_with_its_rule_s_indent(self) -> None:
+        failing = [failing_run(number) for number in range(1, 13)]
+        _, text = rs.ci_input({"ci": ci_account("failing", total=140, read=100, failing=failing)})
+        self.assertEqual(
+            "12 of the 100 runs read failed: K1, K2, K3, K4, K5, K6, K7, K8, K9, K10, K11, and K12. GitHub\n"
+            "  lists 140 runs; the rest were not read.",
+            text,
+        )
+
     def test_the_output_contract_asks_for_ci_dispositions_only_of_a_role_given_failing_runs(self) -> None:
         self.assertEqual("", rs.ci_disposition_rule([]))
         rule = " ".join(rs.ci_disposition_rule(["K1", "K2"]).split())

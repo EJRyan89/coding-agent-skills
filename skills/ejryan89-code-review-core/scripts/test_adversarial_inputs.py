@@ -153,6 +153,7 @@ class ScratchGitHub(GitHubClient):
         self.annotations: dict[int, list[dict[str, Any]]] = {}
         self.annotations_read: list[int] = []  # each run whose annotations were read, in order
         self.annotations_asked: list[int] = []  # how many annotations each of those reads asked for
+        self.annotations_repositories: list[str] = []  # the repository each of those reads named
         self.annotation_errors: dict[int, GitHubError] = {}  # a run whose annotation read GitHub refuses
         self.check_error: GitHubError | None = None
 
@@ -188,6 +189,7 @@ class ScratchGitHub(GitHubClient):
     def list_check_annotations(self, repository: str, run: int, *, first: int) -> list[dict[str, Any]]:
         self.annotations_read.append(run)
         self.annotations_asked.append(first)
+        self.annotations_repositories.append(repository)
         if run in self.annotation_errors:
             raise self.annotation_errors[run]
         return copy.deepcopy(self.annotations.get(run, [])[:first])
@@ -2014,6 +2016,25 @@ class CiResultsTests(AdversarialFixture):
         self.assertEqual([review_runtime.CI_ANNOTATIONS_READ] * given, self.github.annotations_asked)
         failing = json.loads((ready["run"] / "ci-results.json").read_text(encoding="utf-8"))["failing"]
         self.assertEqual(given + 2, len(failing), "every failing run is named, past those given their output too")
+
+    def test_annotations_are_read_for_each_failing_run_reporting_some_past_one_reporting_none(self) -> None:
+        self.github.check_runs = [
+            self.check_run(101, "failure", annotations=0),
+            self.check_run(102, "failure", annotations=1),
+        ]
+        self.change()
+        self.prepare()
+        self.assertEqual([102], self.github.annotations_read)
+        self.assertEqual([REPOSITORY], self.github.annotations_repositories, "read from the reviewed repository")
+
+    def test_the_ci_results_file_is_indented_json_holding_each_text_as_written(self) -> None:
+        self.github.check_runs = [self.check_run(101, "failure", name="Prüfung \u2014 CI")]
+        self.change()
+        ready = self.prepare()
+        raw = (ready["run"] / "ci-results.json").read_text(encoding="utf-8")
+        self.assertTrue(raw.startswith('{\n  "state": "failing",\n  "total": 1,\n'), raw[:60])
+        self.assertIn('"name": "Prüfung \u2014 CI"', raw, "non-ASCII text is written as itself, not escaped")
+        self.assertTrue(raw.endswith("}\n"))
 
     def test_a_head_whose_runs_all_passed_says_so_and_needs_no_account(self) -> None:
         self.github.check_runs = [

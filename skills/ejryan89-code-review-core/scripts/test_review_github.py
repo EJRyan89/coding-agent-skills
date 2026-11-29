@@ -374,6 +374,127 @@ class GitHubTests(unittest.TestCase):
         with self.assertRaises(GitHubInputError):
             GitHubClient(answering(CommandResult(0, "{}", ""))).list_check_runs("example/one", "not a commit")
 
+    def test_every_status_conclusion_and_annotation_level_github_gives_is_read_as_given(self) -> None:
+        # The values GitHub's checks API names, written out independently of the reader's tables.
+        run = {"id": 7, "name": "CI", "status": "completed", "conclusion": None, "html_url": None, "output": {}}
+        for status in ("queued", "in_progress", "completed", "waiting", "requested", "pending"):
+            with self.subTest(status=status):
+                runs, _ = review_github.read_check_runs({"total_count": 1, "check_runs": [{**run, "status": status}]})
+                self.assertEqual(status, runs[0]["status"])
+        conclusions = (
+            "success",
+            "failure",
+            "neutral",
+            "cancelled",
+            "skipped",
+            "timed_out",
+            "action_required",
+            "stale",
+            "startup_failure",
+        )
+        for conclusion in conclusions:
+            with self.subTest(conclusion=conclusion):
+                given = {"total_count": 1, "check_runs": [{**run, "conclusion": conclusion}]}
+                self.assertEqual(conclusion, review_github.read_check_runs(given)[0][0]["conclusion"])
+        annotation = {"path": "a.py", "start_line": 1, "annotation_level": "notice", "title": "t", "message": "m"}
+        for level in ("notice", "warning", "failure"):
+            with self.subTest(level=level):
+                read = review_github.read_annotations([{**annotation, "annotation_level": level}], 1)
+                self.assertEqual(level, read[0]["level"])
+
+    def test_a_check_run_or_annotation_reads_each_empty_or_zero_value_github_may_give(self) -> None:
+        run = {
+            "id": 1,
+            "name": "CI",
+            "status": "completed",
+            "conclusion": "success",
+            "html_url": None,
+            "output": {"title": "", "summary": "", "annotations_count": 0},
+        }
+        runs, total = review_github.read_check_runs({"total_count": 0, "check_runs": [run]})
+        self.assertEqual((("", "", 0), 0), ((runs[0]["title"], runs[0]["summary"], runs[0]["annotations"]), total))
+        annotation = {"path": "", "start_line": 0, "annotation_level": "failure", "title": "", "message": ""}
+        self.assertEqual(
+            [{"path": "", "line": 0, "level": "failure", "title": "", "message": ""}],
+            review_github.read_annotations([annotation], 1),
+        )
+
+    def test_each_malformed_check_run_or_annotation_is_refused_by_its_whole_path(self) -> None:
+        run = {"id": 7, "name": "CI", "status": "completed", "conclusion": "failure", "html_url": None, "output": {}}
+        runs = "check runs.check_runs"
+
+        def page(*listed: Any, total: Any = 1) -> dict[str, Any]:
+            return {"total_count": total, "check_runs": list(listed)}
+
+        for value, message in (
+            ([], "check runs must be an object, found an array"),
+            (page(run, total=-1), "check runs.total_count must be an integer of at least 0, found integer -1"),
+            (
+                page(*[run] * 101, total=101),
+                f"{runs} must be an array of at most 100 items, found an array of 101 items",
+            ),
+            (page([]), f"{runs}[0] must be an object, found an array"),
+            (page({**run, "output": []}), f"{runs}[0].output must be an object or null, found an array"),
+            (page({**run, "id": 0}), f"{runs}[0].id must be an integer of at least 1, found integer 0"),
+            (page({**run, "html_url": 3}), f"{runs}[0].html_url must be a non-empty string or null, found integer 3"),
+            (
+                page({**run, "output": {"title": 3}}),
+                f"{runs}[0].output.title must be a string or null, found integer 3",
+            ),
+            (
+                page({**run, "output": {"summary": 3}}),
+                f"{runs}[0].output.summary must be a string or null, found integer 3",
+            ),
+            (
+                page({**run, "output": {"annotations_count": -1}}),
+                f"{runs}[0].output.annotations_count must be an integer of at least 0 or null, found integer -1",
+            ),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaises(GitHubFieldError) as raised:
+                    review_github.read_check_runs(value)
+                self.assertEqual(message, str(raised.exception))
+        annotation = {"path": "a.py", "start_line": 1, "annotation_level": "failure", "title": "t", "message": "m"}
+        annotation_cases: list[tuple[Any, str]] = [
+            ({}, "annotations must be an array of at most 5 items, found an object"),
+            ([annotation] * 6, "annotations must be an array of at most 5 items, found an array of 6 items"),
+            ([[]], "annotations[0] must be an object, found an array"),
+            ([{**annotation, "path": 3}], "annotations[0].path must be a string, found integer 3"),
+            (
+                [{**annotation, "start_line": -1}],
+                "annotations[0].start_line must be an integer of at least 0, found integer -1",
+            ),
+            ([{**annotation, "title": 3}], "annotations[0].title must be a string or null, found integer 3"),
+            ([{**annotation, "message": 3}], "annotations[0].message must be a string, found integer 3"),
+        ]
+        for value, message in annotation_cases:
+            with self.subTest(message=message):
+                with self.assertRaises(GitHubFieldError) as raised:
+                    review_github.read_annotations(value, 5)
+                self.assertEqual(message, str(raised.exception))
+
+    def test_a_check_run_read_is_asked_only_for_a_head_a_run_and_a_page_size_it_can_name(self) -> None:
+        empty = GitHubClient(answering(CommandResult(0, '{"total_count": 0, "check_runs": []}', "")))
+        self.assertEqual(([], 0), empty.list_check_runs("example/one", "a" * 64))
+        digest = "head commit must be a lowercase hexadecimal digest of 40 or 64 characters, found a string of"
+        for head, length in (("a" * 63, 63), ("a" * 65, 65)):
+            with self.subTest(head=length):
+                with self.assertRaises(GitHubInputError) as raised:
+                    empty.list_check_runs("example/one", head)
+                self.assertEqual(f"{digest} {length} characters", str(raised.exception))
+        listed = GitHubClient(answering(CommandResult(0, "[]", "")))
+        self.assertEqual([], listed.list_check_annotations("example/one", 1, first=1))
+        self.assertEqual([], listed.list_check_annotations("example/one", 1, first=100))
+        for arguments, message in (
+            ((0, 5), "check run must be an integer of at least 1, found integer 0"),
+            ((1, 0), "annotations must be an integer from 1 to 100, found integer 0"),
+            ((1, 101), "annotations must be an integer from 1 to 100, found integer 101"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaises(GitHubInputError) as raised:
+                    listed.list_check_annotations("example/one", arguments[0], first=arguments[1])
+                self.assertEqual(message, str(raised.exception))
+
     def test_a_closing_issue_the_viewer_may_not_read_is_counted_and_never_fails_the_read(self) -> None:
         # A private repository's issue: GitHub answers its node null with a FORBIDDEN error at that node, and gh exits
         # 1 with the body. The rest are kept, and GitHub's count keeps the one it would not show.

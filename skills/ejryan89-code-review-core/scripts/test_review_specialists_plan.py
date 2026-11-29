@@ -1228,8 +1228,21 @@ class SpecialistTests(PlanFixture):
         self.assertEqual("src/Generated/G.cs\n", self.text("generic-review.design-files.txt"))
         prompt = self.text("generic-review.prompt.md")
         self.assertIn("\nDESIGN_FILES_LIST=<root>/work/generic-review.design-files.txt\n", prompt)
-        self.assertIn(f"\n{rs.DESIGN_REVIEW_BLOCK}\n", prompt)
+        # The block is a paragraph of its own: a blank line ends it.
+        self.assertIn(f"\n{rs.DESIGN_REVIEW_BLOCK}\n\n", prompt)
         self.assertNotIn("DESIGN_FILES_LIST", self.text("csharp-review.prompt.md"))
+
+    def test_each_design_file_is_a_line_of_its_own_in_the_list_the_prompt_names(self) -> None:
+        added = "src/Generated/H.cs"
+        block = BLOCKS["src/Generated/G.cs"].replace("G.cs", "H.cs").replace("class G", "class H")
+        with mock.patch.dict(BLOCKS, {added: block}), mock.patch.dict(SOURCE, {added: "class H {}\n"}):
+            self.snapshot()
+            self.diff(*CHANGED, added)
+            csharp = {**CSHARP, "exclude": []}
+            result = self.build(self.reviewer(manifest(DB, csharp, COMPAT, design_pass={"include": [r"\.cs$"]})))
+        generic = next(role for role in result["roles"] if role["id"] == "generic-review")
+        self.assertEqual(["src/Generated/G.cs", added], generic["design_files"])
+        self.assertEqual(f"src/Generated/G.cs\n{added}\n", self.text("generic-review.design-files.txt"))
 
     def test_without_a_design_pass_or_with_its_file_excluded_the_generic_reviewer_is_given_no_design_file(self) -> None:
         cases: list[dict[str, Any]] = [{}, {"design_pass": {"include": [r"\.cs$"], "exclude": ["/Generated/"]}}]

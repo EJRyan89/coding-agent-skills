@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
@@ -40,6 +41,100 @@ def validated_result() -> records.AdapterResult:
     return records.validate_adapter_result(
         result, expected_repository="example/one", expected_number=12, expected_head_sha="b" * 40
     )
+
+
+CI_BASE: dict[str, object] = {"total": 3, "read": 3, "failing": [], "pending": [], "cancelled": []}
+
+
+class CiReportTests(unittest.TestCase):
+    """The report's CI row for each state of the head's check runs, its CI Failures table, and the review comments'
+    table beside it."""
+
+    def report(self, ci: dict[str, object], **result: Any) -> str:
+        request = valid_request()
+        request["ci"] = ci
+        request.update(result.pop("request", {}))
+        adapter: Any = {**valid_adapter_result(), **result}
+        record = records.build_record(request, adapter, version=1, policy={})
+        records.validate_record(record)
+        return records.render_markdown(record, record_payload_hash="0" * 64)
+
+    def test_each_state_reads_as_its_phrase_with_what_was_read(self) -> None:
+        for ci, row in (
+            ({**CI_BASE, "state": "passing"}, "passing&#58; 3 of 3 runs read"),
+            (
+                {**CI_BASE, "state": "pending", "pending": ["Docs"]},
+                "not finished&#58; 3 of 3 runs read&#59; 1 not finished",
+            ),
+            ({**CI_BASE, "state": "none", "total": 0, "read": 0}, "no check runs&#58; 0 of 0 runs read"),
+            (
+                {**CI_BASE, "state": "unread", "total": 140, "read": 100, "reason": "the rest were not read"},
+                "not read&#58; 100 of 140 runs read&#59; the rest were not read",
+            ),
+        ):
+            with self.subTest(state=ci["state"]):
+                self.assertIn(f"\n| **CI** | {row} |\n", self.report(ci))
+
+    def test_failing_runs_and_each_account_of_them_are_a_table_after_the_review_comments(self) -> None:
+        failing = {
+            **CI_BASE,
+            "state": "failing",
+            "failing": [
+                {"id": "K1", "name": "Validation", "conclusion": "failure", "url": None},
+                {"id": "K2", "name": "Integration", "conclusion": "timed_out", "url": None},
+            ],
+            "pending": ["Docs"],
+            "cancelled": ["Old"],
+        }
+        key = valid_adapter_result()["findings"][0]["candidate_key"]
+        comment = {
+            "author": "octo",
+            "path": "src/a.py",
+            "line": 2,
+            "outdated": False,
+            "url": "https://example.invalid/c",
+        }
+        bodies = ("a" * 120, "b" * 121, "c" * 116 + " " + "d" * 10)
+        report = self.report(
+            failing,
+            ci_dispositions=[
+                {"check": "K1", "reviewer": "generic-review", "disposition": "reported", "finding": key},
+                {
+                    "check": "K2",
+                    "reviewer": "generic-review",
+                    "disposition": "unrelated",
+                    "rationale": "A timeout.\nNot ours.",
+                },
+            ],
+            comment_dispositions=[
+                {"comment_id": f"C{number}", "disposition": "addressed", "rationale": "Fixed."} for number in (1, 2, 3)
+            ],
+            request={
+                "github_comments": [
+                    {**comment, "id": f"C{number}", "body": body} for number, body in enumerate(bodies, start=1)
+                ]
+            },
+        )
+        self.assertIn(
+            "\n| **CI** | failing&#58; 3 of 3 runs read&#59; K1 Validation &#40;failure&#41;&#59; K2 Integration "
+            "&#40;timed&#95;out&#41;&#59; 1 not finished&#59; 1 cancelled |\n",
+            report,
+        )
+        row = "| [C{number}](https://example.invalid/c) | &#64;octo on `src/a.py:2`: {text} | ADDRESSED | Fixed&#46; |"
+        self.assertIn(
+            "## Review Comments\n\n| # | Comment | Status | Rationale |\n|---|---------|--------|-----------|\n"
+            + "\n".join(
+                [
+                    row.format(number=1, text="a" * 120),
+                    row.format(number=2, text="b" * 117 + "&#46;&#46;&#46;"),
+                    row.format(number=3, text="c" * 116 + "&#46;&#46;&#46;"),
+                ]
+            )
+            + "\n\n**3/3 addressed**\n\n## CI Failures\n\n| Run | Reviewer | Account |\n|-----|----------|---------|\n"
+            "| K1 Validation | `generic-review` | Reported as `F001` |\n"
+            "| K2 Integration | `generic-review` | Unrelated: A timeout&#46;<br>Not ours&#46; |\n\n",
+            report,
+        )
 
 
 class LiteralReportTests(unittest.TestCase):

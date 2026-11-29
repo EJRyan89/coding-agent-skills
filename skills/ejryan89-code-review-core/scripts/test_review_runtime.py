@@ -1976,6 +1976,32 @@ class CiResultsFileTests(unittest.TestCase):
         self.assertEqual(["check 6", "check 7"], given["pending"], "a stale run has not finished either")
         self.assertEqual((7, 7), (given["total"], given["read"]))
 
+    def test_the_bounds_are_the_ones_the_contract_states(self) -> None:
+        # docs/code-review-operations-contract.md states each, so each is pinned to its literal, not to itself.
+        self.assertEqual(
+            (10, 50, 20, 200, 2000, 500, 500, "(blank name)"),
+            (
+                review_runtime.CI_FAILING_GIVEN,
+                review_runtime.CI_ANNOTATIONS_READ,
+                review_runtime.CI_ANNOTATIONS_GIVEN,
+                review_runtime.CI_TEXT_CHARACTERS,
+                review_runtime.CI_SUMMARY_CHARACTERS,
+                review_runtime.CI_MESSAGE_CHARACTERS,
+                review_runtime.CI_REASON_CHARACTERS,
+                review_runtime.CI_BLANK_NAME,
+            ),
+        )
+
+    def test_a_text_exactly_at_its_bound_is_given_whole_and_not_called_cut(self) -> None:
+        annotation = {"path": "a.py", "line": 3, "level": "failure", "title": "t", "message": "m" * 500}
+        run = check_run(7, "failure", title="T" * 200, summary="s" * 2000, annotations=1)
+        [failing] = self.given([run], annotations={"7": [annotation]})["failing"]
+        self.assertEqual((False, False), (failing["title_cut"], failing["summary_cut"]))
+        self.assertEqual(
+            [{"path": "a.py", "line": 3, "title": "t", "message_lines": ["m" * 300, "m" * 200], "message_cut": False}],
+            failing["annotations"],
+        )
+
     def test_a_stale_or_conclusionless_run_is_named_as_not_finished(self) -> None:
         stale = {**check_run(1, "stale"), "status": "completed"}
         empty = {**check_run(2, None), "status": "completed"}
