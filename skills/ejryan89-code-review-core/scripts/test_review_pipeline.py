@@ -1860,7 +1860,8 @@ class CheckedResultTests(UndecodableDiffTests):
         self.write_role_result(role, findings=[self.finding()])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(ready["run"]))[:2])
         live = Path(role["result_file"])
-        live.write_text('{"summary": "Still editing.",}', encoding="utf-8")  # a trailing comma, as a reviewer still editing left one
+        # A trailing comma, as a reviewer still editing its result left one.
+        live.write_text('{"summary": "Still editing.",}', encoding="utf-8")
         result = rp.finalize(ready["run"])
         self.assertEqual("APPROVED", result["verdict"])
         self.assertEqual(
