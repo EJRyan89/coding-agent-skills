@@ -14,6 +14,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import review_github
+import review_runtime
 from review_config import ConfigurationError
 from review_records import (
     RecordError,
@@ -2019,6 +2021,44 @@ class RecordValidationTests(unittest.TestCase):
 SHORT_ARTIFACT_HASH = (
     "record.artifacts.{field} must be a lowercase hexadecimal digest of 64 characters, found a string of 40 characters"
 )
+
+
+class CiNameTests(unittest.TestCase):
+    """A run name the GitHub reader accepts is one the record accepts once given_ci_results has cut it."""
+
+    def test_a_name_blank_once_cut_is_given_a_placeholder_the_record_accepts(self) -> None:
+        def raw(identity: int, conclusion: str | None, name: str) -> dict[str, Any]:
+            return {
+                "id": identity,
+                "name": name,
+                "status": "completed" if conclusion else "in_progress",
+                "conclusion": conclusion,
+                "html_url": None,
+                "output": {},
+            }
+
+        names = (" " * 200 + "x", "　" * 200 + "x", "\n" * 200 + "x")
+        runs, total = review_github.read_check_runs(
+            {
+                "total_count": 3,
+                "check_runs": [raw(1, "failure", names[0]), raw(2, None, names[1]), raw(3, "cancelled", names[2])],
+            }
+        )
+        self.assertEqual(list(names), [run["name"] for run in runs], "the reader accepts each name whole")
+        _, account = review_runtime.given_ci_results({"runs": runs, "total": total, "annotations": {}})
+        blank = review_runtime.CI_BLANK_NAME
+        self.assertEqual(
+            ([blank], [blank], [blank]),
+            ([run["name"] for run in account["failing"]], account["pending"], account["cancelled"]),
+        )
+        record = _record()
+        record["pull_request"]["ci"] = account
+        validate_record(record)
+        # A name with text in its first 200 characters keeps it.
+        _, kept = review_runtime.given_ci_results(
+            {"runs": [{**runs[0], "name": " " * 199 + "x"}], "total": 1, "annotations": {}}
+        )
+        self.assertEqual(" " * 199 + "x", kept["failing"][0]["name"])
 
 
 class ArtifactPairValidationTests(unittest.TestCase):

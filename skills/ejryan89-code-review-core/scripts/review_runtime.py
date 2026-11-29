@@ -2793,6 +2793,18 @@ def _unfinished(run: Mapping[str, Any]) -> bool:
     return run["status"] != "completed" or run["conclusion"] in UNFINISHED_CONCLUSIONS
 
 
+# A run's name in place of one whose first CI_TEXT_CHARACTERS are whitespace, which the reader accepts whole but
+# which is blank once cut, as the record refuses.
+CI_BLANK_NAME = "(blank name)"
+
+
+def _ci_name(name: str) -> str:
+    """A run's name as the file, the request, and the record give it: cut as every text CI wrote is, and
+    CI_BLANK_NAME when what is left is blank."""
+    cut, _ = _ci_text(name, CI_TEXT_CHARACTERS)
+    return cut if cut.strip() else CI_BLANK_NAME
+
+
 def _ci_text(text: str, limit: int) -> tuple[str, bool]:
     """A text CI wrote, cut to `limit` characters with lone surrogates replaced, and whether it was cut."""
     return LONE_SURROGATE.sub("�", text[:limit]), len(text) > limit
@@ -2841,14 +2853,14 @@ def given_ci_results(read: Mapping[str, Any]) -> tuple[dict[str, Any], CiResults
     failing: list[CiRun] = [
         {
             "id": f"K{index}",
-            "name": _ci_text(run["name"], CI_TEXT_CHARACTERS)[0],
+            "name": _ci_name(run["name"]),
             "conclusion": run["conclusion"],
             "url": run["url"],
         }
         for index, run in enumerate(failing_runs, start=1)
     ]
-    pending = [_ci_text(run["name"], CI_TEXT_CHARACTERS)[0] for run in runs if _unfinished(run)]
-    cancelled = [_ci_text(run["name"], CI_TEXT_CHARACTERS)[0] for run in runs if run["conclusion"] == "cancelled"]
+    pending = [_ci_name(run["name"]) for run in runs if _unfinished(run)]
+    cancelled = [_ci_name(run["name"]) for run in runs if run["conclusion"] == "cancelled"]
     state, reason = _ci_state(failing, total, len(runs), bool(pending or cancelled))
     account: CiResults = {
         "state": state,
