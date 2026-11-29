@@ -41,7 +41,9 @@ UNSUPPORTED_START = tuple("{&*!%@`")
 class _WorkflowReader:
     """A strict reader for the YAML the repository's workflows use: block mappings with plain keys, block sequences,
     flow sequences of scalars, plain and quoted scalars, `|` and `>` block scalars, and comments. Every scalar stays a
-    string, so `on` is a key and `3.11` is text. Anything else, a tab, or a repeated key is a WorkflowSyntaxError."""
+    string, so `on` is a key and `3.11` is text. Anything else, a tab, or a repeated key is a WorkflowSyntaxError.
+    A stated limit: a `#` after a blank other than a space or a tab, such as U+00A0, after a quoted scalar, flow
+    sequence, or pinned action is read as a comment, which YAML reads as text."""
 
     def __init__(self, text: str) -> None:
         if "\t" in text:

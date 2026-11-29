@@ -234,6 +234,32 @@ class RefusalTests(unittest.TestCase):
             with self.subTest(block=block):
                 self.assertEqual(expected, parse(block).value("key"))
 
+    def test_a_hash_after_a_quoted_scalar_and_a_blank_yaml_reads_as_text_is_refused(self) -> None:
+        # After a quoted scalar's closing quote, a line whose `#` follows U+00A0 or U+3000 is text YAML refuses there,
+        # where str.strip made it a comment; a `#` inside the quotes is the value's own text, never a comment.
+        for blank in ("\u00a0", "\u3000"):
+            for block in (f'key: "a"\n  {blank}# x', f"key: 'a'\n  {blank}# x", f'key:\n  "a"\n  {blank}# x'):
+                with (
+                    self.subTest(block=block),
+                    self.assertRaisesRegex(FrontmatterError, "^key: .*a `#` after a blank YAML reads as text"),
+                ):
+                    parse(block).value("key")
+            for block in (f'key: "a\n  {blank}# in"', f"key: 'a\n  {blank}# in'", f'key: "a\\"\n  {blank}# in"'):
+                with self.subTest(block=block):
+                    self.assertIn("# in", parse(block).string("key") or "")
+        # A quote that never closes is refused as before, the reader checking no line of it as a comment.
+        with self.assertRaisesRegex(FrontmatterError, "^key: (?!.*a `#` after a blank)"):
+            parse('key: "a\n  \u00a0# in').value("key")
+        cases = {
+            'key: "a"\n  # x': "a",
+            "key: 'a'\n  # x": "a",
+            "key: 'it''s'\n  \t# x": "it's",
+            'key: "a"  # x': "a",
+        }
+        for block, expected in cases.items():
+            with self.subTest(block=block):
+                self.assertEqual(expected, parse(block).value("key"))
+
     def test_a_comment_at_column_0_after_a_value_ends_it_before_the_next_key(self) -> None:
         document = parse("first: |\n  one\n# ends the block\nsecond: two\n# ends the plain value\nthird:\n  - x")
         self.assertEqual(

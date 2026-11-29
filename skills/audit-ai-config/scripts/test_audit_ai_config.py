@@ -1711,6 +1711,15 @@ class CopilotConfigurationTests(unittest.TestCase):
                 _, found = audit._frontmatter(self.root, skill)
                 self.assertEqual(lines, [finding.line for finding in found])
                 self.assertTrue(all(finding.severity == "ERROR" for finding in found))
+        # A key's inline value starts after spaces and tabs alone, so one whose `#` follows U+00A0 is text, as YAML
+        # reads it, never a comment.
+        for text in ("---\nname: d\ndescription:\u00a0# x\n---\n", "---\nname: d\ndescription: \u00a0# x\n---\n"):
+            with self.subTest(text=text):
+                skill.write_text(text, encoding="utf-8")
+                values, found = audit._frontmatter(self.root, skill)
+                self.assertEqual(("\u00a0# x", []), (values["description"], found))
+        skill.write_text("---\nname: d\ndescription: # x\n---\n", encoding="utf-8")
+        self.assertEqual("", audit._frontmatter(self.root, skill)[0]["description"])
         skill.write_text("---\nname: d\n\u00a0# x\n---\n", encoding="utf-8")
         self.assertEqual([unreadable], [finding.message for finding in audit._frontmatter(self.root, skill)[1]])
 

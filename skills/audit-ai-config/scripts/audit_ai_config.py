@@ -1059,7 +1059,7 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
         # YAML reads a line as a comment only where its `#` follows spaces and tabs.
         if not line.strip() or line.lstrip(" \t").startswith("#"):
             continue
-        match = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*?)\s*$", line)
+        match = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*?)[ \t]*$", line)
         if not match:
             findings.append(Finding("ERROR", "copilot-config", rel, number, UNREADABLE_ENTRY))
             continue

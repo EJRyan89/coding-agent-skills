@@ -46,6 +46,9 @@ DOUBLE_QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"(?:[ \t]+#.*)?$', re.DOTALL)
 SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'(?:[ \t]+#.*)?$", re.DOTALL)
 FLOW_ITEM = re.compile(r"""[ \t]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^,\[\]{}"'#][^,\[\]{}]*?))[ \t]*(,|$)""")
 COMMENT = re.compile(r"[ \t]+#.*$")
+# A quoted scalar from its opening quote to its closing one, by quote: a backslash escapes the next character in a
+# double-quoted scalar, and `''` is a quote in a single-quoted one.
+QUOTED_SPAN = {'"': re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL), "'": re.compile(r"'(?:[^']|'')*'")}
 # The code points YAML 1.2 allows in a stream (its c-printable production) beside the tab, LF, and CR, as inclusive
 # ranges: every other is a C0 control, DEL, a C1 control but the next line (U+0085), a surrogate, or U+FFFE or U+FFFF.
 PRINTABLE_RANGES = ((0x20, 0x7E), (0x85, 0x85), (0xA0, 0xD7FF), (0xE000, 0xFFFD), (0x10000, 0x10FFFF))
@@ -275,6 +278,9 @@ def _value(inline: str, following: list[str]) -> Value:
             raise FrontmatterError("a flow sequence must be on one line")
         return _flow_sequence(inline)
     if content[0].strip().startswith(('"', "'")):
+        # A line after the closing quote is a comment's only where its `#` follows YAML's blanks.
+        for line in content[_closing_line(content) + 1 :]:
+            _comment_line(line)
         return _scalar(_fold(content))
     return _plain_lines(content)
 
@@ -308,6 +314,16 @@ def _scalar_lines(inline: str, following: list[str]) -> list[str]:
         else:
             lines.append(line)
     return _trim(lines)
+
+
+def _closing_line(content: list[str]) -> int:
+    """The index of the line a quoted scalar's closing quote stands on, read as YAML reads the quotes: a backslash
+    escapes the next character in a double-quoted scalar, and `''` is a quote in a single-quoted one; the last line
+    when no quote closes it."""
+    text = "\n".join(content)
+    start = text.index(content[0].strip()[0])
+    closed = QUOTED_SPAN[text[start]].match(text, start)
+    return len(content) - 1 if closed is None else text.count("\n", 0, closed.end())
 
 
 def _comment_line(line: str) -> bool:

@@ -88,9 +88,10 @@ scalars, and scalars continued on indented lines are read as YAML reads them, th
 except a block scalar with an explicit indentation indicator or a folded block scalar with more-indented lines, which
 the shared reader refuses and the engine reads itself. A nested mapping such as the Agent Skills specification's
 `metadata` is accepted without checking its entries. Values are text without YAML type resolution, so a quoted
-`"true"` counts as a boolean. A one-line plain value is kept as written, without the trailing ` # comment` YAML ends
-it at, even one YAML would refuse, such as `*bold* text`, and a flow list the shared reader cannot read, such as
-`[pr-number] [priority]`, is kept as text. A double-quoted value with an escape JSON lacks, such as `\x41`, is
+`"true"` counts as a boolean. A one-line plain value is kept as written, from after the spaces and tabs that follow
+its key, without the trailing ` # comment` YAML ends it at, even one YAML would refuse, such as `*bold* text`; a value
+that opens with another blank, such as U+00A0, keeps it and any `#` after it as text, as YAML reads them. A flow list
+the shared reader cannot read, such as `[pr-number] [priority]`, is kept as text. A double-quoted value with an escape JSON lacks, such as `\x41`, is
 reported as unreadable.
 
 ## Copilot projections are only provenance-checked
