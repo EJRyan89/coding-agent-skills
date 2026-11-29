@@ -740,7 +740,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 
 ### Flag store
 
-The flag store shared by `flag-review-finding` and `review-insights`, validated by `validate_store` in `review_flags.py` whenever it is read or written. A version 1 store is read as version 2 with no review versions. A store is read only up to 4194304 bytes (4 MiB), so a change that would write a larger one is refused and leaves the store as it was.
+The flag store shared by `flag-review-finding` and `review-insights`, validated by `validate_store` in `review_flags.py` whenever it is read or written. A version 1 store is read as version 2 with no review versions. A store is read only up to 4194304 bytes (4 MiB), so a change that would write a larger one is refused and leaves the store as it was. `add`, `edit`, and `resolve` refuse a store, named by `--store` or `CODE_REVIEW_FLAGS`, inside a skills directory (this suite's own, `~/.claude/skills`, or `~/.agents/skills`) before anything is written, the lock's folder beside it included, as does a `review-insights` decision that would resolve flags in it.
 
 #### Flag store (`flag-store`)
 
