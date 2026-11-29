@@ -3864,6 +3864,13 @@ class ProfileModelTests(PipelineFixture):
         self.assertEqual({"python-review": "high", "generic-review": "high"}, recorded)
         self.assertEqual("ROUTE python-review files=2 effort=high", self.route_line())
 
+    def test_only_a_reviewer_started_at_an_effort_records_one(self) -> None:
+        # With a specialist's own effort and no reviewer_effort, the specialist starts at its effort and the generic
+        # reviewer at the session's, so only the specialist's record names one.
+        efforts, recorded = self.reviewed_efforts("low", {"added_lines": 1000, "effort": "high"}, configured=None)
+        self.assertEqual([f"EFFORT {SELECTOR} python-review low"], efforts)
+        self.assertEqual({"python-review": "low", "generic-review": None}, recorded)
+
     def test_a_size_effort_with_no_effort_to_raise_leaves_the_session_s_and_says_why(self) -> None:
         # With neither the specialist's effort nor reviewer_effort, a reviewer starts at the session's effort, which
         # no setting ranks. A size effort of low might lower it, so it is left out, and prepare and validate-reviewer

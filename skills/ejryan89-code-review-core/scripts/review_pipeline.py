@@ -393,8 +393,8 @@ class ReviewerDefaults(NamedTuple):
     """The configuration's model and effort for a reviewer whose specialist names neither: its `reviewer_model` and
     `reviewer_effort`, each None for the session's."""
 
-    model: str | None = None
-    effort: str | None = None
+    model: str | None
+    effort: str | None
 
 
 def _write_roles(

@@ -594,7 +594,7 @@ def size_effort(specialist: dict[str, Any], files: Sequence[str], diff: Mapping[
     ]
     if "added_lines" in size and sum(added) > size["added_lines"]:
         return str(size["effort"])
-    if "new_file_lines" in size and max(new, default=0) > size["new_file_lines"]:
+    if "new_file_lines" in size and any(count > size["new_file_lines"] for count in new):
         return str(size["effort"])
     return None
 
