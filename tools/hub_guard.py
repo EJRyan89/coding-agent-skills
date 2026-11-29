@@ -3816,7 +3816,14 @@ def wrapped_command(wrapper: str, arguments: list[Word]) -> Wrapped | None:
 
 
 def read_powershell_start(
-    program: str, arguments: list[Word], cwd: Path | None, reading: Reading, depth: int, *, stopped: bool = False
+    program: str,
+    arguments: list[Word],
+    cwd: Path | None,
+    reading: Reading,
+    depth: int,
+    *,
+    stopped: bool = False,
+    tail: str | None = None,
 ) -> None:
     """The script a pwsh or Windows PowerShell start-up runs, read by PowerShell's reader where its text is literal:
     -Command, -CommandWithArgs, and -EncodedCommand by any prefix PowerShell reads as one, past every other start-up
@@ -3829,7 +3836,9 @@ def read_powershell_start(
     A start-up PowerShell hands the text after --% (stopped), whose last word here stands for that text, runs words
     the text does not settle: they are read as a git call whose subcommand it does not settle, where the start-up
     starts, and a script its words before --% give is read as well, a -Command script with the tail pwsh joins to it
-    read as an expression the text does not settle (UNSETTLED_TAIL)."""
+    read as an expression the text does not settle (UNSETTLED_TAIL). Where that does not parse, as when the script
+    ends inside a quote or a comment the tail closes, it is read again with the tail's literal text, where tail gives
+    it, as pwsh joins it."""
     command = startup_command(arguments, positional_command=program == "powershell", positional_file=program == "pwsh")
     if command is None or isinstance(command, UnknownWord):
         if stopped:
@@ -3841,10 +3850,13 @@ def read_powershell_start(
         read_git([None], start, reading)
         return
     script = arguments[command.start : command.start + 1 if command.with_arguments else len(arguments)]
-    if stopped and not command.with_arguments and script[-1:] == [None]:
+    joined = stopped and not command.with_arguments and script[-1:] == [None]
+    if joined:
         script = [*script[:-1], UNSETTLED_TAIL]
     if script and None not in script and script != ["-"]:
-        read_powershell(" ".join(str(word) for word in script), start, reading, depth)
+        parsed = read_powershell(" ".join(str(word) for word in script), start, reading, depth)
+        if joined and not parsed and tail is not None:
+            read_powershell(" ".join([*(str(word) for word in script[:-1]), tail]), start, reading, depth)
     if stopped:
         read_git([None], start, reading)
 
@@ -4112,14 +4124,21 @@ def powershell_events(command: str, reading: Reading) -> dict[str, Any] | None:
     return output
 
 
-def read_powershell(command: str, cwd: Path | None, reading: Reading, depth: int = 0) -> None:
+def read_powershell(command: str, cwd: Path | None, reading: Reading, depth: int = 0) -> bool:
     """Reads a PowerShell command through PowerShell's own parser, statement by statement as Bash's commands are,
     where every node of its tree is one POWERSHELL_UNDERSTOOD names in a form it follows (read_forms). Where any other
     stands in it, only its git calls and its redirections are read, each placed where the text does not settle once
-    any command in it may move the location."""
+    any command in it may move the location. Whether pwsh gave the command's tree is returned: False where it did not
+    parse, or pwsh could not read it (powershell_events)."""
     output = powershell_events(command, reading)
     if output is None:
-        return
+        return False
+    read_powershell_tree(output, cwd, reading, depth)
+    return True
+
+
+def read_powershell_tree(output: dict[str, Any], cwd: Path | None, reading: Reading, depth: int) -> None:
+    """The commands of the tree pwsh gave for a command, read as read_powershell says."""
     nodes, statements, commands = output.get("nodes"), output.get("statements"), output.get("commands")
     if not isinstance(nodes, list) or not isinstance(commands, list):
         reading.notes.append("pwsh answered without the nodes and commands the reader lists")
@@ -4423,20 +4442,24 @@ class PowerShellReader:
         arguments = words[1:]
         if STOP_PARSING in arguments and reads_native_words(program, command_wrappers.wrapper_name(program)):
             self.reading.notes.append(f"{program} is handed words after --% that the text does not settle")
-            self.read_native_program(
-                [words[0], *arguments[: arguments.index(STOP_PARSING)], None], directory, stopped=True
-            )
+            cut = arguments.index(STOP_PARSING)
+            after = arguments[cut + 1 :]
+            tail = None if None in after else " ".join(str(word) for word in after)
+            self.read_native_program([words[0], *arguments[:cut], None], directory, stopped=True, tail=tail)
         else:
             self.read_native_program(words, directory, stopped=False)
 
-    def read_native_program(self, words: list[Word], directory: Directory, stopped: bool) -> None:
+    def read_native_program(
+        self, words: list[Word], directory: Directory, stopped: bool, tail: str | None = None
+    ) -> None:
         """A native program read as the Bash reader reads one: git and a gh checkout as git calls, a wrapper as the
         command it runs, and a literal bash -c or pwsh -Command script by its shell's reader, each from a directory of
         its own, since a native program never moves the session's location. A program whose words end in the text
         after --% (stopped) is read as git is, its location options before --% included, where it is git or a wrapper
         names git before --%; any other, gh, a shell, a start-up, or a wrapper whose program follows --%, runs words the
         text does not settle, read as a git call whose subcommand it does not settle, from where it starts, and a
-        shell's or a start-up's script its words before --% give is read as well (read_powershell_start)."""
+        shell's or a start-up's script its words before --% give is read as well (read_powershell_start), with tail,
+        the text after --% as PowerShell's reader reports it, where every word of it is literal."""
         program = command_name(words[0]) or ""
         arguments = words[1:]
         wrapper = command_wrappers.wrapper_name(program)
@@ -4451,7 +4474,9 @@ class PowerShellReader:
                     names = ", ".join(name for name, _ in wrapped.assignments if git_reads(name))
                     if names:
                         self.reading.cannot_read(f"an assignment before git, {names}, which git reads")
-                self.read_native_program(wrapped.words, elsewhere(directory) if wrapped.moved else directory, stopped)
+                self.read_native_program(
+                    wrapped.words, elsewhere(directory) if wrapped.moved else directory, stopped, tail
+                )
             elif stopped:
                 read_git([None], directory.cwd, self.reading)
         elif stopped and (program == "gh" or wrapper in command_wrappers.COMMAND_WRAPPERS):
@@ -4470,7 +4495,9 @@ class PowerShellReader:
             if stopped:
                 read_git([None], directory.cwd, self.reading)
         elif program in POWERSHELL_PROGRAMS:
-            read_powershell_start(program, arguments, directory.cwd, self.reading, self.depth + 1, stopped=stopped)
+            read_powershell_start(
+                program, arguments, directory.cwd, self.reading, self.depth + 1, stopped=stopped, tail=tail
+            )
 
     def read_cmdlet(self, cmdlet: str, arguments: list[Word], directory: Directory) -> Outcome:
         """A cmdlet POWERSHELL_MOVES names, followed."""
@@ -4518,7 +4545,7 @@ def location_after(target: Word, directory: Directory, stacked: Directory, start
     return moved_to(directory, path, stacked)
 
 
-ShellReader = Callable[[str, "Path | None", Reading, int], None]
+ShellReader = Callable[[str, "Path | None", Reading, int], object]
 # Monitor's command runs in the shell the Bash tool uses, so the guard reads it as Bash.
 SHELL_READERS: dict[str, ShellReader] = {"Bash": read_bash, "Monitor": read_bash, "PowerShell": read_powershell}
 

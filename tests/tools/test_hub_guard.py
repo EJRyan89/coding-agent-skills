@@ -4237,6 +4237,10 @@ class UnderstoodSetTests(GuardTestCase):
             f"env pwsh -c \"git -C '{self.hub}' commit -m x\" --%",
             f"timeout 5 bash -c \"git -C '{self.hub}' commit -m x\" --%",
             f"pwsh -wd '{self.hub}' -c 'git commit -m x' --%",
+            # A -Command script that ends inside a quote or a comment the text after --% closes does not parse with
+            # that text standing as an unsettled word, so it is read again joined with the text itself, as pwsh joins it.
+            f"pwsh -c \"git -C '{self.hub}' commit -m 'x\" --% y'",
+            f"pwsh -c \"git -C '{self.hub}' commit -m x <#\" --% y #>",
         ):
             with self.subTest(command=command, outside=True):
                 self.assertEqual("deny", self.powershell(command, outside, unshared))
@@ -4265,6 +4269,34 @@ class UnderstoodSetTests(GuardTestCase):
         # Bash hands --% to pwsh as a literal word, which pwsh's parser refuses at the start of a script, so it runs
         # none of it.
         self.assertIsNone(self.bash("pwsh -c --% git commit -m x", self.hub))
+
+    def test_stop_parsing_is_refused_at_the_nesting_limit_and_after_a_script_with_its_own_arguments(self) -> None:
+        # At the nesting limit a start-up's script is not read, but one PowerShell hands the text after --% still runs
+        # words the text does not settle, so it is refused for that, where the same nesting without --% is not.
+        def quoted(text: str) -> str:
+            return "'" + text.replace("'", "''") + "'"
+
+        for innermost, plain in (
+            ("pwsh -c --% git commit -m x", "pwsh -c 'git commit -m x'"),
+            ("env --% git commit -m x", "env git commit -m x"),
+        ):
+            stopped, unstopped = innermost, plain
+            for _ in range(hub_guard.NESTING_LIMIT):
+                stopped, unstopped = f"pwsh -c {quoted(stopped)}", f"pwsh -c {quoted(unstopped)}"
+            with self.subTest(innermost=innermost):
+                self.assertEqual("deny", self.powershell(stopped, self.hub))
+                self.assertIn("could not tell which git subcommand runs", self.reason)
+                self.powershell(unstopped, self.hub)
+                self.assertNotIn("could not tell which git subcommand runs", self.reason)
+        # A -CommandWithArgs script is one word, and the text after --% becomes its arguments, never part of it: the
+        # script is read as written, and the arguments as a git call whose subcommand the text does not settle.
+        read = hub_guard.read_powershell
+        with mock.patch.object(hub_guard, "read_powershell", wraps=read) as reader:
+            self.assertEqual("deny", self.powershell("pwsh -CommandWithArgs 'git status' --% x", self.hub))
+        self.assertIn("could not tell which git subcommand runs", self.reason)
+        texts = [call.args[0] for call in reader.call_args_list]
+        self.assertIn("git status", texts)
+        self.assertFalse(any(hub_guard.UNSETTLED_TAIL in text for text in texts), texts)
 
     def test_a_powershell_start_up_s_script_starts_where_its_working_directory_is(self) -> None:
         # pwsh runs Set-Location -LiteralPath on the last -WorkingDirectory value before its script, in any spelling

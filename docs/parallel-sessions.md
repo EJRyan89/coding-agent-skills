@@ -836,8 +836,8 @@ Within what it reads, it judges only what the text shows, so these too are left 
   runs as that module's and the guard reads as a program's path;
 - in PowerShell, a word a value makes `--%` or drops, as `env ('--%') git ...`, `pwsh -c --%$null ...`, or
   `& ('pwsh') -Command --% ...`, before the program a wrapper, a start-up, or `gh` runs, where the guard reads a word
-  the text does not settle, or a quoted `'--%'`, which pwsh drops rather than stop-parsing on, so git's location
-  options after it, as in `git '--%' -C <dir> commit`, are not read;
+  the text does not settle, or a quoted `'--%'`, which pwsh drops, along with a dash word right after it before
+  stop-parsing, so the command a wrapper runs after it, as in `env '--%' git -C <dir> commit`, is not read;
 - in PowerShell, a directory a wrapper or a start-up is given before `--%` whose command or script comes after it,
   as `env -C <dir> --% git status` or `pwsh -wd <dir> --% -c ...`, which the guard does not read, so a hub it names is
   not brought into view by it;
