@@ -452,18 +452,12 @@ def collect(
             [tracker_item(repository, node, archive_root, ancestry=ancestry, flags=flags) for node in complete]
         )
 
+    # The whole family `main` reports, an archive's OSError included, so no error one repository's read raises can
+    # replace every repository's line with one FAILED line; a second list here would drift from it.
     outcomes = map_in_order(
         pulls,
         selected,
-        catch=(
-            GitHubError,
-            CollectionError,
-            TrackerError,
-            ConfigurationError,
-            ArchiveError,
-            PersistenceError,
-            RecordError,
-        ),
+        catch=EXPECTED_ERRORS,
         fatal=lambda error: isinstance(error, GitHubError) and error.kind in FATAL_ERROR_KINDS,
     )
     for repository, (collected, error) in zip(selected, outcomes, strict=True):
@@ -564,10 +558,12 @@ def tracker_record_path(config_path: Path) -> Path:
 def read_tracker_record(record: Path) -> dict[str, Any] | None:
     """The validated tracker record at `record`, or None before any update has written it. A record it cannot stat, or
     anything other than a file in its place, is refused as one it cannot read, never one no update has written, and a
-    code-review configuration in its place is refused by that cause, so it is never read or replaced as a record."""
+    code-review configuration in its place is refused by that cause, so it is never read or replaced as a record. The
+    read is marked `replaced`, since a concurrent update replaces the record, so on Windows a read that meets that
+    replace waits out the name hidden for a moment rather than failing."""
     if not record_present(record):
         return None
-    value = read_json(record)
+    value = read_json(record, replaced=True)
     try:
         return validate_tracker_record(value)
     except TrackerError:
@@ -644,10 +640,11 @@ def rewrite_config(edit: Callable[[dict[str, Any], dict[str, Any]], None], confi
     writes them, so a file it wrote changes only in what `edit` changed; keeping an arbitrary hand layout would need an
     indentation guess in the shared writer, and JSON holds no comments to lose. A configuration `replacement` refuses
     is not written either. The write replaces the file the configuration path leads to, through any symbolic link, and
-    keeps that file's mode."""
+    keeps that file's mode. The read is marked `replaced`, since a concurrent change replaces the configuration, so on
+    Windows a read that meets that replace waits out the name hidden for a moment rather than failing."""
     path = config_path or default_config_path()
     target, mode = replacement(path, "the configuration change")
-    raw = read_json(path)
+    raw = read_json(path, replaced=True)
     edit(raw, validate_config(raw))
     atomic_write_json(target, raw, validator=validate_config, mode=mode)
     return path
