@@ -896,6 +896,7 @@ PLUGIN_ANSWERS = {
     b"{{PYTHON}}": b"python",
     b"{{REPOS_ROOT}}": b"${user_config.repos_root}",
     b"{{REPO_CLEANUP_REGENERABLE}}": b"",
+    b"{{REPO_CLEANUP_REGENERABLE_FILES}}": b"",
     b"{{REPO_CLEANUP_PROTECTED}}": b"",
 }
 # Claude Code substitutes a plugin option only below a file's frontmatter, so a skill's frontmatter names it in words.
@@ -1448,6 +1449,7 @@ class SkillLayoutPolicies(unittest.TestCase):
                 "PYTHON": "python",
                 "REPOS_ROOT": "${user_config.repos_root}",
                 "REPO_CLEANUP_REGENERABLE": "",
+                "REPO_CLEANUP_REGENERABLE_FILES": "",
                 "REPO_CLEANUP_PROTECTED": "",
             },
             skill_menu.PLUGIN_VALUES,

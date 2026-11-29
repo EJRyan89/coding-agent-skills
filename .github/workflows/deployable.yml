@@ -194,7 +194,7 @@ jobs:
         run: |
           $repositories = Join-Path $env:USERPROFILE 'GitHub'
           New-Item -ItemType Directory -Force $repositories | Out-Null
-          $repositories, '', '', '' | python deploy.py configure 2>&1 | Tee-Object -FilePath (Join-Path $env:LOGS 'configure.log')
+          $repositories, '', '', '', '' | python deploy.py configure 2>&1 | Tee-Object -FilePath (Join-Path $env:LOGS 'configure.log')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Deploy (dry run, then for real)
@@ -380,7 +380,7 @@ jobs:
         run: |
           repositories="$HOME/GitHub"
           mkdir -p "$repositories"
-          printf '%s\n' "$repositories" '' '' '' | python3 deploy.py configure 2>&1 | tee "$LOGS/configure.log"
+          printf '%s\n' "$repositories" '' '' '' '' | python3 deploy.py configure 2>&1 | tee "$LOGS/configure.log"
 
       - name: Deploy (dry run, then for real)
         run: |
@@ -568,7 +568,7 @@ jobs:
         run: |
           repositories="$HOME/GitHub"
           mkdir -p "$repositories"
-          printf '%s\n' "$repositories" '' '' '' | python3 deploy.py configure 2>&1 | tee "$LOGS/configure.log"
+          printf '%s\n' "$repositories" '' '' '' '' | python3 deploy.py configure 2>&1 | tee "$LOGS/configure.log"
 
       - name: Deploy (dry run, then for real)
         run: |

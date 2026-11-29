@@ -19,7 +19,7 @@ class ConfigureTests(DeployerTestCase):
     def test_configure_writes_a_validated_lf_config(self) -> None:
         self.make_source_json()
         self.repos.mkdir()
-        result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n")
+        result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n\n")
         self.assertEqual(0, result.code, result.output)
         self.assertEqual(
             f"_source_id=test/skills\nREPOS_ROOT={forward(self.repos)}\nUPDATE_CHANNEL=release\n".encode(),
@@ -37,7 +37,7 @@ class ConfigureTests(DeployerTestCase):
     def test_rerun_keeps_the_existing_value_when_enter_is_pressed(self) -> None:
         self.make_source_json()
         self.make_config()
-        result = self.configure(stdin="\n\n\n\n")
+        result = self.configure(stdin="\n\n\n\n\n")
         self.assertEqual(0, result.code, result.output)
         example = {"win32": "C:/GitHub", "darwin": "/Users/you/GitHub"}.get(sys.platform, "/home/you/GitHub")
         self.assertIn(
@@ -79,7 +79,7 @@ class ConfigureTests(DeployerTestCase):
         self.make_source_json()
         self.make_config()
         before = self.digest()
-        result = self.configure(stdin="bad&path\n\n\n\n")
+        result = self.configure(stdin="bad&path\n\n\n\n\n")
         self.assertEqual(1, result.code)
         self.assertIn("disallowed character '&'", result.output)
         self.assertEqual(before, self.digest())
@@ -89,7 +89,7 @@ class ConfigureTests(DeployerTestCase):
         self.make_config()
         before = self.digest()
         with mock.patch("deployer.fsops.write_atomic", side_effect=OSError("synthetic config write failure")):
-            result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n")
+            result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n\n")
         self.assertEqual(1, result.code, result.output)
         self.assertIn("synthetic config write failure", result.output)
         self.assertEqual(before, self.digest())
@@ -111,7 +111,7 @@ class ConfigureTests(DeployerTestCase):
 
         def run() -> int:
             with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=denied):
-                return configure.run([], self.paths, stdin=io.StringIO(f"{forward(self.repos)}\n\n\n\n"))
+                return configure.run([], self.paths, stdin=io.StringIO(f"{forward(self.repos)}\n\n\n\n\n\n"))
 
         result = self.run_command(run)
         self.assertEqual(1, result.code, result.output)
@@ -129,7 +129,7 @@ class ConfigureTests(DeployerTestCase):
         self.make_config()
         failure = PermissionError(13, "Access is denied", str(self.config_file()))
         with mock.patch("deployer.fsops.write_atomic", side_effect=failure):
-            result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n")
+            result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n\n")
         self.assertEqual(1, result.code, result.output)
         self.assertIn(
             f"\nERROR: Could not write the configuration: {forward(self.config_file())}: Access is denied\n"
@@ -146,7 +146,7 @@ class ConfigureTests(DeployerTestCase):
         before = target.read_bytes()
         target.chmod(stat.S_IREAD)
         self.addCleanup(target.chmod, stat.S_IREAD | stat.S_IWRITE)
-        result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n")
+        result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n\n")
         self.assertEqual(1, result.code, result.output)
         self.assertIn(
             f"\nERROR: Could not write the configuration: {forward(target)}: the file is read-only; make it writable "
@@ -165,7 +165,7 @@ class ConfigureTests(DeployerTestCase):
             windows = str(repos).replace("/", "\\")
             for typed in (windows, f'"{windows}"', f"{windows}\\", f"  {windows}/  "):
                 with self.subTest(typed=typed):
-                    result = self.configure(stdin=f"{typed}\n\n\n\n")
+                    result = self.configure(stdin=f"{typed}\n\n\n\n\n")
                     self.assertEqual(0, result.code, result.output)
                     self.assertEqual(
                         f"_source_id=test/skills\nREPOS_ROOT={forward(repos)}\nUPDATE_CHANNEL=release\n".encode(),
@@ -175,7 +175,7 @@ class ConfigureTests(DeployerTestCase):
         def test_drive_root_is_still_rejected_after_normalization(self) -> None:
             self.make_source_json()
             drive = forward(self.root)[:2]
-            result = self.configure(stdin=f"{drive}\\\n\n\n\n")
+            result = self.configure(stdin=f"{drive}\\\n\n\n\n\n")
             self.assertEqual(1, result.code)
             self.assertIn(f"ERROR: REPOS_ROOT must not be a filesystem root (got: {drive}/)", result.output)
             self.assertFalse(self.config_file().exists())
@@ -189,7 +189,7 @@ class ConfigureTests(DeployerTestCase):
             typed_path = str(repos)
             for typed in (typed_path, f'"{typed_path}"', f"{typed_path}//", f"  {typed_path}/  "):
                 with self.subTest(typed=typed):
-                    result = self.configure(stdin=f"{typed}\n\n\n\n")
+                    result = self.configure(stdin=f"{typed}\n\n\n\n\n")
                     self.assertEqual(0, result.code, result.output)
                     self.assertEqual(
                         f"_source_id=test/skills\nREPOS_ROOT={repos}\nUPDATE_CHANNEL=release\n".encode(),
@@ -200,7 +200,7 @@ class ConfigureTests(DeployerTestCase):
             # Off Windows a backslash separates nothing, so the value is refused rather than read as another path.
             self.make_source_json()
             typed = str(self.root / "My Repos").replace("/", "\\")
-            result = self.configure(stdin=f"{typed}\n\n\n\n")
+            result = self.configure(stdin=f"{typed}\n\n\n\n\n")
             self.assertEqual(1, result.code)
             self.assertIn(
                 "ERROR: Config key REPOS_ROOT contains disallowed character '\\' at position 0", result.output
@@ -211,7 +211,7 @@ class ConfigureTests(DeployerTestCase):
             self.make_source_json()
             for typed in ("/", "//", "///"):
                 with self.subTest(typed=typed):
-                    result = self.configure(stdin=f"{typed}\n\n\n\n")
+                    result = self.configure(stdin=f"{typed}\n\n\n\n\n")
                     self.assertEqual(1, result.code)
                     self.assertIn("ERROR: REPOS_ROOT must not be a filesystem root (got: /)", result.output)
                     self.assertFalse(self.config_file().exists())
@@ -221,7 +221,7 @@ class ConfigureTests(DeployerTestCase):
         self.make_config()
         before = self.digest()
         missing = forward(self.root / "does-not-exist")
-        result = self.configure(stdin=f"{missing}\n\n\n\n")
+        result = self.configure(stdin=f"{missing}\n\n\n\n\n")
         self.assertEqual(1, result.code)
         self.assertIn(f"ERROR: REPOS_ROOT directory does not exist: {missing}", result.output)
         self.assertEqual(before, self.digest())
@@ -231,7 +231,7 @@ class ConfigureTests(DeployerTestCase):
         self.repos.mkdir()
         for typed, written in (("", "release"), ("main", "main"), ("  main ", "main"), ("release", "release")):
             with self.subTest(typed=typed):
-                result = self.configure(stdin=f"{forward(self.repos)}\n{typed}\n\n\n")
+                result = self.configure(stdin=f"{forward(self.repos)}\n{typed}\n\n\n\n")
                 self.assertEqual(0, result.code, result.output)
                 self.assertIn(
                     "UPDATE_CHANNEL: what update-coding-agent-skills deploys: release, the latest release, or main, "
@@ -247,7 +247,7 @@ class ConfigureTests(DeployerTestCase):
     def test_rerun_keeps_a_saved_update_channel_when_enter_is_pressed(self) -> None:
         self.make_source_json()
         self.make_config(extra="UPDATE_CHANNEL=main\n")
-        result = self.configure(stdin="\n\n\n\n")
+        result = self.configure(stdin="\n\n\n\n\n")
         self.assertEqual(0, result.code, result.output)
         self.assertIn("  Current: main\n", result.output)
         self.assertIn("UPDATE_CHANNEL=main\n", self.config_file().read_text(encoding="utf-8"))
@@ -262,7 +262,7 @@ class ConfigureTests(DeployerTestCase):
             ("Main", "ERROR: Config key UPDATE_CHANNEL contains disallowed character 'M' at position 0"),
         ):
             with self.subTest(typed=typed):
-                result = self.configure(stdin=f"\n{typed}\n\n\n")
+                result = self.configure(stdin=f"\n{typed}\n\n\n\n")
                 self.assertEqual(1, result.code, result.output)
                 self.assertIn(message, result.output)
                 self.assertEqual(before, self.digest())
@@ -279,7 +279,8 @@ class ConfigureTests(DeployerTestCase):
         self.make_source_json()
         self.repos.mkdir()
         result = self.configure(
-            stdin=f"{forward(self.repos)}\n\n.venv .tox=tox.ini,setup.cfg *.csproj\nhotfix/ support/\n"
+            stdin=f"{forward(self.repos)}\n\n.venv .tox=tox.ini,setup.cfg *.csproj\ncoverage.xml .DS_Store\n"
+            "hotfix/ support/\n"
         )
         self.assertEqual(0, result.code, result.output)
         self.assertIn(
@@ -290,30 +291,37 @@ class ConfigureTests(DeployerTestCase):
             result.output,
         )
         self.assertIn(
+            "REPO_CLEANUP_REGENERABLE_FILES: ignored files repo-cleanup may delete with a worktree, besides the ones "
+            "it ships with, separated by spaces: each a file name, matched exactly in any folder, such as coverage.xml "
+            ".DS_Store\n  Value (Enter for none, Ctrl+C cancels): ",
+            result.output,
+        )
+        self.assertIn(
             "REPO_CLEANUP_PROTECTED: branch prefixes repo-cleanup never deletes, besides the ones it ships with, "
             "separated by spaces, such as hotfix/ support/\n  Value (Enter for none, Ctrl+C cancels): ",
             result.output,
         )
         self.assertEqual(
             f"_source_id=test/skills\nREPOS_ROOT={forward(self.repos)}\nUPDATE_CHANNEL=release\n"
-            "REPO_CLEANUP_REGENERABLE=.venv .tox=tox.ini,setup.cfg *.csproj\nREPO_CLEANUP_PROTECTED=hotfix/ support/\n"
-            "".encode(),
+            "REPO_CLEANUP_REGENERABLE=.venv .tox=tox.ini,setup.cfg *.csproj\n"
+            "REPO_CLEANUP_REGENERABLE_FILES=coverage.xml .DS_Store\nREPO_CLEANUP_PROTECTED=hotfix/ support/\n".encode(),
             self.config_file().read_bytes(),
         )
-        # Enter keeps both on a rerun; the script, not the configuration, refuses an entry that could hold work.
-        result = self.configure(stdin="\n\n\n\n")
+        # Enter keeps each on a rerun; the script, not the configuration, refuses an entry that could hold work.
+        result = self.configure(stdin="\n\n\n\n\n\n")
         self.assertEqual(0, result.code, result.output)
         self.assertIn("  Current: .venv .tox=tox.ini,setup.cfg *.csproj\n", result.output)
+        self.assertIn("  Current: coverage.xml .DS_Store\n", result.output)
         self.assertIn("REPO_CLEANUP_PROTECTED=hotfix/ support/\n", self.config_file().read_text(encoding="utf-8"))
 
     def test_a_lone_dash_clears_a_repo_cleanup_list_already_set_and_the_prompt_says_so(self) -> None:
         self.make_source_json()
         self.repos.mkdir()
-        set_both = f"{forward(self.repos)}\n\n.venv\nhotfix/\n"
-        self.assertEqual(0, self.configure(stdin=set_both).code)
-        result = self.configure(stdin="\n\n - \n-\n")
+        set_each = f"{forward(self.repos)}\n\n.venv\ncoverage.xml\nhotfix/\n"
+        self.assertEqual(0, self.configure(stdin=set_each).code)
+        result = self.configure(stdin="\n\n - \n-\n-\n")
         self.assertEqual(0, result.code, result.output)
-        for current in (".venv", "hotfix/"):
+        for current in (".venv", "coverage.xml", "hotfix/"):
             self.assertIn(
                 f"  Current: {current}\n  New value (Enter keeps the current value, - clears it, Ctrl+C cancels): ",
                 result.output,
@@ -334,23 +342,39 @@ class ConfigureTests(DeployerTestCase):
         before = self.digest()
         for typed, message in (
             (
-                "\n\nC:/cache\n\n",
+                "\n\nC:/cache\n\n\n",
                 "ERROR: Config key REPO_CLEANUP_REGENERABLE contains disallowed character ':' at position 1",
             ),
             (
-                "\n\na\\b\n\n",
+                "\n\na\\b\n\n\n",
                 "ERROR: Config key REPO_CLEANUP_REGENERABLE contains disallowed character '\\' at position 1",
             ),
             (
-                "\n\n.tox;x\n\n",
+                "\n\n.tox;x\n\n\n",
                 "ERROR: Config key REPO_CLEANUP_REGENERABLE contains disallowed character ';' at position 4",
             ),
             (
-                "\n\n\nhot*/\n",
+                "\n\n\nbuild/coverage.xml\n\n",
+                "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character '/' at position 5",
+            ),
+            (
+                "\n\n\n*.xml\n\n",
+                "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character '*' at position 0",
+            ),
+            (
+                "\n\n\nbuild\\coverage.xml\n\n",
+                "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character '\\' at position 5",
+            ),
+            (
+                "\n\n\n.tox=tox.ini\n\n",
+                "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character '=' at position 4",
+            ),
+            (
+                "\n\n\n\nhot*/\n",
                 "ERROR: Config key REPO_CLEANUP_PROTECTED contains disallowed character '*' at position 3",
             ),
             (
-                "\n\n\nhot=fix\n",
+                "\n\n\n\nhot=fix\n",
                 "ERROR: Config key REPO_CLEANUP_PROTECTED contains disallowed character '=' at position 3",
             ),
         ):
@@ -362,11 +386,19 @@ class ConfigureTests(DeployerTestCase):
 
     def test_configured_variables_take_their_defaults_when_a_configuration_lacks_them(self) -> None:
         self.assertEqual(
-            {"UPDATE_CHANNEL": "release", "REPO_CLEANUP_REGENERABLE": "", "REPO_CLEANUP_PROTECTED": ""},
+            {
+                "UPDATE_CHANNEL": "release",
+                "REPO_CLEANUP_REGENERABLE": "",
+                "REPO_CLEANUP_REGENERABLE_FILES": "",
+                "REPO_CLEANUP_PROTECTED": "",
+            },
             config.DEFAULTS,
         )
         # Only these may stay empty: a skill that requires one takes the empty value as none.
-        self.assertEqual(("REPO_CLEANUP_REGENERABLE", "REPO_CLEANUP_PROTECTED"), config.OPTIONAL_VARIABLES)
+        self.assertEqual(
+            ("REPO_CLEANUP_REGENERABLE", "REPO_CLEANUP_REGENERABLE_FILES", "REPO_CLEANUP_PROTECTED"),
+            config.OPTIONAL_VARIABLES,
+        )
 
     def test_a_skill_requiring_an_unset_optional_variable_deploys_and_another_unset_one_is_refused(self) -> None:
         self.make_source_json()
@@ -390,7 +422,7 @@ class ConfigureTests(DeployerTestCase):
     def test_invalid_existing_config_aborts_before_prompting(self) -> None:
         self.make_source_json()
         self.make_config(extra="not a key-value line\n")
-        result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n")
+        result = self.configure(stdin=f"{forward(self.repos)}\n\n\n\n\n")
         self.assertEqual(1, result.code)
         self.assertIn("Config line 3: malformed entry: not a key-value line", result.output)
         self.assertNotIn("REPOS_ROOT", result.output)
@@ -398,7 +430,7 @@ class ConfigureTests(DeployerTestCase):
     def test_a_key_no_longer_declared_is_dropped_with_a_notice(self) -> None:
         self.make_source_json()
         self.make_config(extra="GH_ORG=someone\n")
-        result = self.configure(stdin="\n\n\n\n")
+        result = self.configure(stdin="\n\n\n\n\n")
         self.assertEqual(0, result.code, result.output)
         self.assertIn("NOTE: Dropping GH_ORG, which this deployer no longer reads.", result.output)
         self.assertEqual(
@@ -421,7 +453,7 @@ class ConfigureTests(DeployerTestCase):
         before = self.digest()
         # The replace inside fsops.write_atomic, after the temporary copy is written.
         with mock.patch.object(Path, "replace", side_effect=OSError("synthetic replace failure")):
-            result = self.configure(stdin="\n\n\n\n")
+            result = self.configure(stdin="\n\n\n\n\n")
         self.assertEqual(1, result.code)
         self.assertIn("synthetic replace failure", result.output)
         self.assertEqual(before, self.digest())

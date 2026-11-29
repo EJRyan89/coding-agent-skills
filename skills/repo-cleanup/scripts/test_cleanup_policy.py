@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import cleanup_policy
-from cleanup_policy import PolicyError, Refused, Regenerable
+from cleanup_policy import PolicyError, Refused, Regenerable, RegenerableFile
 
 SKILL = Path(__file__).resolve().parents[1]
 DOTNET = ("*.csproj", "*.vbproj", "*.fsproj")
@@ -32,19 +32,74 @@ def test_the_shipped_lists_are_exactly_the_documented_ones_and_live_beside_the_s
     }
     assert not any(entry.added for entry in regenerable)
     assert protected == ("release/",)
+    assert cleanup_policy.shipped_files() == (RegenerableFile(".coverage"),)
 
 
 def test_the_script_holds_no_copy_of_either_list() -> None:
     script = (SKILL / "scripts" / "repo_cleanup.py").read_text(encoding="utf-8")
-    for name in ("release/", "__pycache__", ".pytest_cache", "package.json", "csproj", "node_modules"):
+    for name in ("release/", "__pycache__", ".pytest_cache", "package.json", "csproj", "node_modules", ".coverage"):
         assert name not in script, name
 
 
 def test_without_additions_the_policy_is_the_shipped_lists() -> None:
     policy = cleanup_policy.configured()
     assert (policy.regenerable, policy.protected) == cleanup_policy.shipped()
-    assert (policy.added_regenerable(), policy.added_protected, policy.refused) == ([], (), ())
-    assert policy.given == ("", "")
+    assert policy.regenerable_files == cleanup_policy.shipped_files()
+    assert (policy.added_regenerable(), policy.added_regenerable_files(), policy.added_protected) == ([], [], ())
+    assert (policy.refused, policy.refused_files) == ((), ())
+    assert policy.given == ("", "", "")
+
+
+def test_added_files_are_added_after_the_shipped_ones_as_written_and_once() -> None:
+    policy = cleanup_policy.configured(".venv", regenerable_files="coverage.xml  .DS_Store coverage.xml")
+    assert policy.regenerable_files == (
+        *cleanup_policy.shipped_files(),
+        RegenerableFile("coverage.xml", added=True),
+        RegenerableFile(".DS_Store", added=True),
+    )
+    assert policy.added_regenerable_files() == ["coverage.xml", ".DS_Store"]
+    assert policy.added_regenerable() == [".venv"], "a directory addition stays a directory"
+    assert (policy.refused, policy.refused_files) == ((), ())
+    assert policy.given == (".venv", "", "coverage.xml  .DS_Store coverage.xml")
+
+
+def test_a_directory_entry_never_names_a_file_nor_a_file_entry_a_directory() -> None:
+    policy = cleanup_policy.configured("coverage.xml", regenerable_files=".venv")
+    assert [entry.name for entry in policy.regenerable_files if entry.added] == [".venv"]
+    assert [entry.directory for entry in policy.regenerable if entry.added] == [("coverage.xml",)]
+
+
+@pytest.mark.parametrize(
+    ("entry", "reason"),
+    [
+        ("/coverage.xml", "is an absolute path; name a file by its file name alone"),
+        ("\\\\server\\coverage.xml", "is an absolute path; name a file by its file name alone"),
+        ("C:coverage.xml", "is an absolute path; name a file by its file name alone"),
+        ("..", "is a parent-relative path, which reaches outside the worktree"),
+        ("../coverage.xml", "is a parent-relative path, which reaches outside the worktree"),
+        ("build\\..\\coverage.xml", "is a parent-relative path, which reaches outside the worktree"),
+        (".", "names the whole worktree"),
+        ("*.xml", "holds a wildcard; a file is matched by its name as written"),
+        (".coverage.*", "holds a wildcard; a file is matched by its name as written"),
+        ("coverage.[xj]ml", "holds a wildcard; a file is matched by its name as written"),
+        ("coverage.xm?", "holds a wildcard; a file is matched by its name as written"),
+        ("build/coverage.xml", "is not a file name; a file is matched by its file name alone, never a path"),
+        ("build\\coverage.xml", "is not a file name; a file is matched by its file name alone, never a path"),
+        ("coverage.xml/", "is not a file name; a file is matched by its file name alone, never a path"),
+        ("coverage.xml:stream", "is not a file name; a file is matched by its file name alone, never a path"),
+        (".coverage", "is a shipped entry"),
+    ],
+)
+def test_an_added_file_that_could_hold_work_is_refused_with_its_reason_and_not_used(entry: str, reason: str) -> None:
+    policy = cleanup_policy.configured(regenerable_files=f"{entry} coverage.xml")
+    assert policy.refused_files == (Refused(entry, reason),)
+    assert policy.refused == (), "a refused file is never named among the directories"
+    assert policy.added_regenerable_files() == ["coverage.xml"], "the other additions are still used"
+    assert policy.regenerable_files == (*cleanup_policy.shipped_files(), RegenerableFile("coverage.xml", added=True))
+
+
+def test_a_file_entry_with_no_name_is_refused() -> None:
+    assert cleanup_policy.file_refusal("", set()) == "names no file"
 
 
 def test_additions_are_added_after_the_shipped_entries_as_written_and_once() -> None:
@@ -60,7 +115,7 @@ def test_additions_are_added_after_the_shipped_entries_as_written_and_once() -> 
     assert policy.protected == (*prefixes, "hotfix/", "support/")
     assert policy.added_protected == ("hotfix/", "support/")
     assert policy.refused == ()
-    assert policy.given == (".venv .tox=tox.ini,setup.cfg  build/cache .venv", "hotfix/ support/ hotfix/")
+    assert policy.given == (".venv .tox=tox.ini,setup.cfg  build/cache .venv", "hotfix/ support/ hotfix/", "")
 
 
 def test_a_shipped_prefix_in_another_letter_case_is_not_an_addition() -> None:
@@ -128,6 +183,7 @@ def shipped_document(**changes: object) -> dict[str, object]:
         "schema_version": 1,
         "protected_prefixes": ["release/"],
         "regenerable": [{"directory": "__pycache__", "projects": []}],
+        "regenerable_files": [".coverage"],
         **changes,
     }
 
@@ -135,10 +191,25 @@ def shipped_document(**changes: object) -> dict[str, object]:
 def test_a_sound_shipped_file_is_read_as_written(tmp_path: Path) -> None:
     path = write_policy(
         tmp_path,
-        shipped_document(regenerable=[{"directory": "bin", "projects": ["*.csproj"]}], protected_prefixes=["x/"]),
+        shipped_document(
+            regenerable=[{"directory": "bin", "projects": ["*.csproj"]}],
+            regenerable_files=["coverage.xml", ".coverage"],
+            protected_prefixes=["x/"],
+        ),
     )
     assert cleanup_policy.shipped(path) == ((Regenerable(("bin",), ("*.csproj",)),), ("x/",))
-    assert cleanup_policy.configured("obj", "y/", path).added_regenerable() == ["obj"]
+    assert cleanup_policy.shipped_files(path) == (RegenerableFile("coverage.xml"), RegenerableFile(".coverage"))
+    policy = cleanup_policy.configured("obj", "y/", path, regenerable_files=".DS_Store coverage.xml")
+    assert policy.added_regenerable() == ["obj"]
+    assert policy.added_regenerable_files() == [".DS_Store"]
+    assert policy.refused_files == (Refused("coverage.xml", "is a shipped entry"),)
+
+
+def test_a_shipped_file_may_name_no_regenerable_file(tmp_path: Path) -> None:
+    path = write_policy(tmp_path, shipped_document(regenerable_files=[]))
+    assert cleanup_policy.shipped_files(path) == ()
+    policy = cleanup_policy.configured(path=path, regenerable_files=".coverage")
+    assert policy.added_regenerable_files() == [".coverage"]
 
 
 @pytest.mark.parametrize(
@@ -158,6 +229,20 @@ def test_a_sound_shipped_file_is_read_as_written(tmp_path: Path) -> None:
             shipped_document(regenerable=[{"directory": "x", "projects": []}, {"directory": "x", "projects": []}]),
             "names a directory more than once",
         ),
+        (
+            {key: value for key, value in shipped_document().items() if key != "regenerable_files"},
+            r"\$ must be an object with",
+        ),
+        (shipped_document(regenerable_files=".coverage"), r"\$\.regenerable_files must be an array"),
+        (shipped_document(regenerable_files=[1]), r"\$\.regenerable_files\[0\] must be a non-empty"),
+        (shipped_document(regenerable_files=[""]), r"\$\.regenerable_files\[0\] must be a non-empty"),
+        (
+            shipped_document(regenerable_files=["build/.coverage"]),
+            r"\$\.regenerable_files\[0\] build/\.coverage is not a file name",
+        ),
+        (shipped_document(regenerable_files=["*.xml"]), r"\$\.regenerable_files\[0\] \*\.xml holds a wildcard"),
+        (shipped_document(regenerable_files=[".."]), r"\$\.regenerable_files\[0\] \.\. is a parent-relative path"),
+        (shipped_document(regenerable_files=[".coverage", ".coverage"]), "names a file more than once"),
     ],
 )
 def test_a_broken_shipped_file_stops_the_skill(tmp_path: Path, document: object, message: str) -> None:

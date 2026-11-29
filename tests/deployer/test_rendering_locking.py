@@ -76,10 +76,11 @@ class RenderedExecutableTests(DeployerTestCase):
         # empty argument, which would let --regenerable take --protected as its value.
         program = (
             '{{PYTHON}} -c "import sys; print(sys.argv[1:])" '
-            '--regenerable="{{REPO_CLEANUP_REGENERABLE}}" --protected="{{REPO_CLEANUP_PROTECTED}}" "target"'
+            '--regenerable="{{REPO_CLEANUP_REGENERABLE}}" --regenerable-files="{{REPO_CLEANUP_REGENERABLE_FILES}}" '
+            '--protected="{{REPO_CLEANUP_PROTECTED}}" "target"'
         )
         self.make_source_json()
-        variables = ["PYTHON", "REPO_CLEANUP_REGENERABLE", "REPO_CLEANUP_PROTECTED"]
+        variables = ["PYTHON", "REPO_CLEANUP_REGENERABLE", "REPO_CLEANUP_REGENERABLE_FILES", "REPO_CLEANUP_PROTECTED"]
         directory = self.make_skill(
             "alpha", f"Additions fixture\n\n```bash\n{program}\n```\n\n```powershell\n{program}\n```", variables
         )
@@ -103,11 +104,11 @@ class RenderedExecutableTests(DeployerTestCase):
             self.assertEqual(0, ran.returncode, ran.output)
             return ran.output.strip()
 
-        # Unset, both render empty, which the script reads as no additions.
+        # Unset, all render empty, which the script reads as no additions.
         self.make_config()
         self.deploy_ok("--all")
-        self.assertIn('--regenerable="" --protected=""', self.skill_text("alpha"))
-        empty = str(["--regenerable=", "--protected=", "target"])
+        self.assertIn('--regenerable="" --regenerable-files="" --protected=""', self.skill_text("alpha"))
+        empty = str(["--regenerable=", "--regenerable-files=", "--protected=", "target"])
         from_bash = platform_support.run_tool([bash, forward(self.skills_dir / "alpha" / "run.sh")])
         from_pwsh = platform_support.run_tool([pwsh, *options])
         self.assertEqual((0, 0), (from_bash.returncode, from_pwsh.returncode), from_bash.output + from_pwsh.output)
@@ -116,22 +117,40 @@ class RenderedExecutableTests(DeployerTestCase):
         if windows_powershell is not None:
             self.assertEqual(empty, windows_run())
         regenerable = ".venv .tox=tox.ini,setup.cfg build/*.csproj"
+        files = "coverage.xml .DS_Store test-results_1.trx"
         protected = "hotfix/ support/v-1.2_x"
-        self.make_config(extra=f"REPO_CLEANUP_REGENERABLE={regenerable}\nREPO_CLEANUP_PROTECTED={protected}\n")
+        self.make_config(
+            extra=f"REPO_CLEANUP_REGENERABLE={regenerable}\nREPO_CLEANUP_REGENERABLE_FILES={files}\n"
+            f"REPO_CLEANUP_PROTECTED={protected}\n"
+        )
         self.deploy_ok("--all")
         assert_value_quoted(rendered_fragments(self.skills_dir / "alpha"), regenerable)
+        assert_value_quoted(rendered_fragments(self.skills_dir / "alpha"), files)
         assert_value_quoted(rendered_fragments(self.skills_dir / "alpha"), protected)
         from_bash = platform_support.run_tool([bash, forward(self.skills_dir / "alpha" / "run.sh")])
         from_pwsh = platform_support.run_tool([pwsh, *options])
         self.assertEqual((0, 0), (from_bash.returncode, from_pwsh.returncode), from_bash.output + from_pwsh.output)
+        # Each assertion names the spaced values themselves, which is how validation reads a run as covering them.
         self.assertEqual(
-            str([f"--regenerable={regenerable}", f"--protected={protected}", "target"]), from_bash.output.strip()
+            str([f"--regenerable={regenerable}", f"--regenerable-files={files}", f"--protected={protected}", "target"]),
+            from_bash.output.strip(),
         )
         self.assertEqual(
-            str([f"--regenerable={regenerable}", f"--protected={protected}", "target"]), from_pwsh.output.strip()
+            str([f"--regenerable={regenerable}", f"--regenerable-files={files}", f"--protected={protected}", "target"]),
+            from_pwsh.output.strip(),
         )
         if windows_powershell is not None:
-            self.assertEqual(str([f"--regenerable={regenerable}", f"--protected={protected}", "target"]), windows_run())
+            self.assertEqual(
+                str(
+                    [
+                        f"--regenerable={regenerable}",
+                        f"--regenerable-files={files}",
+                        f"--protected={protected}",
+                        "target",
+                    ]
+                ),
+                windows_run(),
+            )
 
     def test_rendered_bash_validates_and_executes_with_spaces(self) -> None:
         self.make_source_json()
