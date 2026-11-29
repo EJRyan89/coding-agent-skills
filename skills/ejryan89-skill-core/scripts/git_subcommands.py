@@ -57,7 +57,9 @@ def bash_git_subcommands(text: str, read_powershell: PowerShellReader) -> set[st
     `$'...'` string holding an escape is such a part, so `bash -c $'git push\\n'` reads no subcommand.
 
     Beyond what it reads: a here-document a shell reads as its script, as in `bash <<EOF`, `bash -s <<'EOF'`, or
-    `source /dev/stdin <<EOF`, is data, so a git command in its body goes unread. No script here writes one."""
+    `source /dev/stdin <<EOF`, is data, so a git command in its body goes unread; and a brace word that eval, a
+    shell's -c, a trap, or env -S runs, whose first alternative holds the program and a space, as
+    `eval {'git push',x}`, reads its script's first program as the literal `{git`. No script here writes either."""
     return {
         found
         for command in bash_syntax.simple_commands(text)

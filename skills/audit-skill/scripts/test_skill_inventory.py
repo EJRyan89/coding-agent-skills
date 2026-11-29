@@ -1400,7 +1400,7 @@ class ScanTests(TemporaryTestCase):
                 (1, [f"{unread}timeout --sig"]),
                 (2, ["source", "lib.sh"]),
                 (2, [f"{unread}source runs a file's commands"]),
-                (3, [f"{{git,x}}{git_subcommands.UNREAD_PART}", "push"]),
+                (3, [f"{{git,x}}{git_subcommands.UNREAD_PART}glob%", "push"]),
                 (4, ["timeout", "--signal", "TERM", "5", "git", "push"]),
                 (4, ["git", "push"]),
             ],

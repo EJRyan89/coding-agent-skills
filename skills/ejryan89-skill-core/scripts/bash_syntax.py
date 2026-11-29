@@ -381,6 +381,9 @@ EXPANDS_TO_WORDS = re.compile(r"[*?]|\[.*\]|\{[^{}]*(?:,|\.\.)[^{}]*\}")
 # What a quoted part or an expansion stands as where expands_to_words reads a word whole: a character that is no glob's
 # or brace expansion's.
 ORDINARY = "_"
+# What follows the unsettled marker command_words puts after a glob or brace word's text, so a reader tells that marker
+# apart from the one a substitution ending the word gives: one Bash word, free of quotes and metacharacters.
+GLOB_TAG = "glob%"
 # The builtins whose arguments Bash reads as assignments, so NAME=( ) among them is an array.
 DECLARATION_BUILTINS = frozenset({"alias", "declare", "eval", "export", "let", "local", "readonly", "typeset"})
 # The declaration builtins that assign the variable a NAME=value argument names, as Bash assigns one before a command.
@@ -2285,17 +2288,20 @@ def command_words(command: Simple, unsettled: str | None = None) -> list[str]:
     reads before the name, which run nothing; empty for a command of assignments and redirections alone. Given
     `unsettled`, each part whose text names only its form, FORM_ONLY, such as a substitution, is that text in its
     word instead, and a word Bash makes other words of, a glob or a brace expansion (expands_to_words), ends with
-    that text, for a reader that must not read the form's own text as a script or a word as the literal it is written
-    as. The word's own text stands before it, so a substitution in an array subscript, as `a['$(x)']`, stays where a
-    reader of subscripts finds it, and a script eval, a shell's -c, or a trap runs from such a word, as
-    `eval 'git push '*`, keeps its first program's name. A special parameter or a `${ }` expansion keeps its text."""
+    that text and GLOB_TAG, which a substitution's own marker never carries, for a reader that must not read the
+    form's own text as a script or a word as the literal it is written as. The word's own text stands before it, so a
+    substitution in an array subscript, as `a['$(x)']`, stays where a reader of subscripts finds it, and a script
+    eval, a shell's -c, or a trap runs from such a word, as `eval 'git push '*`, keeps its first program's name. A
+    special parameter or a `${ }` expansion keeps its text."""
     words = list(command.words)
     while words and words[0].assignment is not None:
         words.pop(0)
     if unsettled is None:
         return [word_text(word) for word in words]
     return [
-        unsettled_text(word, unsettled) + unsettled if expands_to_words(word) else unsettled_text(word, unsettled)
+        unsettled_text(word, unsettled) + unsettled + GLOB_TAG
+        if expands_to_words(word)
+        else unsettled_text(word, unsettled)
         for word in words
     ]
 

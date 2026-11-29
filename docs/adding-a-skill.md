@@ -335,8 +335,10 @@ pattern, and in a function's body, and never in a comment or a here-document's b
 substitutions of an unquoted one run. A script the grammar refuses, or whose `eval` or `-c` script or `trap` action it refuses, a
 PowerShell script's Bash `-c` script included, fails, naming the script: Bash runs the lines before a syntax error,
 so none of its git commands can be trusted as read. A here-document a shell reads as its script, as in `bash <<EOF`,
-`bash -s <<'EOF'`, or `source /dev/stdin <<EOF`, is read as data, so a git command in its body goes unread; no script
-here writes one. Nesting is bounded by Python's recursion limit, not a stated depth, so where deeply nested text stops
+`bash -s <<'EOF'`, or `source /dev/stdin <<EOF`, is read as data, so a git command in its body goes unread, and a
+brace word that eval, a shell's `-c`, a trap, or `env -S` runs, whose first alternative holds the program and a space,
+as `eval {'git push',x}` or `env -S {'git push',x}`, reads its script's first program as the literal `{git`; no
+script here writes either. Nesting is bounded by Python's recursion limit, not a stated depth, so where deeply nested text stops
 being read, more than a hundred levels of subshells or substitutions, depends on the caller's stack. Git, a shell, a wrapper, or `find` named by a path or with `.exe` is the program its file name
 names, matched as written in Bash, so `Git` is no git there, and in any case in PowerShell. One reader does it for validation and for audit-skill's
 runtime-support derivation, ejryan89-skill-core's `git_subcommands.py`, on the parser script in its

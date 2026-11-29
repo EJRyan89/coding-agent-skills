@@ -650,6 +650,9 @@ REFUSED_PROBES = [
     ("let", "let a['$(touch M)']=1", (3, 2)),
     ("printf", "printf -v a['$(touch M)'] x", PINNED_FROM_BASH),
     ("test", "test -v a['$(touch M)']", PINNED_FROM_BASH),
+    # A substitution that ends the value prints the rest of the compound assignment Bash then expands.
+    ("declare", "declare -a b='(1 '\"$(printf %s '$(touch M))')\"", (3, 2)),
+    ("declare", "declare -a b='(1 '\"`printf %s '$(touch M))'`\"", (3, 2)),
     # Bash drops a backslash and its line break as it reads the compound assignment's words.
     ("declare", "declare -a b='($\\\n(touch M))'", (3, 2)),
 ]
@@ -741,8 +744,8 @@ def test_a_declaration_with_no_quoted_compound_value_runs_nothing_hidden_and_is_
         ["declare", "-a", "a=(1 2)"],
         ["typeset", "-A", "h=([k]=v)"],
         # An element's value with no expansion, the marker a reader puts after a glob word following it.
-        ["declare", "-a", "b[0]=(1 2)%unread%"],
-        ["declare", "-a", "b[0]=(1 2)%unread%3%"],
+        ["declare", "-a", "b[0]=(1 2)%unread%glob%"],
+        ["declare", "-a", "b[0]=(1 2)%unread%3%glob%"],
         # A value a variable gives whole is read as data: a stated limit, a design question.
         ["declare", "-a", "b=$v"],
     ],
@@ -780,7 +783,10 @@ def test_a_builtin_use_that_runs_no_hidden_text_is_read(words: list[str]) -> Non
         (["readonly", "-a", "a=(%unread%)"], COMPOUND_REASON),
         (["export", "-a", "a=($v)"], COMPOUND_REASON),
         (["declare", "-a", "$n=($(x) 1)"], COMPOUND_REASON),
-        (["declare", "-a", "b=(1 $(x))%unread%"], COMPOUND_REASON),
+        (["declare", "-a", "b=(1 $(x))%unread%glob%"], COMPOUND_REASON),
+        # A substitution that ends the value may print a `)` and the words Bash expands, so its marker is read.
+        (["declare", "-a", "b=(1 %unread%"], COMPOUND_REASON),
+        (["declare", "-a", "b=(1 %unread%3%"], COMPOUND_REASON),
         (["declare", "-a", "a=($\\\n(x))"], COMPOUND_REASON),
     ],
 )

@@ -18,7 +18,7 @@ import re
 import shlex
 from collections.abc import Mapping
 
-from bash_syntax import ASSIGNING_BUILTINS
+from bash_syntax import ASSIGNING_BUILTINS, GLOB_TAG
 from executable_locator import program_name
 from option_reader import MACOS_ENV_LETTERS, OptionTable, option_refusal, option_table
 
@@ -186,9 +186,11 @@ COMPOUND_ASSIGNMENT = re.compile(r"\A(?:[^=\[]|\[[^\]]*\])*=\(")
 # a parameter, whose value Bash reads as the compound assignment's words and expands again, or a reader's marker for a
 # substitution (UNREAD_PART); a value holding none, as a quoted regex `(feat|fix)` or `(^|/)x$`, runs nothing.
 COMPOUND_EXPANSION = re.compile(r"\$[({A-Za-z_0-9@*#?$!-]|`|[<>]\(|" + re.escape(UNREAD_PART))
-# The marker a reader puts after a glob word's text, UNREAD_PART, or validation's placed form of it, UNREAD_PART, the
-# word's place, and `%`: it follows the word, as an element's `b[0]='(1)'` is, and stands for no part of its value.
-GLOB_MARKER = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?\Z")
+# The marker a reader puts after a glob or brace word's text, either UNREAD_PART or the command policy's placed form
+# (the marker, the word's place, and `%`), followed by bash_syntax's GLOB_TAG. It follows the word, as an element's
+# `b[0]='(1)'` is, and stands for no part of its value; a substitution that ends the word gives the marker without the
+# tag, which stays read.
+GLOB_MARKER = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?" + re.escape(GLOB_TAG) + r"\Z")
 # The builtins that run text no reader reads given one of these option letters, each with the letters and why.
 OPTION_RUNNERS = {
     **dict.fromkeys(("mapfile", "readarray"), ("C", "runs its -C callback in the shell itself")),

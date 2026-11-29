@@ -542,6 +542,9 @@ def test_a_glob_or_brace_word_is_read_as_one_the_text_does_not_settle(script: st
         ("declare -A h[k]='($(git push))'", {UNREAD_WORD}),
         ("declare -a 'b'[0]='($(git push))'", {UNREAD_WORD}),
         ("n=b; declare -a \"$n\"='($(git push) 1)'", {UNREAD_WORD}),
+        # A substitution that ends the value prints the rest of the compound assignment Bash then expands.
+        ("declare -a b='(1 '\"$(printf %s '$(git push))')\"", {UNREAD_WORD}),
+        ("declare -a b='(1 '\"`printf %s '$(git push))'`\"", {UNREAD_WORD}),
         # Bash drops a backslash and its line break as it reads the compound assignment's words.
         ("declare -a a='($\\\n(git push))'", {UNREAD_WORD}),
         ('env "$tool" push', {UNREAD_WORD}),
