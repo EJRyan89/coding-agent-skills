@@ -57,6 +57,7 @@ from review_config import (
 from review_documents import DOCUMENT_FORMATS, EXTRACTED_WHEN_TEXT, ExtractionRefused, document_format, extract
 from review_guard import ROLE_ID as SLUG
 from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, parse_json, read_diff
+from review_languages import LanguageError, suite_language_names
 from review_records import (
     FAILING_CONCLUSIONS,
     SUITE_PROFILE_PREFIX,
@@ -181,7 +182,15 @@ SPECIALIST_MANIFEST_KEYS = {
 # `design_pass` gives the generic reviewer, beside whoever else reviews them, the changed files the pull request
 # adds whose path its `include` matches and its `exclude` does not, for a design and ownership review of each new
 # type. The manifest's `exclude` says which added files are tests or are otherwise left out.
-OPTIONAL_SPECIALIST_MANIFEST_KEYS = {"uncovered", "finding_categories", "fallback_finding_category", "design_pass"}
+# `language_guidance` names the suite's languages, as `suite:<name>`, whose guidance its reviewers are given for the
+# changed files each reviews that the language's patterns match (`review_languages`); without it they are given none.
+OPTIONAL_SPECIALIST_MANIFEST_KEYS = {
+    "uncovered",
+    "finding_categories",
+    "fallback_finding_category",
+    "design_pass",
+    "language_guidance",
+}
 FINDING_CATEGORY_MAXIMUM_LENGTH = 60
 UNCOVERED_POLICIES = ("review", "ignore")
 SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources", "when"}
@@ -498,7 +507,7 @@ def _regex_list(value: Any, field: str, *, required: bool) -> list[str]:
     for index, pattern in enumerate(patterns):
         try:
             re.compile(pattern)
-        except re.error as exc:
+        except (re.error, OverflowError, RecursionError) as exc:
             raise RuntimeContractError(f"{field}[{index}] is not a valid regular expression: {exc}") from exc
     return patterns
 
@@ -742,6 +751,11 @@ def _normalized_specialists_manifest(value: dict[str, Any]) -> dict[str, Any]:
             "include": _regex_list(design["include"], f"{root}.design_pass.include", required=True),
             "exclude": _regex_list(design.get("exclude", []), f"{root}.design_pass.exclude", required=False),
         }
+    # Null, as for design_pass, validates to an absent key: the manifest opts into no language.
+    if value.get("language_guidance") is None:
+        normalized.pop("language_guidance", None)
+    else:
+        normalized["language_guidance"] = _language_guidance(value["language_guidance"], f"{root}.language_guidance")
     # A file has one role, so one purpose and one source: a guideline that is also a shared resource would be read
     # from the base for one and the trusted ref for the other. A list that names a file twice is a mistake.
     roles = [set(role) for role in _specialists_manifest_roles(normalized)]
@@ -750,6 +764,24 @@ def _normalized_specialists_manifest(value: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeContractError("Adapter declares a file more than once")
     _refuse_reserved_paths(declared_reviewer_files(normalized))
     return normalized
+
+
+def _language_guidance(value: Any, field: str) -> list[str]:
+    """A manifest's `language_guidance`: distinct `suite:<name>` references to languages the suite ships, from a fixed
+    catalogue (the suite's language map), never a path, so a manifest reaches no other file through one."""
+    names = READ.array(value, field, READ.string, nonempty=True)
+    if len(set(names)) != len(names):
+        raise RuntimeContractError(f"{field} names a language twice")
+    try:
+        shipped = suite_language_names()
+    except LanguageError as exc:
+        raise RuntimeContractError(f"{field} cannot be checked: {exc}") from exc
+    for index, name in enumerate(names):
+        if name not in shipped:
+            raise RuntimeContractError(
+                f"{field}[{index}] names no language the suite ships: {name!r}; the suite ships {', '.join(shipped)}"
+            )
+    return names
 
 
 def _validate_finding_categories(categories: Any) -> None:

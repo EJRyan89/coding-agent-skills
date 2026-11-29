@@ -31,6 +31,7 @@ from review_hosts import (
     write_outcome,
 )
 from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, atomic_write_text, read_diff, read_json
+from review_languages import LanguageError, verify_guidance
 from review_operation import prior_severities
 from review_records import RecordError, validate_adapter_result
 from review_run import (
@@ -74,6 +75,7 @@ from text_lines import program_lines
 # json_writer, as of a name a lone surrogate holds, included.
 REVIEWER_REFUSALS: tuple[type[Exception], ...] = (
     SpecialistError,
+    LanguageError,
     RuntimeContractError,
     PersistenceError,
     OSError,
@@ -93,15 +95,19 @@ def verify_reviewer(state: RunState) -> None:
     whenever a generic role is planned, alone or beside specialists, must still have the hash prepare recorded. The
     hashes the record will name must then be the materialization's and that one. A file changed, added, or gone since
     prepare fails the pull request with nothing recorded, as an inline run's seal does, naming a changed or missing
-    file, and an added one for a specialists reviewer; an entrypoint reviewer's check names no added file. A run
-    prepared before the hashes were recorded, whose record names none, is held to its files alone.
+    file, and an added one for a specialists reviewer; an entrypoint reviewer's check names no added file. Each
+    language guidance file a prompt embeds is held to the hash prepare recorded for it the same way. A run prepared
+    before the hashes were recorded, whose record names none, is held to its files alone.
     """
     selector = state["selector"]
     recorded = state["adapter"].get("source_hashes")
     generic = GENERIC_SPECIALIST in {role["id"] for role in state["roles"]}
+    languages = state.get("language_guidance", {})
     try:
         if generic and recorded is not None:
             verify_generic_instructions(recorded)
+        if languages:
+            verify_guidance(recorded or {}, languages)
         materialized = _materialized_hashes(state)
     except REVIEWER_REFUSALS as exc:
         raise PipelineError(f"{selector}: the reviewer is not what prepare materialized: {exc}") from exc
@@ -109,6 +115,8 @@ def verify_reviewer(state: RunState) -> None:
         return
     if generic:  # just checked against the file the role follows
         materialized[GENERIC_INSTRUCTIONS_KEY] = recorded[GENERIC_INSTRUCTIONS_KEY]
+    for reference in languages:  # each just checked against the file its prompt embeds
+        materialized[reference] = recorded[reference]
     differing = sorted(
         path for path in materialized.keys() | recorded.keys() if materialized.get(path) != recorded.get(path)
     )

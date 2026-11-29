@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "repository": "example/backups",
+  "number": 1,
+  "title": "Ship every archive at once and name archives by host",
+  "base_ref": "main",
+  "head_ref": "ship-all",
+  "threads": []
+}

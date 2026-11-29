@@ -156,6 +156,7 @@ def _expected() -> dict[str, Any]:
         "model_names": {},
         "unread_source_lines": 200,
         "local_mirror_root": None,
+        "language_guidance_root": None,
         "verdict_policy": {"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3},
         "dashboard": {
             # Pinned contract values: the default markers docs/code-review-operations-contract.md states, which users'
@@ -213,6 +214,7 @@ def _full_config() -> dict[str, Any]:
         },
         "archive_root": native("C:/reviews/archive/"),
         "local_mirror_root": native("C:\\mirror"),
+        "language_guidance_root": native("C:/guidance/"),
         "summary_root": native("C:\\reviews\\summaries"),
         "dashboard_file": native("C:\\notes\\..\\reviews\\dashboard.md"),
         "github_login": "octo-cat",
@@ -307,6 +309,7 @@ def _full_expected() -> dict[str, Any]:
         },
         "archive_root": native("C:\\reviews\\archive"),
         "local_mirror_root": native("C:\\mirror"),
+        "language_guidance_root": native("C:\\guidance"),
         "summary_root": native("C:\\reviews\\summaries"),
         "dashboard_file": native("C:\\reviews\\dashboard.md"),
         "github_login": "octo-cat",
@@ -702,12 +705,14 @@ ACCEPTED: list[tuple[str, Mutation, Mutation]] = [
             _set(("summary_root",), native("d:\\x\\.\\y\\")),
             _set(("dashboard_file",), native("C:\\r\\\\d.md")),
             _set(("local_mirror_root",), native("E:/m")),
+            _set(("language_guidance_root",), native("E:/g/./h/")),
         ),
         _chain(
             _set(("archive_root",), native("C:\\b")),
             _set(("summary_root",), native("d:\\x\\y")),
             _set(("dashboard_file",), native("C:\\r\\d.md")),
             _set(("local_mirror_root",), native("E:\\m")),
+            _set(("language_guidance_root",), native("E:\\g\\h")),
         ),
     ),
     ("github_login kept as written", _set(("github_login",), " x "), _set(("github_login",), " x ")),
@@ -2135,6 +2140,12 @@ STAGES: list[Case] = [
     ),
     ("archive_root", _set(("archive_root",), "relative"), C, f"archive_root must be {ABSOLUTE_PATH}"),
     (
+        "archive_root holding NUL",
+        _set(("archive_root",), native("C:\\arch\x00ive")),
+        C,
+        "archive_root must not hold a NUL character",
+    ),
+    (
         "local_mirror_root not a string",
         _set(("local_mirror_root",), 1),
         F,
@@ -2145,6 +2156,25 @@ STAGES: list[Case] = [
         _set(("local_mirror_root",), "relative"),
         C,
         f"local_mirror_root must be {ABSOLUTE_PATH}",
+    ),
+    (
+        "language_guidance_root not a string",
+        _set(("language_guidance_root",), 1),
+        F,
+        "config.language_guidance_root must be a non-empty string or null, found integer 1",
+    ),
+    (
+        "language_guidance_root",
+        _set(("language_guidance_root",), "relative"),
+        C,
+        f"language_guidance_root must be {ABSOLUTE_PATH}",
+    ),
+    # No file system names a path holding NUL, so every later open of it would raise ValueError, not a refusal.
+    (
+        "language_guidance_root holding NUL",
+        _set(("language_guidance_root",), native("C:\\guid\x00ance")),
+        C,
+        "language_guidance_root must not hold a NUL character",
     ),
     (
         "summary_root not a string",
@@ -2398,6 +2428,7 @@ class ConfigValidationTests(unittest.TestCase):
                 "model_names",
                 "unread_source_lines",
                 "local_mirror_root",
+                "language_guidance_root",
                 "verdict_policy",
                 "dashboard",
             ],
