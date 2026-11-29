@@ -139,7 +139,9 @@ EOF
 # real one does, and check names that commit and the pin, or prints $FAKE_CHECK_OUTPUT when it is set, prints
 # $FAKE_CHECK_STDERR to stderr, as the real one prints its errors, when it is set, sends the update that started it TERM
 # when $FAKE_CHECK_TERM is set, records $FAKE_CHECK_THEN_PIN as the pin after it answers, as a user pinning in another
-# session then would, and exits with $FAKE_CHECK_EXIT. Like the real one, it refuses to replace a recorded pin without
+# session then would, and exits with $FAKE_CHECK_EXIT. With $FAKE_DEPLOY_WITHOUT_UNPIN_RELEASE set it stands for a
+# deployer from before --unpin-release and refuses that option as a usage error, exit 2, before anything else, as
+# argparse refuses an unknown option. Like the real one, it refuses to replace a recorded pin without
 # --unpin, but for one whose ref is the full name of a release tag naming its commit, which --at or --unpin-release
 # replaces, and with --at, a pin at the commit --at names. The record stands for the manifest in the home, which the
 # real one reads wherever it runs from, so it is the file $FAKE_DEPLOY_RECORD names, which run_subject sets to the
@@ -178,6 +180,9 @@ if arguments == ["check"]:
         update = subprocess.run(["ps", "-o", "ppid=", "-p", str(os.getppid())], capture_output=True, text=True, check=True)
         os.kill(int(update.stdout.strip()), signal.SIGTERM)
     raise SystemExit(int(os.environ.get("FAKE_CHECK_EXIT", "0")))
+if os.environ.get("FAKE_DEPLOY_WITHOUT_UNPIN_RELEASE") and "--unpin-release" in arguments:
+    print("\nERROR: unrecognized arguments: --unpin-release", file=sys.stderr)
+    raise SystemExit(2)
 if os.environ.get("FAKE_DEPLOY_MOVE"):
     os.rename(os.environ["FAKE_DEPLOY_MOVE"], os.environ["FAKE_DEPLOY_MOVE"] + ".bak")
 print("fake deploy ran")

@@ -167,6 +167,22 @@ expect_deployed "user pin made after check" "--all --unpin-release"
 [ "$(recorded_line 1)" = "$RELEASE_COMMIT" ] || fail "user pin made after check: deployed $(recorded_line 1)"
 [ "$(recorded_line 2)" = "v4.2.0" ] || fail "user pin made after check: the pin is $(recorded_line 2)"
 
+# A deployer from before --unpin-release, which the update never meets over its own pin, since that pin's release
+# carried the update script that passes the option and main only moves past it, refuses the option as a usage error
+# before it reads anything: the update ends with DEPLOY_FAILED 2, deploys once, never retries with --unpin, and the
+# pin stays.
+begin_case 'deployer without --unpin-release'
+printf '%s\nrefs/tags/v4.2.0\n' "$RELEASE_COMMIT" >"$CLONE/.fake-deployed"
+FAKE_DEPLOY_WITHOUT_UNPIN_RELEASE=1 run_subject "$CLONE" main
+expect_status 1 "deployer without --unpin-release"
+[ "${OUTPUT##*$'\n'}" = "DEPLOY_FAILED 2" ] ||
+  fail "deployer without --unpin-release: expected DEPLOY_FAILED 2 last, got: $OUTPUT"
+grep -q -x -F -e "ERROR: unrecognized arguments: --unpin-release" "$FIXTURE/stderr" ||
+  fail "deployer without --unpin-release: the deployer's refusal not shown: $(<"$FIXTURE/stderr")"
+expect_deployed "deployer without --unpin-release" "--all --unpin-release"
+[ "$(recorded_line 2)" = "refs/tags/v4.2.0" ] ||
+  fail "deployer without --unpin-release: the pin is $(recorded_line 2)"
+
 # What the interpreter writes to stderr on a good run, here PYTHONVERBOSE's import lines, is never read as a Python
 # helper's answer: private_folder.py's, remote_refs.py's, and release_tags.py's for the release reaching a commit, the
 # releases naming the update's own pin, and the comparison of two releases.

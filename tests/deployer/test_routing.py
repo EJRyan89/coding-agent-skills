@@ -168,6 +168,7 @@ class DeployUsageErrorTests(DeployerTestCase):
             (("--uninstall", "--migrate-from", ""), "ERROR: --uninstall cannot be combined with --migrate-from"),
             (("--at", "v1.0.0", "--migrate-from", ""), "ERROR: --at cannot be combined with --migrate-from"),
             (("--unpin", "--migrate-from", ""), "ERROR: --unpin cannot be combined with --migrate-from"),
+            (("--unpin-release", "--at", "v1.0.0"), "ERROR: --unpin-release cannot be combined with --at"),
             (("--unpin-release", "--unpin"), "ERROR: --unpin-release cannot be combined with --unpin"),
             (
                 ("--unpin-release", "--migrate-from", ""),

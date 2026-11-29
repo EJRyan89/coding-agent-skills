@@ -517,8 +517,11 @@ class DeployAtTests(DeployerTestCase):
         self.assertEqual((self.release, "refs/tags/v1.0.0"), (entry["source_commit"], entry["source_ref"]))
         self.assertFalse((canary / ".claude" / "skills" / "beta").exists())
 
-    def test_unpin_release_cannot_be_combined_with_unpin_or_migrate_from(self) -> None:
+    def test_unpin_release_cannot_be_combined_with_at_unpin_or_migrate_from(self) -> None:
+        # --at already moves the update's own release pin and no other, and --unpin replaces every pin, so beside
+        # either the option would mean nothing; it is refused rather than ignored.
         for other, arguments in (
+            ("--at", ("--all", "--at", "v1.0.0")),
             ("--unpin", ("--all", "--unpin")),
             ("--migrate-from", ("--migrate-from", "old/skills")),
         ):

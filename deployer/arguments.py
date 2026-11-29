@@ -200,14 +200,15 @@ def _parse(arguments: list[str]) -> argparse.Namespace:
 
 # The deploy options each one refuses beside it, in the order they are checked. --migrate-from only moves ownership
 # and returns, so an option that selects, previews, or replaces items would otherwise be silently ignored with it, and
-# --uninstall selects nothing, so it has nothing to select more of or to replace.
+# --uninstall selects nothing, so it has nothing to select more of or to replace. --unpin-release is for a run without
+# --at, since --at already moves the update's own release pin and no other, and --unpin replaces every pin.
 _EXCLUSIVE = (
     ("--migrate-from", ("--dry-run", "--all", "--include", "--force", "--force-item")),
     ("--uninstall", ("--all", "--include", "--force", "--force-item", "--migrate-from")),
     ("--canary-home", ("--dry-run", "--migrate-from", "--take-over-source")),
     ("--at", ("--migrate-from",)),
     ("--unpin", ("--migrate-from",)),
-    ("--unpin-release", ("--unpin", "--migrate-from")),
+    ("--unpin-release", ("--at", "--unpin", "--migrate-from")),
 )
 
 
