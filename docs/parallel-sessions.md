@@ -123,6 +123,18 @@ would merge into `main`: one from a fork or any other repository, or onto anothe
 and never armed, judged, updated, or rerun, so it merges only when the maintainer merges it. A script rather than a prompt repeats these steps, so neither session spends its context on
 them, and the orchestrator keeps its own for the decisions.
 
+The orchestrator plans work in rounds, a line of work per session. It takes issues in this order: those labeled
+`requested`, which the maintainer asked for, then defects a user meets, then infrastructure, the validation policies
+and tools no user meets; and each round keeps one line for infrastructure, so it never slides. A line takes several
+related issues in one component as one pull request, each named on its own `Closes #<number>` line, when the batch is
+mechanical or shares one design; a design choice in it is planned first under the
+[size gate](implementing-changes.md#size-gate). A trust-boundary fix is never batched with unrelated changes. Each
+batch has one narrow adversarial recheck, and anything it finds beyond a regression or the pull request's own promises
+is filed rather than held. After each merge only the next pull request ready to merge is brought up to date with
+`main`, as the shepherd's tick does, since every other update starts a run the next merge cancels. When a round's pull
+requests have merged, the [outside review](releasing.md#outside-review) reads its merged diff.
+[Decisions](design.md#decisions) gives the reasons.
+
 Each tick also checks the pre-merge review, which is report-only. For each admitted pull request in step, not in
 conflict, and with a check neither red nor missing, the script reads the machine's code-review archive for its latest
 `review-repository` review and applies `review-prs`'s own rule. A review covers the pull request at the head and the
