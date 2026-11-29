@@ -21,7 +21,6 @@ from review_config import (
     ConfigurationError,
     check_local_manifest,
     default_config_path,
-    higher_effort,
     load_config,
     reviewer_root_commit,
     validate_repository_identity,
@@ -62,6 +61,7 @@ from review_specialists import (
     evaluate_condition,
     ignores_uncovered,
     parse_unified_diff,
+    raised_effort,
     renamed_from,
     route,
     size_effort,
@@ -708,15 +708,17 @@ def _routing_lines(
         model = None if model == "inherit" else model
         # The effort a Workflow agent would start on, as `workflow` resolves it, raised as prepare raises it for a
         # change its size effort names; null leaves the session's.
-        effort = specialists[identity].get("effort") or routing.default_effort
-        raised = size_effort(specialists[identity], files, routing.diff)
-        effort = effort if raised is None else higher_effort(effort, raised)
+        effort, effort_note = raised_effort(
+            identity,
+            specialists[identity].get("effort") or routing.default_effort,
+            size_effort(specialists[identity], files, routing.diff),
+        )
         lines.append(
             f"ROUTE {identity} files={len(files)}"
             + (f" model={model}" if model else "")
             + (f" effort={effort}" if effort else "")
         )
-        lines.extend([f"NOTE {note}"] if note else [])
+        lines.extend(f"NOTE {text}" for text in (note, effort_note) if text)
     outside = uncovered(manifest, changed, renamed)
     if len(outside) == len(changed):
         lines.append(f"GENERIC files={len(changed)} (no specialist matched; the generic reviewer reviews it)")

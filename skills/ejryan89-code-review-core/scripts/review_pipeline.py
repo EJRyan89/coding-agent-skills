@@ -75,7 +75,7 @@ from review_batches import (
     worked_by_subagents,
 )
 from review_canary import fixture_change, read_fixture_pull, validate_prior_record
-from review_config import default_config_path, higher_effort, load_config
+from review_config import default_config_path, load_config
 from review_dispatch import (
     MAX_WAIT_SECONDS,
     SCRIPT_BEGIN,
@@ -193,6 +193,7 @@ from review_specialists import (
     build_plan,
     generic_instructions_hashes,
     parse_unified_diff,
+    raised_effort,
     renamed_from,
     render_entrypoint_prompt,
     reviewer_models,
@@ -463,18 +464,20 @@ def _write_roles(
     )
     roles: list[RunRole] = []
     for planned in plan["roles"]:
+        # A size effort raises the effort the role would start at without it, the specialist's else the
+        # configuration's, and never lowers it; a role with neither keeps the session's, which a note explains.
+        effort, note = (
+            (planned["effort"], None)
+            if "size_effort" not in planned
+            else raised_effort(planned["id"], planned["effort"] or defaults.effort, planned["size_effort"])
+        )
+        notes.extend([note] if note else [])
         role: RunRole = {
             "id": planned["id"],
             "prompt_file": planned["prompt_file"],
             "result_file": planned["result_file"],
             "model": planned["model"],
-            # A size effort raises the effort the role would start at without it, the specialist's else the
-            # configuration's, and never lowers it.
-            "effort": (
-                planned["effort"]
-                if "size_effort" not in planned
-                else higher_effort(planned["effort"] or defaults.effort, planned["size_effort"])
-            ),
+            "effort": effort,
         }
         if "reads" in planned:
             role["reads"] = planned["reads"]

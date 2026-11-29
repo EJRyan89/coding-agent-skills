@@ -178,11 +178,8 @@ DASHBOARD_AI_REVIEW_STATES = (
 )
 
 
-def higher_effort(base: str | None, raised: str) -> str:
-    """The higher of two efforts REVIEWER_EFFORT_ORDER ranks: `raised`, unless `base` ranks above it. A `base` of None,
-    the session's effort, which no setting names, gives way to `raised`."""
-    if base is None:
-        return raised
+def higher_effort(base: str, raised: str) -> str:
+    """The higher of two efforts REVIEWER_EFFORT_ORDER ranks: `raised`, unless `base` ranks above it."""
     return max(base, raised, key=REVIEWER_EFFORT_ORDER.index)
 
 

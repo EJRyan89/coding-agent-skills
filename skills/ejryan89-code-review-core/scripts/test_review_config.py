@@ -1243,9 +1243,8 @@ class EffortOrderTests(unittest.TestCase):
         self.assertEqual(("low", "medium", "high", "xhigh", "max"), review_config.REVIEWER_EFFORT_ORDER)
         self.assertEqual({"low", "medium", "high", "xhigh", "max"}, review_config.REVIEWER_EFFORTS)
 
-    def test_the_higher_effort_wins_and_none_gives_way(self) -> None:
+    def test_the_higher_effort_wins(self) -> None:
         for base, raised, expected in (
-            (None, "high", "high"),
             ("low", "max", "max"),
             ("xhigh", "high", "xhigh"),
             ("medium", "medium", "medium"),

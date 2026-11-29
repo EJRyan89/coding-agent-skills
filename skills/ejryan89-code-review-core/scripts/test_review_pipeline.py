@@ -3804,13 +3804,13 @@ class ProfileModelTests(PipelineFixture):
         return trusted
 
     def reviewed_efforts(
-        self, effort: str | None, size_effort: dict[str, Any]
+        self, effort: str | None, size_effort: dict[str, Any], configured: str | None = "high"
     ) -> tuple[list[str], dict[str, str | None]]:
-        """Prepare, check, and finalize a review whose python specialist has this effort and size effort, under a
-        configured reviewer_effort of high: prepare's EFFORT lines, and the effort each reviewer's record names."""
+        """Prepare, check, and finalize a review whose python specialist has this effort and size effort, under this
+        configured reviewer_effort: prepare's EFFORT and NOTE lines, and the effort each reviewer's record names."""
         self.trusted_profile("", effort=effort, size_effort=size_effort)
         config = json.loads(self.config_path.read_text(encoding="utf-8"))
-        write_config({**config, "reviewer_effort": "high"}, self.config_path)
+        write_config({**config, "reviewer_effort": configured}, self.config_path)
         code, out, err = self.run_main("prepare", "--pull", SELECTOR)
         self.assertEqual(0, code, err)
         lines = out.splitlines()
@@ -3827,7 +3827,7 @@ class ProfileModelTests(PipelineFixture):
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
         reviewers = archived_record(self.archive, 12)["review"]["reviewers"]
-        return [line for line in lines if line.startswith("EFFORT ")], {
+        return [line for line in lines if line.startswith(("EFFORT ", "NOTE "))], {
             reviewer["id"]: reviewer.get("effort") for reviewer in reviewers
         }
 
@@ -3863,6 +3863,25 @@ class ProfileModelTests(PipelineFixture):
         self.assertEqual([f"EFFORT {SELECTOR} python-review high", f"EFFORT {SELECTOR} generic-review high"], efforts)
         self.assertEqual({"python-review": "high", "generic-review": "high"}, recorded)
         self.assertEqual("ROUTE python-review files=2 effort=high", self.route_line())
+
+    def test_a_size_effort_with_no_effort_to_raise_leaves_the_session_s_and_says_why(self) -> None:
+        # With neither the specialist's effort nor reviewer_effort, a reviewer starts at the session's effort, which
+        # no setting ranks. A size effort of low might lower it, so it is left out, and prepare and validate-reviewer
+        # each say why.
+        self.push({"app/report.py": "".join(f"VALUE_{number} = {number}\n" for number in range(30))})
+        efforts, recorded = self.reviewed_efforts(None, {"added_lines": 1, "effort": "low"}, configured=None)
+        note = (
+            "python-review passes its size effort's threshold, but neither its specialist's effort nor "
+            "reviewer_effort names an effort for it to raise, so it starts at the session's effort rather than low, "
+            "which might lower it"
+        )
+        self.assertEqual([f"NOTE {SELECTOR} {note}"], efforts)
+        self.assertEqual({"python-review": None, "generic-review": None}, recorded)
+        code, out, err = self.run_main("validate-reviewer", "--repository", REPOSITORY, "--pull", "12")
+        self.assertEqual(0, code, err)
+        lines = out.splitlines()
+        route = lines.index("ROUTE python-review files=2")
+        self.assertEqual(f"NOTE {note}", lines[route + 1])
 
     def test_the_manifest_model_and_effort_win_for_that_specialist(self) -> None:
         # Settings for one specialist beat general ones: the manifest's model beats the profile's, and its effort

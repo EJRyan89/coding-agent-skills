@@ -31,7 +31,7 @@ from diff_paths import HUNK_HEADER, DiffPathError, header_path, unquote
 from flat_text import LINE_UNSAFE
 from job_tree import TreeNotEnded, process_tree
 from review_analyzers import inventory, tool_names
-from review_config import MODEL_ALIASES, safe_repository_path
+from review_config import MODEL_ALIASES, higher_effort, safe_repository_path
 from review_io import (
     CONTENT_ERRORS,
     PersistenceError,
@@ -559,6 +559,24 @@ def route(
                 continue
         routes[specialist["id"]] = matched
     return routes
+
+
+def raised_effort(identity: str, base: str | None, raised: str | None) -> tuple[str | None, str | None]:
+    """The effort a role starts at, from `base`, the effort it starts at without a size effort (its specialist's, else
+    the configuration's `reviewer_effort`), and `raised`, its size effort for this change when it passes one; and a
+    note when the size effort is not applied.
+
+    A size effort only raises a named effort. With no `base`, the role starts at the session's effort, which no
+    setting ranks, so the size effort is left out, as one that might lower it, and the note says so."""
+    if raised is None:
+        return base, None
+    if base is None:
+        return None, (
+            f"{identity} passes its size effort's threshold, but neither its specialist's effort nor reviewer_effort "
+            f"names an effort for it to raise, so it starts at the session's effort rather than {raised}, which might "
+            "lower it"
+        )
+    return higher_effort(base, raised), None
 
 
 def size_effort(specialist: dict[str, Any], files: Sequence[str], diff: Mapping[str, dict[str, Any]]) -> str | None:

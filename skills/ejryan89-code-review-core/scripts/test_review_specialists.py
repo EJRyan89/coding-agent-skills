@@ -276,6 +276,22 @@ class ManifestTests(unittest.TestCase):
         self.assertIsNone(effort(either, ["src/a.cs", "src/Big.cs"]))
         self.assertIsNone(effort(None, ["src/a.cs", "src/New.cs", "src/Big.cs"]))
 
+    def test_a_size_effort_raises_a_named_effort_and_is_left_out_where_none_is_named(self) -> None:
+        # A size effort only raises: it never lowers a base, and with no base, the session's effort, which no setting
+        # ranks, it is left out with a note rather than applied as an effort that might be lower.
+        self.assertEqual(("high", None), rs.raised_effort("api-review", "high", None))
+        self.assertEqual((None, None), rs.raised_effort("api-review", None, None))
+        self.assertEqual(("xhigh", None), rs.raised_effort("api-review", "low", "xhigh"))
+        self.assertEqual(("max", None), rs.raised_effort("api-review", "max", "medium"))
+        effort, note = rs.raised_effort("api-review", None, "max")
+        self.assertIsNone(effort)
+        self.assertEqual(
+            "api-review passes its size effort's threshold, but neither its specialist's effort nor reviewer_effort "
+            "names an effort for it to raise, so it starts at the session's effort rather than max, which might lower "
+            "it",
+            note,
+        )
+
     def test_title_types_and_inputs_are_kept_only_when_given_each_in_its_catalogue_s_order(self) -> None:
         def specialist(**settings: object) -> dict[str, Any]:
             given = manifest()
