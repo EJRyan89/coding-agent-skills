@@ -52,7 +52,9 @@ def bash_git_subcommands(text: str, read_powershell: PowerShellReader) -> set[st
     action runs: Bash runs the lines before a syntax error, so a reader that guessed at such a script could miss a git
     command it runs. A part of a word only running settles, such as a substitution, is UNREAD_PART where it stands: one
     word in the script eval, a shell's -c, or a trap's action runs, so `eval "git push $(x)"` reads push and `eval
-    "$(ssh-agent -s)"` reads nothing, and a git subcommand holding it is UNREAD_WORD, one that may be any. An ANSI-C
+    "$(ssh-agent -s)"` reads nothing, and a git subcommand holding it is UNREAD_WORD, one that may be any. So is a
+    word Bash makes other words of, a glob or a brace expansion, as in `git {push,x}` or `git pu?h`, and a command
+    whose program's word is one (command_git_subcommands) is UNREAD_WORD itself. An ANSI-C
     `$'...'` string holding an escape is such a part, so `bash -c $'git push\\n'` reads no subcommand.
 
     Beyond what it reads: a here-document a shell reads as its script, as in `bash <<EOF`, `bash -s <<'EOF'`, or
@@ -60,8 +62,18 @@ def bash_git_subcommands(text: str, read_powershell: PowerShellReader) -> set[st
     return {
         found
         for command in bash_syntax.simple_commands(text)
-        for found in program_git_subcommands(bash_syntax.command_words(command, UNREAD_PART), read_powershell)
+        for found in command_git_subcommands(command, read_powershell)
     }
+
+
+def command_git_subcommands(command: bash_syntax.Simple, read_powershell: PowerShellReader) -> set[str]:
+    """The git subcommands one simple command runs, as program_git_subcommands reads its words, each part only running
+    settles UNREAD_PART; a command whose program's word is a glob or a brace expansion, which Bash makes other words
+    of (bash_syntax.expands_to_words), as `{git,x} push`, may be git running any subcommand, so it is UNREAD_WORD."""
+    program = bash_syntax.program_word(command)
+    if program is not None and bash_syntax.expands_to_words(program):
+        return {UNREAD_WORD}
+    return program_git_subcommands(bash_syntax.command_words(command, UNREAD_PART), read_powershell)
 
 
 def powershell_git_subcommands(commands: Iterable[Sequence[str]], read_powershell: PowerShellReader) -> set[str]:
@@ -103,8 +115,11 @@ def program_git_subcommands(words: list[str], read_powershell: PowerShellReader)
     """The git subcommand a simple command runs, given its words from its program's name, each part only running
     settles as UNREAD_PART, a PowerShell command's as bash_word renders it: git's own, or one each wrapper of
     command_wrappers' catalogue, find's actions, eval, a shell's -c script, a trap's action, which Bash runs as eval
-    runs its script, or a PowerShell start-up's script runs. A -c script or a trap action that is UNREAD_PART alone
-    runs nothing this can read."""
+    runs its script, or a PowerShell start-up's script runs. A command whose program command_wrappers.unwrapped
+    cannot read, UNREAD_PROGRAM, as `timeout --sig TERM 5 git push` or `source lib.sh`, and a program a wrapper or
+    find's action runs that no literal names (names_no_program), as `env "$tool" push`, may be git running any
+    subcommand, so each is UNREAD_WORD. A -c script or a trap action that is UNREAD_PART alone runs nothing this can
+    read, and so does a command whose own program no literal names, as `"$tool" push`."""
     while words:
         head, rest = words[0], words[1:]
         name = bash_program(head)
@@ -130,12 +145,23 @@ def program_git_subcommands(words: list[str], read_powershell: PowerShellReader)
             return {
                 found
                 for action in command_wrappers.find_actions(rest)
-                for found in program_git_subcommands(action, read_powershell)
+                for found in (
+                    {UNREAD_WORD} if names_no_program(action[0]) else program_git_subcommands(action, read_powershell)
+                )
             }
         words = command_wrappers.unwrapped([name, *rest])
-        if words and words[0].startswith(command_wrappers.UNREAD_PROGRAM):
-            return set()
+        # A program command_wrappers cannot read, or one a wrapper runs that no literal names, may be git running any
+        # subcommand.
+        if words and (words[0].startswith(command_wrappers.UNREAD_PROGRAM) or names_no_program(words[0])):
+            return {UNREAD_WORD}
     return set()
+
+
+def names_no_program(word: str) -> bool:
+    """Whether a program's word, as program_git_subcommands is given it, is no literal: it holds a parameter's `$`, a
+    backquote, or UNREAD_PART, a part only running settles, as validation's command policy reads a wrapper's
+    program."""
+    return "$" in word or "`" in word or UNREAD_PART in word
 
 
 def startup_git_subcommands(program: str, words: list[str], read_powershell: PowerShellReader) -> set[str]:

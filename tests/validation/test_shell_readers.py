@@ -1412,3 +1412,37 @@ def test_a_word_whose_part_the_grammar_keeps_no_text_of_is_read_as_written() -> 
         parts = word.assignment.value if word.assignment is not None else None
         expected = word.raw if parts is None else word.raw.partition("=")[2]
         assert skill_scripts._word_text(word, parts) == expected, text
+
+
+# A glob or a brace expansion names the programs Bash makes of it, as `{git,x}` runs git, so a program's word that is
+# one, or a wrapper's, is a program the policy cannot read; quoted, the word is the literal it spells, read as written.
+@pytest.mark.parametrize(
+    ("script", "program"),
+    [
+        ("{git,x} push", "{git,x}"),
+        ('{git,"x"} push', '{git,"x"}'),
+        ("A=1 gi? push", "gi?"),
+        ("xargs gi? push", "gi?"),
+        ("env {git,x} push", "{git,x}"),
+        ('eval "g[i]t push"', "g[i]t"),
+    ],
+)
+def test_a_program_word_bash_makes_other_words_of_is_one_the_policy_cannot_read(script: str, program: str) -> None:
+    assert f"{UNREAD_PROGRAM}{program}" in shell_commands(script)
+
+
+@pytest.mark.parametrize(
+    ("script", "read"),
+    [("'{git,x}' push", set()), ("git {push,x}", {"git"}), ("xargs git push", {"xargs", "git"})],
+)
+def test_a_quoted_glob_or_brace_program_and_a_glob_operand_are_read_as_written(script: str, read: set[str]) -> None:
+    assert shell_commands(script) == read
+
+
+# A declaration builtin's value whose text opens with `(`, quoted or from a variable, is a compound assignment Bash
+# expands, so the declaration is a program the policy cannot read; an unquoted array is the grammar's to read.
+def test_a_declaration_whose_quoted_value_spells_a_compound_assignment_is_a_program_the_policy_cannot_read() -> None:
+    reason = "expands each word of a compound assignment a quoted value spells"
+    assert f"{UNREAD_PROGRAM}declare {reason}" in shell_commands("declare -a a='($(git push) 1)'")
+    assert f"{UNREAD_PROGRAM}local {reason}" in shell_commands('f() { local -a a="($v)"; }')
+    assert shell_commands("declare -a a=($(date) 1)") == {"declare", "date"}

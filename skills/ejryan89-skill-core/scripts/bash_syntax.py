@@ -142,9 +142,8 @@ checks for quoting. Where they differ is a limit stated here and pinned there:
   declaration that gives no value, a `{NAME}>` redirection, `read`, `printf -v`, a loop, a name reference, or an
   arithmetic assignment, or by ${NAME:=word} in an array assignment's element or inside `$(( ))`, as
   `x=( ${POSIXLY_CORRECT:=1} )`, is not seen.
-- A brace expansion whose quoted or escaped text or inner braces split it, as `shopt -s {'extglob',x}`,
-  `{x\\,y,extglob}`, or `{{a},extglob}`, is read as the one word its text spells, so set or shopt given one is read as
-  given that word.
+- A brace expansion whose inner braces split it, as `shopt -s {{a},extglob}`, is read as the one word its text spells,
+  so set or shopt given one is read as given that word.
 """
 
 from __future__ import annotations
@@ -379,6 +378,9 @@ TIME_OPTIONS = {"-p": ("time",), "--": ("time", "-p")}
 # Unquoted text Bash expands into other words when the command runs: a glob, which names the files it matches, and a
 # brace expansion, `{a,b}` or `{1..3}`.
 EXPANDS_TO_WORDS = re.compile(r"[*?]|\[.*\]|\{[^{}]*(?:,|\.\.)[^{}]*\}")
+# What a quoted part or an expansion stands as where expands_to_words reads a word whole: a character that is no glob's
+# or brace expansion's.
+ORDINARY = "_"
 # The builtins whose arguments Bash reads as assignments, so NAME=( ) among them is an array.
 DECLARATION_BUILTINS = frozenset({"alias", "declare", "eval", "export", "let", "local", "readonly", "typeset"})
 # The declaration builtins that assign the variable a NAME=value argument names, as Bash assigns one before a command.
@@ -2093,11 +2095,20 @@ def _body_commands(substitutions: tuple[str, ...]) -> Iterator[Command]:
 
 
 def settled_text(word: Word) -> str | None:
-    """A word's text after quote removal when the text settles it, each of its parts literal text and no unquoted one
-    holding a glob or a brace expansion (EXPANDS_TO_WORDS), which Bash makes other words of; else None."""
-    if all(part.kind == "text" and (part.quoted or not EXPANDS_TO_WORDS.search(part.text)) for part in word.parts):
+    """A word's text after quote removal when the text settles it, each of its parts literal text and the word no
+    glob or brace expansion Bash makes other words of (expands_to_words); else None."""
+    if all(part.kind == "text" for part in word.parts) and not expands_to_words(word):
         return "".join(part.text for part in word.parts)
     return None
+
+
+def expands_to_words(word: Word) -> bool:
+    """Whether Bash makes other words of a word before its command runs: the word, read whole with each quoted
+    character and each expansion standing as an ordinary one (ORDINARY), holds a glob or a brace expansion
+    (EXPANDS_TO_WORDS) in its unquoted text. So `{push,"x"}` and `{pu\\,sh,x}`, whose braces and a comma are
+    unquoted, are, and `p[u"]"sh`, whose `]` is quoted, and `"{"a,b}` are not, as Bash reads each."""
+    text = "".join(part.text if part.kind == "text" and not part.quoted else ORDINARY for part in word.parts)
+    return EXPANDS_TO_WORDS.search(text) is not None
 
 
 def option_refusal(command: Command) -> str | None:
@@ -2273,16 +2284,25 @@ def command_words(command: Simple, unsettled: str | None = None) -> list[str]:
     """The words of a simple command from its program's name, each as word_text gives it: past the assignments Bash
     reads before the name, which run nothing; empty for a command of assignments and redirections alone. Given
     `unsettled`, each part whose text names only its form, FORM_ONLY, such as a substitution, is that text in its
-    word instead, for a reader that must not read the form's own text as a script; a special parameter or a `${ }`
-    expansion keeps its text."""
+    word instead, and a word Bash makes other words of, a glob or a brace expansion (expands_to_words), is that text
+    alone, for a reader that must not read the form's own text as a script or a word as the literal it is written
+    as; a special parameter or a `${ }` expansion keeps its text."""
     words = list(command.words)
     while words and words[0].assignment is not None:
         words.pop(0)
     if unsettled is None:
         return [word_text(word) for word in words]
-    return [
-        word_text(
-            Word(word.raw, tuple(Part("text", unsettled) if unsettled_part(part) else part for part in word.parts))
-        )
-        for word in words
-    ]
+    return [unsettled if expands_to_words(word) else unsettled_text(word, unsettled) for word in words]
+
+
+def program_word(command: Simple) -> Word | None:
+    """The word that names a simple command's program, past the assignments Bash reads before it; None for a command
+    of assignments and redirections alone."""
+    return next((word for word in command.words if word.assignment is None), None)
+
+
+def unsettled_text(word: Word, unsettled: str) -> str:
+    """A word's text as word_text gives it, with each part whose text names only its form, FORM_ONLY, `unsettled`."""
+    return word_text(
+        Word(word.raw, tuple(Part("text", unsettled) if unsettled_part(part) else part for part in word.parts))
+    )

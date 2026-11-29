@@ -50,7 +50,7 @@ def listed(scripts: dict[str, list[list[str]]], read: list[str]) -> git_subcomma
         ("env -S 'git push'", {"push"}),
         ("command -v git", set()),
         ("xargs echo git push", set()),
-        ("timeout --sig TERM 5 git push", set()),
+        ("timeout --sig TERM 5 git push", {UNREAD_WORD}),
         # find's actions, eval, and a shell's -c script are read as commands of their own.
         ("find . -exec git status {} \\; -exec echo push \\;", {"status"}),
         ("eval git fetch", {"fetch"}),
@@ -482,6 +482,80 @@ def test_a_quoted_or_escaped_keyword_or_assignment_is_read_as_the_program(script
 )
 def test_the_git_command_a_wrapper_runs_is_read(script: str) -> None:
     assert git_subcommands.bash_git_subcommands(script, no_powershell) == {"push"}
+
+
+# A word Bash makes other words of, an unquoted glob or brace expansion, settles no subcommand, so it may be any, and a
+# program's word that is one may be git; quoted, each is the literal it spells, as Bash reads it.
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        ("git {push,x}", {UNREAD_WORD}),
+        ('git {push,"x"}', {UNREAD_WORD}),
+        ("git pu?h", {UNREAD_WORD}),
+        ("git p[u]sh", {UNREAD_WORD}),
+        ("git -C . p*", {UNREAD_WORD}),
+        ('eval "git {push,x}"', {UNREAD_WORD}),
+        ("{git,x} push", {UNREAD_WORD}),
+        ("A=1 gi? push", {UNREAD_WORD}),
+        ("env {git,x} push", {UNREAD_WORD}),
+        ("xargs gi? push", {UNREAD_WORD}),
+        ("git '{push,x}'", {"{push,x}"}),
+        ('git "pu?h"', {"pu?h"}),
+        ('git p[u"]"sh', {"p[u]sh"}),
+        ("'{git,x}' push", set()),
+        ("git add *.md", {"add"}),
+    ],
+)
+def test_a_glob_or_brace_word_is_read_as_one_the_text_does_not_settle(script: str, expected: set[str]) -> None:
+    assert git_subcommands.bash_git_subcommands(script, no_powershell) == expected
+
+
+# A command whose program command_wrappers cannot read, past a wrapper option its table does not settle or in a
+# builtin's use that runs text no reader reads, and a program a wrapper or find's action runs that no literal names,
+# may be git running any subcommand; the nearest forms each reader reads keep their reading.
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        ("timeout --sig TERM 5 git push", {UNREAD_WORD}),
+        ("gtimeout --sig TERM 5 git push", {UNREAD_WORD}),
+        ("source lib.sh", {UNREAD_WORD}),
+        (". lib.sh", {UNREAD_WORD}),
+        ("printf -v 'a[$(git push)]' x", {UNREAD_WORD}),
+        ("declare -a a='($(git push) 1)'", {UNREAD_WORD}),
+        ('env "$tool" push', {UNREAD_WORD}),
+        ("xargs `which git` push", {UNREAD_WORD}),
+        ('exec "$@"', {UNREAD_WORD}),
+        ('find . -exec "$tool" push \\;', {UNREAD_WORD}),
+        ("timeout --signal TERM 5 git push", {"push"}),
+        ("timeout -s TERM 5 git push", {"push"}),
+        ("printf -v 'a[1]' x", set()),
+        ("declare -a a=($(git push) 1)", {"push"}),
+        ("declare a=' (1)'", set()),
+        ("env git push", {"push"}),
+        ("find . -exec git push \\;", {"push"}),
+        # A command whose own program no literal names is read as running nothing, so a script's `"$@"` needs no
+        # network: reading it as any program is a design question, not this reader's fail-closed fix.
+        ('"$tool" push', set()),
+    ],
+)
+def test_a_program_no_reader_reads_may_run_any_git_subcommand(script: str, expected: set[str]) -> None:
+    assert git_subcommands.bash_git_subcommands(script, no_powershell) == expected
+
+
+# A PowerShell command reaches the same wrappers, so one whose program a wrapper option or a word no literal holds
+# leaves unread may be git running any subcommand too.
+@pytest.mark.parametrize(
+    ("commands", "expected"),
+    [
+        ([["env", UNREAD_WORD, "push"]], {UNREAD_WORD}),
+        ([["timeout", "--sig", "TERM", "5", "git", "push"]], {UNREAD_WORD}),
+        ([["timeout", "--signal", "TERM", "5", "git", "push"]], {"push"}),
+    ],
+)
+def test_a_powershell_command_whose_wrapped_program_is_unread_may_run_any_git_subcommand(
+    commands: list[list[str]], expected: set[str]
+) -> None:
+    assert git_subcommands.powershell_git_subcommands(commands, no_powershell) == expected
 
 
 # The script a pwsh or Windows PowerShell start-up runs is PowerShell, whose commands the caller's reader lists: by

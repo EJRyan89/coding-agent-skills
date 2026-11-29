@@ -550,6 +550,7 @@ class ReaderTests(unittest.TestCase):
 
 # Why compgen given -C, -F, or -W runs text no reader reads.
 COMPGEN_REASON = "runs its -C command or its -F function, or expands its -W wordlist's substitutions"
+COMPOUND_REASON = "expands each word of a compound assignment a quoted value spells"
 
 
 def runner_builtins() -> tuple[tuple[int, int], frozenset[str]]:
@@ -624,6 +625,19 @@ REFUSED_PROBES = [
     ("declare", "declare 'a[${| touch M; }]=1'", PINNED_FROM_BASH),
     ("read", "read 'a[${ touch M; }]' <<< x", PINNED_FROM_BASH),
     ("wait", "sleep 0 & wait -n -p 'a[$(touch M)]'", PINNED_FROM_BASH),
+    # A declaration builtin reads a value whose text opens with `(` as a compound assignment for an array, by -a or -A
+    # or as `a` already is, and expands each word it holds: quoted, escaped, or from a variable.
+    ("declare", "declare -a b='($(touch M) 1)'", (3, 2)),
+    ("declare", "declare a='($(touch M))'", (3, 2)),
+    ("declare", "declare -a b[0]='($(touch M))'", (3, 2)),
+    ("declare", "declare -a b+='(`touch M`)'", (3, 2)),
+    ("declare", "declare -a b=\\(\\$\\(touch\\ M\\)\\)", (3, 2)),
+    ("declare", "v='$(touch M)'; declare -a b=\"($v)\"", (3, 2)),
+    ("declare", "declare -A h='([k]=$(touch M))'", (4, 0)),
+    ("typeset", "typeset -a b='($(touch M))'", (3, 2)),
+    ("local", "f() { local -a b='($(touch M))'; }; f", (3, 2)),
+    ("readonly", "readonly -a b='($(touch M))'", (3, 2)),
+    ("export", "export -a b='($(touch M))'", (3, 2)),
 ]
 # Builtins that RUNS_NOTHING holds, given a word whose subscript holds a command, which no Bash expands.
 QUIET_PROBES = {
@@ -631,6 +645,9 @@ QUIET_PROBES = {
     "kill": "kill -l 'a[$(touch M)]'",
     "ulimit": "ulimit 'a[$(touch M)]'",
 }
+# The nearest declarations each reader reads, which no Bash runs a hidden command for: a value that opens with a blank
+# or a letter, not `(`, and an unquoted array, whose substitutions the grammar reads as its own.
+QUIET_DECLARATIONS = ["declare -a b=' ($(touch M))'", "declare -a b='x($(touch M))'", "declare -a b=(1 '$(touch M)')"]
 
 
 def runs_hidden_command(script: str, folder: Path) -> bool:
@@ -665,6 +682,14 @@ def test_a_builtin_that_runs_nothing_runs_no_command_a_subscript_holds_and_is_re
     assert not runs_hidden_command(script, tmp_path), f"Bash {runner_builtins()[0]} ran {script}"
 
 
+@pytest.mark.parametrize("script", QUIET_DECLARATIONS)
+def test_a_declaration_with_no_quoted_compound_value_runs_nothing_hidden_and_is_read(
+    script: str, tmp_path: Path
+) -> None:
+    assert unwrapped(builtin_words(script, "declare")) == []
+    assert not runs_hidden_command(script, tmp_path), f"Bash {runner_builtins()[0]} ran {script}"
+
+
 @pytest.mark.parametrize(
     "words",
     [
@@ -679,6 +704,12 @@ def test_a_builtin_that_runs_nothing_runs_no_command_a_subscript_holds_and_is_re
         ["export", "PATH=/usr/bin"],
         ["getopts", "ab:", "option"],
         ["printf", "-v", "a[${#x}]", "y"],
+        # An unquoted array's value is the grammar's `(`, alone or as a reader's marker for it.
+        ["declare", "-a", "a=("],
+        ["local", "-a", "a=%unread%"],
+        ["declare", "a= (1)"],
+        ["declare", "a=x(1)"],
+        ["declare", "(1)"],
     ],
 )
 def test_a_builtin_use_that_runs_no_hidden_text_is_read(words: list[str]) -> None:
@@ -707,6 +738,13 @@ def test_a_builtin_use_that_runs_no_hidden_text_is_read(words: list[str]) -> Non
         (["printf", "-v", "a[`x`]", "y"], "expands a command substitution in an array subscript"),
         (["test", "-v", "a[<(x)]"], "expands a command substitution in an array subscript"),
         (["declare", "a[>(x)]=1"], "expands a command substitution in an array subscript"),
+        (["declare", "-a", "a=($(x) 1)"], COMPOUND_REASON),
+        (["declare", "a=(1 2)"], COMPOUND_REASON),
+        (["typeset", "-A", "h=([k]=v)"], COMPOUND_REASON),
+        (["local", "a[0]+=(x)"], COMPOUND_REASON),
+        (["readonly", "-a", "a=(%unread%)"], COMPOUND_REASON),
+        (["export", "-a", "a=($v)"], COMPOUND_REASON),
+        (["declare", "-a", "a=()"], COMPOUND_REASON),
     ],
 )
 def test_each_refused_builtin_use_is_an_unread_program_naming_why(words: list[str], reason: str) -> None:

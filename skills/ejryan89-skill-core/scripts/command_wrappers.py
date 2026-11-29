@@ -7,8 +7,9 @@ runs, `shell_script_index` to the script a shell's -c runs, and `trap_action` to
 Repository validation's command, git subcommand, and pipe readers and audit-skill's Bash and git subcommand readers
 read through these, so they agree on every wrapper and every script a command starts. Every Bash builtin is decided
 here too, and a use of one that runs text no reader reads, as `source` or `mapfile -C` does, is a program `unwrapped`
-gives as UNREAD_PROGRAM: validation's command policy refuses the script that holds it, while git_subcommands gives no
-subcommand for it and audit-skill's program reader stops at it, as each does for any wrapper it cannot read.
+gives as UNREAD_PROGRAM: validation's command policy refuses the script that holds it, git_subcommands reads it as a
+command that may run any git subcommand, and audit-skill's program reader names it, as each does for any wrapper it
+cannot read.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import re
 import shlex
 from collections.abc import Mapping
 
+from bash_syntax import ASSIGNING_BUILTINS
 from executable_locator import program_name
 from option_reader import MACOS_ENV_LETTERS, OptionTable, option_refusal, option_table
 
@@ -164,6 +166,13 @@ SUBSCRIPT_BUILTINS = frozenset(
 # Bash 5.3's `${ command; }` and `${| command; }`, which run in the shell itself; it errs toward refusing a word whose
 # substitution stands after its subscript closes.
 SUBSCRIPT_SUBSTITUTION = re.compile(r"\[.*(?:\$\(|`|[<>]\(|\$\{[\s|])", re.DOTALL)
+# The declaration builtins that assign the variable a NAME=value argument names, bash_syntax's ASSIGNING_BUILTINS,
+# read an argument whose value's text opens with `(` as a compound assignment when the variable is an array, by -a or
+# -A or as it already is, and expand each word it holds, so a command substitution there runs though the word was
+# quoted, as in `declare -a a='($(touch x))'`, or came from a variable, as in `declare -a a="($v)"`. Whether the
+# variable is an array only running settles, so every such argument is refused; an unquoted array assignment,
+# `a=( ... )`, is the grammar's, whose substitutions each reader reads.
+COMPOUND_REASON = "expands each word of a compound assignment a quoted value spells"
 # The builtins that run text no reader reads given one of these option letters, each with the letters and why.
 OPTION_RUNNERS = {
     **dict.fromkeys(("mapfile", "readarray"), ("C", "runs its -C callback in the shell itself")),
@@ -181,6 +190,11 @@ REFUSED_BUILTINS = {
         for name, (letters, reason) in OPTION_RUNNERS.items()
     },
     **dict.fromkeys(SUBSCRIPT_BUILTINS, "given a word whose array subscript holds a command or process substitution"),
+    **dict.fromkeys(
+        ASSIGNING_BUILTINS,
+        "given a word whose array subscript holds a command or process substitution, or an assignment whose value's "
+        "text opens with `(` beyond an unquoted array's: expands each word such a compound assignment holds",
+    ),
 }
 # The builtins that run no command but themselves, whatever their words.
 RUNS_NOTHING = frozenset(
@@ -277,8 +291,9 @@ def option_wrapped(words: list[str]) -> list[str]:
 def builtin_refusal(words: list[str]) -> str | None:
     """Why a builtin's words run text no reader reads, as REFUSED_BUILTINS names each such use, or None. An option
     letter is read in any option word, one starting with `-`, alone or bundled, wherever it stands, so an operand
-    that looks like one is taken for one, erring toward refusing, and a subscript's substitution is read in any word of
-    a SUBSCRIPT_BUILTINS builtin.
+    that looks like one is taken for one, erring toward refusing, a subscript's substitution is read in any word of a
+    SUBSCRIPT_BUILTINS builtin, and a compound assignment's value its text spells (compound_value) in any word of a
+    bash_syntax ASSIGNING_BUILTINS builtin, whatever its options, since a variable may already be an array.
     Stated limits, since no script here writes one: a subscript a variable fills, as `read "a[$i]"`, whose value Bash
     expands again; an ANSI-C `$'...'` word whose escape spells the substitution; text an integer variable receives as
     data, as `declare -i i; read i <<< 'a[$(x)]'` or a mapfile into an integer array; none of which is refused, since a
@@ -296,7 +311,18 @@ def builtin_refusal(words: list[str]) -> str | None:
         return OPTION_RUNNERS[head][1]
     if head in SUBSCRIPT_BUILTINS and any(SUBSCRIPT_SUBSTITUTION.search(word) for word in rest):
         return "expands a command substitution in an array subscript"
+    if head in ASSIGNING_BUILTINS and any(compound_value(word) for word in rest):
+        return COMPOUND_REASON
     return None
+
+
+def compound_value(word: str) -> bool:
+    """Whether a declaration builtin's word assigns a value whose text opens with `(` and goes on: one Bash reads as
+    a compound assignment when the variable is an array, as `a=($(x) 1)` from `a='($(x) 1)'` or `a="($v)"`. An
+    unquoted array assignment's value is the grammar's dynamic `(`, so its word is `a=(` alone, or holds the marker a
+    reader gives that part, and is not one."""
+    assignment = ASSIGNMENT.match(word)
+    return assignment is not None and word[assignment.end() :].startswith("(") and len(word) > assignment.end() + 1
 
 
 def looks_up(word: str) -> bool:

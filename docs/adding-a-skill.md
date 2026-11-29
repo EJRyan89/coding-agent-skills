@@ -241,7 +241,10 @@ listing, `mapfile -C` or `readarray -C`, `compgen -C`, `-F`, or `-W`, whose word
 -f`, and a word whose array subscript holds a command or process substitution, or Bash 5.3's `${ command; }`, a nested
 subscript's included, for `let`, `declare`, `typeset`, `local`, `read`, `printf`, `unset`, `test`, `[`, `wait -p`,
 `export`, `readonly`, or `getopts`, which Bash expands even where the word is quoted, for the last three once the
-variable has the integer attribute. Every builtin Bash's `compgen -b` lists is decided there. The policy does not see, and no script here
+variable has the integer attribute; and, for `declare`, `typeset`, `local`, `readonly`, or `export`, an assignment
+whose value's text opens with `(` beyond an unquoted array's, as `declare -a a='($(x) 1)'` or `declare -a a="($v)"`,
+which Bash reads as a compound assignment when the variable is an array, by `-a` or `-A` or as it already is,
+expanding each word it holds. Every builtin Bash's `compgen -b` lists is decided there. The policy does not see, and no script here
 writes: an ANSI-C `$'...'` word whose escape spells such a substitution; text an integer variable receives as data, as
 `declare -i i; read i <<< 'a[$(x)]'`; a quoted subscript's substitution outside a builtin's words, as
 `[[ -v 'a[$(x)]' ]]`, `[[ 'a[$(x)]' -eq 1 ]]`, an assignment to an integer variable, or the quoted, escaped, or
@@ -265,9 +268,8 @@ script does not turn on itself, as the environment or a shell's start options se
 or `${NAME:=word}`, as a declaration that gives no value, a `{NAME}>` redirection, `read`, `printf -v`, a loop, a name
 reference, or an arithmetic assignment sets one, or `${NAME:=word}` in an array assignment's element or inside
 `$(( ))` does, as `x=( ${POSIXLY_CORRECT:=1} )`; nor a set or shopt behind a glob or a brace expansion in the
-command's name or in `command`'s options, as `{set,-k}` or `command -[p] set -k`; nor a brace expansion whose quoted
-or escaped text or inner braces split it, as `shopt -s {'extglob',x}`, `{x\,y,extglob}`, or `{{a},extglob}`, which
-it reads as the one word its text spells. Every expansion and quoting form Bash's manual names is decided in
+command's name or in `command`'s options, as `{set,-k}` or `command -[p] set -k`; nor a brace expansion whose inner
+braces split it, as `shopt -s {{a},extglob}`, which it reads as the one word its text spells. Every expansion and quoting form Bash's manual names is decided in
 `bash_syntax.EXPANSIONS_READ`, `EXPANSIONS_REFUSED`, or `NOT_READ`, and the grammar does not read a script holding
 Bash 5.3's `${ command; }` or `${| command; }`, which run in the shell itself; an ANSI-C string inside a double-quoted
 `${ }` that spells `$`, a backquote, a quote, a backslash, or `}`, or one in arithmetic or a substring's offset that spells `$` or a
@@ -335,8 +337,13 @@ names, matched as written in Bash, so `Git` is no git there, and in any case in 
 runtime-support derivation, ejryan89-skill-core's `git_subcommands.py`, on the parser script in its
 `powershell_commands.py`, and `tests/audit-skill/test_audit_skill_runtime_needs.py` holds the two derivations equal on
 every wrapper. A subcommand no literal names, such as `git "$sub"` or `git $sub`, may be any, one that reaches a
-remote included, so the skill needs network access. A wrapper's program, or what `&` runs, held in a variable is a
-program the policy cannot read, and fails the declared-tool policy.
+remote included, so the skill needs network access. So may one that is a glob or a brace expansion, which Bash makes
+other words of, as `git {push,x}` or `git pu?h`, and the git a command may run whose program no reader reads: a
+program's word that is a glob or a brace expansion, as `{git,x} push`, one behind a wrapper option its table does not
+settle or a builtin's use that runs text no reader reads, as `timeout --sig TERM 5 git push` or `source lib.sh`, and
+one a wrapper or `find`'s action runs that no literal names, as `env "$tool" push`. A wrapper's program, or what `&`
+runs, held in a variable, and a program's word that is a glob or a brace expansion, are programs the policy cannot
+read, and fail the declared-tool policy.
 
 Reach for these substitutes instead:
 
