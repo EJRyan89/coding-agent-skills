@@ -452,15 +452,27 @@ def backup_unchanged(paths: Paths, entry: BackupEntry) -> bool:
     return _hash_present(_item_path(paths, entry, BACKUP_SUFFIX)) in (None, entry["backup_hash"])
 
 
-def backup_disposition(paths: Paths, entry: BackupEntry) -> tuple[Literal["delete", "keep", "gone"], str]:
-    """What a committed run's finalization does with an entry's transient backup, with the reason it could not be read
-    or "": delete one the run does not keep while it is unchanged, keep one that is still there, or nothing when it is
-    gone. A copy whose stat fails, or whose content hashing refuses, such as one holding a link, is kept, never deleted
-    or left unreported; the run is committed, so the refusal is its reason, never printed as an error to put right."""
+# What finalization does with a committed run's transient backup: delete it, keep it, keep it because it holds what
+# its hash leaves out ("hold"), or nothing, since it is gone.
+Disposition = Literal["delete", "keep", "hold", "gone"]
+
+
+def backup_disposition(paths: Paths, entry: BackupEntry) -> tuple[Disposition, str]:
+    """What a committed run's finalization does with an entry's transient backup, with why: the reason it could not be
+    read for a copy kept as unreadable, the first name hashing.left_out gives for one held, or "".
+
+    It deletes one the run does not keep while it is unchanged and holds nothing its hash leaves out, holds one that
+    does hold such a file, since a hash that leaves files out never decides alone that such a backup may be deleted
+    (a rollback's removal of what the run installed still does, since refusing there would stop recovery), keeps one
+    that is still there, and does nothing when it is gone. A copy whose stat fails, or whose content hashing refuses,
+    such as one holding a link, is kept, never deleted or left unreported; the run is committed, so the refusal is its
+    reason, never printed as an error to put right."""
+    transient = _item_path(paths, entry, BACKUP_SUFFIX)
     try:
         if not entry["retain"] and backup_unchanged(paths, entry):
-            return "delete", ""
-        return ("keep" if file_presence.is_occupied(_item_path(paths, entry, BACKUP_SUFFIX)) else "gone"), ""
+            held = hashing.left_out(transient) if file_presence.is_occupied(transient) else ()
+            return ("hold", held[0]) if held else ("delete", "")
+        return ("keep" if file_presence.is_occupied(transient) else "gone"), ""
     except OSError as error:
         return "keep", error.strerror or str(error)
     except DeployError as refusal:
@@ -500,14 +512,15 @@ def keep_backup(
 
 def finish_backup(
     paths: Paths, run_id: str, entry: BackupEntry, before_move: Callable[[], None] | None = None
-) -> tuple[Literal["delete", "keep", "gone"], str | None]:
+) -> tuple[Disposition, str | None]:
     """Settle a committed run's transient backup, the one rule finalization and recovery share, and return what
     backup_disposition decided with where the copy was kept, or None when it was not moved under .backups.
 
-    A copy the run does not keep is deleted while it matches the hash the plan recorded. Any other copy is moved to
-    .backups/<run-id>/ by keep_backup, whatever its content: one the run keeps, as a forced replacement's, one changed
-    after the plan read it, and one whose stat fails. Only once keep_backup says where the copy went does a warning say
-    that a changed or unreadable copy was kept there; when it stays beside its item, keep_backup's warning says so.
+    A copy the run does not keep is deleted while it matches the hash the plan recorded and holds nothing the hash
+    leaves out. Any other copy is moved to .backups/<run-id>/ by keep_backup, whatever its content: one the run keeps,
+    as a forced replacement's, one changed after the plan read it, one holding what the hash leaves out, and one whose
+    stat fails. Only once keep_backup says where the copy went does a warning say that a changed, held, or unreadable
+    copy was kept there; when it stays beside its item, keep_backup's warning says so.
 
     The run is committed, so a deletion that fails, such as of a file another program holds open, does not fail it:
     the copy stays beside its item, or what is left of it at its deletion name, named with the reason, as one
@@ -516,7 +529,7 @@ def finish_backup(
     """
     item = entry["item"]
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
-    disposition, unreadable = backup_disposition(paths, entry)
+    disposition, why = backup_disposition(paths, entry)
     if disposition == "delete":
         _delete_backup(item, transient, _deletion_path(paths, entry))
         return disposition, None
@@ -525,9 +538,14 @@ def finish_backup(
     kept_at = keep_backup(paths, run_id, entry, before_move)
     if kept_at is None:
         return disposition, None
-    if unreadable:
+    if disposition == "hold":
         _warn(
-            f"Could not tell whether {item}'s previous copy changed after run {run_id} planned it ({unreadable}), "
+            f"{item}'s previous copy holds {why}, which the deployer's comparison leaves out, so it was kept at "
+            f"{kept_at} instead of being deleted."
+        )
+    elif why:
+        _warn(
+            f"Could not tell whether {item}'s previous copy changed after run {run_id} planned it ({why}), "
             f"so it was kept at {kept_at}."
         )
     elif not entry["retain"]:

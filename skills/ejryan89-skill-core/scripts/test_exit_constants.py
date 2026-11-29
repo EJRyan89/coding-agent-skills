@@ -148,6 +148,13 @@ class ReadTests(unittest.TestCase):
         self.assertEqual({}, found.values)
         self.assertEqual(frozenset({"FLAG", "TEXT", "SUM"}), found.unread)
 
+    def test_a_negative_int_literal_is_a_constant_and_any_other_unary_operation_is_unread(self) -> None:
+        # A minus before an int literal is an ast.UnaryOp, which was read as no literal, so `STALE = -1` was left out
+        # of the constants and an exit given it was never refused.
+        found = constants("NEGATIVE = -1\nPOSITIVE = 1\nPLUS = +1\nTWICE = --1\nINVERTED = ~1\nFLAG = -True\n")
+        self.assertEqual({"NEGATIVE": frozenset({-1}), "POSITIVE": frozenset({1})}, found.values)
+        self.assertEqual(frozenset({"PLUS", "TWICE", "INVERTED", "FLAG"}), found.unread)
+
     def test_a_name_any_other_binding_reaches_is_unread_whatever_literal_another_gives_it(self) -> None:
         cases = {
             "unpacked": "A = 1\nA, B = 2, 3\n",
@@ -228,6 +235,31 @@ class ResolveTests(unittest.TestCase):
     def test_a_constant_a_module_re_exports_is_followed_to_the_module_that_binds_it(self) -> None:
         self.assertEqual(frozenset({2}), self.resolve("from relay import USAGE\n", "USAGE"))
         self.assertEqual(frozenset({5}), self.resolve("import relay\n", "relay.STOPPED"))
+
+    def test_a_negative_int_literal_is_its_value_and_any_other_unary_operation_is_none(self) -> None:
+        self.assertEqual(frozenset({-1}), self.resolve("", "-1"))
+        self.assertEqual(frozenset({1}), self.resolve("", "1"))
+        self.assertEqual(frozenset({-1}), self.resolve("STALE = -1\n", "STALE"))
+        for source in ("+1", "--1", "~1", "-True", "-1.0", "-STALE"):
+            with self.subTest(source):
+                self.assertIsNone(self.resolve("STALE = 1\n", source))
+
+    def test_a_dotted_name_whose_root_the_module_binds_itself_is_none_whatever_module_shares_its_name(self) -> None:
+        # `Codes.STALE` off the script's own class was read as module Codes's constant, which a locator matching
+        # names without regard to case found in a codes.py beside the script, so the exit passed as 0.
+        self.modules["Codes"] = constants("STALE = 0\n")
+        cases = {
+            "a class": "class Codes:\n    STALE = 4\n",
+            "a function": "def Codes():\n    pass\n",
+            "a value": "Codes = make()\n",
+            "an int constant": "Codes = 4\n",
+            "an import bound again": "import Codes\nCodes = make()\n",
+        }
+        for case, module in cases.items():
+            with self.subTest(case):
+                self.assertIsNone(self.resolve(module, "Codes.STALE"))
+                self.assertEqual([], self.located, "no module was looked for")
+        self.assertEqual(frozenset({0}), self.resolve("import Codes\n", "Codes.STALE"), "an import's is read")
 
     def test_a_re_export_cycle_ends_after_each_module_is_located_once(self) -> None:
         self.assertIsNone(self.resolve("from loop.first import CODE\n", "CODE"))

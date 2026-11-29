@@ -19,7 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import file_presence
-from harness import SOURCE_ID, DeployerTestCase, backup_entry, forward, install_entry, journal_line
+from harness import SOURCE_ID, DeployerTestCase, backup_entry, forward, install_entry, journal_line, make_directory_link
 
 from deployer import (
     config,
@@ -754,6 +754,28 @@ class DeployerPresenceTests(DeployerTestCase):
             },
             hashing.read_tree(tree),
         )
+        # left_out names exactly what read_tree left out, a .pyc and a bytecode cache folder with the sidecars, and
+        # nothing for a file or a tree that holds none.
+        (tree / "scripts" / "__pycache__").mkdir()
+        (tree / "scripts" / "__pycache__" / "run.cpython-312.pyc").write_bytes(b"\x00")
+        (tree / "local.pyc").write_bytes(b"\x00")
+        self.assertEqual(
+            ("._SKILL.md", "._scripts", "local.pyc", "scripts/._run.py", "scripts/__pycache__"),
+            hashing.left_out(tree),
+        )
+        self.assertEqual((), hashing.left_out(tree / "SKILL.md"))
+        plain = self.root / "plain"
+        plain.mkdir()
+        (plain / "SKILL.md").write_bytes(b"x\n")
+        self.assertEqual((), hashing.left_out(plain))
+        # A name it leaves out is never hashed, so one UTF-8 cannot encode is named with its escape, never refused.
+        self.assertEqual("scripts/\\udcff.pyc", hashing._shown_name(tree, tree / "scripts" / "\udcff.pyc"))
+        # A link is refused as read_tree refuses one, never read as holding nothing left out.
+        linked = self.root / "linked"
+        make_directory_link(linked, plain)
+        with self.assertRaises(DeployError) as refused:
+            hashing.left_out(linked)
+        self.assertIn("symlink or junction", refused.exception.lines[0])
 
     def test_a_managed_root_component_it_cannot_stat_is_refused_not_passed(self) -> None:
         component = self.home / ".claude"
@@ -945,3 +967,16 @@ class TransientPresenceTests(DeployerTestCase):
             disposition = journal.backup_disposition(self.paths, unkept)
         self.assertEqual(("keep", "Cannot hash alpha: synthetic link inside"), disposition)
         self.assertEqual("", printed.getvalue())
+        # An unchanged copy holding what its hash leaves out is held, named by the first such file, never deleted; one
+        # the run keeps is kept as before.
+        (transient / "SKILL.md").write_bytes(b"x\n")
+        (transient / "local.pyc").write_bytes(b"\x00")
+        unchanged = cast(Any, backup_entry("alpha", hashing.hash_path(transient)))
+        self.assertEqual(("hold", "local.pyc"), journal.backup_disposition(self.paths, unchanged))
+        retained = cast(
+            Any, backup_entry("alpha", hashing.hash_path(transient), retain=True, run_id="20260101-000000-done")
+        )
+        self.assertEqual(("keep", ""), journal.backup_disposition(self.paths, retained))
+        # A left-out file it cannot read is kept as unreadable, never deleted.
+        with mock.patch.object(hashing, "left_out", side_effect=OSError("held")):
+            self.assertEqual(("keep", "held"), journal.backup_disposition(self.paths, unchanged))

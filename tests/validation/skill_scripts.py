@@ -2510,16 +2510,17 @@ def _call_breaches(
 
 
 class _ExitCodes:
-    """The codes one script's exits give, as "Script results" holds them: an int literal, a name of a constant, or one
-    an import names, read through ejryan89-skill-core's exit_constants as validation's exit tables and audit-skill's
-    inventory read it, in modules `locate` finds, and either arm of a conditional. An import a function, a lambda, or a
-    class body binds itself is read through what that import names, as `from codes import STALE` inside `main` is. Any
-    other name that starts at one such a scope or a comprehension binds itself, a local or a parameter, holds a value
-    the run computes, which the exit tables follow, so it is not read here; a name of the module's or an import's that
-    exit_constants cannot settle is unread, a breach of its own, never a pass. Stated limits, forms no repository code
-    writes: a local that hides a module constant of the same name in a function nested inside the one that binds it is
-    read as the local; a name that starts at a class's own body is not read; and an exit given any other expression,
-    such as arithmetic, `and` or `or`, a subscript, or a unary minus, is not read."""
+    """The codes one script's exits give, as "Script results" holds them: an int literal, negative or not, a name of a
+    constant, or one an import names, read through ejryan89-skill-core's exit_constants as validation's exit tables and
+    audit-skill's inventory read it, in modules `locate` finds, and either arm of a conditional. An import a function, a
+    lambda, or a class body binds itself is read through what that import names, as `from codes import STALE` inside
+    `main` is. Any other name that starts at one such a scope or a comprehension binds itself, a local or a parameter,
+    holds a value the run computes, which the exit tables follow, so it is not read here; a name of the module's or an
+    import's that exit_constants cannot settle is unread, a breach of its own, never a pass. Stated limits, forms no
+    repository code writes: a local that hides a module constant of the same name in a function nested inside the one
+    that binds it is read as the local; a name that starts at a class's own body is not read; and an exit given any
+    other expression, such as arithmetic, `and` or `or`, a subscript, or a unary operation but a minus sign before an
+    int literal, is not read."""
 
     def __init__(self, tree: ast.Module, resolver: CallableResolver, locate: exit_constants.Locate) -> None:
         self.resolver = resolver
@@ -2548,8 +2549,10 @@ class _ExitCodes:
         """What an exit given `node` breaks: each code it can give outside `allowed`, or a name it cannot read."""
         if isinstance(node, ast.IfExp):
             return self.breaches(node.body, allowed) + self.breaches(node.orelse, allowed)
-        if isinstance(node, ast.Constant):
-            numbers = frozenset({node.value}) if type(node.value) is int else frozenset()
+        if (number := exit_constants.int_literal(node)) is not None:
+            numbers = frozenset({number})
+        elif isinstance(node, ast.Constant):
+            numbers = frozenset()
         elif (constants := self._constants_of(node)) is not None:
             read = exit_constants.resolve(node, constants, self.locate)
             if read is None:

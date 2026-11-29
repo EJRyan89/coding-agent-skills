@@ -185,10 +185,13 @@ def _codex_sandbox_line(codex: str) -> ReportLine:
             label, "FOUND", f"{mode} configured; confirm its sandbox starts a command as {CODEX_SANDBOX_SECTION} shows"
         )
     found = f"{mode}, so Codex CLI blocks every skill script" if mode is not None else probe.unread
+    # prefer_mxc takes effect only where the device offers MXC; elsewhere Codex uses [windows] sandbox, and with no
+    # value there it has no Windows sandbox, so the remedy names the two together, as the section's TOML does.
     return ReportLine(
         label,
         "UNUSABLE",
-        f"{found}; set [features] prefer_mxc or [windows] sandbox in ~/.codex/config.toml; see {CODEX_SANDBOX_SECTION}",
+        f'{found}; set [features] prefer_mxc = true with [windows] sandbox = "elevated" as its fallback in '
+        f"~/.codex/config.toml; see {CODEX_SANDBOX_SECTION}",
     )
 
 
