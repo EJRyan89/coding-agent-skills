@@ -47,6 +47,7 @@ PLUGIN_VALUES: dict[str, str] = {
     "PYTHON": PLUGIN_PYTHON,
     "REPOS_ROOT": "${user_config.repos_root}",
     "REPO_CLEANUP_REGENERABLE": "",
+    "REPO_CLEANUP_REGENERABLE_FILES": "",
     "REPO_CLEANUP_PROTECTED": "",
 }
 # How a plugin hook starts Python. Claude Code runs a hook's command with sh on macOS and Linux, where an install may
