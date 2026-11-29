@@ -191,15 +191,16 @@ def _refuse_unpinning(context: Context, replaced_pin: str | None) -> None:
     """Refuse a run that would replace a deployment made with --at, unless it passes --unpin or uninstalls.
 
     The deployer runs from the checkout's HEAD, so this holds a pin whichever update-coding-agent-skills started the
-    run, even one that runs `--all`, or `--all --at refs/tags/<tag>`, over a pin it could not read; another --at may
-    move only that skill's own pin at a release (source_ref.replaceable_release_pin, which refuses an unreadable one).
+    run, even one that runs `--all`, or `--all --at refs/tags/<tag>`, over a pin it could not read; another --at, or a
+    run given --unpin-release, may move only that skill's own pin at a release (source_ref.replaceable_release_pin,
+    which refuses an unreadable one). The manifest is read under the lock, so whose the pin is is decided from the pin
+    the run replaces, never from one a check read before it: a pin the user made since is refused here.
     """
     if replaced_pin is None or context.options.unpin or context.selection.deselect_all:
         return
     recorded = (context.manifest.source_ref(context.source_id), context.manifest.source_commit(context.source_id))
-    if context.pin is not None and source_ref.replaceable_release_pin(
-        context.paths.source_dir, replaced_pin, *recorded
-    ):
+    release_pin_movable = context.pin is not None or context.options.unpin_release
+    if release_pin_movable and source_ref.replaceable_release_pin(context.paths.source_dir, replaced_pin, *recorded):
         return
     # A run at any other commit, with --at or without, is refused here alike, so the pin is kept by changing nothing.
     move, rerun = (

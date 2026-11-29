@@ -196,8 +196,9 @@ SUMMARY_WIDTH = 25
 # files end in .json.
 SWEEP_RECORD = "sweep.record"
 RECORD_SCHEMA_VERSION = 1
-# The configured values a plan records its policy by, in the order cleanup_policy.configured takes them.
-POLICY_FIELDS = ("regenerable", "protected")
+# The configured values a plan records its policy by, in the order Policy.given holds them, each named as the argument
+# of cleanup_policy.configured that takes it.
+POLICY_FIELDS = ("regenerable", "protected", "regenerable_files")
 # A repository's lines the record keeps when no plan holds its summary: what the report repeats for it.
 RECORDED_KINDS = ("SUMMARY", "ERROR", "CHECKOUT", "FF_DEFAULT")
 SWEEP_STATES = ("cleaned", "quiet", "dirty", "fetch-failed", "error", "git-failed")
@@ -914,7 +915,8 @@ def default_status(services: Services, root: str, default: str) -> str:
 def policy_of(plan: dict[str, Any]) -> Policy:
     """The policy the plan was made under, rebuilt from the configured values it recorded."""
     recorded = plan["policy"]
-    return cleanup_policy.configured(*(recorded.get(field, "") for field in POLICY_FIELDS))
+    regenerable, protected, regenerable_files = (recorded.get(field, "") for field in POLICY_FIELDS)
+    return cleanup_policy.configured(regenerable, protected, regenerable_files=regenerable_files)
 
 
 def save_plan(path: str | Path, document: dict[str, Any]) -> None:
@@ -1326,6 +1328,26 @@ def regenerable_holders(path: str, worktree: str, entries: tuple[Regenerable, ..
     return holders
 
 
+def regenerable_file(services: Services, worktree: str, path: str, policy: Policy) -> bool:
+    """Whether the ignored `path` of the worktree is a file one of the policy's regenerable files names.
+
+    It counts only when its last component is an entry's name exactly, never as a pattern or in another letter case;
+    every folder from the worktree down to it is a plain directory, and the path itself a plain file, so no link or
+    junction is followed and nothing outside the worktree is deleted; and Git tracks no file at it. Anything else,
+    such as a directory Git lists with a trailing slash, does not count, so the worktree is kept.
+    """
+    names = {entry.name for entry in policy.regenerable_files}
+    parts = path.split("/")
+    if parts[-1] not in names or any(part in ("", ".", "..") for part in parts):
+        return False
+    folder = Path(worktree, *parts[:-1])
+    if len(parts) > 1 and not linkless_below(str(folder), worktree):
+        return False
+    if not is_plain_file(folder / parts[-1]):
+        return False
+    return not tracked_below(services, worktree, path)
+
+
 def holds_project(holder: Path, patterns: tuple[str, ...]) -> bool:
     """Whether a file in `holder` matches one of the project file `patterns`, as Path.glob matches a name.
 
@@ -1364,13 +1386,17 @@ def regenerable_under(
     """The ignored `entries` of the worktree at `path` that are regenerable under `policy`, and each added entry
     refused here, as written, with the directory it matched that holds tracked files.
 
-    A shipped entry is used as it is. An added one is used only where the directory it matched holds no tracked file:
-    a directory Git tracks content in holds the user's work beside whatever it ignores.
+    A shipped directory entry is used as it is. An added one is used only where the directory it matched holds no
+    tracked file: a directory Git tracks content in holds the user's work beside whatever it ignores. A regenerable
+    file, shipped or added, counts only as regenerable_file says.
     """
     regenerable: set[str] = set()
     refused: dict[str, str] = {}
     tracked: dict[str, bool] = {}
     for ignored in entries:
+        if regenerable_file(services, path, ignored, policy):
+            regenerable.add(ignored)
+            continue
         holders = regenerable_holders(ignored, path, policy.regenerable)
         if any(not entry.added for entry, _ in holders):
             regenerable.add(ignored)
@@ -2241,13 +2267,19 @@ def passed_on(line: str, result: dict[str, Any]) -> bool:
 
 def policy_lines(policy: Policy) -> list[str]:
     """The lines saying which lists the sweep used: POLICY, with `defaults` or `defaults+additions` and the shipped
-    file, then ADDED for each addition used and REFUSED_ENTRY for each refused one, with its reason."""
+    file, then ADDED for each addition used and REFUSED_ENTRY for each refused one, with its reason, each naming its
+    list: regenerable, regenerable-files, or protected."""
     regenerable, protected = policy.added_regenerable(), list(policy.added_protected)
-    lists = "defaults+additions" if regenerable or protected else "defaults"
+    files = policy.added_regenerable_files()
+    lists = "defaults+additions" if regenerable or files or protected else "defaults"
     lines = [fields_line("POLICY", lists, cleanup_policy.POLICY_FILE.as_posix())]
     lines += [fields_line("ADDED", "regenerable", entry) for entry in regenerable]
+    lines += [fields_line("ADDED", "regenerable-files", name) for name in files]
     lines += [fields_line("ADDED", "protected", prefix) for prefix in protected]
     lines += [fields_line("REFUSED_ENTRY", "regenerable", entry.entry, entry.reason) for entry in policy.refused]
+    lines += [
+        fields_line("REFUSED_ENTRY", "regenerable-files", entry.entry, entry.reason) for entry in policy.refused_files
+    ]
     return lines
 
 
@@ -2489,6 +2521,11 @@ def build_parser() -> argparse.ArgumentParser:
         "<directory>=<project file>,<project file>",
     )
     sweep_parser.add_argument(
+        "--regenerable-files",
+        default="",
+        help="regenerable files to add to the shipped list, separated by spaces, each a file name matched exactly",
+    )
+    sweep_parser.add_argument(
         "--protected", default="", help="branch prefixes to protect beside the shipped ones, separated by spaces"
     )
     sweep_parser.add_argument("target", nargs="?")
@@ -2512,7 +2549,9 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     services = services or Services()
     try:
         if options.command == "sweep":
-            policy = cleanup_policy.configured(options.regenerable, options.protected)
+            policy = cleanup_policy.configured(
+                options.regenerable, options.protected, regenerable_files=options.regenerable_files
+            )
             plans = recorded_location(options.record) if options.record else None
             return sweep(options.target, options.repos_root, plans, services, options.skip_checkout, policy)
         if options.command == "report":
