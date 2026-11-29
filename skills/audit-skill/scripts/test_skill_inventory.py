@@ -6015,13 +6015,14 @@ def test_a_constant_off_the_script_s_own_class_is_unread_whatever_module_shares_
         pytest.param("exit ($rc + 1)\n", ".ps1", id="a PowerShell expression"),
         pytest.param("exit -1\n", ".ps1", id="a PowerShell negative number"),
         # PowerShell's keywords ignore case, and its exit takes any expression, so each of these exits with a code the
-        # reader cannot settle; each read as no exit, and 3.5 as exit 3.
+        # reader cannot settle: each is an unread exit, never a code and never no exit.
         pytest.param("$rc = 3\nExit $rc\n", ".ps1", id="a PowerShell exit in another case"),
         pytest.param("EXIT $LASTEXITCODE\n", ".ps1", id="a PowerShell exit in capitals"),
         pytest.param("exit 0x3\n", ".ps1", id="a PowerShell hexadecimal number"),
         pytest.param("exit rc\n", ".ps1", id="a PowerShell bare word"),
         pytest.param("exit {3}\n", ".ps1", id="a PowerShell script block"),
         pytest.param("exit 3.5\n", ".ps1", id="a PowerShell fraction"),
+        pytest.param("exit\f$rc\n", ".ps1", id="a PowerShell variable after a form feed"),
     ],
 )
 def test_a_shell_exit_whose_code_is_no_digits_is_unread_never_no_exit(script: str, suffix: str) -> None:
@@ -6038,7 +6039,18 @@ def test_a_shell_exit_given_digits_is_read_and_unread_nothing(suffix: str) -> No
     assert (facts.codes, facts.unread) == ({0, 3}, [])
 
 
-@pytest.mark.parametrize("script", ["Exit 3\n", "EXIT 3; Write-Output done\n", "if ($x) { exit 3 } # done\n"])
+@pytest.mark.parametrize(
+    "script",
+    [
+        "Exit 3\n",
+        "EXIT 3; Write-Output done\n",
+        "if ($x) { exit 3 } # done\n",
+        # PowerShell reads any blank between the keyword and its argument, a no-break space and a vertical tab
+        # among them.
+        "exit\u00a03\n",
+        "exit\v3\n",
+    ],
+)
 def test_a_powershell_exit_given_digits_is_read_in_any_case_and_before_a_statement_s_end(script: str) -> None:
     facts = skill_inventory.shell_facts(script, ".ps1")
     assert (facts.codes, facts.unread) == ({0, 3}, [])
@@ -6046,7 +6058,19 @@ def test_a_powershell_exit_given_digits_is_read_in_any_case_and_before_a_stateme
 
 @pytest.mark.parametrize(
     "script",
-    ["exit\n", "exit; Write-Output done\n", "if ($x) { exit }\n", "$exit = 3\n", "$p.ExitCode\n", "Stop-Exit 3\n"],
+    [
+        "exit\n",
+        "exit; Write-Output done\n",
+        "if ($x) { exit }\n",
+        "$exit = 3\n",
+        "$p.ExitCode\n",
+        "Stop-Exit 3\n",
+        # A cmdlet whose name starts with exit, and a scoped variable named exit, are no exit keyword.
+        "Exit-PSSession\n",
+        "Exit-PSHostProcess\n",
+        "$global:exit = 3\n",
+        "$script:exit 3\n",
+    ],
 )
 def test_a_powershell_exit_given_no_code_or_a_name_that_holds_exit_is_neither_a_code_nor_unread(script: str) -> None:
     facts = skill_inventory.shell_facts(script, ".ps1")

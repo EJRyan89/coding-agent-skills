@@ -695,9 +695,11 @@ SHELL_PRINT = re.compile(
     rf"\b(?:echo|printf|Write-Output|Write-Host)\s+(?:-\w+\s+)*[\"']?({STATUS_WORD})(?=[\s\"'=]|$)"
 )
 # A PowerShell exit, by its keyword in any case, as PowerShell reads its keywords, and not as part of a variable, a
-# member, or a command's name, such as `$exit`, `$p.ExitCode`, or `Stop-Exit`; and the argument it takes, up to a
-# blank or the end of its statement, empty when it takes none.
-POWERSHELL_EXIT = re.compile(r"(?i)(?<![\w$.-])exit\b[ \t]*([^\s;}#)|]*)")
+# scoped variable, a member, or a command's name, such as `$exit`, `$global:exit`, `$p.ExitCode`, `Stop-Exit`, or
+# `Exit-PSSession`; and the argument it takes after any blank, a no-break space or a vertical tab included, up to a
+# blank or the end of its statement, empty when it takes none. It reads lines, not PowerShell's tokens, so a string or
+# a trailing or block comment that holds exit reads as that code when digits follow it, and as unread otherwise.
+POWERSHELL_EXIT = re.compile(r"(?i)(?<![\w$.:-])exit(?![\w-])\s*([^\s;}#)|]*)")
 # The Bash builtins that print their words, and the option words each may take first, as `-n` or `-e`.
 BASH_PRINTS = frozenset({"echo", "printf"})
 PRINT_OPTION = re.compile(r"-\w+")
