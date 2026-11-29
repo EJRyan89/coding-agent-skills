@@ -463,10 +463,10 @@ def backup_disposition(paths: Paths, entry: BackupEntry) -> tuple[Disposition, s
 
     It deletes one the run does not keep while it is unchanged and holds nothing its hash leaves out, holds one that
     does hold such a file, since a hash that leaves files out never decides alone that such a backup may be deleted
-    (a rollback's removal of what the run installed still does, #3696), keeps one that is still there, and does nothing
-    when it is gone. A copy whose stat fails, or whose content hashing refuses, such as one holding a link, is kept,
-    never deleted or left unreported; the run is committed, so the refusal is its reason, never printed as an error to
-    put right."""
+    (a rollback's removal of what the run installed still does, since refusing there would stop recovery), keeps one
+    that is still there, and does nothing when it is gone. A copy whose stat fails, or whose content hashing refuses,
+    such as one holding a link, is kept, never deleted or left unreported; the run is committed, so the refusal is its
+    reason, never printed as an error to put right."""
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
     try:
         if not entry["retain"] and backup_unchanged(paths, entry):
