@@ -414,7 +414,7 @@ class CrossSkillContractTests(unittest.TestCase):
                 "      hooks:",
                 "        - type: command",
                 # Python finds the profile folder in either shell; -I keeps the working directory off sys.path.
-                # A guard that cannot run would exit 1, which lets the call through, so the hook denies it instead.
+                # onFailure: block covers a guard error. The hook writes a denial to give the reason.
                 "          command: >-",
                 '            {{PYTHON}} -I -B -c "import json, os, runpy, sys;',
                 "            sys.excepthook = lambda kind, error, trace: (sys.__excepthook__(kind, error, trace),",
@@ -634,10 +634,8 @@ class CrossSkillContractTests(unittest.TestCase):
                     self.assertEqual(value, review_guard.source_value(command, "path"))
 
     def test_the_reviewer_hook_blocks_the_call_when_the_guard_is_missing_or_broken(self) -> None:
-        # A PreToolUse hook that fails with any exit code but 2 lets the call through unguarded, and PowerShell's
-        # -Command reports every failing program as exit 1, so exit 2 cannot block there. A profile without the
-        # deployed guard, or a guard that cannot even load, must instead deny the call with exit 0, as the guard
-        # does when it cannot evaluate one.
+        # onFailure: block covers a guard that cannot load. The hook exits 0 with a denial so Claude Code can
+        # relay the reason, as it does when the guard cannot evaluate a call.
         command = self.reviewer_hook_command()
         event = json.dumps({"tool_name": "Read", "tool_input": {"file_path": "C:/anything.txt"}, "cwd": "C:/"})
         with tempfile.TemporaryDirectory() as temporary:

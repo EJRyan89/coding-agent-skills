@@ -1486,7 +1486,7 @@ class CoverageReachFixtures(unittest.TestCase):
     """The reach of a suite run by the real pytest, its coverage data combined and reported by a stub coverage.py in
     the tree, which `python -m coverage` finds first there."""
 
-    # A process that inherits coverage.py's subprocess setting starts the real coverage.py from its .pth file before
+    # A process that inherits COVERAGE_PROCESS_START starts the real coverage.py from its .pth file before
     # `-m coverage` is resolved, which then runs instead of this stub, so the stub refuses to run measured.
     STUB = (
         "import json, os, pathlib, sys, time\n"
