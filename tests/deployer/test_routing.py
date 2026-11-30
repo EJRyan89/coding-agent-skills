@@ -11,6 +11,8 @@ from harness import DEPLOY_COMMAND, DeployerTestCase, tree_state
 from deployer.arguments import parse_command, parser
 from deployer.context import Options
 
+# The values a caller hands a path option when its variable is unset or holds only a space: neither is a value given.
+BLANK_VALUES = ("", " ")
 # Every option and command the hand-written usage named before the subparsers replaced it, per help page.
 OLD_USAGE_NAMES = {
     (): (
@@ -113,70 +115,82 @@ class DeployUsageErrorTests(DeployerTestCase):
                 ("--canary-home", canary, "--take-over-source"),
                 "ERROR: --canary-home cannot be combined with --take-over-source",
             ),
-        ):
-            with self.subTest(arguments=arguments):
-                self.assert_usage_error(arguments, message)
-
-    def test_an_empty_canary_home_or_migration_source_is_refused_before_anything_is_read(self) -> None:
-        # An empty value is the option given with nothing in it, never the option left out: a caller whose variable is
-        # unset passes --canary-home "", which must not deploy into the real home.
-        absolute = "ERROR: --canary-home must be an absolute path (got: )"
-        for arguments, message in (
-            (("--canary-home", "", "--all"), absolute),
-            (("--canary-home=", "--all"), absolute),
-            (("--all", "--canary-home", ""), absolute),
-            (("--migrate-from", ""), "ERROR: Invalid migration source ID: "),
-            (("--migrate-from=",), "ERROR: Invalid migration source ID: "),
-        ):
-            with self.subTest(arguments=arguments), mock.patch("deployer.config.load") as load:
-                self.assert_usage_error(arguments, message)
-                load.assert_not_called()
-
-    def test_an_empty_canary_home_or_migration_source_counts_as_given_for_every_exclusion(self) -> None:
-        canary = str(self.root)
-        for arguments, message in (
-            (("--canary-home", "", "--dry-run"), "ERROR: --canary-home cannot be combined with --dry-run"),
-            (("--canary-home", "", "--all", "--dry-run"), "ERROR: --canary-home cannot be combined with --dry-run"),
-            (
-                ("--canary-home", "", "--migrate-from", "old/source"),
-                "ERROR: --canary-home cannot be combined with --migrate-from",
-            ),
-            (
-                ("--canary-home", canary, "--migrate-from", ""),
-                "ERROR: --canary-home cannot be combined with --migrate-from",
-            ),
-            (
-                ("--canary-home", "", "--migrate-from", ""),
-                "ERROR: --canary-home cannot be combined with --migrate-from",
-            ),
-            (
-                ("--canary-home=", "--take-over-source", "--dry-run"),
-                "ERROR: --canary-home cannot be combined with --dry-run",
-            ),
-            (
-                ("--canary-home", "", "--take-over-source"),
-                "ERROR: --canary-home cannot be combined with --take-over-source",
-            ),
-            (("--migrate-from", "", "--dry-run"), "ERROR: --migrate-from cannot be combined with --dry-run"),
-            (("--migrate-from", "", "--all", "--dry-run"), "ERROR: --migrate-from cannot be combined with --dry-run"),
-            (("--migrate-from", "", "--all"), "ERROR: --migrate-from cannot be combined with --all"),
-            (("--migrate-from", "", "--force"), "ERROR: --migrate-from cannot be combined with --force"),
-            (
-                ("--migrate-from", "", "--force-item", "alpha"),
-                "ERROR: --migrate-from cannot be combined with --force-item",
-            ),
-            (("--uninstall", "--migrate-from", ""), "ERROR: --uninstall cannot be combined with --migrate-from"),
-            (("--at", "v1.0.0", "--migrate-from", ""), "ERROR: --at cannot be combined with --migrate-from"),
-            (("--unpin", "--migrate-from", ""), "ERROR: --unpin cannot be combined with --migrate-from"),
             (("--unpin-release", "--at", "v1.0.0"), "ERROR: --unpin-release cannot be combined with --at"),
             (("--unpin-release", "--unpin"), "ERROR: --unpin-release cannot be combined with --unpin"),
-            (
-                ("--unpin-release", "--migrate-from", ""),
-                "ERROR: --unpin-release cannot be combined with --migrate-from",
-            ),
         ):
             with self.subTest(arguments=arguments):
                 self.assert_usage_error(arguments, message)
+
+    def test_an_empty_or_blank_canary_home_or_migration_source_is_refused_before_anything_is_read(self) -> None:
+        # An empty value is the option given with nothing in it, never the option left out: a caller whose variable is
+        # unset passes --canary-home "", which must not deploy into the real home. A blank one is no path or ID either.
+        absolute = "ERROR: --canary-home must be an absolute path (got: )"
+        for blank in BLANK_VALUES:
+            for arguments, message in (
+                (("--canary-home", blank, "--all"), absolute),
+                ((f"--canary-home={blank}", "--all"), absolute),
+                (("--all", "--canary-home", blank), absolute),
+                (("--migrate-from", blank), f"ERROR: Invalid migration source ID: {blank}"),
+                ((f"--migrate-from={blank}",), f"ERROR: Invalid migration source ID: {blank}"),
+            ):
+                with self.subTest(arguments=arguments), mock.patch("deployer.config.load") as load:
+                    self.assert_usage_error(arguments, message)
+                    load.assert_not_called()
+
+    def test_an_empty_or_blank_canary_home_or_migration_source_counts_as_given_for_every_exclusion(self) -> None:
+        canary = str(self.root)
+        for blank in BLANK_VALUES:
+            for arguments, message in (
+                (("--canary-home", blank, "--dry-run"), "ERROR: --canary-home cannot be combined with --dry-run"),
+                (
+                    ("--canary-home", blank, "--all", "--dry-run"),
+                    "ERROR: --canary-home cannot be combined with --dry-run",
+                ),
+                (
+                    ("--canary-home", blank, "--migrate-from", "old/source"),
+                    "ERROR: --canary-home cannot be combined with --migrate-from",
+                ),
+                (
+                    ("--canary-home", canary, "--migrate-from", blank),
+                    "ERROR: --canary-home cannot be combined with --migrate-from",
+                ),
+                (
+                    ("--canary-home", blank, "--migrate-from", blank),
+                    "ERROR: --canary-home cannot be combined with --migrate-from",
+                ),
+                (
+                    (f"--canary-home={blank}", "--take-over-source", "--dry-run"),
+                    "ERROR: --canary-home cannot be combined with --dry-run",
+                ),
+                (
+                    ("--canary-home", blank, "--take-over-source"),
+                    "ERROR: --canary-home cannot be combined with --take-over-source",
+                ),
+                (("--migrate-from", blank, "--dry-run"), "ERROR: --migrate-from cannot be combined with --dry-run"),
+                (
+                    ("--migrate-from", blank, "--all", "--dry-run"),
+                    "ERROR: --migrate-from cannot be combined with --dry-run",
+                ),
+                (("--migrate-from", blank, "--all"), "ERROR: --migrate-from cannot be combined with --all"),
+                (("--migrate-from", blank, "--force"), "ERROR: --migrate-from cannot be combined with --force"),
+                (
+                    ("--migrate-from", blank, "--force-item", "alpha"),
+                    "ERROR: --migrate-from cannot be combined with --force-item",
+                ),
+                (
+                    ("--uninstall", "--migrate-from", blank),
+                    "ERROR: --uninstall cannot be combined with --migrate-from",
+                ),
+                (("--at", "v1.0.0", "--migrate-from", blank), "ERROR: --at cannot be combined with --migrate-from"),
+                (("--unpin", "--migrate-from", blank), "ERROR: --unpin cannot be combined with --migrate-from"),
+                (
+                    ("--unpin-release", "--migrate-from", blank),
+                    "ERROR: --unpin-release cannot be combined with --migrate-from",
+                ),
+            ):
+                with self.subTest(arguments=arguments), mock.patch("deployer.config.load") as load:
+                    self.assert_usage_error(arguments, message)
+                    load.assert_not_called()
 
     def test_every_deploy_option_that_takes_a_value_counts_an_empty_one_as_given(self) -> None:
         # The twin of the empty --canary-home: no option whose value can be empty reads that value as left out, so each

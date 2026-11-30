@@ -16,7 +16,7 @@ FAILED otherwise, a runtime that is not installed included, because the workflow
 when any runtime FAILED, when every runtime was SKIPPED (nothing was checked), or when `deploy.py verify` failed for a
 reason no skip explains: a skip explains only a failure verify's saved output names for runtimes SKIPPED here. It
 appends the pass to the results file. `summary` renders the tool versions and every recorded pass as Markdown,
-appended to the step summary file (GITHUB_STEP_SUMMARY by default) and printed.
+appended to the step summary file (GITHUB_STEP_SUMMARY by default; an empty --summary is a usage error) and printed.
 
 `layout` is the Claude Code check. Claude Code reads ~/.claude/skills directly, with no adapter, and has no command
 that lists skills without a session, so this checks the files instead: Claude Code is installed, every skill the
@@ -563,7 +563,7 @@ def _summary(arguments: argparse.Namespace) -> int:
     versions = [] if arguments.no_probe else tool_versions()
     text = render_summary(passes, versions, arguments.note)
     print(text, end="")
-    target = arguments.summary or os.environ.get("GITHUB_STEP_SUMMARY")
+    target = arguments.summary if arguments.summary is not None else os.environ.get("GITHUB_STEP_SUMMARY")
     if target:
         with Path(target).open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
@@ -589,7 +589,7 @@ def main(argv: list[str] | None = None) -> int:
         "--deploy-verify-log", required=True, help=f"the saved output of {VERIFY_COMMAND_LINE}"
     )
     commands.choices["summary"].add_argument("--note", action="append", default=[])
-    commands.choices["summary"].add_argument("--summary", default="")
+    commands.choices["summary"].add_argument("--summary", default=None)
     commands.choices["summary"].add_argument("--no-probe", action="store_true", help=argparse.SUPPRESS)
     pin = commands.add_parser("pin")
     pin.add_argument("--program", required=True, help="the runtime's command, such as claude")
@@ -597,6 +597,8 @@ def main(argv: list[str] | None = None) -> int:
     bash = commands.add_parser("bash")
     bash.add_argument("--at-least", required=True, help="the oldest Bash version the deployment may run on")
     arguments = parser.parse_args(argv)
+    if arguments.command == "summary" and arguments.summary is not None and not arguments.summary.strip():
+        parser.error("--summary takes a file, not an empty value")
     if arguments.command in DEPLOYMENT_COMMANDS and arguments.home is None:
         try:
             arguments.home = str(platform_support.home_directory())
