@@ -1395,6 +1395,12 @@ class EntrypointPromptTests(unittest.TestCase):
                 prompt = self.render(self.request(coverage={"unavailable_sources": paths}))
                 self.assertIn(stated, prompt)
                 self.assertNotIn("Ignore.py", prompt)
+                # As a specialist is told: a name the snapshot left out may open another file's bytes.
+                self.assertIn(
+                    "coverage.unavailable_sources names; judge them from DIFF_FILE alone, and never read them under "
+                    "SOURCE_ROOT, where another file may answer for a name the snapshot left out.",
+                    prompt,
+                )
 
     def test_the_entrypoint_prompt_states_the_specialist_prompt_s_input_rules(self) -> None:
         # One statement of each rule: a change to how a specialist is told to treat its inputs reaches the

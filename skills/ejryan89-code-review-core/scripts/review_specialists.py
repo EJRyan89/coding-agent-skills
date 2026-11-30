@@ -1186,10 +1186,14 @@ def render_prompt(
     )
 
 
+# What every reviewer prompt says of a changed file whose source the snapshot lacks, the specialists' and an
+# entrypoint's alike: a name the snapshot left out may open another file's bytes on a case-insensitive file system.
+UNAVAILABLE_RULE = (
+    "judge them from DIFF_FILE alone, and never read them under SOURCE_ROOT, where another file may answer for a "
+    "name the snapshot left out"
+)
 UNAVAILABLE_INTRO = (
-    "SOURCE_ROOT lacks the source of these changed files in your scope, each path a JSON string: judge them "
-    "from DIFF_FILE alone, and never read them under SOURCE_ROOT, where another file may answer for a name the "
-    "snapshot left out:"
+    f"SOURCE_ROOT lacks the source of these changed files in your scope, each path a JSON string: {UNAVAILABLE_RULE}:"
 )
 
 
@@ -1417,7 +1421,7 @@ def render_entrypoint_prompt(
                 [
                     f"SOURCE_ROOT lacks the source of {unavailable} changed "
                     f"{'file' if unavailable == 1 else 'files'}, which REQUEST_FILE's "
-                    "coverage.unavailable_sources names; judge them from DIFF_FILE alone."
+                    f"coverage.unavailable_sources names; {UNAVAILABLE_RULE}."
                 ]
                 if unavailable
                 else []
