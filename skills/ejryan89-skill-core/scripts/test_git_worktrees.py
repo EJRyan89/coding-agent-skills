@@ -115,13 +115,14 @@ class WorktreeListingTests(RepositoryTestCase):
                 self.assertEqual(2, len(calls), "nothing read the listing in another form")
 
     def test_a_listing_that_fails_on_a_git_with_z_or_of_a_version_unread_raises_git_s_own_failure(self) -> None:
-        for name, version in {
+        answers: dict[str, GitResult | GitError] = {
             "2.36": GitResult(0, "git version 2.36.0\n", ""),
             "later": GitResult(0, "git version 2.56.1\n", ""),
             "no version printed": GitResult(0, "git version unknown\n", ""),
             "version fails": GitResult(1, "", "fatal: no\n"),
             "version cannot run": GitError("git did not finish", kind="timeout"),
-        }.items():
+        }
+        for name, version in answers.items():
             with self.subTest(name):
                 error, _calls = self.listing_on(version)
                 self.assertTrue(str(error).startswith("error: unknown switch `z'"), error)
