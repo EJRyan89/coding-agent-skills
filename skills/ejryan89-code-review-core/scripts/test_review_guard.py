@@ -1507,6 +1507,15 @@ class RunFileReplacedForAMomentTests(GuardFixture):
             self.assertIsNone(guard.run_root(Path(self.prompt())))
         self.assertEqual(BACK_OFF, waits)
 
+    def test_a_folder_of_a_run_s_shape_holding_a_folder_named_run_json_is_no_run(self) -> None:
+        # Only a file named run.json makes a run; a folder in its place is no run, answered at once, never raised and
+        # never waited out.
+        shaped = self.root / "code-review-run-folder"
+        (shaped / "run.json").mkdir(parents=True)
+        with hidden_for_a_moment(shaped / "absent", 0) as waits:
+            self.assertIsNone(guard.run_root(shaped / "work" / "csharp-review.prompt.md"))
+        self.assertEqual([], waits)
+
     def test_a_live_claim_whose_run_json_is_hidden_for_a_while_is_never_pruned(self) -> None:
         # Read as gone, the other reviewer's claim would be deleted, and its next call denied as a first one.
         self.claims.mkdir()
