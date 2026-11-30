@@ -244,6 +244,9 @@ session model and the judged one. A skill with no row has not been run since its
 | curate-agent-memory | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.323 | 2026-11-21 |
+| dotnet-dependencies | haiku | claude-haiku-5-5 | none | none | 19/21 | 3 | description 19/21 (1/3 runs) | claude-haiku-5-5 | 2.1.332 | 2026-11-30 |
+| dotnet-dependencies | sonnet | claude-sonnet-5-5 | none | none | 21/21 | 3 | description 21/21 (3/3 runs) | claude-sonnet-5-5 | 2.1.332 | 2026-11-30 |
+| dotnet-dependencies | opus | claude-opus-5-5 | none | none | 21/21 | 3 | description 21/21 (3/3 runs) | claude-opus-5-5 | 2.1.332 | 2026-11-30 |
 | github-activity-report | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.302 | 2026-10-22 |
 | github-activity-report | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.302 | 2026-10-22 |
 | github-activity-report | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.302 | 2026-10-22 |
@@ -295,6 +298,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | audit-ai-config | description | sonnet | 1 | 2026-11-22 | agrees |
 | audit-skill | description | opus | 1 | 2026-11-20 | agrees |
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
+| dotnet-dependencies | description | haiku | 3 | 2026-11-30 | agrees |
 | review-document | design-draft | opus | 1 | 2026-11-25 | agrees |
 | review-insights | synthesis | haiku | 1 | 2026-11-21 | agrees |
 | review-prs | design-gaps | haiku | 1 | 2026-11-29 | agrees |
