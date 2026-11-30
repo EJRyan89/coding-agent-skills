@@ -5,10 +5,12 @@ in the documented refusal, never a traceback."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -53,8 +55,33 @@ SEALS_REMEDY = (
 )
 
 
-# Where the seals lie before any test patches them.
-UNPATCHED_SEALS = rc.SEALS
+# Starts repo_cleanup.py with the arguments it is given where no temporary directory can be found, as a sandbox that
+# denies every write to TMPDIR, /tmp, /var/tmp, and the working directory leaves it: `tempfile.gettempdir` raises.
+NO_TEMPORARY_DIRECTORY = (
+    "import runpy, sys, tempfile\n"
+    "def unusable():\n"
+    "    raise FileNotFoundError(2, 'No usable temporary directory found')\n"
+    "tempfile.gettempdir = unusable\n"
+    "script = sys.argv[1]\n"
+    "sys.argv = sys.argv[1:]\n"
+    "sys.path.insert(0, script.rpartition('/')[0])\n"
+    "runpy.run_path(script, run_name='__main__')\n"
+)
+
+
+def without_temporary_directory(*arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run repo_cleanup.py with `arguments` where no temporary directory can be found and no runtime directory is
+    set."""
+    script = Path(rc.__file__).resolve().as_posix()
+    environment = {name: value for name, value in os.environ.items() if name != "XDG_RUNTIME_DIR"}
+    return subprocess.run(
+        [sys.executable, "-B", "-c", NO_TEMPORARY_DIRECTORY, script, *arguments],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**environment, "PYTHONIOENCODING": "utf-8"},
+        check=False,
+    )
 
 
 def setUpModule() -> None:
@@ -761,16 +788,17 @@ class SealReadingTests(CleanupTestCase):
         self.assertTrue(str(raised.exception).startswith(f"{plan} {NOT_SAVED}"), raised.exception)
 
     def test_no_plan_or_record_is_saved_inside_the_seals_folder(self) -> None:
-        for path in (rc.SEALS / "plan.json", rc.SEALS / "plans" / rc.SWEEP_RECORD):
+        seals = rc.seals_location()
+        for path in (seals / "plan.json", seals / "plans" / rc.SWEEP_RECORD):
             with self.subTest(path=path):
                 with self.assertRaises(rc.CleanupError) as raised:
                     rc.save_plan(path, written_plan())
                 self.assertEqual(
-                    f"{path} is inside the seals folder {rc.SEALS}; run the sweep again for a new plan",
+                    f"{path} is inside the seals folder {seals}; run the sweep again for a new plan",
                     str(raised.exception),
                 )
                 self.assertFalse(path.exists())
-        self.assertEqual([], list(rc.SEALS.iterdir()), "no seal was written either")
+        self.assertEqual([], list(seals.iterdir()), "no seal was written either")
         rc.save_plan(self.root / "plan.json", written_plan())
         rc.load_plan(self.root / "plan.json")
 
@@ -806,7 +834,7 @@ class SealsFolderTests(CleanupTestCase):
         # A plan's bytes as a save writes them, which the load attempt finds in the plan's place.
         self.saved = (json.dumps(written_plan(), indent=2) + "\n").encode("utf-8")
 
-    def use_seals(self, folder: Path) -> None:
+    def use_seals(self, folder: Path | None) -> None:
         patcher = mock.patch.object(rc, "SEALS", folder)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -837,7 +865,39 @@ class SealsFolderTests(CleanupTestCase):
         # The id is read only where the platform has user ids, so a type check for Windows, which has none, passes it.
         # Which folder is the base is private_folder's to choose, and its suite holds that choice.
         if sys.platform != "win32":
-            self.assertEqual(private_folder.base() / f"repo-cleanup-seals-{os.geteuid()}", UNPATCHED_SEALS)
+            self.use_seals(None)
+            self.assertEqual(private_folder.base() / f"repo-cleanup-seals-{os.geteuid()}", rc.seals_location())
+
+    def test_no_seal_is_saved_or_read_where_no_temporary_directory_holds_the_seals_folder(self) -> None:
+        self.use_seals(None)
+        unusable = mock.Mock(side_effect=FileNotFoundError(errno.ENOENT, "No usable temporary directory found"))
+        environment = {name: value for name, value in os.environ.items() if name != "XDG_RUNTIME_DIR"}
+        attempts: dict[str, Callable[[], object]] = {
+            "save": lambda: rc.save_plan(self.plan, written_plan()),
+            "load": lambda: rc.load_plan(self.plan),
+        }
+        with mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(tempfile, "gettempdir", unusable):
+            for name, attempt in attempts.items():
+                with self.subTest(name), self.assertRaises(rc.CleanupError) as raised:
+                    attempt()
+                self.assertEqual(
+                    "cannot find the seals folder: [Errno 2] No usable temporary directory found; set TMPDIR to a "
+                    "folder you can write",
+                    str(raised.exception),
+                )
+        self.assertFalse(self.plan.exists(), "no plan was saved without its seal")
+
+    def test_a_command_starts_where_no_temporary_directory_can_be_found_and_one_needing_it_fails(self) -> None:
+        help_run = without_temporary_directory("--help")
+        self.assertEqual((0, ""), (help_run.returncode, help_run.stderr))
+        self.assertTrue(help_run.stdout.startswith("usage: "), help_run.stdout)
+        confirm = without_temporary_directory("delete-local", "--plan", str(self.plan), "--branch", "topic")
+        self.assertEqual((1, ""), (confirm.returncode, confirm.stderr))
+        self.assertEqual(
+            "FAILED\tcannot find the seals folder: [Errno 2] No usable temporary directory found; set TMPDIR to a "
+            "folder you can write",
+            confirm.stdout.splitlines()[-1],
+        )
 
     def test_a_missing_seals_folder_is_made_owner_only(self) -> None:
         folder = self.root / "seals"

@@ -151,11 +151,11 @@ The code-review configuration file, validated by `validate_config` in `review_co
 | `default_repository_set` | string | yes | The set an operation uses when no repositories or set are named and `operation_repository_sets` gives it none. Names a key of `repository_sets`. |
 | `repository_sets` | object | yes | Keyed by set name (a letter or digit, then letters, digits, `_`, `.`, or `-`). Each value is a non-empty array of distinct `owner/repo` identities, each of which needs an entry in `repositories`. At least one set. |
 | `repositories` | object | yes | Keyed by `owner/repo` identity, matched ignoring case; each value is a [repository](#repository-configrepositoriesrepository). Every repository a set names needs an entry. |
-| `archive_root` | string | yes | Absolute path of the review archive. Not a drive root. |
-| `local_mirror_root` | string or null | no | Absolute path of a second archive that each record is committed to before the archive; the two must hold the same latest version of a pull request. Null or absent for none. |
+| `archive_root` | string | yes | Absolute path of the review archive. Not a drive root, and not inside a skills directory (this suite's own, `~/.claude/skills`, or `~/.agents/skills`), since a file left there makes the deployer see a skill as modified. |
+| `local_mirror_root` | string or null | no | Absolute path of a second archive that each record is committed to before the archive; the two must hold the same latest version of a pull request. Not inside a skills directory, as for `archive_root`. Null or absent for none. |
 | `language_guidance_root` | string or null | no | Absolute path of a folder holding a [language map](#language-map-language-map) and its guidance files, whose languages generic-scope reviews apply beside the suite's. It may hold no NUL, and may not be, hold, or lie in the run, the review archive, or `local_mirror_root`, which `prepare` checks before it writes anything of the pull request. Read whole at each generic-scope `prepare`, every guidance file with its map, which fails when its map cannot be read, names a language the suite ships, or names a guidance file that cannot be read, is not a regular file of the folder within its bound, or is not UTF-8, or whose languages with the suite's come to more than 48 KiB, whichever files the pull request changes. Null or absent for none. |
-| `summary_root` | string | yes | Absolute path where `review-insights` writes its reports. |
-| `dashboard_file` | string | yes | Absolute path of the Markdown file whose marked section `update-pr-dashboard` owns. |
+| `summary_root` | string | yes | Absolute path where `review-insights` writes its reports. Not inside a skills directory, as for `archive_root`. |
+| `dashboard_file` | string | yes | Absolute path of the Markdown file whose marked section `update-pr-dashboard` owns. Not inside a skills directory, as for `archive_root`. |
 | `github_login` | string or null | no | The user's GitHub login for the tracker. Null or absent uses the account `gh` is signed in as. |
 | `runtime` | string | no | One of `auto`, `claude-code`, `codex`, or `copilot-cli`. The runtime that starts reviewers; defaults to `auto`. |
 | `verdict_policy` | object | no | When findings request changes; see [verdict policy](#verdict-policy-configverdict_policy). |
@@ -741,7 +741,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 
 ### Flag store
 
-The flag store shared by `flag-review-finding` and `review-insights`, validated by `validate_store` in `review_flags.py` whenever it is read or written. A version 1 store is read as version 2 with no review versions. A store is read only up to 4194304 bytes (4 MiB), so a change that would write a larger one is refused and leaves the store as it was.
+The flag store shared by `flag-review-finding` and `review-insights`, validated by `validate_store` in `review_flags.py` whenever it is read or written. A version 1 store is read as version 2 with no review versions. A store is read only up to 4194304 bytes (4 MiB), so a change that would write a larger one is refused and leaves the store as it was. `add`, `edit`, and `resolve` refuse a store, named by `--store` or `CODE_REVIEW_FLAGS`, inside a skills directory (this suite's own, `~/.claude/skills`, or `~/.agents/skills`) before anything is written, the lock's folder beside it included, as does a `review-insights` decision that would resolve flags in it.
 
 #### Flag store (`flag-store`)
 
@@ -769,7 +769,7 @@ The flag store shared by `flag-review-finding` and `review-insights`, validated 
 
 ### Review state
 
-The mutable state `review-prs` keeps per repository, at `~/.coding-agent-skills/code-review/state.json` unless the `CODE_REVIEW_STATE` environment variable names another file, validated by `validate_state` in `review_state.py` whenever it is read or written. A missing file is an empty state. `advance` changes it under the state lock and only ever moves a watermark forward.
+The mutable state `review-prs` keeps per repository, at `~/.coding-agent-skills/code-review/state.json` unless the `CODE_REVIEW_STATE` environment variable names another file, validated by `validate_state` in `review_state.py` whenever it is read or written. A missing file is an empty state. `advance` changes it under the state lock and only ever moves a watermark forward, and refuses a state file inside a skills directory (this suite's own, `~/.claude/skills`, or `~/.agents/skills`) before it takes the lock.
 
 #### Review state (`state`)
 

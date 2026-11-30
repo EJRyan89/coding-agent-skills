@@ -223,8 +223,9 @@ class WithinTests(unittest.TestCase):
 
 
 class MayLieInTests(unittest.TestCase):
-    """`may_lie_in` takes every spelling some file system may read as the tree's for the tree's, without asking any
-    directory, so a check that refuses what lies inside refuses each of them."""
+    """`may_lie_in` takes each spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case
+    folding maps it, or by composition, for the tree's, without asking any directory, so a check that refuses what lies
+    inside refuses each of them."""
 
     @override
     def setUp(self) -> None:
@@ -259,6 +260,33 @@ class MayLieInTests(unittest.TestCase):
                     if not made and not name.isascii():
                         # `within` keeps a non-ASCII variant of a missing tree apart, since no directory holds it.
                         self.assertFalse(within(self.root / str(made) / variant / "x", tree))
+
+    def test_a_spelling_unicode_case_folding_takes_to_the_tree_s_lies_in_it(self) -> None:
+        # Every platform: APFS folds the long s (U+017F) onto `s`, which NTFS's one-letter table keeps apart, so
+        # `.claude/<long s>kills` opened the real `.claude/skills` while `may_lie_in` read it as outside. Unicode case
+        # folding, applied after the one-letter table, takes it and the sharp s's expansion to the tree's spelling; a
+        # name that differs by any other letter stays outside.
+        long_s, sharp_s = "\N{LATIN SMALL LETTER LONG S}", "\N{LATIN SMALL LETTER SHARP S}"
+        tree = self.root / ".claude" / "skills"
+        self.assertTrue(may_lie_in(self.root / ".claude" / f"{long_s}kills" / "a" / "SKILL.md", tree))
+        self.assertTrue(may_lie_in(self.root / ".claude" / f"{long_s}KILLS" / "a", tree))
+        self.assertTrue(may_lie_in(self.root / f"stra{sharp_s}e" / "x", self.root / "STRASSE"))
+        self.assertFalse(may_lie_in(self.root / ".claude" / "tkills" / "a" / "SKILL.md", tree))
+        self.assertFalse(may_lie_in(self.root / ".claude" / f"{long_s}kill" / "a", tree))
+        # Case folding may decompose: the long s with an acute folds to s and the acute, composed again to the s with
+        # an acute, so the two lie in each other whichever is the tree.
+        acute, s_acute = "\N{COMBINING ACUTE ACCENT}", "\N{LATIN SMALL LETTER S WITH ACUTE}"
+        self.assertTrue(may_lie_in(self.root / f"{long_s}{acute}" / "x", self.root / s_acute))
+        self.assertTrue(may_lie_in(self.root / s_acute / "x", self.root / f"{long_s}{acute}"))
+        self.assertFalse(may_lie_in(self.root / f"t{acute}" / "x", self.root / s_acute))
+        # The one-letter fold runs on the decomposed name before case folding, so a letter whose case folding expands
+        # is folded with the marks after it in place: the alpha with psili and ypogegrammeni (U+1F80) and a circumflex
+        # lie in a tree spelled with the alpha with psili, the circumflex, and an iota, which case folding alone,
+        # composing the iota before the circumflex, keeps apart.
+        circumflex = "\N{COMBINING CIRCUMFLEX ACCENT}"
+        alpha = "\N{GREEK SMALL LETTER ALPHA WITH PSILI AND YPOGEGRAMMENI}"
+        spelled = f"\N{GREEK SMALL LETTER ALPHA WITH PSILI}{circumflex}\N{GREEK SMALL LETTER IOTA}"
+        self.assertTrue(may_lie_in(self.root / f"{alpha}{circumflex}" / "x", self.root / spelled))
 
     def test_no_directory_is_asked(self) -> None:
         tree = self.root / "tree"

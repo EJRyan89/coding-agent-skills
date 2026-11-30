@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import errno
+import functools
 import json
+import os
 import shutil
 import stat
 import sys
@@ -18,12 +20,59 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_lock
-from review_flags import FlagAlreadyResolved, FlagError, add_flag, edit_flag, load_store, resolve_flag
+import skill_roots
+from review_flags import (
+    FlagAlreadyResolved,
+    FlagError,
+    add_flag,
+    default_flags_path,
+    edit_flag,
+    load_store,
+    resolve_flag,
+)
 from review_io import FileUnreadable, PersistenceError
 from test_review_archive import unstatable
 
 
 class FlagTests(unittest.TestCase):
+    def test_a_flag_store_inside_a_skills_directory_is_refused_by_every_change_writing_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            own, deployed, adapters = (Path(temporary) / name for name in ("source", "claude", "agents"))
+            with (
+                mock.patch.object(skill_roots, "SKILLS_ROOT", own),
+                mock.patch.object(skill_roots, "deployed_skill_roots", return_value=(deployed, adapters)),
+            ):
+                for root in (own, deployed, adapters):
+                    # A store an earlier version left there, which a change must leave as it is, lock folder and all.
+                    store = root / "flag-review-finding" / "flags.json"
+                    held = Path(temporary) / "held.json"
+                    flag = add_flag(held, category="Guideline", body="Consider a repository rule.")["id"]
+                    store.parent.mkdir(parents=True)
+                    store.write_bytes(held.read_bytes())
+                    changes: dict[str, Callable[[], object]] = {
+                        "add": functools.partial(add_flag, store, category="Guideline", body="Another."),
+                        "add through CODE_REVIEW_FLAGS": lambda: add_flag(
+                            default_flags_path(), category="Guideline", body="Another."
+                        ),
+                        "edit": functools.partial(edit_flag, store, flag, body="Edited."),
+                        "resolve": functools.partial(resolve_flag, store, flag, "Accepted"),
+                    }
+                    for name, change in changes.items():
+                        with (
+                            self.subTest(root=root.name, change=name),
+                            mock.patch.dict(os.environ, {"CODE_REVIEW_FLAGS": str(store)}),
+                            self.assertRaises(FlagError) as raised,
+                        ):
+                            change()
+                        self.assertEqual(
+                            f"{store} is inside the skills directory {root}; name a flag store outside every skills "
+                            "directory",
+                            str(raised.exception),
+                        )
+                        self.assertEqual(held.read_bytes(), store.read_bytes())
+                        self.assertEqual(["flags.json"], sorted(item.name for item in store.parent.iterdir()))
+                    held.unlink()
+
     def test_a_flag_store_lock_the_file_system_refuses_names_the_flag_store(self) -> None:
         # Pinned against a literal: each change the store takes its lock for names the store to keep on a local disk.
         with tempfile.TemporaryDirectory() as temporary:

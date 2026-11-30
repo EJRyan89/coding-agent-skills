@@ -42,6 +42,7 @@ import review_snapshot
 import review_source
 import review_specialists
 import review_state
+import skill_roots
 from git_client import GitError, GitResult
 from github_client import CommandResult, subprocess_runner
 from job_tree import JobRefused
@@ -6741,6 +6742,26 @@ class BatchTests(PipelineFixture):
         self.assertEqual({"merged_since": "2026-03-04", "updated_at": "2026-03-10"}, state["repositories"][other])
         self.assertEqual(batch_before, batch_path.read_bytes())
         self.assertEqual(1, archived_record(self.archive, 12)["review"]["version"])
+
+    def test_advance_refuses_a_review_state_inside_a_skills_directory_writing_nothing(self) -> None:
+        batch_path = self._completed_merged_batch()
+        deployed = self.root / "deployed skills"
+        state = deployed / "review-prs" / "state.json"
+        with (
+            mock.patch.dict(os.environ, {"CODE_REVIEW_STATE": str(state)}),
+            mock.patch.object(skill_roots, "deployed_skill_roots", return_value=(deployed,)),
+        ):
+            code, out, err = self.run_main("advance", "--batch", str(batch_path))
+        self.assertEqual(
+            (
+                1,
+                f"FAILED {state} is inside the skills directory {deployed}; name a review state outside every skills "
+                "directory\n",
+                "",
+            ),
+            (code, out, err),
+        )
+        self.assertFalse(deployed.exists())
 
     def test_advance_preserves_an_equal_watermark_date_and_its_timestamp(self) -> None:
         batch_path = self._completed_merged_batch()
