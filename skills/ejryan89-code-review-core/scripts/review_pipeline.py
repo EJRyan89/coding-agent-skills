@@ -214,6 +214,12 @@ PRINT_ALLOWED = {
     "_print_workflow_script": "prints the Workflow script, many lines by design, between the markers the "
     "orchestrating session copies it whole from",
 }
+OPTION_DEFAULT_ALLOWED = {
+    "--re-review": "the empty selector is the bare form, which prepare refuses without --fixture and, with one, takes "
+    "only beside --prior",
+    "--canary": "the empty selector is the bare form, which makes each --pull or --fixture an isolated canary review "
+    "and names no pull request of its own",
+}
 # Seconds between finalize's attempts to remove a recorded run whose files another process, such as antivirus or the
 # exiting Copilot CLI host, still holds open.
 RUN_REMOVAL_DELAYS = (0.25, 0.5, 1.0, 2.0)

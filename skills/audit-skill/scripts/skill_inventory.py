@@ -553,6 +553,12 @@ LANGUAGE_READER_ALLOWED = {
     "DECOMPOSED_VALUE": "a decomposed-value cue's candidate, judged by the agent in context, never a span acted on",
     "VALUE_PART": "a part of a decomposed-value cue's candidate, judged by the agent, never a span acted on",
 }
+# locate's name is "" when the user named no skill, as SKILL.md's "<SKILL_NAME>" renders then, and locate prints STOP
+# with the usage for it and searches nothing, given empty or left out alike.
+OPTION_DEFAULT_ALLOWED = {
+    "name": "an empty name and no name both mean the user named no skill: locate prints STOP with the usage and "
+    "searches nothing",
+}
 PROSE_CUES = (
     # A flag chosen per printed line or value: "`--pull <pr>` for each `missing`", "one `--run` per `RUN` line",
     # "for a `SYNTHESIZED` line, `--synthesized`", "pass ... every `doc` path".
