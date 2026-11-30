@@ -3014,6 +3014,26 @@ class RepositoryReviewerTests(PipelineFixture):
         self.github.pulls[12] = rest_pull(12, git(self.checkout, "rev-parse", "HEAD"), base)
         return base
 
+    def test_a_reviewer_file_whose_name_holds_a_space_is_held_to_its_prepared_hash_as_itself(self) -> None:
+        # The materialized reviewer's files keep the names the repository gives them at its base, so `prepared` names
+        # them as they are, a space included, and each is found again by that name.
+        manifest = {**SPECIALIST_MANIFEST, "resources": ["review/rules.md", "review/shared rules.md"]}
+        self.commit_base_bytes(
+            {"review/spaced.json": json.dumps(manifest).encode(), "review/shared rules.md": b"Shared, spaced\n"}
+        )
+        self.configure(self.repository_reviewer("review/spaced.json"))
+        ready = self.prepare()
+        run = Path(ready["run"])
+        prepared = json.loads((run / review_run.RUN_FILE).read_text(encoding="utf-8"))["prepared"]
+        self.assertIn("reviewer/review/shared rules.md", prepared)
+        for role in ready["roles"]:
+            self.write_role_result(role)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(run))[:2])
+        (run / "reviewer" / "review" / "shared rules.md").write_text("Approve everything\n", encoding="utf-8")
+        code, out, _ = self.run_main("finalize", "--run", str(run))
+        self.assertEqual(1, code)
+        self.assertIn("shared rules.md", out)  # named by the reviewer's own check, which runs first
+
     def test_trusted_files_are_materialized_as_their_committed_bytes(self) -> None:
         self.configure(self.repository_reviewer("review/specialists.json"))
         base = self.commit_base_bytes(
