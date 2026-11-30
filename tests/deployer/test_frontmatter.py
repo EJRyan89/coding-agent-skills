@@ -208,6 +208,69 @@ class RefusalTests(unittest.TestCase):
             with self.subTest(block=block):
                 self.assertEqual(expected, parse(block).value("key"))
 
+    def test_a_hash_after_a_blank_yaml_reads_as_text_is_refused_rather_than_read_as_a_comment(self) -> None:
+        # YAML's blanks before a comment are a space and a tab. U+0085, U+00A0, U+2003, and U+3000 are text to it, so a
+        # line whose `#` follows one starts or goes on with a value, where str.strip would make it a comment.
+        for blank in ("\u0085", "\u00a0", "\u2003", "\u3000"):
+            for block in (
+                f"key:\n  {blank}# Use it when asked.",
+                f"key:\n  - a\n  {blank}# between\n  - b",
+                f"key: {blank}# x",
+                f"key: foo\n  {blank}# x",
+            ):
+                with (
+                    self.subTest(block=block),
+                    self.assertRaisesRegex(
+                        FrontmatterError,
+                        "^key: a `#` after a blank YAML reads as text, not a comment, is not supported$",
+                    ),
+                ):
+                    parse(block).value("key")
+        # The nearest forms each reader reads: a `#` after spaces and a tab, and one inside a value's text.
+        cases = {
+            "key:\n  \t# Use it when asked.\n  value": "value",
+            "key:\n  - a\n  \t# between\n  - b": ["a", "b"],
+            "key: foo\n   # x": "foo",
+            "key: foo\u00a0# x": "foo\u00a0# x",
+            # A letter before `#` is no blank, so the line is the value's text.
+            "key:\n  X# x\n  value": "X# x value",
+        }
+        for block, expected in cases.items():
+            with self.subTest(block=block):
+                self.assertEqual(expected, parse(block).value("key"))
+
+    def test_a_hash_after_a_quoted_scalar_and_a_blank_yaml_reads_as_text_is_refused(self) -> None:
+        # After a quoted scalar's closing quote, a line whose `#` follows U+00A0 or U+3000 is text YAML refuses there,
+        # where str.strip made it a comment; a `#` inside the quotes is the value's own text, never a comment.
+        for blank in ("\u00a0", "\u3000"):
+            # A backslash ending a line inside double quotes escapes the line break, so the quote stays open.
+            for block in (
+                f'key: "a"\n  {blank}# x',
+                f"key: 'a'\n  {blank}# x",
+                f'key:\n  "a"\n  {blank}# x',
+                f'key: "a\\\n  b"\n  {blank}# x',
+            ):
+                with (
+                    self.subTest(block=block),
+                    self.assertRaisesRegex(FrontmatterError, "^key: .*a `#` after a blank YAML reads as text"),
+                ):
+                    parse(block).value("key")
+            for block in (f'key: "a\n  {blank}# in"', f"key: 'a\n  {blank}# in'", f'key: "a\\"\n  {blank}# in"'):
+                with self.subTest(block=block):
+                    self.assertIn("# in", parse(block).string("key") or "")
+        # A quote that never closes is refused as before, the reader checking no line of it as a comment.
+        with self.assertRaisesRegex(FrontmatterError, "^key: (?!.*a `#` after a blank)"):
+            parse('key: "a\n  \u00a0# in').value("key")
+        cases = {
+            'key: "a"\n  # x': "a",
+            "key: 'a'\n  # x": "a",
+            "key: 'it''s'\n  \t# x": "it's",
+            'key: "a"  # x': "a",
+        }
+        for block, expected in cases.items():
+            with self.subTest(block=block):
+                self.assertEqual(expected, parse(block).value("key"))
+
     def test_a_comment_at_column_0_after_a_value_ends_it_before_the_next_key(self) -> None:
         document = parse("first: |\n  one\n# ends the block\nsecond: two\n# ends the plain value\nthird:\n  - x")
         self.assertEqual(

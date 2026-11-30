@@ -8,14 +8,15 @@ subset of YAML that skill and agent frontmatter uses. Values come back as text, 
 - a literal (`|`) or folded (`>`) block scalar, with clip, strip (`-`), or keep (`+`) chomping; or
 - a block sequence (`- item`) or flow sequence (`[a, "b"]`) of one-line scalars.
 
-Reading a key whose value has any other form, such as a nested mapping, a flow mapping, an anchor, an alias, a
-tag, or an explicit indentation indicator, raises FrontmatterError rather than guessing. So does a value YAML itself
-reads otherwise or not at all, which a runtime's parser would refuse to load: a plain value holding `: ` or ending in
-`:`, which YAML reads as a mapping, or starting with an indicator such as `- ` or `? `, and a scalar that goes on after
-a comment has ended it, as a comment line at column 0 ends a block scalar. A key that is never read is never parsed,
-so a skill or agent may carry hooks or other structured settings this reader does not interpret; a line indented with
-a tab, which YAML forbids anywhere, is refused when the frontmatter is parsed. Lines break only where YAML 1.2
-breaks them, at CR, LF, and CRLF, as `text_lines` splits them, so a line separator in a value is text, and a
+Reading a key whose value has any other form, such as a nested mapping, a flow mapping, an anchor, an alias, a tag, or
+an explicit indentation indicator, raises FrontmatterError rather than guessing. So does a value YAML itself reads
+otherwise or not at all, which a runtime's parser would refuse to load: a plain value holding `: ` or ending in `:`,
+which YAML reads as a mapping, or starting with an indicator such as `- ` or `? `, a scalar that goes on after a comment
+has ended it, as a comment line at column 0 ends a block scalar, and a line whose `#` follows a blank other than YAML's
+space and tab, such as U+00A0, which YAML reads as a value's text rather than a comment. A key that is never read is
+never parsed, so a skill or agent may carry hooks or other structured settings this reader does not interpret; a line
+indented with a tab, which YAML forbids anywhere, is refused when the frontmatter is parsed. Lines break only where YAML
+1.2 breaks them, at CR, LF, and CRLF, as `text_lines` splits them, so a line separator in a value is text, and a
 frontmatter line holding a character YAML does not allow in a stream at all, such as a form feed, is refused when the
 frontmatter is parsed. A delimiter is `---` followed by nothing but spaces and tabs, as YAML reads a document marker,
 and one holding a character YAML forbids is refused as it is found.
@@ -45,6 +46,9 @@ DOUBLE_QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"(?:[ \t]+#.*)?$', re.DOTALL)
 SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'(?:[ \t]+#.*)?$", re.DOTALL)
 FLOW_ITEM = re.compile(r"""[ \t]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^,\[\]{}"'#][^,\[\]{}]*?))[ \t]*(,|$)""")
 COMMENT = re.compile(r"[ \t]+#.*$")
+# A quoted scalar from its opening quote to its closing one, by quote: a backslash escapes the next character in a
+# double-quoted scalar, and `''` is a quote in a single-quoted one.
+QUOTED_SPAN = {'"': re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL), "'": re.compile(r"'(?:[^']|'')*'")}
 # The code points YAML 1.2 allows in a stream (its c-printable production) beside the tab, LF, and CR, as inclusive
 # ranges: every other is a C0 control, DEL, a C1 control but the next line (U+0085), a surrogate, or U+FFFE or U+FFFF.
 PRINTABLE_RANGES = ((0x20, 0x7E), (0x85, 0x85), (0xA0, 0xD7FF), (0xE000, 0xFFFD), (0x10000, 0x10FFFF))
@@ -261,7 +265,7 @@ def _value(inline: str, following: list[str]) -> Value:
         raise FrontmatterError("a block scalar with an indentation indicator is not supported")
     if not inline:
         # A comment line between a sequence's items, or a nested mapping's lines, is no part of either.
-        lines = [line for line in following if line.strip() and not line.strip().startswith("#")]
+        lines = [line for line in following if line.strip() and not _comment_line(line)]
         if not lines:
             return None
         if all(SEQUENCE_ITEM.match(line.strip()) for line in lines):
@@ -274,6 +278,9 @@ def _value(inline: str, following: list[str]) -> Value:
             raise FrontmatterError("a flow sequence must be on one line")
         return _flow_sequence(inline)
     if content[0].strip().startswith(('"', "'")):
+        # A line after the closing quote is a comment's only where its `#` follows YAML's blanks.
+        for line in content[_closing_line(content) + 1 :]:
+            _comment_line(line)
         return _scalar(_fold(content))
     return _plain_lines(content)
 
@@ -298,7 +305,7 @@ def _scalar_lines(inline: str, following: list[str]) -> list[str]:
     lines = [inline] if inline else []
     for index, line in enumerate(following):
         if not lines:
-            if line.strip() and not line.strip().startswith("#"):
+            if line.strip() and not _comment_line(line):
                 lines.append(line)
         elif line.startswith("#"):
             if any(rest.strip() for rest in following[index + 1 :]):
@@ -309,6 +316,27 @@ def _scalar_lines(inline: str, following: list[str]) -> list[str]:
     return _trim(lines)
 
 
+def _closing_line(content: list[str]) -> int:
+    """The index of the line a quoted scalar's closing quote stands on, read as YAML reads the quotes: a backslash
+    escapes the next character in a double-quoted scalar, and `''` is a quote in a single-quoted one; the last line
+    when no quote closes it."""
+    text = "\n".join(content)
+    start = text.index(content[0].strip()[0])
+    closed = QUOTED_SPAN[text[start]].match(text, start)
+    return len(content) - 1 if closed is None else text.count("\n", 0, closed.end())
+
+
+def _comment_line(line: str) -> bool:
+    """Whether a line is a comment line: its `#` follows nothing but YAML's blanks, spaces and tabs. A line whose `#`
+    follows any other blank, such as U+00A0 or U+2003, which YAML reads as the start of a value rather than a comment,
+    is refused, since the reader does not read such a value."""
+    if line.lstrip(" \t").startswith("#"):
+        return True
+    if line.strip().startswith("#"):
+        raise FrontmatterError("a `#` after a blank YAML reads as text, not a comment, is not supported")
+    return False
+
+
 def _plain_lines(lines: list[str]) -> str:
     """A plain scalar on one line or continued on indented ones, folded, without the comment that ends it; refused
     when it goes on after that comment."""
@@ -316,6 +344,8 @@ def _plain_lines(lines: list[str]) -> str:
     for index, line in enumerate(lines):
         text = line.strip()
         comment = COMMENT_START.search(text)
+        if comment is not None and comment.start() == 0:
+            _comment_line(line)  # refuses a `#` after a blank YAML reads as text
         if comment is None:
             kept.append(text)
             continue

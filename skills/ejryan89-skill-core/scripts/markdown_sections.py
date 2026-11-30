@@ -948,8 +948,9 @@ CONTINUED_LINE = re.compile(r"(?<!\\)(?:\\\\)*\\\Z")
 
 def continues(command: str) -> bool:
     """Whether Bash runs a command's line on into the next: it ends in a backslash no other escapes, as
-    CONTINUED_LINE reads one, and is no comment's line, whose backslash continues nothing."""
-    return CONTINUED_LINE.search(command) is not None and not command.lstrip().startswith("#")
+    CONTINUED_LINE reads one, and is no comment's line, whose backslash continues nothing: one whose `#` follows
+    nothing but Bash's blanks, spaces and tabs."""
+    return CONTINUED_LINE.search(command) is not None and not command.lstrip(" \t").startswith("#")
 
 
 def session_commands(

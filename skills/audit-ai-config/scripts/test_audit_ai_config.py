@@ -1688,6 +1688,46 @@ class CopilotConfigurationTests(unittest.TestCase):
                     [(finding.line, finding.message) for finding in found],
                 )
 
+    def test_a_line_is_a_comment_only_where_its_hash_follows_spaces_and_tabs(self) -> None:
+        # YAML's blanks before a comment are a space and a tab, so a line whose `#` follows U+00A0, U+3000, or a
+        # vertical tab, which str.lstrip skips, is no comment: it is an entry or a value the reader cannot read.
+        unreadable = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
+        cases = {
+            "---\nname: d\n\u00a0# x\n---\n": [3],
+            "---\nname: d\n\x0b# x\n---\n": [3],
+            "---\nname:\n  \u3000# x\n  - a\n---\n": [2],
+            "---\nname:\n  - a\n  \u00a0# x\n  - b\n---\n": [4],
+            # The nearest forms the reader reads: a `#` after spaces and a tab is a comment's.
+            "---\nname: d\n# x\n---\n": [],
+            "---\nname: d\n  \t# x\n---\n": [],
+            "---\nname:\n  \t# x\n  - a\n---\n": [],
+            "---\nname:\n  - a\n  \t# x\n  - b\n---\n": [],
+            "---\n  # x\nname: d\n---\n": [],
+            # A letter before `#` is no blank, so the line is an entry the reader cannot read.
+            "---\nname: d\nX# x\n---\n": [3],
+        }
+        skill = self.root / ".github/skills/demo/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        for text, lines in cases.items():
+            with self.subTest(text=text):
+                skill.write_text(text, encoding="utf-8")
+                _, found = audit._frontmatter(self.root, skill)
+                self.assertEqual(lines, [finding.line for finding in found])
+                self.assertTrue(all(finding.severity == "ERROR" for finding in found))
+        # A key's inline value starts after spaces and tabs alone, so one whose `#` follows U+00A0 is text, as YAML
+        # reads it, never a comment.
+        for text in ("---\nname: d\ndescription:\u00a0# x\n---\n", "---\nname: d\ndescription: \u00a0# x\n---\n"):
+            with self.subTest(text=text):
+                skill.write_text(text, encoding="utf-8")
+                values, found = audit._frontmatter(self.root, skill)
+                self.assertEqual(("\u00a0# x", []), (values["description"], found))
+        skill.write_text("---\nname:\n  X# x\n---\n", encoding="utf-8")
+        self.assertEqual("X# x", audit._frontmatter(self.root, skill)[0]["name"])
+        skill.write_text("---\nname: d\ndescription: # x\n---\n", encoding="utf-8")
+        self.assertEqual("", audit._frontmatter(self.root, skill)[0]["description"])
+        skill.write_text("---\nname: d\n\u00a0# x\n---\n", encoding="utf-8")
+        self.assertEqual([unreadable], [finding.message for finding in audit._frontmatter(self.root, skill)[1]])
+
     def test_an_empty_block_scalar_description_is_a_missing_description(self) -> None:
         skill = self.root / ".github/skills/demo/SKILL.md"
         skill.parent.mkdir(parents=True)

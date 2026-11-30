@@ -1248,7 +1248,9 @@ def fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
             lines = [(index, fence.content(body[index])) for index in fence.body()]
         for index, text in continued_commands(lines) if label in BACKSLASH_FENCES else lines:
             command = COMMAND_JOIN.sub("", text.strip())
-            if command and not command.startswith("#"):
+            # A line is a comment where its `#` follows spaces and tabs, Bash's blanks; a PowerShell line whose `#`
+            # follows another blank pwsh skips, such as U+00A0, is read as code too, which reads more, never less.
+            if command and not text.lstrip(" \t").startswith("#"):
                 commands.append((start + index + 1, command))
     return commands
 
@@ -3028,12 +3030,17 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
     """What a shell script prints and exits with: a Bash script's as `bash_facts` reads it, and a PowerShell script's
     from each of its lines outside comment lines, which its tokenizer ends at CR, LF, and CRLF, as `text_lines` splits
     them, its exit keyword read in any case, as PowerShell reads its keywords, and an exit given anything but ASCII
-    digits within the digit limit unread, by its line and its code as written."""
+    digits within the digit limit unread, by its line and its code as written. A comment line is one whose `#` follows
+    spaces and tabs: pwsh never skips the file, group, record, or unit separator before one, which str.lstrip does,
+    and a `#` after another blank pwsh skips, such as a vertical tab, a form feed, U+0085, U+00A0, U+2028, or U+3000,
+    is deliberately read as code, which reads more, never less."""
     if suffix.casefold() != ".ps1":
         return bash_facts(text)
     facts = ScriptFacts()
     for number, line in enumerate(text_lines(text), start=1):
-        if line.lstrip().startswith("#"):
+        # A comment line's `#` follows spaces and tabs: pwsh never skips the file, group, record, or unit separator
+        # str.lstrip does, and a `#` after another blank pwsh skips is read as code, which reads more, never less.
+        if line.lstrip(" \t").startswith("#"):
             continue
         facts.words.update(ANY_STATUS_WORD.findall(line))
         for match in SHELL_PRINT.finditer(line):

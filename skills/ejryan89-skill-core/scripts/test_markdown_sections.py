@@ -30,6 +30,7 @@ from markdown_sections import (
     code_block_lines,
     code_spans,
     contained_lines,
+    continues,
     document_headings,
     document_items,
     find_fences,
@@ -1456,3 +1457,22 @@ def test_session_commands_read_a_command_bash_has_not_finished_on_through_the_li
 ) -> None:
     lines = ["```console", *body, "```"]
     assert session_commands(find_fences(lines)[0], lines, awaits_more) == commands
+
+
+# Bash's blanks are a space and a tab, so a line whose `#` follows a vertical tab, a form feed, or a separator
+# str.lstrip skips runs a command, as `$'\v#a'`, which the backslash continues into the next line.
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("\x0b#a \\", True),
+        ("\x0c#a \\", True),
+        ("\x1c#a \\", True),
+        ("X#a \\", True),
+        ("echo a \\", True),
+        ("#a \\", False),
+        (" \t#a \\", False),
+        ("echo a", False),
+    ],
+)
+def test_a_line_is_a_comment_s_only_where_its_hash_follows_spaces_and_tabs(command: str, expected: bool) -> None:
+    assert continues(command) is expected

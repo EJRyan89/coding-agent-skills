@@ -5099,6 +5099,26 @@ def test_a_powershell_comment_runs_to_the_line_its_tokenizer_breaks(separator: s
     assert skill_inventory.shell_facts("# note\nexit 4\n", ".ps1").codes == {0, 4}
 
 
+@pytest.mark.parametrize("blank", ["\x1c", "\x1d", "\x1e", "\x1f", "\x0b", "\x0c", "\u00a0", "X"])
+def test_a_powershell_line_is_a_comment_only_where_its_hash_follows_spaces_and_tabs(blank: str) -> None:
+    # pwsh runs `exit 4` after a file, group, record, or unit separator, which str.lstrip skips; it reads the vertical
+    # tab, the form feed, and U+00A0 as blanks, which this reader keeps as code, since keeping a comment costs only the
+    # words it holds and dropping a line pwsh runs loses its exit.
+    assert skill_inventory.shell_facts(f"{blank}#x; exit 4\n", ".ps1").codes == {0, 4}
+    assert skill_inventory.shell_facts(" \t#x; exit 4\n", ".ps1").codes == {0}
+
+
+def test_a_fence_line_is_a_comment_only_where_its_hash_follows_spaces_and_tabs() -> None:
+    # Bash's blanks are a space and a tab, so a line whose `#` follows a vertical tab runs `git push` after `$'\v#x'`.
+    body = ["```bash", "\x0b#x; git push", " \t# note", "X#x; git push", "```", "```powershell", "\x1c#x; git push"]
+    body += ["\t# note", "```"]
+    assert skill_inventory.fence_commands(body, 0) == [
+        (2, "#x; git push"),
+        (4, "X#x; git push"),
+        (7, "#x; git push"),
+    ]
+
+
 def test_a_bash_comment_runs_to_the_line_feed_alone() -> None:
     assert skill_inventory.shell_facts("# note\rexit 4\n", ".sh").codes == {0}
     # Bash reads a CR as part of its line, so `exit` after it is one of echo's words: `printf 'echo DONE\rexit 4\n' |
