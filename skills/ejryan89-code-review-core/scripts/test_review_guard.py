@@ -1530,6 +1530,19 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         self.assertEqual([], waits)
         self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
 
+    def test_a_claim_whose_run_is_a_regular_file_is_pruned_at_once_without_a_wait(self) -> None:
+        # A file where the run's folder should be is no run, and a replace never puts one there, so it is not waited
+        # out either.
+        self.claims.mkdir()
+        not_a_run = self.root / "code-review-run-file"
+        not_a_run.write_text("", encoding="utf-8")
+        stale = self.claims / "a000000000000000f.json"
+        stale.write_text(json.dumps({"run": str(not_a_run), "role": "csharp-review"}), encoding="utf-8")
+        with hidden_for_a_moment(not_a_run / "run.json", None) as waits:
+            self.claim()
+        self.assertEqual([], waits)
+        self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
+
     def test_a_claim_whose_run_json_is_missing_throughout_is_pruned_once_the_back_off_is_spent(self) -> None:
         self.claims.mkdir()
         stale = self.claims / "a000000000000000f.json"
