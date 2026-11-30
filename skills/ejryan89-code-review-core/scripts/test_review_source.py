@@ -567,9 +567,28 @@ class SnapshotAliasTests(LazySnapshotFixture):
             self.forged(excluded_paths=excluded)
         self.assertEqual("Source snapshot exclusion is invalid: 'Source-Snapshot.json'", str(refused.exception))
 
+    def test_a_folder_in_another_case_keeps_its_first_spelling_and_the_rest_are_named_collisions(self) -> None:
+        # In git's order SRC/ comes before src/, so every file under src/, the changed one too, is left out: a coverage
+        # gap where the pull request changes it, never written, and named with its reason when a reviewer asks.
+        head = self.commit({"SRC/extra.py": UNCHANGED.encode()})
+        for lazy in (True, False):
+            source = self.snapshot(head, f"folder-case-{lazy}", lazy=lazy)
+            manifest = json.loads((source / "source-snapshot.json").read_text(encoding="utf-8"))
+            dropped = sorted(path for path, reason in manifest["excluded_paths"].items() if reason == "name-collision")
+            with self.subTest(lazy=lazy):
+                self.assertEqual(
+                    ["src/changed.py", "src/deep/nested/store.py", "src/unchanged.py", "src/with space.py"], dropped
+                )
+                self.assertEqual("name-collision", self.fetch_from(source, head, "src/unchanged.py"))
+                self.assertEqual(UNCHANGED.encode(), Path(self.fetch_from(source, head, "SRC/extra.py")).read_bytes())
+                for relative in dropped:  # in either spelling, where the file system folds case
+                    self.assertFalse((source / relative).exists(), relative)
+                    self.assertFalse((source / relative.replace("src/", "SRC/", 1)).exists(), relative)
+                verify_source_snapshot(source, expected_repository=REPOSITORY, expected_commit=head)
+
     if sys.platform == "win32":
 
-        def test_a_lazy_fetch_of_a_short_name_alias_leaves_the_file_it_names_intact(self) -> None:
+        def test_a_lazy_fetch_of_a_short_name_alias_is_a_collision_and_leaves_the_file_it_names_intact(self) -> None:
             # Learn the short names the volume gave the snapshot's own files, then commit files by those names: the
             # lazy snapshot lists them as fetchable and writes the same files in the same order, so they get the same.
             names = {name: short_alias(self, self.source / name) for name in ("source-snapshot.json", "pyproject.toml")}
@@ -578,45 +597,34 @@ class SnapshotAliasTests(LazySnapshotFixture):
             for name, alias in names.items():
                 self.assertEqual(alias, short_name(source / name), "the second snapshot's files have the same names")
                 before = (source / name).read_bytes()
-                with self.subTest(alias=alias), self.assertRaises(RuntimeContractError) as refused:
-                    self.fetch_from(source, head, alias)
-                self.assertEqual(self.alias_message(alias, name), str(refused.exception))
+                with self.subTest(alias=alias):
+                    self.assertEqual("name-collision", self.fetch_from(source, head, alias))
                 self.assertEqual(before, (source / name).read_bytes())
             verify_source_snapshot(source, expected_repository=REPOSITORY, expected_commit=head)
 
-        def test_a_lazy_fetch_into_a_folder_in_another_case_is_refused_with_nothing_written(self) -> None:
-            head = self.commit({"SRC/extra.py": UNCHANGED.encode()})
-            source = self.snapshot(head, "folder-case")
-            with self.assertRaises(RuntimeContractError) as refused:
-                self.fetch_from(source, head, "SRC/extra.py")
-            self.assertEqual(self.alias_message("SRC/extra.py", "src/extra.py"), str(refused.exception))
-            self.assertFalse((source / "src" / "extra.py").exists())
-            verify_source_snapshot(source, expected_repository=REPOSITORY, expected_commit=head)
-
-        def test_a_full_snapshot_writing_into_a_folder_by_its_short_name_fails_naming_the_alias(self) -> None:
+        def test_a_full_snapshot_leaves_out_a_file_in_a_folder_by_its_short_name(self) -> None:
             # In lower case the alias sorts after somefolder/ in git's listing, so the folder is made first, in an
             # empty destination, and given the short name the probe found.
             alias = probed_short_alias(self, self.root, "somefolder", directory=True)
             head = self.commit({"somefolder/a.py": UNCHANGED.encode(), f"{alias}/b.py": NESTED.encode()})
-            destination = self.root / "full-short" / "source"
-            with self.assertRaises(RuntimeContractError) as refused:
-                self.snapshot(head, "full-short", lazy=False)
-            self.assertEqual(self.alias_message(f"{alias}/b.py", "somefolder/b.py"), str(refused.exception))
-            self.assertFalse(destination.exists())
+            source = self.snapshot(head, "full-short", lazy=False)
+            manifest = json.loads((source / "source-snapshot.json").read_text(encoding="utf-8"))
+            self.assertEqual("name-collision", manifest["excluded_paths"][f"{alias}/b.py"])
+            self.assertEqual(["a.py"], sorted(path.name for path in (source / "somefolder").iterdir()))
+            verify_source_snapshot(source, expected_repository=REPOSITORY, expected_commit=head)
 
-        def test_a_full_snapshot_writing_a_file_by_another_files_short_name_fails_naming_the_alias(self) -> None:
+        def test_a_full_snapshot_leaves_out_a_file_by_another_files_short_name(self) -> None:
             # In lower case the alias sorts after pyproject.toml, the first file of its prefix the snapshot writes at
             # its root, and one writer writes them in that order.
             alias = probed_short_alias(self, self.root, "pyproject.toml")
             head = self.commit({alias: b"[tool.forged]\n"})
-            destination = self.root / "full-file" / "source"
-            with (
-                mock.patch.object(review_runtime, "SNAPSHOT_WRITE_WORKERS", 1),
-                self.assertRaises(RuntimeContractError) as refused,
-            ):
-                self.snapshot(head, "full-file", lazy=False)
-            self.assertEqual(self.alias_message(alias, "pyproject.toml"), str(refused.exception))
-            self.assertFalse(destination.exists())
+            with mock.patch.object(review_runtime, "SNAPSHOT_WRITE_WORKERS", 1):
+                source = self.snapshot(head, "full-file", lazy=False)
+            manifest = json.loads((source / "source-snapshot.json").read_text(encoding="utf-8"))
+            self.assertEqual("name-collision", manifest["excluded_paths"][alias])
+            self.assertNotIn(alias, manifest["source_hashes"])
+            self.assertNotEqual(b"[tool.forged]\n", (source / "pyproject.toml").read_bytes())
+            verify_source_snapshot(source, expected_repository=REPOSITORY, expected_commit=head)
 
 
 class SearchTests(LazySnapshotFixture):

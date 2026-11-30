@@ -222,9 +222,16 @@ class GitHubSnapshotTests(unittest.TestCase):
         self.assertEqual(["ok.py"], [path.name for path in (destination / "src").iterdir()])
         review_runtime.verify_source_snapshot(destination, expected_repository="owner/repo", expected_commit=HEAD)
 
-    def test_case_collisions_fail_closed(self) -> None:
-        with self.assertRaisesRegex(RuntimeContractError, "case-insensitive"):
-            self.snapshot({"src/A.cs": b"one\n", "SRC/a.cs": b"two\n"})
+    def test_case_collisions_keep_the_first_spelling_and_exclude_the_rest(self) -> None:
+        # In the archive's order, each later spelling of a file, or of a folder on its way, is never written.
+        destination, metadata = self.snapshot(
+            {"src/A.cs": b"one\n", "SRC/a.cs": b"two\n", "SRC/B.cs": b"three\n", "src/a.CS": b"four\n"}
+        )
+        self.assertEqual(
+            dict.fromkeys(["SRC/a.cs", "SRC/B.cs", "src/a.CS"], "name-collision"), metadata["excluded_paths"]
+        )
+        self.assertEqual(["src/A.cs"], sorted(metadata["source_hashes"]))
+        self.assertEqual(b"one\n", (destination / "src" / "A.cs").read_bytes())
 
     def test_fetch_failure_leaves_no_destination(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

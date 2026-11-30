@@ -612,6 +612,16 @@ class TrackerTests(unittest.TestCase):
                 with self.subTest(value=value), self.assertRaisesRegex(TrackerError, "computed tracker state"):
                     run([item()], overrides={"owner/repo#1": value})
 
+    def test_a_review_incomplete_at_the_head_is_shown_incomplete_and_never_offered_again(self) -> None:
+        # A pull request whose snapshot left a changed file out, such as another case of a path it holds, is reviewed
+        # and INCOMPLETE; offering it again would only repeat that review, so only a missing one is a candidate.
+        incomplete = item() | {"reviewed_head_sha": HEAD, "reviewed_incomplete": True, "ai_review": ai("INCOMPLETE")}
+        content, candidates = run([incomplete])
+        self.assertIn("(incomplete)", content)
+        self.assertEqual([], candidates)
+        _, candidates = run([item() | {"reviewed_head_sha": None}])
+        self.assertEqual(1, len(candidates), "the same pull request with no review is offered")
+
     def test_the_reviewed_sections_say_status_is_the_latest_deciding_review(self) -> None:
         # _status shows the user's latest deciding review, so an approval followed by a comment still shows Approved;
         # the summaries once said "your own latest review", which a reader took to mean the comment.
