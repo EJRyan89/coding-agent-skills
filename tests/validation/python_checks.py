@@ -4,7 +4,8 @@ starts without git's repository-selecting variables, link_probe is the one link 
 module calls is declared, no process runner's result is discarded unchecked, a handler around a shared reader
 catches the whole family of errors the reader raises on content, and no name is reached by a value: no dynamic lookup,
 no owner-only callable referenced outside its owners, and no policed call given an argument its readers cannot
-follow; and no walk carries its visited set down its recursion per path."""
+follow; no command-line option takes "" as its default or const; and no walk carries its visited set down its
+recursion per path."""
 
 from __future__ import annotations
 
@@ -775,6 +776,85 @@ def link_test_problems(root: Path, files: list[Path]) -> list[str]:
             if isinstance(node, ast.expr) and (test := _link_test(node, aliases))
         ]
         problems += sanctioned_problems(name, tree, LINK_TEST_ALLOWANCE, found)
+    return problems
+
+
+# A command-line value is never "": an option whose default is "" reads the same given an empty value as left out, so
+# `--canary-home ""` from a caller whose variable was unset deployed into the real home, and one whose const is "" reads
+# the same given an empty value as given bare. The policy refuses a literal "", however quoted or joined, or an f-string
+# that fills in nothing, given as the default or const keyword of any add_argument call, on any receiver: a parser's, a
+# group's, or a subcommand's. A site that must keep one states
+# why in a module-level OPTION_DEFAULT_ALLOWED = {option: reason}, keyed by the call's first name as written, such as
+# "--protected" or a positional's "name"; a call whose first name is no string literal cannot be sanctioned.
+#
+# Stated limits, which a syntactic read does not settle: a default given through a name or a call, as `default=EMPTY`
+# or `default=str()`, one given by set_defaults, an empty default given to every option at once by
+# `ArgumentParser(argument_default="")`, a blank default such as " ", and a None default read by truthiness, as
+# `if options.x:` or `options.x or fallback`, which reads an empty value as left out too. An add_argument reached
+# through an alias, as `add = parser.add_argument`, and one given its arguments by a * or ** unpacking are no gap:
+# policed_call_problems refuses both.
+OPTION_DEFAULT_ALLOWANCE = "OPTION_DEFAULT_ALLOWED"
+EMPTY_OPTION_VALUES = {
+    "default": "so the option given an empty value reads as the option left out; default to None and test it with "
+    "`is not None`",
+    "const": "so the option given an empty value reads as the option given bare; give the bare form a value no "
+    "command line can type",
+}
+
+
+def _empty_option_values(tree: ast.Module) -> list[tuple[int, str | None, str]]:
+    """Each add_argument keyword that gives an option an empty default or const, as its line, the call's first name
+    when it is a string literal, and the keyword, in line order."""
+    found: list[tuple[int, str | None, str]] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        if node.func.attr != "add_argument":
+            continue
+        first = node.args[0] if node.args else None
+        option = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+        found += [
+            (node.lineno, option, keyword.arg)
+            for keyword in node.keywords
+            if keyword.arg in EMPTY_OPTION_VALUES and _empty_string(keyword.value)
+        ]
+    return sorted(found, key=lambda item: item[0])
+
+
+def _empty_string(node: ast.expr) -> bool:
+    """Whether a node is a literal empty string: "", however quoted or joined, or an f-string that fills in nothing."""
+    if isinstance(node, ast.JoinedStr):
+        return not node.values
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and not node.value
+
+
+def option_default_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each add_argument that gives an option the default "" or the const "" and no OPTION_DEFAULT_ALLOWED entry
+    sanctions, then each entry that sanctions nothing, and an allowance that is no dictionary of reasons."""
+    problems: list[str] = []
+    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+        allowed = module_allowance(tree, OPTION_DEFAULT_ALLOWANCE)
+        if allowed is None:
+            problems.append(f"{name}: {OPTION_DEFAULT_ALLOWANCE} must map each option to its reason")
+            allowed = {}
+        sanctioned: set[str] = set()
+        for line, option, keyword in _empty_option_values(tree):
+            if option is None:
+                problems.append(
+                    f'{name}:{line} gives an option whose first name is no string literal the {keyword} "", which '
+                    f"{OPTION_DEFAULT_ALLOWANCE} cannot name; name the option with a string literal first"
+                )
+            elif option in allowed:
+                sanctioned.add(option)
+            else:
+                problems.append(
+                    f'{name}:{line} gives {option} the {keyword} "", {EMPTY_OPTION_VALUES[keyword]}, or state why in '
+                    f"{OPTION_DEFAULT_ALLOWANCE}"
+                )
+        problems += [
+            f"{name}: {OPTION_DEFAULT_ALLOWANCE} allows {option}, which holds nothing it sanctions; remove the entry"
+            for option in sorted(set(allowed) - sanctioned)
+        ]
     return problems
 
 
@@ -7792,6 +7872,9 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_link_probe_is_the_one_link_test(self) -> None:
         self.assertEqual([], link_test_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_no_option_reads_an_empty_value_as_left_out_or_bare(self) -> None:
+        self.assertEqual([], option_default_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_file_presence_is_the_one_reader_of_absence(self) -> None:
         self.assertEqual([], presence_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
