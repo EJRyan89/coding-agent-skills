@@ -1109,6 +1109,70 @@ class NameClaimTests(unittest.TestCase):
             destination, expected_repository="owner/repo", expected_commit=SNAPSHOT_COMMIT
         )
 
+    def test_a_document_s_text_found_already_written_excludes_the_document_and_gives_back_its_bytes(self) -> None:
+        # The file system's answer is given here, as a write that finds the name there, so every platform runs it.
+        # Its six bytes would put the last file over the size limit unless they are given back once its write is
+        # settled, which one writer does after four members.
+        destination, _ = self.destination()
+        held = review_runtime.held_path("doc.pdf", "pdf")
+        write = review_runtime._write_free_name
+        members: list[tuple[str, bytes | str]] = [
+            (held, b"text.\n"),
+            *((f"f{index}.py", b"x") for index in range(3)),
+            ("last.py", b"sixsix"),
+        ]
+        extracted = {"doc.pdf": "pdf"}
+        with (
+            mock.patch.object(review_runtime, "SNAPSHOT_WRITE_WORKERS", 1),
+            mock.patch.object(review_runtime, "MAX_SOURCE_SNAPSHOT_BYTES", 10),
+            mock.patch.object(
+                review_runtime,
+                "_write_free_name",
+                lambda root, relative, content: relative != held and write(root, relative, content),
+            ),
+        ):
+            snapshot = review_runtime._populate_snapshot(
+                members, destination, repository="owner/repo", commit=SNAPSHOT_COMMIT, extracted=extracted
+            )
+        self.assertEqual({"doc.pdf": "name-collision"}, snapshot["excluded_paths"])
+        self.assertEqual({}, extracted)
+        self.assertNotIn(review_runtime.SNAPSHOT_EXTRACTED, snapshot)
+        self.assertEqual(["f0.py", "f1.py", "f2.py", "last.py"], sorted(snapshot["source_hashes"]))
+        self.assertFalse(destination.joinpath(*held.split("/")).exists())
+
+    def test_a_fetch_the_file_system_names_otherwise_is_a_collision_and_writes_nothing(self) -> None:
+        # Only Windows resolves a folder's case or a short name, so the file system's answer is given here.
+        temporary = tempfile.TemporaryDirectory(prefix="fetch-alias-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        checkout = root / "checkout"
+        checkout.mkdir()
+        git = ["git", "-C", str(checkout)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "remote", "add", "origin", "https://github.com/owner/repo.git"], check=True)
+        for relative, content in (("Program Files/a.py", b"one\n"), ("PROGRA~1/b.py", b"two\n")):
+            (checkout / relative).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / relative).write_bytes(content)
+        subprocess.run([*git, "add", "-A"], check=True)
+        identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+        subprocess.run([*git, *identity, "commit", "-q", "-m", "x"], check=True)
+        commit = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        source = root / "source"
+        review_runtime.materialize_source_snapshot(checkout, "owner/repo", commit, source, upfront=lambda path: False)
+        with mock.patch.object(
+            review_runtime, "_other_name", lambda base, relative: "Program Files/b.py" if "~" in relative else None
+        ):
+            fetched = review_runtime.fetch_source_file(
+                checkout, source, "PROGRA~1/b.py", repository="owner/repo", commit=commit, staging=root
+            )
+            kept = review_runtime.fetch_source_file(
+                checkout, source, "Program Files/a.py", repository="owner/repo", commit=commit, staging=root
+            )
+        self.assertEqual("name-collision", fetched)
+        self.assertFalse((source / "PROGRA~1").exists())
+        self.assertFalse((source / "Program Files" / "b.py").exists())
+        self.assertEqual(b"one\n", Path(kept).read_bytes())
+
 
 class SnapshotLinkTests(unittest.TestCase):
     """Real junctions made below a snapshot's root after it was written, as anything that can write to the run could

@@ -1150,6 +1150,7 @@ def render_prompt(
             "Changed files in your scope (the whole scope; do not widen it), each path a JSON string:",
             *(quoted_path(path) for path in role["files"]),
             "",
+            *unavailable_lines(role["files"], request),
             "Other files this pull request changes (outside your scope; context only), each path a JSON string:",
             *(_listed([quoted_path(path) for path in other_files]) or ["none"]),
             "",
@@ -1183,6 +1184,24 @@ def render_prompt(
             "",
         ]
     )
+
+
+UNAVAILABLE_INTRO = (
+    "SOURCE_ROOT lacks the source of these changed files in your scope, each path a JSON string: judge them "
+    "from DIFF_FILE alone, and never read them under SOURCE_ROOT, where another file may answer for a name the "
+    "snapshot left out:"
+)
+
+
+def unavailable_lines(files: Sequence[str], request: dict[str, Any]) -> list[str]:
+    """The prompt's lines naming each changed file in a role's scope whose source the snapshot could not provide, such
+    as another case of a path it holds, which a case-insensitive file system would open as that path; none when every
+    file's source is there."""
+    unavailable = set(request.get("coverage", {}).get("unavailable_sources", ()))
+    missing = [path for path in files if path in unavailable]
+    if not missing:
+        return []
+    return [UNAVAILABLE_INTRO, *(quoted_path(path) for path in missing), ""]
 
 
 def ci_disposition_rule(ids: Sequence[str]) -> str:

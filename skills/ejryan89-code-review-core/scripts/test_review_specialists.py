@@ -1540,6 +1540,40 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         self.assertNotIn("`flags`", unflagged)
         self.assertIn(json.dumps([prior], indent=2) + "\n</prior_findings>\n\nOpen review comments", unflagged)
 
+    def test_each_changed_file_in_scope_the_snapshot_lacks_is_named_so_it_is_judged_from_the_diff(self) -> None:
+        # A name the snapshot left out as another case of a path it holds would open that path's bytes in a Read of
+        # SOURCE_ROOT on a case-insensitive file system, so the prompt names it as unavailable.
+        role = {
+            "id": GENERIC_SPECIALIST,
+            "instructions": "generic.md",
+            "files": ["Foo.iX.Test/.editorconfig", "app/service.py"],
+            "dispositions_only": False,
+            "result_file": "C:/work/result.json",
+        }
+        request = {
+            "repository": "example/one",
+            "mode": "initial",
+            "pull_request": {},
+            "source_snapshot": {"root": "C:/source"},
+            "coverage": {"unavailable_sources": ["Foo.iX.Test/.editorconfig", "other/outside-scope.py"]},
+        }
+        prompt = rs.render_prompt(role, request=request, work=Path("C:/work"), trusted_root=None, prior=[])
+        self.assertIn(
+            '"app/service.py"\n\nSOURCE_ROOT lacks the source of these changed files in your scope, each path a JSON '
+            "string: judge them from DIFF_FILE alone, and never read them under SOURCE_ROOT, where another file may "
+            'answer for a name the snapshot left out:\n"Foo.iX.Test/.editorconfig"\n\nOther files this pull request '
+            "changes",
+            prompt,
+        )
+        self.assertNotIn("outside-scope", prompt, "a file outside the scope is not named")
+        coverages: list[dict[str, list[str]]] = [{"unavailable_sources": ["other/outside-scope.py"]}, {}]
+        for coverage in coverages:
+            with self.subTest(coverage=coverage):
+                complete = rs.render_prompt(
+                    role, request={**request, "coverage": coverage}, work=Path("C:/work"), trusted_root=None, prior=[]
+                )
+                self.assertNotIn("SOURCE_ROOT lacks", complete)
+
 
 class FindingCategoryTests(unittest.TestCase):
     CATEGORIES: ClassVar[list[str]] = ["Correctness", "Style"]
