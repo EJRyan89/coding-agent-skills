@@ -12,11 +12,14 @@ path taken from input or the environment, and `strictly_resolved_path` the one t
 all.
 
 `may_lie_in` is `within` for a check where inside means refuse, as a guard that refuses a write reaching a file it
-protects: each name is folded and composed as a directory that folds case folds it, on every file system and whether
-or not the directory is there, the anchor too, and the path is made absolute as the platform's own path parsing makes
-it, which on Windows drops a name's trailing dots and spaces, without an extended-length or device-namespace prefix.
-So every spelling some file system may take for the tree's lies in it, where `within`, asking the tree's directories,
-keeps apart a spelling it cannot show to be the tree's, which a check that admits by `within` needs.
+protects: each name is folded and composed as a directory that folds case folds it, then case-folded by Unicode's
+full case folding, which takes the long s that APFS folds onto `s` there too, and composed again, on every file
+system and whether or not the directory is there, the anchor too, and the path is made absolute as the platform's own
+path parsing makes it, which on Windows drops a name's trailing dots and spaces, without an extended-length or
+device-namespace prefix. So a spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case
+folding maps it, by composition, or by those trailing characters on Windows, lies in it, where `within`, asking the
+tree's directories, keeps apart a spelling it cannot show to be the tree's, which a check that admits by `within`
+needs.
 
 `refusal` judges an entry taken from input, such as a repository path a record or a list names, inside the tree it
 must stay in, before anything opens it. It runs three tests in turn and names the first that fails, or gives None:
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from pathlib import Path
 
 from device_names import is_reserved_device_name
@@ -96,9 +100,11 @@ def _plain(path: StrPath) -> Path:
 
 def may_lie_in(path: StrPath, tree: StrPath, *, strict: bool = False) -> bool:
     """Whether `path` may lie in `tree` on some file system, for a check where inside means refuse; with `strict`, below
-    it. Each name of both is folded and composed as a directory that folds case folds it, whatever the file system
-    and whether or not the directory is there, so a spelling `within` keeps apart because no directory shows it to be
-    the tree's is inside here."""
+    it. Each name of both is folded and composed as a directory that folds case folds it, then case-folded by
+    Unicode's full case folding and composed again, whatever the file system and whether or not the directory is
+    there, so a spelling `within` keeps apart because no directory shows it to be the tree's is inside here. The second
+    fold merges more names than any one file system does, as `ß` with `ss`, which only widens what a refusing check
+    refuses."""
     candidate, root = _loose_parts(path), _loose_parts(tree)
     if len(candidate) < len(root) + strict:
         return False
@@ -107,9 +113,10 @@ def may_lie_in(path: StrPath, tree: StrPath, *, strict: bool = False) -> bool:
 
 def _loose_parts(path: StrPath) -> tuple[str, ...]:
     """`path`'s parts as `may_lie_in` compares them: without an extended-length or device-namespace prefix, made
-    absolute and normalized as the platform's path parsing does, and each part folded and composed."""
+    absolute and normalized as the platform's path parsing does, and each part folded, case-folded, and composed
+    again, since case folding may decompose a character, as the long s with an acute folds to s and the acute."""
     absolute = Path(os.path.abspath(without_extended_prefix(Path(path))))  # noqa: PTH100 - the platform's own parsing
-    return tuple(fold(part, True) for part in absolute.parts)
+    return tuple(unicodedata.normalize("NFC", fold(part, True).casefold()) for part in absolute.parts)
 
 
 def relative_within(path: StrPath, tree: StrPath, *, strict: bool = False) -> Path | None:

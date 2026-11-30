@@ -45,6 +45,15 @@ $language.Assembly.GetTypes() |
     Where-Object { $_.IsPublic -and -not $_.IsAbstract -and $_.IsSubclassOf($language) } |
     ForEach-Object Name | Sort-Object | ConvertTo-Json -Compress
 """
+
+
+def reader_environment() -> dict[str, str]:
+    """The environment a real pwsh start of the guard's reader gets here: PATH, to find pwsh, and HOME where the run has
+    one, since pwsh 7.7 on macOS crashes at start-up without it, as the hook's environment from Claude Code holds it."""
+    home = os.environ.get("HOME")
+    return {"PATH": os.environ.get("PATH", ""), **({"HOME": home} if home is not None else {})}
+
+
 # A command PowerShell's parser makes each node type from.
 NODE_SAMPLES = {
     "ScriptBlockAst": "Get-Date",
@@ -341,7 +350,7 @@ class NodeCatalogueTests(unittest.TestCase):
         listed = 0
         for sample in samples:
             with self.subTest(sample=sample):
-                reading = hub_guard.Reading({"PATH": os.environ.get("PATH", "")}, sample)
+                reading = hub_guard.Reading(reader_environment(), sample)
                 with process_limits_held():
                     events = hub_guard.powershell_events(sample, reading)
                 if events is None or events.get("statements") is None:
@@ -491,16 +500,22 @@ class CommandNameTests(unittest.TestCase):
             ("Place.psm1\\goplace", None, True),
             (".\\Place.psm1\\goplace", None, True),
             ("/opt/f/x\\a/b", None, True),
+            # A module by its name, which pwsh looks for on PSModulePath and loads, runs the command it exports by
+            # whatever name too, a hyphen-free function's, git's, and a program's included.
+            ("Fn3\\goplace3", None, True),
+            ("tools\\git", None, True),
+            ("tools\\dotnet-format.exe", None, True),
             # . or .. before a single backslash names a file, which PowerShell runs as a program, and so does a name
-            # whose last part is a program's.
+            # whose last part is a program's after a path of backslashes, a drive's or home's included.
             (".\\Set-Location", None, False),
             ("..\\Set-Location", None, False),
             ("C:Set-Location\\x", None, False),
             ("Microsoft.PowerShell.Management\\Set-Location\\", None, False),
             ("Microsoft.PowerShell.Management\\a/Set-Location", None, False),
-            ("tools\\git", None, False),
             ("C:\\tools\\git", None, False),
-            ("tools\\dotnet-format.exe", None, False),
+            ("C:\\goplace3", None, False),
+            ("~\\goplace3", None, False),
+            ("Fn3\\a/goplace3", None, False),
             # A module folder by a path of backslashes alone, with a command of no hyphen, the text cannot tell from a
             # program's path: a stated limit.
             ("C:\\mods\\Place\\goplace", None, False),
@@ -508,8 +523,9 @@ class CommandNameTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(cmdlet, hub_guard.powershell_cmdlet(name))
                 self.assertEqual(own, hub_guard.powershell_command(name))
-        # A module by its path whose last part is also a program's name may be that program, on Windows as
-        # C:/Program Files/Git/cmd\git.exe is, so its git call is read too.
+        # A module by its path or its name whose last part is also a program's name may be that program, on Windows as
+        # C:/Program Files/Git/cmd\git.exe is, and as tools\git is in a folder tools where no module tools is found,
+        # so its git call is read too.
         for name, program in (
             ("/opt/f/git\\git", True),
             ("C:/Program Files/Git/cmd\\git.exe", True),
@@ -517,7 +533,10 @@ class CommandNameTests(unittest.TestCase):
             ("/opt/f/Fn2.psm1\\goplace", True),
             ("/opt/f/Fn2.psm1\\Enter-Place", False),
             ("Microsoft.PowerShell.Management\\Set-Location", False),
-            ("tools\\git", False),
+            ("tools\\git", True),
+            ("Fn3\\goplace3", True),
+            ("Fn3\\Enter-Place", False),
+            ("C:\\tools\\git", False),
             ("git", False),
         ):
             with self.subTest(name=name, program=program):
@@ -591,7 +610,7 @@ class ResidentReaderTests(unittest.TestCase):
     start does, keeps nothing from one read to the next, and fails the test that meets it misbehaving."""
 
     def read(self, command: str) -> tuple[dict[str, Any] | None, list[str], list[str]]:
-        reading = hub_guard.Reading({"PATH": os.environ.get("PATH", "")}, command)
+        reading = hub_guard.Reading(reader_environment(), command)
         with process_limits_held():
             events = hub_guard.powershell_events(command, reading)
         return events, reading.notes, reading.unread
