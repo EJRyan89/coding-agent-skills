@@ -1650,6 +1650,9 @@ REFUSED_ESCAPES = {
     "a lambda's f-string": (
         'import re\n\n\ndef cell(text):\n    return re.sub("[|<]", lambda m: f"&#{ord(m[0])};", text)\n'
     ),
+    "a lambda returning a module's name": (
+        'import re\n\nPIPE = "&#124;"\n\n\ndef cell(text):\n    return re.sub("[|]", lambda m: PIPE, text)\n'
+    ),
     "a translation table": 'def cell(text):\n    return text.translate(str.maketrans({"|": "&#124;"}))\n',
     "a translation comprehension": (
         'def cell(text):\n    return text.translate({ord(c): f"&#{ord(c)};" for c in "|<"})\n'
@@ -1662,6 +1665,10 @@ PASSED_ESCAPES = {
     "a backslash doubled": 'def quoted(text):\n    return text.replace("\\\\", "\\\\\\\\")\n',
     "re.sub's subject holding an escape": (
         'import re\n\n\ndef cell():\n    return re.sub("[;]", ",", "a \\\\| b; &#124;", 1)\n'
+    ),
+    "a compiled pattern's subject holding an escape": (
+        'import re\n\nSEMICOLON = re.compile("[;]")\n\n\n'
+        'def cell():\n    return SEMICOLON.sub(",", "a \\\\| b; &#124;")\n'
     ),
     "a pattern that matches a pipe": 'import re\n\n\ndef cell(text):\n    return re.sub(r"\\|", "", text)\n',
     "a compiled pattern's pipe": (
