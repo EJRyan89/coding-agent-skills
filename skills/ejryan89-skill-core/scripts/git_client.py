@@ -145,8 +145,9 @@ SUBCOMMAND_KEYS = frozenset({"help.autocorrect"})
 # program a caller or the configuration gives them, whose own git calls the client cannot read, and those git added
 # after 2.31. Every name here has been one of git's own commands since 2.31, the oldest git whose
 # `rev-parse --path-format` `rev_parse_paths` relies on, so on any git the client works with no alias or
-# `git-<name>` program can take one; the later ones (`replay`, `refs`, `backfill`, `diff-pairs`, `repo`,
-# `last-modified`, `history`, `survey`) could be an alias or a program on an older git, so they are refused. Left out
+# `git-<name>` program can take one (git_worktrees' listing needs 2.36, and names an older git it runs on); the later
+# ones (`replay`, `refs`, `backfill`, `diff-pairs`, `repo`, `last-modified`, `history`, `survey`) could be an alias or
+# a program on an older git, so they are refused. Left out
 # as well: `bisect run` aside, `difftool` and `mergetool` (a tool program for each file), `filter-branch` (shell
 # filters), `for-each-repo` (git commands in each repository a setting lists), `merge-index` and `merge-one-file` (a
 # merge program), `hook` (a hook by name), `credential` and its helpers, `help`, `instaweb`, and `web--browse` (a

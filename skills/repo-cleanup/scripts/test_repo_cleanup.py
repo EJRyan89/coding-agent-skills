@@ -2616,6 +2616,22 @@ def answering(answers: dict[str, GitResult]) -> GitClient:
     return GitClient(run)
 
 
+def test_a_git_too_old_to_list_worktrees_with_z_is_named_in_the_repository_s_failure() -> None:
+    services = rc.Services(
+        git=answering(
+            {
+                "version": GitResult(0, "git version 2.34.1\n", ""),
+                "worktree": GitResult(129, "", "error: unknown switch `z'\n"),
+            }
+        )
+    )
+    with pytest.raises(
+        rc.CleanupError,
+        match=r"^git worktree failed in r: git worktree list -z needs Git 2\.36 or newer; found 2\.34\.1$",
+    ):
+        rc.list_worktrees(services, "r")
+
+
 def test_origin_head_and_the_current_branch_keep_a_name_ending_in_a_character_strip_drops() -> None:
     for name in ("topic\u00a0", "topic\u2028"):
         services = rc.Services(
