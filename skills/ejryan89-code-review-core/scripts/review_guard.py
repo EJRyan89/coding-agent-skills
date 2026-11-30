@@ -363,14 +363,16 @@ def _same(first: Path, second: Path) -> bool:
 def run_root(path: Path) -> Path | None:
     """Discover a run for a first prompt read or an explicit command root, never for a claimed source read: the
     outermost `code-review-run-*` folder holding `run.json` under the temporary directory, which prepare made. A pull
-    request's snapshot can hold a folder of that shape, so one inside another run's tree is denied, never a run."""
+    request's snapshot can hold a folder of that shape, so one inside another run's tree is denied, never a run. The
+    check for `run.json` is `atomic_file.present_when_replaced`'s, since `check`, `next_role`, and finalize replace the
+    file while the guard reads it, so on Windows a run whose name is hidden for a moment is never denied as no run."""
     temporary = temporary_roots()
     runs = [
         candidate
         for candidate in (path, *path.parents)
         if candidate.name.startswith(RUN_PREFIX)
         and any(within(candidate, root) for root in temporary)
-        and file_presence.is_present(candidate / RUN_FILE, other_is_absent=True)
+        and atomic_file.present_when_replaced(candidate / RUN_FILE, other_is_absent=True)
     ]
     if len(runs) > 1:
         raise Denied(f"{runs[0]} sits inside the review run {runs[-1]}, so it is not a review run")
@@ -532,13 +534,15 @@ def _prune(path: Path, stale: Callable[[os.stat_result, BinaryIO], bool]) -> Non
 
 def _stale_claim(status: os.stat_result, content: BinaryIO) -> bool:
     """Whether a claim is one to prune: one whose run's run.json is gone, or one that does not parse, or holds a field
-    of the wrong kind, once its modification time is `UNREADABLE_CLAIM_AGE` old."""
+    of the wrong kind, once its modification time is `UNREADABLE_CLAIM_AGE` old. The check for the run's `run.json` is
+    `atomic_file.present_when_replaced`'s, since `check` replaces the file while another agent's first read prunes
+    claims, so on Windows a live reviewer's claim is never pruned for a name hidden for a moment."""
     try:
         claim = json_reader.loads(content.read().decode("utf-8"))
         run = READ.string(READ.json_object(claim, "claim").get("run"), "claim.run", empty=True)
     except (ValueError, FieldError):
         return time.time() - status.st_mtime >= UNREADABLE_CLAIM_AGE
-    return not file_presence.is_present(Path(run) / RUN_FILE)
+    return not atomic_file.present_when_replaced(Path(run) / RUN_FILE)
 
 
 def _is_old_copy(path: Path) -> bool:

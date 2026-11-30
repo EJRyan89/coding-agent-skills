@@ -27,14 +27,25 @@ import contextlib
 import errno
 import os
 import stat
+import sys
 import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from file_presence import is_occupied
+from file_presence import NotAFile, is_occupied, is_present
 from link_probe import is_link_or_junction
 from path_containment import resolved_path
+
+PLATFORM_ALLOWED = {
+    "sys.platform": "present_when_replaced waits out an absent name on Windows alone: Windows may hide a file's name "
+    "for a moment while another process replaces it, while POSIX rename(2) promises that a process looking for the "
+    "new path never finds it missing during the replace, so on macOS and Linux a wait would only delay the answer for "
+    "a file missing throughout"
+}
+
+# Whether a replace may hide the target's name for a moment, as Windows' may, which present_when_replaced waits out.
+NAME_HIDDEN_WHILE_REPLACED = sys.platform == "win32"
 
 # The mode of a file a tool or a skill's script writes for others to read, such as one a checkout tracks, or a new
 # index or graph a script creates: its owner writes it and everyone reads it, as an editor's new file.
@@ -311,6 +322,11 @@ def _publish(
         raise
 
 
+# The waits, in seconds, while_refused makes before each try after the first: 10, 20, 40, 80, and 160 ms, so an action
+# refused throughout raises within about a third of a second, well inside a hook's time limit.
+REFUSAL_WAITS = (0.01, 0.02, 0.04, 0.08, 0.16)
+
+
 def while_refused[T](
     action: Callable[[], T], refusal: type[OSError] | tuple[type[OSError], ...] = PermissionError
 ) -> T:
@@ -319,10 +335,10 @@ def while_refused[T](
     included, is raised as it was, at once.
 
     It is the one table of waits for a file another process holds for a moment, which the replace and the removal of a
-    copy here and the reads `read_refusals` names share. The waits, in seconds, are 10, 20, 40, 80, and 160 ms, so an
-    action refused throughout raises within about a third of a second, well inside a hook's time limit, and are kept
-    inside the function rather than at module level so only the suites that run a retried action reach them."""
-    for wait in (0.01, 0.02, 0.04, 0.08, 0.16):
+    copy here, the reads `read_refusals` names, and `present_when_replaced`'s check share: `REFUSAL_WAITS`, read at
+    each call, so a suite whose fixtures meet many files missing throughout can make each wait zero-length while its
+    tries stay as they are."""
+    for wait in REFUSAL_WAITS:
         try:
             return action()
         except refusal:
@@ -343,6 +359,43 @@ def read_refusals(*, replaced: bool) -> tuple[type[OSError], ...]:
     read meets the same window, so it cannot. A read the caller does not mark replaced raises an absent file at once,
     the ordinary state of one no writer has made yet; one it marks waits out the full back-off before raising."""
     return (PermissionError, FileNotFoundError) if replaced else (PermissionError,)
+
+
+class _NothingThere(FileNotFoundError):
+    """No file at a path another process replaces, raised by `present_when_replaced` alone, so only its own check is
+    tried again and no other error is."""
+
+
+def present_when_replaced(path: Path, *, other_is_absent: bool = False) -> bool:
+    """Whether a regular file is at `path`, a file another process replaces through this module, as
+    `file_presence.is_present` answers it, `other_is_absent` included, raising as it raises when something else is
+    there or the stat fails.
+
+    On Windows, where the replace may hide the file's name for a moment (`NAME_HIDDEN_WHILE_REPLACED`), a check that
+    finds nothing is tried again after while_refused's waits, the ones a read gets for a file marked `replaced` in
+    `read_refusals`: a file there throughout is never taken for none, and one missing throughout is none once the waits
+    are spent, after about a third of a second. On macOS and Linux a rename never hides the name it replaces, so nothing
+    there is none at once. Only that absence is tried again; something else in its place and a stat that fails are
+    raised at once. Something else is never waited out either, under `other_is_absent`: the replace hides the file's
+    name, and never puts another kind of entry there."""
+
+    def present() -> bool:
+        try:
+            if is_present(path):
+                return True
+        except NotAFile:
+            if other_is_absent:
+                return False
+            raise
+        # Nothing is there: is_present answers False for nothing alone and raises for anything else.
+        if not NAME_HIDDEN_WHILE_REPLACED:
+            return False
+        raise _NothingThere(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+
+    try:
+        return while_refused(present, _NothingThere)
+    except _NothingThere:
+        return False
 
 
 def _replace_waiting(copy: Path, target: Path) -> None:

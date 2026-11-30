@@ -43,6 +43,7 @@ from review_config import write_config
 from review_flags import FlagError, add_flag, load_store, resolve_flag
 from review_io import PersistenceError, ResourceLock
 from review_records import LedgerEntry, ReviewRecord, build_record, carried_findings, validate_adapter_result
+from test_atomic_file import without_waits
 from test_review_archive import unstatable
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
@@ -152,6 +153,7 @@ def record(
 class InsightFixture(unittest.TestCase):
     @override
     def setUp(self) -> None:
+        without_waits(self)  # no flag store is there, which a check of a replaced file finds missing after its waits
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve() / "insights root with spaces"

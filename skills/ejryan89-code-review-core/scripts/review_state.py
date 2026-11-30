@@ -103,11 +103,14 @@ def empty_state() -> dict[str, Any]:
 def load_state(path: Path | None = None) -> dict[str, Any]:
     """The validated batch state, or an empty one before the first batch run writes it. A state file it cannot stat,
     or anything else in its place, is the FileUnreadable `record_present` raises, never a first run's empty state, which
-    would start every repository's watermark over."""
+    would start every repository's watermark over. The check and the read are each marked `replaced`, since a
+    concurrent batch run replaces the state, and both `update_state`'s check before it takes the lock and a batch's
+    own read of the state come before any lock, so on Windows a check or a read that meets that replace waits out the
+    name hidden for a moment rather than taking the state for a first run's or failing."""
     selected = path or default_state_path()
-    if not record_present(selected):
+    if not record_present(selected, replaced=True):
         return empty_state()
-    return validate_state(read_json(selected))
+    return validate_state(read_json(selected, replaced=True))
 
 
 def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
