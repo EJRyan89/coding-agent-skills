@@ -549,6 +549,42 @@ INSTRUCTION = rf"(?:^[ \t]*(?:{LIST_MARKER})?[ \t]*|[.:;]\s+|,\s+(?=print\b)|\b(
 # on, a subagent's prompt, type, or relayed setting, or a stated line, is read by markdown_sections' code_spans; a
 # literal model or effort is read as its word, whether a span quotes it or not.
 LANGUAGE_READER_ALLOWED = {
+    "line_references": (
+        "reads the spans of one line, as commands, a line parse_fences reads outside every fence; a line an "
+        "indented code block holds is read as prose, a stated limit"
+    ),
+    "without_subagent_prompts": (
+        "blanks a subagent's prompt by its span's columns on one line parse_fences reads outside every fence; "
+        "a line an indented code block holds is read as prose, a stated limit"
+    ),
+    "negated_ranges": (
+        "masks one line's spans by their columns, so a dot in one ends no clause, on a line parse_fences "
+        "reads outside every fence; a line an indented code block holds is read as prose, a stated limit"
+    ),
+    "generated_code": (
+        "reads each span of one line the scan reads outside every fence as code; a line an indented code "
+        "block holds is read as prose, a stated limit"
+    ),
+    "scan": (
+        "reads a shell command in a span of each line parse_fences reads outside every fence; a line an "
+        "indented code block holds is read as prose, a stated limit"
+    ),
+    "stated_lines": (
+        "reads a status word in a span by its column, on each line parse_fences reads outside every fence; a "
+        "line an indented code block holds is read as prose, a stated limit"
+    ),
+    "line_agents": (
+        "reads the agent names in the spans of one line prose_lines reads outside every fence; a line an "
+        "indented code block holds is read as prose, a stated limit"
+    ),
+    "typed_agents": (
+        "reads a span by its column beside a type word, on one line prose_lines reads outside every fence; a "
+        "line an indented code block holds is read as prose, a stated limit"
+    ),
+    "stated_settings": (
+        "pairs each span with the sentence it starts in by its column, on each line prose_lines reads outside "
+        "every fence; a line an indented code block holds is read as prose, a stated limit"
+    ),
     "PROSE_CUES": "the hand-drafted cue's candidate, which the agent judges in context, never a code span acted on",
     "DECOMPOSED_VALUE": "a decomposed-value cue's candidate, judged by the agent in context, never a span acted on",
     "VALUE_PART": "a part of a decomposed-value cue's candidate, judged by the agent, never a span acted on",

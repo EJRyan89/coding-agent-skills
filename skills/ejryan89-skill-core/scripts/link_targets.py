@@ -36,6 +36,15 @@ from dataclasses import dataclass
 from link_destinations import Destination
 from markdown_sections import without_code_spans
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "link_spans": (
+        "masks the spans of one line link_destinations read a link on, keeping every column, to place each "
+        "link's columns"
+    ),
+}
+
 # What follows an inline link's text, and what follows a link reference definition's label, before the destination.
 INLINE_OPENER = "]("
 DEFINITION_OPENER = "]:"

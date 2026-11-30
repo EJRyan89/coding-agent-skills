@@ -60,6 +60,23 @@ from deployer.render import shipped_files
 from tools.plugin_agents import DEPLOYED_SCRIPT
 from tools.plugin_build import README as PLUGIN_README
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "runtime_page_problems": "reads one sentence of a block the blocks walk reads outside code",
+    "statement_prose": (
+        "places each span of one sentence of a non-code block by its columns against the sentence's links"
+    ),
+    "_prose_path_problems": (
+        "reads one SKILL.md line fence_holders reads outside every fence; a line an indented code block holds "
+        "is read as prose, a stated limit"
+    ),
+    "_extensions": (
+        "reads one stated line of the skill guide, which its caller finds inside a code block too, a limit "
+        "its docstring states"
+    ),
+}
+
 MAXIMUM_INLINE_EXECUTABLE_LINES = 5
 
 

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import git_client
 import python_reader
-from markdown_sections import code_block_lines, code_spans
+from markdown_sections import prose_code_spans
 from memoized_walk import MemoizedWalk
 from powershell_commands import UNREAD_WORD
 from python_names import chosen_callables, chosen_callee
@@ -373,13 +373,10 @@ def invoked_skills(text: str, names: Collection[str]) -> set[str]:
     renders it, so an example there invokes nothing.
     tests/ai-config/test_cross_skill_contracts.py holds that no invoked skill is user-only."""
     lines = text_lines(text)
-    code = code_block_lines(lines)
     return {
         words[0]
-        for index, line in enumerate(lines)
-        if "invoke" in line and index not in code
-        for span in code_spans(line)
-        if (words := span.text.split()) and words[0] in names
+        for index, span in prose_code_spans(lines)
+        if "invoke" in lines[index] and (words := span.split()) and words[0] in names
     }
 
 

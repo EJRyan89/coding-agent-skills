@@ -47,6 +47,13 @@ from deployer.tools import SKILL_TOOLS
 from tools.checkout import ROOT_HELP, checkout_root
 from tools.stale_lines import report
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "sole_span": "reads one heading's text",
+    "readme_problems": "reads the first cell of one table row, the section's code-block lines dropped first",
+}
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 REFERENCE = Path("docs") / "skills.md"

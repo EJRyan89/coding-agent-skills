@@ -105,7 +105,7 @@ from git_client import GitClient, GitError
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from implementation_profile import CONTRACT_FILES_HEADING, PROFILE
 from lessons_catalogue import CATALOGUE, CatalogueError
-from markdown_sections import code_block_lines, code_spans, prose_code_spans
+from markdown_sections import code_block_lines, prose_code_spans
 from path_containment import posix_within
 from text_lines import text_lines
 
@@ -340,7 +340,7 @@ def contract_entries(root: Path, paths: Sequence[str]) -> list[tuple[int, str, s
     if start is None:
         return None
     end = next((index for index in prose if index > start and lines[index].startswith("## ")), len(lines))
-    spans = [(index, span.text.strip()) for index in prose if start < index < end for span in code_spans(lines[index])]
+    spans = [(index, span.strip()) for index, span in prose_code_spans(lines) if start < index < end]
     # A span is read as a path is, so `./tools/` and `tools\` hold what `tools/` does.
     return [
         (index + 1, place, path)

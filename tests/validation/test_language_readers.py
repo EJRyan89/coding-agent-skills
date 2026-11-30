@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 from language_readers import (
     BASH_OWNER,
+    DOCUMENT_SPAN_READER,
+    LINE_SPAN_READERS,
     MARKDOWN_OWNER,
     PROSE_PATH_OWNER,
     language_reader_problems,
@@ -217,6 +219,124 @@ class LanguageReaderFixtures(LanguageReaderCase):
         self.assertEqual(
             ["no Python file was read, so the language reader policy could not judge anything"], self.problems(files)
         )
+
+    def test_a_line_s_code_spans_read_outside_the_owner_fail_however_the_reader_is_reached(self) -> None:
+        # A line's spans read alone read a line inside a code block as prose, whether or not the caller walks the
+        # blocks first, so every reference outside the owner is refused, a walk beside it included.
+        readers = {
+            "a per-line loop": (
+                "from markdown_sections import code_spans\n\n\n"
+                "def spans(lines):\n    return [s.text for line in lines for s in code_spans(line)]\n"
+            ),
+            "a loop that skips code blocks": (
+                "from markdown_sections import code_block_lines, code_spans\n\n\ndef spans(lines):\n"
+                "    code = code_block_lines(lines)\n"
+                "    return [s.text for i, line in enumerate(lines) if i not in code for s in code_spans(line)]\n"
+            ),
+            "without_code_spans": (
+                "from markdown_sections import without_code_spans\n\n\n"
+                "def spans(lines):\n    return [without_code_spans(line) for line in lines]\n"
+            ),
+            "the module's attribute": (
+                "import markdown_sections\n\n\n"
+                "def spans(lines):\n    return [markdown_sections.code_spans(line) for line in lines]\n"
+            ),
+            "another name": (
+                "from markdown_sections import code_spans as spans_of\n\n\n"
+                "def spans(lines):\n    return [spans_of(line) for line in lines]\n"
+            ),
+            "the reader code_spans reads each line with": (
+                "from markdown_sections import CodeSpanReader\n\n\n"
+                "def spans(lines):\n    return [list(CodeSpanReader(line).spans()) for line in lines]\n"
+            ),
+            "a value passed on": (
+                "from markdown_sections import code_spans\n\n\n"
+                "def spans(lines):\n    return list(map(code_spans, lines))\n"
+            ),
+        }
+        for label, module in readers.items():
+            with self.subTest(label):
+                problems = self.problems({READER: module})
+                self.assertEqual(1, len(problems), problems)
+                self.assertRegex(
+                    problems[0],
+                    rf"\A{READER}:[56] reads one line's code spans with (?:(?:without_)?code_spans|CodeSpanReader) ",
+                )
+                self.assertIn(
+                    f"outside {MARKDOWN_OWNER}, which reads a line inside a code block as prose; read a document's "
+                    "spans through markdown_sections.prose_code_spans, or state in LANGUAGE_READER_ALLOWED why the "
+                    "line is read alone",
+                    problems[0],
+                )
+                self.assertEqual([], self.problems({MARKDOWN_OWNER: module}))
+
+    def test_a_document_s_spans_through_prose_code_spans_pass_and_a_sanctioned_line_reader_passes(self) -> None:
+        document = (
+            "from markdown_sections import prose_code_spans\n\n\n"
+            "def spans(lines):\n    return [text for _, text in prose_code_spans(lines)]\n"
+        )
+        self.assertEqual([], self.problems({READER: document}))
+        cell = (
+            "from markdown_sections import code_spans\n\n"
+            'LANGUAGE_READER_ALLOWED = {"first_cell": "reads one table cell, never a document\'s line"}\n\n\n'
+            "def first_cell(row):\n    return code_spans(row.split('|')[1])\n"
+        )
+        self.assertEqual([], self.problems({READER: cell}))
+        unsanctioned = cell.replace('"first_cell"', '"other"')
+        self.assertEqual(
+            [
+                f"{READER}:7 reads one line's code spans with code_spans outside {MARKDOWN_OWNER}, which reads a line "
+                "inside a code block as prose; read a document's spans through markdown_sections.prose_code_spans, "
+                "or state in LANGUAGE_READER_ALLOWED why the line is read alone",
+                f"{READER}: LANGUAGE_READER_ALLOWED allows other, which holds nothing it sanctions; remove the entry",
+            ],
+            self.problems({READER: unsanctioned}),
+        )
+
+    def test_the_owner_defines_the_readers_the_rule_names(self) -> None:
+        # Pinned against independent literals: the line readers the rule refuses and the document reader it names.
+        self.assertEqual(
+            frozenset(
+                {
+                    "markdown_sections.code_spans",
+                    "markdown_sections.without_code_spans",
+                    "markdown_sections.CodeSpanReader",
+                }
+            ),
+            LINE_SPAN_READERS,
+        )
+        self.assertEqual("markdown_sections.prose_code_spans", DOCUMENT_SPAN_READER)
+        tree = parse_python(REPOSITORY_ROOT / MARKDOWN_OWNER)
+        self.assertTrue(isinstance(tree, ast.Module))
+        defined = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        self.assertLessEqual({"code_spans", "without_code_spans", "CodeSpanReader", "prose_code_spans"}, defined)
+
+    def test_a_name_bound_twice_a_private_reader_or_a_re_exported_one_is_not_read_as_the_module_states(self) -> None:
+        # Each stated limit of the line-span rule passes: a name bound more than once is not resolved, a private reader
+        # of the owner's is not refused, and a reader re-exported through another module is read as that module's.
+        limits = {
+            "a fallback import": (
+                "try:\n    from markdown_sections import code_spans\nexcept ImportError:\n"
+                "    from vendored import code_spans\n\n\n"
+                "def spans(lines):\n    return [code_spans(line) for line in lines]\n"
+            ),
+            "the same import twice": (
+                "from markdown_sections import code_spans\nfrom markdown_sections import code_spans\n\n\n"
+                "def spans(lines):\n    return [code_spans(line) for line in lines]\n"
+            ),
+            "a private reader of the owner's": (
+                "from markdown_sections import _segment_code_spans\n\n\n"
+                "def spans(lines):\n    return [_segment_code_spans(line, 0) for line in lines]\n"
+            ),
+            "a re-export": (
+                "from other import code_spans\n\n\ndef spans(lines):\n    return [code_spans(line) for line in lines]\n"
+            ),
+        }
+        for label, module in limits.items():
+            with self.subTest(label):
+                # The re-exporting module only imports the reader, which reads no spans, so nothing is refused.
+                files = {READER: module, "tools/other.py": "from markdown_sections import code_spans\n"}
+                self.assertEqual([], self.problems(files))
 
     def test_the_owners_spell_the_families_they_own(self) -> None:
         # The policy passes over each owner because it reads the language there, as the owner's own patterns show.

@@ -58,6 +58,19 @@ from review_runtime import (
 )
 from text_lines import text_lines
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "_names_agent": (
+        "reads the spans of one line of a reviewer's body; every body line reaches it, a code block's "
+        "included, so a span in an example is read as prose, a stated limit"
+    ),
+    "_path_tokens": (
+        "reads each span's columns against one body line's bare paths; every body line reaches it, a code "
+        "block's included, so a span in an example is read as prose, a stated limit"
+    ),
+}
+
 DELEGATION_TOOLS = {"agent", "task"}
 DELEGATION_TEXT = re.compile(
     r"\bsub-?agents?\b|\bsubagent_type\b|\b(?:Agent|Task) tool\b|\bspawn(?:s|ed|ing)?\b", re.IGNORECASE
