@@ -51,7 +51,7 @@
       },
       {
         "page": "https://code.claude.com/docs/en/memory",
-        "passage": "A CLAUDE.md imports a file with @path syntax outside code spans and fenced blocks, resolved relative to the importing file, and imports help organize a long file but don't reduce its context cost, because imported files load together with the CLAUDE.md that imports them; a CLAUDE.md in a subdirectory loads on demand rather than at launch."
+        "passage": "A CLAUDE.md imports a file with @path syntax outside code spans and fenced blocks, resolved relative to the importing file, and imports help organize a long file but don't reduce its context cost, because imported files load together with the CLAUDE.md that imports them; a CLAUDE.md in a subdirectory loads on demand rather than at launch. A backslash before each space keeps it in an import's path; without one, the path ends at the first space, and a path wrapped in quotes isn't imported."
       },
       {
         "page": "https://code.claude.com/docs/en/memory",
