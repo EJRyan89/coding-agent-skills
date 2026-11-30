@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 import warnings
 from collections.abc import Callable, Iterator, Sequence
@@ -464,9 +465,10 @@ def hidden_for_a_moment(path: Path, tries: int | None, *, passing: int = 0) -> I
     """Every stat and read of `path`, by any spelling that resolves to it, fails with FileNotFoundError, as one may on
     Windows while another process replaces the file through atomic_file, until `tries` waits have passed, or
     throughout for None; the first `passing` of them pass, as a check made before the replace began does. It is
-    Windows' behavior on every platform, so atomic_file waits it out as it does on Windows. time.sleep records each
-    wait in the list it yields instead of sleeping. The other suites import it for the readers of files
-    another process replaces."""
+    Windows' behavior on every platform, so atomic_file waits it out as it does on Windows. atomic_file's own sleep
+    records each of its waits in the list it yields instead of sleeping; every other sleep, such as a subprocess's
+    wait for its child, is left as it is, so neither spins nor counts. The other suites import it for the readers of
+    files another process replaces."""
     waits: list[float] = []
     calls: list[Path] = []
     target = os.path.realpath(path)
@@ -495,7 +497,7 @@ def hidden_for_a_moment(path: Path, tries: int | None, *, passing: int = 0) -> I
         mock.patch.object(Path, "stat", stat),
         mock.patch.object(Path, "read_text", read_text),
         mock.patch.object(Path, "read_bytes", read_bytes),
-        mock.patch.object(time, "sleep", waits.append),
+        mock.patch.object(atomic_file, "time", types.SimpleNamespace(sleep=waits.append)),
         mock.patch.object(atomic_file, "NAME_HIDDEN_WHILE_REPLACED", True),
     ):
         yield waits
