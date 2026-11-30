@@ -2063,6 +2063,51 @@ class AssetsWalkTests(Fixture):
             (code, [tuple(row[: fields[row[0]]]) for row in rows if row[0] in fields]),
         )
 
+    def test_under_the_flag_each_failed_project_sharing_an_unread_assets_file_has_the_line_after_its_failure(
+        self,
+    ) -> None:
+        # Two projects whose assets file is the same file outside the tree: each failed project's line is tied to it,
+        # though the file is one.
+        self.moved_solution()
+        self.write(
+            "repo/src/Twin/Twin.csproj",
+            restored_with(
+                "<PropertyGroup><ProjectAssetsFile>../../../outside/project.assets.json</ProjectAssetsFile>"
+                "</PropertyGroup>"
+            ),
+        )
+        root = self.write("repo/Twins.sln", solution("src\\Out\\Out.csproj", "src\\Twin\\Twin.csproj"))
+        outside = (self.root / "outside" / "project.assets.json").as_posix()
+
+        def failing(arguments: Sequence[str], timeout: float, folder: Path) -> Completed:
+            return Completed(1, "error: the restore failed\r\n")
+
+        code, rows = self.run_main(
+            "why",
+            "Lantern.Json",
+            "Quill.Http",
+            "--root",
+            str(root),
+            "--ask-sdk",
+            services=Services(run=failing, which=self.with_dotnet.which),
+        )
+        fields = {"SDK_FAILED": 3, "UNREADABLE": 2, "MISSING": 2}
+        self.assertEqual(
+            (
+                1,
+                [
+                    ("SDK_FAILED", "src/Out/Out.csproj", "Lantern.Json"),
+                    ("UNREADABLE", outside),
+                    ("SDK_FAILED", "src/Twin/Twin.csproj", "Lantern.Json"),
+                    ("UNREADABLE", outside),
+                    ("MISSING", "Lantern.Json"),
+                    ("SDK_FAILED", "src/Out/Out.csproj", "Quill.Http"),
+                    ("SDK_FAILED", "src/Twin/Twin.csproj", "Quill.Http"),
+                ],
+            ),
+            (code, [tuple(row[: fields[row[0]]]) for row in rows if row[0] in fields]),
+        )
+
     def test_under_the_flag_without_dotnet_the_line_says_so(self) -> None:
         root, _ = self.moved_solution()
         _, rows = self.run_main("why", "Lantern.Json", "--root", str(root), "--ask-sdk")
@@ -3585,6 +3630,12 @@ class SkillContractTests(unittest.TestCase):
         )
         self.assertIn("A reason holding `the SDK is asked only by why <name>`", skill)
         self.assertIn("Otherwise the reason ends with what `ask_sdk.py` would do", skill)
+
+    def test_skill_md_suggests_no_restore_for_a_project_an_sdk_line_names(self) -> None:
+        # The SDK is asked only about a project whose assets file the walk cannot place or read, so a project an
+        # SDK_FAILED line names reads `direct` though its restore may exist, with or without an UNREADABLE line.
+        skill = (SCRIPT.parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("suggest a restore, unless an `SDK_NOT_ASKED` or `SDK_FAILED` line names the project", skill)
 
 
 class UnreadableSolutionTests(Fixture):
