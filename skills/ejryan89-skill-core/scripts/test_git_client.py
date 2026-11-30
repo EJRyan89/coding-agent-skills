@@ -824,7 +824,12 @@ class ThreeAnswerTests(unittest.TestCase):
 
         # Where refs/heads/main is absent, rev-parse goes on to refs/heads/refs/heads/main and
         # refs/tags/refs/heads/main.
-        for lookalike in ("refs/heads/refs/heads/main", "refs/tags/refs/heads/main", "refs/refs/heads/main"):
+        for lookalike in (
+            "refs/heads/refs/heads/main",
+            "refs/tags/refs/heads/main",
+            "refs/refs/heads/main",
+            "refs/remotes/refs/heads/main",
+        ):
             with self.subTest(lookalike):
                 self.client.output(["update-ref", lookalike, self.head], directory=self.repository)
                 self.assertEqual(self.head, self.client.commit_of("refs/heads/main", directory=self.repository))

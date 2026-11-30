@@ -83,6 +83,7 @@ class DefaultBranchTests(CleanupTestCase):
             "a branch": ("refs/heads/refs/heads/main", "refs/heads/refs/remotes/origin/main"),
             "a tag": ("refs/tags/refs/heads/main", "refs/tags/refs/remotes/origin/main"),
             "a ref of its own name below refs": ("refs/refs/heads/main", "refs/refs/remotes/origin/main"),
+            "a remote branch": ("refs/remotes/refs/heads/main", "refs/remotes/refs/remotes/origin/main"),
         }
         for kind, refs in lookalikes.items():
             with self.subTest(kind):
