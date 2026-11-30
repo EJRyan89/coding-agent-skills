@@ -100,8 +100,9 @@ def verify_reviewer(state: RunState) -> None:
     hashes the record will name must then be the materialization's and that one. A file changed, added, or gone since
     prepare fails the pull request with nothing recorded, as an inline run's seal does, naming a changed or missing
     file, and an added one for a specialists reviewer; an entrypoint reviewer's check names no added file. Each
-    language guidance file a prompt embeds is held to the hash prepare recorded for it the same way. A run prepared
-    before the hashes were recorded, whose record names none, is held to its files alone.
+    language guidance file a prompt embeds is held to the hash prepare recorded for it the same way. A run whose
+    record names no hashes is held to its files alone here; one prepared before they were
+    recorded lacks `prepared` too, which `verify_prepared` refuses.
     """
     selector = state["selector"]
     recorded = state["adapter"].get("source_hashes")

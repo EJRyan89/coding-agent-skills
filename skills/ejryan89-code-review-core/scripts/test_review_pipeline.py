@@ -8054,12 +8054,14 @@ class ReviewerRootTests(PipelineFixture):
             "the reviewer hashes the record would name are not the materialized reviewer's: extra.md, review/rules.md",
         )
 
-    def test_a_run_prepared_before_the_hashes_were_recorded_is_checked_against_its_files_alone(self) -> None:
+    def test_a_run_that_records_no_reviewer_hashes_is_held_to_its_reviewer_files_alone(self) -> None:
         ready = self.prepare()
         run = Path(ready["run"])
         for role in ready["roles"]:
             self.write_role_result(role)
         state = json.loads((run / review_run.RUN_FILE).read_text(encoding="utf-8"))
+        # No reviewer hashes, but the prepared ones kept: a run prepared before either was recorded lacks `prepared`
+        # too, and is refused for that (PreparedFileTests).
         del state["adapter"]["source_hashes"]
         (run / review_run.RUN_FILE).write_text(json.dumps(state), encoding="utf-8")
         self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(run))[1])
