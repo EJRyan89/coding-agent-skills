@@ -84,6 +84,62 @@ class WorktreeListingTests(RepositoryTestCase):
             list_worktrees(client, "/nowhere")
         self.assertEqual((128, "not_repository"), (raised.exception.returncode, raised.exception.kind))
 
+    def listing_on(self, version: GitResult | GitError) -> tuple[GitError, list[list[str]]]:
+        """The error a listing raises where `worktree list` refuses `-z` as Git before 2.36 does, and `git version`
+        answers `version`."""
+        calls: list[list[str]] = []
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            calls.append(list(command))
+            if "version" in command:
+                if isinstance(version, GitError):
+                    raise version
+                return version
+            return GitResult(129, "", "error: unknown switch `z'\nusage: git worktree list [<options>]\n")
+
+        with self.assertRaises(GitError) as raised:
+            list_worktrees(GitClient(run), "/hub")
+        return raised.exception, calls
+
+    def test_a_git_older_than_2_36_is_named_with_the_version_the_listing_needs_never_read_without_z(self) -> None:
+        for printed, found in {
+            "git version 2.34.1\n": "2.34.1",
+            "git version 2.35.9 (Apple Git-130)\n": "2.35.9",
+            "git version 2.31.1.windows.1\n": "2.31.1",
+        }.items():
+            with self.subTest(printed):
+                error, calls = self.listing_on(GitResult(0, printed, ""))
+                self.assertEqual(f"git worktree list -z needs Git 2.36 or newer; found {found}", str(error))
+                self.assertEqual((129, "git"), (error.returncode, error.kind))
+                self.assertEqual(["git", "-C", "/hub", "--no-optional-locks", "version"], calls[1])
+                self.assertEqual(2, len(calls), "nothing read the listing in another form")
+
+    def test_a_listing_that_fails_on_a_git_with_z_or_of_a_version_unread_raises_git_s_own_failure(self) -> None:
+        answers: dict[str, GitResult | GitError] = {
+            "2.36": GitResult(0, "git version 2.36.0\n", ""),
+            "later": GitResult(0, "git version 2.56.1\n", ""),
+            "no version printed": GitResult(0, "git version unknown\n", ""),
+            "version fails": GitResult(1, "", "fatal: no\n"),
+            "version cannot run": GitError("git did not finish", kind="timeout"),
+        }
+        for name, version in answers.items():
+            with self.subTest(name):
+                error, _calls = self.listing_on(version)
+                self.assertTrue(str(error).startswith("error: unknown switch `z'"), error)
+                self.assertEqual(129, error.returncode)
+
+    def test_a_listing_git_could_not_run_asks_no_version(self) -> None:
+        calls: list[list[str]] = []
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            calls.append(list(command))
+            raise GitError("git worktree did not finish within 300 seconds", kind="timeout")
+
+        with self.assertRaises(GitError) as raised:
+            list_worktrees(GitClient(run), "/hub")
+        self.assertEqual("timeout", raised.exception.kind)
+        self.assertEqual(1, len(calls))
+
 
 class ChangeTests(RepositoryTestCase):
     def test_an_untracked_file_counts_whatever_status_show_untracked_files_says(self) -> None:

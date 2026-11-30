@@ -76,7 +76,7 @@ from git_worktrees import Worktree
 from github_client import GitHubClient, GitHubError, replace_undecodable, subprocess_runner
 from github_client import Runner as GhRunner
 from github_remote import github_repository
-from link_probe import is_plain_directory, is_plain_file
+from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
 from path_containment import relative_within, within
 from path_keys import name_key, path_key
 from skill_roots import skills_directory_holding
@@ -181,6 +181,8 @@ NAMED_PATHS = 5
 SHOW_UNTRACKED = ("-c", "status.showUntrackedFiles=normal")
 KEPT_STATES = {"OPEN": "pr-open", "UNMATCHED": "pr-unmatched", "UNKNOWN": "pr-unknown"}
 WORKTREE_AREA = "Worktrees"
+# Every fetched branch of every remote, as `reachable` reads a ref ending in `/`.
+REMOTE_REFS = "refs/remotes/"
 # What a refusal of a plan's state tells the agent to do: the command that makes and applies plans.
 SWEEP_AGAIN = "run the sweep again for a new plan"
 # What a refusal of the seals folder asks of the user.
@@ -360,11 +362,13 @@ def quiet(services: Services, root: str | Path, *arguments: str) -> str | None:
 
 
 def resolve(services: Services, root: str | Path, ref: str) -> str | None:
-    """The commit `ref` names, or None when git answers that it names none."""
+    """The commit the ref whose full name is `ref` names, read by that name alone (`GitClient.ref_commit`), or None
+    when git holds no ref of exactly that name, so a lookalike such as a tag named `refs/heads/main` never stands in
+    for an absent `main`. A git failure raises, labelled as the lookup of `ref`."""
     try:
-        return services.git.commit_of(ref, directory=root)
+        return services.git.ref_commit(ref, directory=root)
     except git_client.GitError as exc:
-        raise git_failure(root, "git rev-parse", exc) from exc
+        raise git_failure(root, f"git lookup of {ref}", exc) from exc
 
 
 def branch_tip(services: Services, root: str | Path, branch: str) -> str | None:
@@ -377,10 +381,14 @@ def default_refs(default: str) -> tuple[str, str]:
 
 
 def reachable(services: Services, root: str | Path, sha: str, *refs: str) -> bool:
-    """Whether one of `refs` contains `sha`; a ref names itself or, as `refs/remotes` does, every ref below it. A git
-    failure raises, so a commit git cannot test is never taken for one no ref contains."""
-    listed = git_output(services, root, "for-each-ref", "--count=1", f"--contains={sha}", "--format=%(refname)", *refs)
-    return bool(listed)
+    """Whether one of `refs` contains `sha`; a ref ending in `/`, as `REMOTE_REFS` does, names every ref below it, and
+    any other names itself alone. git's pattern `refs/heads/main` also matches `refs/heads/main/x`, which can stand
+    only where `main` is absent, so each name git lists is matched here exactly. A git failure raises, so a commit git
+    cannot test is never taken for one no ref contains."""
+    listed = git_output(services, root, "for-each-ref", f"--contains={sha}", "--format=%(refname)", *refs)
+    exact = {ref for ref in refs if not ref.endswith("/")}
+    below = tuple(ref for ref in refs if ref.endswith("/"))
+    return any(name in exact or name.startswith(below) for name in git_client.output_lines(listed))
 
 
 def ahead_behind(services: Services, root: str | Path, local: str, upstream: str) -> tuple[int, int]:
@@ -782,7 +790,7 @@ def judge_detached(
         return {"sha": head, "detail": counted(changed, "uncommitted change")}
     if held:
         return {"sha": head, "detail": held}
-    if not head or not reachable(services, root, head, default_refs(default)[0], "refs/remotes"):
+    if not head or not reachable(services, root, head, default_refs(default)[0], REMOTE_REFS):
         return {"sha": head, "detail": f"its commit {head[:12] or '-'} is on neither {default} nor a remote branch"}
     return {"sha": head, "action": "ask", "detail": f"clean, its commit is on {default} or a remote branch"}
 
@@ -936,14 +944,36 @@ def save_plan(path: str | Path, document: dict[str, Any]) -> None:
     """Write a plan, or a sweep record, in one step, so a reader sees the old or the new one, never part of either;
     then its seal: the digest of the bytes written, which every command compares with the file before it reads it.
     A path inside the seals folder is refused, so no seal lies beside a plan, and so is every save while the seals
-    folder is not the user's alone, before the plan is written."""
+    folder is not the user's alone, before the plan is written. A path that is itself a link or junction is refused
+    as well (`refuse_link`), before anything is written."""
     seals = seals_location()
     if strictly_inside(str(path), str(seals)):
         raise CleanupError(f"{path} is inside the seals folder {seals}; {SWEEP_AGAIN}")
     seal = seal_file(path)
+    refuse_link(path, "plan or sweep record")
     data = (json.dumps(document, indent=2) + "\n").encode("utf-8")
     replace_bytes(Path(path), data)
     replace_text(seal, hashlib.sha256(data).hexdigest() + "\n")
+
+
+def refuse_link(path: str | Path, what: str) -> None:
+    """Refuse a plan or record, named `what`, whose own name is a link or junction, a link to nothing included: its
+    seal is named by the file the link resolves to, but a save replaces the link itself, so the seal and the bytes it
+    seals would part. A link to a folder above it is followed by both alike, so only the file's own name is judged. A
+    path with nothing there passes, for the save that makes it or the read that refuses it as unreadable; one whose
+    metadata cannot be read is refused. The path is judged as `Path` spells it, the form the read and the save open,
+    so a trailing separator, which makes `lstat` follow a link and answer that no folder is there, hides none."""
+    try:
+        linked = is_link_or_junction(Path(path))
+    except file_presence.ABSENT:
+        return
+    except OSError as exc:
+        raise CleanupError(f"cannot read {what} {path}: {exc}") from exc
+    if linked:
+        raise CleanupError(
+            f"{path} is a link or junction, which repo-cleanup never saves a {what} as; name the file itself, at the "
+            "path the sweep printed"
+        )
 
 
 def seal_file(path: str | Path) -> Path:
@@ -982,8 +1012,9 @@ def read_sealed(path: str | Path, what: str) -> bytes:
     the script never saved one at, one whose bytes changed since, and one whose seal cannot be read are refused
     apart. One whose stat fails is refused as unreadable too, before any command acts on it: every command saves the
     plan after acting, and that save stats it. The seals folder is checked first, so a folder that is not the user's
-    alone is refused before the plan or record is read."""
+    alone is refused before the plan or record is read, and then a path that is itself a link (`refuse_link`)."""
     sealed = seal_file(path)
+    refuse_link(path, what)
     try:
         Path(path).stat()
         data = Path(path).read_bytes()
@@ -1908,7 +1939,7 @@ def remove_detached(services: Services, plan: dict[str, Any], path: str, sha: st
         record(plan, "PRESERVED", path, "moved")
         return True
     default = plan["default"]["name"]
-    if not reachable(services, plan["repo_root"], sha, default_refs(default)[0], "refs/remotes"):
+    if not reachable(services, plan["repo_root"], sha, default_refs(default)[0], REMOTE_REFS):
         record(plan, "PRESERVED", path, f"its commit {sha[:12]} is no longer on {default} or a remote branch")
         return True
     if remove_checkout(services, plan, path, path, "detached") != "removed":
