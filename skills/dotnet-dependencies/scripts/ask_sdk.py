@@ -4,7 +4,8 @@ assets file the walk cannot place, the one route on which the skill starts the .
     ask_sdk.py <name> [<name> ...] [--root PATH] [--project PATH]
 
 It prints the lines dependency_graph.py's docstring names for `why`, with an `sdk` source for the chains the SDK
-printed and an SDK_FAILED line for a run that failed. `dotnet nuget why` evaluates each such project through MSBuild,
+printed and an SDK_FAILED line for a run that failed, the project's first followed by an UNREADABLE line for an assets
+file the walk does not read. `dotnet nuget why` evaluates each such project through MSBuild,
 and MSBuild and the .NET host that starts it read and run whatever the project and the machine's SDK configuration
 lead them to, beyond the examined tree, an SDK a global.json's sdk.paths names included. So the skill grants this
 script to no runtime: Claude Code asks the user before each run, as SKILL.md has the agent ask first in chat. The
