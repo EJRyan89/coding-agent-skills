@@ -348,8 +348,33 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(
             ["git", "-C", "d", "show-ref", "--verify", "--quiet", "--end-of-options", "refs/heads/main"], calls[1][0]
         )
-        runner, _calls = scripted(found, GitResult(1, "", ""))
+        runner, calls = scripted(found, GitResult(1, "", ""), GitResult(0, "refs/heads/main/x\n", ""))
         self.assertIsNone(GitClient(runner).ref_commit("refs/heads/main", directory="d"), "a lookalike's commit")
+        self.assertEqual(
+            ["git", "-C", "d", "for-each-ref", "--format=%(refname)", "--end-of-options", "refs/heads/main"],
+            calls[2][0],
+        )
+        for listed, refusal in {
+            GitResult(0, "", "warning: ignoring broken ref refs/heads/main\n"): (
+                "git for-each-ref: warning: ignoring broken ref refs/heads/main",
+                ("git", None),
+            ),
+            GitResult(0, "refs/heads/main\n", ""): (
+                "git for-each-ref: it lists refs/heads/main, which show-ref --verify did not find",
+                ("git", None),
+            ),
+            GitResult(128, "", "fatal: bad config line 1\n"): (
+                "git for-each-ref: fatal: bad config line 1",
+                ("git", 128),
+            ),
+        }.items():
+            with self.subTest(listed=listed):
+                runner, _calls = scripted(found, GitResult(1, "", ""), listed)
+                with self.assertRaises(GitError) as context:
+                    GitClient(runner).ref_commit("refs/heads/main", directory="d")
+                message, (kind, returncode) = refusal
+                self.assertEqual(message, str(context.exception))
+                self.assertEqual((kind, returncode), (context.exception.kind, context.exception.returncode))
         runner, calls = scripted(GitResult(1, "", ""))
         self.assertIsNone(GitClient(runner).ref_commit("refs/heads/main", directory="d"), "absent")
         self.assertEqual(1, len(calls), "nothing found, so nothing to confirm")
@@ -844,6 +869,13 @@ class ThreeAnswerTests(unittest.TestCase):
         with self.assertRaises(GitError) as context:
             read("refs/heads/broken")
         self.assertIn("ignoring broken ref refs/heads/broken", str(context.exception))
+        # Beside a lookalike, rev-parse warns of the broken ref and answers with the lookalike's commit, and show-ref
+        # answers absent, so only the warning tells the broken ref from an absent one.
+        self.client.output(["update-ref", "refs/tags/refs/heads/broken", self.head], directory=self.repository)
+        self.assertEqual(self.head, self.client.commit_of("refs/heads/broken", directory=self.repository))
+        with self.assertRaises(GitError) as context:
+            read("refs/heads/broken")
+        self.assertEqual("git for-each-ref: warning: ignoring broken ref refs/heads/broken", str(context.exception))
 
     def test_a_folder_is_not_a_file(self) -> None:
         with self.assertRaises(GitError) as context:

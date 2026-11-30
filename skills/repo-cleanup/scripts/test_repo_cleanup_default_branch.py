@@ -100,6 +100,14 @@ class DefaultBranchTests(CleanupTestCase):
         git(root, "update-ref", "refs/tags/refs/heads/main", work)
         self.assertEqual(landed, rc.branch_tip(rc.Services(), root, "main"), "the branch itself, beside a lookalike")
         self.assertEqual(landed, rc.resolve(rc.Services(), root, "refs/remotes/origin/main"))
+        # A broken branch beside the lookalike is named, never read as absent.
+        (root / ".git" / "refs" / "heads" / "main").write_text("nonsense\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            rc.CleanupError,
+            f"^git lookup of refs/heads/main failed in {re.escape(str(root))}: git for-each-ref: "
+            "warning: ignoring broken ref refs/heads/main$",
+        ):
+            rc.branch_tip(rc.Services(), root, "main")
 
     def test_the_default_branch_is_never_fast_forwarded_to_a_lookalike_of_an_absent_origin_branch(self) -> None:
         root = self.repository("main")
