@@ -163,16 +163,26 @@ def read_plan(run: Path, results: Mapping[str, Path] | None = None) -> dict[str,
     return with_results(read_json(run / "work" / "plan.json", maximum_bytes=64 * 1024 * 1024), results)
 
 
+def current_results(state: RunState) -> dict[str, Path]:
+    """The result file of each role's current attempt, as run.json names it: a retry's own once check set the role
+    aside, never the file the plan or an earlier attempt's prompt names."""
+    return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
+
+
 def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None = None) -> dict[str, str]:
     """Each role whose result is missing or invalid, with the reason, each result read from the path `results` names
-    for its role, by default the file its reviewer writes."""
+    for its role, by default the file its current attempt's reviewer writes."""
+    results = current_results(state) if results is None else results
     if state["kind"] != "entrypoint":
         return check(read_plan(run, results))
     role = state["roles"][0]
     request = read_json(Path(state["request_path"]))
+    value, unread = _entrypoint_result(role["id"], results.get(role["id"], Path(role["result_file"])))
+    if unread is not None:
+        return {role["id"]: unread}
     try:
         result = validate_adapter_result(
-            read_json((results or {}).get(role["id"], Path(role["result_file"]))),
+            value,
             expected_repository=request["repository"],
             expected_number=request["pull_number"],
             expected_head_sha=request["pull_request"]["head_sha"],
@@ -195,6 +205,25 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
                 "file the pull request changes; take the path from a `diff --git` header in DIFF_FILE"
             }
     return {}
+
+
+def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:
+    """An entrypoint reviewer's result as JSON, or why it has none, worded as a specialist's is and naming no path:
+    the reason reaches the reviewer through its self-check, and a reviewer `check` set aside, told to fix its result,
+    must never be handed the path of the file its retry is judged by. A result it cannot stat raises, never reads as
+    missing."""
+    try:
+        present = file_presence.is_present(path)
+    except file_presence.NotAFile:
+        return None, f"{identity}: result file is not a file"
+    if not present:
+        return None, f"{identity}: result file is missing"
+    try:
+        return read_json(path), None
+    except PersistenceError as exc:
+        if isinstance(exc.__cause__, CONTENT_ERRORS):
+            return None, f"{identity}: result file is not valid JSON: {exc.__cause__}"
+        return None, f"{identity}: result file could not be read, as one past the size bound or one refused"
 
 
 def count_reads(run: Path, state: RunState, roles: Sequence[str]) -> bool:
@@ -444,6 +473,31 @@ def checked_results(state: RunState) -> dict[str, Path]:
     return paths
 
 
+# Why a role set aside is failed rather than retried when its run names no prompt of the retry's own, ending with the
+# remedy: a retry handed the first prompt would write the result a reviewer set aside may still write.
+NO_RETRY_FILES = (
+    "this run names no prompt of the retry's own, as one prepared before retries had their own result file, so a "
+    "reviewer set aside could still write the result its retry is judged by; prepare the review again"
+)
+
+
+def _own_retry(state: RunState, role: RunRole, attempt: int) -> bool:
+    """Make the prompt and result file prepare wrote for retry `attempt` the role's own, unless no reviewer can still
+    be writing its earlier result: an inline role, which its own session works one at a time, and the Copilot CLI host,
+    which promotes its result only while its claim holds that attempt, keep their files. Returns False for a role a
+    subagent reviews whose run names no such files, which is not retried. A file already where the retry's result goes
+    is removed, so the retry's check judges only what its reviewer writes; one it cannot remove raises."""
+    if run_dispatch(state) != "subagents":
+        return True
+    retries = role.get("retries", [])
+    if len(retries) < attempt:
+        return False
+    files = retries[attempt - 1]
+    Path(files["result_file"]).unlink(missing_ok=True)
+    role["prompt_file"], role["result_file"] = files["prompt_file"], files["result_file"]
+    return True
+
+
 def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     # Before any result counts: the reviewer files they follow, named as such, then every other file prepare wrote, the
     # prompts and inputs the reviewers read among them.
@@ -463,24 +517,34 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     seal = state.get("seal")  # an inline run's
     # An accepted role's reads are counted now; a role set aside keeps its log, which its rerun adds to.
     count_reads(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors])
-    for role in state["roles"]:
+    if seal is not None:
+        for role in state["roles"]:
+            if role["id"] in errors:
+                seal["results"].pop(role["id"], None)  # set aside, so next-role hands the role out again
+            else:
+                seal["results"].setdefault(role["id"], _sha256(Path(role["result_file"])))
+    # Each role set aside, with its result and check's copy of it as they were, its next attempt, and whether it is
+    # retried: every retry's files are taken before anything is removed or renamed for any role, so a retry's result
+    # file it cannot clear changes nothing on disk.
+    aside = [
+        (role, Path(role["result_file"]), accepted_result(role), state["attempts"][role["id"]] + 1)
+        for role in state["roles"]
+        if role["id"] in errors
+    ]
+    retried = {role["id"]: attempt <= MAX_RETRIES and _own_retry(state, role, attempt) for role, _, _, attempt in aside}
+    for role, result, copy, attempt in aside:
         identity = role["id"]
-        result = Path(role["result_file"])
-        if identity not in errors:
-            if seal is not None:
-                seal["results"].setdefault(identity, _sha256(result))
-            continue
-        if seal is not None:
-            seal["results"].pop(identity, None)  # set aside, so next-role hands the role out again
-        accepted_result(role).unlink(missing_ok=True)  # check's copy of a result it set aside
+        copy.unlink(missing_ok=True)
         state.get("accepted", {}).pop(identity, None)
         if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
-            result.replace(result.with_name(f"{result.name}.rejected-{state['attempts'][identity] + 1}"))
-        if state["attempts"][identity] < MAX_RETRIES:
-            state["attempts"][identity] += 1
-            retry.append(role)
-        else:
+            result.replace(result.with_name(f"{result.name}.rejected-{attempt}"))
+        if attempt > MAX_RETRIES:
             failed[identity] = errors[identity]
+        elif not retried[identity]:
+            failed[identity] = f"{errors[identity]}; {NO_RETRY_FILES}"
+        else:
+            state["attempts"][identity] = attempt
+            retry.append(role)
     atomic_write_json(run / RUN_FILE, state)
     return {
         "selector": state["selector"],

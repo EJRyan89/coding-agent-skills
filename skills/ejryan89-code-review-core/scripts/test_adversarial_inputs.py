@@ -2323,9 +2323,12 @@ class ClosingIssueTests(AdversarialFixture):
             run / "request.json",
             run / "work" / "github-comments.json",
             run / "work" / "generic-review.prompt.md",
+            run / "work" / "generic-review.retry-1.prompt.md",
         ]
         for path in withheld:
             self.assertFalse(any(Path(read) == path or Path(read) in path.parents for read in reads), path)
+        # Its retry, handed a prompt of its own, may read that prompt and the result file it names.
+        self.assertTrue({*role["retries"][0].values()} <= set(reads), reads)
         claims = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, claims, True)
         agent = "a71dab35ebc1b97eb"
@@ -3059,7 +3062,7 @@ class ReviewerResultTests(AdversarialFixture):
         self.assertEqual((1, ""), (code, err), "a RETRY line is for the skill to act on")
         for reason, ready in hostile.items():
             with self.subTest(reason=reason):
-                (role,) = ready["roles"]
+                (role,) = review_run.load_run(Path(ready["run"]))["roles"]  # its retry's own prompt now
                 prefix = f"RETRY {SELECTOR} {role['id']} {role['prompt_file']} {role['id']}: result file is not valid "
                 self.assertEqual(1, out.count(prefix), out)
         self.assertTrue(out.endswith(f"ALL_VALID {SELECTOR}\n"), out)

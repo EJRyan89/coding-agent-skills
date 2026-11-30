@@ -22,7 +22,8 @@
 
 Every command prints machine-readable lines on stdout, an expected failure as a `FAILED <reason>` line.
 `prepare` takes any number of pull requests, or a batch file, prepares them four at a time, and keeps the runs it
-publishes in a run list it names in a `RUNS <file> pending=<n>` line; `prepare --runs <file>` prepares the next four.
+publishes in a run list it names in a `RUNS <file> pending=<n>` line, which ends `unwritten` when a write of the list
+failed; `prepare --runs <file>` prepares the next four.
 `workflow`, `wait-reviewers`, `check`, `finalize`, and `unfinalized` take that list as `--runs <file>` in place of
 one `--run` per run directory, so the orchestrator never carries run directories from one command to the next. Each
 pull request or run succeeds or fails on its own, and every line names its pull request. A fixture's listed run also
@@ -148,6 +149,7 @@ from review_reviewer_setup import (
 )
 from review_run import (
     EXPECTED_ERRORS,
+    MAX_RETRIES,
     RECORDED_FILE,
     RUN_FILE,
     RUN_SCHEMA_VERSION,
@@ -207,6 +209,7 @@ from review_specialists import (
     raised_effort,
     renamed_from,
     render_entrypoint_prompt,
+    retry_files,
     reviewer_models,
     role_summaries,
 )
@@ -490,30 +493,43 @@ def _write_roles(
     its specialist's effort, else the configuration's `reviewer_effort` that `defaults` gives. Each role is given the
     languages of `defaults` whose patterns match its files, of those its scope applies, and the language guidance the
     prompts embed is returned last, by reference, with each file's path and hash; an entrypoint reviewer is given
-    none."""
+    none. Each retry `check` may hand a role out for gets a prompt of its own, naming a result file of its own, which
+    `check` makes the role's own when a subagent reviews it."""
+    retries = MAX_RETRIES
     script = command_script("review_source.py")
     if kind == "entrypoint":
         if reviewer_root is None or entrypoint is None:
             raise PipelineError("an entrypoint reviewer was prepared without its materialized entrypoint")
         prompt_path = run / "reviewer.prompt.md"
-        atomic_write_text(
-            prompt_path,
-            render_entrypoint_prompt(
-                read_json(request_path),
-                request_path=request_path,
-                reviewer=adapter["name"],
-                reviewer_root=reviewer_root,
-                entrypoint=entrypoint,
-                result_file=result_path,
-                self_check=self_check_command(run, adapter["name"]),
-                links=links,
-                local_checkout=checkout,
-                source_commands=_source_commands(run, adapter["name"], script, lazy),
-            ),
-        )
-        entrypoint_roles: list[RunRole] = [
-            {"id": adapter["name"], "prompt_file": str(prompt_path), "result_file": str(result_path)}
-        ]
+        attempts = [retry_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
+        request = read_json(request_path)
+        files = [(prompt_path, result_path), *((Path(a["prompt_file"]), Path(a["result_file"])) for a in attempts)]
+        for prompt, result in files:
+            atomic_write_text(
+                prompt,
+                render_entrypoint_prompt(
+                    request,
+                    request_path=request_path,
+                    reviewer=adapter["name"],
+                    reviewer_root=reviewer_root,
+                    entrypoint=entrypoint,
+                    result_file=result,
+                    self_check=self_check_command(run, adapter["name"]),
+                    links=links,
+                    local_checkout=checkout,
+                    source_commands=_source_commands(run, adapter["name"], script, lazy),
+                ),
+            )
+        entrypoint_role: RunRole = {
+            "id": adapter["name"],
+            "prompt_file": str(prompt_path),
+            "result_file": str(result_path),
+        }
+        if attempts:
+            entrypoint_role["retries"] = [
+                {"prompt_file": a["prompt_file"], "result_file": a["result_file"]} for a in attempts
+            ]
+        entrypoint_roles: list[RunRole] = [entrypoint_role]
         apply_default_model(entrypoint_roles, defaults.model)
         return entrypoint_roles, [], {}, {}
     plan = build_plan(
@@ -528,6 +544,7 @@ def _write_roles(
         document_stage=document_stage,
         closing_issues=closing_issues,
         languages=defaults.languages,
+        retries=retries,
     )
     roles: list[RunRole] = []
     for planned in plan["roles"]:
@@ -548,6 +565,8 @@ def _write_roles(
         }
         if "reads" in planned:
             role["reads"] = planned["reads"]
+        if "retries" in planned:
+            role["retries"] = planned["retries"]
         roles.append(role)
     unheld = [role["id"] for role in roles if "reads" in role]
     if unheld and not guarded:
@@ -1504,13 +1523,19 @@ def _prepare_item(item: dict[str, str], options: dict[str, Any], services: Servi
     )
 
 
+# What ends the RUNS line of a prepare call in which a write of its run list failed, so the skills stop preparing.
+UNWRITTEN_MARK = " unwritten"
+
+
 def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
     """Prepare the next group of a run list, a new one from the arguments or the one --runs names, and record every
     run it publishes there. The group stays pending while it is prepared, and each run leaves `pending` in the same
     write that lists it, before its lines are printed, so a call stopped or failing part way leaves every pull request
     it did not record still pending, for `unfinalized` to report as UNPREPARED and a later call to prepare. Only once
     the whole group is settled are its failed and skipped pull requests dropped, as the lines printed for them: one
-    whose preparation raised anything but an interruption is one of them, so a later call never meets it again."""
+    whose preparation raised anything but an interruption is one of them, so a later call never meets it again. A
+    call in which a write of the list failed says so on its RUNS line, which ends `unwritten`, since a later call
+    could meet the same group again, never recording it, without end."""
     if args.run_list is None:
         runs = _first_run_list(args)
         path = working_path(None, RUN_LIST_PREFIX, RUN_LIST_FILE)
@@ -1521,12 +1546,20 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
     group, rest = runs["pending"][:MAX_PREPARE_PULLS], runs["pending"][MAX_PREPARE_PULLS:]
     unrecorded = list(group)
     written = [len(runs["pending"])]  # what the list on disk counts as pending
+    unwritten = [False]  # whether a write of the list failed, so a later call would meet the same group again
+
+    def write(listed: dict[str, Any]) -> None:
+        try:
+            atomic_write_json(path, listed)
+        except Exception:
+            unwritten[0] = True
+            raise
 
     def record(item: dict[str, str], entry: dict[str, str]) -> None:
         # Changed in memory only once the write holds it, so the list on disk is always what `written` counts.
         remaining = [pending for pending in unrecorded if pending is not item]
         listed = {**runs, "pending": [*remaining, *rest], "runs": [*runs["runs"], entry]}
-        atomic_write_json(path, listed)
+        write(listed)
         unrecorded[:] = remaining
         runs.update(listed)
         written[0] = len(listed["pending"])
@@ -1534,13 +1567,16 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
     # Once the list exists, its RUNS line is printed however the call ends, short of a killed process, so only a
     # prepare that failed before writing its list prints none, and `unfinalized` reports each pull request the list
     # still holds as pending. It is the last line, after the FAILED line of a write that failed or an interruption,
-    # except after an error no prepare expects, a bug whose FAILED line run_main prints after it.
+    # except after an error no prepare expects, a bug whose FAILED line run_main prints after it. A call in which a
+    # write of the list failed ends the line with `unwritten`: its list may still hold the group it prepared as pending,
+    # so a later call would prepare the same group and fail to write the list again, without end; the skills prepare
+    # no more after it, and `unfinalized` reports what the list still holds as pending.
     failed = True
     try:
         try:
             failed = _prepare_group(group, runs["options"], services, record)
             runs["pending"] = rest
-            atomic_write_json(path, runs)
+            write(runs)
             written[0] = len(rest)
         except KeyboardInterrupt:
             print(single_line(INTERRUPTED_LINE), flush=True)
@@ -1548,7 +1584,7 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
         except EXPECTED_ERRORS as exc:
             print(single_line(f"FAILED {exc}"))
     finally:
-        print(single_line(f"RUNS {path} pending={written[0]}"), flush=True)
+        print(single_line(f"RUNS {path} pending={written[0]}{UNWRITTEN_MARK if unwritten[0] else ''}"), flush=True)
     return 1 if failed else 0
 
 
