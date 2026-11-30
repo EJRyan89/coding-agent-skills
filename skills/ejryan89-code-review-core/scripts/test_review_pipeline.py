@@ -1911,11 +1911,22 @@ class PreparedFileTests(PipelineFixture):
                 self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(ready["run"]))[:2])
 
     def test_an_input_changed_or_gone_after_prepare_fails_check(self) -> None:
-        for relative, change in (
-            ("request.json", lambda path: path.write_text("{}", encoding="utf-8")),
-            ("diff.patch", lambda path: path.unlink()),
-            ("work/generic-review.diff", lambda path: path.unlink() or path.mkdir()),
-        ):
+        def rewritten(path: Path) -> None:
+            path.write_text("{}", encoding="utf-8")
+
+        def removed(path: Path) -> None:
+            path.unlink()
+
+        def replaced_by_a_folder(path: Path) -> None:
+            path.unlink()
+            path.mkdir()
+
+        changes: tuple[tuple[str, Callable[[Path], None]], ...] = (
+            ("request.json", rewritten),
+            ("diff.patch", removed),
+            ("work/generic-review.diff", replaced_by_a_folder),
+        )
+        for relative, change in changes:
             with self.subTest(relative=relative):
                 ready = self.prepare(force=True)
                 self.write_role_result(ready["roles"][0], findings=[self.finding()])
