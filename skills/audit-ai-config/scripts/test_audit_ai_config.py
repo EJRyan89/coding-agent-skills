@@ -26,6 +26,7 @@ from unittest import mock
 import audit_ai_config as audit
 import check_provenance
 import dotnet_solution
+import flat_text
 import folder_walk
 import link_probe
 import markdown_literal
@@ -5681,7 +5682,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
 
     def test_imports_outside_code_are_named_and_a_missing_one_is_a_warning(self) -> None:
         text = (
-            "See @docs/guide.md and @docs/present.md, mail a@example.com, ask @maintainer,\n"
+            "See @docs/guide.md and @docs/present.md for it, mail a@example.com, ask @maintainer about it,\n"
             "and keep `@literal.md` literal.\n"
             "```text\n@fenced.md\n```\n"
             "- @~/.claude/personal.md\n"
@@ -5737,7 +5738,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ">     @quoted.md\n": [],
             "\t@tabbed.md\n": [],
             "    @a.md\n\n    @b.md\n\nText @c.md\n": ["c.md"],
-            "Keep ``@two `ticks`` literal and @kept.md.\n": ["kept.md"],
+            "Keep ``@two `ticks`` literal and @kept.md.\n": ["kept.md."],
             # A double run that no other matches is text, and the single backticks after it hold the import in code.
             "Keep ``a` and @in_span.md `\n": [],
             # A thematic break ends a paragraph as a heading does, and is no list item even spelled with bullets.
@@ -5759,6 +5760,144 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # CommonMark ends a line only at CR, LF, or CRLF, so a span opened before a line separator still holds it.
         self.assertEqual([], audit.claude_imports("Run `cat\u2028@inside.md` here.\n"))
         self.assertEqual(["after.md"], audit.claude_imports("Run `cat`\r@after.md\n"))
+
+    def test_an_import_path_runs_to_the_next_space_a_backslash_does_not_escape_as_claude_code_reads_it(self) -> None:
+        # Claude Code reads (?:^|\s)@((?:[^\s\\]|\\ )+), drops what follows a #, turns each "\ " into a space, and loads
+        # a path starting ./, ~/, or / (not / alone), or with an ASCII letter, digit, ".", "_", or "-".
+        cases = {
+            "See @docs/c++.md for the style rules.\n": ["docs/c++.md"],
+            "See @docs/notes(v2).md for notes.\n": ["docs/notes(v2).md"],
+            "- API conventions @Design\\ Docs/api-conventions.md\n": ["Design Docs/api-conventions.md"],
+            "See @docs/guide.md.\n": ["docs/guide.md."],
+            "See @docs/guide.md#setup and @#heading.\n": ["docs/guide.md"],
+            "See @docs\\guide.md\n": ["docs"],
+            "@/etc/rules.md @./local.md @~/home.md @.hidden @_under @-dash @9nine\n": [
+                "/etc/rules.md",
+                "./local.md",
+                "~/home.md",
+                ".hidden",
+                "_under",
+                "-dash",
+                "9nine",
+            ],
+            '@(v2).md @über.md @+plus @~name @/ @@twice @%pct @"Design Docs/api.md"\n': [],
+            "See @docs/über.md\n": ["docs/über.md"],
+            # JavaScript's \s holds U+FEFF and U+00A0, and not U+001C to U+001F, which Python's does.
+            "See @a.md\ufeffb @c.md\u00a0d @e\x1cf.md\n": ["a.md", "c.md", "e\x1cf.md"],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.claude_imports(text))
+
+    def test_an_import_inline_markup_opens_ends_where_the_markup_closes(self) -> None:
+        # Claude Code reads each Markdown text token, so an import inside emphasis, link text, or an inline HTML tag
+        # opened anywhere earlier on its line ends at the markup's closer; an underscore run between letters opens and
+        # closes no emphasis. Claude Code lexes with GitHub's extensions off, so ~~ is no strikethrough and it takes no
+        # import from ~~@old.md~~; the audit names it anyway, reporting more.
+        cases = {
+            "Read **@AGENTS.md** first.\n": ["AGENTS.md"],
+            "**Always read @AGENTS.md**\n": ["AGENTS.md"],
+            "*Important: follow @CONVENTIONS.md*\n": ["CONVENTIONS.md"],
+            "_See @docs/guide.md_\n": ["docs/guide.md"],
+            "Read *@Design\\ Docs/a.md*.\n": ["Design Docs/a.md"],
+            "Read __@my_rules.md__ and _@my_notes.md_.\n": ["my_rules.md", "my_notes.md"],
+            "In snake_case and my__dir, @y_z.md_ keeps its underscore.\n": ["y_z.md_"],
+            "**bold** then @closed.md**\n": ["closed.md**"],
+            "Read ~~@old.md~~ no more.\n": ["old.md"],
+            "Read ~@~/home.md~ and *@unclosed.md and [@unlinked.md\n": ["~/home.md", "unclosed.md", "unlinked.md"],
+            "Read [@linked.md](https://example.com) too.\n": ["linked.md"],
+            "[see @linked.md](https://example.com)\n": ["linked.md"],
+            "Read <b>@bold.md</b> and <br>@after_tag.md and > @quoted.md\n": ["bold.md", "after_tag.md", "quoted.md"],
+            "<b>see @bold.md</b>\n": ["bold.md"],
+            "<img src='x'/> @self_closed.md</b>\n": ["self_closed.md</b>"],
+            "[x](https://example.com) then @after_link.md](y)\n": ["after_link.md](y)"],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.claude_imports(text))
+        text = (
+            "**Always read @AGENTS.md**\n_See @docs/guide.md_\n[see @linked.md](https://example.com)\n"
+            "<b>see @bold.md</b>\n"
+        )
+        present = dict.fromkeys(("AGENTS.md", "docs/guide.md", "linked.md", "bold.md"), "x")
+        self.assertEqual(["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": text, **present})])
+
+    def test_a_code_span_keeps_the_text_on_either_side_of_it_apart(self) -> None:
+        # A code span is a token of its own, so an import right after it, or text right after an import, is read as
+        # if a space stood there.
+        cases = {
+            "foo`x`@after_span.md\n": ["after_span.md"],
+            "@before_span.md`code`.\n": ["before_span.md"],
+            "Run `cat @inside.md` and @outside.md\n": ["outside.md"],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.claude_imports(text))
+
+    def test_an_import_read_whole_is_checked_whole_and_named_as_written(self) -> None:
+        text = (
+            "See @docs/c++.md for the style rules.\n"
+            "See @docs/notes(v2).md for notes.\n"
+            "- API conventions @Design\\ Docs/api-conventions.md\n"
+        )
+        present = {"docs/c++.md": "x", "docs/notes(v2).md": "x", "Design Docs/api-conventions.md": "x"}
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Imports @docs/c++.md, @docs/notes(v2).md, @Design\\ Docs/api-conventions.md; imported files "
+                    "load together with this file, so they organize it without reducing its context cost",
+                )
+            ],
+            claude_code_rows({"CLAUDE.md": text, **present}),
+        )
+        self.assertEqual(
+            [
+                "Import @Design\\ Docs/api-conventions.md names no file, so nothing loads for it",
+            ],
+            [row[3] for row in claude_code_rows({"CLAUDE.md": text, "docs/c++.md": "x", "docs/notes(v2).md": "x"})][1:],
+        )
+        # A space comes only from an escaped one, so a name holding one is a path even with no folder or extension,
+        # while a bare name is a handle.
+        self.assertEqual(
+            ["Import @My\\ Notes names no file, so nothing loads for it"],
+            [row[3] for row in claude_code_rows({"CLAUDE.md": "See @My\\ Notes and ask @maintainer about it.\n"})][1:],
+        )
+        self.assertEqual(
+            ["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": "See @My\\ Notes now.\n", "My Notes": "x"})]
+        )
+
+    def test_an_import_ending_in_punctuation_says_the_punctuation_is_part_of_its_path(self) -> None:
+        # A comma, since Windows drops a path's trailing dot when it opens one, so a dot reads alike there.
+        self.assertEqual(
+            [
+                "Import @docs/guide.md, names no file, so nothing loads for it; Claude Code reads an import to the "
+                "next space a backslash does not escape, so the ',' it ends with is part of its path",
+            ],
+            [row[3] for row in claude_code_rows({"CLAUDE.md": "See @docs/guide.md, then\n", "docs/guide.md": "x"})][1:],
+        )
+
+    def test_an_import_holding_a_control_character_is_not_examined_and_is_named_escaped(self) -> None:
+        # NUL raises ValueError from a stat, and ESC would reach the reader's terminal: neither path is probed, and
+        # every line names it with its characters escaped.
+        text = "See @a\x00b.md and @c\x1b[31m.md and @d\x85e.md\n"
+        self.assertEqual(["a\x00b.md", "c\x1b[31m.md", "d\x85e.md"], audit.claude_imports(text))
+        rows = claude_code_rows({"CLAUDE.md": text})
+        self.assertEqual(
+            [
+                "Imports @a\\x00b.md, @c\\x1b[31m.md, @d\\x85e.md; imported files load together with this file, "
+                "so they organize it without reducing its context cost",
+                *(
+                    f"Import @{name} names a path holding a control character or a line separator, so it was not "
+                    "examined and whether it loads is unknown"
+                    for name in ("a\\x00b.md", "c\\x1b[31m.md", "d\\x85e.md")
+                ),
+            ],
+            [row[3] for row in rows],
+        )
+        self.assertEqual([], [row for row in rows if flat_text.LINE_UNSAFE.search(row[3])])
 
     def test_an_import_resolves_from_the_file_that_holds_it(self) -> None:
         self.assertEqual(

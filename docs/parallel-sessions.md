@@ -36,7 +36,7 @@ Two things follow from nesting:
 
 `python tools/worktrees.py new <kind> <name>` creates a worktree from the hub's local `main`, with no upstream.
 The kind is a pull request title type, which the title check then holds the branch's pull request to, or `inv`;
-`new` refuses any other kind and names the ones it takes. Pull `main` in the hub first if it may be behind. `python tools/worktrees.py list` shows one row per worktree:
+`new` refuses any other kind and names the ones it takes. Pull `main` in the hub first if it may be behind. `python tools/worktrees.py list`, which needs a Git that accepts `worktree list -z` and on an older one ends with an error naming the Git needed and the one found, shows one row per worktree:
 
 | Column | Meaning |
 |---|---|
