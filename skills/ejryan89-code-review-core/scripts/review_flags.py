@@ -17,6 +17,7 @@ from executable_locator import absolute_home
 from review_config import validate_repository_identity
 from review_io import ResourceLock, atomic_write_json, read_json, record_present
 from review_records import FINDING_ID
+from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader
 
 # Version 2 adds review_version, so a finding ID names one review; finding IDs restart at F001 in every review.
@@ -185,6 +186,17 @@ def load_store(path: Path) -> dict[str, Any]:
     return validate_store(upgrade_store(read_json(path, maximum_bytes=STORE_MAXIMUM_BYTES)))
 
 
+def refuse_in_skills_directory(path: Path) -> None:
+    """Refuse a flag store inside a skills directory, the running skills' own or one the deployer owns, before anything
+    reads or writes it: the store and the lock's folder beside it, left inside a skill directory, make the deployer see
+    that skill as modified and stop updating it."""
+    root = skills_directory_holding(path)
+    if root is not None:
+        raise FlagError(
+            f"{path} is inside the skills directory {root}; name a flag store outside every skills directory"
+        )
+
+
 def refuse_read_only(path: Path) -> None:
     """Refuse a read-only store, before the lock makes the lock's folder: the replace would refuse it only once the
     lock was taken, and a refused change leaves the store's folder as it was."""
@@ -255,6 +267,7 @@ def add_flag(
     repository = validate_target(repository, pull_number, review_version, finding_id)
     # A store it cannot read or replace is refused before the lock makes the lock's folder; the read under the lock is
     # the one the flag is added to.
+    refuse_in_skills_directory(path)
     load_store(path)
     refuse_read_only(path)
     lock = path.parent / ".locks" / "flags.lock"
@@ -289,10 +302,11 @@ def _stored_flag(store: dict[str, Any], flag_id: str) -> dict[str, Any]:
 
 
 def _refuse_without_store(path: Path, flag_id: str) -> None:
-    """Refuse a flag ID when there is no store, and a store it cannot read or replace, before the lock creates the
-    lock's folder; a store it cannot stat is the FileUnreadable `record_present` raises, one it cannot open or parse
-    the error `load_store` raises, and a read-only one refuse_read_only's FlagError. The read under the lock is the one
-    a change is made to."""
+    """Refuse a flag ID when there is no store, and a store inside a skills directory or one it cannot read or replace,
+    before the lock creates the lock's folder; a store it cannot stat is the FileUnreadable `record_present` raises, one
+    it cannot open or parse the error `load_store` raises, and a read-only one refuse_read_only's FlagError. The read
+    under the lock is the one a change is made to."""
+    refuse_in_skills_directory(path)
     if not record_present(path):
         raise FlagError(f"Unknown flag ID: {flag_id}")
     load_store(path)

@@ -99,6 +99,7 @@ from review_flags import (
     FlagError,
     default_flags_path,
     load_store,
+    refuse_in_skills_directory,
     refuse_read_only,
     resolve_flag,
 )
@@ -962,7 +963,8 @@ def refuse_unchangeable(json_path: Path, *beside: Path) -> None:
     """Refuse a report, its Markdown, or a file `beside` it that the write replaces first, such as the synthesis
     input and context, that is read-only, anything but a file, or in a folder that takes no new file, before the first
     is written: each replace would refuse its own file only when its turn came, after the files before it were
-    replaced."""
+    replaced. A report inside a skills directory is refused too, since the deployer would then see that skill as
+    modified; that check comes after the stat of each, so a stat that fails is reported as itself."""
     for path in (json_path, json_path.with_suffix(".md"), *beside):
         reason = file_presence.refusal_reason(path)
         if reason not in (None, file_presence.MISSING):
@@ -970,6 +972,11 @@ def refuse_unchangeable(json_path: Path, *beside: Path) -> None:
         if is_read_only(path):
             raise InsightError(f"{path} is read-only; make it writable for the report to be written")
         refuse_uncreatable_target(path)
+    root = skills_directory_holding(json_path)
+    if root is not None:
+        raise InsightError(
+            f"{json_path} is inside the skills directory {root}; pass the insights.json a report printed"
+        )
 
 
 def refuse_uncreatable_target(path: Path) -> None:
@@ -1334,7 +1341,8 @@ def _refuse_store_with_open(flags: list[str], services: Services) -> None:
 
 
 def _refuse_unchangeable_store(services: Services) -> None:
-    """Refuse a flag store that is read-only or in a folder that takes no new file."""
+    """Refuse a flag store inside a skills directory, read-only, or in a folder that takes no new file."""
+    refuse_in_skills_directory(services.flags_path())
     refuse_read_only(services.flags_path())
     refuse_uncreatable_target(services.flags_path())
 
