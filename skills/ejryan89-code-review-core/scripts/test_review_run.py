@@ -219,6 +219,25 @@ def test_an_uncovered_file_git_names_by_whitespace_alone_loads(tmp_path: Path, p
     assert review_run.load_run(tmp_path)["uncovered_files"] == [path]
 
 
+def test_a_role_s_retry_files_load_and_a_malformed_list_is_refused(tmp_path: Path) -> None:
+    state = prepared_state()
+    retries = [{"prompt_file": "/run/work/a.retry-1.prompt.md", "result_file": "/run/work/a.retry-1.result.json"}]
+    state["roles"][0]["retries"] = retries
+    write_run(tmp_path, state)
+    assert retries == review_run.load_run(tmp_path)["roles"][0].get("retries")
+    for value, refused in (
+        (None, r"run\.roles\[0\]\.retries must be an array"),
+        ([{"prompt_file": "p.md"}], r"run\.roles\[0\]\.retries\[0\] must be an object with field result_file"),
+        ([{**retries[0], "attempt": 1}], r"run\.roles\[0\]\.retries\[0\] must be an object of known fields"),
+        ([{**retries[0], "result_file": ""}], r"run\.roles\[0\]\.retries\[0\]\.result_file must be a non-empty"),
+        ([{**retries[0], "prompt_file": 5}], r"run\.roles\[0\]\.retries\[0\]\.prompt_file must be a non-empty"),
+    ):
+        state["roles"][0]["retries"] = value
+        write_run(tmp_path, state)
+        with pytest.raises(ValueError, match=refused):
+            review_run.load_run(tmp_path)
+
+
 def test_a_withheld_role_s_reads_load_and_an_empty_or_malformed_list_is_refused(tmp_path: Path) -> None:
     state = prepared_state()
     reads = [str(tmp_path / "work" / "a.diff"), str(tmp_path / "source")]
@@ -239,7 +258,7 @@ def test_a_run_prepared_before_every_optional_field_loads_without_them(tmp_path:
     write_run(tmp_path, state)
     assert state == review_run.load_run(tmp_path)
     assert set(OPTIONAL_FIELDS) == review_run.RUN_OPTIONAL_FIELDS
-    assert {"model", "effort", "reads"} == review_run.ROLE_OPTIONAL_FIELDS
+    assert {"model", "effort", "reads", "retries"} == review_run.ROLE_OPTIONAL_FIELDS
     assert {"source", "source_root", "source_commit", "source_hashes"} == review_run.ADAPTER_OPTIONAL_FIELDS
     assert {"prior_record"} == review_run.FIXTURE_OPTIONAL_FIELDS
 

@@ -116,10 +116,21 @@ def self_check_command(run: Path, role: str) -> str:
     return SELF_CHECK_COMMAND.format(script=command_script("review_pipeline.py"), run=run, role=role)
 
 
+class RoleAttempt(TypedDict):
+    """The prompt a retry of a role is handed and the result file that prompt names, which no earlier attempt's
+    prompt names."""
+
+    prompt_file: str
+    result_file: str
+
+
 class RunRole(TypedDict):
-    """One reviewer role of a run: its prompt, where its result goes, and, for a specialist, the model and effort it
-    starts on, either of which prepare may set to None, and, for one withheld a pull-request text, every path the
-    reviewer guard lets it read."""
+    """One reviewer role of a run: the prompt of its current attempt, where that attempt's result goes, and, for a
+    specialist, the model and effort it starts on, either of which prepare may set to None, and, for one withheld a
+    pull-request text, every path the reviewer guard lets it read. A role also names the prompt and result file of
+    each retry, which check makes the role's own when it sets aside a role a subagent reviews, so a reviewer it set
+    aside that still writes its result never writes the file the retry's check judges. A run prepared before retries
+    had files of their own names none."""
 
     id: str
     prompt_file: str
@@ -127,6 +138,7 @@ class RunRole(TypedDict):
     model: NotRequired[str | None]
     effort: NotRequired[str | None]
     reads: NotRequired[list[str]]
+    retries: NotRequired[list[RoleAttempt]]
 
 
 class ReadCount(TypedDict):
@@ -444,7 +456,20 @@ def _read_role(value: object, path: str) -> RunRole:
         role["effort"] = READ.optional(READ.string, entry["effort"], f"{path}.effort")
     if "reads" in entry:
         role["reads"] = READ.array(entry["reads"], f"{path}.reads", READ.string, nonempty=True)
+    if "retries" in entry:
+        role["retries"] = READ.array(entry["retries"], f"{path}.retries", _read_attempt)
     return role
+
+
+ATTEMPT_FIELDS, _ = _fields(RoleAttempt)
+
+
+def _read_attempt(value: object, path: str) -> RoleAttempt:
+    entry = READ.json_object(value, path, required=ATTEMPT_FIELDS)
+    return {
+        "prompt_file": READ.string(entry["prompt_file"], f"{path}.prompt_file"),
+        "result_file": READ.string(entry["result_file"], f"{path}.result_file"),
+    }
 
 
 def _object_of[T](value: object, path: str, read: Callable[[object, str], T]) -> dict[str, T]:

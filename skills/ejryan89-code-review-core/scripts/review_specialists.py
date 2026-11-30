@@ -1749,6 +1749,16 @@ def _write_shared(work: Path, request: dict[str, Any], source_root: Path, snapsh
     return analyzers
 
 
+def retry_files(folder: Path, name: str, attempt: int) -> dict[str, str]:
+    """The prompt and result file of a role's retry `attempt`, beside its first prompt, named `name`: none of them is
+    a path an earlier attempt's prompt names, so a reviewer set aside that is still running never writes the result the
+    retry's check judges."""
+    return {
+        "prompt_file": str(folder / f"{name}.retry-{attempt}.prompt.md"),
+        "result_file": str(folder / f"{name}.retry-{attempt}.result.json"),
+    }
+
+
 def _write_role(
     role: dict[str, Any],
     work: Path,
@@ -1763,11 +1773,15 @@ def _write_role(
     local_checkout: Path | None,
     source_commands: Callable[[str], SourceCommands] | None = None,
     guidance: Sequence[Guidance] = (),
+    retries: int = 0,
 ) -> None:
-    """A role's result and prompt paths and its disposition IDs, then its inputs and prompt, in that order."""
+    """A role's result and prompt paths and its disposition IDs, then its inputs and prompt, in that order, and the
+    prompt of each of its `retries`, the same prompt naming a result file of its own."""
     identity = role["id"]
     role["result_file"] = str(work / f"{identity}.result.json")
     role["prompt_file"] = str(work / f"{identity}.prompt.md")
+    if retries:
+        role["retries"] = [retry_files(work, identity, attempt) for attempt in range(1, retries + 1)]
     role["prior_ids"] = [f["id"] for f in prior]
     role["prior_severities"] = {f["id"]: f.get("severity") for f in prior}
     role["comment_ids"] = [c["id"] for c in comments]
@@ -1789,23 +1803,25 @@ def _write_role(
     atomic_write_text(
         work / f"{identity}.other-files.txt", "".join(f"{path}\n" for path in diff if path not in role["files"])
     )
-    atomic_write_text(
-        Path(role["prompt_file"]),
-        render_prompt(
-            role,
-            request=request,
-            work=work,
-            trusted_root=reviewer_root,
-            prior=prior,
-            comments=comments,
-            self_check=self_check(identity) if self_check else None,
-            local_checkout=local_checkout,
-            other_files=[path for path in diff if path not in role["files"]],
-            links={path: link for path, link in links.items() if path in role["files"]},
-            source_commands=source_commands(identity) if source_commands else None,
-            guidance=guidance,
-        ),
-    )
+    attempts = [{"prompt_file": role["prompt_file"], "result_file": role["result_file"]}, *role.get("retries", [])]
+    for attempt in attempts:
+        atomic_write_text(
+            Path(attempt["prompt_file"]),
+            render_prompt(
+                {**role, "result_file": attempt["result_file"]},
+                request=request,
+                work=work,
+                trusted_root=reviewer_root,
+                prior=prior,
+                comments=comments,
+                self_check=self_check(identity) if self_check else None,
+                local_checkout=local_checkout,
+                other_files=[path for path in diff if path not in role["files"]],
+                links={path: link for path, link in links.items() if path in role["files"]},
+                source_commands=source_commands(identity) if source_commands else None,
+                guidance=guidance,
+            ),
+        )
     given = specialist_inputs(role)
     if "description" not in given or "comments" not in given:
         role["reads"] = role_reads(role, work, request, reviewer_root)
@@ -1819,6 +1835,7 @@ def role_reads(role: dict[str, Any], work: Path, request: dict[str, Any], review
     identity = role["id"]
     own = ["prompt.md", "files.txt", "design-files.txt", "diff", "other-changes.diff", "other-files.txt", "result.json"]
     paths = [work / f"{identity}.{suffix}" for suffix in own]
+    paths.extend(Path(retry[kind]) for retry in role.get("retries", []) for kind in ("prompt_file", "result_file"))
     if "condition" in role:
         paths.append(Path(role["condition"]["file"]))
     paths.extend([work / ANALYZERS, Path(request["source_snapshot"]["root"])])
@@ -1898,6 +1915,7 @@ def build_plan(
     document_stage: str | None = None,
     closing_issues: Callable[[], None] | None = None,
     languages: Sequence[Language] | None = None,
+    retries: int = 0,
 ) -> dict[str, Any]:
     """Plan the review roles. Without a reviewer root, the suite's generic reviewer reviews the whole change, following
     `generic_instructions`, by default DEFAULT_GENERIC_INSTRUCTIONS, the file `generic_instructions_hashes` hashes.
@@ -1913,6 +1931,7 @@ def build_plan(
     specialist given them is not routed never reads them.
     `languages`, by default the suite's, are the language guidance a generic-scope review applies; a manifest's
     review applies only those of them its `language_guidance` names, and none without it.
+    `retries` is how many retries of each role get a prompt of their own, each naming a result file of its own.
     """
     request = _load_request(request_path)
     manifest, source_commit = _load_reviewer(reviewer_root, request["mode"])
@@ -1999,6 +2018,7 @@ def build_plan(
             local_checkout=local_checkout,
             source_commands=source_commands,
             guidance=guidance[role["id"]],
+            retries=retries,
         )
     plan = {
         "schema_version": PLAN_SCHEMA_VERSION,

@@ -1122,7 +1122,7 @@ def role_files(*roles: str) -> list[str]:
     return [
         f"work/{role}.{suffix}"
         for role in roles
-        for suffix in ("diff", "files.txt", "other-changes.diff", "other-files.txt", "prompt.md")
+        for suffix in ("diff", "files.txt", "other-changes.diff", "other-files.txt", "prompt.md", "retry-1.prompt.md")
     ]
 
 
@@ -1150,6 +1150,16 @@ def failed(stdout: str = "", stderr: str = "") -> GitResult:
     return GitResult(1, stdout, stderr)
 
 
+def retries(folder: str, name: str) -> list[dict[str, str]]:
+    """The prompt and result file prepare writes for a role's one retry, beside its first prompt."""
+    return [
+        {
+            "prompt_file": f"{folder}/{name}.retry-1.prompt.md",
+            "result_file": f"{folder}/{name}.retry-1.result.json",
+        }
+    ]
+
+
 def generic_role(run: str = "<root>/run") -> dict[str, Any]:
     return {
         "id": "generic-review",
@@ -1157,6 +1167,7 @@ def generic_role(run: str = "<root>/run") -> dict[str, Any]:
         "result_file": f"{run}/work/generic-review.result.json",
         "model": None,
         "effort": None,
+        "retries": retries(f"{run}/work", "generic-review"),
     }
 
 
@@ -1276,6 +1287,7 @@ def plan_role(
         **changes,
         "result_file": f"{run}/work/{identity}.result.json",
         "prompt_file": f"{run}/work/{identity}.prompt.md",
+        "retries": retries(f"{run}/work", identity),
         "prior_ids": list(prior),
         "prior_severities": dict.fromkeys(prior, "SHOULD_FIX"),
         "comment_ids": list(comments),
@@ -2331,6 +2343,7 @@ def specialist_state(**changes: Any) -> dict[str, Any]:
                 "result_file": "<root>/run/work/python-review.result.json",
                 "model": "sonnet",
                 "effort": "high",
+                "retries": retries("<root>/run/work", "python-review"),
             },
             generic_role(),
         ],
@@ -2363,6 +2376,7 @@ def entrypoint_state(
                 "prompt_file": "<root>/run/reviewer.prompt.md",
                 "result_file": "<root>/run/result.json",
                 "effort": None,
+                "retries": retries("<root>/run", "reviewer"),
             }
         ],
         attempts={identity: 0},
@@ -2446,7 +2460,10 @@ class RepositoryReviewerTests(PrepareFixture):
         self.assertEqual(entrypoint_state(), self.json_file("run.json"))
         self.assertEqual(
             run_files(
-                "reviewer.prompt.md", roles=(), reviewer=("materialization.json", "review/SKILL.md", "review/rules.md")
+                "reviewer.prompt.md",
+                "reviewer.retry-1.prompt.md",
+                roles=(),
+                reviewer=("materialization.json", "review/SKILL.md", "review/rules.md"),
             ),
             self.files(),
         )
@@ -2464,6 +2481,10 @@ class RepositoryReviewerTests(PrepareFixture):
         self.assertEqual(request(ci=False), self.json_file("request.json"))
         self.assertNotIn(("list_check_runs", REPOSITORY), self.github.calls)
         self.assertEqual(entrypoint_prompt(), self.text_file("reviewer.prompt.md"))
+        # The retry's prompt is the same but for the result file it names, one no earlier prompt names.
+        retry = entrypoint_prompt().replace("<root>/run/result.json", "<root>/run/reviewer.retry-1.result.json")
+        self.assertNotEqual(entrypoint_prompt(), retry)
+        self.assertEqual(retry, self.text_file("reviewer.retry-1.prompt.md"))
         self.assertEqual(
             [
                 *LOCAL_SNAPSHOT,

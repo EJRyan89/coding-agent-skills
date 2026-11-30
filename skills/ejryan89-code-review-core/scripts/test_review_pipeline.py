@@ -694,6 +694,12 @@ class PipelineFixture(unittest.TestCase):
         )
 
     @staticmethod
+    def current(ready: Mapping[str, Any], index: int = 0) -> dict[str, Any]:
+        """A run's role as run.json names it now: once check set it aside, its retry's own prompt and result file."""
+        state = json.loads((Path(ready["run"]) / review_run.RUN_FILE).read_text(encoding="utf-8"))
+        return dict(state["roles"][index])
+
+    @staticmethod
     def finding(line: int = 2) -> dict[str, Any]:
         return {
             "path": "app/service.py",
@@ -1068,6 +1074,8 @@ class GenericReviewTests(PipelineFixture):
         code, out, _ = self.run_main("check", "--run", str(ready["run"]))
         self.assertEqual(1, code)
         self.assertIn("comment_dispositions must be an array", out)
+        role = self.current(ready)  # the retry's own result file
+        claim(role)
         Path(role["result_file"]).write_text(
             json.dumps(
                 {
@@ -1103,9 +1111,10 @@ class GenericReviewTests(PipelineFixture):
         self.write_role_result(ready["roles"][0], findings=[self.finding(line=1)])
         self.run_main("check", "--run", str(ready["run"]))  # line 1 is not an added line: one retry
         # The accepted result's model is the one recorded: here the rerun landed on a different model.
-        self.write_role_result(ready["roles"][0], findings=[self.finding()], model="claude-haiku-4-5")
+        retry = self.current(ready)
+        self.write_role_result(retry, findings=[self.finding()], model="claude-haiku-4-5")
         # The rerun does not restart the clock: the role's time runs from its first dispatch to its accepted result.
-        self.finish_after(ready["run"], ready["roles"][0], 125.4)
+        self.finish_after(ready["run"], retry, 125.4)
         self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         rp.finalize(ready["run"])
         record = archived_record(self.archive, 12)
@@ -1420,6 +1429,7 @@ class SelfCheckTests(PipelineFixture):
         self.assertEqual([], list(Path(role["result_file"]).parent.glob("*.rejected-*")))
         self.assertEqual(before, run_file.read_bytes(), "validate-result must not count a retry")
         code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        role = self.current(ready)
         self.assertEqual(f"RETRY {SELECTOR} generic-review {role['prompt_file']} {reason}\n", out)
 
         self.write_role_result(role, findings=[self.finding()])
@@ -1527,10 +1537,10 @@ class WorkflowTests(PipelineFixture):
         code, out, err = self.run_main("check", *runs)
         self.assertEqual((1, ""), (code, err), "a RETRY line is for the skill to act on")
         for ready in (first, second):
-            role = ready["roles"][0]
+            role = self.current(ready)
             self.assertIn(f"RETRY {ready['selector']} {role['id']} {role['prompt_file']} ", out)
-        for ready in (first, second):  # what the Workflow's reviewers would write
-            self.write_role_result(ready["roles"][0], findings=[self.finding()])
+        for ready in (first, second):  # what the retries' reviewers would write
+            self.write_role_result(self.current(ready), findings=[self.finding()])
         self.assertEqual(0, self.run_main("check", *runs)[0])
         code, out, err = self.run_main("finalize", *runs)
         self.assertEqual(0, code, err)
@@ -1805,7 +1815,8 @@ class RetryTests(PipelineFixture):
                 )
                 code, out, _ = self.run_main("check", "--run", str(ready["run"]))
                 self.assertEqual(1, code, out)
-                self.assertTrue(out.startswith(f"RETRY {SELECTOR} generic-review {role['prompt_file']} "), out)
+                retry = self.current(ready)["prompt_file"]
+                self.assertTrue(out.startswith(f"RETRY {SELECTOR} generic-review {retry} "), out)
         ready = self.prepare(force=True)
         Path(ready["roles"][0]["result_file"]).write_text(
             json.dumps(
@@ -1829,7 +1840,7 @@ class RetryTests(PipelineFixture):
         self.write_role_result(role, findings=[self.finding(line=1)])  # line 1 is unchanged context
         code, out, _ = self.run_main("check", "--run", str(ready["run"]))
         self.assertEqual(1, code)
-        self.assertTrue(out.startswith(f"RETRY {SELECTOR} generic-review {role['prompt_file']} "))
+        self.assertTrue(out.startswith(f"RETRY {SELECTOR} generic-review {self.current(ready)['prompt_file']} "))
         self.assertFalse(Path(role["result_file"]).exists())
         self.assertTrue(Path(role["result_file"] + ".rejected-1").exists())
 
@@ -1852,6 +1863,111 @@ class RetryTests(PipelineFixture):
         self.assertNotIn("RETRY", out, "no retry is handed out while the rejected result may still be there")
         self.assertIn("denied", out)
         self.assertTrue(result.is_file())
+
+
+class RetryFileTests(PipelineFixture):
+    """A reviewer check set aside may still be running and write its result after check hands the role to a retry, so
+    each retry is handed a prompt of its own naming a result file of its own, and check and finalize judge only the
+    file the role's current attempt writes."""
+
+    def set_aside(self, ready: Mapping[str, Any]) -> dict[str, Any]:
+        """Set the run's first role aside with an invalid result and return it as run.json names it then."""
+        self.write_role_result(ready["roles"][0], findings=[self.finding(line=1)])  # line 1 is unchanged context
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        retry = self.current(ready)
+        self.assertEqual(f"RETRY {SELECTOR} generic-review {retry['prompt_file']} ", out[: out.index(".md ") + 4])
+        return retry
+
+    def test_a_retry_is_handed_its_own_prompt_naming_a_result_file_no_earlier_prompt_names(self) -> None:
+        ready = self.prepare()
+        first = self.current(ready)
+        self.assertEqual(
+            [
+                {
+                    "prompt_file": str(ready["run"] / "work" / "generic-review.retry-1.prompt.md"),
+                    "result_file": str(ready["run"] / "work" / "generic-review.retry-1.result.json"),
+                }
+            ],
+            first["retries"],
+        )
+        retry = self.set_aside(ready)
+        self.assertEqual({**first, **first["retries"][0]}, retry)
+        prompt = Path(first["prompt_file"]).read_text(encoding="utf-8")
+        retried = Path(retry["prompt_file"]).read_text(encoding="utf-8")
+        self.assertIn(first["result_file"], prompt)
+        self.assertNotIn(first["result_file"], retried)
+        # The same prompt in every other word.
+        self.assertEqual(prompt.replace(first["result_file"], retry["result_file"]), retried)
+        validate = ("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
+        self.write_role_result(first, findings=[self.finding()])  # the earlier reviewer's late, valid write
+        self.assertEqual(1, self.run_main(*validate)[0], "the retry's self-check reads the retry's result")
+        self.write_role_result(retry, findings=[self.finding()])
+        self.assertEqual((0, "VALID\n"), self.run_main(*validate)[:2])
+
+    def test_a_late_write_by_the_reviewer_check_set_aside_is_never_judged_as_its_retrys(self) -> None:
+        for runtime in ("claude-code", "codex"):
+            with self.subTest(runtime=runtime):
+
+                def resolve(configured: str, host: str | None, name: str = runtime) -> str:
+                    return name
+
+                self.services.resolve_runtime = resolve
+                ready = self.prepare(force=True)
+                first = ready["roles"][0]
+                retry = self.set_aside(ready)
+                # The reviewer set aside, still running, writes a valid result where its own prompt says to.
+                self.write_role_result(first, findings=[self.finding()])
+                code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+                self.assertEqual(1, code)
+                self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+                self.assertNotIn("ALL_VALID", out)
+                with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
+                    rp.finalize(ready["run"])
+                # The retry's own result is the one judged and recorded, whatever the earlier reviewer writes.
+                ready = self.prepare(force=True)
+                first, retry = ready["roles"][0], self.set_aside(ready)
+                self.write_role_result(retry)
+                self.write_role_result(first, findings=[self.finding()])
+                self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(ready["run"]))[:2])
+                rp.finalize(ready["run"])
+                self.assertEqual([], archived_record(self.archive, 12)["findings"])
+
+    def test_a_file_already_where_the_retrys_result_goes_is_removed_when_the_role_is_set_aside(self) -> None:
+        ready = self.prepare()
+        planted = Path(self.current(ready)["retries"][0]["result_file"])
+        self.write_role_result({**ready["roles"][0], "result_file": str(planted)}, findings=[self.finding()])
+        self.set_aside(ready)
+        self.assertFalse(planted.exists())
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))  # the retry wrote nothing
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+
+    def test_a_folder_where_the_retrys_result_goes_fails_the_check_rather_than_handing_out_the_retry(self) -> None:
+        ready = self.prepare()
+        Path(self.current(ready)["retries"][0]["result_file"]).mkdir()
+        self.write_role_result(ready["roles"][0], findings=[self.finding(line=1)])
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        self.assertNotIn("RETRY", out)
+        self.assertEqual(ready["roles"][0]["prompt_file"], self.current(ready)["prompt_file"])
+        self.assertTrue(
+            Path(ready["roles"][0]["result_file"]).is_file(), "nothing is set aside before the retry is clear"
+        )
+
+    def test_a_subagent_run_naming_no_retry_files_fails_the_role_rather_than_retrying_it(self) -> None:
+        ready = self.prepare()
+        run_file = ready["run"] / review_run.RUN_FILE
+        state = json.loads(run_file.read_text(encoding="utf-8"))
+        del state["roles"][0]["retries"]  # as a run prepared before retries had files of their own
+        run_file.write_text(json.dumps(state), encoding="utf-8")
+        self.write_role_result(ready["roles"][0], findings=[self.finding(line=1)])
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        self.assertNotIn("RETRY", out)
+        self.assertIn(f"FAILED {SELECTOR} generic-review ", out)
+        self.assertIn(review_dispatch.NO_RETRY_FILES, out)
+        self.assertEqual(ready["roles"][0]["prompt_file"], self.current(ready)["prompt_file"])
 
 
 class CheckedResultTests(PipelineFixture):
@@ -1906,9 +2022,10 @@ class CheckedResultTests(PipelineFixture):
         self.write_role_result(role, findings=[self.finding(line=1)])  # line 1 is unchanged context
         self.assertEqual(1, self.run_main("check", "--run", str(ready["run"]))[0])
         self.assertFalse(accepted.exists(), "a result check refused leaves no copy for finalize")
-        self.write_role_result(role, findings=[self.finding()])
+        retry = self.current(ready)
+        self.write_role_result(retry, findings=[self.finding()])
         self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
-        self.assertEqual(Path(role["result_file"]).read_bytes(), accepted.read_bytes())
+        self.assertEqual(Path(retry["result_file"]).read_bytes(), review_run.accepted_result(retry).read_bytes())
         rp.finalize(ready["run"])
         self.assertEqual(1, len(archived_record(self.archive, 12)["findings"]))
 
@@ -2013,8 +2130,9 @@ class CheckedResultTests(PipelineFixture):
         with mock.patch.object(review_dispatch, "take_results", side_effect=late):
             code, out, _ = self.run_main("check", "--run", str(ready["run"]))
         self.assertEqual(1, code)
+        retry = self.current(ready)
         self.assertEqual(
-            f"RETRY {SELECTOR} {role['id']} {role['prompt_file']} result file appeared while check ran, after it "
+            f"RETRY {SELECTOR} {role['id']} {retry['prompt_file']} result file appeared while check ran, after it "
             "looked for one; rerun the role\n",
             out,
         )
@@ -2062,7 +2180,7 @@ class ReReviewTests(PipelineFixture):
         self.write_role_result(role)
         self.assertEqual(1, self.run_main("check", "--run", str(ready["run"]))[0])
         self.write_role_result(
-            role,
+            self.current(ready),
             dispositions=[{"finding_id": "v1:F001", "disposition": "addressed", "rationale": "Now returns a float."}],
         )
         self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
@@ -2813,21 +2931,21 @@ class RepositoryReviewerTests(PipelineFixture):
             "Finding outside at never/changed.py:999999 is not on a file the pull request changes; "
             "take the path from a `diff --git` header in DIFF_FILE"
         )
-        role = ready["roles"][0]
         self.assertEqual(reason, review_dispatch.validate_result(Path(ready["run"]), "fixture-review"))
+        code, out, err = self.run_main("check", "--run", str(ready["run"]))
+        retry = self.current(ready)
         self.assertEqual(
-            (1, f"RETRY {SELECTOR} fixture-review {role['prompt_file']} {reason}\n", ""),
-            self.run_main("check", "--run", str(ready["run"])),
+            (1, f"RETRY {SELECTOR} fixture-review {retry['prompt_file']} {reason}\n", ""), (code, out, err)
         )
+        self.assertEqual(str(ready["run"] / "reviewer.retry-1.result.json"), retry["result_file"])
         # check set the result aside for the retry; a reviewer that writes it again cannot have it recorded.
-        claim(ready["roles"][0])
-        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+        claim(retry)
+        Path(retry["result_file"]).write_text(json.dumps(result), encoding="utf-8")
         with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
             rp.finalize(ready["run"])
         self.assertFalse(pull_directory(self.archive, REPOSITORY, 12).exists())
         # The same finding on a changed file is accepted and recorded.
-        claim(ready["roles"][0])
-        Path(ready["result_path"]).write_text(
+        Path(retry["result_file"]).write_text(
             json.dumps({**result, "findings": [{**finding, "path": "app/service.py", "line": 2}]}), encoding="utf-8"
         )
         self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(ready["run"]))[1])
@@ -2857,8 +2975,9 @@ class RepositoryReviewerTests(PipelineFixture):
         self.assertEqual(1, code)
         self.assertIn("missing=['C1']", out)
         del result["comment_dispositions"]
-        claim(ready["roles"][0])
-        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+        retry = self.current(ready)
+        claim(retry)
+        Path(retry["result_file"]).write_text(json.dumps(result), encoding="utf-8")
         self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(ready["run"]))[1])
         rp.finalize(ready["run"])
         self.assertNotIn("github_comments", archived_record(self.archive, 12))
@@ -3031,14 +3150,15 @@ class ReadCountTests(PipelineFixture):
             [f"SOURCE_FILE {run / 'source' / 'review' / 'rules.md'}"],
             review_source.source_file(run, role["id"], "review/rules.md"),
         )
-        self.guarded(role, "a73176509870d6114", "app/service.py", "review/rules.md")
-        self.searched(role, "a73176509870d6114", "Grep", ".", "app")  # every search counts, each attempt's too
+        retry = self.current(ready)  # the rerun reads the retry's own prompt
+        self.guarded(retry, "a73176509870d6114", "app/service.py", "review/rules.md")
+        self.searched(retry, "a73176509870d6114", "Grep", ".", "app")  # every search counts, each attempt's too
         # Paths that name no file of the snapshot count for nothing, and a line that is not JSON is passed over; a line
         # that is JSON of another shape is refused, as test_review_guard.py's read log tests hold.
         with log.open("a", encoding="utf-8") as stream:
             stream.write('"../run.json"\n"app/missing.py"\nnot json\n')
         sizes = [(run / "source" / path).stat().st_size for path in ("app/service.py", "review/rules.md")]
-        self.write_role_result(role, findings=[self.finding()])
+        self.write_role_result(retry, findings=[self.finding()])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertEqual(
             {role["id"]: {"files": 2, "bytes": sum(sizes), "searches": 3}}, review_run.load_run(run)["reads"]
@@ -3180,11 +3300,12 @@ class GuardClaimTests(PipelineFixture):
         code, out, _ = self.run_main("wait-reviewers", "--run", str(run), "--timeout", "1")
         self.assertEqual((0, f"READY {SELECTOR}\n"), (code, out), "a result is ready for check to judge")
         code, out, _ = self.run_main("check", "--run", str(run))
+        retry = self.current(ready)
         self.assertEqual(
-            (1, f"RETRY {SELECTOR} {role['id']} {role['prompt_file']} {UNGUARDED}"), (code, out.splitlines()[0])
+            (1, f"RETRY {SELECTOR} {role['id']} {retry['prompt_file']} {UNGUARDED}"), (code, out.splitlines()[0])
         )
         self.assertTrue(result.with_name(f"{result.name}.rejected-1").is_file(), "the unguarded result is set aside")
-        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.write_role_result(retry, findings=[self.finding()], claimed=False)
         code, out, _ = self.run_main("check", "--run", str(run))
         self.assertEqual((1, f"FAILED {SELECTOR} {role['id']} {UNGUARDED}\n"), (code, out))
         state = review_run.load_run(run)
@@ -4499,7 +4620,7 @@ class ProfileModelTests(PipelineFixture):
         self.assertEqual(1, code)
         self.assertTrue(out.startswith(f"RETRY {SELECTOR} python-review "), out)
         self.assertNotIn("MODEL ", out)
-        self.write_role_result(python, model="codex-session-model")
+        self.write_role_result(review_run.load_run(Path(run))["roles"][0], model="codex-session-model")
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", run))
         self.assertEqual(0, self.run_main("finalize", "--run", run)[0])
         reviewers = archived_record(self.archive, 12)["review"]["reviewers"]
@@ -4982,7 +5103,7 @@ class ReviewerSourceTests(PipelineFixture):
         code, out, err = self.run_main("check", "--run", str(ready["run"]))
         self.assertEqual(1, code, err)
         self.assertIn("disposition-only review returned findings", out)
-        self.write_role_result(generic)
+        self.write_role_result(self.current(ready))
         self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
         self.assertEqual(0, code, err)

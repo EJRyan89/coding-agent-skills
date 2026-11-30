@@ -43,7 +43,10 @@ of a subagent's tool call, and keeps each agent's claim in a file of its own in 
 which no reviewer can write: a folder named with the user's id that `private_folder.ensure` finds, before every read
 and write of a claim, to be one only the user owns and can write, so no other local account can remove a claim or plant
 one. A call is denied
-while it is not. A retry is a fresh agent that claims the same role. A claim is created whole or not at all, through
+while it is not. A retry is a fresh agent that claims the same role through the retry's own prompt, which names a
+result file of its own. A claim records the prompt it was made through, so once `check` sets the role aside and
+`run.json` names the retry's prompt for it, every call of the reviewer it set aside is denied, a claim that names no
+prompt, as an older guard's, included. A claim is created whole or not at all, through
 `atomic_file.create_bytes`, so no reader, a parallel first call of the same agent included, ever sees part of one, and a
 write that fails leaves no claim behind and denies its call, naming why. A claim made whole whose copy the create cannot
 then remove, as where a file system refuses it while another reader holds the claim open, holds and allows its call, and
@@ -196,6 +199,12 @@ PRUNE_LOCK = ".prune.lock"
 # Why a reviewer whose own claim does not parse is denied, ending with the remedy: no call can be judged against it.
 UNREADABLE_CLAIM = (
     "this reviewer's claim could not be read; run the role again with a fresh reviewer, which claims it anew"
+)
+# Why a reviewer whose role `check` set aside is denied every call: its claim names the prompt of an attempt the run
+# has moved past, and the retry's reviewer, claiming through the retry's own prompt, writes the result it is judged by.
+SET_ASIDE = (
+    "check set this reviewer's role aside and handed it to a fresh reviewer with a prompt of its own; stop, and "
+    "write nothing more"
 )
 # Why a reviewer is denied when the file system refuses the hard link a claim is made whole through, ending with the
 # remedy; `{folder}` is the runtime or temporary directory the claims folder lies in.
@@ -452,7 +461,7 @@ def _load_claim(agent: str) -> Claim | None:
     except (OSError, ValueError) as exc:
         raise Denied(UNREADABLE_CLAIM) from exc
     try:
-        for key in ("run", "role"):
+        for key in ("run", "role", "prompt"):
             READ.string(READ.json_object(claim, "claim").get(key), f"claim.{key}", empty=True)
     except FieldError as exc:
         raise Denied(UNREADABLE_CLAIM) from exc
@@ -460,6 +469,8 @@ def _load_claim(agent: str) -> Claim | None:
     role = next((role for role in _roles(run) if role["id"] == claim["role"]), None)
     if role is None:
         raise Denied(f"the review run no longer has the role {claim['role']}")
+    if role["prompt_file"] != claim["prompt"]:  # the run moved past the attempt this reviewer claimed
+        raise Denied(SET_ASIDE)
     return run, role
 
 
@@ -573,8 +584,8 @@ def _claim(agent: str, path: Path) -> None:
     if run is None or role is None:
         raise Denied(f"{FIRST}; {path} is not a reviewer prompt")
     # Serialized before the claim is created, so a run path the JSON writer refuses leaves no claim behind: the
-    # refusal fails the guard's evaluation, which denies the call.
-    claim = json_writer.dumps({"run": str(run), "role": role["id"]})
+    # refusal fails the guard's evaluation, which denies the call. The prompt binds the claim to the role's attempt.
+    claim = json_writer.dumps({"run": str(run), "role": role["id"], "prompt": role["prompt_file"]})
     claims = claims_folder()
     _prune_claims(claims)
     target = claims / f"{agent}.json"

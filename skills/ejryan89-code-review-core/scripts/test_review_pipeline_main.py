@@ -449,8 +449,9 @@ class RunListCase(MainCase):
         self.run_list = self.directory / "runs list.json"
         self.stub("working_path", self.run_list)
 
-    def runs_line(self, pending: int = 0) -> str:
-        return f"RUNS {self.run_list} pending={pending}\n"
+    def runs_line(self, pending: int = 0, *, unwritten: bool = False) -> str:
+        """The RUNS line a prepare call ends with; `unwritten` when a write of its list failed."""
+        return f"RUNS {self.run_list} pending={pending}{' unwritten' if unwritten else ''}\n"
 
     def listed(self) -> dict[str, Any]:
         return dict(json.loads(self.run_list.read_text(encoding="utf-8")))
@@ -853,7 +854,7 @@ class PrepareTests(RunListCase):
         # RUNS line is still the last, counting what the list holds. OSError names the file by its repr, which doubles
         # each backslash of a Windows path.
         self.assertEqual(
-            f"FAILED [Errno 28] No space left on device: {str(self.run_list)!r}\n{self.runs_line(2)}",
+            f"FAILED [Errno 28] No space left on device: {str(self.run_list)!r}\n{self.runs_line(2, unwritten=True)}",
             out,
         )
         # The second run, prepared but never published, is removed too: no list would name it.
@@ -872,7 +873,9 @@ class PrepareTests(RunListCase):
         self.failing_second_write(OSError(errno.ENOSPC, "No space left on device"))
         arguments = [part for number in range(1, 4) for part in ("--pull", f"example/app#{number}")]
         code, out, _ = self.run_main("prepare", *arguments)
-        self.assertEqual((1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(3)}"), (code, out))
+        self.assertEqual(
+            (1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(3, unwritten=True)}"), (code, out)
+        )
         self.assertEqual(
             [((Path("run 1"),), {}), *(((Path(f"run {number}"),), {"ignore_errors": True}) for number in (2, 3))],
             removed.calls,
@@ -894,7 +897,9 @@ class PrepareTests(RunListCase):
         self.failing_second_write(OSError(errno.ENOSPC, "No space left on device"))
         arguments = [part for number in range(1, 5) for part in ("--pull", f"example/app#{number}")]
         code, out, _ = self.run_main("prepare", *arguments)
-        self.assertEqual((1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(4)}"), (code, out))
+        self.assertEqual(
+            (1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(4, unwritten=True)}"), (code, out)
+        )
         self.assertEqual([((Path("run 1"),), {}), ((Path("run 4"),), {"ignore_errors": True})], removed.calls)
 
     def test_a_prepare_of_an_existing_list_leaves_it_unwritten_until_a_run_is_recorded(self) -> None:
@@ -909,7 +914,53 @@ class PrepareTests(RunListCase):
         # The first write is the first run's record, which succeeds; the second fails, and RUNS is still printed.
         self.assertEqual(2, len(writes))
         self.assertEqual(1, code)
-        self.assertTrue(out.endswith(f"FAILED [Errno 13] Permission denied\n{self.runs_line(1)}"), out)
+        self.assertTrue(out.endswith(f"FAILED [Errno 13] Permission denied\n{self.runs_line(1, unwritten=True)}"), out)
+
+    def test_a_call_whose_every_record_write_fails_says_its_list_is_unwritten_so_the_loop_ends(self) -> None:
+        # Six pull requests: the first call records four and leaves two pending. Then every write fails: each later
+        # call would prepare the same two and record neither, so its RUNS line says the list is unwritten.
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        arguments = [part for number in range(1, 7) for part in ("--pull", f"example/app#{number}")]
+        code, out, _ = self.run_main("prepare", *arguments)
+        self.assertEqual((0, self.runs_line(2)), (code, out[-len(self.runs_line(2)) :]), "a call that writes its list")
+        listed = self.listed()
+
+        def refused(path: Path, value: Any, **options: Any) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        self.stub("atomic_write_json", effect=refused)
+        for call in range(2):
+            with self.subTest(call=call):
+                code, out, _ = self.run_main("prepare", "--runs", str(self.run_list))
+                self.assertEqual(
+                    (1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(2, unwritten=True)}"),
+                    (code, out),
+                )
+                self.assertEqual(listed, self.listed())
+        self.assertEqual(Path("run 5"), removed.calls[0][0][0], "the run it could not record is removed")
+
+    def test_a_group_that_records_no_run_and_whose_settling_write_fails_says_its_list_is_unwritten(self) -> None:
+        # Every pull request of the group fails, so none is recorded, and the write that drops them fails too: the
+        # list still holds them as pending, which a later call would meet again.
+        self.stub("prepare", effect=lambda selector, **_: (_ for _ in ()).throw(GitHubError("gh down")))
+        arguments = [part for number in range(1, 7) for part in ("--pull", f"example/app#{number}")]
+        self.assertEqual(1, self.run_main("prepare", *arguments)[0])
+        listed = self.listed()
+        self.assertEqual(2, len(listed["pending"]))
+        writes: list[Path] = []
+
+        def refused(path: Path, value: Any, **options: Any) -> None:
+            writes.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        self.stub("atomic_write_json", effect=refused)
+        code, out, _ = self.run_main("prepare", "--runs", str(self.run_list))
+        self.assertEqual([self.run_list], writes)
+        failures = "FAILED example/app#5 gh down\nFAILED example/app#6 gh down\nFAILED [Errno 13] Permission denied\n"
+        self.assertEqual((1, failures + self.runs_line(2, unwritten=True)), (code, out))
+        self.assertEqual(listed, self.listed())
 
     def test_an_unexpected_error_after_a_run_is_recorded_still_prints_the_runs_line(self) -> None:
         self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
@@ -947,7 +998,7 @@ class PrepareTests(RunListCase):
         self.assertEqual(1, code)
         self.assertEqual(
             "FAILED [Errno 28] No space left on device; unrecorded run run 1 could not be removed ([Errno 13] denied); "
-            f"inspect or delete it.\n{self.runs_line(1)}",
+            f"inspect or delete it.\n{self.runs_line(1, unwritten=True)}",
             out,
         )
 

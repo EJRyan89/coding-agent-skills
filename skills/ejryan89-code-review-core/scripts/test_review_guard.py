@@ -338,7 +338,11 @@ class WithheldInputTests(GuardFixture):
         # Two first reads race: the other one wrote the claim between this one's look and its own write, so this read,
         # of another role's prompt and its review comments, is judged against the claimed role, its reads included.
         self.claims.mkdir(exist_ok=True)
-        claim = {"run": str(self.run_directory), "role": "sql-review"}
+        claim = {
+            "run": str(self.run_directory),
+            "role": "sql-review",
+            "prompt": self.prompt("sql-review", self.run_directory),
+        }
         (self.claims / f"{AGENT}.json").write_text(json.dumps(claim), encoding="utf-8")
         with self.assertRaises(guard.Denied) as caught:
             guard._claim(AGENT, Path(self.prompt("csharp-review")))
@@ -1114,7 +1118,9 @@ class ClaimTests(GuardFixture):
             with self.subTest(winner=winner):
                 claims = self.root / f"race-{winner.name}"
                 winning_role = "sql-review" if allowed else "csharp-review"
-                winning_claim = json.dumps({"run": str(winner), "role": winning_role})
+                winning_claim = json.dumps(
+                    {"run": str(winner), "role": winning_role, "prompt": self.prompt(winning_role, winner)}
+                )
 
                 def racing_link(
                     copy: Path,
@@ -1159,7 +1165,11 @@ class ClaimTests(GuardFixture):
                 self.assert_denied(self.decide("Write", file_path=str(chosen)), "read the prompt file")
         self.claim()
         self.assertEqual(
-            {"run": str(self.run_directory), "role": "csharp-review"},
+            {
+                "run": str(self.run_directory),
+                "role": "csharp-review",
+                "prompt": self.prompt("csharp-review", self.run_directory),
+            },
             json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
         )
         self.assertIsNone(self.decide("Write", file_path=self.result()))
@@ -1168,6 +1178,68 @@ class ClaimTests(GuardFixture):
                 self.assert_denied(self.decide("Write", file_path=str(chosen)), "write only your own result file")
                 command = review_run.self_check_command(nested, "csharp-review")
                 self.assert_denied(self.decide("Bash", command=command), "sits inside the review run")
+
+    def set_aside(self, role: str = "csharp-review") -> tuple[str, str]:
+        """What check does to a role it sets aside, as the guard sees it: run.json names the retry's own prompt and
+        result file for the role. Returns them."""
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        work = self.run_directory / "work"
+        retry = {
+            "prompt_file": str(work / f"{role}.retry-1.prompt.md"),
+            "result_file": str(work / f"{role}.retry-1.result.json"),
+        }
+        for entry in state["roles"]:
+            if entry["id"] == role:
+                entry.update(retry)
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+        return retry["prompt_file"], retry["result_file"]
+
+    def test_a_reviewer_whose_role_check_set_aside_is_denied_every_call_and_its_retry_writes_its_own_result(
+        self,
+    ) -> None:
+        source = str(self.run_directory / "source" / "app" / "Service.cs")
+        Path(source).write_text("class Service {}\n", encoding="utf-8")
+        self_check = review_run.self_check_command(self.run_directory, "csharp-review")
+        self.claim()
+        self.assertEqual(
+            {"run": str(self.run_directory), "role": "csharp-review", "prompt": self.prompt()},
+            json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
+        )
+        self.assertIsNone(self.decide("Write", file_path=self.result()))
+        self.assertIsNone(self.decide("Read", file_path=source))
+        self.assertIsNone(self.decide("Bash", command=self_check))
+        prompt, result = self.set_aside()
+        for tool, tool_input in (
+            ("Write", {"file_path": self.result()}),
+            ("Write", {"file_path": result}),
+            ("Edit", {"file_path": self.result()}),
+            ("Read", {"file_path": source}),
+            ("Read", {"file_path": prompt}),
+            ("Bash", {"command": self_check}),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assert_denied(self.decide(tool, **tool_input), "check set this reviewer's role aside")
+        self.assert_denied(self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt()), "is not a reviewer prompt")
+        self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "a set-aside prompt claims nothing")
+        self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=prompt))
+        self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=result))
+        self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=self_check))
+        self.assert_denied(
+            self.decide("Write", agent=OTHER_AGENT, file_path=self.result()), "write only your own result file"
+        )
+        # The other role, which check did not set aside, keeps its reviewer.
+        self.assertIsNone(self.decide("Read", agent=THIRD_AGENT, file_path=self.prompt("sql-review")))
+        self.assertIsNone(self.decide("Write", agent=THIRD_AGENT, file_path=self.result("sql-review")))
+
+    def test_a_claim_that_names_no_prompt_as_an_older_guards_did_denies_every_call_as_unreadable(self) -> None:
+        self.claims.mkdir()
+        older = {"run": str(self.run_directory), "role": "csharp-review"}
+        (self.claims / f"{AGENT}.json").write_text(json.dumps(older), encoding="utf-8")
+        self.assertEqual(UNREADABLE_CLAIM, self.decide("Write", file_path=self.result()))
+        self.assertEqual(UNREADABLE_CLAIM, self.decide("Read", file_path=self.prompt()))
+        older["prompt"] = self.prompt()
+        (self.claims / f"{AGENT}.json").write_text(json.dumps(older), encoding="utf-8")
+        self.assertIsNone(self.decide("Write", file_path=self.result()))
 
     def test_a_run_is_found_only_under_the_temporary_directory(self) -> None:
         # The fixture's runs sit in a folder of the temporary directory; held to another one, they are no runs.
@@ -1199,7 +1271,14 @@ class ClaimTests(GuardFixture):
     def test_a_claim_is_one_file_per_agent_naming_its_run_and_role(self) -> None:
         self.claim()
         claim = json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8"))
-        self.assertEqual({"run": str(self.run_directory), "role": "csharp-review"}, claim)
+        self.assertEqual(
+            {
+                "run": str(self.run_directory),
+                "role": "csharp-review",
+                "prompt": self.prompt("csharp-review", self.run_directory),
+            },
+            claim,
+        )
 
     def test_an_unreadable_claim_denies(self) -> None:
         self.claims.mkdir()
@@ -1239,7 +1318,11 @@ class ClaimTests(GuardFixture):
     def test_a_claim_whose_write_fails_after_the_create_or_part_way_leaves_none_and_a_retry_claims(self) -> None:
         # The disk fills once the claim's file is created, or part way through its write: whichever file the guard
         # writes the claim through, the failed call leaves no claim, so the retry is a first read that claims anew.
-        claim = {"run": str(self.run_directory), "role": "csharp-review"}
+        claim = {
+            "run": str(self.run_directory),
+            "role": "csharp-review",
+            "prompt": self.prompt("csharp-review", self.run_directory),
+        }
         for fault, patches in (
             ("after the create", self.full_disk_after_the_create()),
             ("part way through the write", self.full_disk_part_way()),
@@ -1308,7 +1391,11 @@ class ClaimTests(GuardFixture):
     def test_a_parallel_first_call_at_any_step_of_a_claim_reads_the_whole_claim_or_none(self) -> None:
         # The agent's second first read runs in the middle of the first one's claim, at each step the claim's write
         # takes: it finds no claim and claims itself, or finds the whole claim, never part of one, and both reads hold.
-        claim = {"run": str(self.run_directory), "role": "csharp-review"}
+        claim = {
+            "run": str(self.run_directory),
+            "role": "csharp-review",
+            "prompt": self.prompt("csharp-review", self.run_directory),
+        }
         ran: list[str] = []
         for step in ("open", "fdopen", "write", "fsync", "link"):
             with self.subTest(step=step):
@@ -1420,7 +1507,11 @@ class ClaimTests(GuardFixture):
     def assert_made_claim_with_its_copy_left(self, copies: list[Path]) -> None:
         """The agent's claim of the csharp-review role holds, its copies, if any, are left beside it, and a later
         claim prunes them once they are LEFTOVER_COPY_AGE old, keeping the claim they are names of."""
-        claim = {"run": str(self.run_directory), "role": "csharp-review"}
+        claim = {
+            "run": str(self.run_directory),
+            "role": "csharp-review",
+            "prompt": self.prompt("csharp-review", self.run_directory),
+        }
         self.assertEqual(claim, json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")))
         for copy in copies:
             self.assertTrue(copy.is_file(), "the copy is left for the prune of leftover copies")
@@ -1437,7 +1528,13 @@ class ClaimTests(GuardFixture):
     def test_an_older_guard_s_empty_or_partial_claim_denies_naming_the_remedy_and_is_pruned_once_old(self) -> None:
         # An older guard created a claim and then wrote it, so a write that failed or was killed left it empty or
         # partial. Its own agent is denied with the remedy; a new claim prunes it once no guard can still be writing it.
-        whole = json.dumps({"run": str(self.run_directory), "role": "csharp-review"}).encode()
+        whole = json.dumps(
+            {
+                "run": str(self.run_directory),
+                "role": "csharp-review",
+                "prompt": self.prompt("csharp-review", self.run_directory),
+            }
+        ).encode()
         for content in (b"", whole[: len(whole) // 2]):
             with self.subTest(content=content):
                 shutil.rmtree(self.claims, ignore_errors=True)
@@ -1469,9 +1566,27 @@ class ClaimTests(GuardFixture):
     def test_a_new_claim_removes_claims_whose_run_is_gone(self) -> None:
         self.claims.mkdir()
         stale = self.claims / f"{OTHER_AGENT}.json"
-        stale.write_text(json.dumps({"run": str(self.root / "code-review-run-gone"), "role": "x"}), encoding="utf-8")
+        stale.write_text(
+            json.dumps(
+                {
+                    "run": str(self.root / "code-review-run-gone"),
+                    "role": "x",
+                    "prompt": self.prompt("x", self.root / "code-review-run-gone"),
+                }
+            ),
+            encoding="utf-8",
+        )
         live = self.claims / "a000000000000000f.json"
-        live.write_text(json.dumps({"run": str(self.other_run), "role": "csharp-review"}), encoding="utf-8")
+        live.write_text(
+            json.dumps(
+                {
+                    "run": str(self.other_run),
+                    "role": "csharp-review",
+                    "prompt": self.prompt("csharp-review", self.other_run),
+                }
+            ),
+            encoding="utf-8",
+        )
         self.claim()
         self.assertEqual(sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in self.claims.iterdir()))
 
@@ -1479,7 +1594,16 @@ class ClaimTests(GuardFixture):
         # Its run is not known to be gone, so the claim another reviewer holds stays.
         self.claims.mkdir()
         live = self.claims / "a000000000000000f.json"
-        live.write_text(json.dumps({"run": str(self.other_run), "role": "csharp-review"}), encoding="utf-8")
+        live.write_text(
+            json.dumps(
+                {
+                    "run": str(self.other_run),
+                    "role": "csharp-review",
+                    "prompt": self.prompt("csharp-review", self.other_run),
+                }
+            ),
+            encoding="utf-8",
+        )
         with unstatable(self.other_run / "run.json"):
             self.claim()
         self.assertEqual(sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in self.claims.iterdir()))
@@ -1504,7 +1628,10 @@ class PruneTests(GuardFixture):
             age_by(stale, UNREADABLE_CLAIM_AGE)
             return stale, UNREADABLE_CLAIM
         gone = self.root / "code-review-run-gone"
-        stale.write_text(json.dumps({"run": str(gone), "role": "csharp-review"}), encoding="utf-8")
+        stale.write_text(
+            json.dumps({"run": str(gone), "role": "csharp-review", "prompt": self.prompt("csharp-review", gone)}),
+            encoding="utf-8",
+        )
         return stale, (
             f"Code-review reviewer boundary: the review run {gone} could not be read: {os.strerror(errno.ENOENT)}."
         )
@@ -1537,7 +1664,11 @@ class PruneTests(GuardFixture):
                 self.assertFalse(stale.exists(), "A removes the claim it judged")
                 self.claim("sql-review", agent=OTHER_AGENT)
                 self.assertEqual(
-                    {"run": str(self.run_directory), "role": "sql-review"},
+                    {
+                        "run": str(self.run_directory),
+                        "role": "sql-review",
+                        "prompt": self.prompt("sql-review", self.run_directory),
+                    },
                     json.loads(stale.read_text(encoding="utf-8")),
                 )
 
@@ -1568,7 +1699,11 @@ class PruneTests(GuardFixture):
                     self.claim()
                 self.assertEqual([None], raced, "X's read claims anew")
                 self.assertEqual(
-                    {"run": str(self.run_directory), "role": "sql-review"},
+                    {
+                        "run": str(self.run_directory),
+                        "role": "sql-review",
+                        "prompt": self.prompt("sql-review", self.run_directory),
+                    },
                     json.loads(stale.read_text(encoding="utf-8")),
                     "the claim X's read was let through on holds",
                 )
@@ -1615,7 +1750,16 @@ class PruneTests(GuardFixture):
         # claims: once linked into place, the copy and the claim are one file, and before that, the copy alone.
         self.claims.mkdir()
         claim = self.claims / f"{OTHER_AGENT}.json"
-        claim.write_text(json.dumps({"run": str(self.other_run), "role": "csharp-review"}), encoding="utf-8")
+        claim.write_text(
+            json.dumps(
+                {
+                    "run": str(self.other_run),
+                    "role": "csharp-review",
+                    "prompt": self.prompt("csharp-review", self.other_run),
+                }
+            ),
+            encoding="utf-8",
+        )
         linked = self.claims / f".{OTHER_AGENT}.json.k1l7ed.tmp"
         os.link(claim, linked)
         unlinked = self.claims / f".{THIRD_AGENT}.json.p4r7ly.tmp"
@@ -1642,7 +1786,12 @@ class PruneTests(GuardFixture):
             sorted([f"{AGENT}.json", claim.name, young.name]), sorted(path.name for path in self.claims.iterdir())
         )
         self.assertEqual(
-            {"run": str(self.other_run), "role": "csharp-review"}, json.loads(claim.read_text(encoding="utf-8"))
+            {
+                "run": str(self.other_run),
+                "role": "csharp-review",
+                "prompt": self.prompt("csharp-review", self.other_run),
+            },
+            json.loads(claim.read_text(encoding="utf-8")),
         )
 
     def test_a_copy_gone_before_its_age_is_read_is_kept_and_the_claim_is_made(self) -> None:
@@ -1663,7 +1812,11 @@ class PruneTests(GuardFixture):
             self.claim()
         self.assertTrue(vanished.exists(), "a copy whose age cannot be read is kept")
         self.assertEqual(
-            {"run": str(self.run_directory), "role": "csharp-review"},
+            {
+                "run": str(self.run_directory),
+                "role": "csharp-review",
+                "prompt": self.prompt("csharp-review", self.run_directory),
+            },
             json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
         )
 
@@ -1774,7 +1927,14 @@ class ClaimsFolderTests(GuardFixture):
         self.assertEqual([], list(target.iterdir()), "no claim was written through the link")
         # A claim already behind the link, as another account would plant one, binds nobody.
         (target / f"{AGENT}.json").write_text(
-            json.dumps({"run": str(self.run_directory), "role": "csharp-review"}), encoding="utf-8"
+            json.dumps(
+                {
+                    "run": str(self.run_directory),
+                    "role": "csharp-review",
+                    "prompt": self.prompt("csharp-review", self.run_directory),
+                }
+            ),
+            encoding="utf-8",
         )
         self.assert_folder_denied(f"{self.claims} is a link or junction", "Write", file_path=self.result())
 
