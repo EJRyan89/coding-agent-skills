@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import git_client
 import repo_cleanup as rc
 from git_client import GitClient, GitResult
-from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, bare_git, git, remove_tree
+from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, answering, bare_git, git, remove_tree
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
@@ -66,11 +66,88 @@ class DefaultBranchTests(CleanupTestCase):
         broken = root / ".git" / "refs" / "heads" / "broken"
         broken.write_text("nonsense\n", encoding="utf-8")
         with self.assertRaisesRegex(
-            rc.CleanupError, f"^git rev-parse failed in {re.escape(str(root))}: .*ignoring broken ref refs/heads/broken"
+            rc.CleanupError,
+            f"^git lookup of refs/heads/broken failed in {re.escape(str(root))}: "
+            ".*ignoring broken ref refs/heads/broken",
         ):
             rc.branch_tip(rc.Services(), root, "broken")
         self.assertIsNone(rc.branch_tip(rc.Services(), root, "missing"))
         self.assertEqual(git(root, "rev-parse", "HEAD"), rc.branch_tip(rc.Services(), root, "topic"))
+
+    def test_a_ref_is_looked_up_by_its_full_name_alone_so_a_lookalike_never_stands_in_for_it(self) -> None:
+        # Where refs/heads/main is absent, git rev-parse goes on to refs/heads/refs/heads/main and
+        # refs/tags/refs/heads/main, which a branch or a tag of that name holds.
+        root = self.repository("topic")
+        work = git(root, "rev-parse", "HEAD")
+        lookalikes = {
+            "a branch": ("refs/heads/refs/heads/main", "refs/heads/refs/remotes/origin/main"),
+            "a tag": ("refs/tags/refs/heads/main", "refs/tags/refs/remotes/origin/main"),
+            "a ref of its own name below refs": ("refs/refs/heads/main", "refs/refs/remotes/origin/main"),
+            "a remote branch": ("refs/remotes/refs/heads/main", "refs/remotes/refs/remotes/origin/main"),
+        }
+        for kind, refs in lookalikes.items():
+            with self.subTest(kind):
+                for ref in refs:
+                    git(root, "update-ref", ref, work)
+                self.assertIsNone(rc.branch_tip(rc.Services(), root, "main"))
+                self.assertIsNone(rc.resolve(rc.Services(), root, "refs/remotes/origin/main"))
+                for ref in refs:
+                    git(root, "update-ref", "-d", ref)
+        git(root, "commit", "--quiet", "--allow-empty", "-m", "landed")
+        landed = git(root, "rev-parse", "HEAD")
+        git(root, "update-ref", "refs/heads/main", landed)
+        git(root, "update-ref", "refs/remotes/origin/main", landed)
+        git(root, "update-ref", "refs/tags/refs/heads/main", work)
+        self.assertEqual(landed, rc.branch_tip(rc.Services(), root, "main"), "the branch itself, beside a lookalike")
+        self.assertEqual(landed, rc.resolve(rc.Services(), root, "refs/remotes/origin/main"))
+        # A broken branch beside the lookalike is named, never read as absent.
+        (root / ".git" / "refs" / "heads" / "main").write_text("nonsense\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            rc.CleanupError,
+            f"^git lookup of refs/heads/main failed in {re.escape(str(root))}: git for-each-ref: "
+            "warning: ignoring broken ref refs/heads/main$",
+        ):
+            rc.branch_tip(rc.Services(), root, "main")
+
+    def test_the_default_branch_is_never_fast_forwarded_to_a_lookalike_of_an_absent_origin_branch(self) -> None:
+        root = self.repository("main")
+        start = git(root, "rev-parse", "HEAD")
+        git(root, "commit", "--quiet", "--allow-empty", "-m", "unmerged work")
+        work = git(root, "rev-parse", "HEAD")
+        git(root, "reset", "--quiet", "--hard", start)
+        git(root, "tag", "refs/remotes/origin/main", work)
+        outcome = rc.fast_forward_default(rc.Services(), str(root), "main")
+        self.assertEqual((("skipped", "no origin/main"), 0), outcome)
+        self.assertEqual("no origin/main", rc.default_status(rc.Services(), str(root), "main"))
+        self.assertEqual(start, git(root, "rev-parse", "refs/heads/main"), "main did not move")
+        git(root, "update-ref", "refs/remotes/origin/main", work)
+        self.assertEqual((("forwarded", work), 1), rc.fast_forward_default(rc.Services(), str(root), "main"))
+
+    def test_a_ref_whose_exact_name_git_cannot_confirm_is_git_show_ref_s_failure_never_an_absent_ref(self) -> None:
+        services = rc.Services(
+            git=answering(
+                {"show-ref": GitResult(128, "", "fatal: bad config\n"), "rev-parse": GitResult(0, "c" * 40 + "\n", "")}
+            )
+        )
+        with self.assertRaisesRegex(
+            rc.CleanupError, r"^git lookup of refs/heads/main failed in r: git show-ref: fatal: bad config$"
+        ):
+            rc.resolve(services, "r", "refs/heads/main")
+
+    def test_a_git_too_old_to_list_worktrees_with_z_is_named_in_the_repository_s_failure(self) -> None:
+        services = rc.Services(
+            git=answering(
+                {
+                    "version": GitResult(0, "git version 2.34.1\n", ""),
+                    "worktree": GitResult(129, "", "error: unknown switch `z'\n"),
+                }
+            )
+        )
+        with self.assertRaisesRegex(
+            rc.CleanupError,
+            r"^git worktree failed in r: git worktree list -z needs Git 2\.36 or newer; found 2\.34\.1$",
+        ):
+            rc.list_worktrees(services, "r")
 
     def test_origin_is_read_only_from_gits_answer_and_a_failure_is_named(self) -> None:
         root = self.repository("topic")
@@ -155,30 +232,51 @@ class DefaultBranchTests(CleanupTestCase):
         git(root, "switch", "--quiet", "--detach")
         self.assertEqual("a detached HEAD", rc.current_branch(rc.Services(), root))
 
-    def test_containment_asks_git_for_the_first_ref_that_holds_the_commit(self) -> None:
+    def test_containment_asks_git_for_every_ref_that_holds_the_commit_and_matches_each_name_exactly(self) -> None:
         commands: list[list[str]] = []
+        answer = ""
 
         def run(command: Sequence[str], timeout: float) -> GitResult:
             commands.append(list(command))
-            return GitResult(0, "refs/heads/main\n", "")
+            return GitResult(0, answer, "")
 
         services = rc.Services(git=GitClient(run))
-        self.assertTrue(rc.reachable(services, "root", "c" * 40, "refs/heads/main", "refs/remotes"))
+        for listed, holds in {
+            "refs/heads/main\n": True,
+            "refs/heads/main/x\nrefs/remotes/origin/x\n": True,
+            "refs/heads/main/x\n": False,
+            "refs/heads/mainline\n": False,
+            "refs/remotesx/origin/x\n": False,
+            "": False,
+        }.items():
+            with self.subTest(listed=listed):
+                answer = listed
+                self.assertEqual(holds, rc.reachable(services, "root", "c" * 40, "refs/heads/main", rc.REMOTE_REFS))
         self.assertEqual(
             [
-                [
-                    *commands[0][:3],
-                    "--no-optional-locks",
-                    "for-each-ref",
-                    "--count=1",
-                    f"--contains={'c' * 40}",
-                    "--format=%(refname)",
-                    "refs/heads/main",
-                    "refs/remotes",
-                ]
+                *commands[0][:3],
+                "--no-optional-locks",
+                "for-each-ref",
+                f"--contains={'c' * 40}",
+                "--format=%(refname)",
+                "refs/heads/main",
+                "refs/remotes/",
             ],
-            commands,
+            commands[0],
         )
+
+    def test_a_ref_below_an_absent_default_branch_does_not_stand_in_for_it(self) -> None:
+        # git's pattern refs/heads/main matches refs/heads/main/x, which can stand only where main is absent.
+        root = self.repository("topic")
+        head = git(root, "rev-parse", "HEAD")
+        git(root, "update-ref", "refs/heads/main/x", head)
+        git(root, "update-ref", "refs/remotes/origin/main/x", head)
+        self.assertFalse(rc.reachable(rc.Services(), root, head, *rc.default_refs("main")))
+        self.assertTrue(rc.reachable(rc.Services(), root, head, "refs/heads/main/x"), "named exactly, it holds it")
+        self.assertTrue(rc.reachable(rc.Services(), root, head, rc.REMOTE_REFS), "every remote branch counts")
+        git(root, "update-ref", "-d", "refs/heads/main/x")
+        git(root, "update-ref", "refs/heads/main", head)
+        self.assertTrue(rc.reachable(rc.Services(), root, head, *rc.default_refs("main")))
 
     def test_a_worktree_whose_head_is_detached_no_longer_has_the_branch(self) -> None:
         root = self.repository("topic")

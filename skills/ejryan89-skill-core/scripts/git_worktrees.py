@@ -2,9 +2,14 @@
 in tools/worktrees.py and repo-cleanup share.
 
 `list_worktrees` reads `git worktree list --porcelain -z`, whose records and fields end in NUL, so a path that holds
-a line break is read whole. `changes` reads `git status --porcelain -z` with `--untracked-files=normal`, so an
-untracked file counts whatever `status.showUntrackedFiles` says, and reads a rename or a copy, which that layout gives
-as the new path followed by the one it came from, as one change.
+a line break is read whole. Git added `-z` there in 2.36 (`LIST_Z_GIT`), and an older one refuses it: a listing that
+fails asks `git version`, and on a Git older than that raises a `GitError` naming the version it needs and the one it
+found, never a reading of the older listing, whose paths are not quoted. A listing that fails on a Git that has `-z`,
+or whose version cannot be read, raises git's own failure.
+
+`changes` reads `git status --porcelain -z` with `--untracked-files=normal`, so an untracked file counts whatever
+`status.showUntrackedFiles` says, and reads a rename or a copy, which that layout gives as the new path followed by the
+one it came from, as one change.
 
 Every call passes `--no-optional-locks`: a status otherwise refreshes the checkout's index and writes it back under
 its lock, and the checkouts read are often ones another session is committing in. A git that exits nonzero raises the
@@ -17,7 +22,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from git_client import GitClient
+import versions
+from git_client import GitClient, GitError
 
 # Reads without the index refresh a status otherwise writes back, so reading a checkout never takes its index lock.
 NO_OPTIONAL_LOCKS = "--no-optional-locks"
@@ -26,6 +32,8 @@ NO_OPTIONAL_LOCKS = "--no-optional-locks"
 # configuration.
 STATUS_ARGUMENTS = ("status", "--porcelain", "-z", "--untracked-files=normal")
 BRANCH_PREFIX = "refs/heads/"
+# The first Git whose `worktree list --porcelain` takes `-z`, from its 2.36.0 release notes.
+LIST_Z_GIT = (2, 36)
 
 
 @dataclass(frozen=True)
@@ -53,7 +61,17 @@ class Change:
 def list_worktrees(client: GitClient, directory: str | Path) -> list[Worktree]:
     """Every worktree of the repository holding `directory`, the main worktree first."""
     records: list[dict[str, str]] = []
-    listing = client.output([NO_OPTIONAL_LOCKS, "worktree", "list", "--porcelain", "-z"], directory=directory)
+    try:
+        listing = client.output([NO_OPTIONAL_LOCKS, "worktree", "list", "--porcelain", "-z"], directory=directory)
+    except GitError as exc:
+        found = git_version(client, directory) if exc.answered else None
+        if found is not None and found < LIST_Z_GIT:
+            raise GitError(
+                f"git worktree list -z needs Git {versions.text(LIST_Z_GIT)} or newer; found {versions.text(found)}",
+                kind=exc.kind,
+                returncode=exc.returncode,
+            ) from exc
+        raise
     for field in listing.split("\0"):
         key, _, value = field.partition(" ")
         if key == "worktree":
@@ -69,6 +87,14 @@ def list_worktrees(client: GitClient, directory: str | Path) -> list[Worktree]:
         )
         for index, record in enumerate(records)
     ]
+
+
+def git_version(client: GitClient, directory: str | Path) -> versions.Version | None:
+    """The version `git version` prints, or None when it fails or prints none `versions.find` reads."""
+    try:
+        return versions.find(client.output([NO_OPTIONAL_LOCKS, "version"], directory=directory))
+    except GitError:
+        return None
 
 
 def changes(client: GitClient, directory: str | Path, *options: str) -> list[Change]:

@@ -2591,8 +2591,8 @@ def test_a_quiet_git_call_and_a_resolve_git_cannot_answer_are_labelled_with_thei
     services = rc.Services(git=GitClient(run))
     with pytest.raises(rc.CleanupError, match=r"^git symbolic-ref failed in r: fatal: bad config$"):
         rc.quiet(services, "r", "-c", "a=b", "symbolic-ref", "--quiet", "HEAD")
-    with pytest.raises(rc.CleanupError, match=r"^git rev-parse failed in r: fatal: bad config$"):
-        rc.resolve(services, "r", "main")
+    with pytest.raises(rc.CleanupError, match=r"^git lookup of refs/heads/main failed in r: fatal: bad config$"):
+        rc.resolve(services, "r", "refs/heads/main")
 
 
 def answering(answers: dict[str, GitResult]) -> GitClient:

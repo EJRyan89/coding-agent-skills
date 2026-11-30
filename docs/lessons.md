@@ -71,7 +71,8 @@ or removed fails validation until its pattern follows it.
   `link_probe:is_link_or_junction`, which lets the error of an unreadable path through; and
   `deployer.source_ref:TagsUnreadable`, which keeps git's reason when the tags cannot be read; and git's found,
   absent, and could-not-tell lookups, `git_client:GitClient.rev_parse_paths` for a path query,
-  `git_client:GitClient.commit_of` for a ref, `git_client:GitClient.file_at` for a file at a commit, and
+  `git_client:GitClient.commit_of` for a ref, `git_client:GitClient.ref_commit` for a ref by its full name alone,
+  `git_client:GitClient.file_at` for a file at a commit, and
   `git_client:GitClient.quiet_output` for any command run quiet, each None only for what git reports as absent.
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_file_presence_is_the_one_reader_of_absence`,
   which refuses every presence predicate however its answer is used, a refusal a file_presence test given

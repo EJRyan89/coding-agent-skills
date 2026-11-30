@@ -80,11 +80,14 @@ def _git_output(git: GitClient, repository_root: str, arguments: list[str]) -> G
         raise QueryError(f"could not run git: {exc}") from exc
 
 
-def _commit_of(git: GitClient, repository_root: str, reference: str, what: str) -> str | None:
-    """The commit `reference` names, or None when git answers that it names none; any other failure is a QueryError
-    naming `what` and git's reason, so a broken ref or an unreadable repository is never taken for one that is not
-    there."""
+def _commit_of(git: GitClient, repository_root: str, reference: str, what: str, *, exact: bool = False) -> str | None:
+    """The commit `reference` names, or None when git answers that it names none; with `exact`, `reference` is a ref's
+    full name, read by that name alone (`GitClient.ref_commit`), so a lookalike never stands in for an absent ref. Any
+    other failure is a QueryError naming `what` and git's reason, so a broken ref or an unreadable repository is never
+    taken for one that is not there."""
     try:
+        if exact:
+            return git.ref_commit(reference, directory=repository_root)
         return git.commit_of(reference, directory=repository_root)
     except GitError as exc:
         if not exc.answered:
@@ -110,7 +113,7 @@ def _commit_present(git: GitClient, repository_root: str, sha: str) -> bool:
 def branch_tips(repository_root: str, branch: str, git: GitClient | None = None) -> tuple[str, str | None]:
     """Return the branch's local tip and its fetched upstream tip, or None when it has no existing upstream."""
     git = git or GitClient()
-    head = _commit_of(git, repository_root, f"refs/heads/{branch}", f"local branch {branch!r}")
+    head = _commit_of(git, repository_root, f"refs/heads/{branch}", f"local branch {branch!r}", exact=True)
     if head is None:
         raise QueryError(f"cannot resolve local branch {branch!r}: it names no commit")
     # NUL-separated: a ref name may hold a | or any other printable character, but never NUL.
@@ -126,7 +129,7 @@ def branch_tips(repository_root: str, branch: str, git: GitClient | None = None)
     if not upstream_ref or track == "[gone]":
         return head, None
     what = f"upstream {upstream_ref!r} of {branch!r}"
-    upstream_sha = _commit_of(git, repository_root, upstream_ref, what)
+    upstream_sha = _commit_of(git, repository_root, upstream_ref, what, exact=True)
     if upstream_sha is None:
         raise QueryError(f"cannot resolve {what}: it names no commit")
     return head, upstream_sha
@@ -224,7 +227,7 @@ def fetched_bases(repository_root: str, git: GitClient | None = None) -> Bases:
     def tests(base: str) -> BaseTests | None:
         if base not in known:
             ref = f"refs/remotes/origin/{base}"
-            fetched = _commit_of(client, repository_root, ref, f"the fetched base {ref}") is not None
+            fetched = _commit_of(client, repository_root, ref, f"the fetched base {ref}", exact=True) is not None
             known[base] = (
                 BaseTests(base_contains(repository_root, ref, client), change_match(repository_root, ref, client))
                 if fetched
