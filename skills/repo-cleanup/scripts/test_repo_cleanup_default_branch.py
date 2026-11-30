@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import git_client
 import repo_cleanup as rc
 from git_client import GitClient, GitResult
-from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, bare_git, git, remove_tree
+from test_repo_cleanup import GIT_CONFIG, CleanupTestCase, answering, bare_git, git, remove_tree
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
 git_config = GIT_CONFIG
@@ -113,6 +113,32 @@ class DefaultBranchTests(CleanupTestCase):
         self.assertEqual(start, git(root, "rev-parse", "refs/heads/main"), "main did not move")
         git(root, "update-ref", "refs/remotes/origin/main", work)
         self.assertEqual((("forwarded", work), 1), rc.fast_forward_default(rc.Services(), str(root), "main"))
+
+    def test_a_ref_whose_exact_name_git_cannot_confirm_is_git_show_ref_s_failure_never_an_absent_ref(self) -> None:
+        services = rc.Services(
+            git=answering(
+                {"show-ref": GitResult(128, "", "fatal: bad config\n"), "rev-parse": GitResult(0, "c" * 40 + "\n", "")}
+            )
+        )
+        with self.assertRaisesRegex(
+            rc.CleanupError, r"^git lookup of refs/heads/main failed in r: git show-ref: fatal: bad config$"
+        ):
+            rc.resolve(services, "r", "refs/heads/main")
+
+    def test_a_git_too_old_to_list_worktrees_with_z_is_named_in_the_repository_s_failure(self) -> None:
+        services = rc.Services(
+            git=answering(
+                {
+                    "version": GitResult(0, "git version 2.34.1\n", ""),
+                    "worktree": GitResult(129, "", "error: unknown switch `z'\n"),
+                }
+            )
+        )
+        with self.assertRaisesRegex(
+            rc.CleanupError,
+            r"^git worktree failed in r: git worktree list -z needs Git 2\.36 or newer; found 2\.34\.1$",
+        ):
+            rc.list_worktrees(services, "r")
 
     def test_origin_is_read_only_from_gits_answer_and_a_failure_is_named(self) -> None:
         root = self.repository("topic")

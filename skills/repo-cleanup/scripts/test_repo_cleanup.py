@@ -2595,18 +2595,6 @@ def test_a_quiet_git_call_and_a_resolve_git_cannot_answer_are_labelled_with_thei
         rc.resolve(services, "r", "refs/heads/main")
 
 
-def test_a_ref_whose_exact_name_git_cannot_confirm_is_git_show_ref_s_failure_never_an_absent_ref() -> None:
-    def run(command: Sequence[str], timeout: float) -> GitResult:
-        if "show-ref" in command:
-            return GitResult(128, "", "fatal: bad config\n")
-        return GitResult(0, "c" * 40 + "\n", "")
-
-    with pytest.raises(
-        rc.CleanupError, match=r"^git lookup of refs/heads/main failed in r: git show-ref: fatal: bad config$"
-    ):
-        rc.resolve(rc.Services(git=GitClient(run)), "r", "refs/heads/main")
-
-
 def answering(answers: dict[str, GitResult]) -> GitClient:
     """A client whose runner answers each command with the result of the first key its words hold, in order."""
 
@@ -2614,22 +2602,6 @@ def answering(answers: dict[str, GitResult]) -> GitClient:
         return next(result for key, result in answers.items() if key in command)
 
     return GitClient(run)
-
-
-def test_a_git_too_old_to_list_worktrees_with_z_is_named_in_the_repository_s_failure() -> None:
-    services = rc.Services(
-        git=answering(
-            {
-                "version": GitResult(0, "git version 2.34.1\n", ""),
-                "worktree": GitResult(129, "", "error: unknown switch `z'\n"),
-            }
-        )
-    )
-    with pytest.raises(
-        rc.CleanupError,
-        match=r"^git worktree failed in r: git worktree list -z needs Git 2\.36 or newer; found 2\.34\.1$",
-    ):
-        rc.list_worktrees(services, "r")
 
 
 def test_origin_head_and_the_current_branch_keep_a_name_ending_in_a_character_strip_drops() -> None:
