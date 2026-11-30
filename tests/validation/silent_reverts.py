@@ -22,6 +22,14 @@ from validation_support import REPOSITORY_ROOT, PullRequestChecks
 
 from tools.release_notes import CLIENT, RELEASE_BRANCH, SQUASH_TITLE_NUMBER, ReleaseNotesError, git_output
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "declaration": (
+        "reads the span at a declaration's column on one line its caller's code_block_lines walk read as prose"
+    ),
+}
+
 # How far before the merge base the walk of main's first-parent line reaches, in commits. In continuous integration
 # the checkout is the merge of the pull request into main, so its merge base is main's tip and this window is all the
 # history the guard sees; locally the commits since the branch's own merge base come on top. A stale copy of a file is

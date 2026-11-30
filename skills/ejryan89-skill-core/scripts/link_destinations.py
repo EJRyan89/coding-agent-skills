@@ -36,6 +36,15 @@ from urllib.parse import quote, unquote
 
 from markdown_sections import code_block_lines, without_code_spans
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "link_destinations": (
+        "masks the spans of each line code_block_lines read as prose, keeping every column, so a link is read "
+        "where CommonMark reads one; prose_code_spans gives no masked line"
+    ),
+}
+
 # What opens an inline link's destination: the `](` after its text, and the spaces or tabs CommonMark allows before it.
 INLINE_OPENER = re.compile(r"\]\([ \t]*")
 # A link reference definition's label and colon, at the start of a line, and the spaces or tabs before its destination.

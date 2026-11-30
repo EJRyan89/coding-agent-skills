@@ -91,6 +91,15 @@ from text_lines import text_lines
 from tree_reader import TreeReader
 from typed_fields import FieldError, FieldReader
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "claude_imports": (
+        "masks the spans of each line code_block_lines read as prose, so an @path inside a span imports "
+        "nothing; prose_code_spans gives a span's text, never the line with its spans masked"
+    ),
+}
+
 # ---------------------------------------------------------------------------
 # Finding model
 # ---------------------------------------------------------------------------
