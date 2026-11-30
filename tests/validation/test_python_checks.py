@@ -3332,6 +3332,69 @@ def test_link_test_policy_refuses_a_link_test_outside_link_probe() -> None:
     ]
 
 
+OPTION_DEFAULT_SOURCE = """\
+import argparse
+
+NAMES = ("--unnamed",)
+
+
+def main(arguments):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--home", default="")
+    parser.add_argument("--since", nargs="?", const="", metavar="REF")
+    parser.add_argument("name", nargs="?", default='')
+    parser.add_argument("--kept", default="")
+    parser.add_argument(*NAMES, default="")
+    parser.add_argument("--absent", default=None)
+    parser.add_argument("--given", nargs="?", const="HEAD", default=None)
+    parser.add_argument("--blank", default=" ")
+    parser.add_argument("--number", type=int, default=0)
+    parser.add_argument("--raw", default=b"")
+    parser.set_defaults(home="")
+    commands = parser.add_subparsers()
+    commands.add_parser("x").add_argument("--nested", action="append", nargs="?", const="", default=[])
+    return parser.parse_args(arguments)
+
+
+OPTION_DEFAULT_ALLOWED = {"--kept": "an empty list adds nothing, as no option does", "--stale": "a reason"}
+"""
+
+
+def test_option_default_policy_refuses_an_empty_default_or_const_on_an_option() -> None:
+    alpha = "skills/alpha/scripts/alpha.py"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(
+            root,
+            {
+                alpha: OPTION_DEFAULT_SOURCE,
+                "skills/alpha/scripts/test_alpha.py": OPTION_DEFAULT_SOURCE,
+                "tests/helper.py": OPTION_DEFAULT_SOURCE,
+                "tools/conforming.py": "import argparse\n\nargparse.ArgumentParser().add_argument('--x', const='-')\n",
+                "tools/broken.py": "OPTION_DEFAULT_ALLOWED = {'--x': ''}\n",
+            },
+        )
+        found = python_checks.option_default_problems(root, sorted(root.rglob("*.py")))
+    default = (
+        'the default "", so the option given an empty value reads as the option left out; default to None and test '
+        "it with `is not None`, or state why in OPTION_DEFAULT_ALLOWED"
+    )
+    const = (
+        'the const "", so the option given an empty value reads as the option given bare; give the bare form a value '
+        "no command line can type, or state why in OPTION_DEFAULT_ALLOWED"
+    )
+    assert found == [
+        f"{alpha}:8 gives --home {default}",
+        f"{alpha}:9 gives --since {const}",
+        f"{alpha}:10 gives name {default}",
+        f'{alpha}:12 gives an option whose first name is no string literal the default "", which '
+        "OPTION_DEFAULT_ALLOWED cannot name; name the option with a string literal first",
+        f"{alpha}:20 gives --nested {const}",
+        f"{alpha}: OPTION_DEFAULT_ALLOWED allows --stale, which holds nothing it sanctions; remove the entry",
+        "tools/broken.py: OPTION_DEFAULT_ALLOWED must map each option to its reason",
+    ]
+
+
 JSON_SOURCE = """\
 import json
 import json as j

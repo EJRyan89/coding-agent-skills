@@ -264,6 +264,15 @@ PRESENCE_ALLOWED = {
         "failed stat never removes anything"
     ),
 }
+OPTION_DEFAULT_ALLOWED = {
+    "--regenerable": "an empty list adds nothing to the shipped list, the same as the option left out; SKILL.md's "
+    "rendered --regenerable passes one when its optional variable REPO_CLEANUP_REGENERABLE is unset",
+    "--regenerable-files": "an empty list adds nothing to the shipped list, the same as the option left out; "
+    "SKILL.md's rendered --regenerable-files passes one when its optional variable REPO_CLEANUP_REGENERABLE_FILES is "
+    "unset",
+    "--protected": "an empty list adds nothing to the shipped list, the same as the option left out; SKILL.md's "
+    "rendered --protected passes one when its optional variable REPO_CLEANUP_PROTECTED is unset",
+}
 
 
 class CleanupError(Exception):
