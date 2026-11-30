@@ -79,6 +79,7 @@ NOT_HELD: dict[str, str] = {
     "review_dispatch.next_role": RUN,
     "review_dispatch._check_roles": RUN,
     "review_dispatch.take_results": RUN,
+    "review_dispatch._own_retry": RUN,
     "review_dispatch.workflow_script": RUN,
     "review_dispatch.run_host": RUN,
     "review_guard._prune_claims": RUN,
