@@ -319,6 +319,11 @@ TREE_READ_ALLOWED = {
         "configuration directory, is a file, its links followed, for the reason named_text gives",
         ("destination_sources", "named_instruction"),
     ),
+    "named_instruction": (
+        "whether anything is at an instruction file the user names with --instructions that is no file, its links "
+        "followed, for the reason named_text gives, so one with nothing there fails the audit naming it",
+        ("destination_sources",),
+    ),
     "user_pattern_files": (
         "walks the user's configuration directory for the instruction files Claude Code loads from it, following a "
         "file link as Claude Code does: refusing a link guards against a repository the user did not write, and the "
