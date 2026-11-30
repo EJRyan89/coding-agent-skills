@@ -3646,6 +3646,9 @@ def test_a_folder_named_like_a_home_without_the_marker_naming_it_is_refused_and_
         (["--remove-home", "x", "--keep-home"], "--remove-home makes no home, so it takes no other home option"),
         (["--remove-home", "x", "--changed-since"], "--remove-home makes no home, so it takes no other home option"),
         (["--changed-since=--all"], "--changed-since takes a commit, not an option: --all"),
+        (["--changed-since", ""], "--changed-since takes a commit, not an empty value"),
+        (["--changed-since="], "--changed-since takes a commit, not an empty value"),
+        (["--changed-since", " "], "--changed-since takes a commit, not an empty value"),
     ],
     ids=[
         "changed-since with a skill",
@@ -3653,6 +3656,9 @@ def test_a_folder_named_like_a_home_without_the_marker_naming_it_is_refused_and_
         "remove-home with keep-home",
         "remove-home with changed-since",
         "changed-since given an option",
+        "changed-since given an empty value",
+        "changed-since joined to an empty value",
+        "changed-since given a blank value",
     ],
 )
 def test_the_commands_that_make_no_home_take_no_skill_and_no_home_option(arguments: list[str], message: str) -> None:
@@ -3665,6 +3671,19 @@ def test_the_commands_that_make_no_home_take_no_skill_and_no_home_option(argumen
         runtime_canary.main(arguments)
     assert raised.value.code == 2
     assert message in output.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "ref"),
+    [(["--changed-since"], None), (["--changed-since", "v1"], "v1"), (["--changed-since=origin/main"], "origin/main")],
+    ids=["bare reads from the last release", "given a commit", "joined to a commit"],
+)
+def test_changed_since_reads_from_the_commit_given_or_bare_from_the_last_release(
+    arguments: list[str], ref: str | None
+) -> None:
+    with mock.patch.object(runtime_canary, "changed_since", return_value=0) as listed:
+        assert runtime_canary.main(arguments) == 0
+    listed.assert_called_once_with(ref)
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "0", "-1"])
