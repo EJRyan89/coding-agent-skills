@@ -66,7 +66,9 @@ class DefaultBranchTests(CleanupTestCase):
         broken = root / ".git" / "refs" / "heads" / "broken"
         broken.write_text("nonsense\n", encoding="utf-8")
         with self.assertRaisesRegex(
-            rc.CleanupError, f"^git rev-parse failed in {re.escape(str(root))}: .*ignoring broken ref refs/heads/broken"
+            rc.CleanupError,
+            f"^git lookup of refs/heads/broken failed in {re.escape(str(root))}: "
+            ".*ignoring broken ref refs/heads/broken",
         ):
             rc.branch_tip(rc.Services(), root, "broken")
         self.assertIsNone(rc.branch_tip(rc.Services(), root, "missing"))

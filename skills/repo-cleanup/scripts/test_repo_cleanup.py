@@ -2591,8 +2591,8 @@ def test_a_quiet_git_call_and_a_resolve_git_cannot_answer_are_labelled_with_thei
     services = rc.Services(git=GitClient(run))
     with pytest.raises(rc.CleanupError, match=r"^git symbolic-ref failed in r: fatal: bad config$"):
         rc.quiet(services, "r", "-c", "a=b", "symbolic-ref", "--quiet", "HEAD")
-    with pytest.raises(rc.CleanupError, match=r"^git rev-parse failed in r: fatal: bad config$"):
-        rc.resolve(services, "r", "main")
+    with pytest.raises(rc.CleanupError, match=r"^git lookup of refs/heads/main failed in r: fatal: bad config$"):
+        rc.resolve(services, "r", "refs/heads/main")
 
 
 def test_a_ref_whose_exact_name_git_cannot_confirm_is_git_show_ref_s_failure_never_an_absent_ref() -> None:
@@ -2601,7 +2601,9 @@ def test_a_ref_whose_exact_name_git_cannot_confirm_is_git_show_ref_s_failure_nev
             return GitResult(128, "", "fatal: bad config\n")
         return GitResult(0, "c" * 40 + "\n", "")
 
-    with pytest.raises(rc.CleanupError, match=r"^git show-ref failed in r: fatal: bad config$"):
+    with pytest.raises(
+        rc.CleanupError, match=r"^git lookup of refs/heads/main failed in r: git show-ref: fatal: bad config$"
+    ):
         rc.resolve(rc.Services(git=GitClient(run)), "r", "refs/heads/main")
 
 

@@ -1272,6 +1272,23 @@ class GitClient:
         names none; see `quiet_output`. An answer that is not one object name raises GitError."""
         return self._object_of(f"{reference}^{{commit}}", directory)
 
+    def ref_commit(self, ref: str, *, directory: str | Path) -> str | None:
+        """The full name of the commit the ref whose full name is `ref` names, read by that name alone, or None when
+        git holds no ref of exactly that name. `commit_of` alone, where `ref` is absent, goes on to `refs/<ref>`,
+        `refs/tags/<ref>`, `refs/heads/<ref>`, and `refs/remotes/<ref>`, so a branch or a tag named `refs/heads/main`
+        would stand in for an absent `main`. `show-ref --verify` reads the name alone but answers a broken ref as it
+        answers an absent one, so it only confirms the name of what `commit_of`, which names a broken ref, found. A
+        failure of either raises GitError, the second's message naming `git show-ref`."""
+        commit = self.commit_of(ref, directory=directory)
+        if commit is None:
+            return None
+        arguments = ["show-ref", "--verify", "--quiet", "--end-of-options", ref]
+        try:
+            exact = self.quiet_output(arguments, directory=directory)
+        except GitError as exc:
+            raise GitError(f"git show-ref: {exc}", kind=exc.kind, returncode=exc.returncode) from exc
+        return commit if exact is not None else None
+
     def file_at(self, commit: str, path: str, *, directory: str | Path) -> bytes | None:
         """The bytes of the file at `path` in `commit`, or None when git answers that `commit` holds nothing there or
         is no commit it knows; see `quiet_output`. A path that names a folder, and any other failure, raise

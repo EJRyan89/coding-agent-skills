@@ -353,19 +353,13 @@ def quiet(services: Services, root: str | Path, *arguments: str) -> str | None:
 
 
 def resolve(services: Services, root: str | Path, ref: str) -> str | None:
-    """The commit the ref whose full name is `ref` names, read by that name alone, or None when git holds no ref of
-    exactly that name. `rev-parse` alone, where `ref` is absent, goes on to `refs/<ref>`, `refs/tags/<ref>`,
-    `refs/heads/<ref>`, and `refs/remotes/<ref>`, so a branch or a tag named `refs/heads/main` would stand in for an
-    absent `main`; `show-ref --verify` reads the name alone but answers a broken ref as it answers an absent one, so it
-    only confirms the name of what `rev-parse`, which names a broken ref, found. pr_status's `_ref_commit` reads a ref
-    the same way with its own failures."""
+    """The commit the ref whose full name is `ref` names, read by that name alone (`GitClient.ref_commit`), or None
+    when git holds no ref of exactly that name, so a lookalike such as a tag named `refs/heads/main` never stands in
+    for an absent `main`. A git failure raises, labelled as the lookup of `ref`."""
     try:
-        commit = services.git.commit_of(ref, directory=root)
+        return services.git.ref_commit(ref, directory=root)
     except git_client.GitError as exc:
-        raise git_failure(root, "git rev-parse", exc) from exc
-    if commit is None or quiet(services, root, "show-ref", "--verify", "--quiet", ref) is None:
-        return None
-    return commit
+        raise git_failure(root, f"git lookup of {ref}", exc) from exc
 
 
 def branch_tip(services: Services, root: str | Path, branch: str) -> str | None:

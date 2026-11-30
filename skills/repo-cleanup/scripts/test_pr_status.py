@@ -606,7 +606,9 @@ class BranchTipListingTests(unittest.TestCase):
         (head, upstream), calls = self.tips(GitResult(0, "refs/remotes/origin/a|b\0[ahead 1]\0more\n", ""))
         self.assertEqual((TIP, TIP), (head, upstream))
         self.assertIn("refs/remotes/origin/a|b^{commit}", calls[-2])
-        self.assertEqual(["show-ref", "--verify", "--quiet", "refs/remotes/origin/a|b"], calls[-1][-4:])
+        self.assertEqual(
+            ["show-ref", "--verify", "--quiet", "--end-of-options", "refs/remotes/origin/a|b"], calls[-1][-5:]
+        )
         (_, upstream), _ = self.tips(GitResult(0, "refs/remotes/origin/a\0[gone]\n", ""))
         self.assertIsNone(upstream, "a gone upstream is absent")
         (_, upstream), _ = self.tips(GitResult(0, "refs/remotes/origin/a\0[gone]\0x\n", ""))
@@ -1840,7 +1842,9 @@ def test_a_ref_whose_exact_name_git_cannot_confirm_is_a_failure_to_resolve_never
             return GitResult(128, "", "fatal: bad config\n")
         return GitResult(0, "c" * 40 + "\n", "")
 
-    with pytest.raises(pr_status.QueryError, match=r"^cannot resolve local branch 'topic': fatal: bad config$"):
+    with pytest.raises(
+        pr_status.QueryError, match=r"^cannot resolve local branch 'topic': git show-ref: fatal: bad config$"
+    ):
         branch_tips("r", "topic", GitClient(run))
 
 
