@@ -25,12 +25,16 @@ out after a link, is reported unreadable too. A cited path that names neither an
 file, the settings, and the deployer's manifest are read where they are named, as TREE_READ_ALLOWED states. The
 instruction files in the user's configuration directory (--user-dir) are read with their links followed, as Claude Code
 loads a CLAUDE.md linked from a dotfiles checkout: refusing a link guards against a repository the user did not write,
-and that directory is the user's own. A cited path is read only as PATH_LIKE matches one, so a path holding `~` past its
-start, as a Windows short name such as RUNNER~1 does, is not read as a cited path: a stated limit. A cited path that
-reaches the repository or the store through a link outside both, such as macOS's /tmp for /private/tmp or a ~/code link
-to where the repository lives, names neither by its text, so it is looked up where it names, its links followed: a
-stated limit. A --memory-dir or --repo holding `..` is taken by its text, each `..` dropping the name before it, as a
-shell's cd does, before a reader is bound to it, and the lines that name it print it made absolute.
+and that directory is the user's own. A cited path is read only as PATH_LIKE matches one: each of its names holds the
+characters ejryan89-skill-core's prose_paths gives a path (PATH_CHARACTER), so `src/c++/a.cpp`, `docs/Q&A.md`, and
+`docs/50%.md` are read, and `(`, `)`, and a space too, but no `~`, so a path holding `~` past its start, as a Windows
+short name such as RUNNER~1 does, is not read as a cited path: a stated limit. Nor is one holding a character prose
+ends or joins words with, such as `'`, `=`, `#`, `;`, `,`, `:` past a drive, `!`, `$`, `*`, `<`, or `{`. A cited
+path that reaches the repository or the store through a link outside both, such as macOS's /tmp for /private/tmp or a
+~/code link to where the repository lives, names neither by its text, so it is looked up where it names, its links
+followed: a stated limit. A --memory-dir or --repo holding `..` is taken by its text, each `..` dropping the name
+before it, as a shell's cd does, before git, a reader, or a lookup below it is given it, by every command that takes
+one, and the lines that name it print it made absolute.
 
 resolve and audit are read-only. They never decide what to keep or delete; the calling agent verifies
 every candidate. resolve locates the memory directory for --repo, else for the current directory, and
@@ -64,7 +68,9 @@ report, and the FAILED line names the file system's refusal. Once the report is 
 a temporary copy beside it that cannot then be removed is a `FAILED the audit report <path> is made,
 ...` line naming the copy left, and the report is there to read. The report's
 `unreadable` list names each entry it could not read as a memory, with the reason, and the rest are
-audited. It searches the user's Claude configuration directory (CLAUDE_CONFIG_DIR, else ~/.claude)
+audited. An --instructions file with nothing there, a link to nothing included, is a
+`FAILED instruction file not found: <path>` line, since a file the user names is one the audit must read; one that
+is a folder is passed over. It searches the user's Claude configuration directory (CLAUDE_CONFIG_DIR, else ~/.claude)
 unless --user-dir names another. A CLAUDE_CONFIG_DIR that is set but is not an absolute path, and a
 home folder (USERPROFILE on Windows, HOME elsewhere) that is not one, is a `FAILED <reason>` line
 naming the variable: every command reads the home and refuses such a one first, and any that
@@ -164,6 +170,7 @@ from link_destinations import link_destinations, written_destination
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, code_block_lines, code_spans
 from path_containment import resolved_path, within
 from path_keys import name_key, opens_as, path_key
+from prose_paths import PATH_CHARACTER
 from skill_roots import skills_directory_holding
 from text_lines import text_lines
 from tree_reader import TreeReader, TreeRefused
@@ -193,7 +200,10 @@ FRONTMATTER_KEY = re.compile(r"^\s*(?P<key>[A-Za-z_][\w-]*)\s*:\s*(?P<value>.*)$
 # A literal or folded block scalar header: chomping and an indentation digit in either order, then a comment.
 BLOCK_SCALAR = re.compile(r"^(?P<style>[|>])(?:[+-]?(?P<indent>[1-9])?|(?P<first>[1-9])[+-])\s*(?:#.*)?$")
 WIKI_LINK = re.compile(r"\[\[([^\]]+)\]\]")
-PATH_LIKE = re.compile(r"^(?:[A-Za-z]:[\\/]|~[\\/]|\.{0,2}[\\/])?[\w.@()\- ]+(?:[\\/][\w.@()\- ]+)+[\\/]?$")
+# One name of a cited path: a character prose_paths gives a path, but a separator, which PATH_LIKE places itself, and
+# `~`, a stated limit; or `(`, `)`, or a space.
+PATH_NAME = rf"(?:(?![\\/~]){PATH_CHARACTER}|[() ])+"
+PATH_LIKE = re.compile(rf"^(?:[A-Za-z]:[\\/]|~[\\/]|\.{{0,2}}[\\/])?{PATH_NAME}(?:[\\/]{PATH_NAME})+[\\/]?$")
 ANCHORED_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/])|[\\/]$|\.[A-Za-z0-9]{1,8}$")
 WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
 STOP_WORDS = frozenset(
@@ -307,7 +317,7 @@ TREE_READ_ALLOWED = {
     "named_present": (
         "whether an instruction file the user names with --instructions, or one a pattern found in the user's "
         "configuration directory, is a file, its links followed, for the reason named_text gives",
-        ("destination_sources",),
+        ("destination_sources", "named_instruction"),
     ),
     "user_pattern_files": (
         "walks the user's configuration directory for the instruction files Claude Code loads from it, following a "
@@ -797,8 +807,8 @@ def destination_sources(
     followed, as Claude Code loads a `CLAUDE.md` linked from a dotfiles checkout: refusing a link guards against a
     repository the user did not write, and the configuration directory is the user's own. A folder among them is
     passed over, and a stat that fails raises, so an instruction file the audit cannot look at fails it rather than
-    silently losing its overlaps."""
-    files: list[tuple[Path, TreeReader | None]] = [(path, None) for path in instructions if named_present(path)]
+    silently losing its overlaps; so does a named one with nothing there (`named_instruction`)."""
+    files: list[tuple[Path, TreeReader | None]] = [(path, None) for path in instructions if named_instruction(path)]
     if repo is not None:
         reader = TreeReader(repo)
         for pattern in DESTINATION_GLOBS:
@@ -812,9 +822,21 @@ def destination_sources(
     return dict(unique.values())
 
 
+def named_instruction(path: Path) -> bool:
+    """Whether a regular file is at an instruction file the user names with --instructions, following links: False for
+    a folder or anything else, which is passed over, and FileNotFoundError naming it when nothing is there, a link to
+    nothing included, since a file the user names is one they expect the audit to read, and a mistyped name measured
+    as no file would report every rule it holds as having no home yet."""
+    if named_present(path):
+        return True
+    if not file_presence.is_there(path):
+        raise FileNotFoundError(errno.ENOENT, "instruction file not found", str(path))
+    return False
+
+
 def named_present(path: Path) -> bool:
     """Whether a regular file is at an instruction file the user names with --instructions, or one a pattern found in
-    the user's configuration directory, following links."""
+    the user's configuration directory, following links; False for nothing there and for anything else."""
     return is_present(path, other_is_absent=True)
 
 

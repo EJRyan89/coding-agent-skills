@@ -33,6 +33,7 @@ from executable_locator import RelativeEnvironmentPath
 from file_presence import NotAFile
 from flat_text import flat_text
 from git_client import MISSING_GIT, GitClient, GitError, GitResult
+from prose_paths import PATH_CHARACTER
 from test_path_containment import resolving_as_python_312
 from tree_reader import TreeReader
 
@@ -421,6 +422,46 @@ class MemoryAuditTests(unittest.TestCase):
             for item in self.by_file(self.run_audit())["paths.md"]["cited_paths"]
         }
         self.assertEqual({"docs/guide.md": (True, None), "docs/removed.md": (False, None)}, cited)
+
+    def test_a_cited_path_is_read_with_every_character_prose_paths_gives_a_path_but_tilde(self) -> None:
+        # A name may hold `+`, `&`, `%`, and `@` past its start as prose_paths gives a path, and `(`, `)`, and a space;
+        # a `~` past a path's start, and a character prose ends or joins words with, are stated limits.
+        write(self.repo / "src" / "c++" / "here.cpp", "Here.\n")
+        write(
+            self.memory_dir / "paths.md",
+            memory(
+                "paths",
+                "See `src/c++/a.cpp`, `docs/Q&A.md`, `docs/50%.md`, `docs/a@b.md`, `docs/notes (old).md`, "
+                "`src/c++/here.cpp`, and `docs/x-y_z.md`, not `docs/RUNNER~1/a.md`, `docs/a'b.md`, `docs/a=b.md`, "
+                "`docs/a;b.md`, `docs/a,b.md`, `docs/a!b.md`, or `docs/$name.md`.",
+            ),
+        )
+        cited = {
+            item["path"]: (item["exists"], item["unreadable"])
+            for item in self.by_file(self.run_audit())["paths.md"]["cited_paths"]
+        }
+        self.assertEqual(
+            {
+                "src/c++/a.cpp": (False, None),
+                "docs/Q&A.md": (False, None),
+                "docs/50%.md": (False, None),
+                "docs/a@b.md": (False, None),
+                "docs/notes (old).md": (False, None),
+                "src/c++/here.cpp": (True, None),
+                "docs/x-y_z.md": (False, None),
+            },
+            cited,
+        )
+
+    def test_a_cited_path_name_holds_each_path_character_of_prose_paths_but_a_separator_and_tilde(self) -> None:
+        # The name class is prose_paths' PATH_CHARACTER less `/`, `\`, and `~`, with `(`, `)`, and a space.
+        character = re.compile(PATH_CHARACTER)
+        name = re.compile(rf"^{memory_audit.PATH_NAME}$")
+        for code in range(0x250):
+            one = chr(code)
+            with self.subTest(character=hex(code)):
+                expected = (bool(character.fullmatch(one)) and one not in "/\\~") or one in "() "
+                self.assertEqual(expected, bool(name.match(one)))
 
     def test_a_cited_path_is_a_code_span_of_any_backtick_run(self) -> None:
         # changed: the single-backtick pattern this read before cited `and docs/guide.md` from between the
@@ -870,6 +911,56 @@ class MemoryAuditTests(unittest.TestCase):
             )
         self.assertEqual((1, f"FAILED Permission denied: {named}\n"), (code, stdout))
         self.assertFalse(report.exists(), "a failed audit writes no report")
+
+    def test_an_instruction_file_with_nothing_there_fails_the_audit_naming_it(self) -> None:
+        # A file the user names is one they expect the audit to read; measured as no file, every rule it holds would
+        # read as having no home yet.
+        rule = "Never name the object under test sut; derive the variable name from its class instead."
+        write(self.memory_dir / "sut.md", memory("sut", rule))
+        write(self.memory_dir / "MEMORY.md", "")
+        intended = write(self.root / "named" / "CLAUDE.md", f"- {rule}\n")
+        misspelled = self.root / "named" / "CLAUDE.mdd"
+        cases = {"a mistyped name": misspelled}
+        if sys.platform != "win32":  # a symbolic link to a file needs a privilege on Windows
+            nothing = self.root / "named" / "nothing.md"
+            nothing.symlink_to(self.root / "named" / "gone.md")
+            cases["a link to nothing"] = nothing
+        report = self.root / "report.json"
+        for name, named in cases.items():
+            with self.subTest(name):
+                code, stdout, _ = run_main(
+                    "audit",
+                    "--memory-dir",
+                    str(self.memory_dir),
+                    "--instructions",
+                    str(intended),
+                    "--instructions",
+                    str(named),
+                    "--output",
+                    str(report),
+                )
+                self.assertEqual((1, f"FAILED instruction file not found: {named}\n"), (code, stdout))
+                self.assertFalse(report.exists(), "a failed audit writes no report")
+        code, stdout, _ = run_main(
+            "audit", "--memory-dir", str(self.memory_dir), "--instructions", str(intended), "--output", str(report)
+        )
+        self.assertEqual((0, f"REPORT {report}\n"), (code, stdout))
+        overlaps = json.loads(report.read_text("utf-8"))["memories"][0]["overlaps"]
+        self.assertEqual([str(intended)], [overlap["file"] for overlap in overlaps], "the named file is measured")
+
+    def test_an_instruction_file_whose_stat_fails_fails_the_audit_rather_than_reading_as_missing(self) -> None:
+        write(self.memory_dir / "sut.md", memory("sut", "Kept body."))
+        write(self.memory_dir / "MEMORY.md", "")
+        named = self.root / "named" / "CLAUDE.md"
+        real = Path.stat
+
+        def stat(path: Path, *arguments: Any, **keywords: Any) -> os.stat_result:
+            if path == named:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *arguments, **keywords)
+
+        with mock.patch.object(Path, "stat", stat), self.assertRaises(PermissionError):
+            memory_audit.audit(self.memory_dir, None, [named])
 
     def test_a_folder_named_like_an_instruction_file_is_passed_over(self) -> None:
         rule = "Never name the object under test sut; derive the variable name from its class instead."
