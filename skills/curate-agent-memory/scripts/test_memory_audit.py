@@ -831,9 +831,16 @@ class MemoryAuditTests(unittest.TestCase):
     def test_a_memory_directory_or_repository_holding_dot_dot_is_read_as_the_folder_it_names(self) -> None:
         # The reader refuses a `..` that climbs above its tree, so each is made absolute, each `..` taken as text,
         # before a reader is bound to it: audit and reindex read the store, and audit the repository, as named.
+        # `links` leads elsewhere, to a folder beside a decoy store and repository, so a `..` taken physically after
+        # it would read the decoys.
         write(self.memory_dir / "kept.md", memory("kept", "Kept body."))
         write(self.memory_dir / "MEMORY.md", "- [Kept](kept.md) — hook\n")
-        (self.root / "links").mkdir()
+        elsewhere = self.root / "elsewhere"
+        write(elsewhere / "memory" / "decoy.md", memory("decoy", "Decoy body."))
+        write(elsewhere / "memory" / "MEMORY.md", "- [Decoy](decoy.md) — hook\n")
+        (elsewhere / "repo").mkdir()
+        (elsewhere / "deep").mkdir()
+        directory_link(self.root / "links", elsewhere / "deep")
         store = f"{(self.root / 'links').as_posix()}/../memory"
         repo = f"{(self.root / 'links').as_posix()}/../repo"
         output = self.root / "report.json"
@@ -2548,6 +2555,25 @@ class ResolveTests(unittest.TestCase):
                 self.assertTrue(result["exists"])
                 self.assertIn("main worktree", result["source"])
 
+    def test_a_repository_holding_dot_dot_is_resolved_as_the_folder_its_text_names(self) -> None:
+        # `links` leads elsewhere, beside a decoy repository and a decoy plain folder, so a `..` taken physically after
+        # it, as git and the operating system take it, would name the decoys.
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        for decoy in ("repo", "plain"):
+            (elsewhere / decoy).mkdir()
+            git("-C", str(elsewhere / decoy), "init", "-q", "-b", "main")
+        plain = self.root / "plain"
+        plain.mkdir()
+        directory_link(self.root / "links", elsewhere / "deep")
+        for name, named in {"a repository": self.repo, "a folder in no repository": plain}.items():
+            with self.subTest(name), mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.root)}):
+                spelled = f"{(self.root / 'links').as_posix()}/../{named.name}"
+                code, stdout, stderr = run_main("resolve", "--repo", spelled, "--home", str(self.home))
+                self.assertEqual((0, ""), (code, stderr), stdout)
+                (repo,) = [line.removeprefix("REPO ") for line in stdout.splitlines() if line.startswith("REPO ")]
+                self.assertEqual(named.resolve(), Path(repo).resolve())
+
     def test_missing_derived_directory_lists_candidates(self) -> None:
         other = self.home / ".claude" / "projects" / "C--elsewhere" / "memory"
         other.mkdir(parents=True)
@@ -3314,6 +3340,24 @@ class SkillSourceTests(unittest.TestCase):
         project = write(self.repo / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
         write(self.home / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
         self.assertEqual([f"SKILL_FILE {self.source_file}", f"SKILL_FILE {project}"], self.source("demo"))
+
+    def test_a_repository_holding_dot_dot_is_searched_as_the_folder_its_text_names(self) -> None:
+        # `links` leads elsewhere, beside a decoy repository with a project skill of the same name, so a `..` taken
+        # physically after it would name the decoy's.
+        project = write(self.repo / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
+        elsewhere = self.root / "elsewhere"
+        write(elsewhere / "repo" / ".claude" / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
+        (elsewhere / "deep").mkdir()
+        directory_link(self.root / "links", elsewhere / "deep")
+        spelled = f"{(self.root / 'links').as_posix()}/../repo"
+        with (
+            mock.patch.object(Path, "home", return_value=self.home),
+            mock.patch.object(skill_roots, "SKILLS_ROOT", self.skills_root),
+        ):
+            code, stdout, stderr = run_main("skill-source", "demo", "--repo", spelled, "--home", str(self.home))
+        self.assertEqual((0, ""), (code, stderr), stdout)
+        (found,) = [line.removeprefix("SKILL_FILE ") for line in stdout.splitlines()]
+        self.assertEqual(project.resolve(), Path(found).resolve())
 
     def test_without_home_the_home_folder_is_read(self) -> None:
         self.manifest(main=str(self.checkout))

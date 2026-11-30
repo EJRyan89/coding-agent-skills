@@ -1721,16 +1721,19 @@ def store_folder_reason(memory_dir: Path) -> str | None:
 
 
 def run(args: argparse.Namespace) -> tuple[int, list[str]]:
+    # A memory directory or a repository holding `..` is made absolute with each `..` taken as text, as a shell's cd
+    # takes it, before git, a reader, or a lookup below it is given it: the reader refuses a `..` that climbs above
+    # its tree, and git and the operating system would take a `..` after a link from where the link leads. Any other
+    # spelling is kept.
+    repo: Path | None = getattr(args, "repo", None)
+    if repo is not None and ".." in repo.parts:
+        args.repo = lexical_absolute(repo)
     if args.command == "resolve":
         return resolve_command(args)
     if args.command == "skill-source":
         return skill_source_lines(args)
-    # A memory directory, or audit's repository, holding `..` is made absolute with each `..` taken as text before a
-    # reader is bound to it, since the reader refuses a `..` that climbs above its tree; any other spelling is kept.
     if ".." in args.memory_dir.parts:
         args.memory_dir = lexical_absolute(args.memory_dir)
-    if args.command == "audit" and args.repo is not None and ".." in args.repo.parts:
-        args.repo = lexical_absolute(args.repo)
     if args.command == "audit" and args.output:
         projects = config_directory(absolute_home(), dict(os.environ)) / "projects"
         refused = output_refusal(args.output, args.memory_dir, projects)
