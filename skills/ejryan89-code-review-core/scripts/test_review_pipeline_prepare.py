@@ -510,7 +510,22 @@ class PrepareFixture(unittest.TestCase):
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
             result = rp.prepare(selector, config_path=self.config_path, services=self.services, **options)
-        return self.normalize(result), printed.getvalue()
+        return self.normalize(self.checked_prepared(result)), printed.getvalue()
+
+    def checked_prepared(self, state: Any) -> Any:
+        """`state` without its `prepared` hashes, once they are found to be the SHA-256 of every file the run holds but
+        its run.json, its snapshot, and its fixture repository, each read here; an inline run records none."""
+        if not isinstance(state, dict) or "prepared" not in state:
+            self.assertFalse(isinstance(state, dict) and state.get("dispatch") == "subagents", "a run records them")
+            return state
+        root = Path(state.get("run", self.run_dir))
+        expected = {
+            relative: hashlib.sha256((root / relative).read_bytes()).hexdigest()
+            for relative in self.files(root)
+            if relative != "run.json" and relative.split("/")[0] not in {"source", "repository"}
+        }
+        self.assertEqual(expected, state["prepared"])
+        return {key: value for key, value in state.items() if key != "prepared"}
 
     def taking(self, seconds: float, step: Callable[..., Any]) -> Callable[..., Any]:
         """`step` as a stand-in that advances prepare's phase timer by `seconds` before it runs."""
@@ -555,7 +570,8 @@ class PrepareFixture(unittest.TestCase):
         return sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
 
     def json_file(self, relative: str) -> Any:
-        return self.normalize(json.loads((self.run_dir / relative).read_text(encoding="utf-8")))
+        value = json.loads((self.run_dir / relative).read_text(encoding="utf-8"))
+        return self.normalize(self.checked_prepared(value) if relative == "run.json" else value)
 
     def text_file(self, relative: str) -> str:
         return str(self.normalize((self.run_dir / relative).read_text(encoding="utf-8")))
