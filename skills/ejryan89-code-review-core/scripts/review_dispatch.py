@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import json_reader
 import json_writer
+from atomic_file import replace_bytes
 from path_containment import resolved_path
 from path_keys import path_key
 from review_config import ConfigurationError, load_config
@@ -49,6 +51,7 @@ from review_run import (
     _inside,
     _is_copilot_host_run,
     _sha256,
+    accepted_result,
     load_run,
     mark_dispatched,
     run_dispatch,
@@ -144,15 +147,30 @@ def _materialized_hashes(state: RunState) -> dict[str, str]:
     return {**metadata["source_hashes"], **metadata.get("suite_profiles", {})}
 
 
-def role_errors(run: Path, state: RunState) -> dict[str, str]:
-    """Each role whose result is missing or invalid, with the reason."""
+def with_results(plan: dict[str, Any], results: Mapping[str, Path] | None) -> dict[str, Any]:
+    """`plan` with each role's result read from the path `results` names for it, as check's copy, instead of the file
+    its reviewer writes; `plan` itself when `results` is None."""
+    if results is None:
+        return plan
+    roles = [{**role, "result_file": str(results.get(role["id"], role["result_file"]))} for role in plan["roles"]]
+    return {**plan, "roles": roles}
+
+
+def read_plan(run: Path, results: Mapping[str, Path] | None = None) -> dict[str, Any]:
+    """A specialist run's plan, each role's result read from `results` where it names one."""
+    return with_results(read_json(run / "work" / "plan.json", maximum_bytes=64 * 1024 * 1024), results)
+
+
+def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None = None) -> dict[str, str]:
+    """Each role whose result is missing or invalid, with the reason, each result read from the path `results` names
+    for its role, by default the file its reviewer writes."""
     if state["kind"] != "entrypoint":
-        return check(read_json(run / "work" / "plan.json", maximum_bytes=64 * 1024 * 1024))
+        return check(read_plan(run, results))
     role = state["roles"][0]
     request = read_json(Path(state["request_path"]))
     try:
         result = validate_adapter_result(
-            read_json(Path(role["result_file"])),
+            read_json((results or {}).get(role["id"], Path(role["result_file"]))),
             expected_repository=request["repository"],
             expected_number=request["pull_number"],
             expected_head_sha=request["pull_request"]["head_sha"],
@@ -279,8 +297,10 @@ def unguarded_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[st
     return {role: reason for role in roles if role not in counted and not claimed(run, role)}
 
 
-def reviewer_seconds(state: RunState) -> dict[str, int]:
-    """Whole seconds from each role's dispatch to the last write of its result; untimed roles are left out.
+def reviewer_seconds(state: RunState, results: Mapping[str, Path] | None = None) -> dict[str, int]:
+    """Whole seconds from each role's dispatch to the last write of its result; untimed roles are left out. Each
+    result is dated at the path `results` names for its role, as finalize reads check's copy, which check dates as the
+    result it copied, so a reviewer that removes or rewrites its own file after check changes nothing.
 
     Windows dates a file from a coarser clock than the one dispatch reads, so a result written at once can carry an
     mtime a few milliseconds early: under a second early counts as zero. A second or more early is a result written
@@ -291,7 +311,7 @@ def reviewer_seconds(state: RunState) -> dict[str, int]:
         started = state.get("dispatched_at", {}).get(role["id"])
         if started is None:
             continue
-        elapsed = Path(role["result_file"]).stat().st_mtime - started
+        elapsed = (results or {}).get(role["id"], Path(role["result_file"])).stat().st_mtime - started
         if elapsed > -1:
             seconds[role["id"]] = max(0, round(elapsed))
     return seconds
@@ -359,9 +379,79 @@ def check_run(run: Path, services: Services | None = None) -> dict[str, Any]:
         return _check_roles(run, state)
 
 
+def take_results(state: RunState) -> dict[str, Path]:
+    """Copy each role's result, as it stands now, to the path check keeps it at, and name the path each role's result
+    is then judged at: its copy, or, for a result that is missing or not a file, its own path, so the reason given is
+    the one it always was, with any copy an earlier check left removed. The copy is judged rather than the file, so a
+    reviewer still writing after wait-reviewers reported it ready changes nothing check accepted or finalize records.
+    An inline run's results are its own session's, written before check and held by its seal, which a copy would
+    escape: each is judged as itself, and no copy is made."""
+    if run_dispatch(state) == "inline":
+        return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
+    paths: dict[str, Path] = {}
+    digests = state.setdefault("accepted", {})
+    for role in state["roles"]:
+        result, copy = Path(role["result_file"]), accepted_result(role)
+        try:
+            present = file_presence.is_present(result)
+        except file_presence.NotAFile:
+            present = False
+        if present:
+            status = result.stat()
+            data = result.read_bytes()
+            replace_bytes(copy, data)
+            # Dated as the result it copies, so a role's time is its reviewer's, not check's.
+            os.utime(copy, ns=(status.st_atime_ns, status.st_mtime_ns))
+            # The digest of the bytes written, so a copy rewritten before or after it is judged fails finalize: no
+            # guard holds a Codex subagent or the Copilot CLI host to its own result file.
+            digests[role["id"]] = hashlib.sha256(data).hexdigest()
+            paths[role["id"]] = copy
+        else:
+            copy.unlink(missing_ok=True)
+            digests.pop(role["id"], None)
+            paths[role["id"]] = result
+    return paths
+
+
+def checked_results(state: RunState) -> dict[str, Path]:
+    """The path finalize reads each role's result at: the copy check accepted, or, for a run no check copied, as one
+    checked by an earlier version, the result itself; once a check of this version ran, every role must have the
+    copy it accepted, matching its digest, so a role it set aside, or never accepted, is refused rather than read from
+    the file its reviewer writes. A copy it cannot stat raises, never reads as no copy. An inline run's results are
+    read as themselves, whatever stands at a copy's path: its seal, which finalize verifies first, holds each result,
+    and nothing holds a copy, which another run's inline role could write."""
+    if run_dispatch(state) == "inline":
+        return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
+    if "accepted" not in state:  # no check of this version copied this run's results
+        return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
+    digests = state["accepted"]
+    paths: dict[str, Path] = {}
+    for role in state["roles"]:
+        copy, digest = accepted_result(role), digests.get(role["id"])
+        if digest is None:
+            raise PipelineError(
+                f"{state['selector']} {role['id']}: check has accepted no result of this role; run check, and rerun "
+                "the role for any RETRY it prints"
+            )
+        if not file_presence.is_present(copy) or _sha256(copy) != digest:
+            raise PipelineError(
+                f"{state['selector']} {role['id']}: {copy}, the copy of its result check accepted, changed or is gone "
+                "since check; run check again"
+            )
+        paths[role["id"]] = copy
+    return paths
+
+
 def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     verify_reviewer(state)  # before any result counts
-    errors = role_errors(run, state)
+    results = take_results(state)
+    errors = role_errors(run, state, results)
+    if run_dispatch(state) != "inline":
+        # A result that appeared after take_results found none was judged as its reviewer may still write it, with no
+        # copy for finalize to read, so its role is set aside like any other result check cannot accept.
+        for role in state["roles"]:
+            if role["id"] not in errors and role["id"] not in state.get("accepted", {}):
+                errors[role["id"]] = "result file appeared while check ran, after it looked for one; rerun the role"
     errors.update(unguarded_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
     retry: list[RunRole] = []
     failed: dict[str, str] = {}
@@ -377,6 +467,8 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
             continue
         if seal is not None:
             seal["results"].pop(identity, None)  # set aside, so next-role hands the role out again
+        accepted_result(role).unlink(missing_ok=True)  # check's copy of a result it set aside
+        state.get("accepted", {}).pop(identity, None)
         if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
             result.replace(result.with_name(f"{result.name}.rejected-{state['attempts'][identity] + 1}"))
         if state["attempts"][identity] < MAX_RETRIES:

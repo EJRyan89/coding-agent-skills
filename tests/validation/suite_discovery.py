@@ -860,7 +860,8 @@ def pipe_race_problems(root: Path) -> list[str]:
     What it does not see: another reader that ends early, such as `read`, `sed q`, `awk` with `exit`, a loop that
     breaks, or a command that reads nothing; a reader in a `>(...)` substitution, which reads what its command
     writes rather than the pipe, in a script a file holds, as `bash script.sh` or `source` runs it, or behind a
-    wrapper not named here; `head --help` or `--version`; and pipefail turned off again. A command in a fed group
+    wrapper not named here; `head --help` or `--version`; a reader named by a glob or brace word, as `{grep,x} -q`,
+    which is read as no early-exit reader; and pipefail turned off again. A command in a fed group
     whose input is redirected from a file or a here-document is refused all the same, and a coprocess in a pipeline is
     read as a reader of the pipe, so `seq ... | coproc head -1` is reported as a race.
     """

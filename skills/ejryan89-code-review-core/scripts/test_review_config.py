@@ -22,6 +22,7 @@ import review_config
 import review_flags
 import review_records
 import review_run
+import skill_roots
 from executable_locator import RelativeEnvironmentPath
 from git_client import GitError, GitResult
 from review_config import (
@@ -146,6 +147,54 @@ class ConfigCommandTests(unittest.TestCase):
                         )
                         self.assertEqual(before, output.read_bytes())
                         self.assertEqual(original, candidate.read_bytes())
+
+    def skills_directories(self) -> tuple[Path, Path, Path]:
+        """The running skills' own directory and the two the deployer owns, each a folder of this test's."""
+        own, deployed, adapters = (self.root / name for name in ("source skills", "claude skills", "agents skills"))
+        for patcher in (
+            mock.patch.object(skill_roots, "SKILLS_ROOT", own),
+            mock.patch.object(skill_roots, "deployed_skill_roots", return_value=(deployed, adapters)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return own, deployed, adapters
+
+    def test_write_refuses_an_output_inside_a_skills_directory_and_writes_nothing(self) -> None:
+        candidate = self.write_json("candidate.json", valid_config())
+        for root in self.skills_directories():
+            output = root / "review-prs" / "config.json"
+            with self.subTest(root=root):
+                self.assertEqual(
+                    (
+                        1,
+                        f"FAILED {output} is inside the skills directory {root}; write the configuration outside "
+                        "every skills directory\n",
+                        "",
+                    ),
+                    self.run_main("write", str(candidate), "--output", str(output)),
+                )
+                self.assertFalse(root.exists())
+
+    def test_a_configured_folder_or_file_inside_a_skills_directory_is_refused_by_validate_and_write(self) -> None:
+        output = self.root / "config.json"
+        for root in self.skills_directories():
+            for field in ("archive_root", "local_mirror_root", "summary_root", "dashboard_file"):
+                inside = str(root / "review-prs" / field)
+                candidate = self.write_json("candidate.json", {**valid_config(), field: inside})
+                refusal = f"FAILED {field} {inside} is inside the skills directory {root}; configure another\n"
+                with self.subTest(root=root, field=field):
+                    self.assertEqual((1, refusal, ""), self.run_main("validate", str(candidate)))
+                    self.assertEqual((1, refusal, ""), self.run_main("write", str(candidate), "--output", str(output)))
+                    self.assertFalse(output.exists())
+                    self.assertFalse(root.exists())
+
+    def test_a_configured_path_is_refused_where_no_skills_directory_can_be_found(self) -> None:
+        candidate = self.write_json("candidate.json", valid_config())
+        unfound = RelativeEnvironmentPath("HOME", "home")
+        with mock.patch.object(skill_roots, "deployed_skill_roots", side_effect=unfound):
+            code, out, err = self.run_main("validate", str(candidate))
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith("FAILED archive_root cannot be checked against the skills directories: "), out)
 
     def test_write_names_the_config_it_wrote(self) -> None:
         candidate = self.write_json("candidate.json", valid_config())

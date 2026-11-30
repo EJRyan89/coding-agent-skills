@@ -2671,11 +2671,15 @@ def simple_command_programs(command: Simple) -> list[tuple[int, list[str]]]:
 
 def command_programs(command: Simple, words: list[str]) -> list[tuple[int, list[str]]]:
     """Each program a simple command runs, given its words from its program's name, as `bash_programs` reads it, and
-    each the action a trap sets runs, read as eval's script is, a part only running settles as one word; a wrapper
-    whose program no literal names, and a -c script that is UNREAD_PART alone, run none this can see."""
+    each the action a trap sets runs, read as eval's script is, a part only running settles as one word; a -c script
+    that is UNREAD_PART alone runs none this can see. A program command_wrappers.unwrapped cannot read is named by
+    its one UNREAD_PROGRAM word, as `<unread> timeout --sig` or `<unread> source runs a file's commands`, after which
+    nothing more is read."""
     found: list[tuple[int, list[str]]] = []
     while words:
         found.append((command.line, words))
+        if words[0].startswith(command_wrappers.UNREAD_PROGRAM):
+            break
         head, rest = words[0], words[1:]
         name = command_wrappers.bash_program(head)
         if head == "eval":
@@ -2689,8 +2693,6 @@ def command_programs(command: Simple, words: list[str]) -> list[tuple[int, list[
                 return found
             return found + [(command.line, inner) for _, inner in bash_programs(rest[index])]
         words = command_wrappers.unwrapped([name, *rest])
-        if words and words[0].startswith(command_wrappers.UNREAD_PROGRAM):
-            break
     return found
 
 

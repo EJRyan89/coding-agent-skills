@@ -24,8 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import check_provenance
+import command_wrappers
 import dotnet_solution
 import exit_constants
+import git_subcommands
 import markdown_sections
 import powershell_commands
 import skill_inventory
@@ -1386,6 +1388,26 @@ class ScanTests(TemporaryTestCase):
                 code, lines, error = run("scan", str(skill))
                 self.assertEqual(0, code, error)
                 self.assertNotIn("shell-file-command", " ".join(lines))
+
+    def test_a_program_no_reader_reads_is_named_among_the_programs_a_command_runs(self) -> None:
+        # A wrapper option the table does not settle, or a builtin's use that runs text no reader reads, leaves its
+        # program unread, so the reader names it by its UNREAD_PROGRAM word rather than passing it; a glob or brace
+        # program's word ends with the marker for a part only running settles.
+        unread = command_wrappers.UNREAD_PROGRAM
+        self.assertEqual(
+            [
+                (1, ["timeout", "--sig", "TERM", "5", "git", "push"]),
+                (1, [f"{unread}timeout --sig"]),
+                (2, ["source", "lib.sh"]),
+                (2, [f"{unread}source runs a file's commands"]),
+                (3, [f"{{git,x}}{git_subcommands.UNREAD_PART}glob%", "push"]),
+                (4, ["timeout", "--signal", "TERM", "5", "git", "push"]),
+                (4, ["git", "push"]),
+            ],
+            skill_inventory.bash_programs(
+                "timeout --sig TERM 5 git push\nsource lib.sh\n{git,x} push\ntimeout --signal TERM 5 git push\n"
+            ),
+        )
 
     def test_a_shell_whose_script_is_missing_or_unsettled_runs_no_file_command(self) -> None:
         # The script `bash -c` runs is a substitution's output, or none at all, so no command in it can be read; the
@@ -3184,6 +3206,41 @@ class RuntimeSupportTests(SourceTreeTestCase):
             ["RUNTIME_NEEDS sandbox-network git $sub scripts/update.sh", "RUNTIME_OVERCLAIMED codex sandbox-network"],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
+
+    def test_full_on_codex_for_a_git_command_no_reader_reads_is_overclaimed(self) -> None:
+        # A program no reader reads may be git running any subcommand, and so may a glob or brace word, which Bash
+        # makes other words of; the nearest forms each reader reads give the subcommand they name.
+        skill = self.skill("Body.\n", self.full())
+        for text in (
+            "timeout --sig TERM 5 git push",
+            "source lib.sh",
+            "declare -a a='($(git push))'",
+            'env "$tool" push',
+            "git {push,x}",
+            "git pu?h",
+            "{git,x} push",
+            "read a['$(git push)'] <<< 1",
+            "n=b; declare -a \"$n\"='($(git push) 1)'",
+        ):
+            with self.subTest(text=text):
+                write(skill.parent / "scripts" / "update.sh", f"{text}\n")
+                self.assertEqual(
+                    [
+                        "RUNTIME_NEEDS sandbox-network git <value> scripts/update.sh",
+                        "RUNTIME_OVERCLAIMED codex sandbox-network",
+                    ],
+                    [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
+                )
+        for text in (
+            "timeout --signal TERM 5 git status",
+            "env git status",
+            "declare -a a=(1 2)",
+            "f() { local re='(^|/)x$'; }",
+            "readonly PATTERN='(feat|fix)'",
+        ):
+            with self.subTest(text=text):
+                write(skill.parent / "scripts" / "update.sh", f"{text}\n")
+                self.assertEqual([], [line for line in self.runtime(skill) if line.startswith("RUNTIME_OVERCLAIMED")])
 
     def test_a_powershell_script_pwsh_cannot_read_fails_the_runtime_derivation(self) -> None:
         skill = self.skill("Body.\n", self.full())

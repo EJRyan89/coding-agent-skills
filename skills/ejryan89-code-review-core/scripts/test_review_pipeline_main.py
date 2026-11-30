@@ -5,6 +5,7 @@ Every function main calls is replaced by a recording stub, so these tests exerci
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import shutil
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import review_batches
 import review_dispatch
+import review_io
 import review_pipeline as rp
 import review_run
 from github_client import GitHubError
@@ -659,20 +661,22 @@ class PrepareTests(RunListCase):
                     self.run_main("prepare", "--pull", "example/app#3", "--pull", "example/app#5"),
                 )
 
-    def test_an_unexpected_error_escapes(self) -> None:
-        error = RuntimeError("bug")
+    def test_an_unexpected_error_fails_only_its_pull_request_naming_its_type(self) -> None:
+        # Escaping, it would leave the group pending, and a later call would meet it again without end.
         self.stub(
             "prepare",
             effect=by_first_argument(
                 {
-                    "example/app#3": error,
+                    "example/app#3": RuntimeError("bug"),
                     "example/app#5": {"status": "skip", "selector": "example/app#5", "reason": "x"},
                 }
             ),
         )
-        with self.assertRaises(RuntimeError) as caught:
-            self.run_main("prepare", "--pull", "example/app#3", "--pull", "example/app#5")
-        self.assertIs(error, caught.exception)
+        self.assertEqual(
+            (1, "FAILED example/app#3 RuntimeError: bug\nSKIP example/app#5 x\n" + self.runs_line(), ""),
+            self.run_main("prepare", "--pull", "example/app#3", "--pull", "example/app#5"),
+        )
+        self.assertEqual([], self.listed()["pending"])
 
     def test_an_expected_error_while_marking_fails_only_its_pull_request(self) -> None:
         self.stub(
@@ -732,13 +736,15 @@ class PrepareTests(RunListCase):
         )
         self.assertEqual([((Path("run three"),), {})], removed.calls)
 
-    def test_an_unexpected_marking_error_escapes(self) -> None:
+    def test_an_unexpected_marking_error_removes_its_unpublished_run_and_escapes(self) -> None:
         error = RuntimeError("bug")
         self.stub("prepare", ready("example/app#3", "run three"))
         self.stub("mark_dispatched", effect=raising(error))
+        removed = self.stub("remove_run")
         with self.assertRaises(RuntimeError) as caught:
             self.run_main("prepare", "--pull", "example/app#3")
         self.assertIs(error, caught.exception)
+        self.assertEqual([((Path("run three"),), {"ignore_errors": True})], removed.calls)
 
     def test_a_malformed_selector_is_not_a_duplicate(self) -> None:
         prepare = self.stub(
@@ -802,7 +808,7 @@ class PrepareTests(RunListCase):
         self.assertEqual((0, self.runs_line(), ""), self.run_main("prepare", "--runs", str(self.run_list)))
         self.assertEqual([], prepare.calls)
 
-    def test_the_run_list_drops_a_group_before_preparing_it(self) -> None:
+    def test_the_run_list_keeps_a_group_pending_while_it_is_prepared_and_drops_its_failures_after(self) -> None:
         seen: list[list[dict[str, str]]] = []
 
         def prepare(selector: str, **_: Any) -> dict[str, Any]:
@@ -816,9 +822,209 @@ class PrepareTests(RunListCase):
         self.assertEqual(
             "".join(f"FAILED example/app#{number} gh down\n" for number in range(1, 5)) + self.runs_line(1), out
         )
-        # A call stopped mid-group never prepares that group again: the list already moved past it.
-        self.assertEqual([[{"kind": "pull", "target": "example/app#5"}]] * 4, seen)
+        # A call stopped mid-group leaves the group pending, so unfinalized reports it and a later call prepares it.
+        every = [{"kind": "pull", "target": f"example/app#{number}"} for number in range(1, 6)]
+        self.assertEqual([every] * 4, seen)
         self.assertEqual([], self.listed()["runs"], "a failed pull request publishes no run")
+        self.assertEqual(every[4:], self.listed()["pending"], "a failed pull request is reported, not left pending")
+
+    def failing_second_write(self, error: BaseException) -> list[Path]:
+        """Make the run list's second write, the first run's record, raise `error`; returns the paths written."""
+        real_write = review_io.atomic_write_json
+        writes: list[Path] = []
+
+        def write(path: Path, value: Any, **options: Any) -> None:
+            writes.append(path)
+            if len(writes) == 2:
+                raise error
+            real_write(path, value, **options)
+
+        self.stub("atomic_write_json", effect=write)
+        return writes
+
+    def test_a_run_list_write_that_fails_part_way_leaves_every_unrecorded_pull_request_pending(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        self.failing_second_write(OSError(errno.ENOSPC, "No space left on device", str(self.run_list)))
+        code, out, _ = self.run_main("prepare", "--pull", "example/app#1", "--pull", "example/app#2")
+        self.assertEqual(1, code)
+        # The run that could not be recorded is never printed as ready, and is removed, since no list names it; the
+        # RUNS line is still the last, counting what the list holds. OSError names the file by its repr, which doubles
+        # each backslash of a Windows path.
+        self.assertEqual(
+            f"FAILED [Errno 28] No space left on device: {str(self.run_list)!r}\n{self.runs_line(2)}",
+            out,
+        )
+        # The second run, prepared but never published, is removed too: no list would name it.
+        self.assertEqual([((Path("run 1"),), {}), ((Path("run 2"),), {"ignore_errors": True})], removed.calls)
+        pending = [{"kind": "pull", "target": "example/app#1"}, {"kind": "pull", "target": "example/app#2"}]
+        self.assertEqual((pending, []), (self.listed()["pending"], self.listed()["runs"]))
+        self.assertEqual(
+            (1, "UNPREPARED example/app#1\nUNPREPARED example/app#2\n", ""),
+            self.run_main("unfinalized", "--runs", str(self.run_list)),
+        )
+
+    def test_every_run_a_group_prepared_after_a_record_that_failed_is_removed(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        self.failing_second_write(OSError(errno.ENOSPC, "No space left on device"))
+        arguments = [part for number in range(1, 4) for part in ("--pull", f"example/app#{number}")]
+        code, out, _ = self.run_main("prepare", *arguments)
+        self.assertEqual((1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(3)}"), (code, out))
+        self.assertEqual(
+            [((Path("run 1"),), {}), *(((Path(f"run {number}"),), {"ignore_errors": True}) for number in (2, 3))],
+            removed.calls,
+        )
+
+    def test_the_cleanup_after_a_failed_record_passes_over_failed_and_skipped_outcomes(self) -> None:
+        # A failed pull request has no result and a skipped one no run: only the two prepared runs are removed, and
+        # the record's failure is the one the call ends with.
+        def prepare(selector: str, **_: Any) -> dict[str, Any]:
+            if selector == "example/app#2":
+                raise GitHubError("gh down")
+            if selector == "example/app#3":
+                return {"status": "skip", "selector": selector, "reason": "already reviewed"}
+            return ready(selector, f"run {selector[-1]}")
+
+        self.stub("prepare", effect=prepare)
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        self.failing_second_write(OSError(errno.ENOSPC, "No space left on device"))
+        arguments = [part for number in range(1, 5) for part in ("--pull", f"example/app#{number}")]
+        code, out, _ = self.run_main("prepare", *arguments)
+        self.assertEqual((1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(4)}"), (code, out))
+        self.assertEqual([((Path("run 1"),), {}), ((Path("run 4"),), {"ignore_errors": True})], removed.calls)
+
+    def test_a_prepare_of_an_existing_list_leaves_it_unwritten_until_a_run_is_recorded(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: {"status": "skip", "selector": selector, "reason": "x"})
+        arguments = [part for number in range(1, 7) for part in ("--pull", f"example/app#{number}")]
+        self.assertEqual(0, self.run_main("prepare", *arguments)[0])
+        writes = self.failing_second_write(OSError(errno.EACCES, "Permission denied"))
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        self.stub("remove_run")
+        code, out, _ = self.run_main("prepare", "--runs", str(self.run_list))
+        # The first write is the first run's record, which succeeds; the second fails, and RUNS is still printed.
+        self.assertEqual(2, len(writes))
+        self.assertEqual(1, code)
+        self.assertTrue(out.endswith(f"FAILED [Errno 13] Permission denied\n{self.runs_line(1)}"), out)
+
+    def test_an_unexpected_error_after_a_run_is_recorded_still_prints_the_runs_line(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("remove_run")
+
+        def mark(run: Path) -> None:
+            if run == Path("run 2"):
+                raise RuntimeError("bug")
+
+        self.stub("mark_dispatched", effect=mark)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(RuntimeError):
+            rp.main(["prepare", "--pull", "example/app#1", "--pull", "example/app#2"], services=SERVICES)
+        # run_main prints the bug's own FAILED line after this; the list names the recorded run.
+        self.assertTrue(out.getvalue().endswith(self.runs_line(1)), out.getvalue())
+        self.assertEqual(["example/app#1"], [entry["selector"] for entry in self.listed()["runs"]])
+
+    def test_an_interruption_during_a_record_removes_its_run_and_every_later_one(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        self.failing_second_write(KeyboardInterrupt())
+        output = self.interrupted("--pull", "example/app#1", "--pull", "example/app#2")
+        self.assertEqual(f"FAILED interrupted\n{self.runs_line(2)}", output)
+        self.assertEqual(
+            [((Path("run 1"),), {"ignore_errors": True}), ((Path("run 2"),), {"ignore_errors": True})], removed.calls
+        )
+
+    def test_an_unrecorded_run_that_cannot_be_removed_is_named_with_the_write_that_failed(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        self.stub("remove_run", effect=lambda run: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")))
+        self.failing_second_write(OSError(errno.ENOSPC, "No space left on device"))
+        code, out, _ = self.run_main("prepare", "--pull", "example/app#1")
+        self.assertEqual(1, code)
+        self.assertEqual(
+            "FAILED [Errno 28] No space left on device; unrecorded run run 1 could not be removed ([Errno 13] denied); "
+            f"inspect or delete it.\n{self.runs_line(1)}",
+            out,
+        )
+
+    def test_an_unexpected_error_while_recording_removes_the_run_it_could_not_record_and_escapes(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        error = LookupError("no such key")
+        self.failing_second_write(error)
+        with self.assertRaises(LookupError) as caught:
+            self.run_main("prepare", "--pull", "example/app#1")
+        self.assertIs(error, caught.exception)
+        self.assertEqual([((Path("run 1"),), {})], removed.calls)
+
+    def test_a_pull_request_whose_preparation_raises_unexpectedly_fails_alone_and_leaves_the_list(self) -> None:
+        def prepare(selector: str, **_: Any) -> dict[str, Any]:
+            if selector == "example/app#1":
+                raise ZeroDivisionError("division by zero")
+            return ready(selector, f"run {selector[-1]}")
+
+        self.stub("prepare", effect=prepare)
+        self.stub("mark_dispatched")
+        code, out, _ = self.run_main("prepare", "--pull", "example/app#1", "--pull", "example/app#2")
+        self.assertEqual(1, code)
+        self.assertEqual("FAILED example/app#1 ZeroDivisionError: division by zero", out.splitlines()[0])
+        self.assertTrue(out.endswith(self.runs_line()), out)
+        # It is reported and dropped, so a later call never meets it again and `pending` reaches 0.
+        self.assertEqual([], self.listed()["pending"])
+        self.assertEqual(["example/app#2"], [entry["selector"] for entry in self.listed()["runs"]])
+
+    def interrupted(self, *arguments: str) -> str:
+        """What an interrupted prepare printed; it exits as run_main exits on Ctrl+C."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as raised:
+            rp.main(["prepare", *arguments], services=SERVICES)
+        self.assertEqual(130, raised.exception.code)
+        return out.getvalue()
+
+    def test_a_call_stopped_while_preparing_leaves_its_group_pending_and_each_recorded_run_listed(self) -> None:
+        selectors = [f"example/app#{number}" for number in range(1, 9)]
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        arguments = [part for selector in selectors for part in ("--pull", selector)]
+        code, out, _ = self.run_main("prepare", *arguments)
+        self.assertEqual((0, self.runs_line(4)), (code, out[-len(self.runs_line(4)) :]))
+
+        def stopped(selector: str, **_: Any) -> dict[str, Any]:
+            raise KeyboardInterrupt
+
+        self.stub("prepare", effect=stopped)
+        self.assertEqual(f"FAILED interrupted\n{self.runs_line(4)}", self.interrupted("--runs", str(self.run_list)))
+        self.assertEqual([{"kind": "pull", "target": selector} for selector in selectors[4:]], self.listed()["pending"])
+        self.assertEqual(selectors[:4], [entry["selector"] for entry in self.listed()["runs"]])
+        self.stub("unfinalized_selector")  # the first group's runs are finalized
+        self.assertEqual(
+            (1, "".join(f"UNPREPARED {selector}\n" for selector in selectors[4:]), ""),
+            self.run_main("unfinalized", "--runs", str(self.run_list)),
+        )
+
+    def test_a_run_stopped_after_its_record_keeps_the_runs_recorded_before_it(self) -> None:
+        self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        marked: list[Path] = []
+
+        def mark(run: Path) -> None:
+            marked.append(run)
+            if len(marked) == 2:
+                raise KeyboardInterrupt
+
+        self.stub("mark_dispatched", effect=mark)
+        removed = self.stub("remove_run")
+        lines = self.interrupted("--pull", "example/app#1", "--pull", "example/app#2").splitlines()
+        self.assertEqual([((Path("run 2"),), {"ignore_errors": True})], removed.calls, "the unpublished run")
+        # The recorded run's lines, then the interruption, then the RUNS line, last.
+        self.assertEqual("RUN example/app#1 run 1", lines[0])
+        self.assertEqual(["FAILED interrupted", self.runs_line(1).rstrip("\n")], lines[-2:])
+        self.assertEqual([{"kind": "pull", "target": "example/app#2"}], self.listed()["pending"])
+        self.assertEqual([{"run": "run 1", "selector": "example/app#1", "status": "published"}], self.listed()["runs"])
 
     def test_a_batch_file_is_prepared_in_the_order_enumerate_printed_it(self) -> None:
         batch = self.directory / "batch.json"
