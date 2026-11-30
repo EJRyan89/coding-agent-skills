@@ -481,6 +481,22 @@ def test_a_changelog_s_own_text_reaches_the_summary_as_literal_text_on_one_line(
         assert live not in text
 
 
+def test_a_heading_a_sample_row_and_a_page_line_are_written_through_markdown_line() -> None:
+    # The exact bytes each writes, so a site that stopped encoding would fail here and not only once rendered.
+    facts = [
+        Fact("CHANGELOG", ("codex", "0.163.0", "0.164.0", "0", "0")),
+        Fact("SAMPLE_BEHIND", ("codex", "codex/<!-- x.txt", "0.163.0", "0.164.0")),
+        Fact("MOVED", ("https://example.com/a", "https://example.com/[x](y) @user")),
+    ]
+    text = watch.summary(facts)
+    assert "\n### codex: releases after 0&#46;163&#46;0, up to 0&#46;164&#46;0\n" in text
+    assert "\n| codex | codex&#47;&lt;&#33;&#45;&#45; x&#46;txt | 0&#46;163&#46;0 | 0&#46;164&#46;0 |\n" in text
+    assert (
+        "\n- MOVED https&#58;&#47;&#47;example&#46;com&#47;a "
+        "https&#58;&#47;&#47;example&#46;com&#47;&#91;x&#93;&#40;y&#41; &#64;user\n"
+    ) in text
+
+
 def test_the_line_for_no_watched_entry_is_pinned_once() -> None:
     # The one pin of the constant's text; every other test takes it from the constant.
     assert watch.NO_WATCHED_ENTRY == "No entry read mentions a watched term."

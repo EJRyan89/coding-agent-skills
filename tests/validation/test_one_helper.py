@@ -1637,6 +1637,13 @@ REFUSED_ESCAPES = {
     ),
     "sub imported from re": 'from re import sub\n\n\ndef cell(text):\n    return sub("[|]", "&#124;", text)\n',
     "re.subn's replacement": 'import re\n\n\ndef cell(text):\n    return re.subn("[|]", "\\\\|", text)[0]\n',
+    "a compiled pattern's subn": (
+        'import re\n\nPIPE = re.compile("[|]")\n\n\ndef cell(text):\n    return PIPE.subn("&#124;", text)[0]\n'
+    ),
+    "a compiled pattern's sub by keyword": (
+        'import re\n\nPIPE = re.compile("[|]")\n\n\ndef cell(text):\n    return PIPE.sub(repl="\\\\|", string=text)\n'
+    ),
+    "re.sub under an alias": 'import re as regex\n\n\ndef cell(text):\n    return regex.sub("[|]", "&#124;", text)\n',
     "a compiled pattern's sub": (
         'import re\n\nPIPE = re.compile("[|]")\n\n\ndef cell(text):\n    return PIPE.sub("&#124;", text)\n'
     ),
@@ -1734,6 +1741,16 @@ class MarkdownEscapeTests(unittest.TestCase):
             # A replacement given through a local name or a call's result is not read.
             "a local name": 'def cell(text):\n    pipe = "&#124;"\n    return text.replace("|", pipe)\n',
             "a call's result": 'def cell(text):\n    return text.replace("|", "&#{};".format(124))\n',
+            # A replacement built by an operator or an f-string's filled-in name is not read.
+            "a % format": 'def cell(text):\n    return text.replace("|", "&#%d;" % 124)\n',
+            "a + join": 'def cell(text):\n    return text.replace("|", "\\\\" + "|")\n',
+            "an f-string's filled-in name": (
+                'PIPE = "&#124;"\n\n\ndef cell(text):\n    return text.replace("|", f"{PIPE}")\n'
+            ),
+            # A mapping given to maketrans or translate through a name, a module-level one included, is not read.
+            "a mapping through a module-level name": (
+                'TABLE = {"|": "&#124;"}\n\n\ndef cell(text):\n    return text.translate(str.maketrans(TABLE))\n'
+            ),
             # A function given as the replacement, other than a lambda, is not read.
             "a named function": (
                 'import re\n\n\ndef entity(m):\n    return f"&#{ord(m[0])};"\n\n\n'

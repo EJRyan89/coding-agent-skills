@@ -193,6 +193,9 @@ tests/validation/test_one_helper.py shows:
 - A named character reference, as `&lt;`, which an HTML or XML writer writes too, is not read.
 - An escape built outside a replacement, as a join of each character's entity, is not read.
 - A replacement given through a local name, a call's result, or a function other than a lambda is not read.
+- A replacement built by an operator or an f-string's filled-in name, as `"&#%d;" % 124`, `"\\\\" + "|"`, or
+  `f"{PIPE}"`, is not read.
+- A mapping given to a `maketrans` or `translate` method through a name, a module-level one included, is not read.
 - A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
 """
 
