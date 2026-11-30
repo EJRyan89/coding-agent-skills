@@ -1648,7 +1648,12 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         # Read as gone, the other reviewer's claim would be deleted, and its next call denied as a first one.
         self.claims.mkdir()
         live = self.claims / "a000000000000000f.json"
-        live.write_text(json.dumps({"run": str(self.other_run), "role": "csharp-review"}), encoding="utf-8")
+        live.write_text(
+            json.dumps(
+                {"run": str(self.other_run), "role": "csharp-review", "prompt": self.prompt(run=self.other_run)}
+            ),
+            encoding="utf-8",
+        )
         with hidden_for_a_moment(self.other_run / "run.json", 2) as waits:
             self.claim()
         self.assertEqual(BACK_OFF[:2], waits)
@@ -1661,7 +1666,11 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         gone = [self.root / f"code-review-run-gone-{index}" for index in range(40)]
         for index, run in enumerate(gone):
             claim = self.claims / f"a{index:016x}.json"
-            claim.write_text(json.dumps({"run": str(run), "role": "csharp-review"}), encoding="utf-8")
+            claim.write_text(
+                json.dumps({"run": str(run), "role": "csharp-review", "prompt": self.prompt(run=run)}),
+                encoding="utf-8",
+            )
+        self.assertEqual(len(gone), len(list(self.claims.glob("a*.json"))), "each planted claim is there to prune")
         with hidden_for_a_moment(gone[0] / "run.json", None) as waits:
             self.claim()
         self.assertEqual([], waits)
@@ -1674,7 +1683,11 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         not_a_run = self.root / "code-review-run-file"
         not_a_run.write_text("", encoding="utf-8")
         stale = self.claims / "a000000000000000f.json"
-        stale.write_text(json.dumps({"run": str(not_a_run), "role": "csharp-review"}), encoding="utf-8")
+        stale.write_text(
+            json.dumps({"run": str(not_a_run), "role": "csharp-review", "prompt": self.prompt(run=not_a_run)}),
+            encoding="utf-8",
+        )
+        self.assertTrue(stale.is_file(), "the planted claim is there to prune")
         with hidden_for_a_moment(not_a_run / "run.json", None) as waits:
             self.claim()
         self.assertEqual([], waits)
@@ -1683,7 +1696,12 @@ class RunFileReplacedForAMomentTests(GuardFixture):
     def test_a_claim_whose_run_json_is_missing_throughout_is_pruned_once_the_back_off_is_spent(self) -> None:
         self.claims.mkdir()
         stale = self.claims / "a000000000000000f.json"
-        stale.write_text(json.dumps({"run": str(self.other_run), "role": "csharp-review"}), encoding="utf-8")
+        stale.write_text(
+            json.dumps(
+                {"run": str(self.other_run), "role": "csharp-review", "prompt": self.prompt(run=self.other_run)}
+            ),
+            encoding="utf-8",
+        )
         with hidden_for_a_moment(self.other_run / "run.json", None) as waits:
             self.claim()
         self.assertEqual(BACK_OFF, waits)
