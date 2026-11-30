@@ -1156,7 +1156,9 @@ class NameClaimTests(unittest.TestCase):
         subprocess.run([*git, "add", "-A"], check=True)
         identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
         subprocess.run([*git, *identity, "commit", "-q", "-m", "x"], check=True)
-        commit = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        commit = subprocess.run(
+            [*git, "rev-parse", "HEAD"], check=True, capture_output=True, encoding="utf-8"
+        ).stdout.strip()
         source = root / "source"
         review_runtime.materialize_source_snapshot(checkout, "owner/repo", commit, source, upfront=lambda path: False)
         with mock.patch.object(
