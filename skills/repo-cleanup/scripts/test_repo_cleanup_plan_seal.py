@@ -242,6 +242,14 @@ class PlanSealTests(Fixture):
         link = elsewhere / "link.json"
         link.symlink_to(self.plan_file)
         self.assert_refused(link, LINKED + "plan as; name the file itself, at the path the sweep printed")
+        # A trailing separator makes lstat follow the link, while the read and the save open the link itself.
+        for spelled in (f"{link}{os.sep}", f"{link}{os.sep}."):
+            with self.subTest(spelled=spelled):
+                code, lines = self.invoke("delete-local", "--plan", spelled, "--branch", "scratch")
+                self.assertEqual(1, code, lines)
+                self.assertEqual(1, len(lines), lines)
+                self.assertTrue(lines[0].startswith(f"FAILED\t{spelled} {LINKED}plan as"), lines)
+        self.assert_untouched()
         self.assertTrue(link.is_symlink(), "the refused commands left the link a link")
         self.assertEqual(self.swept, self.plan_file.read_bytes())
         code, lines = self.invoke("delete-local", "--plan", str(self.plan_file), "--branch", "scratch")

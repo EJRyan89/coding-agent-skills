@@ -952,9 +952,10 @@ def refuse_link(path: str | Path, what: str) -> None:
     seal is named by the file the link resolves to, but a save replaces the link itself, so the seal and the bytes it
     seals would part. A link to a folder above it is followed by both alike, so only the file's own name is judged. A
     path with nothing there passes, for the save that makes it or the read that refuses it as unreadable; one whose
-    metadata cannot be read is refused."""
+    metadata cannot be read is refused. The path is judged as `Path` spells it, the form the read and the save open,
+    so a trailing separator, which makes `lstat` follow a link and answer that no folder is there, hides none."""
     try:
-        linked = is_link_or_junction(path)
+        linked = is_link_or_junction(Path(path))
     except file_presence.ABSENT:
         return
     except OSError as exc:
