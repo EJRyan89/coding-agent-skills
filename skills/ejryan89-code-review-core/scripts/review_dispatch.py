@@ -175,9 +175,12 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
         return check(read_plan(run, results))
     role = state["roles"][0]
     request = read_json(Path(state["request_path"]))
+    value, unread = _entrypoint_result(role["id"], results.get(role["id"], Path(role["result_file"])))
+    if unread is not None:
+        return {role["id"]: unread}
     try:
         result = validate_adapter_result(
-            read_json(results.get(role["id"], Path(role["result_file"]))),
+            value,
             expected_repository=request["repository"],
             expected_number=request["pull_number"],
             expected_head_sha=request["pull_request"]["head_sha"],
@@ -200,6 +203,25 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
                 "file the pull request changes; take the path from a `diff --git` header in DIFF_FILE"
             }
     return {}
+
+
+def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:
+    """An entrypoint reviewer's result as JSON, or why it has none, worded as a specialist's is and naming no path:
+    the reason reaches the reviewer through its self-check, and a reviewer `check` set aside, told to fix its result,
+    must never be handed the path of the file its retry is judged by. A result it cannot stat raises, never reads as
+    missing."""
+    try:
+        present = file_presence.is_present(path)
+    except file_presence.NotAFile:
+        return None, f"{identity}: result file is not a file"
+    if not present:
+        return None, f"{identity}: result file is missing"
+    try:
+        return read_json(path), None
+    except PersistenceError as exc:
+        if isinstance(exc.__cause__, CONTENT_ERRORS):
+            return None, f"{identity}: result file is not valid JSON: {exc.__cause__}"
+        return None, f"{identity}: result file could not be read, as one past the size bound or one refused"
 
 
 def count_reads(run: Path, state: RunState, roles: Sequence[str]) -> bool:
@@ -490,26 +512,30 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     seal = state.get("seal")  # an inline run's
     # An accepted role's reads are counted now; a role set aside keeps its log, which its rerun adds to.
     count_reads(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors])
-    for role in state["roles"]:
+    if seal is not None:
+        for role in state["roles"]:
+            if role["id"] in errors:
+                seal["results"].pop(role["id"], None)  # set aside, so next-role hands the role out again
+            else:
+                seal["results"].setdefault(role["id"], _sha256(Path(role["result_file"])))
+    # Each role set aside, with its result and check's copy of it as they were, its next attempt, and whether it is
+    # retried: every retry's files are taken before anything is removed or renamed for any role, so a retry's result
+    # file it cannot clear changes nothing on disk.
+    aside = [
+        (role, Path(role["result_file"]), accepted_result(role), state["attempts"][role["id"]] + 1)
+        for role in state["roles"]
+        if role["id"] in errors
+    ]
+    retried = {role["id"]: attempt <= MAX_RETRIES and _own_retry(state, role, attempt) for role, _, _, attempt in aside}
+    for role, result, copy, attempt in aside:
         identity = role["id"]
-        result = Path(role["result_file"])
-        if identity not in errors:
-            if seal is not None:
-                seal["results"].setdefault(identity, _sha256(result))
-            continue
-        if seal is not None:
-            seal["results"].pop(identity, None)  # set aside, so next-role hands the role out again
-        copy = accepted_result(role)  # check's copy of a result it set aside
-        attempt = state["attempts"][identity] + 1
-        # Before anything is removed or renamed, so a retry's result file it cannot clear changes nothing on disk.
-        retried = attempt <= MAX_RETRIES and _own_retry(state, role, attempt)
         copy.unlink(missing_ok=True)
         state.get("accepted", {}).pop(identity, None)
         if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
             result.replace(result.with_name(f"{result.name}.rejected-{attempt}"))
         if attempt > MAX_RETRIES:
             failed[identity] = errors[identity]
-        elif not retried:
+        elif not retried[identity]:
             failed[identity] = f"{errors[identity]}; {NO_RETRY_FILES}"
         else:
             state["attempts"][identity] = attempt

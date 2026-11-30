@@ -1955,6 +1955,69 @@ class RetryFileTests(PipelineFixture):
             Path(ready["roles"][0]["result_file"]).is_file(), "nothing is set aside before the retry is clear"
         )
 
+    def test_an_entrypoint_s_self_check_names_no_result_path_to_the_reviewer_set_aside_or_its_retry(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        run = Path(ready["run"])
+        validate = ("validate-result", "--run", str(run), "--role", "fixture-review")
+
+        def invalid(reason: str) -> None:
+            code, out, err = self.run_main(*validate)
+            self.assertEqual("", err)
+            self.assertEqual(1, code)
+            self.assertTrue(out.startswith(f"INVALID fixture-review: {reason}"), out)
+            self.assertNotIn(str(run), out, "the self-check names no path a reviewer could write")
+            self.assertNotIn("result.json", out)
+
+        invalid("result file is missing")  # the first attempt's, while it is current
+        first = self.current(ready)
+        claim(first)
+        Path(first["result_file"]).write_text("{", encoding="utf-8")
+        invalid("result file is not valid JSON")
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual(1, code)
+        retry = self.current(ready)
+        self.assertEqual(f"RETRY {SELECTOR} fixture-review {retry['prompt_file']} ", out[: out.index(".md ") + 4])
+        self.assertNotIn(retry["result_file"], out)
+        # The reviewer set aside runs its self-check: it is told its result is missing, naming no path, so fixing it
+        # writes the file its own prompt names, which no step reads.
+        invalid("result file is missing")
+        self.entrypoint_result(ready, self.head)  # its own prompt's RESULT_FILE, the first attempt's
+        invalid("result file is missing")
+        Path(retry["result_file"]).mkdir()
+        invalid("result file is not a file")
+        Path(retry["result_file"]).rmdir()
+        Path(retry["result_file"]).write_text("[", encoding="utf-8")
+        invalid("result file is not valid JSON")
+        Path(retry["result_file"]).write_text(Path(first["result_file"]).read_text(encoding="utf-8"), encoding="utf-8")
+        claim(retry)
+        self.assertEqual((0, "VALID\n"), self.run_main(*validate)[:2])
+
+    def test_an_entrypoint_result_past_the_size_bound_is_refused_naming_no_path(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        Path(ready["result_path"]).write_bytes(b" " * (4 * 1024 * 1024 + 1))
+        code, out, _ = self.run_main("validate-result", "--run", str(ready["run"]), "--role", "fixture-review")
+        self.assertEqual(1, code)
+        self.assertTrue(out.startswith("INVALID fixture-review: result file could not be read"), out)
+        self.assertNotIn(str(ready["run"]), out)
+
+    def test_a_later_roles_retry_it_cannot_clear_leaves_every_role_s_result_where_it_was(self) -> None:
+        self.configure(self.repository_reviewer("review/specialists.json"))
+        ready = self.prepare()
+        first, last = ready["roles"][0], ready["roles"][-1]
+        for role in (first, last):
+            self.write_role_result(role, findings=[self.finding(line=1)])  # line 1 is unchanged context
+        Path(self.current(ready, len(ready["roles"]) - 1)["retries"][0]["result_file"]).mkdir()
+        before = (ready["run"] / review_run.RUN_FILE).read_bytes()
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        self.assertNotIn("RETRY", out)
+        for role in (first, last):
+            with self.subTest(role=role["id"]):
+                self.assertTrue(Path(role["result_file"]).is_file(), "nothing is set aside before every retry is clear")
+        self.assertEqual(before, (ready["run"] / review_run.RUN_FILE).read_bytes())
+
     def test_a_subagent_run_naming_no_retry_files_fails_the_role_rather_than_retrying_it(self) -> None:
         ready = self.prepare()
         run_file = ready["run"] / review_run.RUN_FILE
@@ -3604,9 +3667,12 @@ class InlineReviewTests(PipelineFixture):
         self.next_role(run)
         self.write_role_result(self.role(run, "generic-review"))
         self.assertEqual((0, f"INLINE_DONE {SELECTOR}\n"), self.next_role(run))
+        roles = review_run.load_run(run)["roles"]
         code, out, _ = self.run_main("check", "--run", str(run))
         self.assertEqual(1, code)
         self.assertTrue(out.startswith(f"RETRY {SELECTOR} python-reviewer {invalid['prompt_file']} "), out)
+        # An inline role, its own session's, keeps its prompt and result file: nothing else writes them.
+        self.assertEqual(roles, review_run.load_run(run)["roles"])
         self.assertNotIn(
             "python-reviewer", review_run.load_run(run)["seal"]["results"], "a set-aside result is unsealed"
         )
@@ -4060,10 +4126,14 @@ class CopilotHostTests(PipelineFixture):
     def test_a_host_whose_role_is_set_aside_mid_review_never_promotes_its_result(self) -> None:
         self.run_main("dispatch", "--run", self.run_path)
 
+        roles = review_run.load_run(self.run_directory)["roles"]
+
         def killed_then_checked() -> None:
             del self.alive[4001]  # check sees the host gone, though it is still writing
             _, out, _ = self.run_main("check", "--run", self.run_path)
-            self.assertTrue(out.startswith(f"RETRY {SELECTOR} fixture-copilot "), out)
+            self.assertTrue(out.startswith(f"RETRY {SELECTOR} fixture-copilot {roles[0]['prompt_file']} "), out)
+            # The host's role keeps its prompt and result file: its claim holds each attempt's result instead.
+            self.assertEqual(roles, review_run.load_run(self.run_directory)["roles"])
 
         self.during_review = killed_then_checked
         self.assertEqual(0, self.run_host()[0])
