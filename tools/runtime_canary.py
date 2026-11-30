@@ -65,7 +65,8 @@ With --changed-since REF it starts nothing and makes no home: it reads, through 
 REF and HEAD share, committed or not, untracked included, and prints SINCE <ref> <commit>, then CHANGED <skill> "<why>"
 for each shipped skill the change reaches, or NOTHING_CHANGED "<reason>". REF defaults to the last release HEAD holds,
 as ejryan89-skill-core's release_tags.py defines it, the range a release checks; a nearer tag of another name, such as a
-pre-release, does not move it, and with no release tag reaching HEAD it prints FAILED. A skill is reached by a changed
+pre-release, does not move it, and with no release tag reaching HEAD it prints FAILED. An empty or blank REF is a usage
+error, never the default. A skill is reached by a changed
 file under skills/<skill>/, its deploy-meta/<skill>.json, a shared asset under skills/ that it declares in shared_deps,
 or an agents/<agent>.md that it declares in agent_deps. A hidden dependency, which has no adapter and no run of its own,
 reaches instead the skills that declare it in skill_deps, directly or through another hidden one. A change to
@@ -404,6 +405,9 @@ try:
 except Exception:
     pass
 '''
+# The value a bare --changed-since takes: an object no command line can give, so an empty REF, as an unset variable
+# passes, is refused rather than read as the option given bare.
+LAST_RELEASE = object()
 # Commands whose program the commands reader cannot read, by the scope that starts them, and why.
 COMMANDS_ALLOWED = {
     "run_process": "starts the runtime command line its caller builds from a located runtime",
@@ -1788,7 +1792,7 @@ def main(arguments: list[str]) -> int:
     parser.add_argument(
         "--changed-since",
         nargs="?",
-        const="",
+        const=LAST_RELEASE,
         metavar="REF",
         help="name the shipped skills changed since REF (default: the last release), start nothing, and exit",
     )
@@ -1821,9 +1825,13 @@ def main(arguments: list[str]) -> int:
             parser.error(f"{option} makes no home, so it takes no other home option")
         if options.remove_home is not None:
             return remove_home(options.remove_home)
+        if options.changed_since is LAST_RELEASE:
+            return changed_since(None)
+        if not options.changed_since.strip():
+            parser.error("--changed-since takes a commit, not an empty value")
         if options.changed_since.startswith("-"):
             parser.error(f"--changed-since takes a commit, not an option: {options.changed_since}")
-        return changed_since(options.changed_since or None)
+        return changed_since(options.changed_since)
     sources = [REPOSITORY_ROOT, FIXTURE_SOURCE]
     # A source the deployer cannot read names no skills, so a SKILL is judged only when every source can be read;
     # otherwise the deployment stops the run with the deployer's own reason.

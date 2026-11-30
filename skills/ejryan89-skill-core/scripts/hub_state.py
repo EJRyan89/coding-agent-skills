@@ -84,7 +84,8 @@ import git_worktrees
 import json_reader
 import json_writer
 import whole_number
-from file_presence import ABSENT, is_present
+from atomic_file import present_when_replaced
+from file_presence import ABSENT
 from flat_text import flat_text
 from git_client import GitClient, GitError, output_line, output_lines
 from typed_fields import FieldError, FieldReader
@@ -309,11 +310,13 @@ def record_path(git: GitClient, checkout: Path) -> Path:
 
 def read_record(path: Path) -> Record | None:
     """The record at `path`, or None where there is none; RecordError for one that cannot be read or is not one
-    `write_record` writes."""
+    `write_record` writes. The check and the read are each those of a file another process replaces, since a shepherd
+    tick replaces the record while repo-cleanup reads it, so on Windows a record whose name is hidden for a moment is
+    never taken for none, nor fails as unreadable."""
     try:
-        if not is_present(path):
+        if not present_when_replaced(path):
             return None
-        value = json_reader.read_file(path)
+        value = json_reader.read_file(path, replaced=True)
     except OSError as exc:
         raise RecordError(flat_text(str(exc))) from exc
     except json_reader.CONTENT_ERRORS as exc:

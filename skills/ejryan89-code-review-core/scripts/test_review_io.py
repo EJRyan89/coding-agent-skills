@@ -22,7 +22,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import review_io
 import skill_roots
 from atomic_file import ReadOnlyTargetError, UnfinishedCopyError
-from review_io import CONTENT_ERRORS, PersistenceError, map_in_order, parse_json, read_json, working_path
+from review_io import (
+    CONTENT_ERRORS,
+    PersistenceError,
+    map_in_order,
+    parse_json,
+    read_json,
+    record_present,
+    working_path,
+)
+from test_atomic_file import BACK_OFF, hidden_for_a_moment
 
 # JSON a reviewer, adapter, or earlier step might leave in a file the pipeline reads, each refused by json itself for
 # its own reason. The other suites import it for their readers.
@@ -189,6 +198,66 @@ class ReadJsonRefusedForAMomentTests(unittest.TestCase):
                 except review_io.FileUnreadable as error:
                     value = type(error.__cause__)
         return value, waits
+
+
+class RecordPresentForAReplacedFileTests(unittest.TestCase):
+    """record_present of a file another process replaces, whose name Windows may hide for a moment. Holds on every
+    platform, by injected absences."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "state.json"
+
+    def test_a_replaced_file_hidden_for_a_while_is_present_after_short_waits(self) -> None:
+        self.path.write_bytes(b"{}")
+        with hidden_for_a_moment(self.path, 3) as waits:
+            self.assertTrue(record_present(self.path, replaced=True))
+        self.assertEqual(BACK_OFF[:3], waits)
+
+    def test_a_replaced_file_there_at_once_is_present_without_a_wait(self) -> None:
+        self.path.write_bytes(b"{}")
+        with hidden_for_a_moment(self.path, 0) as waits:
+            self.assertTrue(record_present(self.path, replaced=True))
+        self.assertEqual([], waits)
+
+    def test_a_replaced_file_missing_throughout_is_absent_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: a file no writer has made yet reads as none, after about a third of a second.
+        with hidden_for_a_moment(self.path, None) as waits:
+            self.assertFalse(record_present(self.path, replaced=True))
+        self.assertEqual(BACK_OFF, waits)
+
+    def test_a_file_not_said_to_be_replaced_is_absent_at_once(self) -> None:
+        self.path.write_bytes(b"{}")
+        with hidden_for_a_moment(self.path, 3) as waits:
+            self.assertFalse(record_present(self.path))
+        self.assertEqual([], waits)
+
+    def test_something_else_in_its_place_or_a_failed_stat_is_unreadable_at_once(self) -> None:
+        # Only the absence is tried again: a folder in the file's place and a stat refused for any other reason are
+        # refused at once, for a replaced file as for any other.
+        self.path.mkdir()
+        with hidden_for_a_moment(self.path, 0) as waits:
+            for replaced in (False, True):
+                with (
+                    self.subTest(replaced=replaced),
+                    self.assertRaisesRegex(
+                        review_io.FileUnreadable, rf"\ACannot read valid JSON from {re.escape(str(self.path))}: "
+                    ),
+                ):
+                    record_present(self.path, replaced=replaced)
+        self.assertEqual([], waits)
+        refused = PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self.path))
+        waits = []
+        with (
+            mock.patch.object(Path, "stat", side_effect=refused),
+            mock.patch.object(time, "sleep", waits.append),
+            self.assertRaises(review_io.FileUnreadable) as caught,
+        ):
+            record_present(self.path, replaced=True)
+        self.assertIs(refused, caught.exception.__cause__)
+        self.assertEqual([], waits)
 
 
 class LockOwnerSizeTests(unittest.TestCase):

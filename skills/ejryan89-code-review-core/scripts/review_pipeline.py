@@ -169,6 +169,7 @@ from review_run import (
     run_dispatch,
     self_check_command,
     started_efforts,
+    verify_prepared,
     verify_seal,
 )
 from review_runtime import (
@@ -216,6 +217,12 @@ from review_specialists import (
 PRINT_ALLOWED = {
     "_print_workflow_script": "prints the Workflow script, many lines by design, between the markers the "
     "orchestrating session copies it whole from",
+}
+OPTION_DEFAULT_ALLOWED = {
+    "--re-review": "the empty selector is the bare form, which prepare refuses without --fixture and, with one, takes "
+    "only beside --prior",
+    "--canary": "the empty selector is the bare form, which makes each --pull or --fixture an isolated canary review "
+    "and names no pull request of its own",
 }
 # Seconds between finalize's attempts to remove a recorded run whose files another process, such as antivirus or the
 # exiting Copilot CLI host, still holds open.
@@ -1070,6 +1077,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     if run_dispatch(state) == "inline":
         verify_seal(run, state)
     verify_reviewer(state)  # in every dispatch mode, before the adapter result is committed
+    verify_prepared(run, state)  # the prompts and inputs a subagent or the host read, which no seal holds
     # The copies check accepted, so a reviewer still writing its own file after check changes nothing recorded.
     results = checked_results(state)
     errors = role_errors(run, state, results)

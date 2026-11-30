@@ -265,6 +265,16 @@ class LocateTests(TemporaryTestCase):
             lines[1:],
         )
 
+    def test_an_empty_name_and_no_name_both_stop_with_the_usage_and_search_nothing(self) -> None:
+        # OPTION_DEFAULT_ALLOWED's reason for locate's name: SKILL.md renders "<SKILL_NAME>" empty when the user
+        # named no skill, and that is the name left out, never a search.
+        write(self.user_skills / "alpha" / "SKILL.md", "x")
+        for name in (("",), (" ",), ()):
+            with self.subTest(name=name), mock.patch.object(skill_inventory, "search_roots") as searched:
+                code, lines, _ = run("locate", *name, "--home", str(self.home), "--repo", str(self.repo))
+                self.assertEqual((1, [f"STOP {skill_inventory.USAGE}"]), (code, lines))
+                searched.assert_not_called()
+
     def test_the_stop_line_names_every_scope_as_locate_prints_it(self) -> None:
         write(self.user_skills / "alpha" / "SKILL.md", "x")
         write(self.repo / ".agents" / "skills" / "beta" / "SKILL.md", "x")

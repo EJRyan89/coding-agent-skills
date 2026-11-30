@@ -55,6 +55,7 @@ from review_run import (
     load_run,
     mark_dispatched,
     run_dispatch,
+    verify_prepared,
     verify_seal,
 )
 from review_runtime import (
@@ -99,8 +100,9 @@ def verify_reviewer(state: RunState) -> None:
     hashes the record will name must then be the materialization's and that one. A file changed, added, or gone since
     prepare fails the pull request with nothing recorded, as an inline run's seal does, naming a changed or missing
     file, and an added one for a specialists reviewer; an entrypoint reviewer's check names no added file. Each
-    language guidance file a prompt embeds is held to the hash prepare recorded for it the same way. A run prepared
-    before the hashes were recorded, whose record names none, is held to its files alone.
+    language guidance file a prompt embeds is held to the hash prepare recorded for it the same way. A run whose
+    record names no hashes is held to its files alone here; one prepared before they were
+    recorded lacks `prepared` too, which `verify_prepared` refuses.
     """
     selector = state["selector"]
     recorded = state["adapter"].get("source_hashes")
@@ -497,7 +499,10 @@ def _own_retry(state: RunState, role: RunRole, attempt: int) -> bool:
 
 
 def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
-    verify_reviewer(state)  # before any result counts
+    # Before any result counts: the reviewer files they follow, named as such, then every other file prepare wrote, the
+    # prompts and inputs the reviewers read among them.
+    verify_reviewer(state)
+    verify_prepared(run, state)
     results = take_results(state)
     errors = role_errors(run, state, results)
     if run_dispatch(state) != "inline":
@@ -699,6 +704,12 @@ def run_host(run: Path, token: str, services: Services) -> str:
             return "superseded"
         # Dispatch records the host; this covers a dispatch stopped between starting it and recording it.
         record_host_process(run, token, os.getpid(), services.probe(os.getpid()).start_time)
+    try:
+        # The host builds its reviewer's prompt from the request prepare wrote, which no seal holds.
+        verify_prepared(run, state)
+    except EXPECTED_ERRORS as exc:
+        write_outcome(run, claim, "failed", str(exc))
+        return "failed"
 
     def promote(staging: Path, result: Path) -> bool:
         with host_lock(run):

@@ -79,8 +79,6 @@ PRESENCE_ALLOWED = {
     "remove_run": "making the source repository's read-only files writable is a best effort before the removal, and "
     "its caller passes ignore_errors only for a run it made and is removing because preparing it failed, before "
     "raising that failure, which an error of the removal must not replace",
-    "verify_seal": "names a sealed file that is gone or of another kind as changed, which either is, never as missing, "
-    "and a stat it cannot make raises its own error",
 }
 
 
@@ -197,6 +195,9 @@ class RunState(TypedDict):
     # Each file only some roles are given, such as the closing issues, with the roles given it.
     restricted: NotRequired[dict[str, list[str]]]
     seal: NotRequired[Seal]
+    # A run no seal holds: the SHA-256 of each file prepare wrote, each prompt and every input it names, by path
+    # relative to the run, which check, finalize, and the Copilot CLI host's start hold every such file to.
+    prepared: NotRequired[dict[str, str]]
     # The SHA-256 of each copy check made of a role's result and accepted, which finalize verifies.
     accepted: NotRequired[dict[str, str]]
     # Each language guidance the prompts embed, by its reference, with the file it was read from, which every later
@@ -296,7 +297,8 @@ def _write_run(run: Path, state: RunState, *, default_effort: str | None = None)
     """Write a prepared run's run.json. A run that cannot start a role on the model it asks for first notes that model
     in place of its `MODEL` line, so the role runs on the session's model; a run whose reviewers start at an effort
     they are given records each role's, its specialist's else `default_effort`, the configuration's `reviewer_effort`
-    that prepare read; an inline run then seals every file prepare wrote."""
+    that prepare read; an inline run then seals every file prepare wrote, and any other run records the hash of each,
+    which `verify_prepared` holds it to."""
     reason = _unapplied_model_reason(state["runtime"], state["dispatch"])
     if reason is not None:
         for role in state["roles"]:
@@ -308,6 +310,8 @@ def _write_run(run: Path, state: RunState, *, default_effort: str | None = None)
             role["effort"] = role.get("effort") or default_effort
     if state["dispatch"] == "inline":
         state["seal"] = {"files": sealed_files(run, state), "results": {}}
+    else:
+        state["prepared"] = sealed_files(run, state)
     atomic_write_json(run / RUN_FILE, state)
 
 
@@ -405,6 +409,8 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         )
     if "seal" in state:
         read["seal"] = _read_seal(state["seal"], "run.seal", identities)
+    if "prepared" in state:
+        read["prepared"] = _object_of(state["prepared"], "run.prepared", _sha256_digest)
     if "accepted" in state:
         read["accepted"] = _by_role(state["accepted"], "run.accepted", identities, _sha256_digest)
     if "language_guidance" in state:
@@ -616,13 +622,42 @@ def verify_seal(run: Path, state: RunState) -> None:
     results = {role["id"]: Path(role["result_file"]) for role in state["roles"]}
     expected = [(run.joinpath(*relative.split("/")), digest) for relative, digest in seal["files"].items()]
     expected.extend((results[identity], digest) for identity, digest in seal["results"].items())
-    changed = [
+    changed = _changed(run, expected)
+    if changed:
+        raise PipelineError(f"{state['selector']}: run files changed during the inline review: {', '.join(changed)}")
+
+
+# Why a run no seal holds is refused when it records no hash of the files prepare wrote, ending with the remedy.
+UNPREPARED_HASHES = (
+    "run.json records no hash of the files prepare wrote, as a run prepared before they were recorded, so the prompts "
+    "its reviewers read cannot be checked; prepare the review again"
+)
+
+
+def verify_prepared(run: Path, state: RunState) -> None:
+    """Fail a run its reviewers work as subagents or on the Copilot CLI host if a file prepare wrote changed or went
+    missing: each role's prompt, the language guidance and every other text it embeds, and each input it names, such as
+    the request, the diff, and the plan. A subagent reads its prompt and inputs where no seal holds them, so a prompt
+    changed after prepare, by a reviewer outside the guard or by another process, fails the pull request with nothing
+    recorded, as an inline run's seal does. An inline run is held to its seal instead. A run that records no hashes,
+    as one prepared before they were recorded, is refused rather than taken as unchanged."""
+    if run_dispatch(state) == "inline":
+        return
+    if "prepared" not in state:
+        raise PipelineError(f"{state['selector']}: {UNPREPARED_HASHES}")
+    expected = [(run.joinpath(*relative.split("/")), digest) for relative, digest in state["prepared"].items()]
+    changed = _changed(run, expected)
+    if changed:
+        raise PipelineError(f"{state['selector']}: run files changed after prepare: {', '.join(changed)}")
+
+
+def _changed(run: Path, expected: list[tuple[Path, str]]) -> list[str]:
+    """Each of these files, relative to the run, that is gone, of another kind, or no longer has its digest."""
+    return [
         path.relative_to(run).as_posix()
         for path, digest in expected
         if not file_presence.is_present(path, other_is_absent=True) or _sha256(path) != digest
     ]
-    if changed:
-        raise PipelineError(f"{state['selector']}: run files changed during the inline review: {', '.join(changed)}")
 
 
 def _sha256(path: Path) -> str:

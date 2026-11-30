@@ -29,12 +29,14 @@ from review_config import (
     ConfigurationError,
     ConfigurationFieldError,
     default_manifest_path,
+    load_config,
     resolve_repositories,
     validate_config,
     write_config,
 )
 from review_io import PersistenceError
 from review_state import default_state_path
+from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_review_config_validation import ABSOLUTE_PATH, CONTAINER_CASES, _config, native
 from test_review_io import UNPARSEABLE_JSON
 from test_review_record_validation import ROOT_ADAPTER
@@ -70,6 +72,37 @@ def valid_config() -> dict[str, Any]:
         "verdict_policy": {"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3},
         "dashboard": {},
     }
+
+
+class ConfigurationReplacedForAMomentTests(unittest.TestCase):
+    """The configuration, which `review_config.py write` and update-pr-dashboard's changes replace through atomic_file
+    while another run loads it, read while Windows hides its name for a moment. Holds on every platform, by injected
+    absences."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "config.json"
+
+    def test_a_configuration_hidden_for_a_while_is_loaded_after_short_waits(self) -> None:
+        expected = write_config(valid_config(), self.path)
+        for tries in (1, 5):
+            with self.subTest(tries=tries):
+                with hidden_for_a_moment(self.path, tries) as waits:
+                    self.assertEqual(expected, load_config(self.path))
+                self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_configuration_missing_throughout_fails_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: a configuration no one wrote is refused, naming the path, as it was before.
+        with (
+            hidden_for_a_moment(self.path, None) as waits,
+            self.assertRaisesRegex(
+                ConfigurationError, rf"\ACannot read valid JSON from {re.escape(str(self.path))}: \[Errno 2\] "
+            ),
+        ):
+            load_config(self.path)
+        self.assertEqual(BACK_OFF, waits)
 
 
 class ConfigCommandTests(unittest.TestCase):

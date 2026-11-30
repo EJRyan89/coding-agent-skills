@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import file_presence
 import versions
+from atomic_file import present_when_replaced
 from bounded_process import run_bounded, without_repository_variables
 from executable_locator import COPILOT_LABEL, COPILOT_PROGRAM_INSTALL, ShellScriptsOnly, find_only_program
 from flat_text import flat_text
@@ -172,8 +173,13 @@ def host_lock(run: Path) -> ResourceLock:
 
 
 def read_claim(run: Path) -> dict[str, Any] | None:
+    """The run's host claim, or None when no host has claimed the run. The check and the read are each marked
+    `replaced`, since a claim is replaced under the host lock while `wait_for_host` reads it without the lock, so on
+    Windows a check or a read that meets that replace waits out the name hidden for a moment rather than taking the
+    claim for none or failing. Something other than a file in its place, or a stat that fails, is the OSError
+    `atomic_file.present_when_replaced` raises."""
     path = run / HOST_CLAIM
-    return read_json(path) if file_presence.is_present(path) else None
+    return read_json(path, replaced=True) if present_when_replaced(path) else None
 
 
 def new_claim(run: Path, *, generation: int, now: float) -> dict[str, Any]:
@@ -233,7 +239,8 @@ def host_state(run: Path, *, probe: Callable[[int], ProcessStatus], now: float) 
         except FieldError as exc:
             malformed = f"the Copilot CLI host's claim is malformed: {exc}; see {log}"
     identity = None if pid is None else same_process(probe(pid), claim["start_time"])
-    # Read after the probe, so a host that recorded its outcome and then exited is done, not gone.
+    # Read after the probe, so a host that recorded its outcome and then exited is done, not gone. Its check and read
+    # wait out no replace: each attempt's outcome is written once, under a name of its own, and never replaced.
     outcome_path = _outcome_path(run, claim["attempt"])
     outcome = read_json(outcome_path) if file_presence.is_present(outcome_path) else None
     if outcome is not None and outcome.get("token") == claim["token"]:

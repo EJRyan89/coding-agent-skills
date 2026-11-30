@@ -17,7 +17,7 @@ import time
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, override
+from typing import Any, ClassVar, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -36,6 +36,7 @@ from review_io import (
     read_json,
 )
 from review_state import StateError, StateFieldError, empty_state, load_state, update_state, validate_state
+from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_review_archive import unstatable
 
 # What the locks these tests take name as the folder to keep on a local disk; each caller names its own.
@@ -60,6 +61,45 @@ def undeletable(path: Path) -> Iterator[None]:
 def reporting(status: ProcessStatus) -> Callable[[int], ProcessStatus]:
     """A process probe that reports the status for every process."""
     return lambda _pid: status
+
+
+class StateReplacedForAMomentTests(unittest.TestCase):
+    """The batch state, which a concurrent batch run replaces through atomic_file, checked and read before any lock
+    while Windows hides its name for a moment. Holds on every platform, by injected absences."""
+
+    REPOSITORIES: ClassVar[dict[str, Any]] = {"example/one": {"merged_since": "2026-01-01T00:00:00Z"}}
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "state.json"
+
+    def test_a_state_hidden_from_its_check_is_read_never_taken_for_a_first_run(self) -> None:
+        atomic_write_json(self.path, {"schema_version": 1, "repositories": self.REPOSITORIES})
+        for tries in (1, 5):
+            with self.subTest(tries=tries):
+                with hidden_for_a_moment(self.path, tries) as waits:
+                    self.assertEqual(self.REPOSITORIES, load_state(self.path)["repositories"])
+                self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_state_hidden_after_its_check_is_read_after_short_waits(self) -> None:
+        atomic_write_json(self.path, {"schema_version": 1, "repositories": self.REPOSITORIES})
+        with hidden_for_a_moment(self.path, 2, passing=1) as waits:
+            self.assertEqual(self.REPOSITORIES, load_state(self.path)["repositories"])
+        self.assertEqual(BACK_OFF[:2], waits)
+
+    def test_an_update_whose_state_is_hidden_before_the_lock_changes_the_state_as_it_was(self) -> None:
+        atomic_write_json(self.path, {"schema_version": 1, "repositories": self.REPOSITORIES})
+        with hidden_for_a_moment(self.path, 2):
+            updated = update_state(self.path, lambda state: state)
+        self.assertEqual(self.REPOSITORIES, updated["repositories"])
+
+    def test_a_state_missing_throughout_is_a_first_run_s_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: before the first batch run writes it, the state is empty.
+        with hidden_for_a_moment(self.path, None) as waits:
+            self.assertEqual(empty_state(), load_state(self.path))
+        self.assertEqual(BACK_OFF, waits)
 
 
 class StateAndLockTests(unittest.TestCase):

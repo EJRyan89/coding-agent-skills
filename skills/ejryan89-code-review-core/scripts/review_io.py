@@ -25,7 +25,7 @@ import file_presence
 import json_reader
 import json_writer
 import private_folder
-from atomic_file import UnfinishedCopyError, read_refusals, replace_bytes, while_refused
+from atomic_file import UnfinishedCopyError, present_when_replaced, read_refusals, replace_bytes, while_refused
 from process_identity import ProcessStatus, process_status, read_pid
 from review_process import same_process
 from skill_roots import skills_directory_holding
@@ -141,12 +141,14 @@ def parse_json(text: str) -> Any:
     return value
 
 
-def record_present(path: Path) -> bool:
+def record_present(path: Path, *, replaced: bool = False) -> bool:
     """Whether a file is at `path`, for a reader that takes nothing there for no record: False only when nothing is,
     and a FileUnreadable naming the path and the reason, in read_json's words, when something else is there or the
-    stat fails, so a record it cannot stat is never read as one not written."""
+    stat fails, so a record it cannot stat is never read as one not written. A file the caller says another process
+    `replaced` is checked by `atomic_file.present_when_replaced`, so the name a replace hides for a moment on Windows is
+    never taken for no record, and a file missing throughout reads as none once its waits are spent."""
     try:
-        return file_presence.is_present(path)
+        return present_when_replaced(path) if replaced else file_presence.is_present(path)
     except OSError as exc:
         raise FileUnreadable(f"Cannot read valid JSON from {path}: {exc}") from exc
 

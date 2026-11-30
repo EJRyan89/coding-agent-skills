@@ -13,12 +13,13 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import file_lock
 import skill_roots
 from review_flags import (
@@ -31,10 +32,64 @@ from review_flags import (
     resolve_flag,
 )
 from review_io import FileUnreadable, PersistenceError
+from test_atomic_file import BACK_OFF, NO_WAITS, hidden_for_a_moment, without_waits
 from test_review_archive import unstatable
 
 
+class FlagStoreReplacedForAMomentTests(unittest.TestCase):
+    """The flag store, which flag-review-finding replaces through atomic_file while a review, the dashboard, or
+    review-insights reads it without the store lock, checked and read while Windows hides its name for a moment. Holds
+    on every platform, by injected absences."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "flags.json"
+
+    def first_flag(self) -> dict[str, Any]:
+        """The store's first flag, added without real waits for the store no flag was in yet."""
+        with mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS):
+            return add_flag(self.path, category="Guideline", body="Consider a repository rule.")
+
+    def test_a_store_hidden_from_its_check_is_read_never_taken_for_an_empty_one(self) -> None:
+        flag = self.first_flag()
+        for tries in (1, 5):
+            with self.subTest(tries=tries):
+                with hidden_for_a_moment(self.path, tries) as waits:
+                    self.assertEqual([flag], load_store(self.path)["flags"])
+                self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_store_hidden_after_its_check_is_read_after_short_waits(self) -> None:
+        flag = self.first_flag()
+        with hidden_for_a_moment(self.path, 2, passing=1) as waits:
+            self.assertEqual([flag], load_store(self.path)["flags"])
+        self.assertEqual(BACK_OFF[:2], waits)
+
+    def test_a_change_whose_store_is_hidden_before_the_lock_changes_the_flag(self) -> None:
+        flag = self.first_flag()["id"]
+        with hidden_for_a_moment(self.path, 2) as waits:
+            self.assertEqual("Edited.", edit_flag(self.path, flag, body="Edited.")["body"])
+        self.assertEqual(BACK_OFF[:2], waits)
+
+    def test_a_store_missing_throughout_is_empty_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: before the first flag, there is no store, and a change of a flag names it unknown.
+        with hidden_for_a_moment(self.path, None) as waits:
+            self.assertEqual([], load_store(self.path)["flags"])
+        self.assertEqual(BACK_OFF, waits)
+        with (
+            hidden_for_a_moment(self.path, None) as waits,
+            self.assertRaisesRegex(FlagError, "^Unknown flag ID: RF-1$"),
+        ):
+            edit_flag(self.path, "RF-1", body="Edited.")
+        self.assertEqual(BACK_OFF, waits)
+
+
 class FlagTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        without_waits(self)  # most stores here are new, which a check of a replaced file finds missing after its waits
+
     def test_a_flag_store_inside_a_skills_directory_is_refused_by_every_change_writing_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             own, deployed, adapters = (Path(temporary) / name for name in ("source", "claude", "agents"))

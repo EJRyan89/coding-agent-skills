@@ -49,6 +49,7 @@ import file_presence
 import json_reader
 import json_writer
 import private_folder
+from atomic_file import present_when_replaced
 from executable_locator import PYTHON
 from flat_text import flat_text
 from markdown_literal import markdown_line
@@ -398,11 +399,13 @@ def previous_period(
 ) -> tuple[Path, dict[str, Any]] | None:
     """The report for the period that ends within a week before this one starts, the latest such. A folder whose name
     is no period is passed over, as one that holds no report is. A folder or report it cannot stat is the OSError
-    file_presence raises, never a period with no report."""
+    file_presence raises, never a period with no report. The check for each report is
+    `atomic_file.present_when_replaced`'s, since a command replaces a report under its lock while this check runs
+    without it, so on Windows a report whose name is hidden for a moment is never taken for no previous period."""
     candidates = []
     for directory in set_root.iterdir() if file_presence.is_directory(set_root) else []:
         period = period_dates(directory.name)
-        if period is None or not file_presence.is_present(directory / "insights.json"):
+        if period is None or not present_when_replaced(directory / "insights.json"):
             continue
         end = period[1]
         if end < start and (start - end).days <= ADJACENT_DAYS:

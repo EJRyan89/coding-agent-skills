@@ -180,10 +180,13 @@ def _upgraded_flag(flag: Any) -> Any:
 
 def load_store(path: Path) -> dict[str, Any]:
     """The validated flag store, or an empty one when nothing is at `path`. A store it cannot stat, or anything else in
-    its place, is the FileUnreadable `record_present` raises, so no write starts over from an empty store."""
-    if not record_present(path):
+    its place, is the FileUnreadable `record_present` raises, so no write starts over from an empty store. The check and
+    the read are each marked `replaced`, since flag-review-finding replaces the store while a review, the dashboard's
+    collection, or review-insights reads it without its lock, so on Windows a check or a read that meets that replace
+    waits out the name hidden for a moment rather than taking the store for an empty one or failing."""
+    if not record_present(path, replaced=True):
         return empty_store()
-    return validate_store(upgrade_store(read_json(path, maximum_bytes=STORE_MAXIMUM_BYTES)))
+    return validate_store(upgrade_store(read_json(path, maximum_bytes=STORE_MAXIMUM_BYTES, replaced=True)))
 
 
 def refuse_in_skills_directory(path: Path) -> None:
@@ -307,7 +310,7 @@ def _refuse_without_store(path: Path, flag_id: str) -> None:
     it cannot open or parse the error `load_store` raises, and a read-only one refuse_read_only's FlagError. The read
     under the lock is the one a change is made to."""
     refuse_in_skills_directory(path)
-    if not record_present(path):
+    if not record_present(path, replaced=True):
         raise FlagError(f"Unknown flag ID: {flag_id}")
     load_store(path)
     refuse_read_only(path)
