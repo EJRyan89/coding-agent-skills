@@ -550,6 +550,20 @@ class BranchTipTests(GitFixture):
         self.git("-C", str(self.clone), "config", "branch.topic.merge", "refs/heads/a|b")
         self.assertEqual((tip, tip), branch_tips(str(self.clone), "topic"), "not origin/a, at main")
 
+    def test_a_lookalike_of_an_absent_branch_or_base_is_no_branch_and_no_fetched_base(self) -> None:
+        # Where refs/heads/topic is absent, git rev-parse goes on to refs/heads/refs/heads/topic, which
+        # `git branch refs/heads/topic` makes, and to a tag of that name.
+        tip = self.git("-C", str(self.clone), "rev-parse", "main")
+        self.git("-C", str(self.clone), "branch", "refs/heads/topic", tip)
+        self.git("-C", str(self.clone), "tag", "refs/remotes/origin/release", tip)
+        with self.assertRaisesRegex(QueryError, "^cannot resolve local branch 'topic': it names no commit$"):
+            branch_tips(str(self.clone), "topic")
+        self.assertIsNone(pr_status.fetched_bases(str(self.clone))("release"))
+        self.git("-C", str(self.clone), "update-ref", "refs/remotes/origin/release", tip)
+        self.assertIsNotNone(pr_status.fetched_bases(str(self.clone))("release"), "the fetched base itself")
+        self.git("-C", str(self.clone), "branch", "topic", tip)
+        self.assertEqual((tip, None), branch_tips(str(self.clone), "topic"), "the branch itself, beside a lookalike")
+
     def test_missing_branch_fails_closed(self) -> None:
         with self.assertRaisesRegex(QueryError, "^cannot resolve local branch 'missing': it names no commit$"):
             branch_tips(str(self.clone), "missing")
@@ -591,7 +605,8 @@ class BranchTipListingTests(unittest.TestCase):
     def test_the_upstream_is_the_field_before_the_first_nul_and_the_rest_is_its_tracking_state(self) -> None:
         (head, upstream), calls = self.tips(GitResult(0, "refs/remotes/origin/a|b\0[ahead 1]\0more\n", ""))
         self.assertEqual((TIP, TIP), (head, upstream))
-        self.assertIn("refs/remotes/origin/a|b^{commit}", calls[-1])
+        self.assertIn("refs/remotes/origin/a|b^{commit}", calls[-2])
+        self.assertEqual(["show-ref", "--verify", "--quiet", "refs/remotes/origin/a|b"], calls[-1][-4:])
         (_, upstream), _ = self.tips(GitResult(0, "refs/remotes/origin/a\0[gone]\n", ""))
         self.assertIsNone(upstream, "a gone upstream is absent")
         (_, upstream), _ = self.tips(GitResult(0, "refs/remotes/origin/a\0[gone]\0x\n", ""))
@@ -1817,6 +1832,16 @@ def test_a_wrong_shaped_answer_git_gave_is_a_failure_to_resolve_never_git_not_ru
 
     with pytest.raises(pr_status.QueryError, match=r"^cannot resolve the tip: git rev-parse --verify answered"):
         pr_status._commit_of(GitClient(run), "r", "HEAD", "the tip")
+
+
+def test_a_ref_whose_exact_name_git_cannot_confirm_is_a_failure_to_resolve_never_an_absent_ref() -> None:
+    def run(command: Sequence[str], timeout: float) -> GitResult:
+        if "show-ref" in command:
+            return GitResult(128, "", "fatal: bad config\n")
+        return GitResult(0, "c" * 40 + "\n", "")
+
+    with pytest.raises(pr_status.QueryError, match=r"^cannot resolve local branch 'topic': fatal: bad config$"):
+        branch_tips("r", "topic", GitClient(run))
 
 
 def test_a_failure_to_run_git_is_said_as_one() -> None:

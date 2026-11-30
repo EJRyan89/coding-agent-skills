@@ -32,6 +32,7 @@ from test_repo_cleanup import (
     build_template,
     facts,
     git,
+    link_folder,
     remove_tree,
     written_plan,
 )
@@ -46,6 +47,8 @@ CHANGED = (
 )
 OTHER_AREAS = "names worktree areas other than the ones a sweep derives for"
 NOT_A_PLAN = "is not a repo-cleanup plan: "
+LINKED = "is a link or junction, which repo-cleanup never saves a "
+FILE_LINKS = "a symbolic link to a file needs a privilege there, and a junction names only a folder"
 # What a refusal of the seals folder asks of the user: every folder above it counts, and TMPDIR serves whenever
 # XDG_RUNTIME_DIR is not followed, not only where it is unset.
 SEALS_REMEDY = (
@@ -231,6 +234,29 @@ class PlanSealTests(Fixture):
             with self.subTest(copy=copy):
                 shutil.copyfile(self.plan_file, copy)
                 self.assert_refused(copy, NOT_SAVED)
+
+    @unittest.skipIf(sys.platform == "win32", FILE_LINKS)
+    def test_a_plan_named_through_a_link_to_its_file_is_refused_and_the_plan_it_names_stays_usable(self) -> None:
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        link = elsewhere / "link.json"
+        link.symlink_to(self.plan_file)
+        self.assert_refused(link, LINKED + "plan as; name the file itself, at the path the sweep printed")
+        self.assertTrue(link.is_symlink(), "the refused commands left the link a link")
+        self.assertEqual(self.swept, self.plan_file.read_bytes())
+        code, lines = self.invoke("delete-local", "--plan", str(self.plan_file), "--branch", "scratch")
+        self.assertEqual((0, [["scratch"]]), (code, facts(lines, "DELETED")), lines)
+        code, lines = self.invoke("report", "--record", str(self.plan_file.parent))
+        self.assertEqual(0, code, lines)
+
+    def test_a_plan_named_through_a_linked_folder_is_read_and_saved_as_the_file_it_names(self) -> None:
+        linked = self.root / "linked plans"
+        link_folder(self.plan_file.parent, linked)
+        code, lines = self.invoke("delete-local", "--plan", str(linked / self.plan_file.name), "--branch", "scratch")
+        self.assertEqual((0, [["scratch"]]), (code, facts(lines, "DELETED")), lines)
+        self.assertNotEqual(self.swept, self.plan_file.read_bytes(), "the save went to the file the folder holds")
+        code, lines = self.invoke("report", "--record", str(self.plan_file.parent))
+        self.assertEqual(0, code, lines)
 
     def test_a_resealed_plan_whose_areas_or_root_are_not_derived_from_its_repository_is_refused(self) -> None:
         # Saved through the script's own save, so the seal matches: the derived areas and the live repository are
@@ -801,6 +827,63 @@ class SealReadingTests(CleanupTestCase):
         self.assertEqual([], list(seals.iterdir()), "no seal was written either")
         rc.save_plan(self.root / "plan.json", written_plan())
         rc.load_plan(self.root / "plan.json")
+
+    @unittest.skipIf(sys.platform == "win32", FILE_LINKS)
+    def test_a_plan_or_record_whose_own_name_is_a_link_is_neither_read_nor_saved_even_a_link_to_nothing(self) -> None:
+        real = self.root / "real"
+        real.mkdir()
+        plan, record = real / "plan.json", real / rc.SWEEP_RECORD
+        rc.save_plan(plan, written_plan())
+        rc.save_plan(record, {"schema_version": rc.RECORD_SCHEMA_VERSION, "repositories": [], "policy": []})
+        linked = self.root / "linked"
+        linked.mkdir()
+        nothing = self.root / "nothing.json"
+        for name, target in {"plan": plan, "nothing": nothing}.items():
+            link = linked / f"{name}.json"
+            link.symlink_to(target)
+            with self.subTest(name), self.assertRaises(rc.CleanupError) as raised:
+                rc.save_plan(link, written_plan())
+            self.assertEqual(
+                f"{link} {LINKED}plan or sweep record as; name the file itself, at the path the sweep printed",
+                str(raised.exception),
+            )
+            self.assertTrue(link.is_symlink(), "the save left the link a link")
+        self.assertFalse(nothing.exists(), "nothing was written through the link to nothing")
+        self.assertEqual(written_plan(), rc.load_plan(plan), "the plan the link names is unchanged and still sealed")
+        (linked / rc.SWEEP_RECORD).symlink_to(record)
+        readers: dict[str, tuple[Path, Callable[[], object]]] = {
+            "plan": (linked / "plan.json", lambda: rc.load_plan(linked / "plan.json")),
+            "sweep record": (linked / rc.SWEEP_RECORD, lambda: rc.read_record(linked)),
+        }
+        for what, (path, read) in readers.items():
+            with self.subTest(what), self.assertRaises(rc.CleanupError) as raised:
+                read()
+            self.assertEqual(
+                f"{path} {LINKED}{what} as; name the file itself, at the path the sweep printed", str(raised.exception)
+            )
+        rc.read_record(real)
+
+    def test_a_plan_whose_own_metadata_cannot_be_read_is_neither_read_nor_saved(self) -> None:
+        plan = self.root / "plan.json"
+        rc.save_plan(plan, written_plan())
+        real_lstat = os.lstat
+        named = os.path.normcase(str(plan))
+
+        def lstat(path: Any, *arguments: Any, **keywords: Any) -> os.stat_result:
+            if os.path.normcase(os.fsdecode(path)) == named:
+                raise PermissionError(13, "Permission denied", os.fsdecode(path))
+            return real_lstat(path, *arguments, **keywords)
+
+        attempts: dict[str, tuple[str, Callable[[], object]]] = {
+            "read": ("plan", lambda: rc.load_plan(plan)),
+            "save": ("plan or sweep record", lambda: rc.save_plan(plan, {"changed": True})),
+        }
+        for name, (what, attempt) in attempts.items():
+            with self.subTest(name), mock.patch("os.lstat", lstat), self.assertRaises(rc.CleanupError) as raised:
+                attempt()
+            self.assertTrue(str(raised.exception).startswith(f"cannot read {what} {plan}: "), raised.exception)
+            self.assertIn("Permission denied", str(raised.exception))
+        self.assertEqual(written_plan(), rc.load_plan(plan), "the refused save wrote nothing")
 
     def test_a_directory_in_the_sweep_records_place_is_refused_as_unreadable_naming_it_and_why(self) -> None:
         record = self.root / rc.SWEEP_RECORD
