@@ -26,6 +26,7 @@ from unittest import mock
 import audit_ai_config as audit
 import check_provenance
 import dotnet_solution
+import flat_text
 import folder_walk
 import link_probe
 import markdown_literal
@@ -5876,7 +5877,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ],
             [row[3] for row in rows],
         )
-        self.assertEqual([], [row for row in rows if audit.LINE_UNSAFE.search(row[3])])
+        self.assertEqual([], [row for row in rows if flat_text.LINE_UNSAFE.search(row[3])])
 
     def test_an_import_resolves_from_the_file_that_holds_it(self) -> None:
         self.assertEqual(
