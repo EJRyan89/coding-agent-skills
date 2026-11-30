@@ -878,6 +878,25 @@ class PrepareTests(RunListCase):
             removed.calls,
         )
 
+    def test_the_cleanup_after_a_failed_record_passes_over_failed_and_skipped_outcomes(self) -> None:
+        # A failed pull request has no result and a skipped one no run: only the two prepared runs are removed, and
+        # the record's failure is the one the call ends with.
+        def prepare(selector: str, **_: Any) -> dict[str, Any]:
+            if selector == "example/app#2":
+                raise GitHubError("gh down")
+            if selector == "example/app#3":
+                return {"status": "skip", "selector": selector, "reason": "already reviewed"}
+            return ready(selector, f"run {selector[-1]}")
+
+        self.stub("prepare", effect=prepare)
+        self.stub("mark_dispatched")
+        removed = self.stub("remove_run")
+        self.failing_second_write(OSError(errno.ENOSPC, "No space left on device"))
+        arguments = [part for number in range(1, 5) for part in ("--pull", f"example/app#{number}")]
+        code, out, _ = self.run_main("prepare", *arguments)
+        self.assertEqual((1, f"FAILED [Errno 28] No space left on device\n{self.runs_line(4)}"), (code, out))
+        self.assertEqual([((Path("run 1"),), {}), ((Path("run 4"),), {"ignore_errors": True})], removed.calls)
+
     def test_a_prepare_of_an_existing_list_leaves_it_unwritten_until_a_run_is_recorded(self) -> None:
         self.stub("prepare", effect=lambda selector, **_: {"status": "skip", "selector": selector, "reason": "x"})
         arguments = [part for number in range(1, 7) for part in ("--pull", f"example/app#{number}")]

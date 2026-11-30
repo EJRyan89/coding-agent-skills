@@ -1981,6 +1981,23 @@ class CheckedResultTests(PipelineFixture):
             str(raised.exception),
         )
 
+    def test_check_judges_its_copy_not_the_result_its_reviewer_rewrites_meanwhile(self) -> None:
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        take = review_dispatch.take_results
+
+        def rewritten(state: Any) -> dict[str, Path]:
+            paths = take(state)
+            Path(role["result_file"]).write_text('{"summary": "Still editing.",}', encoding="utf-8")
+            return paths
+
+        with mock.patch.object(review_dispatch, "take_results", side_effect=rewritten):
+            self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(ready["run"]))[:2])
+        rp.finalize(ready["run"])
+        self.assertEqual(1, len(archived_record(self.archive, 12)["findings"]))
+
     def test_a_result_that_appears_after_check_looked_for_it_is_set_aside_never_judged_live(self) -> None:
         self.services.resolve_runtime = lambda configured, host: "codex"
         ready = self.prepare()
