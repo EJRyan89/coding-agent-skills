@@ -83,6 +83,9 @@ BARE_MARKER = re.compile(rf"{CONTAINER_MARKERS}{LIST_MARKER}")
 # it so markdown_sections' walk, the heading's reader, reads it as one.
 LANGUAGE_READER_ALLOWED = {
     "EMPTY_HEADING": "completes an empty heading's line for markdown_sections' block walk, which reads the heading",
+    "_hidden_comments": "reads the spans of the line each `<!--` is on from a column on, past a comment hidden before "
+    "it, as CommonMark pairs them from there; a `<!--` on a line its own walked.code walk places is passed over "
+    "however the spans pair",
 }
 # A line that ends at a run of `#` with nothing but spaces and tabs after it: an empty ATX heading, which the block
 # walk, reading a heading's text with the spaces around it stripped, reads once a `#` of text follows.

@@ -97,8 +97,8 @@ from text_lines import LINE_BREAK
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
 LANGUAGE_READER_ALLOWED = {
     "Unit.spans": (
-        "reads one prose unit of the blocks walk whole, so a span may run across its line breaks; a code unit "
-        "is read whole as code"
+        "reads one non-code block of the blocks walk, and needs each span's text_start offset in the unit's text; "
+        "a code unit is read whole as code"
     ),
 }
 
