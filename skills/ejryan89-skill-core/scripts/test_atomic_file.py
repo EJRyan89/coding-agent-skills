@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 import warnings
 from collections.abc import Callable, Iterator, Sequence
@@ -21,6 +22,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import atomic_file
+import file_presence
 from atomic_file import (
     NO_HARD_LINK_ERRNOS,
     ReadOnlyTargetError,
@@ -28,7 +31,9 @@ from atomic_file import (
     UnfinishedReservationError,
     create_bytes,
     is_read_only,
+    present_when_replaced,
     read_refusals,
+    refusal_reason_when_replaced,
     refuse_uncreatable,
     replace_bytes,
     replace_text,
@@ -453,6 +458,182 @@ class WhileRefusedTests(unittest.TestCase):
         absent = FileNotFoundError(errno.ENOENT, "absent")
         self.assertEqual((absent, []), self.run_refused([absent], PermissionError))
         self.assertEqual((absent, [0.01]), self.run_refused([PermissionError(), absent], (PermissionError,)))
+
+
+@contextlib.contextmanager
+def hidden_for_a_moment(path: Path, tries: int | None, *, passing: int = 0) -> Iterator[list[float]]:
+    """Every stat and read of `path`, by any spelling that resolves to it, fails with FileNotFoundError, as one may on
+    Windows while another process replaces the file through atomic_file, until `tries` waits have passed, or
+    throughout for None; the first `passing` of them pass, as a check made before the replace began does. It is
+    Windows' behavior on every platform, so atomic_file waits it out as it does on Windows. atomic_file's own sleep
+    records each of its waits in the list it yields instead of sleeping; every other sleep, such as a subprocess's
+    wait for its child, is left as it is, so neither spins nor counts. The other suites import it for the readers of
+    files another process replaces."""
+    waits: list[float] = []
+    calls: list[Path] = []
+    target = os.path.realpath(path)
+    real_stat, real_read_text, real_read_bytes = Path.stat, Path.read_text, Path.read_bytes
+
+    def refuse(self: Path) -> None:
+        if os.path.realpath(self) != target:
+            return
+        calls.append(self)
+        if len(calls) > passing and (tries is None or len(waits) < tries):
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self))
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        refuse(self)
+        return real_stat(self, *args, **kwargs)
+
+    def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        refuse(self)
+        return real_read_text(self, *args, **kwargs)
+
+    def read_bytes(self: Path) -> bytes:
+        refuse(self)
+        return real_read_bytes(self)
+
+    with (
+        mock.patch.object(Path, "stat", stat),
+        mock.patch.object(Path, "read_text", read_text),
+        mock.patch.object(Path, "read_bytes", read_bytes),
+        mock.patch.object(atomic_file, "time", types.SimpleNamespace(sleep=waits.append)),
+        mock.patch.object(atomic_file, "NAME_HIDDEN_WHILE_REPLACED", True),
+    ):
+        yield waits
+
+
+# The waits atomic_file.while_refused makes before its last try, pinned against literals: 10, 20, 40, 80, and 160 ms.
+BACK_OFF = [0.01, 0.02, 0.04, 0.08, 0.16]
+# Zero-length waits, one for each of the real schedule's, so a retried action is tried as often as it is for real.
+NO_WAITS = (0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def without_waits(case: unittest.TestCase) -> None:
+    """Make every wait of atomic_file.while_refused zero-length for the rest of `case`, for a suite whose fixtures meet
+    many files that a check of a replaced file finds missing throughout; each retry still happens."""
+    case.enterContext(mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS))
+
+
+class PresentWhenReplacedTests(unittest.TestCase):
+    """present_when_replaced of a file another process replaces, whose name Windows may hide for a moment. Holds on
+    every platform, by injected absences."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "record.json"
+
+    def test_a_file_hidden_for_a_while_is_present_after_short_waits(self) -> None:
+        self.path.write_bytes(b"{}")
+        for other_is_absent in (False, True):
+            for tries in (0, 1, 5):
+                with self.subTest(other_is_absent=other_is_absent, tries=tries):
+                    with hidden_for_a_moment(self.path, tries) as waits:
+                        self.assertTrue(present_when_replaced(self.path, other_is_absent=other_is_absent))
+                    self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_file_missing_throughout_is_none_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: a file no writer has made yet is none, after about a third of a second.
+        for other_is_absent in (False, True):
+            with self.subTest(other_is_absent=other_is_absent):
+                with hidden_for_a_moment(self.path, None) as waits:
+                    self.assertFalse(present_when_replaced(self.path, other_is_absent=other_is_absent))
+                self.assertEqual(BACK_OFF, waits)
+
+    def test_on_macos_and_linux_nothing_there_is_none_at_once(self) -> None:
+        # A rename there never hides the name it replaces, so a missing file is not waited for.
+        waits: list[float] = []
+        with (
+            mock.patch.object(atomic_file, "NAME_HIDDEN_WHILE_REPLACED", False),
+            mock.patch.object(time, "sleep", waits.append),
+        ):
+            for other_is_absent in (False, True):
+                self.assertFalse(present_when_replaced(self.path, other_is_absent=other_is_absent))
+            self.path.write_bytes(b"{}")
+            self.assertTrue(present_when_replaced(self.path))
+        self.assertEqual([], waits)
+
+    def test_windows_alone_waits_out_a_hidden_name(self) -> None:
+        # Pinned against the platform, never against the flag under test.
+        self.assertEqual(sys.platform == "win32", atomic_file.NAME_HIDDEN_WHILE_REPLACED)
+
+    def test_something_else_in_its_place_is_refused_or_absent_at_once_and_never_waited_out(self) -> None:
+        self.path.mkdir()
+        with hidden_for_a_moment(self.path, 0) as waits:
+            with self.assertRaises(file_presence.NotAFile):
+                present_when_replaced(self.path)
+            self.assertFalse(present_when_replaced(self.path, other_is_absent=True))
+        self.assertEqual([], waits)
+
+    def test_a_stat_that_fails_is_raised_at_once(self) -> None:
+        refused = PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self.path))
+        waits: list[float] = []
+        with (
+            mock.patch.object(Path, "stat", side_effect=refused),
+            mock.patch.object(time, "sleep", waits.append),
+            self.assertRaises(PermissionError) as caught,
+        ):
+            present_when_replaced(self.path)
+        self.assertIs(refused, caught.exception)
+        self.assertEqual([], waits)
+
+
+class RefusalWaitsTests(unittest.TestCase):
+    def test_the_schedule_is_five_waits_of_about_a_third_of_a_second_in_all(self) -> None:
+        # Pinned against literals, never against the table under test.
+        self.assertEqual((0.01, 0.02, 0.04, 0.08, 0.16), atomic_file.REFUSAL_WAITS)
+        self.assertAlmostEqual(0.31, sum(atomic_file.REFUSAL_WAITS))
+
+    def test_a_suite_without_waits_tries_as_often_and_waits_zero_length(self) -> None:
+        tries: list[int] = []
+        waits: list[float] = []
+
+        def refused() -> None:
+            tries.append(1)
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+        without_waits(self)
+        with mock.patch.object(time, "sleep", waits.append), self.assertRaises(PermissionError):
+            while_refused(refused)
+        self.assertEqual((6, [0.0] * 5), (len(tries), waits))
+
+
+class RefusalReasonWhenReplacedTests(unittest.TestCase):
+    """refusal_reason_when_replaced of a file another process replaces: missing is waited out on Windows alone."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "insights.json"
+
+    def test_a_file_hidden_for_a_while_is_no_refusal_after_short_waits(self) -> None:
+        self.path.write_bytes(b"{}")
+        with hidden_for_a_moment(self.path, 3) as waits:
+            self.assertIsNone(refusal_reason_when_replaced(self.path))
+        self.assertEqual(BACK_OFF[:3], waits)
+
+    def test_a_file_missing_throughout_is_missing_once_the_back_off_is_spent_and_at_once_on_macos_and_linux(
+        self,
+    ) -> None:
+        with hidden_for_a_moment(self.path, None) as waits:
+            self.assertEqual(file_presence.MISSING, refusal_reason_when_replaced(self.path))
+        self.assertEqual(BACK_OFF, waits)
+        waits = []
+        with (
+            mock.patch.object(atomic_file, "NAME_HIDDEN_WHILE_REPLACED", False),
+            mock.patch.object(time, "sleep", waits.append),
+        ):
+            self.assertEqual(file_presence.MISSING, refusal_reason_when_replaced(self.path))
+        self.assertEqual([], waits)
+
+    def test_something_else_in_its_place_is_refused_at_once(self) -> None:
+        self.path.mkdir()
+        with hidden_for_a_moment(self.path, 0) as waits:
+            self.assertEqual("is not a file", refusal_reason_when_replaced(self.path))
+        self.assertEqual([], waits)
 
 
 class ReadRefusalsTests(unittest.TestCase):

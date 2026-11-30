@@ -43,6 +43,7 @@ from review_config import write_config
 from review_flags import FlagError, add_flag, load_store, resolve_flag
 from review_io import PersistenceError, ResourceLock
 from review_records import LedgerEntry, ReviewRecord, build_record, carried_findings, validate_adapter_result
+from test_atomic_file import hidden_for_a_moment, without_waits
 from test_review_archive import unstatable
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
@@ -152,6 +153,7 @@ def record(
 class InsightFixture(unittest.TestCase):
     @override
     def setUp(self) -> None:
+        without_waits(self)  # no flag store is there, which a check of a replaced file finds missing after its waits
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve() / "insights root with spaces"
@@ -884,6 +886,29 @@ class RecommendationNumberTests(unittest.TestCase):
                 ri.next_rec_number([{"id": "REC-001"}, {"id": f"REC-{number}"}])
             refusal = f"a recommendation ID's number is not at most {whole_number.DIGIT_LIMIT} ASCII digits"
             self.assertEqual(refusal, str(raised.exception))
+
+
+class ReportReplacedForAMomentTests(InsightFixture):
+    """The report, which a command replaces under the report lock while `decide`'s check before the lock and
+    `previous_period`'s read run without it, met while Windows hides its name for a moment. Holds on every platform,
+    by injected absences; the fixture makes each wait zero-length, so each try is counted."""
+
+    def test_a_decision_on_a_report_hidden_from_its_check_is_recorded_never_refused_as_missing(self) -> None:
+        self.commit("owner/repo", 7, ["Style"])
+        json_path, _ = self.report()
+        with hidden_for_a_moment(json_path, 3) as waits:
+            code, out, err = self.run_main(
+                "decide", "--report", str(json_path), "REC-001", "--category", "Style", "--flags", "none", "rejected"
+            )
+        self.assertEqual((0, "DECIDED REC-001 rejected\n"), (code, out), err)
+        self.assertEqual(3, len(waits))
+
+    def test_a_report_hidden_from_its_read_is_loaded_after_short_waits(self) -> None:
+        self.commit("owner/repo", 7, ["Style"])
+        json_path, _ = self.report()
+        with hidden_for_a_moment(json_path, 2) as waits:
+            self.assertEqual("2026-01-01", ri.load_report(json_path)["start_date"])
+        self.assertEqual(2, len(waits))
 
 
 class DecideTests(InsightFixture):
