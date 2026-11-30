@@ -1660,6 +1660,9 @@ PASSED_ESCAPES = {
     "a pipe made a space": 'def cell(text):\n    return text.replace("|", " ")\n',
     "str.replace unbound of an entity's text": 'def cell(text):\n    return str.replace(text, "&#124;", "|")\n',
     "a backslash doubled": 'def quoted(text):\n    return text.replace("\\\\", "\\\\\\\\")\n',
+    "re.sub's subject holding an escape": (
+        'import re\n\n\ndef cell():\n    return re.sub("[;]", ",", "a \\\\| b; &#124;", 1)\n'
+    ),
     "a pattern that matches a pipe": 'import re\n\n\ndef cell(text):\n    return re.sub(r"\\|", "", text)\n',
     "a compiled pattern's pipe": (
         'import re\n\nPIPE = re.compile(r"\\|")\n\n\ndef cell(text):\n    return PIPE.sub(" ", text)\n'
@@ -1760,6 +1763,11 @@ class MarkdownEscapeTests(unittest.TestCase):
         for name, text in limits.items():
             with self.subTest(name):
                 self.assertEqual([], self.problems({"tools/writer.py": text}))
+
+    def test_every_module_s_refusals_are_reported(self) -> None:
+        writer = REFUSED_ESCAPES["a pipe as a decimal entity"]
+        problems = self.problems({"tools/first.py": writer, "tools/second.py": writer})
+        self.assertEqual(["tools/first.py:2", "tools/second.py:2"], sorted(problem.split()[0] for problem in problems))
 
     def test_the_names_are_the_ones_the_rule_names(self) -> None:
         # Pinned against independent literals: the helper and the allowance.
