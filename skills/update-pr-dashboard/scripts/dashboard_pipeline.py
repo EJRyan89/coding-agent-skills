@@ -65,6 +65,7 @@ from review_config import (
     ignored_repository_match,
     load_config,
     normalize_ignored_repository,
+    refuse_configuration_in_skills_directory,
     resolve_repositories,
     selected_repository_set,
     validate_config,
@@ -505,9 +506,12 @@ def update(
 ) -> Update:
     """Render the owned section with the configured dashboard, login, markers, overrides, and author names, and
     return what `Update` holds. Without a configured login, GitHub is asked for it only after the refusals
-    `update_dashboard_rows` makes before asking anything."""
+    `update_dashboard_rows` makes before asking anything. A configuration inside a skills directory, beside which the
+    tracker record would be written, is refused, as `review_config.py write` refuses one, before anything is read or
+    locked."""
     services = services or Services()
     config_path = resolved_path(config_path or default_config_path())
+    refuse_configuration_in_skills_directory(config_path)
     config = load_config(config_path)
     dashboard = Path(config["dashboard_file"])
     record = tracker_record_path(config_path)
@@ -559,9 +563,10 @@ def read_tracker_record(record: Path) -> dict[str, Any] | None:
     """The validated tracker record at `record`, or None before any update has written it. A record it cannot stat, or
     anything other than a file in its place, is refused as one it cannot read, never one no update has written, and a
     code-review configuration in its place is refused by that cause, so it is never read or replaced as a record. The
-    read is marked `replaced`, since a concurrent update replaces the record, so on Windows a read that meets that
-    replace waits out the name hidden for a moment rather than failing."""
-    if not record_present(record):
+    check and the read are each marked `replaced`, since a concurrent update replaces the record, so on Windows a
+    check or a read that meets that replace waits out the name hidden for a moment rather than taking the record for
+    none or failing."""
+    if not record_present(record, replaced=True):
         return None
     value = read_json(record, replaced=True)
     try:
@@ -641,8 +646,10 @@ def rewrite_config(edit: Callable[[dict[str, Any], dict[str, Any]], None], confi
     indentation guess in the shared writer, and JSON holds no comments to lose. A configuration `replacement` refuses
     is not written either. The write replaces the file the configuration path leads to, through any symbolic link, and
     keeps that file's mode. The read is marked `replaced`, since a concurrent change replaces the configuration, so on
-    Windows a read that meets that replace waits out the name hidden for a moment rather than failing."""
+    Windows a read that meets that replace waits out the name hidden for a moment rather than failing. A configuration
+    inside a skills directory is refused, as `review_config.py write` refuses one, before anything is read."""
     path = config_path or default_config_path()
+    refuse_configuration_in_skills_directory(path)
     target, mode = replacement(path, "the configuration change")
     raw = read_json(path, replaced=True)
     edit(raw, validate_config(raw))

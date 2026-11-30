@@ -28,6 +28,7 @@ import path_keys
 import review_archive
 import review_config
 import review_io
+import skill_roots
 import test_review_fixture as review_fixture
 from github_client import CommandResult, GitHubError, GitHubErrorKind
 from pr_change import ChangeDetector
@@ -36,6 +37,7 @@ from review_config import load_config, write_config
 from review_flags import add_flag
 from review_github import GitHubClient
 from review_records import ReviewRecord, build_record, validate_adapter_result, validate_record_pair
+from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_review_archive import unstatable
 from update_pr_dashboard import TrackerError, normalize_pull_keys, update_dashboard_rows
 
@@ -265,8 +267,14 @@ def archived_record(head: str, number: int = 2, base: str = BASE_TIP, version: i
 
 
 class TrackerPipelineFixture(unittest.TestCase):
+    # Most of these tests have no flag store or tracker record, which a check of a replaced file finds missing only
+    # after its waits, so the fixture makes them zero-length; a test of those waits keeps the real ones.
+    REAL_WAITS: ClassVar[bool] = False
+
     @override
     def setUp(self) -> None:
+        if not self.REAL_WAITS:
+            without_waits(self)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve() / "tracker root with spaces"
@@ -1741,6 +1749,8 @@ class ConfigurationRewriteReadRefusedForAMomentTests(TrackerPipelineFixture):
     """`rewrite_config` reads the configuration that a concurrent override or repository change replaces through
     atomic_file. Holds on every platform, by injected errors."""
 
+    REAL_WAITS: ClassVar[bool] = True
+
     def rewrite(self, absences: int | None) -> tuple[Any, list[float], int]:
         """rewrite_config, adding an author name, over a configuration whose read finds its name absent `absences`
         times, or every time for None. Returns the path or what it raised, the waits, and the absences."""
@@ -1777,6 +1787,70 @@ class ConfigurationRewriteReadRefusedForAMomentTests(TrackerPipelineFixture):
         self.assertIsInstance(error, review_io.FileUnreadable)
         self.assertEqual(([0.01, 0.02, 0.04, 0.08, 0.16], 6), (waits, absences))
         self.assertEqual(before, self.config_path.read_bytes())
+
+
+class ConfigurationInsideASkillsDirectoryTests(TrackerPipelineFixture):
+    """A configuration named inside a skills directory, the running skills' own or one the deployer owns, which
+    `override`, `repository`, and `update` would rewrite or write the tracker record beside: each refuses it before
+    reading or locking anything, as `review_config.py write` refuses one, leaving that skill as it was."""
+
+    COMMANDS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "override --set": ("override", "--set", "example/one#1=blocked"),
+        "repository --add": ("repository", "--add", "example/three"),
+        "repository --ignore": ("repository", "--ignore", "other/*"),
+        "update": ("update", "--input", "tracker input.json"),
+    }
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.roots = tuple(self.root / name for name in ("source skills", "claude skills", "agents skills"))
+        for patcher in (
+            mock.patch.object(skill_roots, "SKILLS_ROOT", self.roots[0]),
+            mock.patch.object(skill_roots, "deployed_skill_roots", return_value=self.roots[1:]),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_each_command_refuses_the_configuration_before_reading_or_writing_anything(self) -> None:
+        for root in self.roots:
+            folder = root / "review-prs"
+            folder.mkdir(parents=True)
+            configuration = folder / "config.json"
+            configuration.write_bytes(self.config_path.read_bytes())
+            (folder / "tracker.json").write_text(
+                json.dumps({"schema_version": 1, "pulls": ["example/one#1"]}), encoding="utf-8"
+            )
+            (folder / "tracker input.json").write_text("{}", encoding="utf-8")
+            before = {path: path.read_bytes() for path in folder.iterdir()}
+            for name, arguments in self.COMMANDS.items():
+                if arguments[0] == "update":
+                    arguments = (*arguments[:-1], str(folder / arguments[-1]))
+                with (
+                    self.subTest(root=root.name, command=name),
+                    mock.patch.object(tp, "load_config", side_effect=AssertionError("the configuration was loaded")),
+                    mock.patch.object(tp, "read_json", side_effect=AssertionError("the configuration was read")),
+                ):
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        code = tp.main(["--config", str(configuration), *arguments], services=self.services)
+                    self.assertEqual(
+                        (
+                            1,
+                            f"FAILED {configuration} is inside the skills directory {root}; write the configuration "
+                            "outside every skills directory\n",
+                            "",
+                        ),
+                        (code, out.getvalue(), err.getvalue()),
+                    )
+                    self.assertEqual(before, {path: path.read_bytes() for path in folder.iterdir()})
+                    self.assertEqual([], self.github.calls)
+
+    def test_a_configuration_outside_every_skills_directory_is_still_changed(self) -> None:
+        # The refusal reads the path alone: the fixture's configuration, outside the three, is written as before.
+        code, out, err = self.run_main("repository", "--add", "example/three")
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertIn("example/three", load_config(self.config_path)["repository_sets"]["tracked"])
 
 
 class TrackerRecordReadRefusedForAMomentTests(unittest.TestCase):
@@ -1828,6 +1902,28 @@ class TrackerRecordReadRefusedForAMomentTests(unittest.TestCase):
         error, waits, raised = self.read(None, (IsADirectoryError,))
         self.assertIsInstance(error, review_io.FileUnreadable)
         self.assertEqual(([], 1), (waits, len(raised)))
+
+    def test_a_record_hidden_from_its_check_is_read_never_taken_for_none(self) -> None:
+        # The check before the read meets the same window: read as no record, the override and review-arguments
+        # commands would refuse every tracked pull request, and update would name no review stale.
+        with tempfile.TemporaryDirectory() as temporary:
+            record = Path(temporary) / "tracker.json"
+            record.write_text(json.dumps(self.RECORD), encoding="utf-8")
+            for tries in (1, 5):
+                with self.subTest(tries=tries):
+                    with hidden_for_a_moment(record, tries) as waits:
+                        self.assertEqual(
+                            self.RECORD["pulls"], cast(dict[str, Any], tp.read_tracker_record(record))["pulls"]
+                        )
+                    self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_record_missing_throughout_is_none_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: before the first update writes it, there is no record.
+        with tempfile.TemporaryDirectory() as temporary:
+            record = Path(temporary) / "tracker.json"
+            with hidden_for_a_moment(record, None) as waits:
+                self.assertIsNone(tp.read_tracker_record(record))
+            self.assertEqual(BACK_OFF, waits)
 
 
 class BaselineTests(unittest.TestCase):

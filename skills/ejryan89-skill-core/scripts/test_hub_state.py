@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import override
+from typing import ClassVar, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,6 +30,7 @@ from hub_state import (
     lapse,
     read_record,
 )
+from test_atomic_file import BACK_OFF, hidden_for_a_moment
 
 
 class HubTestCase(unittest.TestCase):
@@ -201,6 +202,39 @@ class ReadingTests(unittest.TestCase):
 
             with self.subTest(counts=counts), self.assertRaises(GitError):
                 differences(GitClient(run), Path("/hub"), "main")
+
+
+class RecordReplacedForAMomentTests(unittest.TestCase):
+    """The record, which a shepherd tick replaces through atomic_file while repo-cleanup reads it, checked and read
+    while Windows hides its name for a moment. Holds on every platform, by injected absences."""
+
+    RECORD: ClassVar[dict[str, object]] = {"version": 1, "guarded": True, "opted_in": True, "settings": {}}
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.record = Path(temporary.name) / RECORD_NAME
+
+    def test_a_record_hidden_from_its_check_is_read_never_taken_for_none(self) -> None:
+        json_writer.write(self.record, self.RECORD)
+        for tries in (1, 5):
+            with self.subTest(tries=tries):
+                with hidden_for_a_moment(self.record, tries) as waits:
+                    self.assertIsNotNone(read_record(self.record))
+                self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_record_hidden_after_its_check_is_read_after_short_waits(self) -> None:
+        json_writer.write(self.record, self.RECORD)
+        with hidden_for_a_moment(self.record, 2, passing=1) as waits:
+            self.assertIsNotNone(read_record(self.record))
+        self.assertEqual(BACK_OFF[:2], waits)
+
+    def test_a_record_missing_throughout_is_none_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: before the first tick writes it, there is no record.
+        with hidden_for_a_moment(self.record, None) as waits:
+            self.assertIsNone(read_record(self.record))
+        self.assertEqual(BACK_OFF, waits)
 
 
 class ConfigurationCase(HubTestCase):

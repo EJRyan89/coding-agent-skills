@@ -954,23 +954,34 @@ def normalize_author_names(value: Any) -> dict[str, str]:
 
 
 def load_config(path: Path | None = None) -> dict[str, Any]:
+    """The validated configuration at `path`, by default the standard one. The read is marked `replaced`, since
+    `review_config.py write` and update-pr-dashboard's configuration changes replace the file while another run loads
+    it, so on Windows a read that meets that replace waits out the name hidden for a moment rather than failing. A
+    configuration missing throughout fails once the waits are spent."""
     selected_path = path or default_config_path()
     try:
-        return validate_config(read_json(selected_path))
+        return validate_config(read_json(selected_path, replaced=True))
     except (PersistenceError, json_writer.JsonWriteRefused) as exc:
         raise ConfigurationError(str(exc)) from exc
+
+
+def refuse_configuration_in_skills_directory(path: Path) -> None:
+    """Refuse a configuration at `path` inside a skills directory, the running skills' own or one the deployer owns,
+    before anything writes it or a record beside it: a file left inside a skill directory makes the deployer see that
+    skill as modified and stop updating it. The path is compared resolved, so one that leads there through a link is
+    refused too."""
+    root = skills_directory_holding(path)
+    if root is not None:
+        raise ConfigurationError(
+            f"{path} is inside the skills directory {root}; write the configuration outside every skills directory"
+        )
 
 
 def write_config(value: Any, path: Path | None = None) -> dict[str, Any]:
     """Write `value`, once it validates, to `path`, by default the standard configuration; a path inside a skills
     directory is refused before anything is written, since the deployer would then see that skill as modified."""
     selected_path = path or default_config_path()
-    root = skills_directory_holding(selected_path)
-    if root is not None:
-        raise ConfigurationError(
-            f"{selected_path} is inside the skills directory {root}; write the configuration outside every skills "
-            "directory"
-        )
+    refuse_configuration_in_skills_directory(selected_path)
     normalized = validate_config(value)
     atomic_write_json(selected_path, normalized, validator=validate_config)
     return normalized

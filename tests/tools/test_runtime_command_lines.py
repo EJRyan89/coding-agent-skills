@@ -7,6 +7,7 @@ runtime would, from its arguments alone, and a lookup that names a program nobod
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import sys
@@ -77,6 +78,11 @@ FIXED_VERSIONS = {
 def recorded_version(runtime: str) -> str:
     """The version provenance.json records for the runtime's captured --version, which the reader must find in it."""
     return str(RECORDED[f"{runtime}/version.txt"]["versions"][DECLARED_RUNTIME[runtime]])
+
+
+def rendered(markdown: str) -> str:
+    """Markdown's text as a reader sees it: each character entity markdown_line writes read back as its character."""
+    return html.unescape(markdown)
 
 
 class StubRuntimes:
@@ -444,7 +450,7 @@ class CapturedTests(RuntimeCommandLinesTestCase):
             [line for line in found if line.startswith(("VERSION ", "SAMPLE_BEHIND "))],
         )
         self.assertFalse(lines.failed(self.facts))
-        self.assertIn("| codex | codex/old.txt | SAMPLE_BEHIND 0.162.0 0.163.0 |", lines.summary(self.facts))
+        self.assertIn("| codex | codex/old.txt | SAMPLE_BEHIND 0.162.0 0.163.0 |", rendered(lines.summary(self.facts)))
 
     def test_a_sample_whose_path_holds_a_space_is_named_whole_in_the_summary(self) -> None:
         # The summary reads the values the run carries, so a space in the path moves no later field.
@@ -459,7 +465,7 @@ class CapturedTests(RuntimeCommandLinesTestCase):
             samples=samples,
         )
         self.assertIn("SAMPLE_BEHIND codex codex/old run.txt 0.162.0 0.163.0", [fact.line for fact in found])
-        self.assertIn("| codex | codex/old run.txt | SAMPLE_BEHIND 0.162.0 0.163.0 |", lines.summary(found))
+        self.assertIn("| codex | codex/old run.txt | SAMPLE_BEHIND 0.162.0 0.163.0 |", rendered(lines.summary(found)))
 
     def test_without_samples_given_a_run_ages_the_ones_this_checkout_records(self) -> None:
         # A release newer than every recorded Codex sample, so each is behind whatever versions the captures record.
@@ -679,15 +685,41 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual("Every runtime accepted every command line.", lines.ALL_ACCEPTED)
 
     def test_the_summary_tables_each_fact_and_says_whether_any_failed(self) -> None:
-        passed = lines.summary(
-            [lines.Fact("VERSION", ("codex", "0.163.0")), lines.Fact("ACCEPTED", ("codex", "skill-listing"))]
+        # Each cell is written through markdown_line, so the rows read as their text once its entities are read back,
+        # and a pipe a fact quotes stays one entity inside its cell.
+        passed = rendered(
+            lines.summary(
+                [lines.Fact("VERSION", ("codex", "0.163.0")), lines.Fact("ACCEPTED", ("codex", "skill-listing"))]
+            )
         )
         self.assertIn("| codex | version | 0.163.0 |", passed)
         self.assertIn("| codex | skill-listing | ACCEPTED |", passed)
         self.assertIn(f"\n{lines.ALL_ACCEPTED}\n", passed)
         failed = lines.summary([lines.Fact("REMOVED", ("copilot", "review-host", "--no-remote", "a | b"), (3,))])
-        self.assertIn('| copilot | review-host | REMOVED --no-remote "a &#124; b" |', failed)
+        self.assertIn("| copilot | review&#45;host | REMOVED &#45;&#45;no&#45;remote &#34;a &#124; b&#34; |", failed)
         self.assertIn("1 line(s) failed.", failed)
+
+    def test_a_runtime_s_own_text_reaches_the_summary_as_literal_text_on_one_line(self) -> None:
+        # A refusal or a version quotes the runtime's own output, which may hold a comment, a link, a mention, a pipe,
+        # a backslash, or a line break: each reaches the step summary as text in its one cell.
+        hostile = "<!-- [x](https://example.com) @user \\| a\rb"
+        text = lines.summary(
+            [
+                lines.Fact("VERSION", ("codex", hostile)),
+                lines.Fact("REMOVED", ("copilot", "review-host", "--no-remote", hostile), (3,)),
+            ]
+        )
+        rows = [row for row in text.splitlines() if row.startswith(("| codex |", "| copilot |"))]
+        self.assertEqual(2, len(rows), text)
+        self.assertEqual(
+            "| codex | version | &lt;&#33;&#45;&#45; &#91;x&#93;&#40;https&#58;&#47;&#47;example&#46;com&#41; "
+            "&#64;user &#92;&#124; a b |",
+            rows[0],
+        )
+        for row in rows:
+            self.assertEqual(4, row.count("|"), row)
+            for live in ("<", "[", "](", "@user", "\\"):
+                self.assertNotIn(live, row)
 
     def test_main_appends_the_summary_and_exits_by_whether_a_line_failed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
