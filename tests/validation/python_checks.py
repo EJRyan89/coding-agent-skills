@@ -788,8 +788,11 @@ def link_test_problems(root: Path, files: list[Path]) -> list[str]:
 # "--protected" or a positional's "name"; a call whose first name is no string literal cannot be sanctioned.
 #
 # Stated limits, which a syntactic read does not settle: a default given through a name or a call, as `default=EMPTY`
-# or `default=str()`, one given by set_defaults or a ** mapping, a blank default such as " ", and a None default read
-# by truthiness, as `if options.x:` or `options.x or fallback`, which reads an empty value as left out too.
+# or `default=str()`, one given by set_defaults, an empty default given to every option at once by
+# `ArgumentParser(argument_default="")`, a blank default such as " ", and a None default read by truthiness, as
+# `if options.x:` or `options.x or fallback`, which reads an empty value as left out too. An add_argument reached
+# through an alias, as `add = parser.add_argument`, and one given its arguments by a * or ** unpacking are no gap:
+# policed_call_problems refuses both.
 OPTION_DEFAULT_ALLOWANCE = "OPTION_DEFAULT_ALLOWED"
 EMPTY_OPTION_VALUES = {
     "default": "so the option given an empty value reads as the option left out; default to None and test it with "
