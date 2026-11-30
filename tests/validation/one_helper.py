@@ -182,13 +182,14 @@ neither add a table cell nor open a comment, a link, or a mention. A hand-writte
 escaped by a backslash or by `&#124;`, leaves every other one live. In every non-test module ruff formats but the
 helper, it fails a replacement whose result holds MARKDOWN_ESCAPE, a pipe escaped by a backslash or a numeric character
 reference: the second argument of re.sub or re.subn, under any name it is imported by, or their `repl`; the second
-argument of a `replace` method, or the third of str.replace called unbound; the first argument or `repl` of any other `sub` or `subn` method, a compiled pattern's;
-and a value of a dictionary display or comprehension given to a `maketrans` or `translate` method. The replacement is
-read as a string literal, a name the module binds once at its top level to one, an f-string with each value it fills in
-read as a digit, or a lambda's body. A module states why a scope escapes by hand in a module-level
-MARKDOWN_ESCAPE_ALLOWED = {scope: reason}, as an escape inside a code span, where an entity shows raw, must; an entry
-that sanctions nothing, or one with no reason, fails. A `replace` of a pipe by any other text, which non-Markdown text
-also uses, is not refused. Its stated limits, each one a fixture in tests/validation/test_one_helper.py shows:
+argument of a `replace` method, or the third of str.replace called unbound; the first argument or `repl` of any other
+`sub` or `subn` method, a compiled pattern's; and a value of a dictionary display or comprehension given to a
+`maketrans` or `translate` method. The replacement is read as a string literal, a name the module binds once at its
+top level to one, an f-string with each value it fills in read as a digit, or a lambda's body. A module states why a
+scope escapes by hand in a module-level MARKDOWN_ESCAPE_ALLOWED = {scope: reason}, as an escape inside a code span,
+where an entity shows raw, must; an entry that sanctions nothing, or one with no reason, fails. A `replace` of a pipe
+by any other text, which non-Markdown text also uses, is not refused. Its stated limits, each one a fixture in
+tests/validation/test_one_helper.py shows:
 - A named character reference, as `&lt;`, which an HTML or XML writer writes too, is not read.
 - An escape built outside a replacement, as a join of each character's entity, is not read.
 - A replacement given through a local name, a call's result, or a function other than a lambda is not read.
