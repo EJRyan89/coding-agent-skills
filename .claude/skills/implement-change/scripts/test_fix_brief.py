@@ -959,3 +959,32 @@ def test_issue_one_is_an_issue(
     root = repository(tmp_path)
     result = run(root, tmp_path, monkeypatch, capsys, issue("x", number=1), "1")
     assert result.code == 0
+
+
+def test_contract_entries_are_the_section_s_prose_spans_on_their_lines(tmp_path: Path) -> None:
+    # The section's prose spans, each on its line, read through prose_code_spans: a span in a fenced example, one on
+    # the next section's heading, and one past it name nothing.
+    profile = (
+        "# Implementing changes\n"
+        "\n"
+        "## Contract files\n"
+        "\n"
+        "- `tools/` holds the tools;\n"
+        "\n"
+        "```text\n"
+        "`deploy/run.sh`\n"
+        "```\n"
+        "\n"
+        "- `docs/a.md`;\n"
+        "\n"
+        "## Validation of `deploy/`\n"
+        "\n"
+        "- `deploy/` past the section.\n"
+    )
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "implementing-changes.md").write_text(profile, encoding="utf-8")
+    paths = ["tools/reader.py", "deploy/run.sh", "docs/a.md"]
+    assert fix_brief.contract_entries(tmp_path, paths) == [
+        (5, "tools/", "tools/reader.py"),
+        (11, "docs/a.md", "docs/a.md"),
+    ]

@@ -93,6 +93,15 @@ from markdown_sections import CODE, HEADING, TABLE_ROW, blocks, code_spans
 from removed_statements import Statement, added_lines, stated, statements
 from text_lines import LINE_BREAK
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "Unit.spans": (
+        "reads one non-code block of the blocks walk, and needs each span's text_start offset in the unit's text; "
+        "a code unit is read whole as code"
+    ),
+}
+
 DUPLICATION_ALLOWED = {
     "EXIT_CONTRACT_EXEMPT": (
         ".claude/skills/review-repository/scripts/untested_functions.py and "

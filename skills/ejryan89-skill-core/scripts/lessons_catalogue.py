@@ -26,6 +26,13 @@ import file_presence
 from markdown_sections import code_spans, outside_fences
 from text_lines import text_lines
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "Pattern.spans": "reads the lines of one field of a catalogue entry, which the reader finds outside every fence",
+    "Pattern.clauses": "splits one field's lines at a `;` outside a span, by each span's columns",
+}
+
 # The catalogue's path from the repository root.
 CATALOGUE = "docs/lessons.md"
 # The section of the patterns of code, which the catalogue must hold, and the section of the patterns of prompts.

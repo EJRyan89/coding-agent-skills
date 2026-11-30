@@ -11,6 +11,20 @@ the one non-pattern form of the family, a brace-depth count, `x.count("{") - y.c
 states why beside the code, as a module-level LANGUAGE_READER_ALLOWED = {scope: reason}, keyed by the function or the
 assignment that holds it, and an entry that sanctions nothing is reported.
 
+A line's code spans have one reader of a document's too. `markdown_sections`' `code_spans`, `without_code_spans`, and
+`CodeSpanReader`, which `code_spans` reads each line with, read one line's spans with no block walk around them, so a
+line a fenced or indented code block holds reads as prose, as each per-line reader that read an example as prose did;
+its `prose_code_spans` walks a document's blocks and reads the spans of its prose lines. The policy refuses every
+reference to `code_spans`, `without_code_spans`, or `CodeSpanReader` outside `markdown_sections`, called or passed as
+a value, under any name the module's imports give it, a block walk beside it included, so `prose_code_spans` is the one
+reader of a document's spans. A reader of one unit read alone, such as a table cell, a field, or a heading's text, or
+one that needs a span's columns or the line with its spans masked, on a line its own walk read as prose, states why in
+LANGUAGE_READER_ALLOWED. Which lines reach a sanctioned reader is not followed. A name the module binds more than once,
+as a fallback import in `try`/`except ImportError` or the same import written twice, is not resolved, so its reads are
+not refused, and a reader re-exported through another module, as `from other import code_spans` where `other` imports
+it from `markdown_sections`, is read as `other`'s, not refused. A private reader of the owner's imported by name, as
+`_segment_code_spans`, is not refused.
+
 Its stated limits, each a passing row of the fixture suite. The repository writes two of them, and neither reads a
 language's structure for a reader: audit-skill's cue fragments, joined into its cue patterns through names, each
 match a candidate its agent judges, and its literal model and effort, a word quoted by optional backticks.
@@ -120,6 +134,12 @@ FAMILIES = (
     Family("a prose path", PROSE_PATH_OWNER, re.compile(r"\(\?<!\[[^\]]*\]\)\(\?:\[[^\]]*\][+*]/\)\+")),
 )
 BRACE_COUNT = Family("a brace-depth count", BASH_OWNER, re.compile(r"\Z\A"))
+# The owner's readers of one line's code spans, which read the line as prose whether or not a code block holds it, and
+# its one reader of a document's: prose_code_spans walks the document's blocks and reads the spans of its prose lines.
+LINE_SPAN_READERS = frozenset(
+    {"markdown_sections.code_spans", "markdown_sections.without_code_spans", "markdown_sections.CodeSpanReader"}
+)
+DOCUMENT_SPAN_READER = "markdown_sections.prose_code_spans"
 
 
 def pattern_text(node: ast.expr) -> str | None:
@@ -166,6 +186,18 @@ def spelled_families(tree: ast.Module) -> Iterator[tuple[int, str, Family]]:
                 yield node.lineno, scope, family
 
 
+def line_span_reads(tree: ast.Module) -> Iterator[tuple[int, str, str]]:
+    """Each place a module names one of the owner's readers of one line's code spans, called or passed as a value,
+    resolved through its imports, as the line, the scope, and the reader's name."""
+    resolver = CallableResolver(tree)
+    for node, scope in scoped_nodes(tree.body):
+        if not isinstance(node, (ast.Name, ast.Attribute)) or not isinstance(node.ctx, ast.Load):
+            continue
+        name = resolver.name(node)
+        if name in LINE_SPAN_READERS:
+            yield node.lineno, scope, name.rpartition(".")[2]
+
+
 def reader_files(root: Path, files: list[Path]) -> list[Path]:
     """The Python the policy reads: every module under DUPLICATION_ROOTS but a suite and a fixture."""
     return sorted(
@@ -197,7 +229,18 @@ def language_reader_problems(root: Path, files: list[Path]) -> list[str]:
             for line, scope, family in spelled_families(tree)
             if name != family.owner
         ]
-        problems += sanctioned_problems(name, tree, ALLOWANCE, found)
+        if name != MARKDOWN_OWNER:
+            found += [
+                (
+                    line,
+                    scope,
+                    f"reads one line's code spans with {reader} outside {MARKDOWN_OWNER}, which reads a line inside "
+                    f"a code block as prose; read a document's spans through {DOCUMENT_SPAN_READER}, or state in "
+                    f"{ALLOWANCE} why the line is read alone",
+                )
+                for line, scope, reader in line_span_reads(tree)
+            ]
+        problems += sanctioned_problems(name, tree, ALLOWANCE, sorted(found))
     return problems
 
 
