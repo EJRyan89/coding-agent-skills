@@ -279,6 +279,14 @@ class MayLieInTests(unittest.TestCase):
         self.assertTrue(may_lie_in(self.root / f"{long_s}{acute}" / "x", self.root / s_acute))
         self.assertTrue(may_lie_in(self.root / s_acute / "x", self.root / f"{long_s}{acute}"))
         self.assertFalse(may_lie_in(self.root / f"t{acute}" / "x", self.root / s_acute))
+        # The one-letter fold runs on the decomposed name before case folding, so a letter whose case folding expands
+        # is folded with the marks after it in place: the alpha with psili and ypogegrammeni (U+1F80) and a circumflex
+        # lie in a tree spelled with the alpha with psili, the circumflex, and an iota, which case folding alone,
+        # composing the iota before the circumflex, keeps apart.
+        circumflex = "\N{COMBINING CIRCUMFLEX ACCENT}"
+        alpha = "\N{GREEK SMALL LETTER ALPHA WITH PSILI AND YPOGEGRAMMENI}"
+        spelled = f"\N{GREEK SMALL LETTER ALPHA WITH PSILI}{circumflex}\N{GREEK SMALL LETTER IOTA}"
+        self.assertTrue(may_lie_in(self.root / f"{alpha}{circumflex}" / "x", self.root / spelled))
 
     def test_no_directory_is_asked(self) -> None:
         tree = self.root / "tree"

@@ -4270,6 +4270,78 @@ class UnderstoodSetTests(GuardTestCase):
         # none of it.
         self.assertIsNone(self.bash("pwsh -c --% git commit -m x", self.hub))
 
+    def test_stop_parsing_reads_each_word_and_place_before_it(self) -> None:
+        def quoted(text: str) -> str:
+            return "'" + text.replace("'", "''") + "'"
+
+        outside = self.root / "outside"
+        outside.mkdir(exist_ok=True)
+        unshared = {name: value for name, value in self.environment.items() if name != "CLAUDE_PROJECT_DIR"}
+        hub = quoted(str(self.hub))
+        # A -Command script of several words before --% is read whole with the text after it, and so is one that
+        # parses only with that text, through a wrapper too, each where its -WorkingDirectory puts it.
+        for command in (
+            f"pwsh -wd {hub} -c git commit -m x --% y",
+            f"pwsh -wd {hub} -c git commit -m \"'x\" --% y'",
+            f"env pwsh -wd {hub} -c git commit -m \"'x\" --% y'",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.powershell(command, outside, unshared))
+                self.assertIn(WRITES.format("commit"), self.reason)
+        # The script is read with the tail standing as an unsettled word, and, not parsing so, with the text after --%
+        # alone, each where the start-up starts and one level below the command.
+        read = hub_guard.read_powershell
+        with mock.patch.object(hub_guard, "read_powershell", wraps=read) as reader:
+            self.powershell(f"pwsh -wd {hub} -c git commit -m \"'x\" --% y'", outside, unshared)
+        self.assertEqual(
+            [(f"git commit -m 'x {hub_guard.UNSETTLED_TAIL}", 1), ("git commit -m 'x y'", 1)],
+            [(call.args[0], call.args[3]) for call in reader.call_args_list],
+        )
+        self.assertEqual({self.hub.resolve()}, {Path(call.args[1]).resolve() for call in reader.call_args_list})
+        # The words after --% are read where the program starts, a location PowerShell moved to included, so the hub
+        # a Set-Location names comes into view from outside every repository; at the nesting limit too.
+        for stopped in (
+            "pwsh --% -c git commit -m x",
+            "pwsh -c --% git commit -m x",
+            "env --% git commit -m x",
+            "gh --% pr checkout 12",
+            "command --% git commit -m x",
+            "bash --% -c 'git commit -m x'",
+        ):
+            with self.subTest(stopped=stopped):
+                self.assertEqual("deny", self.powershell(f"Set-Location {hub}; {stopped}", outside, unshared))
+                self.assertIn("could not tell which git subcommand runs", self.reason)
+        nested = f"Set-Location {hub}; pwsh -c --% git commit -m x"
+        for _ in range(hub_guard.NESTING_LIMIT):
+            nested = f"pwsh -c {quoted(nested)}"
+        self.assertEqual("deny", self.powershell(nested, outside, unshared))
+        self.assertIn("could not tell which git subcommand runs", self.reason)
+        # A stopped program the guard reads only for the --% is allowed where no hub is in view, with its note.
+        self.assertIsNone(self.powershell("env --% git status", outside, unshared))
+        self.assertIn("env is handed words after --% that the text does not settle", self.stderr)
+        # A wrapper that moves its program is followed elsewhere, and one that does not keeps it where it is.
+        self.assertEqual("deny", self.powershell(f"env -C {quoted(str(self.tree))} git commit -m x", self.hub))
+        self.assertIn(UNPLACED.format("commit"), self.reason)
+        self.assertIsNone(self.powershell("env git commit -m x", self.tree))
+        # PowerShell's start-ups are read to the nesting limit and no deeper.
+        for levels, expected in ((hub_guard.NESTING_LIMIT, "deny"), (hub_guard.NESTING_LIMIT + 1, None)):
+            command = "git commit -m x"
+            for _ in range(levels):
+                command = f"pwsh -c {quoted(command)}"
+            with self.subTest(levels=levels):
+                self.assertEqual(expected, self.powershell(command, self.hub))
+        # Without --%, a script a word the text does not settle holds, and a script read from standard input, are not
+        # read, and no script is read with the text after --% standing in for a word. The command itself is read
+        # through SHELL_READERS, which the spy does not see, so it sees only the start-up's script.
+        read = hub_guard.read_powershell
+        for command in ("pwsh -c 'git commit -m x' $x", "pwsh -c -"):
+            with mock.patch.object(hub_guard, "read_powershell", wraps=read) as reader, self.subTest(command=command):
+                self.powershell(command, self.hub)
+                self.assertEqual([], [call.args[0] for call in reader.call_args_list])
+        with mock.patch.object(hub_guard, "read_powershell", wraps=read) as reader:
+            self.powershell("pwsh -c 'git status'", self.hub)
+        self.assertEqual(["git status"], [call.args[0] for call in reader.call_args_list])
+
     def test_stop_parsing_is_refused_at_the_nesting_limit_and_after_a_script_with_its_own_arguments(self) -> None:
         # At the nesting limit a start-up's script is not read, but one PowerShell hands the text after --% still runs
         # words the text does not settle, so it is refused for that, where the same nesting without --% is not.
