@@ -1936,6 +1936,17 @@ class PreparedFileTests(PipelineFixture):
                 self.assertTrue(out.startswith(f"FAILED {ready['run']} "), out)
                 self.assertIn(f"run files changed after prepare: {relative}", out)
 
+    def test_every_file_changed_after_prepare_is_named(self) -> None:
+        ready = self.prepare()
+        run = Path(ready["run"])
+        self.write_role_result(ready["roles"][0], findings=[self.finding()])
+        (run / "request.json").write_text("{}", encoding="utf-8")
+        (run / "diff.patch").unlink()
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual(
+            (1, f"FAILED {run} {SELECTOR}: run files changed after prepare: diff.patch, request.json\n"), (code, out)
+        )
+
     def test_a_prompt_changed_after_check_fails_finalize(self) -> None:
         ready = self.prepare()
         role = ready["roles"][0]
@@ -1964,7 +1975,11 @@ class PreparedFileTests(PipelineFixture):
         run_file.write_text(json.dumps(state), encoding="utf-8")
         self.write_role_result(ready["roles"][0], findings=[self.finding()])
         code, out, _ = self.run_main("check", "--run", str(ready["run"]))
-        self.assertEqual((1, f"FAILED {ready['run']} {SELECTOR}: {review_run.UNPREPARED_HASHES}\n"), (code, out))
+        refusal = (
+            "run.json records no hash of the files prepare wrote, as a run prepared before they were recorded, so the "
+            "prompts its reviewers read cannot be checked; prepare the review again"
+        )
+        self.assertEqual((1, f"FAILED {ready['run']} {SELECTOR}: {refusal}\n"), (code, out))
         with self.assertRaisesRegex(review_run.PipelineError, "records no hash of the files prepare wrote"):
             rp.finalize(ready["run"])
 
@@ -3590,6 +3605,13 @@ class InlineReviewTests(PipelineFixture):
         self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
         self.assertTrue(Path(earlier["result_file"]).is_file(), "check sets nothing aside")
 
+    def test_every_sealed_file_changed_during_an_inline_review_is_named(self) -> None:
+        run = self.prepare_inline()
+        (run / "request.json").write_text("{}", encoding="utf-8")
+        (run / "work" / "plan.json").write_text("{}", encoding="utf-8")
+        reason = f"{SELECTOR}: run files changed during the inline review: request.json, work/plan.json"
+        self.assertEqual((1, f"FAILED {reason}\n"), self.next_role(run))
+
     def test_check_sets_aside_an_invalid_inline_result_and_next_role_hands_it_out_again(self) -> None:
         run = self.prepare_inline()
         self.next_role(run)
@@ -3909,8 +3931,10 @@ class CopilotHostTests(PipelineFixture):
         request = self.run_directory / "request.json"
         original = request.read_bytes()
         request.write_text("{}", encoding="utf-8")
-        self.assertEqual(0, self.run_host()[0])
+        self.assertEqual((0, "OUTCOME failed\n", ""), self.run_host())
         self.assertEqual(0, self.copilot_calls, "the host stops before it starts Copilot")
+        outcome = json.loads((self.run_directory / "copilot-outcome-1.json").read_text(encoding="utf-8"))
+        self.assertEqual("failed", outcome["status"])
         code, out, _ = self.run_main("wait", "--run", self.run_path, "--timeout", "90")
         self.assertEqual(1, code)
         self.assertIn("run files changed after prepare: request.json", out)
