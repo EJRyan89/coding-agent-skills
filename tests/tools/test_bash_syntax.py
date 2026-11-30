@@ -1051,6 +1051,68 @@ def test_command_words_mark_only_a_word_whose_part_names_its_form_alone_as_unset
     assert found == ["git", "$@", "${x:-y}", "$t", "x?", "?", "?", "?", "?", "q", "(", "(("]
 
 
+# Each word with the text it settles to, or None for one Bash makes other words of, in a folder holding a file named
+# push: a brace expansion whose braces and a comma stay unquoted, though a part between them is quoted, and a glob
+# whose `]` stands in another unquoted part, are words of their own; a quoted brace, comma, or `]` leaves the literal.
+EXPANDING_WORDS = [
+    ("{push,x}", None),
+    ('{push,"x"}', None),
+    ("{pu\\,sh,x}", None),
+    ("{a..c}", None),
+    ("{push,{x}}", None),
+    ("{{a},extglob}", None),
+    ('{a,"$HOME"}', None),
+    ("pu?h", None),
+    ("p[u]sh", None),
+    ('p[u]"s"h', None),
+    ('p[u"s"]h', None),
+    ("p*", None),
+    ("'{push,x}'", "{push,x}"),
+    ('"pu?h"', "pu?h"),
+    ('p[u"]"sh', "p[u]sh"),
+    ('"{"a,b}', "{a,b}"),
+    ('{"a,b"}', "{a,b}"),
+    ("p\\[u]sh", "p[u]sh"),
+    ("{push}", "{push}"),
+    ("push", "push"),
+]
+
+
+@pytest.mark.parametrize(("word", "settled"), EXPANDING_WORDS)
+def test_a_word_bash_makes_other_words_of_settles_to_no_text(word: str, settled: str | None, tmp_path: Path) -> None:
+    found = bash_syntax.simple_commands(f"echo {word}")[0].words[1]
+    assert bash_syntax.settled_text(found) == settled
+    assert bash_syntax.expands_to_words(found) == (settled is None)
+    (tmp_path / "empty").mkdir()
+    (tmp_path / "empty" / "push").touch()
+    printed = run_probe(tmp_path, f"printf '%s\\n' {word}")
+    # A settled word is the one argument Bash gives printf; any other is not the text it is written as.
+    assert (printed == f"{settled}\n") == (settled is not None), printed
+
+
+# A word that is a glob or a brace expansion, given an unsettled marker, ends with the marker and `glob%`, which a
+# substitution's own marker never carries, so no reader takes it
+# for the literal it is written as, and keeps its own text before it, so a substitution in a quoted part of a subscript
+# stays where a reader of subscripts finds it and a script eval runs keeps its first program's name; the program word
+# is the first past the assignments.
+def test_command_words_mark_a_word_bash_makes_other_words_of_as_unsettled() -> None:
+    command = bash_syntax.simple_commands('A=1 {git,x} pu?h "pu?h" p[u"]"sh $(x)y a[\'$(z)\'] a[$(z)]')[0]
+    assert bash_syntax.command_words(command, "?") == [
+        "{git,x}?glob%",
+        "pu?h?glob%",
+        "pu?h",
+        "p[u]sh",
+        "?y",
+        "a[$(z)]?glob%",
+        "a[?]?glob%",
+    ]
+    assert bash_syntax.command_words(command) == ["{git,x}", "pu?h", "pu?h", "p[u]sh", "$(y", "a[$(z)]", "a[$(]"]
+    program = bash_syntax.program_word(command)
+    assert program is not None
+    assert program.raw == "{git,x}"
+    assert bash_syntax.program_word(bash_syntax.simple_commands("A=1 >x")[0]) is None
+
+
 # A substitution that ends where its compound command's word should stand, as `$(case)`, is refused, not an IndexError.
 @pytest.mark.parametrize("text", ["echo $(if)", "echo `fi`", "x=$(case)", "x=$(for)"])
 def test_simple_commands_raise_where_a_substitution_cannot_be_read(text: str) -> None:
@@ -1775,6 +1837,10 @@ def test_a_quoted_here_document_s_body_assigns_nothing() -> None:
         ("set -o {posix,errexit}", "set"),
         ("set -{k,e}", "set"),
         ("set -o posi{1..2}", "set"),
+        # A quoted or escaped part between the braces splits no expansion whose braces and a comma stay unquoted.
+        ("shopt -s {'extglob',x}", "shopt"),
+        ("shopt -s {x\\,y,extglob}", "shopt"),
+        ("shopt -s {{a},extglob}", "shopt"),
     ],
 )
 def test_set_or_shopt_given_a_word_the_text_does_not_settle_is_not_read(text: str, builtin: str) -> None:

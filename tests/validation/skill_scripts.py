@@ -22,6 +22,7 @@ import json_reader
 import python_reader
 import whole_number
 from bash_syntax import (
+    GLOB_TAG,
     BashSyntaxError,
     Command,
     CommandList,
@@ -33,9 +34,11 @@ from bash_syntax import (
     command_words,
     every_command,
     expanded_words,
+    expands_to_words,
     here_documents,
     line_numbers,
     parse,
+    program_word,
     source_lines,
     unsettled_part,
     word_text,
@@ -357,7 +360,9 @@ def shell_commands(script: str, commands: list[list[str]] | None = None) -> set[
     functions, wherever it defines one; and each program a wrapper, find's -exec, eval, a shell's -c script, a trap's
     action, or a PowerShell start-up's script runs. A part of a word only running settles, such as a substitution, is
     UNREAD_PART where it stands, followed by its word's place, as reading_words gives it, so a wrapper's program holding
-    one is UNREAD_PROGRAM, and eval, a shell's -c, a trap, or env -S reads it as one word. The program is named by its
+    one is UNREAD_PROGRAM, and eval, a shell's -c, a trap, or env -S reads it as one word. A program's word Bash makes
+    other words of, a glob or a brace expansion (expands_to_words), is UNREAD_PROGRAM with the word as written, and so
+    is any wrapper's program holding one, as `{git,x} push` and `xargs gi? push`. The program is named by its
     word as the script writes it, or, inside a script eval, a shell's -c, a trap's action, or env -S runs, with
     UNREAD_WORD for each such part, since that script's text is the words its command reads, not as written. Given
     `commands`, it also appends the words of each simple command it reads, from its program on, a substitution's
@@ -372,6 +377,9 @@ def shell_commands(script: str, commands: list[list[str]] | None = None) -> set[
             words, written = reading_words(command)
             if not words or words[0] in functions:
                 continue
+            # A program's word Bash makes other words of names a program no literal settles.
+            if (program := program_word(command)) is not None and expands_to_words(program):
+                found.add(f"{UNREAD_PROGRAM}{program.raw}")
             if COMMAND_NAME.fullmatch(words[0]):
                 found.add(words[0])
             found |= {_as_written(name, written) for name in _wrapped_programs(words, commands)}
@@ -389,8 +397,11 @@ PLACED_PART = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?")
 
 def reading_words(command: Simple) -> tuple[list[str], dict[str, str]]:
     """A simple command's words from its program, as command_words gives them, with each part only running settles
-    UNREAD_PART, then the word's place among them and a %, so each word holding one is told apart from another; and
-    each such word beside the word as the script writes it."""
+    UNREAD_PART, then the word's place among them and a %, so each word holding one is told apart from another, and a
+    word Bash makes other words of, a glob or a brace expansion (expands_to_words), that text and GLOB_TAG after its
+    own, so a
+    subscript's substitution stays read and a script eval, a shell's -c, or a trap runs from such a word keeps its
+    first program's name; and each such word beside the word as the script writes it."""
     words = command.words[len(command.words) - len(command_words(command)) :]
     reading: list[str] = []
     written: dict[str, str] = {}
@@ -398,6 +409,8 @@ def reading_words(command: Simple) -> tuple[list[str], dict[str, str]]:
         placed = f"{UNREAD_PART}{place}%"
         parts = tuple(Part("text", placed) if unsettled_part(part) else part for part in word.parts)
         text = word_text(Word(word.raw, parts))
+        if expands_to_words(word):
+            text += placed + GLOB_TAG
         reading.append(text)
         if placed in text:
             written[text] = word.raw
