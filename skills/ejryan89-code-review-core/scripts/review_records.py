@@ -145,6 +145,13 @@ DUPLICATION_ALLOWED = {
         "skills/ejryan89-skill-core/scripts/agent_skills.py holds"
     ),
 }
+# A table cell whose untrusted text the report writes inside code spans escapes only its pipes, since a character
+# entity inside a code span shows raw; markdown_literal writes every other cell.
+MARKDOWN_ESCAPE_ALLOWED = {
+    "_cell": "escapes the pipes of a table cell whose untrusted text sits in code spans, where a character entity "
+    "would show raw: _code_cell's labels, and describe_reviewer_source's path and commit; _code_cell writes a label "
+    "holding both a backslash and a pipe as HTML code through markdown_line instead",
+}
 CUSTOM_RULE_MAXIMUM_LENGTH = 60
 
 
@@ -2025,7 +2032,7 @@ def _code(text: str) -> str:
 
 
 def _cell(text: str) -> str:
-    """Single-line Markdown table cell content."""
+    """Single-line Markdown table cell content, its pipes escaped for a cell whose untrusted text sits in code spans."""
     return flat_text(text).replace("|", "\\|")
 
 
