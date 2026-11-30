@@ -32,11 +32,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import closing_references
 import github_remote
+import markdown_literal
 import one_helper
 from one_helper import (
     CATCHING,
     HELPER,
     KIND_ATTRIBUTES,
+    MARKDOWN_ESCAPE_HELPER,
     PATTERN_FUNCTIONS,
     POLICY,
     PULL_FILES_HELPER,
@@ -48,6 +50,7 @@ from one_helper import (
     STATUS_HELPER,
     closing_reference_problems,
     error_attributes,
+    markdown_escape_problems,
     module_closing_problems,
     pattern_functions,
     place_lookup_problems,
@@ -1613,6 +1616,143 @@ class ReviewIdentityTests(unittest.TestCase):
         }
         self.assertIn(one_helper.RECORD_HEAD[0], fields["ReviewRecord"])
         self.assertIn(one_helper.RECORD_HEAD[1], fields["PullRequest"])
+
+    def test_a_module_that_does_not_parse_is_named(self) -> None:
+        problems = self.problems({"tools/broken.py": "def f(:\n"})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("tools/broken.py"), problems)
+
+
+# Each form of a hand-written Markdown escape the rule refuses: a replacement whose result holds a pipe escaped by a
+# backslash or a numeric character reference.
+REFUSED_ESCAPES = {
+    "a pipe escaped by a backslash": 'def cell(text):\n    return text.replace("|", "\\\\|")\n',
+    "a pipe as a decimal entity": "def cell(text):\n    return text.replace('|', '&#124;')\n",
+    "a hexadecimal entity": 'def cell(text):\n    return text.replace("<", "&#x3C;")\n',
+    "an entity through a module's name": 'PIPE = "&#124;"\n\n\ndef cell(text):\n    return text.replace("|", PIPE)\n',
+    "re.sub's replacement": 'import re\n\n\ndef cell(text):\n    return re.sub("[|]", "&#124;", text)\n',
+    "re.sub's replacement by keyword": (
+        'import re\n\n\ndef cell(text):\n    return re.sub("[|]", repl="&#124;", string=text)\n'
+    ),
+    "sub imported from re": 'from re import sub\n\n\ndef cell(text):\n    return sub("[|]", "&#124;", text)\n',
+    "re.subn's replacement": 'import re\n\n\ndef cell(text):\n    return re.subn("[|]", "\\\\|", text)[0]\n',
+    "a compiled pattern's sub": (
+        'import re\n\nPIPE = re.compile("[|]")\n\n\ndef cell(text):\n    return PIPE.sub("&#124;", text)\n'
+    ),
+    "a lambda's f-string": (
+        'import re\n\n\ndef cell(text):\n    return re.sub("[|<]", lambda m: f"&#{ord(m[0])};", text)\n'
+    ),
+    "a translation table": 'def cell(text):\n    return text.translate(str.maketrans({"|": "&#124;"}))\n',
+    "a translation comprehension": (
+        'def cell(text):\n    return text.translate({ord(c): f"&#{ord(c)};" for c in "|<"})\n'
+    ),
+}
+# Each form the rule passes: a replacement whose result holds neither, and the helper's own call.
+PASSED_ESCAPES = {
+    "a pipe made a space": 'def cell(text):\n    return text.replace("|", " ")\n',
+    "a backslash doubled": 'def quoted(text):\n    return text.replace("\\\\", "\\\\\\\\")\n',
+    "a pattern that matches a pipe": 'import re\n\n\ndef cell(text):\n    return re.sub(r"\\|", "", text)\n',
+    "a compiled pattern's pipe": (
+        'import re\n\nPIPE = re.compile(r"\\|")\n\n\ndef cell(text):\n    return PIPE.sub(" ", text)\n'
+    ),
+    "the helper's escape": (
+        "from markdown_literal import markdown_line\n\n\ndef cell(text):\n    return markdown_line(text)\n"
+    ),
+    "an entity not written by a replacement": 'SEPARATOR = "&#124;"\n',
+    "an f-string that fills in no entity": 'def cell(text):\n    return text.replace("|", f"{text}!")\n',
+}
+SANCTIONED_ESCAPE = (
+    'MARKDOWN_ESCAPE_ALLOWED = {"cell": "a reason"}\n\n\ndef cell(text):\n    return text.replace("|", "\\\\|")\n'
+)
+
+
+class MarkdownEscapeTests(unittest.TestCase):
+    def problems(self, files: Mapping[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_fixture_tree(root, dict(files))
+            return markdown_escape_problems(root, [root / name for name in files])
+
+    def test_each_refused_form_fails(self) -> None:
+        for name, text in REFUSED_ESCAPES.items():
+            with self.subTest(name):
+                problems = self.problems({"skills/x/scripts/writer.py": text})
+                self.assertEqual(1, len(problems), problems)
+                self.assertIn("cell escapes Markdown by hand, writing ", problems[0])
+                self.assertIn(
+                    f"write the text through {MARKDOWN_ESCAPE_HELPER}'s markdown_literal or markdown_line", problems[0]
+                )
+
+    def test_each_passed_form_passes(self) -> None:
+        for name, text in PASSED_ESCAPES.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"skills/x/scripts/writer.py": text}))
+
+    def test_a_refusal_names_the_module_line_scope_and_what_it_writes(self) -> None:
+        problems = self.problems({"tools/writer.py": REFUSED_ESCAPES["a pipe as a decimal entity"]})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(
+            problems[0].startswith("tools/writer.py:2 cell escapes Markdown by hand, writing &#124;;"), problems
+        )
+        problems = self.problems({"tools/writer.py": REFUSED_ESCAPES["a pipe escaped by a backslash"]})
+        self.assertTrue(
+            problems[0].startswith("tools/writer.py:2 cell escapes Markdown by hand, writing \\|;"), problems
+        )
+
+    def test_the_helper_and_suites_are_not_read(self) -> None:
+        writer = REFUSED_ESCAPES["a translation comprehension"]
+        files = {
+            MARKDOWN_ESCAPE_HELPER: writer,
+            "skills/x/scripts/test_writer.py": writer,
+            "skills/x/scripts/writer.py": writer,
+        }
+        problems = self.problems(files)
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("skills/x/scripts/writer.py:2 cell escapes"), problems)
+
+    def test_an_allowance_beside_the_code_sanctions_its_scope_and_one_that_holds_nothing_fails(self) -> None:
+        self.assertEqual([], self.problems({"tools/writer.py": SANCTIONED_ESCAPE}))
+        stale = SANCTIONED_ESCAPE.replace('{"cell": "a reason"}', '{"cell": "a reason", "g": "a reason"}')
+        self.assertEqual(
+            ["tools/writer.py: MARKDOWN_ESCAPE_ALLOWED allows g, which holds nothing it sanctions; remove the entry"],
+            self.problems({"tools/writer.py": stale}),
+        )
+        blank = SANCTIONED_ESCAPE.replace('"a reason"', '" "')
+        self.assertEqual(
+            ["tools/writer.py: MARKDOWN_ESCAPE_ALLOWED must map each function, class, or assignment to its reason"],
+            self.problems({"tools/writer.py": blank})[:1],
+        )
+
+    def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
+        limits = {
+            # A named character reference, which an HTML or XML writer writes too, is not read.
+            "a named entity": 'def cell(text):\n    return text.replace("<", "&lt;")\n',
+            # An escape built outside a replacement, as a join of per-character entities, is not read.
+            "a join": 'def cell(text):\n    return "".join(f"&#{ord(c)};" for c in text)\n',
+            # A replacement given through a local name or a call's result is not read.
+            "a local name": 'def cell(text):\n    pipe = "&#124;"\n    return text.replace("|", pipe)\n',
+            "a call's result": 'def cell(text):\n    return text.replace("|", "&#{};".format(124))\n',
+            # A function given as the replacement, other than a lambda, is not read.
+            "a named function": (
+                'import re\n\n\ndef entity(m):\n    return f"&#{ord(m[0])};"\n\n\n'
+                'def cell(text):\n    return re.sub("[|]", entity, text)\n'
+            ),
+        }
+        for name, text in limits.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tools/writer.py": text}))
+
+    def test_the_names_are_the_ones_the_rule_names(self) -> None:
+        # Pinned against independent literals: the helper and the allowance.
+        self.assertEqual("skills/ejryan89-skill-core/scripts/markdown_literal.py", MARKDOWN_ESCAPE_HELPER)
+        self.assertEqual("MARKDOWN_ESCAPE_ALLOWED", one_helper.MARKDOWN_ESCAPE_ALLOWANCE)
+
+    def test_the_rule_refuses_what_the_helper_writes(self) -> None:
+        # What the helper writes for a leading space and a pipe is the form the rule refuses written anywhere else.
+        written = markdown_literal.markdown_literal(" a | b")
+        self.assertEqual("&#32;a &#124; b", written)
+        self.assertEqual(["&#32;", "&#124;"], one_helper.MARKDOWN_ESCAPE.findall(written))
+        self.assertEqual(["\\|"], one_helper.MARKDOWN_ESCAPE.findall("a \\| b"))
 
     def test_a_module_that_does_not_parse_is_named(self) -> None:
         problems = self.problems({"tools/broken.py": "def f(:\n"})

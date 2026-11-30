@@ -76,6 +76,7 @@ import search_boundary
 from console import run_main
 from flat_text import flat_text, single_line
 from git_client import GitError
+from markdown_literal import markdown_line
 from runtime_support import RUNTIMES as RUNTIME_NAMES
 from seconds_option import positive_seconds
 from skill_roots import sibling_scripts
@@ -459,14 +460,15 @@ def failed(facts: Sequence[Fact]) -> bool:
 
 def summary(facts: Sequence[Fact]) -> str:
     """A Markdown table of the facts, one row per runtime version or command line: the runtime, then the command line
-    or the sample a fact names, else the fact's word, then the rest of the fact as its line prints it."""
+    or the sample a fact names, else the fact's word, then the rest of the fact as its line prints it, each cell written
+    through markdown_line, as literal text on one line, since a fact quotes the runtime's own output."""
     rows = ["## Runtime command lines", "", "| Runtime | Command line | Outcome |", "| --- | --- | --- |"]
     for fact in facts:
         if fact.kind in RUNTIME_FACTS:
-            rows.append(f"| {fact.values[0]} | {fact.kind.lower()} | {fact.shown(1).replace('|', '&#124;')} |")
-            continue
-        outcome = f"{fact.kind} {fact.shown(2)}".strip()
-        rows.append(f"| {fact.values[0]} | {fact.values[1]} | {outcome.replace('|', '&#124;')} |")
+            cells = (fact.values[0], fact.kind.lower(), fact.shown(1))
+        else:
+            cells = (fact.values[0], fact.values[1], f"{fact.kind} {fact.shown(2)}".strip())
+        rows.append(f"| {' | '.join(markdown_line(cell) for cell in cells)} |")
     count = sum(1 for fact in facts if fact.kind in FAILING)
     verdict = f"{count} line(s) failed." if count else ALL_ACCEPTED
     return "\n".join([*rows, "", verdict, ""]) + "\n"

@@ -1,6 +1,6 @@
 """Each concept read in one helper is read only through it: the hub guard's place lookups, closing references, a
-checkout's status, a pull request's files, a repository path read from a snapshot, an owner/name pattern, and a
-review's identity.
+checkout's status, a pull request's files, a repository path read from a snapshot, an owner/name pattern, a review's
+identity, and a Markdown escape.
 
 Outside review passes kept finding one concept implemented twice, with one copy fixed and the other left behind. The
 duplication policy catches a copied definition, not a concept implemented again with other code, so this policy holds
@@ -174,6 +174,24 @@ limits, each one a fixture in tests/validation/test_one_helper.py shows:
 - A comparison of two heads, as `since_sha == head_sha`, is not read: pr_change's Query decides it as one_comparison
   and same_head, the same head on the same base and on another one, which the fake change detectors in the suites
   call too.
+- A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
+
+Markdown escapes. ejryan89-skill-core's markdown_literal.py is the one Markdown escaper for text a script did not
+write: its markdown_literal and markdown_line encode every punctuation character as a character entity, so the text can
+neither add a table cell nor open a comment, a link, or a mention. A hand-written escape of one character, as a pipe
+escaped by a backslash or by `&#124;`, leaves every other one live. In every non-test module ruff formats but the
+helper, it fails a replacement whose result holds MARKDOWN_ESCAPE, a pipe escaped by a backslash or a numeric character
+reference: the second argument of re.sub or re.subn, under any name it is imported by, or their `repl`; the second
+argument of a `replace` method; the first argument or `repl` of any other `sub` or `subn` method, a compiled pattern's;
+and a value of a dictionary display or comprehension given to a `maketrans` or `translate` method. The replacement is
+read as a string literal, a name the module binds once at its top level to one, an f-string with each value it fills in
+read as a digit, or a lambda's body. A module states why a scope escapes by hand in a module-level
+MARKDOWN_ESCAPE_ALLOWED = {scope: reason}, as an escape inside a code span, where an entity shows raw, must; an entry
+that sanctions nothing, or one with no reason, fails. A `replace` of a pipe by any other text, which non-Markdown text
+also uses, is not refused. Its stated limits, each one a fixture in tests/validation/test_one_helper.py shows:
+- A named character reference, as `&lt;`, which an HTML or XML writer writes too, is not read.
+- An escape built outside a replacement, as a join of each character's entity, is not read.
+- A replacement given through a local name, a call's result, or a function other than a lambda is not read.
 - A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
 """
 
@@ -1167,6 +1185,99 @@ def review_identity_problems(root: Path, files: Iterable[Path] | None = None) ->
     return problems
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Markdown escapes
+
+MARKDOWN_ESCAPE_HELPER = "skills/ejryan89-skill-core/scripts/markdown_literal.py"
+MARKDOWN_ESCAPE_ALLOWANCE = "MARKDOWN_ESCAPE_ALLOWED"
+# What a hand-written Markdown escape writes: a pipe escaped by a backslash, or a numeric character reference, decimal
+# or hexadecimal, as the helper writes each punctuation character.
+MARKDOWN_ESCAPE = re.compile(r"\\\||&#(?:[0-9]+|[xX][0-9A-Fa-f]+);")
+# re's substitutions, which take their replacement second or as `repl`.
+RE_SUBSTITUTIONS = frozenset({"re.sub", "re.subn"})
+# The methods that take a replacement: str.replace second, a compiled pattern's sub and subn first or as `repl`, and
+# str.maketrans and str.translate as a mapping's values.
+PATTERN_SUBSTITUTIONS = frozenset({"sub", "subn"})
+TRANSLATIONS = frozenset({"maketrans", "translate"})
+# The digit an f-string's filled-in value is read as, so `f"&#{ord(c)};"` reads as the entity it writes.
+FILLED_IN = "0"
+READ_MARKDOWN_ESCAPE = (
+    f"write the text through {MARKDOWN_ESCAPE_HELPER}'s markdown_literal or markdown_line, which encodes every "
+    f"punctuation character, or state why in {MARKDOWN_ESCAPE_ALLOWANCE}; see {POLICY}"
+)
+
+
+def _replacement_text(node: ast.AST, strings: Mapping[str, ast.Constant]) -> str | None:
+    """The text a replacement writes: a string literal's, a module-level name's bound once to one, an f-string's with
+    each filled-in value read as one digit, or a lambda's body's; None for any other."""
+    if isinstance(node, ast.Lambda):
+        return _replacement_text(node.body, strings)
+    if isinstance(node, ast.Name) and node.id in strings:
+        return _string(strings[node.id])
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_string(part) or FILLED_IN for part in node.values)
+    return _string(node)
+
+
+def _replacements(call: ast.Call, resolver: CallableResolver) -> list[ast.expr]:
+    """The replacements a call is given: re.sub's and re.subn's second argument or `repl`, str.replace's second
+    argument, a compiled pattern's sub's or subn's first or `repl`, and the values of a mapping, a display or a
+    comprehension, given to str.maketrans or str.translate."""
+    function = call.func
+    given = [keyword.value for keyword in call.keywords if keyword.arg == "repl"]
+    if resolver.name(function) in RE_SUBSTITUTIONS:
+        return [*call.args[1:2], *given]
+    if not isinstance(function, ast.Attribute):
+        return []
+    if function.attr == "replace":
+        return call.args[1:2]
+    if function.attr in PATTERN_SUBSTITUTIONS:
+        return [*call.args[:1], *given]
+    if function.attr in TRANSLATIONS:
+        return [
+            value
+            for argument in call.args
+            for value in (
+                [value for value in argument.values if value is not None]
+                if isinstance(argument, ast.Dict)
+                else [argument.value]
+                if isinstance(argument, ast.DictComp)
+                else []
+            )
+        ]
+    return []
+
+
+def module_markdown_escape_problems(name: str, tree: ast.Module) -> list[str]:
+    """Each replacement in a module whose result holds a hand-written Markdown escape, as its line and its refusal,
+    that the module's MARKDOWN_ESCAPE_ALLOWED does not sanction, and each entry of it that sanctions nothing."""
+    resolver = CallableResolver(tree)
+    strings = _module_strings(tree)
+    found = [
+        (call.lineno, scope, f"{scope} escapes Markdown by hand, writing {written[0]}; {READ_MARKDOWN_ESCAPE}")
+        for call, scope in scoped_nodes(tree.body)
+        if isinstance(call, ast.Call)
+        for replacement in _replacements(call, resolver)
+        if (written := MARKDOWN_ESCAPE.findall(_replacement_text(replacement, strings) or ""))
+    ]
+    return sanctioned_problems(name, tree, MARKDOWN_ESCAPE_ALLOWANCE, found)
+
+
+def markdown_escape_modules(root: Path, files: Iterable[Path]) -> list[Path]:
+    """The modules the Markdown escape rule reads: every non-test module ruff formats but the helper."""
+    return [root / name for name in formatted_modules(root, list(files)) if name != MARKDOWN_ESCAPE_HELPER]
+
+
+def markdown_escape_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
+    """Report each hand-written Markdown escape a module other than the helper writes that it does not sanction, and
+    each sanction that holds nothing."""
+    listed = repository_files(root) if files is None else list(files)
+    problems: list[str] = []
+    for _, name, tree in python_trees(markdown_escape_modules(root, listed), root, problems):
+        problems += module_markdown_escape_problems(name, tree)
+    return problems
+
+
 class OneHelperPolicies(unittest.TestCase):
     def test_every_path_to_a_place_lookup_treats_any_git_error_as_an_unknown_place(self) -> None:
         self.assertEqual([], place_lookup_problems(REPOSITORY_ROOT))
@@ -1195,7 +1306,10 @@ class OneHelperPolicies(unittest.TestCase):
     def test_reviews_are_keyed_only_by_their_one_helper_s_identity(self) -> None:
         self.assertEqual([], review_identity_problems(REPOSITORY_ROOT))
 
-    def test_the_pull_files_snapshot_path_repository_and_review_identity_rules_read_every_module_they_speak_of(
+    def test_markdown_is_escaped_only_by_its_one_helper(self) -> None:
+        self.assertEqual([], markdown_escape_problems(REPOSITORY_ROOT))
+
+    def test_the_pull_files_snapshot_path_repository_review_identity_and_markdown_escape_rules_read_every_module(
         self,
     ) -> None:
         listed = repository_files(REPOSITORY_ROOT)
@@ -1205,6 +1319,7 @@ class OneHelperPolicies(unittest.TestCase):
             ("the snapshot-path rule", snapshot_path_modules, SNAPSHOT_HELPER),
             ("the repository-name rule", repository_modules, REPOSITORY_HELPER),
             ("the review-identity rule", review_identity_modules, REVIEW_IDENTITY_HELPER),
+            ("the Markdown escape rule", markdown_escape_modules, MARKDOWN_ESCAPE_HELPER),
         ):
             with self.subTest(policy):
                 read = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in read_modules(REPOSITORY_ROOT, listed)]

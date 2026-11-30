@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import html
 import http.client
 import io
 import json
@@ -25,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from guidance_record import GUIDANCE_PATH, Changelog
+from markdown_literal import markdown_line
 from presence_denial import denied
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from test_time_in_proportion import assert_time_in_proportion
@@ -36,6 +38,11 @@ from tools.runtime_changelogs import Fetched, Term
 from tools.runtime_command_lines import Fact
 
 REPOSITORY = Path(__file__).resolve().parents[2]
+
+
+def rendered(markdown: str) -> str:
+    """Markdown's text as a reader sees it: each character entity markdown_line writes read back as its character."""
+    return html.unescape(markdown)
 
 
 def printed(facts: Sequence[Fact]) -> list[str]:
@@ -445,12 +452,33 @@ def test_github_releases_are_read_past_an_older_backport_to_the_recorded_release
     assert len(fetcher.requested) == 2
 
 
-def test_a_quoted_reason_keeps_its_runs_of_spaces_in_the_summary() -> None:
+def test_a_quoted_reason_reaches_the_summary_whole_with_each_run_of_spaces_made_one() -> None:
+    # The reason is written through markdown_line, which makes each run of whitespace one space, as free text on one
+    # line takes it; every word of it reaches the cell.
     facts = [
         Fact("CHANGELOG", ("copilot-cli", "1.0.53", "1.0.54", "0", "0")),
         Fact("UNREAD", ("copilot-cli", "1.0.54", " no bullet  in its text:   Fixes  and changes "), (2,)),
     ]
-    assert "| 1.0.54 | none read |  no bullet  in its text:   Fixes  and changes  |\n" in watch.summary(facts)
+    assert "| 1.0.54 | none read | no bullet in its text: Fixes and changes |\n" in rendered(watch.summary(facts))
+
+
+def test_a_changelog_s_own_text_reaches_the_summary_as_literal_text_on_one_line() -> None:
+    # A fetched release, entry, or reason may hold a comment, a link, a mention, a pipe, a backslash, or a line break:
+    # each reaches the step summary as text in its one cell or line.
+    hostile = "<!-- [x](https://example.com) @user \\| a\rb"
+    literal = "&lt;&#33;&#45;&#45; &#91;x&#93;&#40;https&#58;&#47;&#47;example&#46;com&#41; &#64;user &#92;&#124; a b"
+    facts = [
+        Fact("UNREADABLE_CHANGELOG", ("claude-code", hostile), (1,)),
+        Fact("CHANGELOG", ("copilot-cli", "1.0.53", "1.0.54", "1", "1")),
+        Fact("UNREAD", ("copilot-cli", hostile, hostile), (2,)),
+        Fact("ENTRY", ("copilot-cli", hostile, hostile, hostile), (2, 3)),
+    ]
+    text = watch.summary(facts)
+    assert f"\n### claude-code: not read\n\n{literal}\n" in text
+    assert f"\n| {literal} | none read | {literal} |\n" in text
+    assert f"\n| {literal} | {literal} | {literal} |\n" in text
+    for live in ("<", "[", "](", "@user", "\\"):
+        assert live not in text
 
 
 def test_the_line_for_no_watched_entry_is_pinned_once() -> None:
@@ -466,14 +494,17 @@ def test_the_summary_says_how_many_entries_it_read_and_tables_each_unread_releas
         Fact("CHANGELOG", ("codex", "0.163.0", "0.164.0", "3", "1")),
         Fact("ENTRY", ("codex", "0.164.0", "-c", "Read -c twice"), (2, 3)),
     ]
-    text = watch.summary(facts)
+    written = watch.summary(facts)
+    # A pipe in a reason stays one entity inside its cell, as markdown_line writes each punctuation character.
+    assert "| 1&#46;0&#46;54 | none read | no bullet in its text&#58; Fixes &#124; changes |\n" in written
+    text = rendered(written)
     assert (
         "\n\n### codex: releases after 0.163.0, up to 0.164.0\n\nEntries read: 3.\n\n| Release | Terms | Entry |\n"
     ) in text
     assert (
         "\n\n### copilot-cli: releases after 1.0.53, up to 1.0.54\n\nEntries read: 0.\n\n"
         f"{watch.NO_WATCHED_ENTRY}\n\n| Release | Terms | Entry |\n| --- | --- | --- |\n"
-        "| 1.0.54 | none read | no bullet in its text: Fixes &#124; changes |\n"
+        "| 1.0.54 | none read | no bullet in its text: Fixes | changes |\n"
     ) in text
     assert (
         "### claude-code: releases after 2.1.302, up to 2.1.303\n\nEntries read: 4.\n\n"
@@ -711,7 +742,7 @@ class MainTests(unittest.TestCase):
         )
         self.assertIn(f"MOVED {record.pages[0].url} https://example.com/moved", lines)
         self.assertIn(f"GONE {record.pages[1].url} 404", lines)
-        text = summary.read_text(encoding="utf-8")
+        text = rendered(summary.read_text(encoding="utf-8"))
         self.assertIn("| 99.0.0 | --allowedTools allowed-tools | Changed --allowedTools and `allowed-tools` |", text)
         self.assertIn(f"- MOVED {record.pages[0].url} https://example.com/moved", text)
         self.assertIn(watch.NO_WATCHED_ENTRY, text)
@@ -753,7 +784,7 @@ class MainTests(unittest.TestCase):
 
     def test_the_summary_tables_each_sample_behind_or_says_none_is(self) -> None:
         def section(facts: list[Fact]) -> str:
-            text = watch.summary(facts)
+            text = rendered(watch.summary(facts))
             return text[text.index("### Captured samples") : text.index("### Guidance pages")]
 
         behind = [
@@ -777,7 +808,7 @@ class MainTests(unittest.TestCase):
         samples = [captured_samples.Sample("codex/old run.txt", {"codex": (0, 163, 0)}, "2026-10-01", "a start")]
         facts = runtime_command_lines.behind_facts(samples, "codex", (0, 164, 0), "codex")
         self.assertEqual(["SAMPLE_BEHIND codex codex/old run.txt 0.163.0 0.164.0"], printed(facts))
-        self.assertIn("| codex | codex/old run.txt | 0.163.0 | 0.164.0 |\n", watch.summary(facts))
+        self.assertIn("| codex | codex/old run.txt | 0.163.0 | 0.164.0 |\n", rendered(watch.summary(facts)))
 
     def test_a_blank_line_ends_the_releases_table_before_the_samples_heading(self) -> None:
         # A line that is not blank there would join the releases table and break its rendering in the step summary.
@@ -785,7 +816,7 @@ class MainTests(unittest.TestCase):
             Fact("CHANGELOG", ("codex", "0.163.0", "0.164.0", "1", "1")),
             Fact("ENTRY", ("codex", "0.164.0", "-c", "Read -c twice"), (2, 3)),
         ]
-        self.assertIn("| 0.164.0 | -c | Read -c twice |\n\n### Captured samples\n", watch.summary(facts))
+        self.assertIn("| 0.164.0 | -c | Read -c twice |\n\n### Captured samples\n", rendered(watch.summary(facts)))
 
     def test_a_flag_the_code_passes_only_before_a_release_it_reads_is_watched(self) -> None:
         # Copilot CLI 1.0.103 retired --no-remote, which the code still passes to the releases before it.
@@ -833,7 +864,7 @@ class MainTests(unittest.TestCase):
                 self.assertEqual({c.subject for c in record.changelogs} - {failing.subject}, listed)
                 self.assertIn(f"GONE {record.pages[1].url} 404", lines)
                 text = summary.read_text(encoding="utf-8")
-                reason = watch.markdown_cell(json.loads(unreadable[0].split(" ", 2)[2]))
+                reason = markdown_line(json.loads(unreadable[0].split(" ", 2)[2]))
                 self.assertIn("HTTP 504 Gateway Timeout", reason)
                 # The section comes first, under the summary's heading, set apart by blank lines.
                 self.assertTrue(
