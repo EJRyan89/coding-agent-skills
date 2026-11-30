@@ -1141,7 +1141,8 @@ class NameClaimTests(unittest.TestCase):
         self.assertFalse(destination.joinpath(*held.split("/")).exists())
 
     def test_a_fetch_the_file_system_names_otherwise_is_a_collision_and_writes_nothing(self) -> None:
-        # Only Windows resolves a folder's case or a short name, so the file system's answer is given here.
+        # Only Windows resolves a folder's case or a short name, so the file system's answer is given here, for names
+        # no file system merges: a real short name in the fixture would land in its long name's folder on Windows.
         temporary = tempfile.TemporaryDirectory(prefix="fetch-alias-")
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
@@ -1150,7 +1151,7 @@ class NameClaimTests(unittest.TestCase):
         git = ["git", "-C", str(checkout)]
         subprocess.run([*git, "init", "-q"], check=True)
         subprocess.run([*git, "remote", "add", "origin", "https://github.com/owner/repo.git"], check=True)
-        for relative, content in (("Program Files/a.py", b"one\n"), ("PROGRA~1/b.py", b"two\n")):
+        for relative, content in (("kept/a.py", b"one\n"), ("alias/b.py", b"two\n")):
             (checkout / relative).parent.mkdir(parents=True, exist_ok=True)
             (checkout / relative).write_bytes(content)
         subprocess.run([*git, "add", "-A"], check=True)
@@ -1162,17 +1163,17 @@ class NameClaimTests(unittest.TestCase):
         source = root / "source"
         review_runtime.materialize_source_snapshot(checkout, "owner/repo", commit, source, upfront=lambda path: False)
         with mock.patch.object(
-            review_runtime, "_other_name", lambda base, relative: "Program Files/b.py" if "~" in relative else None
+            review_runtime, "_other_name", lambda base, relative: "kept/b.py" if relative == "alias/b.py" else None
         ):
             fetched = review_runtime.fetch_source_file(
-                checkout, source, "PROGRA~1/b.py", repository="owner/repo", commit=commit, staging=root
+                checkout, source, "alias/b.py", repository="owner/repo", commit=commit, staging=root
             )
             kept = review_runtime.fetch_source_file(
-                checkout, source, "Program Files/a.py", repository="owner/repo", commit=commit, staging=root
+                checkout, source, "kept/a.py", repository="owner/repo", commit=commit, staging=root
             )
         self.assertEqual("name-collision", fetched)
-        self.assertFalse((source / "PROGRA~1").exists())
-        self.assertFalse((source / "Program Files" / "b.py").exists())
+        self.assertFalse((source / "alias").exists())
+        self.assertFalse((source / "kept" / "b.py").exists())
         self.assertEqual(b"one\n", Path(kept).read_bytes())
 
 
