@@ -37,6 +37,7 @@ import review_run
 import review_runtime
 from executable_locator import PYTHON
 from review_source import filled, source_commands
+from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_path_keys import case_sensitive_folder, hard_link_pair
 from test_review_archive import unstatable
 from test_review_io import UNPARSEABLE_JSON
@@ -1483,6 +1484,82 @@ class ClaimTests(GuardFixture):
         with unstatable(self.other_run / "run.json"):
             self.claim()
         self.assertEqual(sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in self.claims.iterdir()))
+
+
+class RunFileReplacedForAMomentTests(GuardFixture):
+    """The guard's checks that a run holds run.json, which `check`, `next_role`, and finalize replace through
+    atomic_file while the guard reads it, made while Windows hides its name for a moment. Holds on every platform, by
+    injected absences."""
+
+    def test_a_run_whose_run_json_is_hidden_for_a_while_is_found_and_its_first_read_allowed(self) -> None:
+        run_file = self.run_directory / "run.json"
+        for tries in (1, 5):
+            with self.subTest(tries=tries):
+                with hidden_for_a_moment(run_file, tries) as waits:
+                    self.assertEqual(self.run_directory, guard.run_root(Path(self.prompt())))
+                self.assertEqual(BACK_OFF[:tries], waits)
+        with hidden_for_a_moment(run_file, 2):
+            self.claim()
+
+    def test_a_run_whose_run_json_is_missing_throughout_is_none_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: a folder of a run's shape that holds no run.json is no run.
+        with hidden_for_a_moment(self.run_directory / "run.json", None) as waits:
+            self.assertIsNone(guard.run_root(Path(self.prompt())))
+        self.assertEqual(BACK_OFF, waits)
+
+    def test_a_folder_of_a_run_s_shape_holding_a_folder_named_run_json_is_no_run(self) -> None:
+        # Only a file named run.json makes a run; a folder in its place is no run, answered at once, never raised and
+        # never waited out.
+        shaped = self.root / "code-review-run-folder"
+        (shaped / "run.json").mkdir(parents=True)
+        with hidden_for_a_moment(shaped / "absent", 0) as waits:
+            self.assertIsNone(guard.run_root(shaped / "work" / "csharp-review.prompt.md"))
+        self.assertEqual([], waits)
+
+    def test_a_live_claim_whose_run_json_is_hidden_for_a_while_is_never_pruned(self) -> None:
+        # Read as gone, the other reviewer's claim would be deleted, and its next call denied as a first one.
+        self.claims.mkdir()
+        live = self.claims / "a000000000000000f.json"
+        live.write_text(json.dumps({"run": str(self.other_run), "role": "csharp-review"}), encoding="utf-8")
+        with hidden_for_a_moment(self.other_run / "run.json", 2) as waits:
+            self.claim()
+        self.assertEqual(BACK_OFF[:2], waits)
+        self.assertEqual(sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in self.claims.iterdir()))
+
+    def test_claims_whose_run_folder_is_gone_are_pruned_at_once_without_a_wait(self) -> None:
+        # Finalize removes a run's folder, and a replace never hides a folder, so the claims of many finished runs
+        # are pruned without the back-off a run.json alone would get, keeping the prune inside the hook's time.
+        self.claims.mkdir()
+        gone = [self.root / f"code-review-run-gone-{index}" for index in range(40)]
+        for index, run in enumerate(gone):
+            claim = self.claims / f"a{index:016x}.json"
+            claim.write_text(json.dumps({"run": str(run), "role": "csharp-review"}), encoding="utf-8")
+        with hidden_for_a_moment(gone[0] / "run.json", None) as waits:
+            self.claim()
+        self.assertEqual([], waits)
+        self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
+
+    def test_a_claim_whose_run_is_a_regular_file_is_pruned_at_once_without_a_wait(self) -> None:
+        # A file where the run's folder should be is no run, and a replace never puts one there, so it is not waited
+        # out either.
+        self.claims.mkdir()
+        not_a_run = self.root / "code-review-run-file"
+        not_a_run.write_text("", encoding="utf-8")
+        stale = self.claims / "a000000000000000f.json"
+        stale.write_text(json.dumps({"run": str(not_a_run), "role": "csharp-review"}), encoding="utf-8")
+        with hidden_for_a_moment(not_a_run / "run.json", None) as waits:
+            self.claim()
+        self.assertEqual([], waits)
+        self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
+
+    def test_a_claim_whose_run_json_is_missing_throughout_is_pruned_once_the_back_off_is_spent(self) -> None:
+        self.claims.mkdir()
+        stale = self.claims / "a000000000000000f.json"
+        stale.write_text(json.dumps({"run": str(self.other_run), "role": "csharp-review"}), encoding="utf-8")
+        with hidden_for_a_moment(self.other_run / "run.json", None) as waits:
+            self.claim()
+        self.assertEqual(BACK_OFF, waits)
+        self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
 
 
 STALE_CLAIMS = ("unparseable and old", "of a run that is gone")

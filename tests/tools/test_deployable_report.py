@@ -1126,6 +1126,32 @@ class DeployableReportTests(unittest.TestCase):
         passes = [{"label": "first deploy", "results": [{"runtime": "codex", "status": "PASSED"}]}]
         self.assertIn("\n| first deploy | codex | PASSED |  |\n", report.render_summary(passes, [], []))
 
+    def test_an_empty_summary_file_is_a_usage_error_never_the_step_summary(self) -> None:
+        # An empty --summary, as an unset variable passes, is the option given with nothing in it: it must not fall
+        # back to the step summary the option was given to replace.
+        self.results_file.write_text("[]", encoding="utf-8")
+        step_summary = self.results_file.parent / "step-summary.md"
+        for arguments in (["--summary", ""], ["--summary="], ["--summary", " "]):
+            errors = io.StringIO()
+            with (
+                self.subTest(arguments=arguments),
+                mock.patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": str(step_summary)}),
+                contextlib.redirect_stderr(errors),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                report.main(["summary", "--results", str(self.results_file), "--no-probe", *arguments])
+            self.assertEqual(2, raised.exception.code)
+            self.assertIn("--summary takes a file, not an empty value", errors.getvalue())
+            self.assertFalse(step_summary.exists())
+
+    def test_the_summary_appends_to_the_step_summary_when_no_file_is_given(self) -> None:
+        self.results_file.write_text("[]", encoding="utf-8")
+        step_summary = self.results_file.parent / "step-summary.md"
+        with mock.patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": str(step_summary)}):
+            code, output = self.run_main("summary", "--results", str(self.results_file), "--no-probe")
+        self.assertEqual(0, code, output)
+        self.assertEqual(output, step_summary.read_text(encoding="utf-8"))
+
     def test_the_summary_is_a_no_op_without_a_summary_file(self) -> None:
         self.results_file.write_text("[]", encoding="utf-8")
         code, output = self.run_main("summary", "--results", str(self.results_file), "--no-probe")

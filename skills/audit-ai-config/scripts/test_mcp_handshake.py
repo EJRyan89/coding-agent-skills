@@ -798,8 +798,13 @@ class HandshakeTests(unittest.TestCase):
     def test_a_root_holding_dot_dot_is_handshaken_as_the_folder_it_names(self) -> None:
         # The reader refuses a `..` that climbs above its tree, so the root is made absolute, each `..` taken as text,
         # before a reader is bound to it.
+        # `links` leads elsewhere, beside a decoy of the root's name holding no configuration, so a `..` taken
+        # physically after it, as the operating system takes it, would handshake nothing.
         self._write(".mcp.json", "mcpServers", {"docs": self._stdio("ok", cwd="tools")})
-        (self.root.parent / "links").mkdir()
+        elsewhere = self.root.parent / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        (elsewhere / self.root.name / ".git").mkdir(parents=True)
+        link_directory(elsewhere / "deep", self.root.parent / "links")
         spelled = f"{(self.root.parent / 'links').as_posix()}/../{self.root.name}"
         output = io.StringIO()
         with contextlib.redirect_stdout(output):

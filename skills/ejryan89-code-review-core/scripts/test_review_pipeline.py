@@ -64,6 +64,7 @@ from review_operation import ReviewOperationError, archive_base
 from review_records import Coverage, ReviewRecord
 from review_runtime import RuntimeContractError, RuntimeContractFieldError, validate_adapter_manifest
 from review_state import load_state
+from test_atomic_file import without_waits
 from test_job_tree import SHORT_LIMIT_SECONDS, SignalledTree, ended
 from test_path_containment import resolving_as_python_312
 from test_private_folder import judged_folder_calls, recording_temporary_folders
@@ -513,6 +514,7 @@ class FixtureTemplateTests(unittest.TestCase):
 class PipelineFixture(unittest.TestCase):
     @override
     def setUp(self) -> None:
+        without_waits(self)  # no flag store is there, which a check of a replaced file finds missing after its waits
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve() / "review root with spaces"

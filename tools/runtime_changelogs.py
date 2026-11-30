@@ -112,6 +112,7 @@ from agent_skills import CODEX_METADATA
 from console import run_main
 from flat_text import single_line
 from guidance_record import GUIDANCE_PATH, PYTHON_SUBJECT, Changelog, GuidanceRecord, GuidanceRecordError
+from markdown_literal import markdown_line
 from markdown_sections import ListItem, document_headings, document_items
 from path_containment import relative_within
 from runtime_support import RUNTIMES as SUBJECTS
@@ -677,43 +678,41 @@ def watch(top: Path, fetcher: Fetcher, timeout: float, watched: Sequence[Term] |
     return facts + page_lines([page.url for page in record.pages], fetcher, timeout)
 
 
-def markdown_cell(text: str) -> str:
-    return text.replace("|", "&#124;")
-
-
 def summary(facts: Sequence[Fact]) -> str:
     """The findings as Markdown: each runtime's kept entries, then the samples due to be captured again, then the
-    pages that moved or are gone, each value read from the fact that carries it."""
+    pages that moved or are gone, each value read from the fact that carries it, and each value a changelog, a sample,
+    or a page gave written through markdown_line, as literal text on one line."""
     rows = ["## Runtime changelogs and guidance pages", ""]
     unread = {fact.values[0] for fact in facts if fact.kind == "UNREAD"}
     for fact in facts:
         if fact.kind == "UNREADABLE_CHANGELOG":
             subject, reason = fact.values
-            rows += ["", f"### {subject}: not read", "", markdown_cell(reason), ""]
+            rows += ["", f"### {subject}: not read", "", markdown_line(reason), ""]
         elif fact.kind == "CHANGELOG":
             subject, since, latest, read, kept = fact.values
-            rows += ["", f"### {subject}: releases after {since}, up to {latest}", "", f"Entries read: {read}.", ""]
+            heading = f"### {subject}: releases after {markdown_line(since)}, up to {markdown_line(latest)}"
+            rows += ["", heading, "", f"Entries read: {read}.", ""]
             rows += [NO_WATCHED_ENTRY, ""] if kept == "0" else []
             if kept != "0" or subject in unread:
                 rows += ["| Release | Terms | Entry |", "| --- | --- | --- |"]
         elif fact.kind == "UNREAD":
             _, release, reason = fact.values
-            rows.append(f"| {release} | none read | {markdown_cell(reason)} |")
+            rows.append(f"| {markdown_line(release)} | none read | {markdown_line(reason)} |")
         elif fact.kind == "ENTRY":
             _, release, found, entry = fact.values
-            rows.append(f"| {release} | {markdown_cell(found)} | {markdown_cell(entry)} |")
+            rows.append(f"| {' | '.join(markdown_line(value) for value in (release, found, entry))} |")
     behind = [fact for fact in facts if fact.kind == "SAMPLE_BEHIND"]
     rows += ["", "### Captured samples", ""]
     rows += (
         ["| Runtime | Sample | Recorded | Latest |", "| --- | --- | --- | --- |"]
-        + [f"| {' | '.join(markdown_cell(value) for value in fact.values)} |" for fact in behind]
+        + [f"| {' | '.join(markdown_line(value) for value in fact.values)} |" for fact in behind]
         if behind
         else ["No captured sample is older than its runtime's latest release."]
     )
     pages = [fact for fact in facts if fact.kind in PAGE_FACTS]
     rows += ["", "### Guidance pages", ""]
     rows += (
-        [f"- {markdown_cell(fact.line)}" for fact in pages]
+        [f"- {markdown_line(fact.line)}" for fact in pages]
         if pages
         else ["Every page answered where the record names it."]
     )

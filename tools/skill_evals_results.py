@@ -19,6 +19,13 @@ from tools.skill_evals_records import JUDGMENT, REVIEWER_EFFORT, Index, RoutePin
 from tools.skill_evals_runs import Run, RunKey, run_keys
 from tools.skill_evals_scenarios import TRIGGER, Scenario, ScenarioError
 
+# The tool reads its own docs/skill-evaluations.md rows back, through evaluation_results' cells, and compares their
+# skill and model cells with plain names, so markdown_literal's entities, which no reader here undoes, would leave every
+# committed row unmatched. Its cell escape moves to one escape and its inverse, with a migration of the committed rows.
+MARKDOWN_ESCAPE_ALLOWED = {
+    "_cell": "the table's own reader splits cells at an unescaped pipe and compares skill and model names as written; "
+    "markdown_literal's entities would break that until one escape and its inverse, with a migration, replace both",
+}
 # The reviewer effort of a row whose scenarios start no reviewer, only trigger sessions.
 NO_REVIEWER = "none"
 # The route pins of a row whose scenarios' manifests pin no route's model or effort.
