@@ -1218,7 +1218,11 @@ class ClaimTests(GuardFixture):
             ("Bash", {"command": self_check}),
         ):
             with self.subTest(tool=tool, tool_input=tool_input):
-                self.assert_denied(self.decide(tool, **tool_input), "check set this reviewer's role aside")
+                self.assertEqual(
+                    "Code-review reviewer boundary: check set this reviewer's role aside and handed it to a fresh "
+                    "reviewer with a prompt of its own; stop, and write nothing more.",
+                    self.decide(tool, **tool_input),
+                )
         self.assert_denied(self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt()), "is not a reviewer prompt")
         self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "a set-aside prompt claims nothing")
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=prompt))

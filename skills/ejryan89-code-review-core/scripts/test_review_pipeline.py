@@ -2029,7 +2029,11 @@ class RetryFileTests(PipelineFixture):
         self.assertEqual(1, code)
         self.assertNotIn("RETRY", out)
         self.assertIn(f"FAILED {SELECTOR} generic-review ", out)
-        self.assertIn(review_dispatch.NO_RETRY_FILES, out)
+        self.assertIn(
+            "; this run names no prompt of the retry's own, as one prepared before retries had their own result file, "
+            "so a reviewer set aside could still write the result its retry is judged by; prepare the review again\n",
+            out,
+        )
         self.assertEqual(ready["roles"][0]["prompt_file"], self.current(ready)["prompt_file"])
 
 
@@ -3658,6 +3662,28 @@ class InlineReviewTests(PipelineFixture):
         self.assertEqual((1, f"FAILED {run} {reason}\n", ""), self.run_main("finalize", "--run", str(run)))
         self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
         self.assertTrue(Path(earlier["result_file"]).is_file(), "check sets nothing aside")
+
+    def test_check_before_next_role_sealed_a_result_sets_aside_the_unsealed_roles(self) -> None:
+        run = self.prepare_inline()
+        self.next_role(run)
+        Path(self.role(run, "python-reviewer")["result_file"]).write_text("{}", encoding="utf-8")
+        code, out, _ = self.run_main("check", "--run", str(run))  # neither result was sealed: next-role moved past none
+        self.assertEqual(1, code)
+        self.assertEqual(["python-reviewer", "generic-review"], [line.split()[2] for line in out.splitlines()])
+        self.assertEqual({}, review_run.load_run(run)["seal"]["results"])
+
+    def test_a_result_check_accepts_before_next_role_sealed_it_is_sealed_and_recorded(self) -> None:
+        run = self.prepare_inline()
+        self.next_role(run)
+        self.write_role_result(self.role(run, "python-reviewer"))
+        self.next_role(run)  # seals the first result and hands out the second
+        generic = self.role(run, "generic-review")
+        self.write_role_result(generic)
+        # check, run before the next-role that would seal the last result, seals it as it accepts it.
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        digest = hashlib.sha256(Path(generic["result_file"]).read_bytes()).hexdigest()
+        self.assertEqual(digest, review_run.load_run(run)["seal"]["results"]["generic-review"])
+        self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
 
     def test_check_sets_aside_an_invalid_inline_result_and_next_role_hands_it_out_again(self) -> None:
         run = self.prepare_inline()
