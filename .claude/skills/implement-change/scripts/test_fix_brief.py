@@ -962,8 +962,8 @@ def test_issue_one_is_an_issue(
 
 
 def test_contract_entries_are_the_section_s_prose_spans_on_their_lines(tmp_path: Path) -> None:
-    # The section's prose spans, each on its line, read through prose_code_spans: a span in a fenced example and one
-    # past the section's end name nothing.
+    # The section's prose spans, each on its line, read through prose_code_spans: a span in a fenced example, one on
+    # the next section's heading, and one past it name nothing.
     profile = (
         "# Implementing changes\n"
         "\n"
@@ -977,7 +977,7 @@ def test_contract_entries_are_the_section_s_prose_spans_on_their_lines(tmp_path:
         "\n"
         "- `docs/a.md`;\n"
         "\n"
-        "## Validation\n"
+        "## Validation of `deploy/`\n"
         "\n"
         "- `deploy/` past the section.\n"
     )
