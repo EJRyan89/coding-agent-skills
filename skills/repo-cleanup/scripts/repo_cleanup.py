@@ -95,7 +95,11 @@ PLAN_SCHEMA_VERSION = 1
 # or fill it. A confirmation run from a session whose XDG_RUNTIME_DIR differs from the sweep's looks in another folder,
 # so the refusal of a plan with no seal names the folder it looked in.
 SEALS_NAME = "repo-cleanup-seals"
-SEALS = private_folder.location(SEALS_NAME)
+# The seals folder to use instead of the user's own, as a test sets it; None, the default, is the user's own, which
+# seals_location looks up at each use, never at import, so a temporary directory that cannot be found fails the
+# command that needs it with its FAILED line, inside run_main, rather than every command, --help included, in a
+# traceback.
+SEALS: Path | None = None
 OWNER_ONLY_ALLOWED = {
     "save_plan": "writes a plan holding a branch name git gave as bytes that are not UTF-8 as its surrogate escapes, "
     "as its JSON_WRITE_ALLOWED entry states",
@@ -924,8 +928,9 @@ def save_plan(path: str | Path, document: dict[str, Any]) -> None:
     then its seal: the digest of the bytes written, which every command compares with the file before it reads it.
     A path inside the seals folder is refused, so no seal lies beside a plan, and so is every save while the seals
     folder is not the user's alone, before the plan is written."""
-    if strictly_inside(str(path), str(SEALS)):
-        raise CleanupError(f"{path} is inside the seals folder {SEALS}; {SWEEP_AGAIN}")
+    seals = seals_location()
+    if strictly_inside(str(path), str(seals)):
+        raise CleanupError(f"{path} is inside the seals folder {seals}; {SWEEP_AGAIN}")
     seal = seal_file(path)
     data = (json.dumps(document, indent=2) + "\n").encode("utf-8")
     replace_bytes(Path(path), data)
@@ -939,15 +944,27 @@ def seal_file(path: str | Path) -> Path:
     return seals_folder() / hashlib.sha256(resolved.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def seals_location() -> Path:
+    """Where the seals folder lies: `SEALS` when a caller set it, and the user's own folder otherwise. A temporary
+    directory that cannot be found is refused, naming why."""
+    if SEALS is not None:
+        return SEALS
+    try:
+        return private_folder.location(SEALS_NAME)
+    except OSError as exc:
+        raise CleanupError(f"cannot find the seals folder: {exc}; set TMPDIR to a folder you can write") from exc
+
+
 def seals_folder() -> Path:
     """The seals folder, made owner only when it is missing, and refused unless it is a folder only this user owns and
     can write, so no seal is read from or written to a folder another account could change."""
+    seals = seals_location()
     try:
-        return private_folder.ensure(SEALS)
+        return private_folder.ensure(seals)
     except private_folder.UnsafeFolderError as exc:
         raise CleanupError(f"the seals folder is not yours alone: {exc}; {SEALS_REMEDY}") from exc
     except OSError as exc:
-        raise CleanupError(f"cannot use the seals folder {SEALS}: {exc}") from exc
+        raise CleanupError(f"cannot use the seals folder {seals}: {exc}") from exc
 
 
 def read_sealed(path: str | Path, what: str) -> bytes:
@@ -970,7 +987,7 @@ def read_sealed(path: str | Path, what: str) -> bytes:
     if seal is None:
         raise CleanupError(
             f"{path} is not a {what} repo-cleanup saved at this path, so it may name what no sweep offered (the seals "
-            f"folder {SEALS} holds no seal for it); {SWEEP_AGAIN}"
+            f"folder {seals_location()} holds no seal for it); {SWEEP_AGAIN}"
         )
     if seal != hashlib.sha256(data).hexdigest():
         raise CleanupError(

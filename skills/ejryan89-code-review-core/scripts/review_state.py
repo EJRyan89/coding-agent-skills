@@ -17,6 +17,7 @@ from atomic_file import is_read_only
 from executable_locator import absolute_home
 from review_config import validate_repository_identity
 from review_io import ResourceLock, atomic_write_json, read_json, record_present
+from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader
 
 SCHEMA_VERSION = 1
@@ -110,9 +111,14 @@ def load_state(path: Path | None = None) -> dict[str, Any]:
 
 
 def update_state(path: Path, update: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
-    """Replace the state with `update`'s change of it, under the state lock. A state it cannot read, anything else in
-    its place, or a read-only one is refused before the lock makes the lock's folder, so a refusal leaves the folder as
-    it was; the read under the lock is the one the change is made to."""
+    """Replace the state with `update`'s change of it, under the state lock. A state inside a skills directory, one it
+    cannot read, anything else in its place, or a read-only one is refused before the lock makes the lock's folder, so
+    a refusal leaves the folder as it was; the read under the lock is the one the change is made to."""
+    root = skills_directory_holding(path)
+    if root is not None:
+        raise StateError(
+            f"{path} is inside the skills directory {root}; name a review state outside every skills directory"
+        )
     load_state(path)
     if is_read_only(path):
         raise StateError(f"The review state {path} is read-only; make it writable to record the batch")
