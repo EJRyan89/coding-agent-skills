@@ -168,6 +168,15 @@ from skill_roots import skills_directory_holding
 from text_lines import text_lines
 from tree_reader import TreeReader, TreeRefused
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "cited_paths": (
+        "reads the body whole with each code_block_lines line blanked, so a span may run across a line break "
+        "as CommonMark's does, where prose_code_spans reads line by line"
+    ),
+}
+
 INDEX_NAME = "MEMORY.md"
 # The deployer's ownership manifest beside the skills it deploys, and where a source checkout keeps a skill.
 MANIFEST_NAME = ".deploy-manifest.json"

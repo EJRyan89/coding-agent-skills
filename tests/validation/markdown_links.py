@@ -28,6 +28,16 @@ from validation_support import (
     repository_files,
 )
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "_sentences": (
+        "groups one line's spans by sentence, by their columns, on a line outside_fences reads outside every "
+        "fence; a line an indented code block holds is read as prose, a stated limit"
+    ),
+    "threat_model_test_problems": "reads one row of the threat model's table",
+}
+
 # GitHub's heading slug keeps letters, digits, underscores, hyphens, and spaces, then turns each space into a hyphen.
 SLUG_REMOVED = re.compile(r"[^\w\- ]")
 # The fields only a pattern under the catalogue's Prompt patterns has.

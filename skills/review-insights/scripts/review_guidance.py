@@ -53,6 +53,15 @@ from review_records import ReviewRecord, is_suite_profile
 from text_lines import text_lines
 from tree_reader import TreeReader
 
+# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
+# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+LANGUAGE_READER_ALLOWED = {
+    "_code_references": (
+        "reads, by their columns against the line's links, the spans of one line its caller's "
+        "code_block_lines walk read as prose"
+    ),
+}
+
 PROSE_SUFFIXES = frozenset({".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc"})
 # The text the input carries: each file at most FILE_CHARS, all of them at most TOTAL_CHARS, near 12k tokens.
 FILE_CHARS = 16_000
