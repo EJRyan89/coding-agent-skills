@@ -39,6 +39,7 @@ from test_review_io import LONE_SURROGATE, UNPARSEABLE_JSON
 
 HEAD = "a" * 40
 APP = b"print('app')\n"
+SNAPSHOT_COMMIT = "c" * 40
 README = b"# Readme\n"
 # A message is literal, or built from the snapshot root for the errors that name a path under it.
 Message = str | Callable[[Path], str]
@@ -60,7 +61,8 @@ HEX64 = "a lowercase hexadecimal digest of 64 characters"
 COMMIT_KIND = "a lowercase hexadecimal digest of 40 or 64 characters"
 NOT_HEX = "a string with a character that is not a lowercase hexadecimal digit"
 REASON_KIND = (
-    'one of "agent-instruction", "binary", "configured", "file-size-limit", "non-regular", "symbolic-link", '
+    'one of "agent-instruction", "binary", "configured", "file-size-limit", "name-collision", "non-regular", '
+    '"symbolic-link", '
     '"unextractable", "unsafe-path"'
 )
 
@@ -1018,6 +1020,161 @@ class OwnNameTests(unittest.TestCase):
         self.assertEqual(APP, (self.root / "real" / "app.py").read_bytes())
         review_runtime._write_new_file(self.root, "real/new.py", b"new\n")
         self.assertEqual(b"new\n", (self.root / "real" / "new.py").read_bytes())
+
+
+class NameClaimTests(unittest.TestCase):
+    """The snapshot keeps the first spelling of a name a case-insensitive file system would merge, as a file or as a
+    folder on a path's way, judged by name alone, so the same paths in the same order keep the same files on every
+    platform; and its writer leaves out any member the file system itself finds is another spelling of one it wrote."""
+
+    def test_a_later_spelling_of_a_file_or_a_folder_on_its_way_is_refused_and_records_nothing(self) -> None:
+        for first, later in (
+            ("app/Service.py", "app/service.py"),  # a file in another case
+            ("Foo.IX.Test/a.cs", "Foo.iX.Test/b.cs"),  # a folder on its way in another case
+            ("Lib", "lib/inner.py"),  # a file, then a folder of its name
+            ("Pkg/inner.py", "pkg"),  # a folder, then a file of its name
+            ("straße/a.py", "STRASSE/b.py"),  # a name case folding merges, which only leaves one out
+            ("café/a.py", "café/b.py"),  # one name composed and decomposed, which macOS merges
+            ("café.py", "CAFÉ.PY"),
+        ):
+            with self.subTest(first=first, later=later):
+                written: dict[str, str] = {}
+                self.assertTrue(review_runtime._claim_name(first, written))
+                held = dict(written)
+                self.assertFalse(review_runtime._claim_name(later, written))
+                self.assertEqual(held, written, "a refused path records nothing, not even its folders")
+
+    def test_paths_spelled_alike_on_their_way_are_claimed_side_by_side(self) -> None:
+        written: dict[str, str] = {}
+        for relative in ("app/a.py", "app/b.py", "app/sub/c.py", "App.md", "other/app/d.py"):
+            with self.subTest(relative=relative):
+                self.assertTrue(review_runtime._claim_name(relative, written))
+        self.assertFalse(review_runtime._claim_name("app/a.py", written), "the same file twice")
+
+    def destination(self) -> tuple[Path, bool]:
+        """An empty snapshot destination, and whether its file system folds case, measured apart from the writer."""
+        temporary = tempfile.TemporaryDirectory(prefix="populate-")
+        self.addCleanup(temporary.cleanup)
+        destination = Path(temporary.name).resolve() / "source"
+        destination.mkdir()
+        (destination / "Case-Probe").write_bytes(b"")
+        folds = os.path.lexists(destination / "cASE-pROBE")
+        (destination / "Case-Probe").unlink()
+        return destination, folds
+
+    def test_a_member_in_a_folder_the_file_system_names_otherwise_is_left_out_before_the_folder_is_made(self) -> None:
+        # The members come to the writer unclaimed, as a merge `_claim_name` misses would, such as a folder by its
+        # Windows short name; the file system's answer is given here, since only Windows resolves a folder's case.
+        destination, _ = self.destination()
+        other_names = {"PROGRA~1/b.py": "Program Files/b.py"}
+        with mock.patch.object(review_runtime, "_other_name", lambda root, relative: other_names.get(relative)):
+            snapshot = review_runtime._populate_snapshot(
+                [("Program Files/a.py", b"one\n"), ("PROGRA~1/b.py", b"two\n")],
+                destination,
+                repository="owner/repo",
+                commit=SNAPSHOT_COMMIT,
+            )
+        self.assertEqual({"PROGRA~1/b.py": "name-collision"}, snapshot["excluded_paths"])
+        self.assertEqual(["Program Files/a.py"], sorted(snapshot["source_hashes"]))
+        self.assertEqual(["Program Files"], sorted(path.name for path in destination.iterdir() if path.is_dir()))
+        self.assertEqual(["a.py"], sorted(path.name for path in (destination / "Program Files").iterdir()))
+
+    def test_a_member_the_file_system_finds_already_written_is_left_out_and_nothing_is_replaced(self) -> None:
+        # The members come to the writer unclaimed: where the file system folds case, the write of a file in another
+        # case finds the first there, and writes nothing. One writer, so the files are written in the members' order.
+        destination, folds = self.destination()
+        pdf, other_pdf = review_runtime.held_path("Doc.pdf", "pdf"), review_runtime.held_path("doc.pdf", "pdf")
+        members: list[tuple[str, bytes | str]] = [
+            ("Real/app.py", b"one\n"),
+            ("Real/APP.py", b"three\n"),  # the file, in another case
+            (pdf, b"document text\n"),
+            (other_pdf, b"forged text\n"),  # a document's text, in another case, excluded by the document's path
+            ("binary.bin", "binary"),
+        ]
+        extracted = {"Doc.pdf": "pdf", "doc.pdf": "pdf"}
+        with mock.patch.object(review_runtime, "SNAPSHOT_WRITE_WORKERS", 1):
+            snapshot = review_runtime._populate_snapshot(
+                members, destination, repository="owner/repo", commit=SNAPSHOT_COMMIT, extracted=extracted
+            )
+        merged = ["Real/APP.py", "doc.pdf"] if folds else []
+        self.assertEqual(
+            {"binary.bin": "binary", **dict.fromkeys(merged, "name-collision")}, snapshot["excluded_paths"]
+        )
+        kept = ["Real/app.py", pdf] if folds else ["Real/APP.py", "Real/app.py", pdf, other_pdf]
+        self.assertEqual(sorted(kept), sorted(snapshot["source_hashes"]))
+        self.assertEqual({"Doc.pdf": "pdf"} if folds else {"Doc.pdf": "pdf", "doc.pdf": "pdf"}, snapshot["extracted"])
+        self.assertEqual(b"one\n", (destination / "Real" / "app.py").read_bytes())
+        self.assertEqual(b"document text\n", destination.joinpath(*pdf.split("/")).read_bytes())
+        review_runtime.verify_source_snapshot(
+            destination, expected_repository="owner/repo", expected_commit=SNAPSHOT_COMMIT
+        )
+
+    def test_a_document_s_text_found_already_written_excludes_the_document_and_gives_back_its_bytes(self) -> None:
+        # The file system's answer is given here, as a write that finds the name there, so every platform runs it.
+        # Its six bytes would put the last file over the size limit unless they are given back once its write is
+        # settled, which one writer does after four members.
+        destination, _ = self.destination()
+        held = review_runtime.held_path("doc.pdf", "pdf")
+        write = review_runtime._write_free_name
+        members: list[tuple[str, bytes | str]] = [
+            (held, b"text.\n"),
+            *((f"f{index}.py", b"x") for index in range(3)),
+            ("last.py", b"sixsix"),
+        ]
+        extracted = {"doc.pdf": "pdf"}
+        with (
+            mock.patch.object(review_runtime, "SNAPSHOT_WRITE_WORKERS", 1),
+            mock.patch.object(review_runtime, "MAX_SOURCE_SNAPSHOT_BYTES", 10),
+            mock.patch.object(
+                review_runtime,
+                "_write_free_name",
+                lambda root, relative, content: relative != held and write(root, relative, content),
+            ),
+        ):
+            snapshot = review_runtime._populate_snapshot(
+                members, destination, repository="owner/repo", commit=SNAPSHOT_COMMIT, extracted=extracted
+            )
+        self.assertEqual({"doc.pdf": "name-collision"}, snapshot["excluded_paths"])
+        self.assertEqual({}, extracted)
+        self.assertNotIn(review_runtime.SNAPSHOT_EXTRACTED, snapshot)
+        self.assertEqual(["f0.py", "f1.py", "f2.py", "last.py"], sorted(snapshot["source_hashes"]))
+        self.assertFalse(destination.joinpath(*held.split("/")).exists())
+
+    def test_a_fetch_the_file_system_names_otherwise_is_a_collision_and_writes_nothing(self) -> None:
+        # Only Windows resolves a folder's case or a short name, so the file system's answer is given here, for names
+        # no file system merges: a real short name in the fixture would land in its long name's folder on Windows.
+        temporary = tempfile.TemporaryDirectory(prefix="fetch-alias-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        checkout = root / "checkout"
+        checkout.mkdir()
+        git = ["git", "-C", str(checkout)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "remote", "add", "origin", "https://github.com/owner/repo.git"], check=True)
+        for relative, content in (("kept/a.py", b"one\n"), ("alias/b.py", b"two\n")):
+            (checkout / relative).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / relative).write_bytes(content)
+        subprocess.run([*git, "add", "-A"], check=True)
+        identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+        subprocess.run([*git, *identity, "commit", "-q", "-m", "x"], check=True)
+        commit = subprocess.run(
+            [*git, "rev-parse", "HEAD"], check=True, capture_output=True, encoding="utf-8"
+        ).stdout.strip()
+        source = root / "source"
+        review_runtime.materialize_source_snapshot(checkout, "owner/repo", commit, source, upfront=lambda path: False)
+        with mock.patch.object(
+            review_runtime, "_other_name", lambda base, relative: "kept/b.py" if relative == "alias/b.py" else None
+        ):
+            fetched = review_runtime.fetch_source_file(
+                checkout, source, "alias/b.py", repository="owner/repo", commit=commit, staging=root
+            )
+            kept = review_runtime.fetch_source_file(
+                checkout, source, "kept/a.py", repository="owner/repo", commit=commit, staging=root
+            )
+        self.assertEqual("name-collision", fetched)
+        self.assertFalse((source / "alias").exists())
+        self.assertFalse((source / "kept" / "b.py").exists())
+        self.assertEqual(b"one\n", Path(kept).read_bytes())
 
 
 class SnapshotLinkTests(unittest.TestCase):

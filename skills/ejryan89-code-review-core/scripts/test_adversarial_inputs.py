@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import functools
 import gzip
 import io
 import json
@@ -536,18 +537,88 @@ class FileNameTests(AdversarialFixture):
         self.assertEqual({"unsafe-path": len(unsafe)}, measured.excluded)
         self.assertEqual(len(snapshot["source_hashes"]) + len(snapshot["fetchable"]), measured.files)
 
-    def test_names_a_case_insensitive_file_system_would_merge_fail_the_snapshot(self) -> None:
-        # One would overwrite the other unseen.
-        commit = write_commit(self.checkout, files({"app/Service.py": b"one\n", "app/service.py": b"two\n"}))
-        destination = self.root / "colliding"
-        with self.assertRaisesRegex(review_runtime.RuntimeContractError, "collide") as raised:
-            materialize_source_snapshot(self.checkout, REPOSITORY, commit, destination)
-        self.assertIsInstance(raised.exception, review_run.EXPECTED_ERRORS, "prepare prints it as one FAILED line")
-        self.assertFalse(destination.exists())
-        # A lazy snapshot, which reads neither blob, refuses the two names before writing anything.
-        with self.assertRaisesRegex(review_runtime.RuntimeContractError, "collide"):
-            materialize_source_snapshot(self.checkout, REPOSITORY, commit, destination, upfront=lambda path: False)
-        self.assertFalse(destination.exists())
+    def test_names_a_case_insensitive_file_system_would_merge_keep_the_first_and_exclude_the_rest(self) -> None:
+        # One would overwrite the other unseen, so the later spelling, of the file or of a folder on its way, is never
+        # written: the first in git's order keeps its own bytes, on every platform.
+        tree = {
+            "app/Service.py": b"one\n",
+            "app/service.py": b"two\n",
+            "Foo.IX.Test/.editorconfig": b"root = true\n",
+            "Foo.iX.Test/.editorconfig": b"forged = true\n",
+            "Foo.iX.Test/Other.cs": b"class Other {}\n",
+            "Lib": b"a file\n",
+            "lib/inner.py": b"a folder's file\n",
+            "Pkg/inner.py": b"a folder's file\n",
+            "pkg": b"a file\n",
+        }
+        collided = ["Foo.iX.Test/.editorconfig", "Foo.iX.Test/Other.cs", "app/service.py", "lib/inner.py", "pkg"]
+        commit = write_commit(self.checkout, files(tree))
+        for upfront in (None, lambda path: False):
+            destination = self.root / f"colliding {upfront is None}"
+            with self.subTest(lazy=upfront is not None):
+                snapshot = materialize_source_snapshot(self.checkout, REPOSITORY, commit, destination, upfront=upfront)
+                self.assertEqual(dict.fromkeys(collided, "name-collision"), snapshot["excluded_paths"])
+                kept = sorted({*snapshot["source_hashes"], *snapshot.get("fetchable", {})})
+                self.assertEqual(sorted(set(tree) - set(collided)), kept)
+                for relative in kept:
+                    fetched = review_runtime.fetch_source_file(
+                        self.checkout, destination, relative, repository=REPOSITORY, commit=commit, staging=self.root
+                    )
+                    self.assertEqual(tree[relative], Path(fetched).read_bytes(), relative)
+                for relative in collided:  # named with its reason, and nothing is written in its place
+                    fetched = review_runtime.fetch_source_file(
+                        self.checkout, destination, relative, repository=REPOSITORY, commit=commit, staging=self.root
+                    )
+                    self.assertEqual("name-collision", fetched)
+                # A search finds each line in the spelling kept only: a whole snapshot is searched in its own files,
+                # and a lazy one at the commit, in the paths its manifest holds or lists.
+                checkout = self.checkout if upfront is not None else None
+                matches, _ = review_runtime.search_source(
+                    checkout, destination, ".", repository=REPOSITORY, commit=commit
+                )
+                self.assertEqual(sorted(set(tree) - set(collided)), sorted({path for path, _, _ in matches}))
+                review_runtime.verify_source_snapshot(
+                    destination, expected_repository=REPOSITORY, expected_commit=commit
+                )
+        measured = review_runtime.measure_source_snapshot(self.checkout, commit, destination=self.root / "measured")
+        self.assertEqual({"name-collision": len(collided)}, measured.excluded)
+
+    def test_a_pull_request_adding_another_case_of_a_path_is_reviewed_whichever_spelling_git_lists_first(self) -> None:
+        # Reported from Windows: the whole pull request used to fail at prepare, so it was never reviewed. Git lists
+        # Foo.IX.Test first, so the snapshot keeps it whichever spelling the pull request adds. Added second, the
+        # changed path is left out, a coverage gap that makes the review INCOMPLETE though the spelling it collides
+        # with is unchanged. Added first, the changed path is kept with its own bytes, and the unchanged spelling it
+        # now hides is left out without changing the verdict: a base holding both would otherwise make every review
+        # of the repository INCOMPLETE. Neither route answers the left-out path with the other spelling's bytes.
+        first, second = "Foo.IX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"
+        for held, added, verdict in ((first, second, "INCOMPLETE"), (second, first, "APPROVED")):
+            with self.subTest(added=added):
+                self.archive = self.root / f"archive {added}"
+                self.configure()
+                base = {**BASE, **files({held: b"spelling the base holds\n"})}
+                self.pull_request({**base, **files({added: b"spelling the pull request adds\n"})}, base=base)
+                ready = self.prepare()
+                source = ready["run"] / "source"
+                snapshot = json.loads((source / "source-snapshot.json").read_text(encoding="utf-8"))
+                self.assertEqual({second: "name-collision"}, snapshot["excluded_paths"])
+                gaps = [added] if added == second else []
+                self.assertEqual(gaps, self.request(ready)["coverage"]["unavailable_sources"])
+                fetch = functools.partial(
+                    review_runtime.fetch_source_file,
+                    self.checkout,
+                    source,
+                    repository=REPOSITORY,
+                    commit=self.github.head,
+                    staging=ready["run"],
+                )
+                kept = b"spelling the pull request adds\n" if added == first else b"spelling the base holds\n"
+                self.assertEqual(kept, Path(fetch(first)).read_bytes())
+                self.assertEqual("name-collision", fetch(second))
+                matches, _ = review_runtime.search_source(
+                    self.checkout, source, "spelling", repository=REPOSITORY, commit=self.github.head
+                )
+                self.assertEqual([first], [path for path, _, _ in matches])
+                self.assertEqual(verdict, self.recorded_verdict(ready))
 
     def test_the_manifest_s_name_in_another_case_fails_the_snapshot_before_anything_is_written(self) -> None:
         # A case-insensitive file system would hold the pull request's bytes at the manifest's own path.
@@ -565,7 +636,7 @@ class FileNameTests(AdversarialFixture):
 
     if sys.platform == "win32":
 
-        def test_a_fetch_of_the_manifest_s_short_name_is_refused_and_the_manifest_is_unchanged(self) -> None:
+        def test_a_fetch_of_the_manifest_s_short_name_is_a_collision_and_the_manifest_is_unchanged(self) -> None:
             # Learn the short name the volume gives the manifest of a lazy snapshot, then commit a file by that name:
             # the same snapshot of that commit writes the same files, lists the file as fetchable, and is asked for it.
             base = write_commit(self.checkout, files({"app/service.py": b"one\n"}))
@@ -578,15 +649,10 @@ class FileNameTests(AdversarialFixture):
             manifest = source / "source-snapshot.json"
             self.assertEqual(alias, short_name(manifest), "the second snapshot's manifest has the same short name")
             before = manifest.read_bytes()
-            with self.assertRaises(review_runtime.RuntimeContractError) as raised:
-                review_runtime.fetch_source_file(
-                    self.checkout, source, alias, repository=REPOSITORY, commit=commit, staging=source.parent
-                )
-            self.assertEqual(
-                f'Source snapshot path "{alias}" is another name, in another case or as a short name, for '
-                '"source-snapshot.json", which the snapshot already holds',
-                str(raised.exception),
+            fetched = review_runtime.fetch_source_file(
+                self.checkout, source, alias, repository=REPOSITORY, commit=commit, staging=source.parent
             )
+            self.assertEqual("name-collision", fetched)
             self.assertEqual(before, manifest.read_bytes())
             review_runtime.verify_source_snapshot(source, expected_repository=REPOSITORY, expected_commit=commit)
 

@@ -861,15 +861,25 @@ def plan_prompt(
     prior: str = "none",
     flag_guidance: str | None = None,
     comments: str = COMMENTS,
+    unavailable: Sequence[str] = (),
 ) -> str:
     """A plan prompt from its literal parts: every part a run decides is an argument. The snapshot is `lazy` where
-    it comes from the checkout, unless the test says otherwise; `flag_guidance` follows the prior findings' block."""
+    it comes from the checkout, unless the test says otherwise; `flag_guidance` follows the prior findings' block;
+    `unavailable` names the files in scope the snapshot lacks."""
     lazy = checkout if lazy is None else lazy
     return (
         f"{intro}\n"
         "Changed files in your scope (the whole scope; do not widen it), each path a JSON string:\n"
         + "".join(f"{json.dumps(path)}\n" for path in scope)
-        + "\nOther files this pull request changes (outside your scope; context only), each path a JSON string:\n"
+        + "\n"
+        + (
+            "SOURCE_ROOT lacks the source of these changed files in your scope, each path a JSON string: judge them "
+            "from DIFF_FILE alone, and never read them under SOURCE_ROOT, where another file may answer for a name the "
+            "snapshot left out:\n" + "".join(f"{json.dumps(path)}\n" for path in unavailable) + "\n"
+            if unavailable
+            else ""
+        )
+        + "Other files this pull request changes (outside your scope; context only), each path a JSON string:\n"
         + ("".join(f"{json.dumps(path)}\n" for path in others) or "none\n")
         + "\n"
         + (f"{LINK_BLOCK}\n" if links else "")
@@ -1603,7 +1613,14 @@ class SnapshotFromGitHubTests(PrepareFixture):
         changed = ["app/service.py", "app/what?.py", "app/cache", "data/huge.txt"]
         self.assertEqual(
             plan_prompt(
-                GENERIC_PYTHON_INTRO, "generic-review", changed, [], trusted=NO_GUIDANCE, links=True, checkout=False
+                GENERIC_PYTHON_INTRO,
+                "generic-review",
+                changed,
+                [],
+                trusted=NO_GUIDANCE,
+                links=True,
+                checkout=False,
+                unavailable=["app/what?.py", "data/huge.txt"],
             ),
             self.text_file("work/generic-review.prompt.md"),
         )

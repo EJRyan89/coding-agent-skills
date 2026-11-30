@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -127,11 +128,14 @@ GIT_DIFF_OPTIONS = (
     "--src-prefix=a/",
     "--dst-prefix=b/",
 )
+# A path a case-insensitive file system, or a Windows short name, would merge with one the snapshot keeps.
+NAME_COLLISION = "name-collision"
 SNAPSHOT_EXCLUSION_REASONS = {
     "agent-instruction",
     "binary",
     "configured",
     "file-size-limit",
+    NAME_COLLISION,
     "unsafe-path",
     "symbolic-link",
     "non-regular",
@@ -1390,17 +1394,24 @@ def _require_safe_snapshot_path(root: Path, target: Path) -> None:
 
 
 def _require_own_name(root: Path, relative: str) -> None:
-    """Refuse a path under `root` whose part already there the file system names otherwise: another spelling of a
-    file or folder written before it, in another case, or as its 8.3 short name on Windows, such as `SOURCE~1.JSO` for
-    `source-snapshot.json`. Writing it would replace that file, or put the file in that folder, under a name nothing
-    lists. The parts not there yet are kept as given."""
+    """Refuse a path under `root` whose part already there the file system names otherwise (see `_other_name`)."""
+    actual = _other_name(root, relative)
+    if actual is not None:
+        raise _alias_error(relative, actual)
+
+
+def _other_name(root: Path, relative: str) -> str | None:
+    """The path, as the file system names it, that a path under `root` is another spelling of, or None when its parts
+    already there are named as given: another spelling of a file or folder written before it, in another case, or as
+    its 8.3 short name on Windows, such as `SOURCE~1.JSO` for `source-snapshot.json`. Writing it would replace that
+    file, or put the file in that folder, under a name nothing lists. The parts not there yet are kept as given. Raises
+    for a path that resolves out of `root`."""
     resolved_root = strictly_resolved_path(root)
     resolved = resolved_path(root.joinpath(*PurePosixPath(relative).parts))
     if not within(resolved, resolved_root):
         raise RuntimeContractError(f"Source snapshot path escapes its root: {relative}")
     actual = resolved.relative_to(resolved_root).as_posix()
-    if actual != relative:
-        raise _alias_error(relative, actual)
+    return None if actual == relative else actual
 
 
 def _alias_error(relative: str, actual: str) -> RuntimeContractError:
@@ -1414,13 +1425,21 @@ def _alias_error(relative: str, actual: str) -> RuntimeContractError:
 def _write_new_file(root: Path, relative: str, content: bytes) -> None:
     """Write a file the snapshot has not written, refusing one whose name the file system finds already there, which
     is another spelling of a file written before it (see `_require_own_name`)."""
-    target = root.joinpath(*PurePosixPath(relative).parts)
+    if not _write_free_name(root, relative, content):
+        target = root.joinpath(*PurePosixPath(relative).parts)
+        actual = resolved_path(target).relative_to(resolved_path(root)).as_posix()
+        raise _alias_error(relative, actual)
+
+
+def _write_free_name(root: Path, relative: str, content: bytes) -> bool:
+    """Write a file the snapshot has not written, or write nothing and return False when the file system finds its name
+    already there: another spelling of a file written before it."""
     try:
-        with target.open("xb") as stream:
+        with root.joinpath(*PurePosixPath(relative).parts).open("xb") as stream:
             stream.write(content)
     except FileExistsError:
-        actual = resolved_path(target).relative_to(resolved_path(root)).as_posix()
-        raise _alias_error(relative, actual) from None
+        return False
+    return True
 
 
 @dataclass
@@ -1884,15 +1903,16 @@ def _kept_content(
     A file with a NUL byte near its start is `binary`, unless the pull request changes it and it is a document whose
     text the snapshot extracts; a PDF the pull request changes is extracted whether or not it has one. The text is
     written in the document's place, or, for a format held beside it, at its path in HELD_TEXT_FOLDER; the document
-    is `unextractable` when the extraction is refused. Raises for two kept paths a case-insensitive filesystem would
-    merge.
+    is `unextractable` when the extraction is refused. A path, or the path its text is held at, that a case-insensitive
+    file system would merge with one kept before it is a `name-collision` (see `_claim_name`).
     """
     form = document_format(relative) if relative in documents.changed else None
     binary = is_binary(content)
     if form is None or not (binary or form in EXTRACTED_WHEN_TEXT):
         if binary:
             return relative, "binary"
-        _claim_name(relative, written)
+        if not _claim_name(relative, written):
+            return relative, NAME_COLLISION
         return relative, content
     held = held_path(relative, form)
     try:
@@ -1902,8 +1922,9 @@ def _kept_content(
     except ExtractionRefused as exc:
         documents.refused[relative] = str(exc)
         return relative, "unextractable"
+    if not _claim_name(held, written):
+        return relative, NAME_COLLISION
     documents.extracted[relative] = form
-    _claim_name(held, written)
     return held, content
 
 
@@ -1912,15 +1933,24 @@ def is_binary(content: bytes) -> bool:
     return b"\0" in content[:BINARY_PROBE_BYTES]
 
 
-def _claim_name(relative: str, written: dict[str, str]) -> None:
-    """Record a kept path in `written`, keyed as a case-insensitive file system names it, refusing a second path it
-    would merge with the first."""
-    key = relative.casefold()  # a name ending in a dot or a space, which Windows would also merge, is never kept
-    if key in written:
-        raise RuntimeContractError(
-            f"Source paths collide on a case-insensitive filesystem: {written[key]} and {relative}"
-        )
-    written[key] = relative
+def _claim_name(relative: str, written: dict[str, str]) -> bool:
+    """Record a kept path in `written`, with each folder on its way, keyed as a case-insensitive file system names
+    them, and return True; or return False, leaving `written` as it was, when the file system would merge it with a
+    path recorded before it: a file of the same name in any case or normalization form, or a folder on its way, or a
+    file there, spelled otherwise. The first spelling is kept, so which one is depends only on the order of the paths,
+    on every platform. The key is Unicode's canonical caseless match, which merges a few names a file system keeps
+    apart, such as `ß` and `ss`: that only leaves out a file the snapshot could have held. The writer's own check of
+    each new folder and file (see `_other_name`) catches a merge it misses, such as a Windows short name."""
+    # A name ending in a dot or a space, which Windows would also merge, is never kept.
+    parts = relative.split("/")
+    prefixes = ["/".join(parts[: index + 1]) for index in range(len(parts))]
+    keys = [unicodedata.normalize("NFD", unicodedata.normalize("NFD", prefix).casefold()) for prefix in prefixes]
+    for prefix, key in zip(prefixes, keys, strict=True):
+        held = written.get(key)
+        if held is not None and (held != prefix or prefix == relative):
+            return False
+    written.update(zip(keys, prefixes, strict=True))
+    return True
 
 
 def _write_object_ids(stdin: IO[bytes], blobs: Sequence[str]) -> None:
@@ -2053,7 +2083,7 @@ def _commit_members(
     With `upfront`, the snapshot is lazy: only the changed paths and those it accepts are read, and every other path
     the snapshot would keep by its name, kind, and size goes into `fetchable` with its blob id before the first blob
     is yielded. Whether such a blob is binary is decided when it is fetched, so the names a case-insensitive file
-    system would merge are refused among all of them here.
+    system would merge are judged among all of them here, each later spelling a `name-collision` (see `_claim_name`).
 
     A changed file over the size limit that `probed` accepts has only its first BINARY_PROBE_BYTES read, through
     `prefix_reader`, and is `binary` when they are (see `_size_limit_reason`).
@@ -2085,8 +2115,13 @@ def _commit_members(
     documents = documents or _Documents(changed_paths, room)
     if upfront is not None and fetchable is not None:
         names: dict[str, str] = {}
-        for relative, _, _ in pending:
-            _claim_name(relative, names)
+        claimed: list[tuple[str, str, int]] = []
+        for listed in pending:
+            if _claim_name(listed[0], names):
+                claimed.append(listed)
+            else:
+                yield listed[0], NAME_COLLISION
+        pending = claimed
         fetchable.update(
             (relative, blob) for relative, blob, _ in pending if relative not in changed_paths and not upfront(relative)
         )
@@ -2158,12 +2193,24 @@ def _populate_snapshot(
     extracted: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write the members and the manifest, which lists `fetchable` when it is given, once the members have filled it:
-    the snapshot is then lazy. It lists `extracted` too, once the members have filled it, when it names a document."""
+    the snapshot is then lazy. It lists `extracted` too, once the members have filled it, when it names a document.
+
+    A member the file system finds is another spelling of a folder or file already written, which `_claim_name` let
+    through (a Windows short name, or a case it folds otherwise), is written nowhere and excluded as a
+    `name-collision`, a document by its own path, so nothing written before it is replaced."""
     hashes: dict[str, str] = {}
     excluded: dict[str, str] = {}
     total_bytes = 0
     directories: set[str] = set()
-    pending: list[Future[None]] = []
+    pending: list[tuple[str, int, Future[bool]]] = []
+
+    def settle(relative: str, length: int, write: Future[bool]) -> None:
+        nonlocal total_bytes
+        if not write.result():
+            del hashes[relative]
+            total_bytes -= length
+            _collided(relative, excluded, extracted)
+
     # Real-time antivirus scans each new file, which costs milliseconds of latency per file but little CPU, so
     # overlapping the writes hides most of it. Directories are created and checked once, before their files.
     with ThreadPoolExecutor(SNAPSHOT_WRITE_WORKERS) as pool:
@@ -2171,24 +2218,23 @@ def _populate_snapshot(
             if isinstance(content, str):
                 excluded[relative] = content
                 continue
+            folder = relative.rpartition("/")[0]
+            # By name, since a Windows path equals its other spellings.
+            if folder not in directories and not _made_own_folder(destination, relative):
+                _collided(relative, excluded, extracted)
+                continue
+            directories.add(folder)
             if len(hashes) >= MAX_SOURCE_SNAPSHOT_FILES:
                 raise RuntimeContractError("Source snapshot exceeds the file-count limit")
             total_bytes += len(content)
             if total_bytes > MAX_SOURCE_SNAPSHOT_BYTES:
                 raise RuntimeContractError("Source snapshot exceeds the size limit")
-            folder = relative.rpartition("/")[0]
-            if folder not in directories:  # by name, since a Windows path equals its other spellings
-                _require_own_name(destination, relative)
-                parent = destination.joinpath(*PurePosixPath(relative).parts).parent
-                parent.mkdir(parents=True, exist_ok=True)
-                _require_safe_snapshot_path(destination, parent)
-                directories.add(folder)
             hashes[relative] = hashlib.sha256(content).hexdigest()
-            pending.append(pool.submit(_write_new_file, destination, relative, content))
+            pending.append((relative, len(content), pool.submit(_write_free_name, destination, relative, content)))
             if len(pending) >= SNAPSHOT_WRITE_WORKERS * 4:  # bound the file contents held in memory
-                pending.pop(0).result()
-        for write in pending:
-            write.result()
+                settle(*pending.pop(0))
+        for entry in pending:
+            settle(*entry)
     metadata: dict[str, Any] = {
         "schema_version": SOURCE_SNAPSHOT_SCHEMA_VERSION,
         "repository": repository,
@@ -2205,6 +2251,28 @@ def _populate_snapshot(
     atomic_write_json(destination / SOURCE_SNAPSHOT_MANIFEST, metadata)
     # The hashes were computed from the bytes just written, in this process; re-reading them proves nothing more.
     return verify_source_snapshot(destination, expected_repository=repository, expected_commit=commit, contents=False)
+
+
+def _made_own_folder(destination: Path, relative: str) -> bool:
+    """Make the folder of a member about to be written, checked for reparse points and escape, and return True; or make
+    nothing and return False when the file system finds the member's path is another spelling of a folder or file
+    already written (see `_other_name`)."""
+    if _other_name(destination, relative) is not None:
+        return False
+    parent = destination.joinpath(*PurePosixPath(relative).parts).parent
+    parent.mkdir(parents=True, exist_ok=True)
+    _require_safe_snapshot_path(destination, parent)
+    return True
+
+
+def _collided(relative: str, excluded: dict[str, str], extracted: dict[str, str] | None) -> None:
+    """Exclude a member written nowhere as a `name-collision`: a document's text by the document's own path, which
+    `extracted` then no longer lists."""
+    documents = extracted if extracted is not None else {}
+    document = next((path for path, form in documents.items() if held_path(path, form) == relative), None)
+    if document is not None:
+        del documents[document]
+    excluded[document or relative] = NAME_COLLISION
 
 
 def snapshot_bytes(root: Path, metadata: dict[str, Any]) -> int:
@@ -2343,7 +2411,9 @@ def fetch_source_file(
     blob_reader: BlobReader = git_blob_reader,
 ) -> Path | str:
     """A head file's path in the snapshot at `root`, written there from the commit when a lazy snapshot lists it as
-    fetchable, or the reason the snapshot leaves it out (an exclusion's, or `binary`).
+    fetchable, or the reason the snapshot leaves it out (an exclusion's, `binary`, or `name-collision` for a fetchable
+    path the file system finds is another spelling of a file or folder the snapshot already holds, such as a Windows
+    short name, which is written nowhere).
 
     Only a path the manifest names is looked up, so nothing a caller passes becomes a file name: a path the commit
     does not hold as a file, in any other spelling, raises with nothing written. The blob is read from `checkout`'s
@@ -2367,7 +2437,8 @@ def fetch_source_file(
     if blob is None:
         raise RuntimeContractError(f"The head commit has no file {json_writer.dumps(relative)} the snapshot can hold")
     target = _snapshot_path(root, relative)
-    _require_own_name(root, relative)
+    if _other_name(root, relative) is not None:
+        return NAME_COLLISION
     if relative in tree.files:
         _require_blob(root, relative, blob)
         return target
@@ -3111,7 +3182,7 @@ def build_adapter_request(
     }
 
 
-COVERAGE_GAP_REASONS = {"binary", "configured", "file-size-limit", "unsafe-path", "unextractable"}
+COVERAGE_GAP_REASONS = {"binary", "configured", "file-size-limit", NAME_COLLISION, "unsafe-path", "unextractable"}
 # The file-name suffixes of the binary file types the review knows it does not read: archives, installers and
 # packages, images, fonts, compiled binaries and symbol files, and media. A changed file the snapshot finds binary
 # whose name ends in one, ignoring case, is an unreviewed file rather than a coverage gap; a repository's

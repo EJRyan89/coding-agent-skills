@@ -653,6 +653,7 @@ class RuntimeContractTests(unittest.TestCase):
                 "binary",
                 "configured",
                 "file-size-limit",
+                "name-collision",
                 "unsafe-path",
                 "symbolic-link",
                 "non-regular",
@@ -661,7 +662,7 @@ class RuntimeContractTests(unittest.TestCase):
             review_runtime.SNAPSHOT_EXCLUSION_REASONS,
         )
         self.assertEqual(
-            {"binary", "configured", "file-size-limit", "unsafe-path", "unextractable"},
+            {"binary", "configured", "file-size-limit", "name-collision", "unsafe-path", "unextractable"},
             review_runtime.COVERAGE_GAP_REASONS,
         )
 
