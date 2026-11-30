@@ -39,9 +39,10 @@ prompt describes. It reads the hook event as JSON on stdin and prints a deny dec
   the run, which the guard already trusts to name the one file the role may write.
 
 Parallel reviewers share one session, so the hook tells them apart by the `agent_id` Claude Code puts in the hook event
-of a subagent's tool call, and keeps each agent's claim in a file of its own under `CLAIMS`, which no reviewer can
-write: a folder named with the user's id that `private_folder.ensure` finds, before every read and write of a claim, to
-be one only the user owns and can write, so no other local account can remove a claim or plant one. A call is denied
+of a subagent's tool call, and keeps each agent's claim in a file of its own in the folder `claims_location` names,
+which no reviewer can write: a folder named with the user's id that `private_folder.ensure` finds, before every read
+and write of a claim, to be one only the user owns and can write, so no other local account can remove a claim or plant
+one. A call is denied
 while it is not. A retry is a fresh agent that claims the same role. A claim is created whole or not at all, through
 `atomic_file.create_bytes`, so no reader, a parallel first call of the same agent included, ever sees part of one, and a
 write that fails leaves no claim behind and denies its call, naming why. A claim made whole whose copy the create cannot
@@ -162,10 +163,14 @@ UNWRITABLE_REASON = (
     "Code-review reviewer boundary: the guard denied this call for a reason that holds what JSON cannot carry, such "
     "as a path whose name is not valid Unicode."
 )
-# The user's own folder of claims, in their runtime directory or else the temporary directory, which on Linux with
-# TMPDIR unset is the shared /tmp: every read and write goes through claims_folder, which refuses it unless it is a
-# folder only the user owns and can write.
-CLAIMS = private_folder.location("code-review-reviewer-claims")
+# The name of the user's own folder of claims, in their runtime directory or else the temporary directory, which on
+# Linux with TMPDIR unset is the shared /tmp: every read and write goes through claims_folder, which refuses it unless
+# it is a folder only the user owns and can write.
+CLAIMS_NAME = "code-review-reviewer-claims"
+# The claims folder to use instead of the user's own, as a test sets it; None, the default, is the user's own, which
+# claims_location looks up at each use, never at import, so a temporary directory that cannot be found fails the
+# call that needs it, inside the entry point's run_main, rather than every command that imports this module.
+CLAIMS: Path | None = None
 # The subagent every reviewer role runs as, deployed from agents/ with ejryan89-code-review-core, and the plugin these
 # scripts run from, if any, which namespaces it.
 REVIEWER = "code-review-reviewer"
@@ -217,14 +222,24 @@ def _spellings(root: Path) -> tuple[Path, ...]:
     return tuple(Path(path_key(form, textual=True)) for form in (root.absolute(), resolved_path(root)))
 
 
-# The folders every path the guard accepts lies under: the temporary directory, where prepare makes every run, and
-# this skill's folder, which holds the references and the scripts the allowed commands run. A run folder another local
-# account made in a shared temporary directory lies under these roots too, but no reviewer reaches it: a run is chosen
-# only by the reviewer's first read, of the prompt its task names in the run prepare made, before it has read anything
-# a pull request holds; every later call is held to the run its claim names; and the claims lie in the user's own
-# folder, so no other account can plant one binding a reviewer to its run.
-TEMPORARY_ROOTS = _spellings(Path(tempfile.gettempdir()))
-LOCAL_ROOTS = (*TEMPORARY_ROOTS, *_spellings(Path(__file__).absolute().parents[1]))
+# This skill's folder, which holds the references and the scripts the allowed commands run.
+SKILL_ROOTS = _spellings(Path(__file__).absolute().parents[1])
+
+
+def temporary_roots() -> tuple[Path, ...]:
+    """The temporary directory, where prepare makes every run, in each of its spellings. It is looked up at each use,
+    never at import, so a temporary directory that cannot be found fails the call that needs it, which `main` denies,
+    rather than every command that imports this module."""
+    return _spellings(Path(tempfile.gettempdir()))
+
+
+def local_roots() -> tuple[Path, ...]:
+    """The folders every path the guard accepts lies under: the temporary directory and this skill's folder. A run
+    folder another local account made in a shared temporary directory lies under these roots too, but no reviewer
+    reaches it: a run is chosen only by the reviewer's first read, of the prompt its task names in the run prepare
+    made, before it has read anything a pull request holds; every later call is held to the run its claim names; and
+    the claims lie in the user's own folder, so no other account can plant one binding a reviewer to its run."""
+    return (*temporary_roots(), *SKILL_ROOTS)
 
 
 class Denied(Exception):
@@ -326,12 +341,12 @@ def _path(value: Any, cwd: Path) -> Path:
 
 
 def _resolve_local(path: Path) -> Path:
-    """Resolve a normalized path only once its text shows it local and under `LOCAL_ROOTS`. Resolving a network path
+    """Resolve a normalized path only once its text shows it local and under `local_roots`. Resolving a network path
     to a host that does not answer blocks for longer than the hook's timeout, and Claude Code lets a call through when
     its hook times out, so such a path is denied by its text alone."""
     if NETWORK_OR_DEVICE.match(str(path)):
         raise Denied(f"give a local path, not a network or device path; {path} is one")
-    if not any(within(path, root) for root in LOCAL_ROOTS):
+    if not any(within(path, root) for root in local_roots()):
         raise Denied(f"give an absolute path inside your review run folder; {path} is outside every folder it may use")
     return Path(os.path.normpath(resolved_path(path)))
 
@@ -349,11 +364,12 @@ def run_root(path: Path) -> Path | None:
     """Discover a run for a first prompt read or an explicit command root, never for a claimed source read: the
     outermost `code-review-run-*` folder holding `run.json` under the temporary directory, which prepare made. A pull
     request's snapshot can hold a folder of that shape, so one inside another run's tree is denied, never a run."""
+    temporary = temporary_roots()
     runs = [
         candidate
         for candidate in (path, *path.parents)
         if candidate.name.startswith(RUN_PREFIX)
-        and any(within(candidate, root) for root in TEMPORARY_ROOTS)
+        and any(within(candidate, root) for root in temporary)
         and file_presence.is_present(candidate / RUN_FILE, other_is_absent=True)
     ]
     if len(runs) > 1:
@@ -396,15 +412,27 @@ def _role(value: Any, path: str) -> dict[str, Any]:
     return role
 
 
+def claims_location() -> Path:
+    """Where the claims folder lies: `CLAIMS` when a caller set it, and the user's own folder otherwise."""
+    return private_folder.location(CLAIMS_NAME) if CLAIMS is None else CLAIMS
+
+
 def claims_folder() -> Path:
-    """The claims folder, made owner only when it is missing; the call is denied, naming why, unless it is a folder
-    only this user owns and can write, so no claim is read from or written to a folder another account could change."""
+    """The claims folder, made owner only when it is missing; the call is denied, naming why, when no temporary
+    directory can be found to hold it, and unless it is a folder only this user owns and can write, so no claim is read
+    from or written to a folder another account could change."""
     try:
-        return private_folder.ensure(CLAIMS)
+        claims = claims_location()
+    except OSError as exc:
+        raise Denied(
+            f"the reviewer claims folder cannot be found: {exc}; set TMPDIR to a folder you can write"
+        ) from exc
+    try:
+        return private_folder.ensure(claims)
     except private_folder.UnsafeFolderError as exc:
         raise Denied(f"the reviewer claims folder is not yours alone: {exc}") from exc
     except OSError as exc:
-        raise Denied(f"the reviewer claims folder {CLAIMS} cannot be used: {exc}") from exc
+        raise Denied(f"the reviewer claims folder {claims} cannot be used: {exc}") from exc
 
 
 def _load_claim(agent: str) -> Claim | None:

@@ -2215,6 +2215,68 @@ class RecordingTests(InsightFixture):
             )
         self.assertFalse(deployed.exists())
 
+    def test_a_report_inside_a_skills_directory_is_refused_by_every_command_that_rewrites_it(self) -> None:
+        deployed = self.root / "deployed skills"
+        self.commit("owner/repo", 7, ["Correctness"])
+        json_path, _ = self.report()
+        report = deployed / "review-insights" / "insights.json"
+        report.parent.mkdir(parents=True)
+        shutil.copyfile(json_path, report)
+        shutil.copyfile(json_path.with_suffix(".md"), report.with_suffix(".md"))
+        before = {path.name: path.read_bytes() for path in report.parent.iterdir()}
+        commands = {
+            "decide": (
+                *("decide", "--report", str(report), "REC-001", "--category", "Correctness", "--flags", "none"),
+                "deferred",
+            ),
+            "synthesize": (
+                *("synthesize", "--report", str(report), "--result", str(self.root / "result.json")),
+                *("--host", "codex"),
+            ),
+            "decide-custom": (
+                *("decide-custom", "--report", str(report), "--rules", "none", "--flags", "none"),
+                "accepted",
+            ),
+        }
+        with mock.patch.object(skill_roots, "deployed_skill_roots", return_value=(deployed,)):
+            for name, arguments in commands.items():
+                with self.subTest(name):
+                    self.assertFailed(
+                        self.run_main(*arguments),
+                        f"{report} is inside the skills directory {deployed}; pass the insights.json a report printed",
+                    )
+                    self.assertEqual(before, {path.name: path.read_bytes() for path in report.parent.iterdir()})
+
+    def test_an_accepted_decision_refuses_a_flag_store_inside_a_skills_directory_before_anything_is_written(
+        self,
+    ) -> None:
+        deployed = self.root / "deployed skills"
+        self.commit("owner/repo", 7, ["Correctness"])
+        flag = self.flag("guideline")
+        json_path, _ = self.report()
+        store = deployed / "flag-review-finding" / "flags.json"
+        store.parent.mkdir(parents=True)
+        shutil.copyfile(self.flags, store)
+        self.flags = store
+        report, held = json_path.read_bytes(), store.read_bytes()
+        with mock.patch.object(skill_roots, "deployed_skill_roots", return_value=(deployed,)):
+            self.assertFailed(
+                self.run_main(
+                    "decide",
+                    "--report",
+                    str(json_path),
+                    "REC-001",
+                    "--category",
+                    "Correctness",
+                    "--flags",
+                    flag,
+                    "accepted",
+                ),
+                f"{store} is inside the skills directory {deployed}; name a flag store outside every skills directory",
+            )
+        self.assertEqual((report, held), (json_path.read_bytes(), store.read_bytes()))
+        self.assertEqual(["flags.json"], sorted(path.name for path in store.parent.iterdir()))
+
 
 class SignalsLoadTests(InsightFixture):
     """A report's signals are read field by field, as every other format is."""

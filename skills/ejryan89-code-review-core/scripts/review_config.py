@@ -27,7 +27,7 @@ import json_reader
 import json_writer
 from console import run_main
 from device_names import is_reserved_device_name
-from executable_locator import absolute_home
+from executable_locator import RelativeEnvironmentPath, absolute_home
 from flat_text import LINE_UNSAFE, flat_text, single_line
 from git_client import GitClient, GitError, Runner, output_line, subprocess_runner
 from github_logins import LOGIN, is_login
@@ -36,6 +36,7 @@ from path_containment import resolved_path, within
 from path_keys import path_key
 from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, read_json
 from review_vocabularies import SEVERITIES, Severity
+from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
 
 SCHEMA_VERSION = 1
@@ -345,11 +346,27 @@ def validate_config(value: Any) -> dict[str, Any]:
     )
     normalized["summary_root"] = validate_absolute_path(config.get("summary_root"), "summary_root")
     normalized["dashboard_file"] = validate_absolute_path(config.get("dashboard_file"), "dashboard_file")
+    for field in ("archive_root", "local_mirror_root", "summary_root", "dashboard_file"):
+        if normalized[field] is not None:  # local_mirror_root may be null, for no mirror
+            _refuse_in_skills_directory(normalized[field], field)
     normalized["verdict_policy"] = verdict_policy
     READ.optional(READ.string, config.get("github_login"), "config.github_login")
     normalized["dashboard"] = _validate_dashboard(config.get("dashboard", {}))
     _check_ignored_repositories(normalized_sets, normalized["dashboard"]["ignored_repositories"])
     return normalized
+
+
+def _refuse_in_skills_directory(path: str, field: str) -> None:
+    """Refuse `field`, a configured path commands write in, when it lies inside a skills directory, the running
+    skills' own or one the deployer owns: a file left inside a skill directory makes the deployer see that skill as
+    modified and stop updating it. A home that is not an absolute path is refused too, since no skills directory the
+    deployer owns can be found to judge the path against."""
+    try:
+        root = skills_directory_holding(Path(path))
+    except RelativeEnvironmentPath as exc:
+        raise ConfigurationError(f"{field} cannot be checked against the skills directories: {exc}") from exc
+    if root is not None:
+        raise ConfigurationError(f"{field} {path} is inside the skills directory {root}; configure another")
 
 
 def _validate_schema_version(value: Any) -> None:
@@ -945,7 +962,15 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
 
 
 def write_config(value: Any, path: Path | None = None) -> dict[str, Any]:
+    """Write `value`, once it validates, to `path`, by default the standard configuration; a path inside a skills
+    directory is refused before anything is written, since the deployer would then see that skill as modified."""
     selected_path = path or default_config_path()
+    root = skills_directory_holding(selected_path)
+    if root is not None:
+        raise ConfigurationError(
+            f"{selected_path} is inside the skills directory {root}; write the configuration outside every skills "
+            "directory"
+        )
     normalized = validate_config(value)
     atomic_write_json(selected_path, normalized, validator=validate_config)
     return normalized
