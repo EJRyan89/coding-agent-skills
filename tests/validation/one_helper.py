@@ -182,7 +182,7 @@ neither add a table cell nor open a comment, a link, or a mention. A hand-writte
 escaped by a backslash or by `&#124;`, leaves every other one live. In every non-test module ruff formats but the
 helper, it fails a replacement whose result holds MARKDOWN_ESCAPE, a pipe escaped by a backslash or a numeric character
 reference: the second argument of re.sub or re.subn, under any name it is imported by, or their `repl`; the second
-argument of a `replace` method; the first argument or `repl` of any other `sub` or `subn` method, a compiled pattern's;
+argument of a `replace` method, or the third of str.replace called unbound; the first argument or `repl` of any other `sub` or `subn` method, a compiled pattern's;
 and a value of a dictionary display or comprehension given to a `maketrans` or `translate` method. The replacement is
 read as a string literal, a name the module binds once at its top level to one, an f-string with each value it fills in
 read as a digit, or a lambda's body. A module states why a scope escapes by hand in a module-level
@@ -1219,10 +1219,18 @@ def _replacement_text(node: ast.AST, strings: Mapping[str, ast.Constant]) -> str
     return _string(node)
 
 
+def _mapped_values(argument: ast.expr) -> list[ast.expr]:
+    """The values a dictionary display or comprehension maps its keys to; none for any other argument."""
+    if isinstance(argument, ast.Dict):
+        return list(argument.values)
+    return [argument.value] if isinstance(argument, ast.DictComp) else []
+
+
 def _replacements(call: ast.Call, resolver: CallableResolver) -> list[ast.expr]:
-    """The replacements a call is given: re.sub's and re.subn's second argument or `repl`, str.replace's second
-    argument, a compiled pattern's sub's or subn's first or `repl`, and the values of a mapping, a display or a
-    comprehension, given to str.maketrans or str.translate."""
+    """The replacements a call is given: re.sub's and re.subn's second argument or `repl`, a `replace` method's second
+    argument, or its third when str.replace is called unbound with the text first, a compiled pattern's sub's or
+    subn's first or `repl`, and the values of a mapping, a display or a comprehension, given to str.maketrans or
+    str.translate."""
     function = call.func
     given = [keyword.value for keyword in call.keywords if keyword.arg == "repl"]
     if resolver.name(function) in RE_SUBSTITUTIONS:
@@ -1230,21 +1238,12 @@ def _replacements(call: ast.Call, resolver: CallableResolver) -> list[ast.expr]:
     if not isinstance(function, ast.Attribute):
         return []
     if function.attr == "replace":
-        return call.args[1:2]
+        unbound = isinstance(function.value, ast.Name) and function.value.id == "str"
+        return call.args[2:3] if unbound else call.args[1:2]
     if function.attr in PATTERN_SUBSTITUTIONS:
         return [*call.args[:1], *given]
     if function.attr in TRANSLATIONS:
-        return [
-            value
-            for argument in call.args
-            for value in (
-                [value for value in argument.values if value is not None]
-                if isinstance(argument, ast.Dict)
-                else [argument.value]
-                if isinstance(argument, ast.DictComp)
-                else []
-            )
-        ]
+        return [value for argument in call.args for value in _mapped_values(argument)]
     return []
 
 

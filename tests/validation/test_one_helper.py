@@ -1629,6 +1629,7 @@ REFUSED_ESCAPES = {
     "a pipe escaped by a backslash": 'def cell(text):\n    return text.replace("|", "\\\\|")\n',
     "a pipe as a decimal entity": "def cell(text):\n    return text.replace('|', '&#124;')\n",
     "a hexadecimal entity": 'def cell(text):\n    return text.replace("<", "&#x3C;")\n',
+    "str.replace called unbound": 'def cell(text):\n    return str.replace(text, "|", "&#124;")\n',
     "an entity through a module's name": 'PIPE = "&#124;"\n\n\ndef cell(text):\n    return text.replace("|", PIPE)\n',
     "re.sub's replacement": 'import re\n\n\ndef cell(text):\n    return re.sub("[|]", "&#124;", text)\n',
     "re.sub's replacement by keyword": (
@@ -1650,6 +1651,7 @@ REFUSED_ESCAPES = {
 # Each form the rule passes: a replacement whose result holds neither, and the helper's own call.
 PASSED_ESCAPES = {
     "a pipe made a space": 'def cell(text):\n    return text.replace("|", " ")\n',
+    "str.replace unbound of an entity's text": 'def cell(text):\n    return str.replace(text, "&#124;", "|")\n',
     "a backslash doubled": 'def quoted(text):\n    return text.replace("\\\\", "\\\\\\\\")\n',
     "a pattern that matches a pipe": 'import re\n\n\ndef cell(text):\n    return re.sub(r"\\|", "", text)\n',
     "a compiled pattern's pipe": (
