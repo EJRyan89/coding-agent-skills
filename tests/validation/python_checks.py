@@ -781,8 +781,9 @@ def link_test_problems(root: Path, files: list[Path]) -> list[str]:
 
 # A command-line value is never "": an option whose default is "" reads the same given an empty value as left out, so
 # `--canary-home ""` from a caller whose variable was unset deployed into the real home, and one whose const is "" reads
-# the same given an empty value as given bare. The policy refuses a literal "" given as the default or const keyword of
-# any add_argument call, on any receiver: a parser's, a group's, or a subcommand's. A site that must keep one states
+# the same given an empty value as given bare. The policy refuses a literal "", however quoted or joined, or an f-string
+# that fills in nothing, given as the default or const keyword of any add_argument call, on any receiver: a parser's, a
+# group's, or a subcommand's. A site that must keep one states
 # why in a module-level OPTION_DEFAULT_ALLOWED = {option: reason}, keyed by the call's first name as written, such as
 # "--protected" or a positional's "name"; a call whose first name is no string literal cannot be sanctioned.
 #
@@ -812,12 +813,16 @@ def _empty_option_values(tree: ast.Module) -> list[tuple[int, str | None, str]]:
         found += [
             (node.lineno, option, keyword.arg)
             for keyword in node.keywords
-            if keyword.arg in EMPTY_OPTION_VALUES
-            and isinstance(keyword.value, ast.Constant)
-            and isinstance(keyword.value.value, str)
-            and not keyword.value.value
+            if keyword.arg in EMPTY_OPTION_VALUES and _empty_string(keyword.value)
         ]
     return sorted(found, key=lambda item: item[0])
+
+
+def _empty_string(node: ast.expr) -> bool:
+    """Whether a node is a literal empty string: "", however quoted or joined, or an f-string that fills in nothing."""
+    if isinstance(node, ast.JoinedStr):
+        return not node.values
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and not node.value
 
 
 def option_default_problems(root: Path, files: list[Path]) -> list[str]:

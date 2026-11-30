@@ -3350,6 +3350,8 @@ def main(arguments):
     parser.add_argument("--blank", default=" ")
     parser.add_argument("--number", type=int, default=0)
     parser.add_argument("--raw", default=b"")
+    parser.add_argument("--joined", default=f"" "")
+    parser.add_argument("--filled", default=f"{NAMES}")
     parser.set_defaults(home="")
     commands = parser.add_subparsers()
     commands.add_parser("x").add_argument("--nested", action="append", nargs="?", const="", default=[])
@@ -3389,7 +3391,8 @@ def test_option_default_policy_refuses_an_empty_default_or_const_on_an_option() 
         f"{alpha}:10 gives name {default}",
         f'{alpha}:12 gives an option whose first name is no string literal the default "", which '
         "OPTION_DEFAULT_ALLOWED cannot name; name the option with a string literal first",
-        f"{alpha}:20 gives --nested {const}",
+        f"{alpha}:18 gives --joined {default}",
+        f"{alpha}:22 gives --nested {const}",
         f"{alpha}: OPTION_DEFAULT_ALLOWED allows --stale, which holds nothing it sanctions; remove the entry",
         "tools/broken.py: OPTION_DEFAULT_ALLOWED must map each option to its reason",
     ]
