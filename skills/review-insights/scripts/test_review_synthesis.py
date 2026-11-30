@@ -31,6 +31,7 @@ from review_archive import commit_record, current_ledger
 from review_flags import add_flag, load_store, resolve_flag
 from review_io import PersistenceError
 from review_records import Finding, ReviewRecord, build_record, write_record_pair
+from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_review_archive import unstatable
 from test_review_insights import DECIDED_AT, LINE_BREAKS, LITERAL, MARKUP, UNTRUSTED, InsightFixture, covered, record
 
@@ -1460,6 +1461,30 @@ class StageTests(unittest.TestCase):
         day.write_text("{}", encoding="utf-8")
         found = rs.previous_period(base / "day", date(2026, 1, 1), load)
         self.assertEqual(day, found[0] if found else None)
+
+    def test_a_previous_report_hidden_for_a_while_is_found_never_taken_for_no_previous_period(self) -> None:
+        # A command replaces a report under its lock while this check runs without it; on Windows the replace may hide
+        # the name for a moment. Holds on every platform, by injected absences.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        set_root = Path(temporary.name)
+        (set_root / "2025-12-01--2025-12-25").mkdir()
+        report = set_root / "2025-12-01--2025-12-25" / "insights.json"
+        report.write_text("{}", encoding="utf-8")
+
+        def load(path: Path) -> dict[str, Any]:
+            return {
+                "start_date": "2025-12-01",
+                "end_date": "2025-12-25",
+                "category_counts": {},
+                "synthesis": None,
+                "recommendations": [],
+            }
+
+        with hidden_for_a_moment(report, 2) as waits:
+            found = rs.previous_period(set_root, date(2026, 1, 1), load)
+        self.assertEqual(report, found[0] if found else None)
+        self.assertEqual(BACK_OFF[:2], waits)
 
     def test_a_set_root_that_does_not_exist_has_no_previous_period(self) -> None:
         temporary = tempfile.TemporaryDirectory()

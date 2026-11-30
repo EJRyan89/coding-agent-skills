@@ -26,19 +26,24 @@ import file_lock
 import review_hosts
 from git_client import GitClient, GitError, GitResult
 from path_keys import name_key
+from process_identity import ProcessStatus
 from review_hosts import (
+    HOST_CLAIM,
     HostSuperseded,
     ProcessResult,
     copilot_command,
     copilot_settings,
     find_copilot,
+    host_state,
     isolated_copilot_environment,
+    new_claim,
     parse_copilot_version,
     require_no_added_configuration,
     run_copilot,
 )
 from review_io import PersistenceError
 from review_runtime import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError
+from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_path_containment import resolving_as_python_312
 from test_review_archive import unstatable
 
@@ -49,6 +54,40 @@ SKILL_REVIEWER_FILES = {
     ".claude/agents/helper.md": b"---\nname: helper\ndescription: a helper the skill names\n---\nHelp.\n",
     ".github/agents/other.agent.md": b"---\nname: other\ndescription: another\n---\nOther.\n",
 }
+
+
+class HostClaimReplacedForAMomentTests(unittest.TestCase):
+    """The run's host claim, which dispatch replaces under the host lock while `wait_for_host` reads it without the
+    lock, checked and read while Windows hides its name for a moment. Holds on every platform, by injected absences."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.run_directory = Path(temporary.name)
+
+    def state(self) -> str:
+        return host_state(self.run_directory, probe=lambda pid: ProcessStatus(False, None), now=0.0).status
+
+    def test_a_claim_hidden_from_its_check_is_read_never_taken_for_no_host(self) -> None:
+        new_claim(self.run_directory, generation=0, now=0.0)
+        for tries in (1, 5):
+            with self.subTest(tries=tries):
+                with hidden_for_a_moment(self.run_directory / HOST_CLAIM, tries) as waits:
+                    self.assertEqual("starting", self.state())
+                self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_claim_hidden_after_its_check_is_read_after_short_waits(self) -> None:
+        new_claim(self.run_directory, generation=0, now=0.0)
+        with hidden_for_a_moment(self.run_directory / HOST_CLAIM, 2, passing=1) as waits:
+            self.assertEqual("starting", self.state())
+        self.assertEqual(BACK_OFF[:2], waits)
+
+    def test_a_claim_missing_throughout_is_no_host_once_the_back_off_is_spent(self) -> None:
+        # The admitted form: a run no host was dispatched for has no claim.
+        with hidden_for_a_moment(self.run_directory / HOST_CLAIM, None) as waits:
+            self.assertEqual("none", self.state())
+        self.assertEqual(BACK_OFF, waits)
 
 
 class RuntimeHostTests(unittest.TestCase):

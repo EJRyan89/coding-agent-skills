@@ -78,7 +78,7 @@ import review_guidance
 import review_signals
 import review_synthesis as synthesis_stage
 import whole_number
-from atomic_file import is_read_only, refuse_uncreatable
+from atomic_file import is_read_only, refusal_reason_when_replaced, refuse_uncreatable
 from console import run_main
 from flat_text import flat_text, single_line
 from git_client import GitClient, GitError
@@ -909,9 +909,10 @@ def load_report(path: Path) -> dict[str, Any]:
     are dropped because they may name a finding from another review, a report before version 4 gains an empty
     reviewers breakdown, every recommendation in a report before version 5 is a category one, a report before
     version 7 has no synthesis, a report before version 8 gains the next number after every ID it holds, and a report
-    before version 9 has no signals."""
+    before version 9 has no signals. The read is marked `replaced`, since a command replaces the report under its lock
+    while `previous_period` reads it without the lock."""
     try:
-        report = read_json(path, maximum_bytes=synthesis_stage.MAXIMUM_BYTES)
+        report = read_json(path, maximum_bytes=synthesis_stage.MAXIMUM_BYTES, replaced=True)
     except PersistenceError as exc:
         raise InsightError(f"Cannot read insights report {path}: {exc}") from exc
     if (
@@ -1249,8 +1250,10 @@ def _existing_report_lock(
     """The lock of a report that exists: a lock is a directory beside the report, so a mistyped report path fails
     instead of creating directories there. A report a stat cannot examine, or one that is not a file, is named so,
     never as missing, and, for a command that `writes` the report, a report or Markdown refuse_unchangeable refuses is
-    refused before the lock is made."""
-    if reason := file_presence.refusal_reason(report_path):
+    refused before the lock is made. The check is `atomic_file.refusal_reason_when_replaced`'s, since another command
+    replaces the report under its lock while this check runs before it, so on Windows a report whose name is hidden for
+    a moment is never refused as missing."""
+    if reason := refusal_reason_when_replaced(report_path):
         raise InsightError(f"Cannot read insights report {report_path}: it {reason}")
     # A report or Markdown it could not replace is refused before the lock makes its folder beside the report.
     if writes:

@@ -167,6 +167,7 @@ from review_run import (
     run_dispatch,
     self_check_command,
     started_efforts,
+    verify_prepared,
     verify_seal,
 )
 from review_runtime import (
@@ -1057,6 +1058,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     if run_dispatch(state) == "inline":
         verify_seal(run, state)
     verify_reviewer(state)  # in every dispatch mode, before the adapter result is committed
+    verify_prepared(run, state)  # the prompts and inputs a subagent or the host read, which no seal holds
     # The copies check accepted, so a reviewer still writing its own file after check changes nothing recorded.
     results = checked_results(state)
     errors = role_errors(run, state, results)
