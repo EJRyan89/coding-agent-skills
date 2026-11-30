@@ -30,7 +30,8 @@ forward slashes:
                   dotnet is not installed, and for any other that only `why <name>` asks the SDK, through ask_sdk.py,
                   about the projects it starts from; once per project
     SDK_FAILED    <project> <name> <reason>                  under ask_sdk.py, `dotnet nuget why` failed; the graph
-                  walk answered, the reason saying so where it answered from a restore it read from obj/
+                  walk answered, the reason saying so where it answered from a restore it read from obj/; the
+                  project's first is followed by the UNREADABLE line for an assets file the walk does not read
     PATH          <project> <frameworks> <name> <sdk|graph> <hop> > <hop> ...    one chain, each hop
                   `name (vversion)`, `name (project)`, `name (vversion, assembly)`, `name (assembly)` for an
                   assembly a package ships, or `name (vversion, graph vother)` for a package reached through a
@@ -127,7 +128,8 @@ the SDK printed are printed once with it, named `sdk`, under the framework the S
 SDK's versions and the walk's version of a package after `graph` where it differs, and the walk adds every chain the SDK
 cannot see, such as one ending in an assembly or one through a packages.config project. A run that fails, even after
 printing part of an answer, is an SDK_FAILED line, and the walk answers that project, the line saying so where it
-answers from obj/. A path a solution or
+answers from obj/, and the project's first such line is followed by an UNREADABLE line naming an assets file the walk
+does not read, such as one outside the tree, before the lines it qualifies. A path a solution or
 project names is read only inside the examined tree, the checkout holding the solution or directory searched, and every
 read only of a regular file within ejryan89-skill-core's READ_LIMIT_BYTES (msbuild_reader's docstring). Nothing inside
 the tree is stat, listed, or read through a link that leads outside it, judged from each name's own metadata and each
@@ -1583,8 +1585,9 @@ def unread_assets_lines(graph: Graph, projects: Iterable[Project], advice: str, 
 def unread_assets_file(graph: Graph, project: Project, out: Emitter) -> None:
     """An UNREADABLE line for the project's assets file the walk refused (`located_assets`), once per file and reason,
     printed by the query rather than with the graph's, since it holds only where the walk answers the project: beside
-    its SDK_NOT_ASKED line, or for a project `dotnet nuget why` was asked about, after a run of it failed. A project the
-    SDK answered was answered from that very file, so its refusal is not reported."""
+    its SDK_NOT_ASKED line, or for a project `dotnet nuget why` was asked about, right after the SDK_FAILED line of the
+    first run of it that failed (`sdk_answers`), so it names the project's file before the lines it qualifies. A
+    project the SDK answered was answered from that very file, so its refusal is not reported."""
     if project.assets_refused is not None and graph.refuse(project.assets_refused):
         out.line("UNREADABLE", graph.relative(project.assets_refused.file), project.assets_refused.reason)
 
@@ -1603,7 +1606,8 @@ def sdk_answers(
 ) -> dict[str, list[SdkPath]]:
     """The SDK's chains per project it answered among `candidates` (`sdk_candidates`), keyed by the project's path;
     each failed run is printed, saying so where the walk then answers from a restore it read from obj/, which may not
-    be the build's."""
+    be the build's, and followed, after the project's first, by the UNREADABLE line for an assets file the walk
+    refused for it (`unread_assets_file`), which ties the file to the project and precedes the lines it qualifies."""
     if not candidates:
         return {}
     answer = run_why([project.file.path for project in candidates], name, services, DEFAULT_TIMEOUT_SECONDS)
@@ -1612,6 +1616,7 @@ def sdk_answers(
         if failure:
             guessed = GUESSED_RESTORE if project.edges == "assets" else ""
             out.line("SDK_FAILED", graph.label(project), name, f"{failure}{guessed}")
+            unread_assets_file(graph, project, out)
     return {
         graph.key(project.file.path): answer.paths[project.file.path]
         for project in candidates
@@ -1722,12 +1727,8 @@ def why_query(
     reached = [project for project in unread_reached(graph, projects) if graph.key(project.file.path) not in starts]
     unread_assets_lines(graph, reached, NOT_ASKED_HERE, out)
     paths, found, missing = 0, 0, 0
-    failed: dict[str, Project] = {}  # the candidates a run of `dotnet nuget why` failed for, which the walk answers
     for name in names:
         answered = sdk_answers(graph, candidates, name, services, out)
-        for project in candidates:
-            if (key := graph.key(project.file.path)) not in answered:
-                failed.setdefault(key, project)
         count = sum(
             project_paths(graph, project, name, answered.get(graph.key(project.file.path)), out) for project in projects
         )
@@ -1737,8 +1738,6 @@ def why_query(
             out.line("MISSING", name)
             missing += 1
         paths += count
-    for project in failed.values():
-        unread_assets_file(graph, project, out)
     out.line("SUMMARY", paths, found, missing)
 
 

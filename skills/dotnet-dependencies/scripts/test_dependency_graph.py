@@ -2023,6 +2023,46 @@ class AssetsWalkTests(Fixture):
         )
         self.assertEqual((1, [[outside, refused]]), (code, self.lines(rows, "UNREADABLE")))
 
+    def test_under_the_flag_a_failed_projects_unread_assets_file_follows_its_first_failure_before_its_answer(
+        self,
+    ) -> None:
+        # The UNREADABLE line qualifies every line after it, so it comes right after Out's first SDK_FAILED line,
+        # which ties the file to Out, and before the PATH and MISSING lines the walk then answers Out with.
+        root, _ = self.moved_solution()
+        out = self.root / "repo" / "src" / "Out" / "Out.csproj"
+        outside = (self.root / "outside" / "project.assets.json").as_posix()
+
+        def failing(arguments: Sequence[str], timeout: float, folder: Path) -> Completed:
+            return Completed(1, "error: the restore failed\r\n")
+
+        code, rows = self.run_main(
+            "why",
+            "Lantern.Json",
+            "Quill.Http",
+            "--project",
+            str(out),
+            "--root",
+            str(root),
+            "--ask-sdk",
+            services=Services(run=failing, which=self.with_dotnet.which),
+        )
+        # Each line kept to the fields that place it: the tag, and the project, name, or file it is about.
+        fields = {"SDK_FAILED": 3, "UNREADABLE": 2, "MISSING": 2, "PATH": 2, "SUMMARY": 1}
+        self.assertEqual(
+            (
+                1,
+                [
+                    ("SDK_FAILED", "src/Out/Out.csproj", "Lantern.Json"),
+                    ("UNREADABLE", outside),
+                    ("MISSING", "Lantern.Json"),
+                    ("SDK_FAILED", "src/Out/Out.csproj", "Quill.Http"),
+                    ("PATH", "src/Out/Out.csproj"),
+                    ("SUMMARY",),
+                ],
+            ),
+            (code, [tuple(row[: fields[row[0]]]) for row in rows if row[0] in fields]),
+        )
+
     def test_under_the_flag_without_dotnet_the_line_says_so(self) -> None:
         root, _ = self.moved_solution()
         _, rows = self.run_main("why", "Lantern.Json", "--root", str(root), "--ask-sdk")
@@ -3525,6 +3565,26 @@ class SkillContractTests(unittest.TestCase):
         self.assertLessEqual({"PATH", "TRUNCATED", "REACHES", "WHERE", "WROTE", "SUMMARY"}, labels)
         skill = (SCRIPT.parents[1] / "SKILL.md").read_text(encoding="utf-8")
         self.assertEqual([], sorted(label for label in labels if f"`{label}" not in skill))
+
+    def test_skill_md_handles_each_reason_an_sdk_not_asked_line_ends_with(self) -> None:
+        # Each ending the script prints is named in SKILL.md with what to do: one names a query that does not ask the
+        # SDK, one that ask_sdk.py already ran without dotnet, which must not be offered again, and the rest what
+        # ask_sdk.py would do.
+        endings = {
+            dependency_graph.NOT_ASKED_HERE: "the SDK is asked only by why <name>",
+            dependency_graph.NO_DOTNET: "ask_sdk.py ran, but dotnet is not installed",
+            dependency_graph.ASK_SDK_ADVICE: "rerun the query through ask_sdk.py",
+        }
+        self.assertEqual([], [lead for ending, lead in endings.items() if not ending.startswith(f"; {lead}")])
+        skill = (SCRIPT.parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "A reason ending `ask_sdk.py ran, but dotnet is not installed` means the query already ran through "
+            "`ask_sdk.py` and found no `dotnet`, so the SDK could not be asked: report that dotnet is not installed, "
+            "and do not offer `ask_sdk.py` again.",
+            skill,
+        )
+        self.assertIn("A reason holding `the SDK is asked only by why <name>`", skill)
+        self.assertIn("Otherwise the reason ends with what `ask_sdk.py` would do", skill)
 
 
 class UnreadableSolutionTests(Fixture):
