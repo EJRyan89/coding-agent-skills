@@ -266,12 +266,12 @@ PRESENCE_ALLOWED = {
 }
 OPTION_DEFAULT_ALLOWED = {
     "--regenerable": "an empty list adds nothing to the shipped list, the same as the option left out; SKILL.md's "
-    "rendered --regenerable passes one when its optional variable REPO_CLEANUP_REGENERABLE is unset",
+    "rendered --regenerable passes one when its optional variable REPO_CLEANUP_REGENERABLE is answered empty",
     "--regenerable-files": "an empty list adds nothing to the shipped list, the same as the option left out; "
     "SKILL.md's rendered --regenerable-files passes one when its optional variable REPO_CLEANUP_REGENERABLE_FILES is "
-    "unset",
+    "answered empty",
     "--protected": "an empty list adds nothing to the shipped list, the same as the option left out; SKILL.md's "
-    "rendered --protected passes one when its optional variable REPO_CLEANUP_PROTECTED is unset",
+    "rendered --protected passes one when its optional variable REPO_CLEANUP_PROTECTED is answered empty",
 }
 
 
