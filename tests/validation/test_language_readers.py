@@ -311,9 +311,9 @@ class LanguageReaderFixtures(LanguageReaderCase):
         defined = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
         self.assertLessEqual({"code_spans", "without_code_spans", "CodeSpanReader", "prose_code_spans"}, defined)
 
-    def test_a_name_bound_twice_or_a_reader_re_exported_is_not_read_as_the_module_states(self) -> None:
-        # Each stated limit of the line-span rule passes: a name bound more than once is not resolved, and a reader
-        # re-exported through another module is read as that module's.
+    def test_a_name_bound_twice_a_private_reader_or_a_re_exported_one_is_not_read_as_the_module_states(self) -> None:
+        # Each stated limit of the line-span rule passes: a name bound more than once is not resolved, a private reader
+        # of the owner's is not refused, and a reader re-exported through another module is read as that module's.
         limits = {
             "a fallback import": (
                 "try:\n    from markdown_sections import code_spans\nexcept ImportError:\n"
@@ -323,6 +323,10 @@ class LanguageReaderFixtures(LanguageReaderCase):
             "the same import twice": (
                 "from markdown_sections import code_spans\nfrom markdown_sections import code_spans\n\n\n"
                 "def spans(lines):\n    return [code_spans(line) for line in lines]\n"
+            ),
+            "a private reader of the owner's": (
+                "from markdown_sections import _segment_code_spans\n\n\n"
+                "def spans(lines):\n    return [_segment_code_spans(line, 0) for line in lines]\n"
             ),
             "a re-export": (
                 "from other import code_spans\n\n\ndef spans(lines):\n    return [code_spans(line) for line in lines]\n"

@@ -22,7 +22,8 @@ one that needs a span's columns or the line with its spans masked, on a line its
 LANGUAGE_READER_ALLOWED. Which lines reach a sanctioned reader is not followed. A name the module binds more than once,
 as a fallback import in `try`/`except ImportError` or the same import written twice, is not resolved, so its reads are
 not refused, and a reader re-exported through another module, as `from other import code_spans` where `other` imports
-it from `markdown_sections`, is read as `other`'s, not refused.
+it from `markdown_sections`, is read as `other`'s, not refused. A private reader of the owner's imported by name, as
+`_segment_code_spans`, is not refused.
 
 Its stated limits, each a passing row of the fixture suite. The repository writes two of them, and neither reads a
 language's structure for a reader: audit-skill's cue fragments, joined into its cue patterns through names, each
