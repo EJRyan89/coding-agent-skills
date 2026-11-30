@@ -709,6 +709,28 @@ class PipelineFixture(unittest.TestCase):
         started = json.loads((Path(run) / review_run.RUN_FILE).read_text(encoding="utf-8"))["dispatched_at"][role["id"]]
         os.utime(role["result_file"], (started + seconds, started + seconds))
 
+    def entrypoint_result(self, ready: dict[str, Any], head: str) -> None:
+        """A complete repository entrypoint reviewer's result at `head`, finished five seconds after dispatch."""
+        claim(ready["roles"][0])
+        Path(ready["result_path"]).write_text(
+            json.dumps(
+                {
+                    "protocol_version": 1,
+                    "repository": REPOSITORY,
+                    "pull_number": 12,
+                    "head_sha": head,
+                    "summary": "Fine.",
+                    "reviewer": "fixture-review",
+                    "status": "complete",
+                    "findings": [],
+                    "prior_dispositions": [],
+                    "usage": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.finish_after(ready["run"], ready["roles"][0], 5)
+
     def run_main(self, *arguments: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1061,6 +1083,7 @@ class GenericReviewTests(PipelineFixture):
             ),
             encoding="utf-8",
         )
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         rp.finalize(ready["run"])
         record = archived_record(self.archive, 12)
         self.assertEqual(["C1", "C2"], [comment["id"] for comment in record["github_comments"]])
@@ -1083,6 +1106,7 @@ class GenericReviewTests(PipelineFixture):
         self.write_role_result(ready["roles"][0], findings=[self.finding()], model="claude-haiku-4-5")
         # The rerun does not restart the clock: the role's time runs from its first dispatch to its accepted result.
         self.finish_after(ready["run"], ready["roles"][0], 125.4)
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         rp.finalize(ready["run"])
         record = archived_record(self.archive, 12)
         self.assertEqual(
@@ -1228,27 +1252,6 @@ class UndecodableDiffTests(PipelineFixture):
         head = git(self.checkout, "rev-parse", "HEAD")
         self.github.pulls[12] = rest_pull(12, head, self.base)
         return head
-
-    def entrypoint_result(self, ready: dict[str, Any], head: str) -> None:
-        claim(ready["roles"][0])
-        Path(ready["result_path"]).write_text(
-            json.dumps(
-                {
-                    "protocol_version": 1,
-                    "repository": REPOSITORY,
-                    "pull_number": 12,
-                    "head_sha": head,
-                    "summary": "Fine.",
-                    "reviewer": "fixture-review",
-                    "status": "complete",
-                    "findings": [],
-                    "prior_dispositions": [],
-                    "usage": None,
-                }
-            ),
-            encoding="utf-8",
-        )
-        self.finish_after(ready["run"], ready["roles"][0], 5)
 
     def test_prepare_replaces_undecodable_bytes_and_says_how_many(self) -> None:
         code, out, err = self.run_main("prepare", "--pull", SELECTOR)
@@ -1833,7 +1836,7 @@ class RetryTests(PipelineFixture):
         code, out, err = self.run_main("check", "--run", str(ready["run"]))  # the retry wrote nothing
         self.assertEqual((1, ""), (code, err))
         self.assertIn(f"FAILED {SELECTOR} generic-review", out)
-        with self.assertRaisesRegex(review_run.PipelineError, "invalid"):
+        with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
             rp.finalize(ready["run"])
         self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
         self.assertTrue(ready["run"].exists(), "a failed run is kept for inspection")
@@ -1849,6 +1852,192 @@ class RetryTests(PipelineFixture):
         self.assertNotIn("RETRY", out, "no retry is handed out while the rejected result may still be there")
         self.assertIn("denied", out)
         self.assertTrue(result.is_file())
+
+
+class CheckedResultTests(PipelineFixture):
+    """A reviewer may still be writing its result after wait-reviewers and check accept it, so check takes a copy of
+    each result it judges and finalize records that copy, never the file as it stands later."""
+
+    def codex_run(self) -> tuple[dict[str, Any], review_run.RunRole, Path]:
+        """A run whose reviewers are Codex subagents, which no guard holds to their own result file, checked with a
+        valid result; returns it, its role, and the copy check accepted."""
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        return ready, role, review_run.accepted_result(role)
+
+    def test_a_result_its_reviewer_breaks_after_check_is_recorded_as_check_accepted_it(self) -> None:
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(ready["run"]))[:2])
+        live = Path(role["result_file"])
+        # A trailing comma, as a reviewer still editing its result left one.
+        live.write_text('{"summary": "Still editing.",}', encoding="utf-8")
+        result = rp.finalize(ready["run"])
+        self.assertEqual("APPROVED", result["verdict"])
+        self.assertEqual(
+            ["Empty input returns an int"], [f["title"] for f in archived_record(self.archive, 12)["findings"]]
+        )
+
+    def test_a_valid_result_changed_after_check_is_left_out_for_the_one_check_accepted(self) -> None:
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        self.write_role_result(role, claimed=False)  # a late rewrite that drops the finding
+        rp.finalize(ready["run"])
+        self.assertEqual(1, len(archived_record(self.archive, 12)["findings"]))
+
+    def test_an_entrypoint_result_changed_after_check_is_recorded_as_check_accepted_it(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        self.entrypoint_result(ready, self.head)
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        Path(ready["result_path"]).write_text("{", encoding="utf-8")
+        self.assertEqual("APPROVED", rp.finalize(ready["run"])["verdict"])
+
+    def test_a_result_set_aside_leaves_no_copy_and_its_retry_is_judged_and_recorded_afresh(self) -> None:
+        ready = self.prepare()
+        role = ready["roles"][0]
+        accepted = review_run.accepted_result(role)
+        self.write_role_result(role, findings=[self.finding(line=1)])  # line 1 is unchanged context
+        self.assertEqual(1, self.run_main("check", "--run", str(ready["run"]))[0])
+        self.assertFalse(accepted.exists(), "a result check refused leaves no copy for finalize")
+        self.write_role_result(role, findings=[self.finding()])
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        self.assertEqual(Path(role["result_file"]).read_bytes(), accepted.read_bytes())
+        rp.finalize(ready["run"])
+        self.assertEqual(1, len(archived_record(self.archive, 12)["findings"]))
+
+    def test_a_result_that_is_gone_at_check_leaves_no_copy_from_an_earlier_one(self) -> None:
+        ready = self.prepare()
+        role = ready["roles"][0]
+        accepted = review_run.accepted_result(role)
+        accepted.write_text("{}", encoding="utf-8")  # a copy an earlier check left
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        self.assertIn("result file is missing", out)
+        self.assertFalse(accepted.exists())
+
+    def test_a_directory_in_a_results_place_is_refused_as_not_a_file_and_copied_nowhere(self) -> None:
+        ready = self.prepare()
+        role = ready["roles"][0]
+        Path(role["result_file"]).mkdir()
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        self.assertIn("result file is not a file", out)
+        self.assertFalse(review_run.accepted_result(role).exists())
+
+    def test_finalize_refuses_a_copy_that_is_not_a_file_rather_than_reading_the_result_instead(self) -> None:
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        copy = review_run.accepted_result(role)
+        copy.unlink()
+        copy.mkdir()
+        code, out, _ = self.run_main("finalize", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        self.assertIn("not a file", out)
+        self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
+
+    def test_check_records_the_digest_of_each_copy_it_accepts(self) -> None:
+        ready, role, copy = self.codex_run()
+        digest = hashlib.sha256(copy.read_bytes()).hexdigest()
+        self.assertEqual({role["id"]: digest}, review_run.load_run(ready["run"])["accepted"])
+
+    def test_an_unguarded_reviewer_that_rewrites_or_removes_the_copy_after_check_fails_finalize(self) -> None:
+        edited = {"model": "m", "summary": "Edited.", "findings": [], "prior_dispositions": []}
+        changes: dict[str, Callable[[Path], object]] = {
+            "rewritten": lambda copy: copy.write_text(json.dumps(edited), encoding="utf-8"),
+            "removed": lambda copy: copy.unlink(),
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                ready, role, copy = self.codex_run()
+                change(copy)
+                with self.assertRaises(review_run.PipelineError) as raised:
+                    rp.finalize(ready["run"])
+                self.assertEqual(
+                    f"{SELECTOR} {role['id']}: {copy}, the copy of its result check accepted, changed or is gone since "
+                    "check; run check again",
+                    str(raised.exception),
+                )
+                self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
+                review_run.remove_run(ready["run"])
+
+    def test_a_copy_with_no_digest_check_recorded_fails_finalize(self) -> None:
+        ready, role, _ = self.codex_run()
+        state = json.loads((ready["run"] / review_run.RUN_FILE).read_text(encoding="utf-8"))
+        del state["accepted"][role["id"]]
+        (ready["run"] / review_run.RUN_FILE).write_text(json.dumps(state), encoding="utf-8")
+        with self.assertRaises(review_run.PipelineError) as raised:
+            rp.finalize(ready["run"])
+        self.assertEqual(
+            f"{SELECTOR} {role['id']}: check has accepted no result of this role; run check, and rerun the role for "
+            "any RETRY it prints",
+            str(raised.exception),
+        )
+
+    def test_check_judges_its_copy_not_the_result_its_reviewer_rewrites_meanwhile(self) -> None:
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        take = review_dispatch.take_results
+
+        def rewritten(state: Any) -> dict[str, Path]:
+            paths = take(state)
+            Path(role["result_file"]).write_text('{"summary": "Still editing.",}', encoding="utf-8")
+            return paths
+
+        with mock.patch.object(review_dispatch, "take_results", side_effect=rewritten):
+            self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(ready["run"]))[:2])
+        rp.finalize(ready["run"])
+        self.assertEqual(1, len(archived_record(self.archive, 12)["findings"]))
+
+    def test_a_result_that_appears_after_check_looked_for_it_is_set_aside_never_judged_live(self) -> None:
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        role = ready["roles"][0]
+        take = review_dispatch.take_results
+
+        def late(state: Any) -> dict[str, Path]:
+            paths = take(state)
+            self.write_role_result(role, findings=[self.finding()])  # written once check found none
+            return paths
+
+        with mock.patch.object(review_dispatch, "take_results", side_effect=late):
+            code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code)
+        self.assertEqual(
+            f"RETRY {SELECTOR} {role['id']} {role['prompt_file']} result file appeared while check ran, after it "
+            "looked for one; rerun the role\n",
+            out,
+        )
+        self.assertFalse(review_run.accepted_result(role).exists())
+        with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
+            rp.finalize(ready["run"])
+        self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
+
+    def test_a_reviewer_that_removes_its_own_file_after_check_is_timed_by_the_copy(self) -> None:
+        ready = self.prepare()
+        role = ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()])
+        self.finish_after(ready["run"], role, 30)
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        Path(role["result_file"]).unlink()
+        rp.finalize(ready["run"])
+        self.assertEqual(30, archived_record(self.archive, 12)["review"]["reviewers"][0]["seconds"])
+
+    def test_a_run_finalized_without_a_check_records_its_result_as_it_stands(self) -> None:
+        ready = self.prepare()
+        self.write_role_result(ready["roles"][0], findings=[self.finding()])
+        rp.finalize(ready["run"])
+        self.assertEqual(1, len(archived_record(self.archive, 12)["findings"]))
 
 
 class ReReviewTests(PipelineFixture):
@@ -1876,6 +2065,7 @@ class ReReviewTests(PipelineFixture):
             role,
             dispositions=[{"finding_id": "v1:F001", "disposition": "addressed", "rationale": "Now returns a float."}],
         )
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         rp.finalize(ready["run"])
         record = archived_record(self.archive, 12)
         self.assertEqual((2, "re-review"), (record["review"]["version"], record["review"]["mode"]))
@@ -2566,8 +2756,9 @@ class RepositoryReviewerTests(PipelineFixture):
             ),
             encoding="utf-8",
         )
-        self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(ready["run"]))[1])
+        # Dated before check, which copies the result with its date, as a reviewer's last write precedes check.
         self.finish_after(ready["run"], ready["roles"][0], 42)
+        self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(ready["run"]))[1])
         self.assertEqual("APPROVED", rp.finalize(ready["run"])["verdict"])
         record = archived_record(self.archive, 12)
         self.assertEqual(
@@ -2631,7 +2822,7 @@ class RepositoryReviewerTests(PipelineFixture):
         # check set the result aside for the retry; a reviewer that writes it again cannot have it recorded.
         claim(ready["roles"][0])
         Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
-        with self.assertRaisesRegex(review_run.PipelineError, "is not on a file the pull request changes"):
+        with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
             rp.finalize(ready["run"])
         self.assertFalse(pull_directory(self.archive, REPOSITORY, 12).exists())
         # The same finding on a changed file is accepted and recorded.
@@ -3105,6 +3296,23 @@ class InlineReviewTests(PipelineFixture):
             self.assertEqual(role["prompt_file"], prompt)
             self.write_role_result(role, findings=[self.finding()] if identity == "python-reviewer" else [])
             worked.append(identity)
+
+    def test_an_inline_run_records_its_sealed_results_whatever_stands_at_a_copys_path(self) -> None:
+        # Another run's inline role, following its pull request's content, could write this run's copy path; the
+        # seal holds the results, so finalize records them and no copy, which nothing holds.
+        run = self.prepare_inline()
+        self.work_inline(run)
+        self.assertEqual(0, self.run_main("check", "--run", str(run))[0])
+        role = self.role(run, "python-reviewer")
+        copy = review_run.accepted_result(role)
+        self.assertFalse(copy.exists(), "check copies no inline result")
+        edited = {"model": "m", "summary": "Edited.", "findings": [], "prior_dispositions": []}
+        copy.write_text(json.dumps(edited), encoding="utf-8")
+        code, out, err = self.run_main("finalize", "--run", str(run))
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual(
+            ["Empty input returns an int"], [f["title"] for f in archived_record(self.archive, 12)["findings"]]
+        )
 
     def test_a_specialists_review_completes_inline_and_records_the_subagent_path_s_shape(self) -> None:
         run = self.prepare_inline()
@@ -4775,6 +4983,7 @@ class ReviewerSourceTests(PipelineFixture):
         self.assertEqual(1, code, err)
         self.assertIn("disposition-only review returned findings", out)
         self.write_role_result(generic)
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])  # the rerun's result
         code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
         self.assertEqual(0, code, err)
         record = archived_record(self.archive, 12)
@@ -7148,7 +7357,12 @@ class BatchTests(PipelineFixture):
         code, out, err = self.run_main("finalize", "--run", first, "--run", second)
         self.assertEqual((1, ""), (code, err))
         self.assertIn("RECORDED example/one#12 verdict=APPROVED new=1 open=1 addressed=0", out)
-        self.assertTrue(out.splitlines()[-1].startswith(f"FAILED {second} Reviewer results are invalid"), out)
+        self.assertTrue(
+            out.splitlines()[-1].startswith(
+                f"FAILED {second} example/one#13 generic-review: check has accepted no result"
+            ),
+            out,
+        )
         self.assertIsNotNone(latest_record(self.archive, REPOSITORY, 12))
         self.assertIsNone(latest_record(self.archive, REPOSITORY, 13))
         self.assertFalse(Path(first).exists())

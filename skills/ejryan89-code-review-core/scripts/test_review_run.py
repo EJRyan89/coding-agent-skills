@@ -86,6 +86,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
             "files": {"request.json": "a" * 64, "work/plan.json": "b" * 64},
             "results": {"generic-review": "e" * 64},
         },
+        "accepted": {"generic-review": "f" * 64},
     }
     state.update(fields)
     return state
@@ -188,6 +189,7 @@ OPTIONAL_FIELDS = (
     "restricted",
     "seal",
     "language_guidance",
+    "accepted",
 )
 
 
@@ -459,6 +461,16 @@ DAMAGED = [
         _set("seal", "results", "ghost", value="e" * 64),
         'run.seal.results must be an object of known fields, found unknown field "ghost"',
         id="seal-unknown-role",
+    ),
+    pytest.param(
+        _set("accepted", "generic-review", value="abc"),
+        f"run.accepted.generic-review must be {DIGEST}, found a string of 3 characters",
+        id="accepted-digest",
+    ),
+    pytest.param(
+        _set("accepted", "ghost", value="f" * 64),
+        'run.accepted must be an object of known fields, found unknown field "ghost"',
+        id="accepted-unknown-role",
     ),
     pytest.param(
         _set("notes", 0, value=""), "run.notes[0] must be a non-empty string, found an empty string", id="note"

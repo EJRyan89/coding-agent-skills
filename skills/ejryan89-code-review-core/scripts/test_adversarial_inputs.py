@@ -1255,8 +1255,8 @@ class ChangeSizeTests(AdversarialFixture):
         with mock.patch.object(self.github, "list_pull_files", retargeting):
             self.assert_prepare_fails(
                 re.escape(
-                    f"{SELECTOR} changed while it was being prepared (head {self.github.head[:12]} is now "
-                    f"{self.github.head[:12]}); run prepare again"
+                    f"{SELECTOR} changed while it was being prepared (base {tip[:12]} is now eeeeeeeeeeee); "
+                    "run prepare again"
                 )
             )
         self.github.base = tip
@@ -2937,6 +2937,32 @@ class ReviewerBoundaryTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertIn("Code-review reviewer boundary", self.decide("Bash", command=command) or "")
+
+    def test_a_reviewer_cannot_write_the_copy_check_keeps_of_its_result_by_any_spelling(self) -> None:
+        # finalize records the copy check accepted, so it holds only while no reviewer can write it.
+        result = self.run_directory / "work" / "python-review.result.json"
+        copy = review_run.accepted_result({"result_file": str(result)})
+        self.assertIsNone(self.decide("Read", file_path=str(self.run_directory / "work" / "python-review.prompt.md")))
+        spellings = [
+            str(copy),
+            copy.name,  # relative, so in the session's working directory
+            str(self.run_directory / "work" / "." / copy.name),
+            f"{result}/../{copy.name}",
+            str(self.run_directory / "work" / ".." / "work" / copy.name),
+        ]
+        if sys.platform != "win32":  # a symbolic link to a folder needs a privilege on Windows
+            linked = self.root / "linked run"
+            linked.symlink_to(self.run_directory, target_is_directory=True)
+            spellings.append(str(linked / "work" / copy.name))
+        for tool in ("Write", "Edit"):
+            for path in spellings:
+                with self.subTest(tool=tool, path=path):
+                    self.assertIn("Code-review reviewer boundary", self.decide(tool, file_path=path) or "")
+        check = review_run.self_check_command(self.run_directory, "python-review")
+        for path in spellings:
+            for command in (f'{check} > "{path}"', f'cp "{result}" "{path}"'):
+                with self.subTest(command=command):
+                    self.assertIn("Code-review reviewer boundary", self.decide("Bash", command=command) or "")
 
 
 class InlineReviewerTests(AdversarialFixture):
