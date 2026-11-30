@@ -585,9 +585,9 @@ or removed fails validation until its pattern follows it.
   no more than PCRE compiles, and the one owner of each language, never a pattern of a reader's own, as "One fact has
   one owner" holds a fact: `bash_syntax:refusing`, which turns the grammar's refusal into the caller's named one,
   `bash_syntax:uncommented_text`, a Bash text without its comments, `markdown_sections:document_headings` and
-  `markdown_sections:top_level_sections`, a document's own headings and sections, `markdown_sections:code_spans`, a
-  line's code spans by whole backtick runs, `markdown_sections:session_commands`, a console session's commands, and
-  `prose_paths:PROSE_PATH`, a path written bare in prose
+  `markdown_sections:top_level_sections`, a document's own headings and sections, `markdown_sections:prose_code_spans`,
+  a document's code spans outside its code blocks, by whole backtick runs, `markdown_sections:session_commands`, a
+  console session's commands, and `prose_paths:PROSE_PATH`, a path written bare in prose
 - **Guard:** `tests/tools/test_bash_syntax.py::ArrayAssignmentTests::test_an_array_assignment_to_a_subscript_is_read_where_bash_reads_an_array`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_git_command_is_read_wherever_bash_starts_a_command`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_git_or_a_shell_named_by_a_path_or_with_exe_is_read_as_bash_runs_it`,
