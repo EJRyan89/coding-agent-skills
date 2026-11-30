@@ -69,7 +69,7 @@ from check_provenance import Source
 from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from file_presence import NotAFile
-from flat_text import fact_line, flat_text, single_line
+from flat_text import LINE_UNSAFE, fact_line, flat_text, single_line
 from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, SKIPPED_FOLDERS, UNEXAMINED, UNLISTABLE
 from frontmatter import (
     COMMENT,
@@ -3502,8 +3502,34 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
     return problems
 
 
-# An @path import outside code: a path the memory page resolves relative to the file holding it.
-CLAUDE_IMPORT = re.compile(r"(?<![\w@`/])@(~?[\w./-]*[\w-])")
+# An @path import outside code: a path the memory page resolves relative to the file holding it. Claude Code's own
+# reader scans each Markdown text token, code and code spans skipped, with (?:^|\s)@((?:[^\s\\]|\\ )+): a path runs
+# to the first space a backslash does not escape, or to a backslash before anything else. It drops what follows a #,
+# turns each "\ " into a space, and loads the path only when IMPORT_START matches it: ./, ~/, or / with more after
+# it, or an ASCII letter, digit, ".", "_", or "-". It lexes with marked's GitHub extensions off, so ~~ is no
+# strikethrough to it. A text token also starts after inline markup, which this reader, reading lines rather than
+# tokens, does not tokenize, so it takes an import after any character but a letter, digit, @, `, or /, reporting
+# more rather than less, and ends one inside emphasis, link text, or an inline HTML tag opened earlier on its line
+# where that markup closes (_markup_closers). It treats a ~ run as it treats emphasis, so it names ~~@x.md~~, which
+# Claude Code takes no import from, reporting more. JavaScript's \s, which JS_SPACE spells, is not Python's: it holds
+# U+FEFF and not U+001C to U+001F.
+JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+CLAUDE_IMPORT = re.compile(rf"(?<![^\W_]|[@`/])@((?:[^{JS_SPACE}\\]|\\ )+)")
+IMPORT_START = re.compile(r"~/|/.|[a-zA-Z0-9._-]")
+# Each whole run of an emphasis character, or of ~, and the run that closes it: an underscore run between two letters
+# or digits is part of a word, which opens and closes nothing (_markup_closers).
+MARKUP_RUNS = {
+    "*": (re.compile(r"(?<!\*)\*+(?!\*)"), re.compile(r"\*+")),
+    "_": (re.compile(r"(?<!_)_+(?!_)"), re.compile(r"_+(?!\w)")),
+    "~": (re.compile(r"(?<!~)~+(?!~)"), re.compile(r"~+")),
+}
+LETTER_OR_DIGIT = re.compile(r"[^\W_]")
+LINK_TEXT_CLOSER = re.compile(r"\]\(")
+HTML_OPEN_TAG = re.compile(r"<[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?(?<!/)>")
+HTML_CLOSE_TAG = re.compile(r"</[A-Za-z][A-Za-z0-9-]*\s*>")
+HTML_TAG_CLOSER = re.compile("</")
+# A path ending in one of these is read with it, as Claude Code reads it, which the missing-import WARNING says.
+IMPORT_TRAILING_PUNCTUATION = re.compile(r"[^\w/-]$")
 
 
 def claude_imports(text: str) -> list[str]:
@@ -3512,12 +3538,67 @@ def claude_imports(text: str) -> list[str]:
     the code spans, as CommonMark reads them."""
     lines = text_lines(text)
     code = code_block_lines(lines)
-    return [
-        path
-        for index, line in enumerate(lines)
-        if index not in code
-        for path in CLAUDE_IMPORT.findall(without_code_spans(line))
+    imports: list[str] = []
+    for index, line in enumerate(lines):
+        if index in code:
+            continue
+        # A code span is its own token, so the text on either side of it stays apart, as a blank keeps it.
+        prose = without_code_spans(line, " ")
+        for match in CLAUDE_IMPORT.finditer(prose):
+            path = _import_path(prose[: match.start()], match.group(1))
+            if path:
+                imports.append(path)
+    return imports
+
+
+def _import_path(before: str, written: str) -> str | None:
+    """The path Claude Code loads for the import written after @, given the line's text before the @, or None when it
+    loads none. The path ends at the first closer of markup the line opened before it and left open
+    (`_markup_closers`). Markup closes nothing it has not opened, so the path's first character, such as the ~ of ~/,
+    never closes it."""
+    closed = [found for closer in _markup_closers(before) if (found := closer.search(written, 1))]
+    if closed:
+        written = written[: min(found.start() for found in closed)]
+    path = written.split("#", 1)[0].replace("\\ ", " ")
+    return path if IMPORT_START.match(path) else None
+
+
+def _markup_closers(before: str) -> list[re.Pattern[str]]:
+    """The closer of each piece of inline markup that `before`, a line's text before an import, opens and leaves open:
+    an odd count of `*`, `_`, or `~` runs (MARKUP_RUNS), a [ with no ]( after it, which link text closes at its ](,
+    and more inline HTML tags opened than closed, which a closing tag's </ closes."""
+    closers = [
+        closer
+        for char, (opener, closer) in MARKUP_RUNS.items()
+        if sum(1 for run in opener.finditer(before) if char != "_" or not _inside_word(before, run)) % 2
     ]
+    if before.rfind("[") > before.rfind("]("):
+        closers.append(LINK_TEXT_CLOSER)
+    if len(HTML_OPEN_TAG.findall(before)) > len(HTML_CLOSE_TAG.findall(before)):
+        closers.append(HTML_TAG_CLOSER)
+    return closers
+
+
+def _inside_word(text: str, run: re.Match[str]) -> bool:
+    """Whether a run lies between two letters or digits of `text`."""
+    return bool(
+        run.start() > 0
+        and run.end() < len(text)
+        and LETTER_OR_DIGIT.match(text[run.start() - 1])
+        and LETTER_OR_DIGIT.match(text[run.end()])
+    )
+
+
+def _as_written(path: str) -> str:
+    """An import as a CLAUDE.md spells it: each space its path holds escaped, as Claude Code reads it, and each
+    control character or line separator written as its escape (`_escaped`), so the line stays one plain line."""
+    return "@" + _escaped(path.replace(" ", "\\ "))
+
+
+def _escaped(text: str) -> str:
+    """`text` with each character flat_text's LINE_UNSAFE matches written as Python writes it in a string literal,
+    such as \\x00 or \\x1b."""
+    return LINE_UNSAFE.sub(lambda found: "".join(repr(char)[1:-1] for char in found.group()), text)
 
 
 def _claude_memory(root: Path) -> list[Finding]:
@@ -3536,8 +3617,8 @@ def _claude_memory(root: Path) -> list[Finding]:
                     "INFO",
                     "claude-memory",
                     rel,
-                    message=f"Imports {', '.join('@' + name for name in imports)}; imported files load together with "
-                    "this file, so they organize it without reducing its context cost",
+                    message=f"Imports {', '.join(_as_written(name) for name in imports)}; imported files load together "
+                    "with this file, so they organize it without reducing its context cost",
                 )
             )
         findings.extend(_missing_imports(root, rel, imports))
@@ -3560,23 +3641,40 @@ def _length_finding(rel: str, text: str) -> list[Finding]:
 
 
 def _missing_imports(root: Path, rel: str, imports: list[str]) -> list[Finding]:
-    """A relative import that names a path, resolving inside the repository to no file. A name with no folder or
-    extension, such as a handle, is not taken for a path, and an import outside the repository is not read."""
+    """A relative import that names a path, resolving inside the repository to no file. A name with no folder,
+    extension, or space, such as a handle, is not taken for a path; a space comes only from an escaped one, which
+    only a path holds. An import outside the repository is not read. A path
+    holding a control character or a line separator, such as NUL, which no file name can hold and the probe would
+    raise on, or ESC, is reported as not examined before anything looks for it, its characters escaped."""
     findings: list[Finding] = []
     for name in imports:
-        if name.startswith(("~", "/")) or not ("/" in name or "." in name):
+        if name.startswith(("~", "/")) or not ("/" in name or "." in name or " " in name):
+            continue
+        if LINE_UNSAFE.search(name):
+            message = (
+                f"Import {_as_written(name)} names a path holding a control character or a line separator, so it "
+                "was not examined and whether it loads is unknown"
+            )
+            findings.append(Finding("WARNING", "claude-memory", rel, message=message))
             continue
         target = (root / rel).parent / name
         try:
             if leaves_root(root, target) or anything_at(root, target):
                 continue
         except OSError as error:
-            message = f"Import @{name} names a path that could not be examined, so whether it loads is unknown: {error}"
+            message = (
+                f"Import {_as_written(name)} names a path that could not be examined, so whether it loads is unknown: "
+                f"{error}"
+            )
             findings.append(Finding("WARNING", "claude-memory", rel, message=message))
             continue
-        findings.append(
-            Finding("WARNING", "claude-memory", rel, message=f"Import @{name} names no file, so nothing loads for it")
-        )
+        message = f"Import {_as_written(name)} names no file, so nothing loads for it"
+        if IMPORT_TRAILING_PUNCTUATION.search(name):
+            message += (
+                "; Claude Code reads an import to the next space a backslash does not escape, so the "
+                f"'{name[-1]}' it ends with is part of its path"
+            )
+        findings.append(Finding("WARNING", "claude-memory", rel, message=message))
     return findings
 
 

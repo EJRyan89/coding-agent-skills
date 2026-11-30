@@ -145,8 +145,9 @@ SUBCOMMAND_KEYS = frozenset({"help.autocorrect"})
 # program a caller or the configuration gives them, whose own git calls the client cannot read, and those git added
 # after 2.31. Every name here has been one of git's own commands since 2.31, the oldest git whose
 # `rev-parse --path-format` `rev_parse_paths` relies on, so on any git the client works with no alias or
-# `git-<name>` program can take one; the later ones (`replay`, `refs`, `backfill`, `diff-pairs`, `repo`,
-# `last-modified`, `history`, `survey`) could be an alias or a program on an older git, so they are refused. Left out
+# `git-<name>` program can take one (git_worktrees' listing needs 2.36, and names an older git it runs on); the later
+# ones (`replay`, `refs`, `backfill`, `diff-pairs`, `repo`, `last-modified`, `history`, `survey`) could be an alias or
+# a program on an older git, so they are refused. Left out
 # as well: `bisect run` aside, `difftool` and `mergetool` (a tool program for each file), `filter-branch` (shell
 # filters), `for-each-repo` (git commands in each repository a setting lists), `merge-index` and `merge-one-file` (a
 # merge program), `hook` (a hook by name), `credential` and its helpers, `help`, `instaweb`, and `web--browse` (a
@@ -1271,6 +1272,36 @@ class GitClient:
         """The full name of the commit `reference` names in `directory`'s repository, or None when git answers that it
         names none; see `quiet_output`. An answer that is not one object name raises GitError."""
         return self._object_of(f"{reference}^{{commit}}", directory)
+
+    def ref_commit(self, ref: str, *, directory: str | Path) -> str | None:
+        """The full name of the commit the ref whose full name is `ref` names, read by that name alone, or None when
+        git holds no ref of exactly that name. `commit_of` alone, where `ref` is absent, goes on to `refs/<ref>`,
+        `refs/tags/<ref>`, `refs/heads/<ref>`, and `refs/remotes/<ref>`, so a branch or a tag named `refs/heads/main`
+        would stand in for an absent `main`. `show-ref --verify` reads the name alone but answers a broken ref as it
+        answers an absent one, so it only confirms the name of what `commit_of`, which names a broken ref, found. Where
+        a broken `ref` stands beside a lookalike, `commit_of` warns and answers with the lookalike's commit, and
+        `show-ref` answers absent; so `ref` reads as absent only when `for-each-ref`, given its name, warns of nothing
+        and lists no ref of that name, and otherwise raises GitError with git's warning. A failure of any of the three
+        raises GitError, the second's and third's messages naming their command."""
+        commit = self.commit_of(ref, directory=directory)
+        if commit is None:
+            return None
+        arguments = ["show-ref", "--verify", "--quiet", "--end-of-options", ref]
+        try:
+            exact = self.quiet_output(arguments, directory=directory)
+        except GitError as exc:
+            raise GitError(f"git show-ref: {exc}", kind=exc.kind, returncode=exc.returncode) from exc
+        if exact is not None:
+            return commit
+        listing = ["for-each-ref", "--format=%(refname)", "--end-of-options", ref]
+        result = self.run(listing, directory=directory)
+        if result.returncode != 0:
+            message = f"git for-each-ref: {failure_message(listing, result)}"
+            raise GitError(message, kind=classify_failure(result.stderr), returncode=result.returncode)
+        if result.stderr.strip() or ref in output_lines(result.stdout):
+            found = result.stderr.strip() or f"it lists {ref}, which show-ref --verify did not find"
+            raise GitError(f"git for-each-ref: {found}")
+        return None
 
     def file_at(self, commit: str, path: str, *, directory: str | Path) -> bytes | None:
         """The bytes of the file at `path` in `commit`, or None when git answers that `commit` holds nothing there or
