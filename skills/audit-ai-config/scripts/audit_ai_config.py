@@ -3502,8 +3502,24 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
     return problems
 
 
-# An @path import outside code: a path the memory page resolves relative to the file holding it.
-CLAUDE_IMPORT = re.compile(r"(?<![\w@`/])@(~?[\w./-]*[\w-])")
+# An @path import outside code: a path the memory page resolves relative to the file holding it. Claude Code's own
+# reader scans each Markdown text token, code and code spans skipped, with (?:^|\s)@((?:[^\s\\]|\\ )+): a path runs
+# to the first space a backslash does not escape, or to a backslash before anything else. It drops what follows a #,
+# turns each "\ " into a space, and loads the path only when IMPORT_START matches it: ./, ~/, or / with more after
+# it, or an ASCII letter, digit, ".", "_", or "-". A text token also starts after inline markup, which this reader,
+# reading lines rather than tokens, does not tokenize, so it takes an import after any character but a letter,
+# digit, @, `, or /, reporting more rather than less, and ends one that emphasis, strikethrough, link text, or an
+# inline HTML tag opens where that markup closes (MARKUP_OPENER). JavaScript's \s, which JS_SPACE spells, is not
+# Python's: it holds U+FEFF and not U+001C to U+001F.
+JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+CLAUDE_IMPORT = re.compile(rf"(?<![^\W_]|[@`/])@((?:[^{JS_SPACE}\\]|\\ )+)")
+IMPORT_START = re.compile(r"~/|/.|[a-zA-Z0-9._-]")
+MARKUP_OPENER = re.compile(r"(\*+|_+|~+|\[|>)$")
+# The character that closes link text and the text after an inline HTML tag; an emphasis or strikethrough run closes
+# at the same run.
+MARKUP_CLOSERS = {"[": re.compile(r"\]"), ">": re.compile("<")}
+# A path ending in one of these is read with it, as Claude Code reads it, which the missing-import WARNING says.
+IMPORT_TRAILING_PUNCTUATION = re.compile(r"[^\w/-]$")
 
 
 def claude_imports(text: str) -> list[str]:
@@ -3512,12 +3528,38 @@ def claude_imports(text: str) -> list[str]:
     the code spans, as CommonMark reads them."""
     lines = text_lines(text)
     code = code_block_lines(lines)
-    return [
-        path
-        for index, line in enumerate(lines)
-        if index not in code
-        for path in CLAUDE_IMPORT.findall(without_code_spans(line))
-    ]
+    imports: list[str] = []
+    for index, line in enumerate(lines):
+        if index in code:
+            continue
+        prose = without_code_spans(line)
+        for match in CLAUDE_IMPORT.finditer(prose):
+            path = _import_path(prose[: match.start()], match.group(1))
+            if path:
+                imports.append(path)
+    return imports
+
+
+def _import_path(before: str, written: str) -> str | None:
+    """The path Claude Code loads for the import written after @, given the line's text before the @, or None when it
+    loads none. Emphasis or strikethrough before the @ closes at the same run of its character, an underscore run only
+    where no letter or digit follows it, link text at its ], and the text after an inline HTML tag at the next tag's
+    <. Markup closes nothing it has not opened, so the path's first character, such as the ~ of ~/, never closes
+    it."""
+    opener = MARKUP_OPENER.search(before)
+    if opener:
+        run = opener.group()
+        closer = MARKUP_CLOSERS.get(run) or re.compile(re.escape(run) + (r"(?![^\W_])" if run[0] == "_" else ""))
+        closed = closer.search(written, 1)
+        if closed:
+            written = written[: closed.start()]
+    path = written.split("#", 1)[0].replace("\\ ", " ")
+    return path if IMPORT_START.match(path) else None
+
+
+def _as_written(path: str) -> str:
+    """An import as a CLAUDE.md spells it: each space its path holds escaped, as Claude Code reads it."""
+    return "@" + path.replace(" ", "\\ ")
 
 
 def _claude_memory(root: Path) -> list[Finding]:
@@ -3536,8 +3578,8 @@ def _claude_memory(root: Path) -> list[Finding]:
                     "INFO",
                     "claude-memory",
                     rel,
-                    message=f"Imports {', '.join('@' + name for name in imports)}; imported files load together with "
-                    "this file, so they organize it without reducing its context cost",
+                    message=f"Imports {', '.join(_as_written(name) for name in imports)}; imported files load together "
+                    "with this file, so they organize it without reducing its context cost",
                 )
             )
         findings.extend(_missing_imports(root, rel, imports))
@@ -3571,12 +3613,19 @@ def _missing_imports(root: Path, rel: str, imports: list[str]) -> list[Finding]:
             if leaves_root(root, target) or anything_at(root, target):
                 continue
         except OSError as error:
-            message = f"Import @{name} names a path that could not be examined, so whether it loads is unknown: {error}"
+            message = (
+                f"Import {_as_written(name)} names a path that could not be examined, so whether it loads is unknown: "
+                f"{error}"
+            )
             findings.append(Finding("WARNING", "claude-memory", rel, message=message))
             continue
-        findings.append(
-            Finding("WARNING", "claude-memory", rel, message=f"Import @{name} names no file, so nothing loads for it")
-        )
+        message = f"Import {_as_written(name)} names no file, so nothing loads for it"
+        if IMPORT_TRAILING_PUNCTUATION.search(name):
+            message += (
+                "; Claude Code reads an import to the next space a backslash does not escape, so the "
+                f"'{name[-1]}' it ends with is part of its path"
+            )
+        findings.append(Finding("WARNING", "claude-memory", rel, message=message))
     return findings
 
 
