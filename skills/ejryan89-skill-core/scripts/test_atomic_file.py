@@ -32,6 +32,7 @@ from atomic_file import (
     is_read_only,
     present_when_replaced,
     read_refusals,
+    refusal_reason_when_replaced,
     refuse_uncreatable,
     replace_bytes,
     replace_text,
@@ -595,6 +596,42 @@ class RefusalWaitsTests(unittest.TestCase):
         with mock.patch.object(time, "sleep", waits.append), self.assertRaises(PermissionError):
             while_refused(refused)
         self.assertEqual((6, [0.0] * 5), (len(tries), waits))
+
+
+class RefusalReasonWhenReplacedTests(unittest.TestCase):
+    """refusal_reason_when_replaced of a file another process replaces: missing is waited out on Windows alone."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "insights.json"
+
+    def test_a_file_hidden_for_a_while_is_no_refusal_after_short_waits(self) -> None:
+        self.path.write_bytes(b"{}")
+        with hidden_for_a_moment(self.path, 3) as waits:
+            self.assertIsNone(refusal_reason_when_replaced(self.path))
+        self.assertEqual(BACK_OFF[:3], waits)
+
+    def test_a_file_missing_throughout_is_missing_once_the_back_off_is_spent_and_at_once_on_macos_and_linux(
+        self,
+    ) -> None:
+        with hidden_for_a_moment(self.path, None) as waits:
+            self.assertEqual(file_presence.MISSING, refusal_reason_when_replaced(self.path))
+        self.assertEqual(BACK_OFF, waits)
+        waits = []
+        with (
+            mock.patch.object(atomic_file, "NAME_HIDDEN_WHILE_REPLACED", False),
+            mock.patch.object(time, "sleep", waits.append),
+        ):
+            self.assertEqual(file_presence.MISSING, refusal_reason_when_replaced(self.path))
+        self.assertEqual([], waits)
+
+    def test_something_else_in_its_place_is_refused_at_once(self) -> None:
+        self.path.mkdir()
+        with hidden_for_a_moment(self.path, 0) as waits:
+            self.assertEqual("is not a file", refusal_reason_when_replaced(self.path))
+        self.assertEqual([], waits)
 
 
 class ReadRefusalsTests(unittest.TestCase):

@@ -536,13 +536,21 @@ def _stale_claim(status: os.stat_result, content: BinaryIO) -> bool:
     """Whether a claim is one to prune: one whose run's run.json is gone, or one that does not parse, or holds a field
     of the wrong kind, once its modification time is `UNREADABLE_CLAIM_AGE` old. The check for the run's `run.json` is
     `atomic_file.present_when_replaced`'s, since `check` replaces the file while another agent's first read prunes
-    claims, so on Windows a live reviewer's claim is never pruned for a name hidden for a moment."""
+    claims, so on Windows a live reviewer's claim is never pruned for a name hidden for a moment. A run whose folder is
+    gone, as finalize leaves it, is gone at once, never waited out: a replace hides a file's name, never its run's
+    folder, so a prune of many finished runs' claims stays within the hook's time."""
     try:
         claim = json_reader.loads(content.read().decode("utf-8"))
         run = READ.string(READ.json_object(claim, "claim").get("run"), "claim.run", empty=True)
     except (ValueError, FieldError):
         return time.time() - status.st_mtime >= UNREADABLE_CLAIM_AGE
-    return not atomic_file.present_when_replaced(Path(run) / RUN_FILE)
+    folder = Path(run)
+    try:
+        if not file_presence.is_directory(folder):
+            return True
+    except file_presence.NotADirectory:
+        return True
+    return not atomic_file.present_when_replaced(folder / RUN_FILE)
 
 
 def _is_old_copy(path: Path) -> bool:

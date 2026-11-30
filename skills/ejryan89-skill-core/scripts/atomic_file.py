@@ -33,7 +33,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from file_presence import NotAFile, is_occupied, is_present
+from file_presence import MISSING, NotAFile, is_occupied, is_present, refusal_reason
 from link_probe import is_link_or_junction
 from path_containment import resolved_path
 
@@ -396,6 +396,24 @@ def present_when_replaced(path: Path, *, other_is_absent: bool = False) -> bool:
         return while_refused(present, _NothingThere)
     except _NothingThere:
         return False
+
+
+def refusal_reason_when_replaced(path: Path) -> str | None:
+    """`file_presence.refusal_reason` of a file another process replaces through this module, for a caller that
+    refuses a file it needs: `MISSING` is waited out as `present_when_replaced` waits out an absent name, on Windows
+    alone, so a file there throughout is never refused as missing, and one missing throughout is refused so once the
+    waits are spent. Every other answer is given at once."""
+
+    def reason() -> str | None:
+        found = refusal_reason(path)
+        if found == MISSING and NAME_HIDDEN_WHILE_REPLACED:
+            raise _NothingThere(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+        return found
+
+    try:
+        return while_refused(reason, _NothingThere)
+    except _NothingThere:
+        return MISSING
 
 
 def _replace_waiting(copy: Path, target: Path) -> None:

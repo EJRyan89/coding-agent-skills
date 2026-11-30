@@ -1517,6 +1517,19 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         self.assertEqual(BACK_OFF[:2], waits)
         self.assertEqual(sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in self.claims.iterdir()))
 
+    def test_claims_whose_run_folder_is_gone_are_pruned_at_once_without_a_wait(self) -> None:
+        # Finalize removes a run's folder, and a replace never hides a folder, so the claims of many finished runs
+        # are pruned without the back-off a run.json alone would get, keeping the prune inside the hook's time.
+        self.claims.mkdir()
+        gone = [self.root / f"code-review-run-gone-{index}" for index in range(40)]
+        for index, run in enumerate(gone):
+            claim = self.claims / f"a{index:016x}.json"
+            claim.write_text(json.dumps({"run": str(run), "role": "csharp-review"}), encoding="utf-8")
+        with hidden_for_a_moment(gone[0] / "run.json", None) as waits:
+            self.claim()
+        self.assertEqual([], waits)
+        self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
+
     def test_a_claim_whose_run_json_is_missing_throughout_is_pruned_once_the_back_off_is_spent(self) -> None:
         self.claims.mkdir()
         stale = self.claims / "a000000000000000f.json"
