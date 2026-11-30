@@ -433,7 +433,9 @@ class MemoryAuditTests(unittest.TestCase):
                 "paths",
                 "See `src/c++/a.cpp`, `docs/Q&A.md`, `docs/50%.md`, `docs/a@b.md`, `docs/notes (old).md`, "
                 "`src/c++/here.cpp`, and `docs/x-y_z.md`, not `docs/RUNNER~1/a.md`, `docs/a'b.md`, `docs/a=b.md`, "
-                "`docs/a;b.md`, `docs/a,b.md`, `docs/a!b.md`, or `docs/$name.md`.",
+                "`docs/a;b.md`, `docs/a,b.md`, `docs/a!b.md`, `docs/$name.md`, `$HOME/.claude/settings.json`, "
+                "`%LOCALAPPDATA%\\Python\\bin\\python.exe`, `%USERPROFILE%/.claude/CLAUDE.md`, `docs/%TEMP%/a.md`, "
+                "`cd x && python tools/a.py`, `run & tools/a.py`, or `a/&&/b.md`.",
             ),
         )
         cited = {
@@ -454,14 +456,15 @@ class MemoryAuditTests(unittest.TestCase):
         )
 
     def test_a_cited_path_name_holds_each_path_character_of_prose_paths_but_a_separator_and_tilde(self) -> None:
-        # The name class is prose_paths' PATH_CHARACTER less `/`, `\`, and `~`, with `(`, `)`, and a space.
+        # The name class is prose_paths' PATH_CHARACTER less `/`, `\`, and `~`, with `(`, `)`, and a space, each read
+        # inside a name, where the refusals of a variable's and a shell command's names do not reach it.
         character = re.compile(PATH_CHARACTER)
         name = re.compile(rf"^{memory_audit.PATH_NAME}$")
         for code in range(0x250):
             one = chr(code)
             with self.subTest(character=hex(code)):
                 expected = (bool(character.fullmatch(one)) and one not in "/\\~") or one in "() "
-                self.assertEqual(expected, bool(name.match(one)))
+                self.assertEqual(expected, bool(name.match(f"a{one}b")))
 
     def test_a_cited_path_is_a_code_span_of_any_backtick_run(self) -> None:
         # changed: the single-backtick pattern this read before cited `and docs/guide.md` from between the

@@ -29,7 +29,9 @@ and that directory is the user's own. A cited path is read only as PATH_LIKE mat
 characters ejryan89-skill-core's prose_paths gives a path (PATH_CHARACTER), so `src/c++/a.cpp`, `docs/Q&A.md`, and
 `docs/50%.md` are read, and `(`, `)`, and a space too, but no `~`, so a path holding `~` past its start, as a Windows
 short name such as RUNNER~1 does, is not read as a cited path: a stated limit. Nor is one holding a character prose
-ends or joins words with, such as `'`, `=`, `#`, `;`, `,`, `:` past a drive, `!`, `$`, `*`, `<`, or `{`. A cited
+ends or joins words with, such as `'`, `=`, `#`, `;`, `,`, `:` past a drive, `!`, `$`, `*`, `<`, or `{`, nor one
+with a name that is a Windows variable such as `%LOCALAPPDATA%`, as a `$` variable is none, or a name holding `&` beside
+a space or made only of `&`, as a shell command joined with `&&` is written. A cited
 path that reaches the repository or the store through a link outside both, such as macOS's /tmp for /private/tmp or a
 ~/code link to where the repository lives, names neither by its text, so it is looked up where it names, its links
 followed: a stated limit. A --memory-dir or --repo holding `..` is taken by its text, each `..` dropping the name
@@ -201,8 +203,10 @@ FRONTMATTER_KEY = re.compile(r"^\s*(?P<key>[A-Za-z_][\w-]*)\s*:\s*(?P<value>.*)$
 BLOCK_SCALAR = re.compile(r"^(?P<style>[|>])(?:[+-]?(?P<indent>[1-9])?|(?P<first>[1-9])[+-])\s*(?:#.*)?$")
 WIKI_LINK = re.compile(r"\[\[([^\]]+)\]\]")
 # One name of a cited path: a character prose_paths gives a path, but a separator, which PATH_LIKE places itself, and
-# `~`, a stated limit; or `(`, `)`, or a space.
-PATH_NAME = rf"(?:(?![\\/~]){PATH_CHARACTER}|[() ])+"
+# `~`, a stated limit; or `(`, `)`, or a space. A name that is a Windows variable such as `%LOCALAPPDATA%` is none, as a
+# `$` variable is none, and neither is one made only of `&` or holding `&` beside a space, as a shell's `&&` or `&` is
+# written, so a command such as `cd x && python tools/a.py` is no cited path.
+PATH_NAME = rf"(?!%[A-Za-z_]\w*%)(?!&+(?:[\\/]|$))(?![^\\/]*(?: &|& ))(?:(?![\\/~]){PATH_CHARACTER}|[() ])+"
 PATH_LIKE = re.compile(rf"^(?:[A-Za-z]:[\\/]|~[\\/]|\.{{0,2}}[\\/])?{PATH_NAME}(?:[\\/]{PATH_NAME})+[\\/]?$")
 ANCHORED_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/])|[\\/]$|\.[A-Za-z0-9]{1,8}$")
 WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
