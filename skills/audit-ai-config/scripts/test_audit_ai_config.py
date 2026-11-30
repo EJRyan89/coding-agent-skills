@@ -5848,6 +5848,15 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ],
             [row[3] for row in claude_code_rows({"CLAUDE.md": text, "docs/c++.md": "x", "docs/notes(v2).md": "x"})][1:],
         )
+        # A space comes only from an escaped one, so a name holding one is a path even with no folder or extension,
+        # while a bare name is a handle.
+        self.assertEqual(
+            ["Import @My\\ Notes names no file, so nothing loads for it"],
+            [row[3] for row in claude_code_rows({"CLAUDE.md": "See @My\\ Notes and ask @maintainer about it.\n"})][1:],
+        )
+        self.assertEqual(
+            ["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": "See @My\\ Notes now.\n", "My Notes": "x"})]
+        )
 
     def test_an_import_ending_in_punctuation_says_the_punctuation_is_part_of_its_path(self) -> None:
         # A comma, since Windows drops a path's trailing dot when it opens one, so a dot reads alike there.

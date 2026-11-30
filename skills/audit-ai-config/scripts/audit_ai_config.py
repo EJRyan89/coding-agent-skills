@@ -3641,13 +3641,14 @@ def _length_finding(rel: str, text: str) -> list[Finding]:
 
 
 def _missing_imports(root: Path, rel: str, imports: list[str]) -> list[Finding]:
-    """A relative import that names a path, resolving inside the repository to no file. A name with no folder or
-    extension, such as a handle, is not taken for a path, and an import outside the repository is not read. A path
+    """A relative import that names a path, resolving inside the repository to no file. A name with no folder,
+    extension, or space, such as a handle, is not taken for a path; a space comes only from an escaped one, which
+    only a path holds. An import outside the repository is not read. A path
     holding a control character or a line separator, such as NUL, which no file name can hold and the probe would
     raise on, or ESC, is reported as not examined before anything looks for it, its characters escaped."""
     findings: list[Finding] = []
     for name in imports:
-        if name.startswith(("~", "/")) or not ("/" in name or "." in name):
+        if name.startswith(("~", "/")) or not ("/" in name or "." in name or " " in name):
             continue
         if LINE_UNSAFE.search(name):
             message = (
