@@ -73,10 +73,14 @@ a temporary copy beside it that cannot then be removed is a `FAILED the audit re
 audited. An --instructions file with nothing there, a link to nothing included, is a
 `FAILED instruction file not found: <path>` line, since a file the user names is one the audit must read; one that
 is a folder is passed over. It searches the user's Claude configuration directory (CLAUDE_CONFIG_DIR, else ~/.claude)
-unless --user-dir names another. A CLAUDE_CONFIG_DIR that is set but is not an absolute path, and a
-home folder (USERPROFILE on Windows, HOME elsewhere) that is not one, is a `FAILED <reason>` line
-naming the variable: every command reads the home and refuses such a one first, and any that
-reads the configuration directory refuses such a CLAUDE_CONFIG_DIR, and nothing is read from it.
+unless --user-dir names another. A --repo or --user-dir with nothing there is a `FAILED repository not found: <path>`
+or `FAILED user directory not found: <path>` line, and one that is no folder a `FAILED repository <path> is not a
+folder` or `FAILED user directory <path> is not a folder` line, since a root the user names is one the audit must
+read; the default configuration directory, which the user did not name, may be missing.
+A CLAUDE_CONFIG_DIR that is set but is not an absolute path, and a home folder
+(USERPROFILE on Windows, HOME elsewhere) that is not one, is a `FAILED <reason>` line naming the variable: every
+command reads the home and refuses such a one first, and any that reads the configuration
+directory refuses such a CLAUDE_CONFIG_DIR, and nothing is read from it.
 
 reindex rebuilds MEMORY.md from the memory files' frontmatter, one line per memory:
 `- [Title](file.md) — hook`. An entry's file is read as CommonMark reads a link's destination,
@@ -384,9 +388,10 @@ TREE_READ_ALLOWED = {
         "creates the skill's own report under the private temporary directory",
         ("audit_lines",),
     ),
-    "store_folder_reason": (
-        "judges the memory directory a command is given, before a reader is bound to it, since it is the tree",
-        ("run",),
+    "root_folder_reason": (
+        "judges the memory directory a command is given, and the --repo and --user-dir an audit is given, before a "
+        "reader is bound to each, since each is the tree",
+        ("run", "named_root_refusal"),
     ),
 }
 
@@ -1742,10 +1747,26 @@ def resolve_command(args: argparse.Namespace) -> tuple[int, list[str]]:
         return 1, [f"FAILED {flat_text(f'git could not read the repository: {exc}')}"]
 
 
-def store_folder_reason(memory_dir: Path) -> str | None:
-    """`file_presence.refusal_reason` of the memory directory a command is given, the tree every later read of the
-    store is bound to, judged before any reader is bound to it."""
-    return file_presence.refusal_reason(memory_dir, folder=True)
+def root_folder_reason(root: Path) -> str | None:
+    """`file_presence.refusal_reason` of a folder a command is given, the memory directory or an audit's --repo or
+    --user-dir, the tree every later read under it is bound to, judged before any reader is bound to it."""
+    return file_presence.refusal_reason(root, folder=True)
+
+
+def named_root_refusal(args: argparse.Namespace) -> str | None:
+    """The FAILED reason for an audit --repo or --user-dir the user names that is not a folder, or None. A root the user
+    names is one they expect the audit to read, so one with nothing there is not read as a root holding nothing, which
+    would report every memory without overlaps and every cited path as missing. The default user directory, which the
+    user did not name, stays optional."""
+    for subject, root in (("repository", args.repo), ("user directory", args.user_dir)):
+        if root is None:
+            continue
+        reason = root_folder_reason(root)
+        if reason == file_presence.MISSING:
+            return flat_text(f"{subject} not found: {root}")
+        if reason is not None:
+            return flat_text(f"{subject} {root} {reason}")
+    return None
 
 
 def run(args: argparse.Namespace) -> tuple[int, list[str]]:
@@ -1768,7 +1789,7 @@ def run(args: argparse.Namespace) -> tuple[int, list[str]]:
         if refused:
             return 1, [f"FAILED {refused}"]
     # Only a directory with nothing there is not found: a file in its place, or one a stat cannot examine, is named so.
-    reason = store_folder_reason(args.memory_dir)
+    reason = root_folder_reason(args.memory_dir)
     if reason == file_presence.MISSING:
         return 1, [f"FAILED memory directory not found: {args.memory_dir}"]
     if reason is not None:
@@ -1780,6 +1801,9 @@ def run(args: argparse.Namespace) -> tuple[int, list[str]]:
         return reindex_lines(args.memory_dir, args.write)
     if args.command == "delete":
         return delete(args.memory_dir, args.names)
+    refused = named_root_refusal(args)
+    if refused:
+        return 1, [f"FAILED {refused}"]
     return audit_lines(args)
 
 

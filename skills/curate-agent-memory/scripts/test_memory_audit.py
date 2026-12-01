@@ -951,6 +951,57 @@ class MemoryAuditTests(unittest.TestCase):
         overlaps = json.loads(report.read_text("utf-8"))["memories"][0]["overlaps"]
         self.assertEqual([str(intended)], [overlap["file"] for overlap in overlaps], "the named file is measured")
 
+    def test_a_named_repo_or_user_dir_that_is_no_folder_fails_the_audit(self) -> None:
+        # A mistyped root read as a root holding nothing would report no overlaps and every cited path missing.
+        write(self.memory_dir / "sut.md", memory("sut", "See `docs/guide.md`."))
+        write(self.memory_dir / "MEMORY.md", "")
+        user_dir = self.root / "user-config"
+        user_dir.mkdir()
+        missing = self.root / "no root"
+        a_file = write(self.root / "a file", "")
+        cases = {
+            "a missing repo": (("--repo", str(missing)), f"FAILED repository not found: {missing}"),
+            "a missing user dir": (("--user-dir", str(missing)), f"FAILED user directory not found: {missing}"),
+            "a repo that is a file": (("--repo", str(a_file)), f"FAILED repository {a_file} is not a folder"),
+            "a user dir that is a file": (
+                ("--user-dir", str(a_file)),
+                f"FAILED user directory {a_file} is not a folder",
+            ),
+        }
+        report = self.root / "report.json"
+        for name, (option, line) in cases.items():
+            with self.subTest(name):
+                arguments = ("--repo", str(self.repo), "--user-dir", str(user_dir), *option)
+                code, stdout, _ = run_main(
+                    "audit", "--memory-dir", str(self.memory_dir), *arguments, "--output", str(report)
+                )
+                self.assertEqual((1, f"{line}\n"), (code, stdout))
+                self.assertFalse(report.exists(), "a failed audit writes no report")
+        code, stdout, _ = run_main(
+            "audit",
+            "--memory-dir",
+            str(self.memory_dir),
+            "--repo",
+            str(self.repo),
+            "--user-dir",
+            str(user_dir),
+            "--output",
+            str(report),
+        )
+        self.assertEqual((0, f"REPORT {report}\n"), (code, stdout), "present folders still pass")
+
+    def test_a_missing_default_user_dir_stays_optional(self) -> None:
+        write(self.memory_dir / "sut.md", memory("sut", "Kept body."))
+        write(self.memory_dir / "MEMORY.md", "")
+        report = self.root / "report.json"
+        config = self.root / "no config"
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            code, stdout, _ = run_main(
+                "audit", "--memory-dir", str(self.memory_dir), "--repo", str(self.repo), "--output", str(report)
+            )
+        self.assertFalse(config.exists())
+        self.assertEqual((0, f"REPORT {report}\n"), (code, stdout))
+
     def test_an_instruction_file_whose_stat_fails_fails_the_audit_rather_than_reading_as_missing(self) -> None:
         write(self.memory_dir / "sut.md", memory("sut", "Kept body."))
         write(self.memory_dir / "MEMORY.md", "")
@@ -2491,6 +2542,8 @@ class MemoryStoreGuardTests(unittest.TestCase):
         self._temporary = tempfile.TemporaryDirectory()
         self.root = Path(self._temporary.name)
         self.home = self.root / "home"
+        # The audit names the home as its --user-dir, which must be a folder.
+        self.home.mkdir()
         self.skills_root = self.root / "source skills"
 
     @override
