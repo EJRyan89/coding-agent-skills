@@ -601,24 +601,44 @@ def raised_effort(identity: str, base: str | None, raised: str | None) -> tuple[
     return higher_effort(base, raised), None
 
 
-def size_effort(specialist: dict[str, Any], files: Sequence[str], diff: Mapping[str, dict[str, Any]]) -> str | None:
+def size_effort(
+    specialist: dict[str, Any],
+    files: Sequence[str],
+    diff: Mapping[str, dict[str, Any]],
+    omitted: Mapping[str, int | None] | None = None,
+) -> tuple[str | None, str | None]:
     """The effort a validated specialist's `size_effort` raises it to for these of its changed files, as `diff`
     parses them: when they add more lines in all than its `added_lines`, or one of them is a new file adding more than
-    its `new_file_lines`. None without a size effort, and when neither threshold is passed.
+    its `new_file_lines`. None without a size effort, and when neither threshold is passed. Beside it, a note when the
+    size effort could not be judged.
 
-    Only the files given count, so a specialist given a few lines of a large change starts at its own effort."""
+    Only the files given count, so a specialist given a few lines of a large change starts at its own effort.
+
+    A file in `omitted`, whose patch GitHub's files API left out, so that `diff` holds its header alone, counts the
+    lines GitHub counts it adding instead. Where GitHub gives no count, None, a threshold the file could pass cannot be
+    judged, so the size effort applies, failing closed rather than counting the file as adding no line, unless the
+    counted lines already pass a threshold; the note names the files."""
     size = specialist.get("size_effort")
     if size is None:
-        return None
-    added = [len(diff[path]["added"]) for path in files if path in diff]
-    new = [
-        len(diff[path]["added"]) for path in files if path in diff and diff_block_sides(diff[path]["block"])[0] is None
-    ]
-    if "added_lines" in size and sum(added) > size["added_lines"]:
-        return str(size["effort"])
-    if "new_file_lines" in size and any(count > size["new_file_lines"] for count in new):
-        return str(size["effort"])
-    return None
+        return None, None
+    omitted = omitted or {}
+    counts = {path: omitted[path] if path in omitted else len(diff[path]["added"]) for path in files if path in diff}
+    new = {path for path in counts if diff_block_sides(diff[path]["block"])[0] is None}
+    known = {path: count for path, count in counts.items() if count is not None}
+    effort = str(size["effort"])
+    if "added_lines" in size and sum(known.values()) > size["added_lines"]:
+        return effort, None
+    if "new_file_lines" in size and any(known[path] > size["new_file_lines"] for path in new & known.keys()):
+        return effort, None
+    unjudged = [path for path, count in counts.items() if count is None and ("added_lines" in size or path in new)]
+    if not unjudged:
+        return None, None
+    # Escaped, because each note is a line the orchestrator reads, and a raw path could add a line of its own.
+    named = ", ".join(json_writer.dumps(path) for path in unjudged)
+    return effort, (
+        f"{specialist['id']}'s size effort could not be judged: GitHub's files API gives neither the patch nor a count "
+        f"of the added lines of {named}, so its size effort, {effort}, applies as if its threshold were passed"
+    )
 
 
 INPUTS = """Inputs (absolute paths):
@@ -1663,10 +1683,12 @@ def _specialist_roles(
     review_files: set[str] | None,
     notes: list[str],
     diff: dict[str, dict[str, Any]],
+    omitted: Mapping[str, int | None],
 ) -> list[dict[str, Any]]:
     """A role for each routed specialist with files to review or items to disposition, in routing order. A role whose
     files to review raise its specialist's size effort carries that effort as `size_effort`, which prepare ranks
-    against the effort the role would start at without it."""
+    against the effort the role would start at without it; `omitted` gives the lines GitHub counts for each file
+    whose patch it left out, and a size effort it leaves unjudged is noted."""
     by_id = {specialist["id"]: specialist for specialist in manifest["specialists"]}
     roles: list[dict[str, Any]] = []
     for identity, files in routes.items():
@@ -1678,7 +1700,8 @@ def _specialist_roles(
         if reviewer_root is None:
             raise SpecialistError(f"Specialist {identity} has no reviewer root")
         model, note = specialist_model(specialist, reviewer_root)
-        notes.extend([note] if note else [])
+        raised, unjudged = size_effort(specialist, reviewed, diff, omitted)
+        notes.extend(text for text in (note, unjudged) if text)
         roles.append(
             {
                 "id": identity,
@@ -1694,7 +1717,7 @@ def _specialist_roles(
                 "dispositions_only": not reviewed,
                 "model": model,
                 "effort": specialist.get("effort"),
-                **({"size_effort": raised} if (raised := size_effort(specialist, reviewed, diff)) else {}),
+                **({"size_effort": raised} if raised else {}),
                 # Only a specialist whose manifest names its texts; every other role is given the default ones.
                 **({"inputs": specialist["inputs"]} if "inputs" in specialist else {}),
             }
@@ -1939,6 +1962,7 @@ def build_plan(
     closing_issues: Callable[[], None] | None = None,
     languages: Sequence[Language] | None = None,
     retries: int = 0,
+    omitted: Mapping[str, int | None] | None = None,
 ) -> dict[str, Any]:
     """Plan the review roles. Without a reviewer root, the suite's generic reviewer reviews the whole change, following
     `generic_instructions`, by default DEFAULT_GENERIC_INSTRUCTIONS, the file `generic_instructions_hashes` hashes.
@@ -1955,6 +1979,8 @@ def build_plan(
     `languages`, by default the suite's, are the language guidance a generic-scope review applies; a manifest's
     review applies only those of them its `language_guidance` names, and none without it.
     `retries` is how many retries of each role get a prompt of their own, each naming a result file of its own.
+    `omitted`, for a diff read from GitHub's files API, names each changed file whose patch GitHub left out, with the
+    lines GitHub counts it adding, or None where it gives no count, which a specialist's size effort counts.
     """
     request = _load_request(request_path)
     manifest, source_commit = _load_reviewer(reviewer_root, request["mode"])
@@ -1983,6 +2009,7 @@ def build_plan(
         review_files=review_files,
         notes=notes,
         diff=diff,
+        omitted=omitted or {},
     )
     generic, ignored = _generic_role(
         manifest,

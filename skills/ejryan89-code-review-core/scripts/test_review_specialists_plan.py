@@ -1224,6 +1224,35 @@ class SpecialistTests(PlanFixture):
         self.assert_plan(plan(roles, changed), result)
         self.assert_written(roles)
 
+    def test_a_file_whose_patch_github_left_out_counts_its_given_lines_toward_the_size_effort(self) -> None:
+        # prepare gives the plan the lines GitHub's files API counts for each file whose patch it leaves out, and
+        # none where it gives no count; the plan sizes the role's effort with them, and notes a size it cannot judge.
+        sized = manifest(DB, {**CSHARP, "size_effort": {"added_lines": 100, "effort": "xhigh"}}, COMPAT)
+        cases: tuple[tuple[dict[str, int | None] | None, str | None, list[str]], ...] = (
+            (None, None, []),
+            ({"src/A.cs": 50}, None, []),
+            ({"src/A.cs": 500}, "xhigh", []),
+            # A file of another role's counts for nothing here.
+            ({"db/Procs.sql": 500}, None, []),
+            (
+                {"src/A.cs": None},
+                "xhigh",
+                [
+                    "csharp-review's size effort could not be judged: GitHub's files API gives neither the patch nor "
+                    'a count of the added lines of "src/A.cs", so its size effort, xhigh, applies as if its threshold '
+                    "were passed"
+                ],
+            ),
+        )
+        for index, (omitted, raised, notes) in enumerate(cases):
+            with self.subTest(omitted=omitted):
+                options = {} if omitted is None else {"omitted": omitted}
+                self.work = self.root / f"work-{index}"
+                result = self.build(self.reviewer(sized), **options)
+                csharp = next(value for value in result["roles"] if value["id"] == "csharp-review")
+                self.assertEqual(raised, csharp.get("size_effort"))
+                self.assertEqual(notes, result["notes"])
+
     def test_an_explicit_uncovered_review_plans_as_the_default(self) -> None:
         expected = self.build(self.reviewer())
         shutil.rmtree(self.work)
