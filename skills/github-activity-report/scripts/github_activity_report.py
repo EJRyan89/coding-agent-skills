@@ -1,13 +1,16 @@
 """Month-by-month GitHub contribution report for one user, a list of users, or a team in one organization.
 
-Prints the Markdown report on stdout and progress on stderr. A failure prints no table, only the line
+Prints the Markdown report on stdout and progress on stderr. A failure prints no table, only lines
 `FAILED <reason> [<kind>]` on stdout. A group, or a history file the caller names, gets one comparison table of a
-metric instead of the per-user table; the history is written only once every user's searches have succeeded, so a
-failure leaves it as it was.
+metric instead of the per-user table. With a history, each user's months are written to it as soon as that user's
+searches succeed, and the run goes on past a user whose searches fail, printing a FAILED line for each such user at
+the end; a user who failed keeps the rows they had. Each write replaces the file whole, so a run stopped between
+users, or during a write, leaves it holding every user recorded before, never part of a write. A history that cannot
+be written stops the run. Without a history, a group stops at its first failed user.
 
 Exit status:
   0  the Markdown report was printed
-  1  a last line FAILED <reason> [<kind>], and no table
+  1  lines FAILED <reason> [<kind>], one for each user whose searches failed in a run with a history, and no table
   2  a usage error, an invalid argument
 """
 
@@ -168,6 +171,15 @@ class ReportFailure(Exception):
     def __init__(self, message: str, kind: str) -> None:
         super().__init__(message)
         self.kind = kind
+
+
+class UsersFailed(Exception):
+    """The failures of a run with a history, in the order they happened: each user whose searches failed, the run
+    having gone on past them, and last, when it stopped the run, the history that could not be written."""
+
+    def __init__(self, failures: list[GitHubError | ReportFailure]) -> None:
+        super().__init__("; ".join(str(failure) for failure in failures))
+        self.failures = failures
 
 
 @contextmanager
@@ -1054,28 +1066,42 @@ class Request:
 
 
 def compare(client: GitHubSearchClient, request: Request, history: History, now: datetime) -> Comparison:
-    """Search each user's activity, merge it into `history`, and write the history file only once every user has
-    succeeded, so a failure for any of them leaves the file as it was. A user who is not in the request keeps their
-    rows."""
+    """Search each user's activity and merge it into `history`. A user who is not in the request keeps their rows.
+
+    With a history file, each user's rows are written to it as soon as that user's searches succeed, and a user whose
+    searches fail is passed over, keeping the rows they had; UsersFailed names every such user once the others are
+    done, and stops the run at a write that fails. Without one, the first user who fails ends the run."""
     today = now.astimezone(UTC).date()
     org, users, history_path = request.org, request.users, request.history_path
     labels = [month_label(first) for first in months_window(today, request.months)]
     rows = dict(history)
     warnings: list[str] = []
+    failures: list[GitHubError | ReportFailure] = []
     for index, user in enumerate(users, start=1):
         pulled = months_to_pull(history, user, labels)
         print(f"Querying GitHub for {user} ({index} of {len(users)}): {len(pulled)} month(s).", file=sys.stderr)
         try:
             activity = collect_activity(client, org, user, request.months, today, pulled)
         except GitHubError as exc:
-            raise GitHubError(f"{user}: {exc}", kind=exc.kind) from exc
+            failure = GitHubError(f"{user}: {exc}", kind=exc.kind)
+            if history_path is None:
+                raise failure from exc
+            failures.append(failure)
+            print(
+                f"The searches for {user} failed; their months are not recorded, and the run goes on.", file=sys.stderr
+            )
+            continue
         rows.update(_rows_of(activity, user, pulled, labels[-1], _captured_at(now)))
         warnings += _cap_warnings(activity.capped, f"for {user}, ")
-    if history_path is not None:
-        try:
-            replace_text(history_path, render_history(rows))
-        except OSError as exc:
-            raise ReportFailure(f"History file {history_path} cannot be written: {exc}", "history") from exc
+        if history_path is not None:
+            try:
+                replace_text(history_path, render_history(rows))
+            except OSError as exc:
+                written = ReportFailure(f"History file {history_path} cannot be written: {exc}", "history")
+                raise UsersFailed([*failures, written]) from exc
+            print(f"Recorded {user}'s months in {history_path}.", file=sys.stderr)
+    if failures:
+        raise UsersFailed(failures)
     return Comparison(org, users, labels, request.metric, rows, warnings, history_path is not None)
 
 
@@ -1141,6 +1167,11 @@ def _distinct(logins: list[str]) -> list[str]:
     return distinct
 
 
+def _failed_line(failure: GitHubError | ReportFailure) -> str:
+    """The FAILED line of one failure. Its reason can carry gh's multi-line stderr; the line stays one line."""
+    return single_line(f"FAILED {flat_text(str(failure))} [{failure.kind}]")
+
+
 def write_report(report: str) -> None:
     """Write the Markdown report the skill shows the user as it is."""
     sys.stdout.write(report)
@@ -1180,8 +1211,11 @@ def main(
             now,
         )
     except (GitHubError, ReportFailure) as exc:
-        # The reason can carry gh's multi-line stderr; the FAILED line stays one line.
-        print(single_line(f"FAILED {flat_text(str(exc))} [{exc.kind}]"))
+        print(_failed_line(exc))
+        return 1
+    except UsersFailed as exc:
+        for failure in exc.failures:
+            print(_failed_line(failure))
         return 1
     write_report(render_comparison(comparison, current))
     return 0
