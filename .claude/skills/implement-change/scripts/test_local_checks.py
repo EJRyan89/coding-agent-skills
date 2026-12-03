@@ -595,7 +595,7 @@ class StatementSweepTests(ClonedRepository):
 
     def test_a_statement_no_swept_file_holds_prints_none_and_passes(self) -> None:
         self.based({"tools/lonely.py": "def lonely_helper():\n    return 0\n"})
-        self.write("tools/lonely.py", "def lonely_helpers():\n    return 0\n")
+        self.write("tools/lonely.py", "def solo_helper():\n    return 0\n")
         code, found, rest = self.statements()
         self.assertEqual((0, [], "READY"), (code, found, rest[-1]))
 
