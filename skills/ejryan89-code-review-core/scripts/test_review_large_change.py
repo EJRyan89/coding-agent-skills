@@ -326,6 +326,22 @@ class FilesApiTests(LargeChangeFixture):
             {"app/service.py": None}, review_snapshot.files_diff(self.over.list_pull_files(REPOSITORY, NUMBER).files)[1]
         )
 
+    def test_a_left_out_file_whose_path_no_reviewer_can_be_given_brings_no_count_to_the_plan(self) -> None:
+        # A path with a backslash is a coverage gap the parsed diff does not hold, so its count, past any threshold,
+        # never reaches the plan, which sizes only the files it gives a reviewer.
+        service = {key: value for key, value in FILES[1][0].items() if key != "patch"}
+        unsafe = {**service, "filename": "app\\evil.py", "additions": 900, "changes": 900, "sha": "6" * 40}
+        self.over.pages = [FILES[0], [service, unsafe]]
+        self.over.changed = 4
+        with mock.patch("review_pipeline.build_plan", wraps=build_plan) as planned:
+            self.prepare()
+        listed = review_snapshot.files_diff(self.over.list_pull_files(REPOSITORY, NUMBER).files)[1]
+        self.assertEqual({"app/service.py": 2, "app\\evil.py": 900}, listed)
+        self.assertEqual({"app/service.py": 2}, planned.call_args.kwargs["omitted"])
+        self.assertEqual(
+            ["app/service.py", "app\\evil.py"], self.json_file("request.json")["coverage"]["unavailable_sources"]
+        )
+
     def test_a_change_the_files_api_does_not_list_whole_fails_naming_the_limit_and_the_pull_request(self) -> None:
         self.over.changed = 3_512
         self.assertEqual(

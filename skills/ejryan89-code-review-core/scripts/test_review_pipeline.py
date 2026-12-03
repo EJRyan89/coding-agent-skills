@@ -4560,6 +4560,30 @@ class ProfileModelTests(PipelineFixture):
         route = lines.index("ROUTE python-review files=2")
         self.assertEqual(f"NOTE {note}", lines[route + 1])
 
+    def test_validate_reviewer_applies_the_size_effort_and_says_why_for_a_file_github_gives_no_count_for(self) -> None:
+        # The feature adds two lines to app/service.py, below the threshold, but here GitHub's files API leaves out
+        # its patch and gives no count, so the routing preview applies the size effort and names the file, as
+        # prepare's plan does. A count for a file the parsed diff does not hold is dropped, as prepare drops it.
+        self.trusted_profile("", effort="low", size_effort={"added_lines": 20, "effort": "xhigh"})
+        read = review_snapshot.read_pull_diff
+
+        def left_out(*args: Any, **kwargs: Any) -> review_snapshot.PullDiff:
+            return read(*args, **kwargs)._replace(omitted={"app/service.py": None, "app/elsewhere.py": 500})
+
+        with mock.patch.object(review_reviewer_setup, "read_pull_diff", side_effect=left_out) as reader:
+            code, out, err = self.run_main("validate-reviewer", "--repository", REPOSITORY, "--pull", "12")
+        self.assertEqual(0, code, err)
+        reader.assert_called_once()
+        lines = out.splitlines()
+        route = lines.index("ROUTE python-review files=1 effort=xhigh")
+        self.assertEqual(
+            "NOTE python-review's size effort could not be judged: GitHub's files API gives neither the patch nor a "
+            'count of the added lines of "app/service.py", so its size effort, xhigh, applies as if its threshold were '
+            "passed",
+            lines[route + 1],
+        )
+        self.assertEqual(1, sum(line.startswith("NOTE ") for line in lines), lines)
+
     def test_the_manifest_model_and_effort_win_for_that_specialist(self) -> None:
         # Settings for one specialist beat general ones: the manifest's model beats the profile's, and its effort
         # beats the configured reviewer_effort for every reviewer.
