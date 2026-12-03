@@ -791,7 +791,7 @@ The pull requests `update-pr-dashboard` holds, the AI review of each row it show
 
 #### Tracker record (`tracker`)
 
-A review of the user's, here and in the [user review](#tracker-user-review-trackeruser_reviewspull), is one with a decision, a body, or a comment that starts a thread; the review GitHub records for replies to review threads alone is not one, so a reply neither makes a pull request one the user has reviewed nor replaces their latest review.
+A review of the user's, here and in the [user review](#tracker-user-review-trackeruser_reviewspull), is one with a decision, a body, or a comment that starts a thread; the review GitHub records for replies to review threads alone is not one, so among the pull requests `collect` reads from the tracked repositories a reply neither makes a pull request one the user has reviewed nor replaces their latest review. The `reviewed-by:` search behind `collect`'s `UNTRACKED_REPOSITORY` lines is GitHub's and still counts such a reply as a review, so it can name a repository where the user only replied.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
