@@ -81,6 +81,10 @@ class ExtractionTests(unittest.TestCase):
             found(diff, {"skills/demo/scripts/run.py": 'print(f"UNFINISHED {count}")\n'}),
         )
 
+    def test_a_printed_word_of_four_letters_is_a_statement_and_one_of_three_is_not(self) -> None:
+        diff = changed("tools/sweep.py", ['-    print("DONE")', '-    print("END")'])
+        self.assertEqual([("word", "DONE", "tools/sweep.py")], found(diff))
+
     def test_a_word_printed_elsewhere_in_the_script_is_no_statement(self) -> None:
         diff = changed("tools/sweep.sh", ['-echo "FAILED $reason"', '+echo "FAILED: $reason"'])
         self.assertEqual([], found(diff, {"tools/sweep.sh": 'echo "FAILED: $reason"\n'}))
@@ -130,6 +134,19 @@ class ExtractionTests(unittest.TestCase):
     def test_a_suite_s_contents_are_left_out(self) -> None:
         diff = changed("tools/test_sweep.py", ['-    run("--dry-run")', "-def check_output_lines():"])
         self.assertEqual([], found(diff))
+
+    def test_a_suite_in_a_nested_folder_is_left_out_by_its_file_name(self) -> None:
+        self.assertEqual([], found(changed("tools/checks/test_sweep.py", ["-def check_output_lines():"])))
+
+    def test_a_script_other_than_python_declares_no_option(self) -> None:
+        diff = changed("tools/sweep.sh", ["-python -c 'parser.add_argument(\"--dry-run\")'"])
+        self.assertEqual([], found(diff))
+
+    def test_a_file_with_no_option_or_word_removed_leaves_the_next_file_s_read(self) -> None:
+        diff = changed("tools/first.py", ["-def run_check():"]) + changed("tools/second.py", ['-    print("STALE")'])
+        self.assertEqual(
+            [("identifier", "run_check", "tools/first.py"), ("word", "STALE", "tools/second.py")], found(diff)
+        )
 
     def test_a_new_text_it_cannot_read_gives_no_option_and_no_word(self) -> None:
         diff = changed(
