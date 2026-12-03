@@ -4,9 +4,10 @@ Prints the Markdown report on stdout and progress on stderr. A failure prints no
 `FAILED <reason> [<kind>]` on stdout. A group, or a history file the caller names, gets one comparison table of a
 metric instead of the per-user table. With a history, each user's months are written to it as soon as that user's
 searches succeed, and the run goes on past a user whose searches fail, printing a FAILED line for each such user at
-the end; a user who failed keeps the rows they had. Each write replaces the file whole, so a run stopped between
-users, or during a write, leaves it holding every user recorded before, never part of a write. A history that cannot
-be written stops the run. Without a history, a group stops at its first failed user.
+the end; a user who failed keeps the rows they had. A failure of the machine or the token, one RUN_STOPPING_KINDS
+names, stops the run at the user it hit instead, and so does a history that cannot be written. Each write replaces
+the file whole, so a run stopped between users, or during a write, leaves it holding every user recorded before, never
+part of a write. Without a history, a group stops at its first failed user.
 
 Exit status:
   0  the Markdown report was printed
@@ -42,6 +43,7 @@ from github_client import (
     CommandResult,
     GitHubClient,
     GitHubError,
+    GitHubErrorKind,
     Runner,
     Sleeper,
     graphql_failure,
@@ -97,6 +99,12 @@ COUNT = re.compile(r"0|[1-9][0-9]*")
 # The longest history field a refusal quotes; a longer one is named by its length.
 QUOTED_FIELD = 40
 PARTIAL = {"true": True, "false": False}
+# The failures of the machine or the token rather than of one user's searches, which every later user would meet the
+# same way, so a run with a history stops at the first: gh missing or unable to start, a token GitHub refuses, and one
+# not authorized for the organization's single sign-on. A run goes on past every other kind.
+RUN_STOPPING_KINDS: frozenset[GitHubErrorKind] = frozenset(
+    {"prerequisite", "execution", "authentication", "sso_partial"}
+)
 
 REVIEW_SEARCH_QUERY = """
 query($q: String!, $user: String!, $after: String) {
@@ -175,7 +183,8 @@ class ReportFailure(Exception):
 
 class UsersFailed(Exception):
     """The failures of a run with a history, in the order they happened: each user whose searches failed, the run
-    having gone on past them, and last, when it stopped the run, the history that could not be written."""
+    having gone on past them, and last, when one stopped the run, a failure RUN_STOPPING_KINDS names or the history
+    that could not be written."""
 
     def __init__(self, failures: list[GitHubError | ReportFailure]) -> None:
         super().__init__("; ".join(str(failure) for failure in failures))
@@ -1070,7 +1079,8 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
 
     With a history file, each user's rows are written to it as soon as that user's searches succeed, and a user whose
     searches fail is passed over, keeping the rows they had; UsersFailed names every such user once the others are
-    done, and stops the run at a write that fails. Without one, the first user who fails ends the run."""
+    done, and stops the run at a failure RUN_STOPPING_KINDS names or a write that fails. Without one, the first user
+    who fails ends the run."""
     today = now.astimezone(UTC).date()
     org, users, history_path = request.org, request.users, request.history_path
     labels = [month_label(first) for first in months_window(today, request.months)]
@@ -1086,6 +1096,8 @@ def compare(client: GitHubSearchClient, request: Request, history: History, now:
             failure = GitHubError(f"{user}: {exc}", kind=exc.kind)
             if history_path is None:
                 raise failure from exc
+            if exc.kind in RUN_STOPPING_KINDS:
+                raise UsersFailed([*failures, failure]) from exc
             failures.append(failure)
             print(
                 f"The searches for {user} failed; their months are not recorded, and the run goes on.", file=sys.stderr
