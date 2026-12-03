@@ -759,10 +759,12 @@ class TrackerTests(unittest.TestCase):
     def test_a_pull_request_is_tracked_when_the_user_authored_it_is_asked_to_review_it_or_has_reviewed_it(self) -> None:
         authored = item(number=1) | {"author": "Reviewer", "requested_reviewers": []}
         requested = item(number=2)
-        # The user has a review in each state GitHub keeps; a review comment alone leaves a COMMENTED review.
+        # The user has a review in each state GitHub keeps; a review comment that starts a thread alone leaves a
+        # COMMENTED review.
         states = ("APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED")
         reviewing = [reviewed(3 + index, state) | {"requested_reviewers": []} for index, state in enumerate(states)]
-        # Pushing commits or commenting on the conversation leaves the user no review and asks for none.
+        # Pushing commits, commenting on the conversation, or replying to a review thread, which `collect` does not take
+        # as a review, leaves the user no review and asks for none.
         unreviewed = item(number=7) | {"requested_reviewers": []}
         detector = FakeDetector({(number, USER_REVIEWED): CHANGED for number in range(3, 7)})
         items = validate_items([authored, requested, *reviewing, unreviewed])

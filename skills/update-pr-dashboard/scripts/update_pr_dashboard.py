@@ -628,8 +628,9 @@ def apply_author_names(items: list[dict[str, Any]], author_names: dict[str, str]
 
 def _relationship(item: dict[str, Any], login_key: str) -> str | None:
     """How the user relates to the item, or None when it is not theirs to track: they authored it, are asked to review
-    it, or have a review on it in any state, which a review comment alone also leaves. Pushing commits to it or
-    commenting on its conversation, which make the user one of GitHub's participants, is not reviewing it."""
+    it, or have a review on it in any state, which a review comment that starts a thread alone also leaves. Pushing
+    commits to it, commenting on its conversation, which make the user one of GitHub's participants, or replying to a
+    review thread, which GitHub records as a review that `collect` does not take as the user's, is not reviewing it."""
     if item["author"].casefold() == login_key:
         return "authored"
     if any(value.casefold() == login_key for value in item["requested_reviewers"]):

@@ -56,6 +56,30 @@ REVIEW_ID = "PRR_kwDOreview"
 # When the user's latest review was submitted, as GitHub states it, unless a test names another time: after every
 # review version a fixture writes, so the review versions are placed against it by head alone.
 SUBMITTED_AFTER_EVERY_VERSION = "2026-12-01T00:00:00Z"
+# GitHub's ID for a review it recorded for a reply to a review thread, and for the comment that reply answers.
+REPLY_ID = "PRR_kwDOreply"
+THREAD_COMMENT_ID = "PRRC_kwDOthread"
+
+
+def review_comments(*replies: bool, more: bool = False) -> dict[str, Any]:
+    """A review's comments as the collection reads them: one per entry, a reply to a review thread when it is true and
+    the start of a new thread when it is false, and `more` when GitHub has another page of them."""
+    nodes = [{"replyTo": {"id": THREAD_COMMENT_ID} if reply else None} for reply in replies]
+    return {"pageInfo": {"hasNextPage": more}, "nodes": nodes}
+
+
+def thread_reply(review_id: str = REPLY_ID, sha: str = HEAD) -> dict[str, Any]:
+    """The review GitHub records for a reply to a review thread: COMMENTED, with no body, holding only the reply."""
+    return {
+        "id": review_id,
+        "state": "COMMENTED",
+        "body": "",
+        "submittedAt": SUBMITTED_AFTER_EVERY_VERSION,
+        "commit": {"oid": sha},
+        "comments": review_comments(True),
+    }
+
+
 # Each spelling of a status override key the configuration's rule takes and the pull-request identity rule refuses:
 # an owner no GitHub login spells (a leading, trailing, or doubled hyphen, a dot, an underscore that leads, ends, or
 # repeats or comes before a hyphen, more than 39 characters) and a name GitHub refuses (only dots, more than 100).
@@ -104,14 +128,26 @@ def pull_node(number: int, **changes: Any) -> dict[str, Any]:
         "reviews": {"nodes": []},
     }
     node.update(changes)
+    # Every review of the user's GitHub holds, unless a test says there are earlier ones.
+    node["reviews"].setdefault("pageInfo", {"hasPreviousPage": False})
     for review in node["reviews"].get("nodes", []):
         # A review submitted after every fixture's review versions were written, unless a test names its time.
         review.setdefault("submittedAt", SUBMITTED_AFTER_EVERY_VERSION)
+        # A review with a body of its own and no comments, unless a test names its content.
+        review.setdefault("body", "Reviewed.")
+        review.setdefault("comments", review_comments())
     if "decidingReviews" not in changes:
         # The latest review GitHub returns is the latest deciding one when it decided, as the collection reads them.
         deciding = [{"state": review["state"]} for review in node["reviews"]["nodes"] if review["state"] != "COMMENTED"]
         node["decidingReviews"] = {"nodes": deciding[-1:]}
     return node
+
+
+def comment_page(*replies: bool, cursor: str | None = None) -> str:
+    """One page of a review's comments, as the follow-up query reads it, each a reply to a review thread or not."""
+    comments = review_comments(*replies, more=cursor is not None)
+    comments["pageInfo"]["endCursor"] = cursor
+    return json.dumps({"data": {"node": {"comments": comments}}})
 
 
 def connection_page(connection: str, nodes: list[dict[str, Any]], cursor: str | None = None) -> str:
@@ -157,6 +193,9 @@ class FakeGitHub:
         # stderr a connection's follow-up fails with.
         self.connection_pages: dict[tuple[str, int, str], list[str]] = {}
         self.connection_failures: dict[tuple[str, int, str], str] = {}
+        # The pages of one review's comments, by the review's ID, and the error stderr reading them fails with.
+        self.comment_pages: dict[str, list[str]] = {}
+        self.comment_failures: dict[str, str] = {}
         # The exit code and stderr of a failed authenticated-user lookup.
         self.user_failure: tuple[int, str] | None = None
         self.comparisons: dict[tuple[str, str], str] = {}
@@ -171,25 +210,34 @@ class FakeGitHub:
         self.search_failure: str | None = None
         self.calls: list[list[str]] = []
 
+    def graphql(self, arguments: list[str]) -> CommandResult:
+        """The page one GraphQL call asks for, by its variables, or its failure."""
+        fields = dict(value.split("=", 1) for value in arguments[4::2])
+        repository = f"{fields.get('owner')}/{fields.get('name')}"
+        index = int(fields["after"].removeprefix("cursor-")) if "after" in fields else 0
+        if "q" in fields:
+            if self.search_failure is not None:
+                return CommandResult(1, "", self.search_failure)
+            return CommandResult(0, self.searches.get(fields["q"], [search_page([])])[index], "")
+        if "id" in fields:
+            if fields["id"] in self.comment_failures:
+                return CommandResult(1, "", self.comment_failures[fields["id"]])
+            return CommandResult(0, self.comment_pages[fields["id"]][index], "")
+        if "number" in fields:
+            connection = "reviews" if "reviews(" in fields["query"] else "reviewRequests"
+            key = (repository, int(fields["number"]), connection)
+            if key in self.connection_failures:
+                return CommandResult(1, "", self.connection_failures[key])
+            return CommandResult(0, self.connection_pages[key][index], "")
+        if repository in self.failures:
+            return CommandResult(1, "", self.failures[repository][1])
+        return CommandResult(0, self.pages[repository][index], "")
+
     def __call__(self, arguments: Sequence[str]) -> CommandResult:
         arguments = list(arguments)
         self.calls.append(arguments)
         if arguments[:3] == ["gh", "api", "graphql"]:
-            fields = dict(value.split("=", 1) for value in arguments[4::2])
-            repository = f"{fields.get('owner')}/{fields.get('name')}"
-            index = int(fields["after"].removeprefix("cursor-")) if "after" in fields else 0
-            if "q" in fields:
-                if self.search_failure is not None:
-                    return CommandResult(1, "", self.search_failure)
-                return CommandResult(0, self.searches.get(fields["q"], [search_page([])])[index], "")
-            if "number" in fields:
-                key = (repository, int(fields["number"]), "reviewRequests")
-                if key in self.connection_failures:
-                    return CommandResult(1, "", self.connection_failures[key])
-                return CommandResult(0, self.connection_pages[key][index], "")
-            if repository in self.failures:
-                return CommandResult(1, "", self.failures[repository][1])
-            return CommandResult(0, self.pages[repository][index], "")
+            return self.graphql(arguments)
         if arguments[-1] == "user":
             if self.user_failure is not None:
                 return CommandResult(self.user_failure[0], "", self.user_failure[1])
@@ -800,6 +848,273 @@ class CollectTests(TrackerPipelineFixture):
             "UNTRACKED_CHECK_FAILED HTTP 422: Validation Failed the users cannot be searched", out.splitlines()
         )
         self.assertTrue(out.splitlines()[-1].startswith("FAILED 1 of 2 repositories"), out)
+
+
+class ThreadReplyTests(TrackerPipelineFixture):
+    """GitHub records a reply to a review thread as a COMMENTED review with no body that holds only the reply. Such a
+    review is not the user's review of the pull request: the user's review is their latest one with a decision, a
+    body, or a comment that starts a thread, read from every review of theirs when the latest one is not."""
+
+    def collected(self, *nodes: dict[str, Any]) -> list[dict[str, Any]]:
+        self.github.pages = {"example/one": [page(list(nodes))], "example/two": [page([])]}
+        code, out, err = self.run_main("collect", "--repository", "example/one", "--output", str(self.input))
+        self.assertEqual((0, ""), (code, err), out)
+        return cast(list[dict[str, Any]], json.loads(self.input.read_text(encoding="utf-8")))
+
+    def refused(self, *nodes: dict[str, Any]) -> str:
+        """The collect output for `nodes`, which must fail example/one and write no input."""
+        self.github.pages = {"example/one": [page(list(nodes))], "example/two": [page([])]}
+        code, out, err = self.run_main("collect", "--repository", "example/one", "--output", str(self.input))
+        self.assertEqual((1, ""), (code, err), out)
+        self.assertFalse(self.input.exists())
+        return out
+
+    def follow_ups(self) -> list[list[str]]:
+        """The gh calls that read one pull request's reviews again."""
+        return [call for call in self.github.calls if "number=1" in call]
+
+    @staticmethod
+    def user_review(item: dict[str, Any]) -> tuple[Any, ...]:
+        return item["user_review_state"], item["user_review_sha"], item["user_review_id"], item["user_review_decision"]
+
+    @staticmethod
+    def review(state: str, body: str, comments: dict[str, Any], review_id: str = REVIEW_ID) -> dict[str, Any]:
+        return {
+            "id": review_id,
+            "state": state,
+            "body": body,
+            "submittedAt": "2026-11-01T00:00:00Z",
+            "commit": {"oid": USER_REVIEWED},
+            "comments": comments,
+        }
+
+    def test_a_reply_alone_is_no_review_and_leaves_the_pull_request_open_to_review(self) -> None:
+        [item] = self.collected(pull_node(1, reviews={"nodes": [thread_reply()]}))
+        self.assertEqual((None, None, None, None), self.user_review(item))
+        self.assertEqual([], self.follow_ups(), "GitHub holds no earlier review of the user's")
+        code, _, err = self.run_main("update", "--input", str(self.input))
+        self.assertEqual((0, ""), (code, err))
+        content = self.dashboard.read_text(encoding="utf-8")
+        self.assertIn("### To Review (1)", content)
+        self.assertIn("| example/one | [#1 Change 1](https://github.com/example/one/pull/1) | Open |", content)
+        self.assertNotIn("Awaiting Response", content)
+        self.assertNotIn("Reviewed with Comments", content)
+        self.assertEqual({}, json.loads(self.record.read_text(encoding="utf-8"))["user_reviews"])
+
+    def test_a_reply_after_a_review_leaves_that_review_the_user_s(self) -> None:
+        cases = {
+            "COMMENTED": None,
+            "CHANGES_REQUESTED": "CHANGES_REQUESTED",
+            "APPROVED": "APPROVED",
+            "DISMISSED": "DISMISSED",
+        }
+        for state, decision in cases.items():
+            with self.subTest(state=state):
+                self.github.calls.clear()
+                earlier = self.review(state, "Two questions.", review_comments(False))
+                deciding = {"nodes": [{"state": decision}] if decision else []}
+                node = pull_node(
+                    1,
+                    reviews={"pageInfo": {"hasPreviousPage": True}, "nodes": [thread_reply()]},
+                    decidingReviews=deciding,
+                )
+                # Every review of the user's, two pages of them, the reply the latest.
+                self.github.connection_pages[("example/one", 1, "reviews")] = [
+                    connection_page("reviews", [earlier], "cursor-1"),
+                    connection_page("reviews", [thread_reply()]),
+                ]
+                [item] = self.collected(node)
+                self.assertEqual((state, USER_REVIEWED, REVIEW_ID, decision), self.user_review(item))
+                follow_ups = self.follow_ups()
+                self.assertEqual(2, len(follow_ups), "both pages of the user's reviews")
+                for call in follow_ups:
+                    self.assertIn("login=reviewer", call)
+                    self.assertEqual("-F", call[call.index("number=1") - 1], "the number is typed")
+
+    def test_replies_after_no_review_leave_no_review(self) -> None:
+        node = pull_node(1, reviews={"pageInfo": {"hasPreviousPage": True}, "nodes": [thread_reply("PRR_kwDOlast")]})
+        self.github.connection_pages[("example/one", 1, "reviews")] = [
+            connection_page("reviews", [thread_reply(), thread_reply("PRR_kwDOlast")])
+        ]
+        [item] = self.collected(node)
+        self.assertEqual((None, None, None, None), self.user_review(item))
+        self.assertEqual(1, len(self.follow_ups()))
+
+    def test_a_commented_review_with_content_of_its_own_counts_without_reading_earlier_reviews(self) -> None:
+        cases = {
+            "a comment that starts a thread, as a single comment on a line leaves": ("", review_comments(False)),
+            "a reply and a comment that starts a thread": ("", review_comments(True, False)),
+            "a body beside a reply": ("Looks right.", review_comments(True)),
+            "a body alone": ("Looks right.", review_comments()),
+        }
+        for name, (body, comments) in cases.items():
+            with self.subTest(name):
+                self.github.calls.clear()
+                review = self.review("COMMENTED", body, comments)
+                node = pull_node(1, reviews={"pageInfo": {"hasPreviousPage": True}, "nodes": [review]})
+                [item] = self.collected(node)
+                self.assertEqual(("COMMENTED", USER_REVIEWED, REVIEW_ID, None), self.user_review(item))
+                self.assertEqual([], self.follow_ups())
+
+    def test_a_decision_holding_only_a_reply_counts(self) -> None:
+        for state in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            with self.subTest(state=state):
+                self.github.calls.clear()
+                review = self.review(state, "", review_comments(True))
+                node = pull_node(1, reviews={"pageInfo": {"hasPreviousPage": True}, "nodes": [review]})
+                [item] = self.collected(node)
+                self.assertEqual((state, USER_REVIEWED, REVIEW_ID, state), self.user_review(item))
+                self.assertEqual([], self.follow_ups())
+
+    def test_a_commented_review_with_a_blank_body_and_no_comment_that_starts_a_thread_is_no_review(self) -> None:
+        cases = {
+            "no comments, as a reply deleted later leaves": ("", review_comments()),
+            "a blank body beside a reply": (" \n", review_comments(True)),
+            "replies alone": ("", review_comments(True, True)),
+        }
+        for name, (body, comments) in cases.items():
+            with self.subTest(name):
+                self.github.calls.clear()
+                [item] = self.collected(pull_node(1, reviews={"nodes": [self.review("COMMENTED", body, comments)]}))
+                self.assertEqual((None, None, None, None), self.user_review(item))
+
+    def test_a_review_whose_first_comments_are_all_replies_is_read_with_more_of_them(self) -> None:
+        first = self.review("COMMENTED", "", review_comments(*[True] * 10, more=True))
+        node = pull_node(1, reviews={"nodes": [first]})
+        whole = self.review("COMMENTED", "", review_comments(*[True] * 10, False))
+        self.github.connection_pages[("example/one", 1, "reviews")] = [connection_page("reviews", [whole])]
+        [item] = self.collected(node)
+        self.assertEqual(("COMMENTED", USER_REVIEWED, REVIEW_ID, None), self.user_review(item))
+        self.assertEqual(1, len(self.follow_ups()))
+
+    def crowded(self, rest: list[bool]) -> dict[str, Any]:
+        """example/one#1, whose user's latest review has no body and 100 comments read, all replies to review threads,
+        then `rest` past them, after an earlier review with a body."""
+        first = self.review("COMMENTED", "", review_comments(*[True] * 10, more=True), REPLY_ID)
+        crowded = self.review("COMMENTED", "", review_comments(*[True] * 100, more=True), REPLY_ID)
+        earlier = self.review("COMMENTED", "A question.", review_comments())
+        self.github.connection_pages[("example/one", 1, "reviews")] = [connection_page("reviews", [earlier, crowded])]
+        self.github.comment_pages[REPLY_ID] = [
+            comment_page(*[True] * 100, cursor="cursor-1"),
+            comment_page(*rest),
+        ]
+        return pull_node(1, reviews={"nodes": [first]})
+
+    def test_a_review_whose_hundred_comments_read_are_all_replies_is_read_with_every_comment(self) -> None:
+        cases = {
+            "a comment past them that starts a thread makes it the user's review": ([True, False], REPLY_ID),
+            "replies alone past them leave the earlier review the user's": ([True, True], REVIEW_ID),
+        }
+        for name, (rest, review_id) in cases.items():
+            with self.subTest(name):
+                self.github.calls.clear()
+                [item] = self.collected(self.crowded(rest))
+                self.assertEqual(("COMMENTED", USER_REVIEWED, review_id, None), self.user_review(item))
+                comment_reads = [call for call in self.github.calls if f"id={REPLY_ID}" in call]
+                self.assertEqual(2, len(comment_reads), "both pages of the crowded review's comments")
+
+    def test_a_failed_read_of_the_user_s_reviews_fails_its_repository_and_leaves_the_dashboard_as_it_was(self) -> None:
+        """What the user sees: a REPOSITORY_FAILED line naming the error and a last FAILED line, with no input written,
+        so the skill stops before the update and every row of the dashboard stays as it was."""
+        # Each read that fails: GitHub's answer to the reading of every review, then to that of a review's comments.
+        failures: dict[str, tuple[dict[tuple[str, int, str], str], dict[str, str]]] = {
+            "every review": ({("example/one", 1, "reviews"): "HTTP 404: Not Found"}, {}),
+            "a review's comments": ({}, {REPLY_ID: "HTTP 404: Not Found"}),
+        }
+        before = self.dashboard.read_text(encoding="utf-8")
+        for name, (connection_failures, comment_failures) in failures.items():
+            with self.subTest(name):
+                self.github.connection_failures = connection_failures
+                self.github.comment_failures = comment_failures
+                lines = self.refused(self.crowded([False])).splitlines()
+                self.assertTrue(lines[0].startswith("REPOSITORY_FAILED example/one HTTP 404: Not Found"), lines)
+                self.assertTrue(lines[-1].startswith("FAILED 1 of 1 repositories"), lines)
+                self.assertEqual(before, self.dashboard.read_text(encoding="utf-8"))
+
+    def test_a_review_of_an_unexpected_shape_among_every_review_fails_its_repository(self) -> None:
+        cases: dict[str, tuple[dict[str, Any], str]] = {
+            "a review without its body": (
+                {k: v for k, v in thread_reply().items() if k != "body"},
+                "example/one pull-request data has an unexpected shape",
+            ),
+            "a crowded review without an ID to read its comments by": (
+                {**self.review("COMMENTED", "", review_comments(True, more=True)), "id": None},
+                "example/one#1 has a review of the user's whose comments read are all replies to review threads",
+            ),
+        }
+        for name, (review, message) in cases.items():
+            with self.subTest(name):
+                self.github.calls.clear()
+                self.github.connection_pages[("example/one", 1, "reviews")] = [connection_page("reviews", [review])]
+                node = pull_node(1, reviews={"pageInfo": {"hasPreviousPage": True}, "nodes": [thread_reply()]})
+                self.assertIn(f"REPOSITORY_FAILED example/one {message}", self.refused(node))
+                self.assertEqual([], [call for call in self.github.calls if any(a.startswith("id=") for a in call)])
+
+    def test_a_pull_request_only_replied_on_and_never_asked_for_review_drops_off_the_dashboard(self) -> None:
+        """A tracking change of this fix: a reply was a review before, which kept such a pull request on the dashboard
+        under Awaiting Response; now it is not the user's to track."""
+        unrequested = {"pageInfo": {"hasNextPage": False}, "nodes": []}
+        node = pull_node(1, reviewRequests=unrequested, reviews={"nodes": [thread_reply()]})
+        self.track("example/one#1")
+        self.collected(node)
+        code, out, err = self.run_main("update", "--input", str(self.input))
+        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(f"UPDATED {self.dashboard} rows=0", out.splitlines()[0])
+        record = json.loads(self.record.read_text(encoding="utf-8"))
+        self.assertEqual(([], {}), (record["pulls"], record["user_reviews"]))
+
+    def test_a_review_without_its_body_comments_or_reply_links_fails_its_repository(self) -> None:
+        def without(*path: str | int) -> dict[str, Any]:
+            node = pull_node(1, reviews={"pageInfo": {"hasPreviousPage": True}, "nodes": [thread_reply()]})
+            parent: Any = node["reviews"]
+            for key in path[:-1]:
+                parent = parent[key]
+            del parent[path[-1]]
+            return node
+
+        for path in (
+            ("pageInfo",),
+            ("pageInfo", "hasPreviousPage"),
+            ("nodes", 0, "body"),
+            ("nodes", 0, "comments"),
+            ("nodes", 0, "comments", "pageInfo"),
+            ("nodes", 0, "comments", "nodes", 0, "replyTo"),
+        ):
+            with self.subTest(path=path):
+                self.github.calls.clear()
+                out = self.refused(without(*path))
+                self.assertIn(
+                    "REPOSITORY_FAILED example/one example/one pull-request data has an unexpected shape", out
+                )
+                self.assertEqual([], self.follow_ups())
+
+    def test_a_decision_without_its_body_or_comments_fails_its_repository(self) -> None:
+        for field in ("body", "comments"):
+            with self.subTest(field=field):
+                node = pull_node(1, reviews={"nodes": [self.review("APPROVED", "Ship it.", review_comments())]})
+                del node["reviews"]["nodes"][0][field]
+                out = self.refused(node)
+                self.assertIn("pull-request data has an unexpected shape", out)
+
+    def test_reviews_read_in_part_are_refused_rather_than_taken_as_no_review(self) -> None:
+        cases = {
+            "earlier reviews left unread": (
+                {"pageInfo": {"hasPreviousPage": True}, "nodes": [thread_reply()]},
+                "has reviews of the user's earlier than those read",
+            ),
+            "comments left unread": (
+                {
+                    "pageInfo": {"hasPreviousPage": False},
+                    "nodes": [self.review("COMMENTED", "", review_comments(True, more=True))],
+                },
+                "has a review of the user's whose comments read are all replies to review threads and that has more",
+            ),
+        }
+        for name, (reviews, message) in cases.items():
+            with self.subTest(name):
+                node = pull_node(1, reviews=reviews)
+                with self.assertRaisesRegex(tp.CollectionError, f"^example/one#1 {message}"):
+                    tp.tracker_item("example/one", node, self.archive)
 
 
 class ExitContractTests(TrackerPipelineFixture):
@@ -1445,14 +1760,19 @@ class UpdateTests(TrackerPipelineFixture):
         # GitHub lists the user among the participants of a pull request they only pushed a commit to.
         participant = {"pageInfo": {"hasNextPage": False}, "nodes": [{"login": "ada"}, {"login": "reviewer"}]}
         committed = pull_node(1, reviewRequests=unrequested, participants=participant)
-        # A review comment alone leaves a COMMENTED review.
+        # A review comment alone, one that starts a thread, leaves a COMMENTED review with no body.
+        alone = {"body": "", "comments": review_comments(False)}
         commented = pull_node(
             2,
             reviewRequests=unrequested,
             participants=participant,
-            reviews={"nodes": [{"id": REVIEW_ID, "state": "COMMENTED", "commit": {"oid": USER_REVIEWED}}]},
+            reviews={"nodes": [{"id": REVIEW_ID, "state": "COMMENTED", "commit": {"oid": USER_REVIEWED}, **alone}]},
         )
-        self.github.pages = {"example/one": [page([committed, commented])], "example/two": [page([])]}
+        # A reply to a review thread alone leaves one too, which is not reviewing the pull request.
+        replied = pull_node(
+            3, reviewRequests=unrequested, participants=participant, reviews={"nodes": [thread_reply()]}
+        )
+        self.github.pages = {"example/one": [page([committed, commented, replied])], "example/two": [page([])]}
         code, _, err = self.run_main("collect", "--output", str(self.input))
         self.assertEqual((0, ""), (code, err))
         code, out, err = self.run_main("update", "--input", str(self.input), "--candidates")
