@@ -10,6 +10,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
@@ -115,18 +116,20 @@ EMPTY_BLOBS = frozenset(
 
 class PullDiff(NamedTuple):
     """A pull request's diff, how many undecodable bytes in it became U+FFFD, where it came from when GitHub's diff
-    endpoint refused it, and the changed files whose patch GitHub's files API left out."""
+    endpoint refused it, and the changed files whose patch GitHub's files API left out, each with the lines GitHub
+    counts it adding, or None where GitHub gives no count."""
 
     text: str
     undecodable: int
     fallback: DiffFallback | None = None
-    omitted: tuple[str, ...] = ()
+    omitted: Mapping[str, int | None] = MappingProxyType({})
 
 
 class ChangeRead(NamedTuple):
     """What prepare reads of a pull request's change: the parsed diff, its changed paths, the changed paths whose
-    change no reviewer can be given whole (each noted), their patch fingerprints, the open review comments, and where
-    the diff came from when GitHub's diff endpoint refused it."""
+    change no reviewer can be given whole (each noted), their patch fingerprints, the open review comments, where
+    the diff came from when GitHub's diff endpoint refused it, and the changed files whose patch GitHub's files API
+    left out, each with the lines GitHub counts it adding, or None, which the plan sizes a role's effort with."""
 
     parsed: dict[str, dict[str, Any]]
     changed: list[str]
@@ -134,6 +137,7 @@ class ChangeRead(NamedTuple):
     patches: dict[str, dict[str, Any]]
     comments: list[Comment]
     fallback: DiffFallback | None
+    omitted: Mapping[str, int | None] = MappingProxyType({})
 
 
 def _moved(selector: str, name: str, was: str, now: str) -> PipelineError:
@@ -202,16 +206,18 @@ def _checkout_diff(
     return replace_undecodable(raw.decode("utf-8", "surrogateescape"))
 
 
-def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, tuple[str, ...]]:
+def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | None]]:
     """A unified diff of the files GitHub's files API lists, as git writes one, and the files that change lines but
-    whose patch GitHub left out, as it does for a diff too large to show.
+    whose patch GitHub left out, as it does for a diff too large to show, each with the lines GitHub counts it adding,
+    or None where the listing gives no count. Such a file's block is git's header alone, so it adds no line to the
+    diff, and the count is the only measure of its size.
 
     The listing names no file mode, so an added or a deleted file's block names 100644, and no base blob, so a
     block names none. A file with no patch and no changed line is binary, an empty file, a rename, or a mode change:
     its block is git's header alone, with git's binary line for an added, deleted, or modified file that is not empty.
     """
     blocks: list[str] = []
-    omitted: list[str] = []
+    omitted: dict[str, int | None] = {}
     for entry in files:
         new, status, patch = entry["filename"], entry["status"], entry["patch"]
         old = entry["previous_filename"] or new
@@ -228,11 +234,11 @@ def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, tuple[str, ...]]:
                 [f"--- {header_text(before)}", f"+++ {header_text(after)}", *patch.removesuffix("\n").split("\n")]
             )
         elif entry["changes"]:
-            omitted.append(new)
+            omitted[new] = entry["additions"]
         elif status in ("added", "removed", "modified") and entry["sha"] not in EMPTY_BLOBS:
             lines.append(f"Binary files {_binary_side(before)} and {_binary_side(after)} differ")
         blocks.append("\n".join(lines) + "\n")
-    return "".join(blocks), tuple(omitted)
+    return "".join(blocks), omitted
 
 
 def describe_fallback(fallback: DiffFallback) -> str:
@@ -269,7 +275,8 @@ def _fetch_diff(
             raise _moved(selector, name, pull[key], current[key])
     parsed, changed, gaps, patches = _write_diff(selector, diff, diff_path, notes)
     comments = services.github.list_open_review_threads(repository, number)
-    return ChangeRead(parsed, changed, gaps, patches, comments, diff.fallback)
+    omitted = {path: count for path, count in diff.omitted.items() if path in parsed}
+    return ChangeRead(parsed, changed, gaps, patches, comments, diff.fallback, omitted)
 
 
 def _write_diff(

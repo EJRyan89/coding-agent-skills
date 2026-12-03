@@ -54,6 +54,7 @@ FILES = [
             "filename": "CLAUDE.md",
             "status": "added",
             "changes": 1,
+            "additions": 1,
             "sha": "1" * 40,
             "patch": "@@ -0,0 +1 @@\n+Project notes",
         },
@@ -61,6 +62,7 @@ FILES = [
             "filename": "app/cache",
             "status": "added",
             "changes": 1,
+            "additions": 1,
             "sha": "2" * 40,
             "patch": "@@ -0,0 +1 @@\n+/opt/tool/cache\n\\ No newline at end of file",
         },
@@ -70,6 +72,7 @@ FILES = [
             "filename": "app/service.py",
             "status": "modified",
             "changes": 2,
+            "additions": 2,
             "sha": "4" * 40,
             "patch": (
                 "@@ -1,2 +1,4 @@\n def total(items):\n+    if not items:\n+        return 0\n     return sum(items)"
@@ -287,7 +290,10 @@ class FilesApiTests(LargeChangeFixture):
     def test_a_changed_file_github_gives_no_patch_for_is_a_coverage_gap_and_noted(self) -> None:
         service = {key: value for key, value in FILES[1][0].items() if key != "patch"}
         self.over.pages = [FILES[0], [service]]
-        result, _ = self.prepare()
+        with mock.patch.object(rp, "build_plan", wraps=rp.build_plan) as planned:
+            result, _ = self.prepare()
+        # The lines GitHub counts for the file reach the plan, which sizes a specialist's effort with them.
+        self.assertEqual({"app/service.py": 2}, planned.call_args.kwargs["omitted"])
         self.assertIn(
             "diff --git a/app/service.py b/app/service.py\n", (self.run_dir / "diff.patch").read_text(encoding="utf-8")
         )
@@ -303,6 +309,21 @@ class FilesApiTests(LargeChangeFixture):
                 LINK_NOTE,
             ],
             result["notes"],
+        )
+
+    def test_a_file_github_gives_neither_a_patch_nor_a_count_for_reaches_the_plan_with_no_count(self) -> None:
+        # The plan, given no count, applies a size effort the file could pass, with a note, never counting it as no
+        # lines added; a file GitHub patches, or one changing no line, is not given to it.
+        service = {key: value for key, value in FILES[1][0].items() if key not in ("patch", "additions")}
+        logo = {"filename": "assets/logo.png", "status": "added", "changes": 0, "sha": "5" * 40}
+        self.over.pages = [[*FILES[0], logo], [service]]
+        self.over.changed = 4
+        self.tarball.members = [*MEMBERS, ("assets/logo.png", b"\x89PNG\0data", "file")]
+        with mock.patch.object(rp, "build_plan", wraps=rp.build_plan) as planned:
+            self.prepare()
+        self.assertEqual({"app/service.py": None}, planned.call_args.kwargs["omitted"])
+        self.assertEqual(
+            {"app/service.py": None}, review_snapshot.files_diff(self.over.list_pull_files(REPOSITORY, NUMBER).files)[1]
         )
 
     def test_a_change_the_files_api_does_not_list_whole_fails_naming_the_limit_and_the_pull_request(self) -> None:

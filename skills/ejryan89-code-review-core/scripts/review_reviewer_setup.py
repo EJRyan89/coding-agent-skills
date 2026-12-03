@@ -709,17 +709,16 @@ def _routing_lines(
         model = None if model == "inherit" else model
         # The effort a Workflow agent would start on, as `workflow` resolves it, raised as prepare raises it for a
         # change its size effort names; null leaves the session's.
+        raised, unjudged = size_effort(specialists[identity], files, routing.diff)
         effort, effort_note = raised_effort(
-            identity,
-            specialists[identity].get("effort") or routing.default_effort,
-            size_effort(specialists[identity], files, routing.diff),
+            identity, specialists[identity].get("effort") or routing.default_effort, raised
         )
         lines.append(
             f"ROUTE {identity} files={len(files)}"
             + (f" model={model}" if model else "")
             + (f" effort={effort}" if effort else "")
         )
-        lines.extend(f"NOTE {text}" for text in (note, effort_note) if text)
+        lines.extend(f"NOTE {text}" for text in (note, unjudged, effort_note) if text)
     design = design_files(manifest, routing.diff)
     if design:
         lines.append(

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, cast
 from unittest import mock
@@ -370,7 +371,9 @@ class ManifestTests(unittest.TestCase):
             specialist: dict[str, Any] = {"id": "csharp-review"}
             if size_effort is not None:
                 specialist["size_effort"] = size_effort
-            return rs.size_effort(specialist, files, diff)
+            raised, note = rs.size_effort(specialist, files, diff)
+            self.assertIsNone(note, "every count is known")
+            return raised
 
         lines = {"added_lines": 17, "effort": "high"}
         self.assertIsNone(effort(lines, ["src/a.cs", "src/New.cs"]))
@@ -385,6 +388,71 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual("max", effort(either, ["src/New.cs"]))
         self.assertIsNone(effort(either, ["src/a.cs", "src/Big.cs"]))
         self.assertIsNone(effort(None, ["src/a.cs", "src/New.cs", "src/Big.cs"]))
+
+    def test_a_file_whose_patch_github_left_out_counts_the_lines_github_counts_or_applies_the_size_effort(
+        self,
+    ) -> None:
+        # GitHub's files API leaves a too-large file's patch out, so its block is a header alone, adding no line, but
+        # counts its added lines; those count toward both thresholds. Where it gives no count, a threshold the file
+        # could pass cannot be judged, so the size effort applies and a note says why.
+        diff = rs.parse_unified_diff(
+            "diff --git a/src/a.cs b/src/a.cs\n--- a/src/a.cs\n+++ b/src/a.cs\n@@ -1,0 +1,2 @@\n+one\n+two\n"
+            "diff --git a/src/Huge.cs b/src/Huge.cs\nnew file mode 100644\n"
+            "diff --git a/src/Old.cs b/src/Old.cs\n"
+        )
+        self.assertEqual([2, 0, 0], [len(entry["added"]) for entry in diff.values()])
+        files = ["src/a.cs", "src/Huge.cs", "src/Old.cs"]
+
+        def judged(size: dict[str, Any] | None, omitted: Mapping[str, int | None]) -> tuple[str | None, str | None]:
+            specialist: dict[str, Any] = {"id": "csharp-review"}
+            if size is not None:
+                specialist["size_effort"] = size
+            raised: tuple[str | None, str | None] = rs.size_effort(specialist, files, diff, omitted)
+            return raised
+
+        counted = {"src/Huge.cs": 5000, "src/Old.cs": 40}
+        self.assertEqual(("high", None), judged({"new_file_lines": 150, "effort": "high"}, counted))
+        self.assertEqual((None, None), judged({"new_file_lines": 5000, "effort": "high"}, counted))
+        self.assertEqual(("xhigh", None), judged({"added_lines": 5041, "effort": "xhigh"}, counted))
+        self.assertEqual((None, None), judged({"added_lines": 5042, "effort": "xhigh"}, counted))
+        self.assertEqual(
+            (None, None),
+            judged({"new_file_lines": 30, "effort": "high"}, {"src/Huge.cs": 0, "src/Old.cs": 40}),
+            "a modified file is no new file, however much GitHub counts it adding",
+        )
+        # An omitted file outside the role's files counts for nothing.
+        self.assertEqual((None, None), judged({"added_lines": 2, "effort": "high"}, {"src/Other.cs": 5000}))
+        self.assertEqual((None, None), judged(None, {"src/Huge.cs": None}))
+
+        def unjudged(*paths: str) -> str:
+            named = ", ".join(f'"{path}"' for path in paths)
+            return (
+                "csharp-review's size effort could not be judged: GitHub's files API gives neither the patch nor a "
+                f"count of the added lines of {named}, so its size effort, high, applies as if its threshold were "
+                "passed"
+            )
+
+        # No count: whichever threshold the file could pass applies the size effort, with the note.
+        self.assertEqual(
+            ("high", unjudged("src/Huge.cs")),
+            judged({"new_file_lines": 150, "effort": "high"}, {"src/Huge.cs": None, "src/Old.cs": 40}),
+        )
+        self.assertEqual(
+            ("high", unjudged("src/Huge.cs", "src/Old.cs")),
+            judged({"added_lines": 150, "effort": "high"}, {"src/Huge.cs": None, "src/Old.cs": None}),
+        )
+        # A modified file with no count cannot pass new_file_lines, so the threshold is judged without it.
+        self.assertEqual(
+            (None, None), judged({"new_file_lines": 150, "effort": "high"}, {"src/Huge.cs": 3, "src/Old.cs": None})
+        )
+        # A threshold the counted lines already pass is judged, so no note is needed.
+        self.assertEqual(
+            ("high", None), judged({"added_lines": 1, "effort": "high"}, {"src/Huge.cs": None, "src/Old.cs": 40})
+        )
+        self.assertEqual(
+            ("high", None),
+            judged({"added_lines": 1, "new_file_lines": 150, "effort": "high"}, {"src/Huge.cs": None}),
+        )
 
     def test_a_size_effort_raises_a_named_effort_and_is_left_out_where_none_is_named(self) -> None:
         # A size effort only raises: it never lowers a base, and with no base, the session's effort, which no setting

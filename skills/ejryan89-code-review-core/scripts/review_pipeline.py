@@ -46,7 +46,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -427,6 +427,15 @@ class ReviewerDefaults(NamedTuple):
     languages: Sequence[Language] = ()
 
 
+class PlanChange(NamedTuple):
+    """What the plan is given of the change beside its diff: the files a re-review reviews in full, None for every
+    file, and each changed file whose patch GitHub's files API left out, with the lines GitHub counts it adding, or
+    None where it gives no count, which a specialist's size effort counts."""
+
+    review_files: set[str] | None
+    omitted: Mapping[str, int | None]
+
+
 def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
     """The configured `language_guidance_root` with its links followed, refused when it is, holds, or lies in the run,
     whose snapshot holds what the pull request's author wrote, the review archive, or its configured mirror: a
@@ -475,7 +484,7 @@ def _write_roles(
     links: dict[str, tuple[int, str] | None],
     checkout: Path | None,
     manifest: dict[str, Any],
-    review_files: set[str] | None,
+    change: PlanChange,
     notes: list[str],
     lazy: bool = False,
     document_stage: str | None = None,
@@ -490,7 +499,8 @@ def _write_roles(
     read, and the closing issues' file is restricted to the roles given it, which the reviewer guard holds them to
     when it is `guarded`; when it is not, a note says so. `closing_issues` writes them into the request, which the
     plan calls only when it routes a role given them. A role its size effort raises starts at the higher of that and
-    its specialist's effort, else the configuration's `reviewer_effort` that `defaults` gives. Each role is given the
+    its specialist's effort, else the configuration's `reviewer_effort` that `defaults` gives, sized by the lines of
+    its files, those `change` gives for a file whose patch GitHub's files API left out included. Each role is given the
     languages of `defaults` whose patterns match its files, of those its scope applies, and the language guidance the
     prompts embed is returned last, by reference, with each file's path and hash; an entrypoint reviewer is given
     none. Each retry `check` may hand a role out for gets a prompt of its own, naming a result file of its own, which
@@ -539,12 +549,13 @@ def _write_roles(
         self_check=lambda identity: self_check_command(run, identity),
         snapshot=manifest,
         local_checkout=checkout,
-        review_files=review_files,
+        review_files=change.review_files,
         source_commands=lambda identity: _source_commands(run, identity, script, lazy),
         document_stage=document_stage,
         closing_issues=closing_issues,
         languages=defaults.languages,
         retries=retries,
+        omitted=change.omitted,
     )
     roles: list[RunRole] = []
     for planned in plan["roles"]:
@@ -865,7 +876,7 @@ def _prepare_run(
         (run if run_directory is None else run_directory).mkdir(parents=True, exist_ok=True)
         guidance_root = _guidance_root(config, run)
         diff_path = run / "diff.patch"
-        parsed, changed, gaps, patches, comments, fallback = review.read_diff(diff_path)
+        parsed, changed, gaps, patches, comments, fallback, omitted = review.read_diff(diff_path)
         source = run / "source"
         head = pull["headRefOid"]
         repository_path = review.source
@@ -965,7 +976,7 @@ def _prepare_run(
             links=links,
             checkout=checkout,
             manifest=manifest,
-            review_files=review_files,
+            change=PlanChange(review_files, omitted),
             notes=notes,
             lazy=lazy,
             document_stage=review.document_stage,
