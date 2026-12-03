@@ -1125,14 +1125,16 @@ def test_months_refuses_what_is_no_whole_number_in_range_with_a_message_naming_t
 
 
 class GroupGitHub(FakeGitHub):
-    """FakeGitHub for several users that also answers the token's scopes and a team's members, and fails every search
-    for the user `failing`."""
+    """FakeGitHub for several users that also answers the token's scopes and a team's members, fails every search for
+    each user `failing` names with the stderr it names, and raises KeyboardInterrupt, as a run stopped part way would
+    end, at the first search for the user `interrupted`."""
 
     def __init__(self, members: list[str] | None = None, scopes: str | None = "repo, read:org") -> None:
         super().__init__()
         self.members = members or []
         self.scopes = scopes
-        self.failing: str | None = None
+        self.failing: dict[str, str] = {}
+        self.interrupted: str | None = None
         self.endpoints: list[str] = []
         # The stderr every team-members request fails with, and each page's members when not `members` alone.
         self.team_failure: str | None = None
@@ -1151,8 +1153,12 @@ class GroupGitHub(FakeGitHub):
                 page = int(parse_qs(urlsplit(endpoint).query)["page"][0])
                 return ok([{"login": login} for login in self.member_pages[page - 1]])
             return ok([{"login": login} for login in self.members])
-        if self.failing is not None and f"author:{self.failing} " in unquote(" ".join(arguments)):
-            return failed("gh: HTTP 401: Bad credentials")
+        request = unquote(" ".join(arguments))
+        for user, stderr in self.failing.items():
+            if f"author:{user} " in request:
+                return failed(stderr)
+        if self.interrupted is not None and f"author:{self.interrupted} " in request:
+            raise KeyboardInterrupt
         return super().__call__(arguments)
 
     def add_pull_requests(self, user: str, *days: date) -> None:
@@ -1427,17 +1433,124 @@ def test_the_first_run_after_a_month_ends_pulls_it_again(tmp_path: Path) -> None
     assert query_starts(github.queries) == {"2026-06-01"}
 
 
-def test_one_users_failure_leaves_the_history_byte_identical(tmp_path: Path) -> None:
-    history = tmp_path / "activity.csv"
+# A failure of one user's searches, after which the run goes on, and one of the token, which stops it.
+PER_USER = "gh: Validation Failed (HTTP 422)"
+BAD_CREDENTIALS = "gh: HTTP 401: Bad credentials"
+TRIO = ["--org", "acme", "--user", "octo", "--user", "mona", "--user", "lisa", "--months", "3"]
+
+
+def trio_github() -> GroupGitHub:
+    """group_github with a third user, lisa, searched after mona."""
     github = group_github()
-    assert run_group([*GROUP, "--history", str(history)], github, at(TODAY))[0] == 0
+    github.add_pull_requests("lisa", date(2026, 4, 2))
+    return github
+
+
+def recorded_trio(history: Path) -> tuple[GroupGitHub, dict[str, str]]:
+    """A history of a first run of TRIO, the fake that wrote it, and its rows."""
+    github = trio_github()
+    code, stdout, _ = run_group([*TRIO, "--history", str(history)], github, at(TODAY))
+    assert code == 0, stdout
+    return github, history_lines(history)
+
+
+def test_a_failed_user_is_named_and_every_other_user_is_recorded(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    github, first = recorded_trio(history)
+    github.add_pull_requests("octo", date(2026, 5, 21))
+    github.add_pull_requests("mona", date(2026, 5, 21))
+    github.add_pull_requests("lisa", date(2026, 5, 21))
+    github.failing = {"mona": PER_USER}
+    code, stdout, stderr = run_group([*TRIO, "--history", str(history)], github, at(date(2026, 5, 22)))
+    assert (code, stdout) == (1, "FAILED mona: gh: Validation Failed (HTTP 422) [api]\n")
+    second = history_lines(history)
+    assert second["2026-05,octo"] == "2026-05,octo,2,2,0,0,0,true,2026-05-22T08:00:00Z,", "a user before the failure"
+    assert second["2026-05,lisa"] == "2026-05,lisa,1,1,0,0,0,true,2026-05-22T08:00:00Z,", "a user after the failure"
+    assert {key: line for key, line in second.items() if key.endswith(",mona")} == {
+        key: line for key, line in first.items() if key.endswith(",mona")
+    }, "the failed user's rows are left as they were"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["activity.csv"]
+    assert f"Recorded octo's months in {history}." in stderr
+    assert "The searches for mona failed; their months are not recorded, and the run goes on." in stderr
+    assert f"Recorded lisa's months in {history}." in stderr
+
+
+def test_every_failed_user_is_named_and_the_history_is_left_as_it_was(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    github, _ = recorded_trio(history)
     before = history.read_bytes()
     github.add_pull_requests("octo", date(2026, 5, 21))
-    github.failing = "mona"
-    code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(date(2026, 5, 22)))
-    assert (code, stdout) == (1, "FAILED mona: gh: HTTP 401: Bad credentials [authentication]\n")
+    github.failing = dict.fromkeys(("octo", "mona", "lisa"), PER_USER)
+    code, stdout, _ = run_group([*TRIO, "--history", str(history)], github, at(date(2026, 5, 22)))
+    assert (code, stdout) == (
+        1,
+        "FAILED octo: gh: Validation Failed (HTTP 422) [api]\n"
+        "FAILED mona: gh: Validation Failed (HTTP 422) [api]\n"
+        "FAILED lisa: gh: Validation Failed (HTTP 422) [api]\n",
+    )
     assert history.read_bytes() == before
     assert sorted(path.name for path in tmp_path.iterdir()) == ["activity.csv"]
+
+
+def test_a_new_history_every_user_failed_for_is_not_created(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    github = trio_github()
+    github.failing = dict.fromkeys(("octo", "mona", "lisa"), PER_USER)
+    code, stdout, _ = run_group([*TRIO, "--history", str(history)], github, at(TODAY))
+    assert code == 1
+    assert stdout.count("FAILED ") == 3
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_run_stopped_between_users_keeps_every_user_recorded_before_it(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    github, first = recorded_trio(history)
+    github.add_pull_requests("octo", date(2026, 5, 21))
+    github.add_pull_requests("lisa", date(2026, 5, 21))
+    github.interrupted = "mona"
+    with pytest.raises(KeyboardInterrupt):
+        run_group([*TRIO, "--history", str(history)], github, at(date(2026, 5, 22)))
+    stopped = history_lines(history)
+    assert stopped["2026-05,octo"] == "2026-05,octo,2,2,0,0,0,true,2026-05-22T08:00:00Z,"
+    assert {key: line for key, line in stopped.items() if not key.endswith(",octo")} == {
+        key: line for key, line in first.items() if not key.endswith(",octo")
+    }, "a user the run did not reach is left as they were"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["activity.csv"]
+
+
+def test_a_group_without_a_history_stops_at_the_first_failed_user() -> None:
+    github = trio_github()
+    github.failing = {"octo": PER_USER}
+    code, stdout, _ = run_group(TRIO, github, at(TODAY))
+    assert (code, stdout) == (1, "FAILED octo: gh: Validation Failed (HTTP 422) [api]\n")
+    assert not [query for query in github.queries if "author:mona " in query or "author:lisa " in query]
+
+
+def test_a_failure_of_the_token_or_the_machine_stops_the_run_keeping_the_users_saved_before_it(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    github = trio_github()
+    github.failing = {"octo": PER_USER, "mona": BAD_CREDENTIALS}
+    arguments = ["--org", "acme", *("--user", "lisa", "--user", "octo", "--user", "mona", "--user", "hubot")]
+    code, stdout, _ = run_group([*arguments, "--months", "3", "--history", str(history)], github, at(TODAY))
+    assert (code, stdout) == (
+        1,
+        "FAILED octo: gh: Validation Failed (HTTP 422) [api]\n"
+        "FAILED mona: gh: HTTP 401: Bad credentials [authentication]\n",
+    )
+    assert {key.split(",")[1] for key in history_lines(history)} == {"lisa"}, "only the user before the stop is saved"
+    assert not [query for query in github.queries if "author:hubot " in query], "no user after the stop is searched"
+
+
+def test_the_failures_that_stop_a_run_are_those_of_the_machine_the_token_or_the_connection() -> None:
+    assert {
+        "prerequisite",
+        "execution",
+        "authentication",
+        "sso_partial",
+        "rate_limit",
+        "network",
+        "timeout",
+    } == report.RUN_STOPPING_KINDS
 
 
 def test_a_user_removed_from_the_group_keeps_their_rows(tmp_path: Path) -> None:
@@ -1668,11 +1781,28 @@ def test_a_history_that_is_a_fifo_is_refused_before_querying_and_never_opened(tm
     assert opened == []
 
 
-def test_a_history_that_cannot_be_written_is_refused_after_every_search(tmp_path: Path) -> None:
+def test_a_history_that_cannot_be_written_stops_the_run_at_the_first_user_searched(tmp_path: Path) -> None:
     history = tmp_path / "activity.csv"
+    github = group_github()
     with mock.patch.object(report, "replace_text", side_effect=OSError("disk full")):
-        code, stdout, _ = run_group([*GROUP, "--history", str(history)], group_github(), at(TODAY))
+        code, stdout, _ = run_group([*GROUP, "--history", str(history)], github, at(TODAY))
     assert (code, stdout) == (1, f"FAILED History file {history} cannot be written: disk full [history]\n")
+    assert not history.exists()
+    assert not [query for query in github.queries if "author:mona " in query], "no user after the write is searched"
+
+
+def test_a_history_write_failure_after_a_failed_user_names_both(tmp_path: Path) -> None:
+    history = tmp_path / "activity.csv"
+    github = group_github()
+    github.failing = {"mona": PER_USER}
+    arguments = ["--org", "acme", "--user", "mona", "--user", "octo", "--months", "3", "--history", str(history)]
+    with mock.patch.object(report, "replace_text", side_effect=OSError("disk full")):
+        code, stdout, _ = run_group(arguments, github, at(TODAY))
+    assert (code, stdout) == (
+        1,
+        "FAILED mona: gh: Validation Failed (HTTP 422) [api]\n"
+        f"FAILED History file {history} cannot be written: disk full [history]\n",
+    )
     assert not history.exists()
 
 
