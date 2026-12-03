@@ -1228,20 +1228,21 @@ class ChangeSizeTests(AdversarialFixture):
 
     def files_listing(self, *, patched: bool, changed: int = 2, head: str | None = None) -> PullFiles:
         """The change as GitHub's files endpoint lists it, each file with its patch, or with none, as GitHub gives
-        none for a diff too large to show."""
+        none for a diff too large to show, and its count of added lines either way."""
         entries = (
-            ("app/extra.py", "added", 1, "@@ -0,0 +1 @@\n+x = 1"),
+            ("app/extra.py", "added", 1, 1, "@@ -0,0 +1 @@\n+x = 1"),
             (
                 "app/service.py",
                 "modified",
                 2,
+                1,
                 "@@ -1,2 +1,2 @@\n def total(items):\n-    return sum(items)\n+    return 0",
             ),
         )
         listed = [
             {"filename": name, "previous_filename": None, "status": status, "changes": changes, "sha": "a" * 40}
-            | {"patch": patch if patched else None}
-            for name, status, changes, patch in entries
+            | {"additions": additions, "patch": patch if patched else None}
+            for name, status, changes, additions, patch in entries
         ]
         return PullFiles(listed, changed, self.github.head if head is None else head)
 
