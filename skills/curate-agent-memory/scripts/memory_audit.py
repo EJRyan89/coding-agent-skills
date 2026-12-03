@@ -25,18 +25,23 @@ out after a link, is reported unreadable too. A cited path that names neither an
 file, the settings, and the deployer's manifest are read where they are named, as TREE_READ_ALLOWED states. The
 instruction files in the user's configuration directory (--user-dir) are read with their links followed, as Claude Code
 loads a CLAUDE.md linked from a dotfiles checkout: refusing a link guards against a repository the user did not write,
-and that directory is the user's own. A cited path is read only as PATH_LIKE matches one: each of its names holds the
-characters ejryan89-skill-core's prose_paths gives a path (PATH_CHARACTER), so `src/c++/a.cpp`, `docs/Q&A.md`, and
-`docs/50%.md` are read, and `(`, `)`, and a space too, but no `~`, so a path holding `~` past its start, as a Windows
-short name such as RUNNER~1 does, is not read as a cited path: a stated limit. Nor is one holding a character prose
-ends or joins words with, such as `'`, `=`, `#`, `;`, `,`, `:` past a drive, `!`, `$`, `*`, `<`, or `{`, nor one
-with a name that is a Windows variable such as `%LOCALAPPDATA%`, as a `$` variable is none, or a name holding `&` beside
-a space or made only of `&`, as a shell command joined with `&&` is written. A cited
-path that reaches the repository or the store through a link outside both, such as macOS's /tmp for /private/tmp or a
-~/code link to where the repository lives, names neither by its text, so it is looked up where it names, its links
-followed: a stated limit. A --memory-dir or --repo holding `..` is taken by its text, each `..` dropping the name
-before it, as a shell's cd does, before git, a reader, or a lookup below it is given it, by every command that takes
-one, and the lines that name it print it made absolute.
+and that directory is the user's own. A cited path is read only as PATH_LIKE matches one: one name after a root, such
+as `~/.zprofile`, `C:\\x.md`, or `/x.md`, or two or more names, but a lone `\\` root, which a regular expression's
+escape such as `\\d+/` begins with, takes two; each of its names holds the characters ejryan89-skill-core's
+prose_paths gives a path (PATH_CHARACTER), so `src/c++/a.cpp`, `docs/Q&A.md`, and `docs/50%.md` are read, and `(`,
+`)`, and a space too, but no `~`, so a path holding `~` past its start, as a Windows short name such as RUNNER~1 does,
+is not read as a cited path: a stated limit. Nor is one holding a character prose ends or joins words with, such as
+`'`, `=`, `#`, `;`, `,`, `:` past a drive, `!`, `$`, `*`, `<`, or `{`, nor one with a name that is a Windows variable
+such as `%LOCALAPPDATA%`, as a `$` variable is none, or a name holding `&` beside a space or made only of `&`, as a
+shell command joined with `&&` is written. A cited path that reaches the repository or the store through a link
+outside both, such as macOS's /tmp for /private/tmp or a ~/code link to where the repository lives, names neither by
+its text, so it is looked up where it names, its links followed: a stated limit. A --memory-dir or --repo holding `..`
+is taken by its text, each `..` dropping the name before it, before git, a reader, or a lookup below it is given it, by
+every command that takes one, and the lines that name it print it made absolute. An absolute one is read as written,
+as a shell's cd reads it. A relative one is first joined to the process's working directory, which can differ from a
+shell's cd when the shell reached its directory through a link: there the operating system's working directory has
+followed the link, so `../x` names the `x` beside where the link leads, not the `x` beside the link that cd reaches. A
+stated limit; give an absolute path there.
 
 resolve and audit are read-only. They never decide what to keep or delete; the calling agent verifies
 every candidate. resolve locates the memory directory for --repo, else for the current directory, and
@@ -211,7 +216,13 @@ WIKI_LINK = re.compile(r"\[\[([^\]]+)\]\]")
 # `$` variable is none, and neither is one made only of `&` or holding `&` beside a space, as a shell's `&&` or `&` is
 # written, so a command such as `cd x && python tools/a.py` is no cited path.
 PATH_NAME = rf"(?!%[A-Za-z_]\w*%)(?!&+(?:[\\/]|$))(?![^\\/]*(?: &|& ))(?:(?![\\/~]){PATH_CHARACTER}|[() ])+"
-PATH_LIKE = re.compile(rf"^(?:[A-Za-z]:[\\/]|~[\\/]|\.{{0,2}}[\\/])?{PATH_NAME}(?:[\\/]{PATH_NAME})+[\\/]?$")
+# A cited path is a name after a root, then any more names, such as `~/.zprofile` or `C:\x.md`; or two or more names,
+# after a root or none. The root of a path with one name is any but a lone `\`, which a regular expression's escape
+# such as `\d+/` begins with.
+PATH_LIKE = re.compile(
+    rf"^(?:(?:[A-Za-z]:[\\/]|~[\\/]|\.{{1,2}}[\\/]|/){PATH_NAME}(?:[\\/]{PATH_NAME})*"
+    rf"|(?:[A-Za-z]:[\\/]|~[\\/]|\.{{0,2}}[\\/])?{PATH_NAME}(?:[\\/]{PATH_NAME})+)[\\/]?$"
+)
 ANCHORED_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/])|[\\/]$|\.[A-Za-z0-9]{1,8}$")
 WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
 STOP_WORDS = frozenset(
@@ -1770,10 +1781,10 @@ def named_root_refusal(args: argparse.Namespace) -> str | None:
 
 
 def run(args: argparse.Namespace) -> tuple[int, list[str]]:
-    # A memory directory or a repository holding `..` is made absolute with each `..` taken as text, as a shell's cd
-    # takes it, before git, a reader, or a lookup below it is given it: the reader refuses a `..` that climbs above
-    # its tree, and git and the operating system would take a `..` after a link from where the link leads. Any other
-    # spelling is kept.
+    # A memory directory or a repository holding `..` is made absolute with each `..` taken as text, a relative one
+    # against the process's working directory (a stated limit in the module docstring), before git, a reader, or a
+    # lookup below it is given it: the reader refuses a `..` that climbs above its tree, and git and the operating
+    # system would take a `..` after a link from where the link leads. Any other spelling is kept.
     repo: Path | None = getattr(args, "repo", None)
     if repo is not None and ".." in repo.parts:
         args.repo = lexical_absolute(repo)
