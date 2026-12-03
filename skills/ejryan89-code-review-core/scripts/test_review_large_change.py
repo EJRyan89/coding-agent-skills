@@ -22,7 +22,7 @@ import review_runtime
 import review_snapshot
 from github_client import CommandResult
 from review_github import GitHubClient, PullFiles
-from review_specialists import parse_unified_diff
+from review_specialists import build_plan, parse_unified_diff
 from test_review_pipeline import checked_run_list
 from test_review_pipeline_prepare import (
     DIFF,
@@ -290,7 +290,7 @@ class FilesApiTests(LargeChangeFixture):
     def test_a_changed_file_github_gives_no_patch_for_is_a_coverage_gap_and_noted(self) -> None:
         service = {key: value for key, value in FILES[1][0].items() if key != "patch"}
         self.over.pages = [FILES[0], [service]]
-        with mock.patch.object(rp, "build_plan", wraps=rp.build_plan) as planned:
+        with mock.patch("review_pipeline.build_plan", wraps=build_plan) as planned:
             result, _ = self.prepare()
         # The lines GitHub counts for the file reach the plan, which sizes a specialist's effort with them.
         self.assertEqual({"app/service.py": 2}, planned.call_args.kwargs["omitted"])
@@ -319,7 +319,7 @@ class FilesApiTests(LargeChangeFixture):
         self.over.pages = [[*FILES[0], logo], [service]]
         self.over.changed = 4
         self.tarball.members = [*MEMBERS, ("assets/logo.png", b"\x89PNG\0data", "file")]
-        with mock.patch.object(rp, "build_plan", wraps=rp.build_plan) as planned:
+        with mock.patch("review_pipeline.build_plan", wraps=build_plan) as planned:
             self.prepare()
         self.assertEqual({"app/service.py": None}, planned.call_args.kwargs["omitted"])
         self.assertEqual(
