@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, chdir, contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -511,6 +511,57 @@ class MemoryAuditTests(unittest.TestCase):
         }
         self.assertEqual({"~/notes/rule.md": (True, None), "~/notes/gone.md": (False, None)}, cited)
 
+    def test_a_cited_path_with_one_name_after_its_root_is_checked(self) -> None:
+        # changed: PATH_LIKE asked for a second name after a root, so a home dotfile, a home folder, a drive-root file,
+        # and a file at the root were never read as cited paths, and the audit never said one was missing. A ./, .\, or
+        # ../ path with one name was read already, its dots taken for a name.
+        home = self.root / "home"
+        write(home / ".zprofile", "export X=1\n")
+        (home / ".codex").mkdir()
+        write(self.repo / "x", "X.\n")
+        write(
+            self.memory_dir / "paths.md",
+            memory(
+                "paths",
+                "See `~/.zprofile`, `~/.codex`, `~/.gone`, `~/notes/`, `C:\\x.md`, `D:/y.md`, `./x`, `.\\gone.md`, "
+                "`../up.md`, and `/root.md`.",
+            ),
+        )
+        with mock.patch.object(Path, "home", return_value=home):
+            report = self.run_audit()
+        cited = {
+            item["path"]: (item["exists"], item["unreadable"])
+            for item in self.by_file(report)["paths.md"]["cited_paths"]
+        }
+        self.assertEqual(
+            {
+                "~/.zprofile": (True, None),
+                "~/.codex": (True, None),
+                "~/.gone": (False, None),
+                "~/notes/": (False, None),
+                "C:\\x.md": (False, None),
+                "D:/y.md": (False, None),
+                "./x": (True, None),
+                ".\\gone.md": (False, None),
+                "../up.md": (False, None),
+                "/root.md": (False, None),
+            },
+            cited,
+        )
+
+    def test_a_root_alone_or_a_word_that_only_looks_rooted_is_not_a_cited_path(self) -> None:
+        # A root with no name after it, prose joined with a slash, a slash command, and a regular expression's escape
+        # that a lone `\` begins are not cited, nor is a bare name.
+        write(
+            self.memory_dir / "paths.md",
+            memory(
+                "paths",
+                "Not `~/`, `~`, `./`, `../`, `C:\\`, `D:/`, `/`, `and/or`, `/compact`, `/model`, `\\w+/`, "
+                "`\\d+/`, `\\d.md`, or `notes.md`.",
+            ),
+        )
+        self.assertEqual([], self.by_file(self.run_audit())["paths.md"]["cited_paths"])
+
     def test_an_output_inside_the_home_derived_projects_folder_is_refused_before_writing(self) -> None:
         write(self.memory_dir / "MEMORY.md", "")
         home = self.root / "home"
@@ -894,6 +945,31 @@ class MemoryAuditTests(unittest.TestCase):
         code, stdout, _ = run_main("reindex", "--memory-dir", store)
         self.assertEqual(0, code, stdout)
         self.assertIn("INDEX_LINE kept.md", stdout)
+
+    def test_a_relative_memory_directory_or_repository_holding_dot_dot_is_joined_to_the_working_directory(
+        self,
+    ) -> None:
+        # A stated limit: a relative path is joined to the process's working directory, which on Linux and macOS has
+        # followed the link a shell came through, so `../memory` from `links` reads the decoy store beside where
+        # `links` leads, not the store beside `links` a shell's cd reaches; $PWD, which keeps the shell's path, is not
+        # read. Windows keeps the junction in the working directory, so there the two readings agree.
+        write(self.memory_dir / "kept.md", memory("kept", "Kept body."))
+        write(self.memory_dir / "MEMORY.md", "- [Kept](kept.md) — hook\n")
+        elsewhere = self.root / "elsewhere"
+        write(elsewhere / "memory" / "decoy.md", memory("decoy", "Decoy body."))
+        write(elsewhere / "memory" / "MEMORY.md", "- [Decoy](decoy.md) — hook\n")
+        (elsewhere / "repo").mkdir()
+        (elsewhere / "deep").mkdir()
+        links = directory_link(self.root / "links", elsewhere / "deep")
+        output = self.root / "report.json"
+        with mock.patch.dict(os.environ, {"PWD": str(links)}), chdir(links):
+            keeps_link = Path.cwd() == links
+            code, stdout, _ = run_main(
+                "audit", "--memory-dir", "../memory", "--repo", "../repo", "--output", str(output)
+            )
+        self.assertEqual((0, f"REPORT {output}\n"), (code, stdout))
+        read = [entry["file"] for entry in json.loads(output.read_text("utf-8"))["memories"]]
+        self.assertEqual(["kept.md"] if keeps_link else ["decoy.md"], read)
 
     def test_an_instruction_file_that_cannot_be_read_fails_the_audit_rather_than_losing_its_overlaps(self) -> None:
         rule = "Never name the object under test sut; derive the variable name from its class instead."
@@ -2720,6 +2796,26 @@ class ResolveTests(unittest.TestCase):
                 self.assertEqual((0, ""), (code, stderr), stdout)
                 (repo,) = [line.removeprefix("REPO ") for line in stdout.splitlines() if line.startswith("REPO ")]
                 self.assertEqual(named.resolve(), Path(repo).resolve())
+
+    def test_a_relative_repository_holding_dot_dot_is_resolved_against_the_working_directory(self) -> None:
+        # A stated limit: `../repo` from `links` is joined to the process's working directory, which on Linux and
+        # macOS has followed the link, so resolve names the decoy repository beside where `links` leads, not the
+        # repository beside `links` a shell's cd reaches, whatever $PWD says. Windows keeps the junction there.
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        (elsewhere / self.repo.name).mkdir()
+        git("-C", str(elsewhere / self.repo.name), "init", "-q", "-b", "main")
+        links = directory_link(self.root / "links", elsewhere / "deep")
+        environment = {"GIT_CEILING_DIRECTORIES": str(self.root), "PWD": str(links)}
+        with mock.patch.dict(os.environ, environment), chdir(links):
+            keeps_link = Path.cwd() == links
+            code, stdout, stderr = run_main(
+                "resolve", "--repo", f"..{os.sep}{self.repo.name}", "--home", str(self.home)
+            )
+        self.assertEqual((0, ""), (code, stderr), stdout)
+        (repo,) = [line.removeprefix("REPO ") for line in stdout.splitlines() if line.startswith("REPO ")]
+        expected = self.repo if keeps_link else elsewhere / self.repo.name
+        self.assertEqual(expected.resolve(), Path(repo).resolve())
 
     def test_missing_derived_directory_lists_candidates(self) -> None:
         other = self.home / ".claude" / "projects" / "C--elsewhere" / "memory"

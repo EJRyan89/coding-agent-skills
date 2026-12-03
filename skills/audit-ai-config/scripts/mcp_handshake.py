@@ -3,8 +3,9 @@
 
     python -B mcp_handshake.py --root <repository> [--server NAME] [--timeout SECONDS]
 
-A --root holding `..` is taken by its text, each `..` dropping the name before it, as a shell's cd does, as the
-audit takes it.
+A --root holding `..` is taken by its text, each `..` dropping the name before it, as the audit takes it: an absolute
+one is read as written, and a relative one is first joined to the process's working directory, which can differ from a
+shell's cd when the shell reached its directory through a link, a stated limit.
 
 This STARTS repository-configured commands, so run it only after the user explicitly
 authorizes operational validation of a trusted repository. Each stdio server declared in
