@@ -540,7 +540,7 @@ def validate_reviewer(
         for index, target in enumerate(targets):
             pull = target.pull
             diff_file = scratch / f"diff-{index}.patch"
-            diff, renamed, pull_lines = _pull_changes(repository, checkout, target, diff_file, services)
+            diff, renamed, pull_lines, omitted = _pull_changes(repository, checkout, target, diff_file, services)
             changed = list(diff)
             if target.commit is None or target.resolved is None:
                 # The suite's generic reviewer stands in, on the lazy snapshot prepare gives it.
@@ -609,6 +609,7 @@ def validate_reviewer(
                 default_model,
                 pull["title"],
                 diff,
+                omitted,
             )
             lines.extend(_routing_lines(manifest, changed, renamed, routing))
     lines.append("VALID")
@@ -628,13 +629,14 @@ def _reviewed_commit(checkout: Path, pull: dict[str, Any] | None, services: Serv
 
 def _pull_changes(
     repository: str, checkout: Path, target: _ValidationTarget, diff_file: Path, services: Services
-) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]], list[str]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]], list[str], dict[str, int | None]]:
     """The parsed diff of the pull request a validation target reviews, by changed path, the earlier paths its renames
-    give them, and its PULL, BODY, and NOTE lines, with its diff, read as prepare reads it on the checkout route,
-    written to `diff_file`; none of them for a target without one."""
+    give them, its PULL, BODY, and NOTE lines, and the added-line count GitHub gives for each file whose patch its
+    files API leaves out, None where it gives none, with its diff, read as prepare reads it, written to `diff_file`;
+    none of them for a target without one."""
     pull = target.pull
     if pull is None:
-        return {}, {}, []
+        return {}, {}, [], {}
     diff = read_pull_diff(repository, pull["number"], pull, checkout, services)
     parsed = parse_unified_diff(diff.text)
     atomic_write_text(diff_file, diff.text)
@@ -645,7 +647,9 @@ def _pull_changes(
         *(f"NOTE {note}" for note in target.notes),
         *([] if diff.fallback is None else [f"NOTE {describe_fallback(diff.fallback)}"]),
     ]
-    return parsed, renamed_from(parsed), lines
+    # As prepare's _fetch_diff keeps them: only the files the parsed diff holds.
+    omitted = {path: count for path, count in diff.omitted.items() if path in parsed}
+    return parsed, renamed_from(parsed), lines, omitted
 
 
 def _body_line(body: str) -> str:
@@ -669,6 +673,9 @@ class _Routing(NamedTuple):
     default_model: str | None  # the configuration's reviewer_model, which a specialist naming no model gets
     title: str  # the pull request's title, whose type a specialist's title_types are held to
     diff: dict[str, dict[str, Any]]  # the pull request's parsed diff, whose sizes a specialist's size_effort reads
+    # The added-line count GitHub gives for each file whose patch its files API leaves out, None where it gives none,
+    # which size_effort counts in place of the file's empty block, as prepare's plan does.
+    omitted: Mapping[str, int | None]
 
 
 def _routing_lines(
@@ -709,17 +716,16 @@ def _routing_lines(
         model = None if model == "inherit" else model
         # The effort a Workflow agent would start on, as `workflow` resolves it, raised as prepare raises it for a
         # change its size effort names; null leaves the session's.
+        raised, unjudged = size_effort(specialists[identity], files, routing.diff, routing.omitted)
         effort, effort_note = raised_effort(
-            identity,
-            specialists[identity].get("effort") or routing.default_effort,
-            size_effort(specialists[identity], files, routing.diff),
+            identity, specialists[identity].get("effort") or routing.default_effort, raised
         )
         lines.append(
             f"ROUTE {identity} files={len(files)}"
             + (f" model={model}" if model else "")
             + (f" effort={effort}" if effort else "")
         )
-        lines.extend(f"NOTE {text}" for text in (note, effort_note) if text)
+        lines.extend(f"NOTE {text}" for text in (note, unjudged, effort_note) if text)
     design = design_files(manifest, routing.diff)
     if design:
         lines.append(

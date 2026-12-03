@@ -125,8 +125,9 @@ class PullFiles:
 
 
 def _changed_file(value: Any, path: str) -> dict[str, Any]:
-    """One entry of GitHub's files listing: its path and earlier path, status, count of changed lines, head blob, and
-    patch, which GitHub leaves out of a binary file's entry and of one whose diff is too large."""
+    """One entry of GitHub's files listing: its path and earlier path, status, count of changed lines, count of added
+    lines, which GitHub gives even where it leaves the patch out, and None where it gives none, head blob, and patch,
+    which GitHub leaves out of a binary file's entry and of one whose diff is too large."""
     entry = READ.json_object(value, path)
     return {
         "filename": READ.repository_path(entry.get("filename"), f"{path}.filename"),
@@ -135,6 +136,7 @@ def _changed_file(value: Any, path: str) -> dict[str, Any]:
         ),
         "status": READ.one_of(entry.get("status"), f"{path}.status", FILE_STATUSES),
         "changes": READ.integer(entry.get("changes"), f"{path}.changes", minimum=0),
+        "additions": READ.optional(READ.integer, entry.get("additions"), f"{path}.additions", minimum=0),
         "sha": READ.optional(READ.hex_digest, entry.get("sha"), f"{path}.sha", 40, 64),
         "patch": READ.optional(READ.string, entry.get("patch"), f"{path}.patch", empty=True),
     }

@@ -979,7 +979,7 @@ class GitHubTests(unittest.TestCase):
             self.assertEqual(stderr, str(other.exception))
 
     def test_the_files_listing_reads_the_count_and_head_then_every_page(self) -> None:
-        pull = {**self._api_pull(7), "changed_files": 3}
+        pull = {**self._api_pull(7), "changed_files": 4}
         pages = [
             [
                 {
@@ -993,8 +993,18 @@ class GitHubTests(unittest.TestCase):
                 }
             ],
             [
-                {"filename": "new.py", "previous_filename": "old.py", "status": "renamed", "changes": 0, "sha": None},
-                {"filename": "logo.png", "status": "added", "changes": 0, "sha": "d" * 40},
+                # GitHub counts each file's added lines, even where it leaves the patch out; an entry naming no count,
+                # or a null one, is read as no count.
+                {
+                    "filename": "new.py",
+                    "previous_filename": "old.py",
+                    "status": "renamed",
+                    "changes": 0,
+                    "additions": 0,
+                    "sha": None,
+                },
+                {"filename": "logo.png", "status": "added", "changes": 0, "additions": None, "sha": "d" * 40},
+                {"filename": "big.py", "status": "added", "changes": 5000, "sha": "e" * 40},
             ],
         ]
         calls: list[list[str]] = []
@@ -1011,7 +1021,7 @@ class GitHubTests(unittest.TestCase):
             ],
             calls,
         )
-        self.assertEqual((3, "b" * 40), (listing.changed, listing.head))
+        self.assertEqual((4, "b" * 40), (listing.changed, listing.head))
         self.assertEqual(
             [
                 {
@@ -1019,6 +1029,7 @@ class GitHubTests(unittest.TestCase):
                     "previous_filename": None,
                     "status": "modified",
                     "changes": 2,
+                    "additions": 1,
                     "sha": "c" * 40,
                     "patch": "@@ -1 +1 @@\n-x\n+y",
                 },
@@ -1027,6 +1038,7 @@ class GitHubTests(unittest.TestCase):
                     "previous_filename": "old.py",
                     "status": "renamed",
                     "changes": 0,
+                    "additions": 0,
                     "sha": None,
                     "patch": None,
                 },
@@ -1035,7 +1047,17 @@ class GitHubTests(unittest.TestCase):
                     "previous_filename": None,
                     "status": "added",
                     "changes": 0,
+                    "additions": None,
                     "sha": "d" * 40,
+                    "patch": None,
+                },
+                {
+                    "filename": "big.py",
+                    "previous_filename": None,
+                    "status": "added",
+                    "changes": 5000,
+                    "additions": None,
+                    "sha": "e" * 40,
                     "patch": None,
                 },
             ],
@@ -1048,6 +1070,8 @@ class GitHubTests(unittest.TestCase):
         cases = (
             ({**entry, "status": "moved"}, "files[0].status"),
             ({**entry, "changes": -1}, "files[0].changes"),
+            ({**entry, "additions": -1}, "files[0].additions"),
+            ({**entry, "additions": "1"}, "files[0].additions"),
             ({**entry, "filename": ""}, "files[0].filename"),
             ({**entry, "sha": "main"}, "files[0].sha"),
             ({**entry, "patch": 1}, "files[0].patch"),

@@ -10,8 +10,11 @@ produced one.
 Usage:
     python audit_ai_config.py [--json | --relay] [--provenance] [--root <path>]
 
-A --root holding `..` is taken by its text, each `..` dropping the name before it, as a shell's cd does, before the
-repository's reader is bound to it.
+A --root holding `..` is taken by its text, each `..` dropping the name before it, before the repository's reader is
+bound to it. An absolute one is read as written, as a shell's cd reads it. A relative one is first joined to the
+process's working directory, which can differ from a shell's cd when the shell reached its directory through a link:
+there the operating system's working directory has followed the link, so `../x` names the `x` beside where the link
+leads, not the `x` beside the link that cd reaches. A stated limit; give an absolute path there.
 
 With --relay the report is the plain lines the skill relays as printed: REPOSITORY, AUTHORITY, and SCOPE lines, the
 RESULT and SUMMARY lines, and a tab-separated FINDING line for every ERROR and WARNING finding and every limitation

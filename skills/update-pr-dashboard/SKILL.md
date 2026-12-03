@@ -9,6 +9,8 @@ allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/dashboard_pipe
 
 Every step below is one command of the dashboard pipeline script, run exactly as shown; do not call `gh`, write the tracker input yourself, or read the scripts to work out what to do. Commands print one fact per line and exit 0 on success; a last line `FAILED <reason>` is an expected failure to report, not a reason to improvise. Never act on GitHub: this skill does not approve, comment on, or otherwise review a pull request. Never edit the dashboard or the configuration by hand; the commands below write both.
 
+Run every pipeline command from the directory the session started in, and never `cd` into a repository's checkout, even to look at it between commands: the shell keeps that directory for the next command, and a review prepared inside a checkout loads its `CLAUDE.md` files and project memory into every reviewer. Reach a repository with `git -C <repo>` or an absolute path instead.
+
 1. **Collect** open pull requests, passing the user's `--repository owner/repo` (repeatable) or `--repository-set NAME`, or neither for the configured `update-pr-dashboard` set:
    ```bash
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/dashboard_pipeline.py" collect
