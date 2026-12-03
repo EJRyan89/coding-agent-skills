@@ -509,6 +509,21 @@ class LeftOutPathTests(GuardFixture):
                 self.assertIsNone(self.decide("Read", file_path=self.at("app/Service.cs")))
                 self.assert_denied(self.decide("Read", file_path=self.at("assets/logo.png")), UNHELD)
 
+    def test_a_grep_glob_or_a_path_of_the_wrong_kind_is_denied_unlogged(self) -> None:
+        # A Grep glob's literal folders are judged as a path below the snapshot, so one that is no string denies the
+        # call rather than leave its folders unjudged; a Read or Glob path that is no string denies as Grep's does.
+        glob = "Code-review reviewer boundary: a Grep glob must be a string."
+        path = "Code-review reviewer boundary: give an absolute path inside the review run."
+        for tool, tool_input, reason in (
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": 5}, glob),
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": ["lib/*.py"]}, glob),
+            ("Read", {"file_path": 5}, path),
+            ("Glob", {"pattern": "*.py", "path": ["lib"]}, path),
+        ):
+            with self.subTest(tool=tool, input=tool_input):
+                self.assertEqual(reason, self.decide(tool, **tool_input))
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+
     def test_a_fetchable_file_is_opened_in_its_own_spelling_alone(self) -> None:
         # A file a lazy snapshot fetches is a held path: a read of it spelled as the manifest spells it is allowed, and
         # in another case refused, like any held file.
