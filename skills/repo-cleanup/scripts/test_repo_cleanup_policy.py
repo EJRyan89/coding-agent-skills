@@ -335,6 +335,19 @@ class RegenerableFileTests(WorktreeTestCase):
             with self.subTest(listed=listed):
                 self.assertFalse(rc.regenerable_file(rc.Services(), str(path), listed, policy))
 
+    def test_a_listed_path_with_an_empty_dot_or_parent_component_does_not_count_where_the_file_it_reaches_would(
+        self,
+    ) -> None:
+        path = self.add("spelled")
+        (path / "pkg" / "sub").mkdir(parents=True)
+        (path / "pkg" / ".coverage").write_text("data", encoding="utf-8")
+        policy = cleanup_policy.configured()
+        self.assertTrue(rc.regenerable_file(rc.Services(), str(path), "pkg/.coverage", policy))
+        for listed in ("pkg//.coverage", "pkg/./.coverage", "pkg/sub/../.coverage"):
+            with self.subTest(listed=listed):
+                self.assertTrue((path / listed).is_file(), "each spelling reaches the file itself")
+                self.assertFalse(rc.regenerable_file(rc.Services(), str(path), listed, policy))
+
     def test_an_added_file_lets_a_worktree_go_and_a_refused_one_never_does(self) -> None:
         self.ignore("coverage.xml")
         path = self.add("report")

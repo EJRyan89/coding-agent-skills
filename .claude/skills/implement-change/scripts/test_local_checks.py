@@ -534,6 +534,71 @@ class StatementSweepTests(ClonedRepository):
             self.statements()[1],
         )
 
+    def test_each_swept_place_is_read_and_a_binary_file_is_not(self) -> None:
+        stale = "Call `run_check` for one path.\n"
+        self.based(
+            {
+                "README.md": stale,
+                "agents/helper.md": stale,
+                ".github/guide.md": stale,
+                "skills/alpha/references/notes.txt": stale,
+                "docs/latin.md": "",
+                "docs/blob.dat": "",
+            }
+        )
+        (self.root / "docs" / "latin.md").write_bytes(b"Latin-1 \xe9t\xe9: call `run_check`.\n")
+        (self.root / "docs" / "blob.dat").write_bytes(b"\0call run_check\n")
+        git(self.root, "commit", "--quiet", "-am", "bytes")
+        git(self.root, "push", "--quiet", "origin", "HEAD:main")
+        self.write("tools/sweep.py", SWEEP_SCRIPT.replace("run_check", "run_checks"))
+        self.assertEqual(
+            [
+                "STATEMENT .github/guide.md:1 identifier run_check tools/sweep.py",
+                "STATEMENT README.md:1 identifier run_check tools/sweep.py",
+                "STATEMENT agents/helper.md:1 identifier run_check tools/sweep.py",
+                "STATEMENT docs/guide.md:7 identifier run_check tools/sweep.py",
+                "STATEMENT docs/latin.md:1 identifier run_check tools/sweep.py",
+                "STATEMENT skills/alpha/SKILL.md:3 identifier run_check tools/sweep.py",
+                "STATEMENT skills/alpha/references/notes.txt:1 identifier run_check tools/sweep.py",
+            ],
+            self.statements()[1],
+        )
+
+    def test_only_a_python_file_s_docstring_lines_state_one_wherever_its_suites_sit(self) -> None:
+        self.based(
+            {
+                "test_root.py": '"""Tests run_check."""\n',
+                "tools/after.py": '"""Sweeps."""\nNAME = "run_check"\n',
+                "tools/assigned.py": 'NAME = "run_check"\n',
+                "tools/multi.py": '"""Sweeps.\n\nCalls run_check.\n"""\n',
+                "tools/notes.py": '"""Notes."""\n',
+                "tools/sub/test_nested.py": '"""Tests run_check."""\n',
+                "tools/viewer.py": '"""Shows run_check."""\n',
+            }
+        )
+        self.write("tools/sweep.py", SWEEP_CHANGED)
+        self.write("docs/guide.md", GUIDE_CHANGED)
+        self.write("skills/alpha/SKILL.md", SKILL_CHANGED)
+        self.write("tools/notes.py", '"""Notes: run_check is now run_checks."""\n')
+        self.assertEqual(
+            [
+                "STATEMENT tools/multi.py:3 identifier run_check tools/sweep.py",
+                "STATEMENT tools/viewer.py:1 identifier run_check tools/sweep.py",
+            ],
+            self.statements()[1],
+        )
+
+    def test_a_word_the_changed_script_still_holds_is_no_statement(self) -> None:
+        # The docstring still says the script prints NOT_READY, so dropping one print of it removes no statement.
+        self.write("tools/sweep.py", SWEEP_SCRIPT.replace('print(f"NOT_READY {path}")', 'print(f"done {path}")'))
+        self.assertEqual([], self.statements()[1])
+
+    def test_a_statement_no_swept_file_holds_prints_none_and_passes(self) -> None:
+        self.based({"tools/lonely.py": "def lonely_helper():\n    return 0\n"})
+        self.write("tools/lonely.py", "def solo_helper():\n    return 0\n")
+        code, found, rest = self.statements()
+        self.assertEqual((0, [], "READY"), (code, found, rest[-1]))
+
     def test_a_renamed_file_s_old_path_a_document_states_is_named(self) -> None:
         git(self.root, "mv", "tools/sweep.py", "tools/sweeper.py")
         git(self.root, "commit", "--quiet", "-m", "rename")

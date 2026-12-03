@@ -53,6 +53,14 @@ class ReadFilesTests(unittest.TestCase):
         )
         self.assertIsNone(files[2].head)
 
+    def test_a_file_with_no_hunk_has_no_lines_and_one_with_a_hunk_its_lines_from_the_header_on(self) -> None:
+        diff = (
+            "diff --git a/a/old.py b/a/new.py\nsimilarity index 100%\nrename from a/old.py\nrename to a/new.py\n"
+            "diff --git a/b.py b/b.py\nindex 1..2 100644\n--- a/b.py\n+++ b/b.py\n@@ -1 +1 @@\n-x\n+y\n"
+        )
+        files, _ = unified_diff.read_files(diff, self.root)
+        self.assertEqual([(), ("@@ -1 +1 @@", "-x", "+y", "")], [file.lines for file in files])
+
     def test_a_file_any_of_whose_paths_could_land_outside_the_root_is_left_out_and_refused_once(self) -> None:
         sections = [
             "diff --git a/x b/x\nrename from ../outside.py\nrename to tools/inside.py\n",
