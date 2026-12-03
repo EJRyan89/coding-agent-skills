@@ -98,6 +98,13 @@ def test_an_added_file_that_could_hold_work_is_refused_with_its_reason_and_not_u
     assert policy.regenerable_files == (*cleanup_policy.shipped_files(), RegenerableFile("coverage.xml", added=True))
 
 
+def test_an_added_file_name_in_any_letters_digits_and_allowed_punctuation_is_used_as_written() -> None:
+    names = ("Xcode-Report_v2.XML", "XX.log")
+    policy = cleanup_policy.configured(regenerable_files=" ".join(names))
+    assert policy.refused_files == ()
+    assert policy.added_regenerable_files() == list(names)
+
+
 def test_a_file_entry_with_no_name_is_refused() -> None:
     assert cleanup_policy.file_refusal("", set()) == "names no file"
 
