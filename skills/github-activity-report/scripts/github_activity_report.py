@@ -1167,11 +1167,6 @@ def _distinct(logins: list[str]) -> list[str]:
     return distinct
 
 
-def _failed_line(failure: GitHubError | ReportFailure) -> str:
-    """The FAILED line of one failure. Its reason can carry gh's multi-line stderr; the line stays one line."""
-    return single_line(f"FAILED {flat_text(str(failure))} [{failure.kind}]")
-
-
 def write_report(report: str) -> None:
     """Write the Markdown report the skill shows the user as it is."""
     sys.stdout.write(report)
@@ -1210,12 +1205,10 @@ def main(
             history,
             now,
         )
-    except (GitHubError, ReportFailure) as exc:
-        print(_failed_line(exc))
-        return 1
-    except UsersFailed as exc:
-        for failure in exc.failures:
-            print(_failed_line(failure))
+    except (GitHubError, ReportFailure, UsersFailed) as exc:
+        for failure in exc.failures if isinstance(exc, UsersFailed) else [exc]:
+            # The reason can carry gh's multi-line stderr; each FAILED line stays one line.
+            print(single_line(f"FAILED {flat_text(str(failure))} [{failure.kind}]"))
         return 1
     write_report(render_comparison(comparison, current))
     return 0
