@@ -111,7 +111,7 @@ import private_folder
 from console import run_main
 from executable_locator import PYTHON
 from flat_text import reason_line
-from path_containment import relative_within, resolved_path, within
+from path_containment import may_lie_in, relative_within, resolved_path, within
 from path_keys import path_key, same_parts
 from skill_roots import plugin_name
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError, snapshot_paths
@@ -689,7 +689,9 @@ def _check_allowed(tool: str, path: Path, claim: Claim, given: Path, pattern: st
     _check_in_run(tool, path, run, role.get("reads"))
     for restricted, roles in _restricted(run).items():
         target = resolved_path(restricted)
-        if role["id"] not in roles and (within(path, target) or within(target, path)):
+        # Inside means refuse, so a spelling the run's file system may take as the restricted path's, such as the
+        # long s APFS folds onto s, refuses too.
+        if role["id"] not in roles and (may_lie_in(path, target) or may_lie_in(target, path)):
             raise Denied(f"{tool} may only look at the inputs your prompt names; {path} holds one it does not")
     _check_snapshot(tool, path, given, run, pattern)
 
@@ -708,9 +710,11 @@ def _check_snapshot(tool: str, path: Path, given: Path, run: Path, pattern: str 
     under the pattern's spelling. The snapshot itself, and a folder holding it, are not judged: a search of the whole
     snapshot walks only the names it holds. Only the paths the manifest holds are read from it, so a call costs no
     more for a manifest that leaves out many paths. A manifest that cannot be read denies the call, naming why, since
-    no read of the snapshot can be judged without it. One spelling stays: on Windows, a left-out `unsafe-path` name
-    that holds a backslash, such as `a\\b.txt`, is spelled exactly as the held `a/b.txt` its separators spell, so
-    it opens that held file."""
+    no read of the snapshot can be judged without it. A path that may lie in the snapshot on some file system, though
+    it does not spell the snapshot's folder as the snapshot does, such as `source` with its `s` as the long s, which
+    APFS folds onto `s`, is refused, since its names below the snapshot cannot be judged as the manifest spells them.
+    One spelling stays: on Windows, a left-out `unsafe-path` name that holds a backslash, such as `a\\b.txt`, is
+    spelled exactly as the held `a/b.txt` its separators spell, so it opens that held file."""
     snapshot = resolved_path(run / SOURCE)
     folders = _pattern_folders(pattern) if pattern else []
     named = [(path, given)]
@@ -721,7 +725,16 @@ def _check_snapshot(tool: str, path: Path, given: Path, run: Path, pattern: str 
     spellings: list[str] = []
     for resolved, spelled in named:
         relative = relative_within(resolved, snapshot)
-        if relative is not None and relative.parts:
+        if relative is None:
+            # Inside means refuse: a spelling that may name the snapshot's folder, judged as given and as it
+            # resolves, against the snapshot as the run names it and as it resolves.
+            if any(may_lie_in(one, tree) for one in (resolved, spelled) for tree in (snapshot, run / SOURCE)):
+                raise Denied(
+                    f"{tool} may not open {spelled}: it may lie in the review's snapshot {run / SOURCE} but does not "
+                    "spell the snapshot's folder as the snapshot does, and below the snapshot only a path its "
+                    "manifest holds, spelled exactly, may be opened; name the snapshot's folder as the run spells it"
+                )
+        elif relative.parts:
             spellings += [relative.as_posix(), "/".join(spelled.parts[-len(relative.parts) :])]
     if not spellings:
         return

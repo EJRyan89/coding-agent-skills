@@ -376,6 +376,8 @@ class WithheldInputTests(GuardFixture):
         for tool, tool_input in (
             ("Read", {"file_path": str(run / "closing-issues.json")}),
             ("Read", {"file_path": str(run / "source" / ".." / "closing-issues.json")}),
+            # The long s, which APFS folds onto s: a spelling that may name the file is refused wherever it does.
+            ("Read", {"file_path": str(run / "clo\u017fing-i\u017f\u017fues.json")}),
             ("Grep", {"pattern": "Totals", "path": str(run)}),
             ("Glob", {"pattern": "*.json", "path": str(run)}),
         ):
@@ -465,6 +467,10 @@ class LeftOutPathTests(GuardFixture):
         "docs/STRASSE.md": "name-collision",  # one name with docs/straße.md by Unicode's caseless match
         "docs/Spec.pdf": "name-collision",  # its text would be held beside it, where docs/spec.pdf's is
     }
+    # A lazy snapshot's file a reviewer fetches by its blob id, and a PDF held as its text, beside it in
+    # source-snapshot-text, which HELD lists.
+    FETCHABLE: ClassVar[dict[str, str]] = {"lib/fetched.py": "c" * 40}
+    EXTRACTED: ClassVar[dict[str, str]] = {"docs/spec.pdf": "pdf"}
 
     @override
     def setUp(self) -> None:
@@ -477,7 +483,8 @@ class LeftOutPathTests(GuardFixture):
             self.source,
             source_hashes=dict.fromkeys(self.HELD, self.HASH),
             excluded_paths=self.LEFT_OUT,
-            extracted={"docs/spec.pdf": "pdf"},
+            fetchable=self.FETCHABLE,
+            extracted=self.EXTRACTED,
         )
         self.claim()
 
@@ -485,7 +492,7 @@ class LeftOutPathTests(GuardFixture):
         return str(self.source.joinpath(*relative.split("/")))
 
     def test_the_manifest_gives_the_paths_it_holds_and_no_exclusion_is_read(self) -> None:
-        self.assertEqual(frozenset({*self.HELD, "docs/spec.pdf"}), snapshot_manifest.snapshot_paths(self.source))
+        self.assertEqual(frozenset({*self.HELD, *self.FETCHABLE}), snapshot_manifest.snapshot_paths(self.source))
         # The exclusions are prepare's to verify: the guard reads none, so a manifest leaving out many paths costs a
         # call nothing more, and one the guard would refuse leaves the held paths readable and the rest refused.
         for case, exclusions in (
@@ -501,6 +508,41 @@ class LeftOutPathTests(GuardFixture):
                 self.assertEqual(frozenset(self.HELD), snapshot_manifest.snapshot_paths(self.source))
                 self.assertIsNone(self.decide("Read", file_path=self.at("app/Service.cs")))
                 self.assert_denied(self.decide("Read", file_path=self.at("assets/logo.png")), UNHELD)
+
+    def test_a_fetchable_file_is_opened_in_its_own_spelling_alone(self) -> None:
+        # A file a lazy snapshot fetches is a held path: a read of it spelled as the manifest spells it is allowed, and
+        # in another case refused, like any held file.
+        self.assertIsNone(self.decide("Read", file_path=self.at("lib/fetched.py")))
+        self.assertIsNone(self.decide("Grep", pattern="x", path=self.at("lib/fetched.py")))
+        self.assert_denied(
+            self.decide("Read", file_path=self.at("lib/Fetched.py")), f"may not open lib/Fetched.py: {UNHELD}"
+        )
+
+    def test_a_pdf_is_opened_only_at_its_text(self) -> None:
+        # A PDF's own path is never written: on a case-insensitive file system it would open a file the snapshot holds
+        # in another case, so only the text held for it is read.
+        for tool in ("Read", "Grep"):
+            with self.subTest(tool=tool):
+                key = "file_path" if tool == "Read" else "path"
+                pattern = {} if tool == "Read" else {"pattern": "x"}
+                reason = self.decide(tool, **{key: self.at("docs/spec.pdf")}, **pattern)
+                self.assert_denied(reason, f"{tool} may not open docs/spec.pdf: {UNHELD}")
+                text = self.decide(tool, **{key: self.at("source-snapshot-text/docs/spec.pdf.txt")}, **pattern)
+                self.assertIsNone(text)
+
+    def test_a_path_that_may_lie_in_the_snapshot_under_another_spelling_of_its_folder_is_refused(self) -> None:
+        # The long s, which APFS folds onto s, names the snapshot's folder there, so no path below it can be judged as
+        # the manifest spells it; it is refused wherever a file system may take it as the snapshot, as given and as it
+        # resolves, and never logged.
+        other = self.run_directory / "\u017fource"
+        for tool, tool_input in (
+            ("Read", {"file_path": str(other / "Foo.iX.Test" / ".editorconfig")}),
+            ("Grep", {"pattern": "x", "path": str(other / "Foo.iX.Test")}),
+            ("Glob", {"pattern": "\u017fource/Foo.iX.Test/*", "path": str(self.run_directory)}),
+        ):
+            with self.subTest(tool=tool, input=tool_input):
+                self.assert_denied(self.decide(tool, **tool_input))
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
 
     def test_a_read_or_search_naming_a_left_out_path_is_denied_unlogged_and_a_held_spelling_allowed(self) -> None:
         for tool, relative, spelling in (

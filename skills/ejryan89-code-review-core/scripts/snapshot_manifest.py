@@ -79,8 +79,10 @@ def _snapshot_maps(metadata: dict[str, Any]) -> tuple[Any, Any, Any]:
 
 def snapshot_paths(root: Path) -> frozenset[str]:
     """The paths the snapshot at `root` holds or can hold, spelled as its manifest spells them, for the reviewer guard
-    to judge a read of the snapshot by: each file `source_hashes` lists, each a lazy snapshot can fetch, and each
-    document it holds as extracted text, by its own path.
+    to judge a read of the snapshot by: each file `source_hashes` lists and each a lazy snapshot can fetch. A document
+    held as extracted text is held where `source_hashes` lists its text, which is its own path only for a format held
+    in place; a PDF's own path is never written, so it is not held, and on a case-insensitive file system it would
+    open a file the snapshot holds under another case.
 
     The manifest is read as review_runtime's `verify_source_snapshot` reads it, its fields, their kinds, and its schema
     version, so it raises RuntimeContractError, naming why, for a manifest that cannot be read or holds what those
@@ -91,7 +93,5 @@ def snapshot_paths(root: Path) -> frozenset[str]:
     without being read."""
     metadata, _ = _read_snapshot_metadata(root)
     hashes, _, fetchable = _snapshot_maps(metadata)
-    extracted = READ.json_object(
-        metadata.get(SNAPSHOT_EXTRACTED, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_EXTRACTED}"
-    )
-    return frozenset({*hashes, *fetchable, *extracted})
+    READ.json_object(metadata.get(SNAPSHOT_EXTRACTED, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_EXTRACTED}")
+    return frozenset({*hashes, *fetchable})
