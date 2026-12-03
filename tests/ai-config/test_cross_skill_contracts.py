@@ -700,14 +700,15 @@ class CrossSkillContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             profile = root / "Some O'Neil (profile)"
-            guard = profile / ".claude/skills/ejryan89-code-review-core/scripts/review_guard.py"
-            guard.parent.mkdir(parents=True)
-            guard.write_bytes(
-                (REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_guard.py").read_bytes()
-            )
-            # The guard imports ejryan89-skill-core's modules, and they theirs, from the sibling skill the deployer
-            # installs beside it.
-            copy_with_imports(profile / ".claude/skills/ejryan89-skill-core/scripts", *imports_of(guard))
+            # The deployer installs each skill's whole scripts folder, so the guard imports the modules of its own
+            # skill, such as snapshot_manifest, from beside it, and ejryan89-skill-core's, and they theirs, from the
+            # sibling skill installed beside it. Their suites are left out: the hook imports none of them.
+            for skill in ("ejryan89-code-review-core", "ejryan89-skill-core"):
+                shutil.copytree(
+                    REPOSITORY_ROOT / "skills" / skill / "scripts",
+                    profile / ".claude/skills" / skill / "scripts",
+                    ignore=shutil.ignore_patterns("__pycache__", "test_*"),
+                )
             # A session's working directory is untrusted: its modules must never shadow the standard library or the
             # core.
             cwd = root / "session"

@@ -47,9 +47,9 @@ from bounded_process import streaming
 from executable_locator import find_executables
 from flat_text import flat_text
 from pdf_tool import PdfToolRefused, install_text, probe_pdftotext, select_pdftotext
+from snapshot_manifest import document_format as document_format
 from text_lines import text_lines
 
-DOCUMENT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
 # A PDF is extracted whether or not the snapshot's NUL test finds it binary: one written without compressed streams
 # holds no NUL byte, and its bytes are page-description operators, not the text a reader sees.
 EXTRACTED_WHEN_TEXT = frozenset({"pdf"})
@@ -129,12 +129,6 @@ PRESENCE_ALLOWED = {
 
 class ExtractionRefused(ValueError):
     """A document whose text is not extracted, with the reason, which names no part of its content."""
-
-
-def document_format(path: str) -> str | None:
-    """The format whose text the snapshot extracts from a changed file at `path`, by its suffix ignoring case."""
-    dot = path.rfind(".")
-    return None if dot == -1 or "/" in path[dot:] else DOCUMENT_FORMATS.get(path[dot:].casefold())
 
 
 def extract(form: str, content: bytes) -> bytes:

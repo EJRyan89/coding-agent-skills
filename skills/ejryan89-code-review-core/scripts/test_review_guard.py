@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import Any, override
+from typing import Any, ClassVar, override
 from unittest import mock
 
 import pytest
@@ -35,6 +35,7 @@ import review_guard as guard
 import review_pipeline as rp
 import review_run
 import review_runtime
+import snapshot_manifest
 from executable_locator import PYTHON
 from review_source import filled, source_commands
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
@@ -91,7 +92,21 @@ def make_run(folder: Path, roles: list[str], *, entrypoint: bool = False) -> Pat
         ]
     )
     (folder / "run.json").write_text(json.dumps({"roles": entries}), encoding="utf-8")
+    write_manifest(folder / "source")
     return folder
+
+
+def write_manifest(source: Path, **fields: object) -> None:
+    """The snapshot's manifest as prepare writes it, holding `fields` over an empty snapshot's."""
+    manifest = {
+        "schema_version": 1,
+        "repository": "octo/product",
+        "source_commit": "a" * 40,
+        "source_hashes": {},
+        "excluded_paths": {},
+        **fields,
+    }
+    (source / "source-snapshot.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
 
 class GuardFixture(unittest.TestCase):
@@ -417,6 +432,182 @@ class WithheldInputTests(GuardFixture):
             (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
             with self.subTest(restricted=restricted):
                 self.assert_denied(self.decide("Read", file_path=str(self.run_directory / "pull-request-body.md")))
+
+
+class LeftOutPathTests(GuardFixture):
+    """A read of a path the snapshot leaves out is refused, by the key the snapshot judges collisions by, so a left-out
+    spelling never opens the kept file a case-insensitive file system, or Windows, would open in its place."""
+
+    HASH = "b" * 64
+    HELD = (
+        "Foo.IX.Test/.editorconfig",
+        "app/Service.cs",
+        "app/trailing",
+        "docs/café.md",
+        "docs/straße.md",
+        "source-snapshot-text/docs/spec.pdf.txt",
+    )
+    LEFT_OUT: ClassVar[dict[str, str]] = {
+        "Foo.iX.Test/.editorconfig": "name-collision",  # kept first as Foo.IX.Test/.editorconfig
+        "app/trailing.": "unsafe-path",  # Windows opens it as app/trailing
+        "assets/logo.png": "binary",
+        "docs/Café.md": "name-collision",
+        "docs/STRASSE.md": "name-collision",  # one name with docs/straße.md by Unicode's caseless match
+        "docs/Spec.pdf": "name-collision",  # its text would be held beside it, where docs/spec.pdf's is
+    }
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.source = self.run_directory / "source"
+        for relative in self.HELD:
+            (self.source / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.source / relative).write_text(f"{relative}\n", encoding="utf-8")
+        write_manifest(
+            self.source,
+            source_hashes=dict.fromkeys(self.HELD, self.HASH),
+            excluded_paths=self.LEFT_OUT,
+            extracted={"docs/spec.pdf": "pdf"},
+        )
+        self.claim()
+
+    def at(self, relative: str) -> str:
+        return str(self.source.joinpath(*relative.split("/")))
+
+    def test_the_manifest_gives_each_left_out_path_its_reason_and_names_each_held_one(self) -> None:
+        left_out, held = snapshot_manifest.snapshot_names(self.source)
+        # A left-out PDF adds the path its text would be held at, which docs/spec.pdf's text holds.
+        self.assertEqual({**self.LEFT_OUT, "source-snapshot-text/docs/Spec.pdf.txt": "name-collision"}, left_out)
+        self.assertEqual(frozenset({*self.HELD, "docs/spec.pdf"}), held)
+        key = snapshot_manifest.snapshot_name_key
+        for one, other in (
+            ("Foo.IX.Test/.editorconfig", "foo.ix.test/.EDITORCONFIG"),
+            ("docs/caf\u00e9.md", "docs/Cafe\u0301.md"),  # composed and decomposed
+            ("docs/stra\u00dfe.md", "docs/STRASSE.md"),
+        ):
+            self.assertEqual(key(one), key(other), (one, other))
+        self.assertNotEqual(key("app/trailing"), key("app/trailing."))
+
+    def test_a_read_or_search_naming_a_left_out_path_is_denied_unlogged_and_a_held_spelling_allowed(self) -> None:
+        for tool, relative, left in (
+            ("Read", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig (name-collision)"),
+            ("Read", "foo.ix.test/.EDITORCONFIG", "Foo.iX.Test/.editorconfig (name-collision)"),  # a third spelling
+            ("Read", "app/../Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig (name-collision)"),
+            ("Grep", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig (name-collision)"),
+            ("Grep", "Foo.iX.Test", "Foo.iX.Test/.editorconfig (name-collision)"),  # a folder on a left-out way
+            ("Glob", "Foo.iX.Test", "Foo.iX.Test/.editorconfig (name-collision)"),
+            ("Read", "app/trailing.", "app/trailing. (unsafe-path)"),
+            ("Read", "assets/logo.png", "assets/logo.png (binary)"),
+            ("Grep", "assets", "assets/logo.png (binary)"),
+            ("Read", "docs/Café.md", "docs/Café.md (name-collision)"),  # the decomposed form
+            ("Read", "docs/Strasse.md", "docs/STRASSE.md (name-collision)"),
+            ("Read", "docs/Spec.pdf", "docs/Spec.pdf (name-collision)"),
+            (
+                "Read",
+                "source-snapshot-text/docs/Spec.pdf.txt",  # where docs/Spec.pdf's text would be held
+                "source-snapshot-text/docs/Spec.pdf.txt (name-collision)",
+            ),
+        ):
+            with self.subTest(tool=tool, relative=relative):
+                key = "file_path" if tool == "Read" else "path"
+                pattern = {} if tool == "Read" else {"pattern": "x"}
+                reason = self.decide(tool, **{key: self.at(relative)}, **pattern)
+                self.assert_denied(reason, f"the review's snapshot leaves out {left}")
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+        for tool, tool_input in (
+            ("Read", {"file_path": self.at("Foo.IX.Test/.editorconfig")}),
+            ("Grep", {"pattern": "x", "path": self.at("Foo.IX.Test")}),
+            ("Read", {"file_path": self.at("app/trailing")}),
+            ("Read", {"file_path": self.at("app/Service.cs")}),
+            ("Read", {"file_path": self.at("docs/café.md")}),
+            ("Read", {"file_path": self.at("docs/straße.md")}),
+            ("Read", {"file_path": self.at("source-snapshot-text/docs/spec.pdf.txt")}),
+            ("Read", {"file_path": self.at("source-snapshot.json")}),
+            # A search of the whole snapshot, or of the run holding it, walks only the names the snapshot holds, so a
+            # glob or a pattern that names a left-out spelling finds nothing under it.
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": "Foo.iX.Test/**"}),
+            ("Glob", {"pattern": "Foo.iX.Test/*", "path": str(self.source)}),
+            ("Grep", {"pattern": "x", "path": str(self.run_directory)}),
+        ):
+            with self.subTest(tool=tool, input=tool_input):
+                self.assertIsNone(self.decide(tool, **tool_input))
+
+    def test_the_spelling_given_and_the_one_it_resolves_to_are_each_judged(self) -> None:
+        # Windows resolves a left-out spelling to the kept file's, and a link could resolve a held spelling to a
+        # left-out one: either spelling naming a left-out path denies.
+        alias, kept = self.at("Foo.iX.Test/.editorconfig"), self.at("Foo.IX.Test/.editorconfig")
+        real = path_containment.resolved_path
+        for given, resolves_to in ((alias, kept), (kept, alias)):
+
+            def resolved(path: Any, given: str = given, resolves_to: str = resolves_to) -> Path:
+                return Path(resolves_to) if str(path) == given else real(path)
+
+            with self.subTest(given=given), mock.patch.object(guard, "resolved_path", resolved):
+                self.assert_denied(self.decide("Read", file_path=given), "leaves out Foo.iX.Test/.editorconfig")
+
+    def test_a_manifest_the_guard_cannot_read_denies_every_read_below_the_snapshot_naming_why(self) -> None:
+        manifest = self.source / "source-snapshot.json"
+        cases: dict[str, Any] = {
+            **{f"JSON the reader refuses: {reason}": content for reason, content in UNPARSEABLE_JSON.items()},
+            "no manifest": None,
+            "a folder in its place": "folder",
+            "another schema version": {"schema_version": 2},
+            "a field it does not know": {"held": {}},
+            "excluded_paths not an object": {"excluded_paths": ["assets/logo.png"]},
+            "an exclusion for no known reason": {"excluded_paths": {"assets/logo.png": "too-big"}},
+            "an exclusion that escapes": {"excluded_paths": {"../outside.cs": "binary"}},
+            "an exclusion of a held file": {"excluded_paths": {"app/Service.cs": "binary"}},
+            "fetchable not an object": {"fetchable": []},
+            "extracted not an object": {"extracted": []},
+        }
+        for case, content in cases.items():
+            with self.subTest(case=case):
+                if manifest.is_dir():
+                    manifest.rmdir()
+                manifest.unlink(missing_ok=True)
+                if isinstance(content, bytes):
+                    manifest.write_bytes(content)
+                elif content == "folder":
+                    manifest.mkdir()
+                elif content is not None:
+                    write_manifest(self.source, source_hashes=dict.fromkeys(self.HELD, self.HASH), **content)
+                for tool, relative in (("Read", "app/Service.cs"), ("Grep", "app")):
+                    key = "file_path" if tool == "Read" else "path"
+                    reason = self.decide(tool, **{key: self.at(relative)}, pattern="x")
+                    self.assert_denied(reason, f"the manifest of the review's snapshot {self.source} could not be read")
+                # Nothing below the snapshot is named by a search of it whole, or a read elsewhere in the run.
+                self.assertIsNone(self.decide("Grep", pattern="x", path=str(self.source)))
+                self.assertIsNone(self.decide("Read", file_path=str(self.run_directory / "work" / "x.diff")))
+
+    def test_the_hook_as_the_agent_runs_it_reads_the_manifest_and_denies_a_left_out_read(self) -> None:
+        # The agent's hook runs the guard through runpy in isolated mode, which puts none of its folders on sys.path,
+        # so the guard finds snapshot_manifest only through its own entry there.
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": self.at("Foo.iX.Test/.editorconfig")},
+            "cwd": str(self.outside_cwd),
+            "agent_id": OTHER_AGENT,
+        }
+        variables = dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(self.root))
+        script = str(SCRIPT_DIRECTORY / "review_guard.py")
+        command = [sys.executable, "-I", "-B", "-c", f"import runpy; runpy.run_path({script!r}, run_name='__main__')"]
+        claims = private_folder.location(CLAIMS_NAME, self.root)
+        for step, file_path, denied in (
+            ("claim", self.prompt(), None),
+            ("left out", self.at("Foo.iX.Test/.editorconfig"), "leaves out Foo.iX.Test/.editorconfig"),
+            ("held", self.at("Foo.IX.Test/.editorconfig"), None),
+        ):
+            with self.subTest(step=step):
+                stdin = json.dumps({**event, "tool_input": {"file_path": file_path}})
+                done = subprocess.run(
+                    command, input=stdin.encode(), capture_output=True, env={**os.environ, **variables}, check=False
+                )
+                self.assertEqual(0, done.returncode, done.stderr)
+                if denied is None:
+                    self.assertEqual(b"", done.stdout)
+                else:
+                    self.assertIn(denied, json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertTrue((claims / f"{OTHER_AGENT}.json").is_file())
 
 
 class LocalPathTests(GuardFixture):

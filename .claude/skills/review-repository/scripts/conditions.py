@@ -40,9 +40,9 @@ DUPLICATION_ALLOWED = {
         "ejryan89-code-review-core, so each side of the protocol names it"
     ),
     "SNAPSHOT_MANIFEST": (
-        "skills/ejryan89-code-review-core/scripts/review_runtime.py writes the manifest by this name at a snapshot's "
-        "root; a condition runs from a reviewer folder holding only the manifest's declared resources, where that "
-        "module and its imports are not, so each side names it"
+        "skills/ejryan89-code-review-core/scripts/snapshot_manifest.py names the manifest a snapshot's root holds, "
+        "which review_runtime.py writes by it; a condition runs from a reviewer folder holding only the manifest's "
+        "declared resources, where those modules and their imports are not, so each side names it"
     ),
     "glob_matcher": (
         "skills/ejryan89-code-review-core/scripts/review_runtime.py matches a route's `reads` globs with it when it "

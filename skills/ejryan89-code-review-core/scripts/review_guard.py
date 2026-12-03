@@ -16,7 +16,10 @@ prompt describes. It reads the hook event as JSON on stdin and prints a deny dec
 - Read, Grep, and Glob only under the claimed review run folder (a `code-review-run-*` directory holding
   `run.json`: the snapshot, the trusted reviewer files, and the work files) or this skill's `references` folder.
   Nested source folders cannot redefine the claimed root. Grep and Glob must name their folder explicitly, because
-  their default is the session's working directory.
+  their default is the session's working directory. None may name a path the run's source snapshot leaves out, by
+  its manifest's `excluded_paths`, or a folder on its way, in any spelling the snapshot's name key merges with it,
+  but one the snapshot holds exactly, since the file system may open another file there; a manifest that cannot be
+  read denies every such call (see `_check_left_out`).
 - Write and Edit only on the claimed role's result file, as the run's `run.json` names it.
 - Bash only for the claimed role's self-check command, exactly as the pipeline writes it, and its `source-file` and
   `source-search` commands (review_source.py) on every snapshot, lazy or written whole (its suite holds both kinds),
@@ -92,6 +95,10 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+# This skill's own scripts, where snapshot_manifest reads the snapshot's manifest: the agent's hook runs this file
+# through runpy in isolated mode, which puts no folder of the script's on sys.path. Appended, so none of them shadows
+# a library.
+sys.path.append(str(Path(__file__).resolve().parent))
 
 import atomic_file
 import bash_syntax
@@ -107,6 +114,7 @@ from flat_text import reason_line
 from path_containment import relative_within, resolved_path, within
 from path_keys import path_key, same_parts
 from skill_roots import plugin_name
+from snapshot_manifest import RuntimeContractError, snapshot_name_key, snapshot_names
 from typed_fields import FieldError, FieldReader
 
 EXIT_CONTRACT_EXEMPT = (
@@ -336,6 +344,12 @@ def _log_read(tool: str, path: Path, claim: Claim) -> None:
 
 
 def _path(value: Any, cwd: Path) -> Path:
+    return _resolve_local(_given(value, cwd))
+
+
+def _given(value: Any, cwd: Path) -> Path:
+    """A path as the reviewer gave it, made absolute against `cwd` and normalized by its text alone, before anything
+    resolves it: the spelling `_check_left_out` judges, since resolving may give a left-out name the kept file's."""
     try:
         value = READ.string(value, "the path")
     except FieldError as exc:
@@ -346,7 +360,7 @@ def _path(value: Any, cwd: Path) -> Path:
     path = Path(text)
     if not path.is_absolute():
         path = cwd / path
-    return _resolve_local(Path(os.path.normpath(path)))
+    return Path(os.path.normpath(path))
 
 
 def _resolve_local(path: Path) -> Path:
@@ -607,8 +621,9 @@ def _claim(agent: str, path: Path) -> None:
         claimed = _load_claim(agent)
         if claimed is None:
             raise Denied(UNREADABLE_CLAIM) from None
-        # Judged as any later read of the claimed role is, its `reads` and the run's restricted paths included.
-        _check_allowed("Read", path, claimed)
+        # Judged as any later read of the claimed role is, its `reads` and the run's restricted paths included. A
+        # prompt never lies in the snapshot, so its resolved path is the spelling judged.
+        _check_allowed("Read", path, claimed, path)
         return
     except atomic_file.UnfinishedCopyError as exc:
         if not exc.made:
@@ -663,20 +678,64 @@ def _restricted(run: Path) -> dict[str, list[str]]:
         raise _unread_run(run, exc) from exc
 
 
-def _check_allowed(tool: str, path: Path, claim: Claim) -> None:
-    """A read the claimed role may make: inside its run, or its `reads` when it has them, and never into a restricted
-    path, or a folder holding one, that the run does not give the role."""
+def _check_allowed(tool: str, path: Path, claim: Claim, given: Path) -> None:
+    """A read the claimed role may make of `path`, which the reviewer gave as `given`: inside its run, or its `reads`
+    when it has them, never into a restricted path, or a folder holding one, that the run does not give the role, and
+    never of a path its snapshot leaves out."""
     run, role = claim
     _check_in_run(tool, path, run, role.get("reads"))
     for restricted, roles in _restricted(run).items():
         target = resolved_path(restricted)
         if role["id"] not in roles and (within(path, target) or within(target, path)):
             raise Denied(f"{tool} may only look at the inputs your prompt names; {path} holds one it does not")
+    _check_left_out(tool, path, given, run)
+
+
+def _check_left_out(tool: str, path: Path, given: Path, run: Path) -> None:
+    """Refuse a path in the run's source snapshot that names a path the snapshot leaves out, or a folder on its way.
+
+    A case-insensitive file system opens a left-out `name-collision` spelling as the kept file, and Windows opens an
+    `unsafe-path` name such as `app/trailing.` as `app/trailing`, so a read of one would give another file's bytes
+    under its name. The path below the snapshot is judged as the reviewer spelled it, its last names in `given`, and
+    as it resolves, in `path`, by the key the snapshot judges collisions by (`snapshot_name_key`), so a
+    spelling in any case or normalization form is refused; only a spelling the snapshot holds exactly, a file or a
+    folder on a held file's way, passes. The snapshot itself, and a folder holding it, are not judged: a search of
+    the whole snapshot walks only the names it holds, so it finds no left-out one. A manifest that cannot be read
+    denies the call, naming why, since no read of the snapshot can be judged without it."""
+    relative = relative_within(path, resolved_path(run / SOURCE))
+    if relative is None or not relative.parts:
+        return
+    try:
+        left_out, held = snapshot_names(run / SOURCE)
+    except RuntimeContractError as exc:
+        raise Denied(
+            f"the manifest of the review's snapshot {run / SOURCE} could not be read, so no read of the snapshot can "
+            f"be judged: {reason_line(str(exc))}"
+        ) from exc
+    named: dict[str, str] = {}
+    for excluded in left_out:
+        for way in _ways(excluded):
+            named.setdefault(snapshot_name_key(way), excluded)
+    exact = {way for kept in held for way in _ways(kept)}
+    for spelling in (relative.as_posix(), "/".join(given.parts[-len(relative.parts) :])):
+        left = named.get(snapshot_name_key(spelling))
+        if left is not None and spelling not in exact:
+            raise Denied(
+                f"{tool} may not open {spelling}: the review's snapshot leaves out {left} ({left_out[left]}), and a "
+                "path spelled as one it leaves out can open another file's bytes; review that path from the diff alone"
+            )
+
+
+def _ways(relative: str) -> list[str]:
+    """A path below the snapshot and each folder on its way, as the snapshot's manifest spells them."""
+    names = relative.split("/")
+    return ["/".join(names[:end]) for end in range(1, len(names) + 1)]
 
 
 def _check_read(tool: str, tool_input: dict[str, Any], cwd: Path, claim: Claim | None) -> None:
     key = "file_path" if tool == "Read" else "path"
-    path = _path(tool_input.get(key), cwd)
+    given = _given(tool_input.get(key), cwd)
+    path = _resolve_local(given)
     if tool == "Glob":
         try:
             pattern = READ.string(tool_input.get("pattern"), "tool_input.pattern", empty=True)
@@ -686,7 +745,7 @@ def _check_read(tool: str, tool_input: dict[str, Any], cwd: Path, claim: Claim |
             raise Denied("Glob patterns must be relative to the run folder path, without '..'")
     if claim is None:
         raise Denied(f"{FIRST}; {path} is not a reviewer prompt")
-    _check_allowed(tool, path, claim)
+    _check_allowed(tool, path, claim, given)
     _log_read(tool, path, claim)
 
 
