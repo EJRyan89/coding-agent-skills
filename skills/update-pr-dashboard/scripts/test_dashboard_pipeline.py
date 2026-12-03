@@ -1016,18 +1016,16 @@ class ThreadReplyTests(TrackerPipelineFixture):
     def test_a_failed_read_of_the_user_s_reviews_fails_its_repository_and_leaves_the_dashboard_as_it_was(self) -> None:
         """What the user sees: a REPOSITORY_FAILED line naming the error and a last FAILED line, with no input written,
         so the skill stops before the update and every row of the dashboard stays as it was."""
-        failures = {
-            "every review": lambda: self.github.connection_failures.update(
-                {("example/one", 1, "reviews"): "HTTP 404: Not Found"}
-            ),
-            "a review's comments": lambda: self.github.comment_failures.update({REPLY_ID: "HTTP 404: Not Found"}),
+        # Each read that fails: GitHub's answer to the reading of every review, then to that of a review's comments.
+        failures: dict[str, tuple[dict[tuple[str, int, str], str], dict[str, str]]] = {
+            "every review": ({("example/one", 1, "reviews"): "HTTP 404: Not Found"}, {}),
+            "a review's comments": ({}, {REPLY_ID: "HTTP 404: Not Found"}),
         }
         before = self.dashboard.read_text(encoding="utf-8")
-        for name, fail in failures.items():
+        for name, (connection_failures, comment_failures) in failures.items():
             with self.subTest(name):
-                self.github.connection_failures.clear()
-                self.github.comment_failures.clear()
-                fail()
+                self.github.connection_failures = connection_failures
+                self.github.comment_failures = comment_failures
                 lines = self.refused(self.crowded([False])).splitlines()
                 self.assertTrue(lines[0].startswith("REPOSITORY_FAILED example/one HTTP 404: Not Found"), lines)
                 self.assertTrue(lines[-1].startswith("FAILED 1 of 1 repositories"), lines)
