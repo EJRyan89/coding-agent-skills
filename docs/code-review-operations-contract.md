@@ -791,6 +791,8 @@ The pull requests `update-pr-dashboard` holds, the AI review of each row it show
 
 #### Tracker record (`tracker`)
 
+A review of the user's, here and in the [user review](#tracker-user-review-trackeruser_reviewspull), is one with a decision, a body, or a comment that starts a thread; the review GitHub records for replies to review threads alone is not one, so a reply neither makes a pull request one the user has reviewed nor replaces their latest review.
+
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `schema_version` | integer | yes | One of `1`, `2`, `3`, or `4`. An update writes `4`; a `1` record, written before records held reviews, is still read, as holding no reviews, a `2` record, written before records held the user's own reviews, as holding none of those, and a `2` or `3` record, written before records identified a review beside its commit, as naming no review version and no user review ID, so each of its reviews is told apart by its commit alone. |

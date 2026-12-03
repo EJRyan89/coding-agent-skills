@@ -104,7 +104,10 @@ from update_pr_dashboard import (
 )
 
 # One query per page of 50 open pull requests. A pull request with more than 100 review requests has that connection
-# read again, whole, by `CONNECTION_QUERIES`, so no item is tracked from partial data.
+# read again, whole, by `CONNECTION_QUERIES`, so no item is tracked from partial data. The user's latest review is read
+# with its body and whether its first comments reply to review threads, since GitHub records a reply to a thread as a
+# COMMENTED review with no body that holds only the reply, which is not a review; when that review leaves the user's
+# review untold, `USER_REVIEWS_QUERY` reads every review of theirs on the pull request.
 PULLS_QUERY = """
 query($owner: String!, $name: String!, $login: String!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -119,7 +122,11 @@ query($owner: String!, $name: String!, $login: String!, $after: String) {
           nodes { requestedReviewer { ... on User { login } ... on Bot { login } ... on Mannequin { login } } }
         }
         reviews(last: 1, author: $login, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
-          nodes { id state submittedAt commit { oid } }
+          pageInfo { hasPreviousPage }
+          nodes {
+            id state body submittedAt commit { oid }
+            comments(first: 10) { pageInfo { hasNextPage } nodes { replyTo { id } } }
+          }
         }
         decidingReviews: reviews(last: 1, author: $login, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) {
           nodes { state }
@@ -147,6 +154,33 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {{
         ),
     )
 }
+# Every review of the user's on one pull request, oldest first, each with its first 100 comments, read when the latest
+# one alone cannot tell which is their review.
+USER_REVIEWS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $login: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(first: 100, after: $after, author: $login, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id state body submittedAt commit { oid }
+          comments(first: 100) { pageInfo { hasNextPage } nodes { replyTo { id } } }
+        }
+      }
+    }
+  }
+}
+""".strip()
+# Every comment of one review, read when its first 100 are all replies to review threads and it has more.
+REVIEW_COMMENTS_QUERY = """
+query($id: ID!, $after: String) {
+  node(id: $id) {
+    ... on PullRequestReview {
+      comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { replyTo { id } } }
+    }
+  }
+}
+""".strip()
 # Every open pull request one search matches, each read only for its repository's name.
 SEARCH_QUERY = """
 query($q: String!, $after: String) {
@@ -211,13 +245,16 @@ def configured_login(config: dict[str, Any], github: GitHubClient) -> str:
     return config["github_login"] or github.authenticated_login()
 
 
-def complete_connections(github: GitHubClient, repository: str, node: Any) -> Any:
+def complete_connections(github: GitHubClient, repository: str, node: Any, login: str) -> Any:
     """The pull-request node with each review-request connection that has another page replaced by every node of it,
-    read through `github`; a node of an unexpected shape is returned as it is, for `tracker_item` to refuse."""
+    and its reviews by `login` replaced by `_every_user_review` when the latest one leaves the user's review untold,
+    each read through `github`; a node of an unexpected shape is returned as it is, for `tracker_item` to refuse."""
     if not isinstance(node, dict) or not isinstance(node.get("number"), int):
         return node
     owner, name = repository.split("/", 1)
     completed = dict(node)
+    if _leaves_user_review_untold(node.get("reviews")):
+        completed["reviews"] = _every_user_review(github, repository, node["number"], login)
     for connection, query in CONNECTION_QUERIES.items():
         value = node.get(connection)
         if not (isinstance(value, dict) and isinstance(value.get("pageInfo"), dict)):
@@ -230,6 +267,77 @@ def complete_connections(github: GitHubClient, repository: str, node: Any) -> An
             )
             completed[connection] = {"pageInfo": {"hasNextPage": False}, "nodes": nodes}
     return completed
+
+
+def _every_user_review(github: GitHubClient, repository: str, number: int, login: str) -> dict[str, Any]:
+    """Every review by `login` on the pull request, oldest first, as a reviews connection with no earlier page. From the
+    latest back to the first that counts, a review whose comments read are all replies to review threads and that has
+    more is read with every comment, so whether it counts is always told; a review of an unexpected shape stops that
+    walk, for `tracker_item` to refuse. A failed read raises, as every GitHub read of the collection does."""
+    owner, name = repository.split("/", 1)
+    nodes = github.graphql_nodes(
+        USER_REVIEWS_QUERY,
+        {"owner": owner, "name": name, "number": number, "login": login},
+        ("repository", "pullRequest", "reviews"),
+    )
+    for review in nodes[::-1]:
+        try:
+            counts = _counts_as_review(review)
+            if counts is None and isinstance(review["id"], str):
+                comments = github.graphql_nodes(REVIEW_COMMENTS_QUERY, {"id": review["id"]}, ("node", "comments"))
+                review["comments"] = {"pageInfo": {"hasNextPage": False}, "nodes": comments}
+                counts = _counts_as_review(review)
+        except (KeyError, TypeError, IndexError, AttributeError):
+            break
+        if counts is not False:
+            break
+    return {"pageInfo": {"hasPreviousPage": False}, "nodes": nodes}
+
+
+def _counts_as_review(review: dict[str, Any]) -> bool | None:
+    """Whether one review of the user's is their review of the pull request: true when it has a decision, a body, or a
+    comment that starts a thread, false for a COMMENTED review with a blank body and nothing else, as GitHub records a
+    reply to a review thread, and None when every comment read replies to a thread and GitHub holds more."""
+    blank = not review["body"].strip()
+    comments = review["comments"]
+    starts_thread = any(comment["replyTo"] is None for comment in comments["nodes"])
+    more = comments["pageInfo"]["hasNextPage"]
+    if review["state"] != "COMMENTED" or not blank or starts_thread:
+        return True
+    return None if more else False
+
+
+def _user_review(reviews: dict[str, Any]) -> dict[str, Any] | None:
+    """The user's latest review that counts as their review of the pull request, from their reviews oldest first, or
+    None when none does. Fails closed: a review that cannot be told from replies, or reviews earlier than those read
+    when none read counts, are refused rather than taken as no review. `collect` never meets either, since
+    `complete_connections` reads every review and comment that would tell it first."""
+    earlier = reviews["pageInfo"]["hasPreviousPage"]
+    nodes: list[dict[str, Any]] = reviews["nodes"]
+    for review in nodes[::-1]:
+        counts = _counts_as_review(review)
+        if counts is None:
+            raise CollectionError(
+                "has a review of the user's whose comments read are all replies to review threads and that has more, "
+                "so whether it is their review cannot be told"
+            )
+        if counts:
+            return review
+    if earlier:
+        raise CollectionError("has reviews of the user's earlier than those read")
+    return None
+
+
+def _leaves_user_review_untold(reviews: Any) -> bool:
+    """Whether the reviews read leave the user's review untold, so every one of theirs is read; a connection of an
+    unexpected shape is left as it is, for `tracker_item` to refuse."""
+    try:
+        _user_review(reviews)
+    except CollectionError:
+        return True
+    except (KeyError, TypeError, IndexError, AttributeError):
+        return False
+    return False
 
 
 def _complete_logins(connection: dict[str, Any], key: str, what: str) -> list[str]:
@@ -271,7 +379,8 @@ def tracker_item(
         number = node["number"]
         author = node["author"] or {"login": GHOST_LOGIN}
         name = author.get("name")
-        latest = node["reviews"]["nodes"][-1] if node["reviews"]["nodes"] else None
+        # The user's latest review that counts as one: a reply to a review thread is not one.
+        latest = _user_review(node["reviews"])
         # When GitHub says that review was submitted, which places it among review versions written at its commit.
         submitted_at = latest["submittedAt"] if latest else None
         # The tip of the base branch as GitHub holds it now, which the tracker record keeps as the base a user review
@@ -448,7 +557,7 @@ def collect(
         nodes = services.github.graphql_nodes(
             PULLS_QUERY, {"owner": owner, "name": name, "login": login}, ("repository", "pullRequests")
         )
-        complete = [complete_connections(services.github, repository, node) for node in nodes]
+        complete = [complete_connections(services.github, repository, node, login) for node in nodes]
         return validate_items(
             [tracker_item(repository, node, archive_root, ancestry=ancestry, flags=flags) for node in complete]
         )
