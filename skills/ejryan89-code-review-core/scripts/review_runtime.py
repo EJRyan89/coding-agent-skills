@@ -1670,10 +1670,11 @@ def _verify_fetched_files(
     tree: _SnapshotTree, fetchable: dict[str, Any], metadata: dict[str, Any], total_bytes: int, *, contents: bool
 ) -> int:
     """The bytes the snapshot holds once the fetched files are added to `total_bytes`, once each fetchable path is a
-    safe name the snapshot neither holds from the start nor excludes, with a blob id of the commit's hash, and each
-    one fetched is within the per-file and total limits. `contents` also compares each fetched file's blob id."""
+    safe name the snapshot neither holds from the start, in any spelling its name key merges with one it holds, nor
+    excludes, with a blob id of the commit's hash, and each one fetched is within the per-file and total limits.
+    `contents` also compares each fetched file's blob id."""
     excluded = metadata["excluded_paths"]
-    held = {relative.casefold() for relative in metadata["source_hashes"]}
+    held = {snapshot_name_key(relative) for relative in metadata["source_hashes"]}
     length = len(metadata["source_commit"])
     for relative, value in fetchable.items():
         normalized = _safe_relative_path(relative, f"a key of {SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_FETCHABLE}")
@@ -1681,7 +1682,7 @@ def _verify_fetched_files(
         if (
             normalized != relative
             or _is_reserved_snapshot_path(relative)
-            or relative.casefold() in held
+            or snapshot_name_key(relative) in held
             or relative in excluded
             or _is_agent_instruction_path(relative)
             or unsafe_snapshot_name(relative)

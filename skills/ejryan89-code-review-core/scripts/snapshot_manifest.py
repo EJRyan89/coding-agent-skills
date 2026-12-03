@@ -174,9 +174,12 @@ def snapshot_names(root: Path) -> tuple[dict[str, str], frozenset[str]]:
     The left-out paths are each of `excluded_paths`, and, for one that is a document whose format is held beside it,
     the path its text would be held at, which another document's text may hold. The held paths are each file
     `source_hashes` lists, each a lazy snapshot can fetch, and each document it holds as extracted text, by its own
-    path. The manifest is read as review_runtime's `verify_source_snapshot` reads it, and each exclusion checked as it
-    checks one, without walking or hashing the files, so it raises RuntimeContractError, naming why, for a manifest
-    that cannot be read or holds what the contract does not."""
+    path. The manifest is read as review_runtime's `verify_source_snapshot` reads it: its fields, their kinds, and its
+    schema version, and each exclusion is checked as it checks one, so it raises RuntimeContractError, naming why, for
+    a manifest that cannot be read or holds what those checks refuse. It skips the rest of that verification: it
+    walks and hashes no file, and it checks neither the file-count limit nor each extracted document's format and the
+    place its text is held. Those bound the whole snapshot, which `prepare` verifies when it writes the snapshot; the
+    reviewer guard reads the manifest on each call for its names alone, and opens only a name it lists."""
     metadata, _ = _read_snapshot_metadata(root)
     hashes, excluded, fetchable = _snapshot_maps(metadata)
     left_out: dict[str, str] = {}
