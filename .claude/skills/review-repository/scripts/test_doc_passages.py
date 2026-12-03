@@ -520,6 +520,29 @@ class ConditionTests(unittest.TestCase):
             written.endswith(f"OMITTED 2 more statements past the first {doc_passages.MAX_STATEMENTS}\n"), written
         )
 
+    def test_twenty_statements_are_given_whole_and_a_twenty_first_is_named_omitted(self) -> None:
+        for count, omitted in ((20, ""), (21, "\nOMITTED 1 more statements past the first 20\n")):
+            with self.subTest(count=count):
+                self.document("docs/guide.md", "".join(f"Call run_check, step {index}.\n" for index in range(count)))
+                code, out, written = self.run_condition(self.removal())
+                self.assertEqual((0, f"PASSAGES 0 given=0 excluded=0\nSTATEMENTS {count} given=20\n"), (code, out))
+                self.assertEqual(20, written.count("STATEMENT docs/guide.md:"))
+                self.assertEqual(omitted, written[written.rindex("Call run_check, step") :].partition("\n")[2])
+
+    def test_a_document_or_a_changed_script_that_is_not_utf_8_is_read_with_its_bad_bytes_replaced(self) -> None:
+        diff = self.removal()
+        with (self.root / "tools" / "sweep.py").open("ab") as script:
+            script.write(b'    print("\xff")\n')
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "guide.md").write_bytes(b"Latin-1 \xe9t\xe9: call run_check for one path.\n")
+        code, out, written = self.run_condition(diff)
+        self.assertEqual((0, "PASSAGES 0 given=0 excluded=0\nSTATEMENTS 1 given=1\n"), (code, out))
+        self.assertEqual(
+            "STATEMENT docs/guide.md:1 states identifier run_check (removed from tools/sweep.py)\n"
+            "Latin-1 �t�: call run_check for one path.\n",
+            written,
+        )
+
     def test_a_line_inside_a_hunk_is_content_however_it_begins(self) -> None:
         # An added `++ "x` line reads `+++ "x` and a removed `-- b/y` line reads `--- b/y`: neither is a header,
         # so neither is decoded nor names a file.
