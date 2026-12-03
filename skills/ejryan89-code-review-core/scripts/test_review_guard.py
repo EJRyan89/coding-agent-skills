@@ -437,9 +437,14 @@ class WithheldInputTests(GuardFixture):
                 self.assert_denied(self.decide("Read", file_path=str(self.run_directory / "pull-request-body.md")))
 
 
+# Why the guard refuses a path below the snapshot that its manifest does not hold.
+UNHELD = "the review's snapshot holds no file or folder spelled so"
+
+
 class LeftOutPathTests(GuardFixture):
-    """A read of a path the snapshot leaves out is refused, by the key the snapshot judges collisions by, so a left-out
-    spelling never opens the kept file a case-insensitive file system, or Windows, would open in its place."""
+    """Below the snapshot a read or search may name only a path its manifest holds, spelled exactly, so a left-out
+    spelling, or any other the manifest does not hold, is refused before a case-insensitive file system, or Windows,
+    opens the kept file in its place."""
 
     HASH = "b" * 64
     HELD = (
@@ -479,45 +484,46 @@ class LeftOutPathTests(GuardFixture):
     def at(self, relative: str) -> str:
         return str(self.source.joinpath(*relative.split("/")))
 
-    def test_the_manifest_gives_each_left_out_path_its_reason_and_names_each_held_one(self) -> None:
-        left_out, held = snapshot_manifest.snapshot_names(self.source)
-        # A left-out PDF adds the path its text would be held at, which docs/spec.pdf's text holds.
-        self.assertEqual({**self.LEFT_OUT, "source-snapshot-text/docs/Spec.pdf.txt": "name-collision"}, left_out)
-        self.assertEqual(frozenset({*self.HELD, "docs/spec.pdf"}), held)
-        key = snapshot_manifest.snapshot_name_key
-        for one, other in (
-            ("Foo.IX.Test/.editorconfig", "foo.ix.test/.EDITORCONFIG"),
-            ("docs/caf\u00e9.md", "docs/Cafe\u0301.md"),  # composed and decomposed
-            ("docs/stra\u00dfe.md", "docs/STRASSE.md"),
+    def test_the_manifest_gives_the_paths_it_holds_and_no_exclusion_is_read(self) -> None:
+        self.assertEqual(frozenset({*self.HELD, "docs/spec.pdf"}), snapshot_manifest.snapshot_paths(self.source))
+        # The exclusions are prepare's to verify: the guard reads none, so a manifest leaving out many paths costs a
+        # call nothing more, and one the guard would refuse leaves the held paths readable and the rest refused.
+        for case, exclusions in (
+            ("an exclusion for no known reason", {"assets/logo.png": "too-big"}),
+            ("an exclusion that escapes", {"../outside.cs": "binary"}),
+            ("an exclusion of a held file", {"app/Service.cs": "binary"}),
+            ("an exclusion that is no string", {"assets/logo.png": 1}),
         ):
-            self.assertEqual(key(one), key(other), (one, other))
-        self.assertNotEqual(key("app/trailing"), key("app/trailing."))
+            with self.subTest(case=case):
+                write_manifest(
+                    self.source, source_hashes=dict.fromkeys(self.HELD, self.HASH), excluded_paths=exclusions
+                )
+                self.assertEqual(frozenset(self.HELD), snapshot_manifest.snapshot_paths(self.source))
+                self.assertIsNone(self.decide("Read", file_path=self.at("app/Service.cs")))
+                self.assert_denied(self.decide("Read", file_path=self.at("assets/logo.png")), UNHELD)
 
     def test_a_read_or_search_naming_a_left_out_path_is_denied_unlogged_and_a_held_spelling_allowed(self) -> None:
-        for tool, relative, left in (
-            ("Read", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig (name-collision)"),
-            ("Read", "foo.ix.test/.EDITORCONFIG", "Foo.iX.Test/.editorconfig (name-collision)"),  # a third spelling
-            ("Read", "app/../Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig (name-collision)"),
-            ("Grep", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig (name-collision)"),
-            ("Grep", "Foo.iX.Test", "Foo.iX.Test/.editorconfig (name-collision)"),  # a folder on a left-out way
-            ("Glob", "Foo.iX.Test", "Foo.iX.Test/.editorconfig (name-collision)"),
-            ("Read", "app/trailing.", "app/trailing. (unsafe-path)"),
-            ("Read", "assets/logo.png", "assets/logo.png (binary)"),
-            ("Grep", "assets", "assets/logo.png (binary)"),
-            ("Read", "docs/Café.md", "docs/Café.md (name-collision)"),  # the decomposed form
-            ("Read", "docs/Strasse.md", "docs/STRASSE.md (name-collision)"),
-            ("Read", "docs/Spec.pdf", "docs/Spec.pdf (name-collision)"),
-            (
-                "Read",
-                "source-snapshot-text/docs/Spec.pdf.txt",  # where docs/Spec.pdf's text would be held
-                "source-snapshot-text/docs/Spec.pdf.txt (name-collision)",
-            ),
+        for tool, relative, spelling in (
+            ("Read", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
+            ("Read", "foo.ix.test/.EDITORCONFIG", "foo.ix.test/.EDITORCONFIG"),  # a third spelling
+            ("Read", "app/../Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
+            ("Grep", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
+            ("Grep", "Foo.iX.Test", "Foo.iX.Test"),  # a folder on a left-out way
+            ("Glob", "Foo.iX.Test", "Foo.iX.Test"),
+            ("Read", "app/trailing.", "app/trailing."),
+            ("Read", "assets/logo.png", "assets/logo.png"),
+            ("Grep", "assets", "assets"),
+            ("Read", "docs/Cafe\u0301.md", "docs/Cafe\u0301.md"),  # the decomposed form of a left-out name
+            ("Read", "docs/Strasse.md", "docs/Strasse.md"),  # one name with docs/STRASSE.md by the caseless match
+            ("Read", "docs/Spec.pdf", "docs/Spec.pdf"),
+            # Where docs/Spec.pdf's text would be held.
+            ("Read", "source-snapshot-text/docs/Spec.pdf.txt", "source-snapshot-text/docs/Spec.pdf.txt"),
         ):
             with self.subTest(tool=tool, relative=relative):
                 key = "file_path" if tool == "Read" else "path"
                 pattern = {} if tool == "Read" else {"pattern": "x"}
                 reason = self.decide(tool, **{key: self.at(relative)}, **pattern)
-                self.assert_denied(reason, f"the review's snapshot leaves out {left}")
+                self.assert_denied(reason, f"{tool} may not open {spelling}: {UNHELD}")
         self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
         for tool, tool_input in (
             ("Read", {"file_path": self.at("Foo.IX.Test/.editorconfig")}),
@@ -550,14 +556,16 @@ class LeftOutPathTests(GuardFixture):
                 return Path(resolves_to) if str(path) == given else real(path)
 
             with self.subTest(given=given), mock.patch.object(guard, "resolved_path", resolves):
-                self.assert_denied(self.decide("Read", file_path=given), "holds no file or folder spelled so")
+                self.assert_denied(self.decide("Read", file_path=given), UNHELD)
         for given, resolves_to in ((alias, kept), (kept, alias)):
 
             def resolved(path: Any, given: str = given, resolves_to: str = resolves_to) -> Path:
                 return Path(resolves_to) if str(path) == given else real(path)
 
             with self.subTest(given=given), mock.patch.object(guard, "resolved_path", resolved):
-                self.assert_denied(self.decide("Read", file_path=given), "leaves out Foo.iX.Test/.editorconfig")
+                self.assert_denied(
+                    self.decide("Read", file_path=given), f"may not open Foo.iX.Test/.editorconfig: {UNHELD}"
+                )
 
     def test_below_the_snapshot_only_a_path_its_manifest_holds_spelled_exactly_is_opened(self) -> None:
         # Each spelling opens a held file, or a folder holding one, on some file system, though none is a path the
@@ -566,6 +574,7 @@ class LeftOutPathTests(GuardFixture):
             ("Read", "Foo.IX.Test./.editorconfig"),  # a trailing dot Windows drops
             ("Read", "app/trailing.."),
             ("Read", "app/trailing "),  # a trailing space Windows drops
+            ("Read", "lib/util.py::$DATA"),  # the file's default stream on NTFS
             ("Read", "FOOIXT~1.TES/.editorconfig"),  # a Windows short name
             ("Read", "docs/nai\u0308ve.md"),  # the decomposed form of a held composed name
             ("Read", "lib/Util.py"),  # another case of a held file no exclusion names
@@ -578,7 +587,7 @@ class LeftOutPathTests(GuardFixture):
                 key = "file_path" if tool == "Read" else "path"
                 pattern = {} if tool == "Read" else {"pattern": "x"}
                 reason = self.decide(tool, **{key: self.at(relative)}, **pattern)
-                self.assert_denied(reason, f"{tool} may not open {relative}: the review's snapshot holds no file")
+                self.assert_denied(reason, f"{tool} may not open {relative}: {UNHELD}")
         # A pattern's literal folders are judged as a path: a walk may open them as they are spelled.
         for tool, tool_input, spelling in (
             ("Grep", {"pattern": "x", "path": str(self.source), "glob": "LIB/*.py"}, "LIB"),
@@ -617,9 +626,6 @@ class LeftOutPathTests(GuardFixture):
             "another schema version": {"schema_version": 2},
             "a field it does not know": {"held": {}},
             "excluded_paths not an object": {"excluded_paths": ["assets/logo.png"]},
-            "an exclusion for no known reason": {"excluded_paths": {"assets/logo.png": "too-big"}},
-            "an exclusion that escapes": {"excluded_paths": {"../outside.cs": "binary"}},
-            "an exclusion of a held file": {"excluded_paths": {"app/Service.cs": "binary"}},
             "fetchable not an object": {"fetchable": []},
             "extracted not an object": {"extracted": []},
         }
@@ -657,7 +663,7 @@ class LeftOutPathTests(GuardFixture):
         claims = private_folder.location(CLAIMS_NAME, self.root)
         for step, file_path, denied in (
             ("claim", self.prompt(), None),
-            ("left out", self.at("Foo.iX.Test/.editorconfig"), "leaves out Foo.iX.Test/.editorconfig"),
+            ("left out", self.at("Foo.iX.Test/.editorconfig"), f"may not open Foo.iX.Test/.editorconfig: {UNHELD}"),
             ("held", self.at("Foo.IX.Test/.editorconfig"), None),
         ):
             with self.subTest(step=step):

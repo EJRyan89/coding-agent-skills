@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -54,7 +55,7 @@ from review_config import (
     validate_glob_patterns,
     validate_repository_identity,
 )
-from review_documents import EXTRACTED_WHEN_TEXT, ExtractionRefused, extract
+from review_documents import DOCUMENT_FORMATS, EXTRACTED_WHEN_TEXT, ExtractionRefused, document_format, extract
 from review_guard import ROLE_ID as SLUG
 from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, parse_json, read_diff
 from review_languages import LanguageError, suite_language_names
@@ -70,31 +71,15 @@ from review_records import (
     is_suite_profile,
 )
 from review_vocabularies import DispatchMode
-from snapshot_manifest import (
-    DOCUMENT_FORMATS,
-    NAME_COLLISION,
-    SOURCE_SNAPSHOT_SCHEMA_VERSION,
-    WINDOWS_UNSAFE,
-    _in_held_text_folder,
-    _is_manifest_path,
-    _is_reserved_snapshot_path,
-    _read_snapshot_metadata,
-    _snapshot_maps,
-    _validate_snapshot_exclusion,
-    document_format,
-    snapshot_name_key,
-)
-from snapshot_manifest import HELD_TEXT_FOLDER as HELD_TEXT_FOLDER
 from snapshot_manifest import READ as READ
-from snapshot_manifest import SNAPSHOT_EXCLUSION_REASONS as SNAPSHOT_EXCLUSION_REASONS
 from snapshot_manifest import SNAPSHOT_EXTRACTED as SNAPSHOT_EXTRACTED
 from snapshot_manifest import SNAPSHOT_FETCHABLE as SNAPSHOT_FETCHABLE
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST as SOURCE_SNAPSHOT_MANIFEST
+from snapshot_manifest import SOURCE_SNAPSHOT_SCHEMA_VERSION, _read_snapshot_metadata, _snapshot_maps
 from snapshot_manifest import RuntimeContractError as RuntimeContractError
 from snapshot_manifest import RuntimeContractFieldError as RuntimeContractFieldError
-from snapshot_manifest import _safe_relative_path as _safe_relative_path
-from snapshot_manifest import held_path as held_path
 from text_lines import LINE_BREAK
+from typed_fields import FieldReader
 
 # A repository's condition scripts read a snapshot's recorded exclusions from its manifest.
 DUPLICATION_ALLOWED = {
@@ -108,6 +93,13 @@ DUPLICATION_ALLOWED = {
 ADAPTER_PROTOCOL_VERSION = 1
 # The record of what prepare wrote under a reviewer root, which lists every other file there.
 MATERIALIZATION_FILE = "materialization.json"
+# The folder at the snapshot's root that holds the text of a document whose own path a reviewer's file reader would
+# parse as that format: Claude Code's Read takes any file named .pdf for a PDF and refuses text there. No path of
+# the repository may be in it, as none may be the manifest.
+HELD_TEXT_FOLDER = "source-snapshot-text"
+# The formats whose text is held in HELD_TEXT_FOLDER, at the document's path with this suffix added, rather than at
+# the document's own path.
+HELD_BESIDE = {"pdf": ".txt"}
 MAX_SOURCE_SNAPSHOT_FILES = 50_000
 MAX_SOURCE_SNAPSHOT_BYTES = 256 * 1024 * 1024
 MAX_SOURCE_FILE_BYTES = 1024 * 1024
@@ -130,6 +122,22 @@ GIT_DIFF_OPTIONS = (
     "--src-prefix=a/",
     "--dst-prefix=b/",
 )
+# A path a case-insensitive file system, or a Windows short name, would merge with one the snapshot keeps.
+NAME_COLLISION = "name-collision"
+SNAPSHOT_EXCLUSION_REASONS = {
+    "agent-instruction",
+    "binary",
+    "configured",
+    "file-size-limit",
+    NAME_COLLISION,
+    "unsafe-path",
+    "symbolic-link",
+    "non-regular",
+    "unextractable",
+}
+# A reserved character or a control character, DEL among them as diff_paths.unsafe_snapshot_name reads it, so the
+# snapshot writer never holds a name a snapshot reader refuses.
+WINDOWS_UNSAFE = re.compile(r'[:<>"|?*\x00-\x1f\x7f]')
 MAX_PATH = 260  # a Windows path without long-path support, its terminating NUL included
 LONG_PATH_UNITS = 32_767  # an NT path with long-path support, counted with the volume's device name for the drive
 # What each runtime gives a review, which is not everything it can do: Copilot CLI starts subagents, but its hooks let a
@@ -299,6 +307,18 @@ def output_bytes(text: str) -> bytes:
 def has_undecodable(text: str) -> bool:
     """Whether a runner's output holds a byte that is not UTF-8, which surrogateescape keeps as a lone surrogate."""
     return any("\udc80" <= character <= "\udcff" for character in text)
+
+
+def _safe_relative_path(value: Any, field: str, reader: FieldReader = READ) -> str:
+    """A repository-relative POSIX path that stays inside the repository, a blank one included, as git names a file;
+    `reader` reads it as the format holding it."""
+    text = reader.repository_path(value, field)
+    if "\\" in text:
+        raise RuntimeContractError(f"{field} must be a non-empty POSIX relative path")
+    path = PurePosixPath(text)
+    if path.is_absolute() or any(part in {"", ".", ".."} or WINDOWS_UNSAFE.search(part) for part in path.parts):
+        raise RuntimeContractError(f"{field} is unsafe: {text!r}")
+    return path.as_posix()
 
 
 @dataclass(frozen=True)
@@ -1713,6 +1733,21 @@ def _snapshot_file_size(tree: _SnapshotTree, relative: str, expected_hash: Any) 
     return size
 
 
+def _validate_snapshot_exclusion(relative: Any, reason: Any, hashes: dict[str, Any]) -> None:
+    """One exclusion: an unsafe name the snapshot does not also hold, or a safe path it does not hold, excluded for a
+    known reason."""
+    path = f"{SOURCE_SNAPSHOT_MANIFEST}.excluded_paths"
+    if reason == "unsafe-path":
+        # Recorded, never written: the name itself is what could not be represented safely.
+        if READ.string(relative, f"a key of {path}", empty=True) in hashes or not relative:
+            raise RuntimeContractError(f"Source snapshot exclusion is invalid: {relative!r}")
+        return
+    normalized = _safe_relative_path(relative, f"a key of {SOURCE_SNAPSHOT_MANIFEST}.excluded_paths")
+    READ.one_of(reason, f"{path}.{relative}", SNAPSHOT_EXCLUSION_REASONS)
+    if normalized != relative or relative in hashes or _is_reserved_snapshot_path(relative):
+        raise RuntimeContractError(f"Source snapshot exclusion is invalid: {relative!r}")
+
+
 def _validate_extracted(extracted: Any, hashes: dict[str, Any]) -> None:
     """The documents held as extracted text: each one in a format the snapshot extracts, with its text held where
     that format's text is, and, for a format held beside it, nothing held at its own path. Every file in
@@ -1779,6 +1814,29 @@ def _entry_exclusion(
     return relative, None
 
 
+def held_path(relative: str, form: str) -> str:
+    """Where the snapshot holds the extracted text of the document at `relative` in format `form`: its own path, or
+    a path in HELD_TEXT_FOLDER for a format held beside it."""
+    suffix = HELD_BESIDE.get(form)
+    return relative if suffix is None else f"{HELD_TEXT_FOLDER}/{relative}{suffix}"
+
+
+def _is_manifest_path(relative: str) -> bool:
+    """Whether a path is the snapshot's manifest, in any case, since a case-insensitive file system merges the
+    spellings."""
+    return relative.casefold() == SOURCE_SNAPSHOT_MANIFEST
+
+
+def _is_reserved_snapshot_path(relative: str) -> bool:
+    """Whether a path is one the snapshot writes itself, in any case: its manifest or a path in HELD_TEXT_FOLDER."""
+    return _is_manifest_path(relative) or _in_held_text_folder(relative)
+
+
+def _in_held_text_folder(relative: str) -> bool:
+    """Whether a path is in HELD_TEXT_FOLDER, in any case, since a case-insensitive file system merges the spellings."""
+    return relative.split("/", 1)[0].casefold() == HELD_TEXT_FOLDER
+
+
 @dataclass
 class _Documents:
     """The changed documents a snapshot reads: each one it holds as extracted text, with its format, and why each
@@ -1828,6 +1886,13 @@ def _kept_content(
 def is_binary(content: bytes) -> bool:
     """The snapshot's test of whether a file is binary: a NUL byte in its first BINARY_PROBE_BYTES bytes."""
     return b"\0" in content[:BINARY_PROBE_BYTES]
+
+
+def snapshot_name_key(relative: str) -> str:
+    """The key the snapshot judges a name collision by, Unicode's canonical caseless match: two paths with one key are
+    one file or folder to a case-insensitive file system, so `_claim_name` keeps the first and leaves the others out as
+    `name-collision`, and `_verify_fetched_files` refuses a fetchable path with the key of one the snapshot holds."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", relative).casefold())
 
 
 def _claim_name(relative: str, written: dict[str, str]) -> bool:

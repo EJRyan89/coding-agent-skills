@@ -114,7 +114,7 @@ from flat_text import reason_line
 from path_containment import relative_within, resolved_path, within
 from path_keys import path_key, same_parts
 from skill_roots import plugin_name
-from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError, snapshot_name_key, snapshot_names
+from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError, snapshot_paths
 from typed_fields import FieldError, FieldReader
 
 EXIT_CONTRACT_EXEMPT = (
@@ -706,8 +706,11 @@ def _check_snapshot(tool: str, path: Path, given: Path, run: Path, pattern: str 
     names in `given`, and as it resolves, in `path`, since Windows resolves an alias to the kept file's name. So are
     the literal folders a Grep `glob` or a Glob `pattern` starts with (`_pattern_folders`), which a walk may open
     under the pattern's spelling. The snapshot itself, and a folder holding it, are not judged: a search of the whole
-    snapshot walks only the names it holds. A manifest that cannot be read denies the call, naming why, since no read
-    of the snapshot can be judged without it."""
+    snapshot walks only the names it holds. Only the paths the manifest holds are read from it, so a call costs no
+    more for a manifest that leaves out many paths. A manifest that cannot be read denies the call, naming why, since
+    no read of the snapshot can be judged without it. One spelling stays: on Windows, a left-out `unsafe-path` name
+    that holds a backslash, such as `a\\b.txt`, is spelled exactly as the held `a/b.txt` its separators spell, so
+    it opens that held file."""
     snapshot = resolved_path(run / SOURCE)
     folders = _pattern_folders(pattern) if pattern else []
     named = [(path, given)]
@@ -723,7 +726,7 @@ def _check_snapshot(tool: str, path: Path, given: Path, run: Path, pattern: str 
     if not spellings:
         return
     try:
-        left_out, held = snapshot_names(run / SOURCE)
+        held = snapshot_paths(run / SOURCE)
     except RuntimeContractError as exc:
         raise Denied(
             f"the manifest of the review's snapshot {run / SOURCE} could not be read, so no read of the snapshot can "
@@ -732,24 +735,12 @@ def _check_snapshot(tool: str, path: Path, given: Path, run: Path, pattern: str 
     allowed = {SOURCE_SNAPSHOT_MANIFEST, *(way for kept in held for way in _ways(kept))}
     for spelling in spellings:
         if spelling not in allowed:
-            raise Denied(f"{tool} may not open {spelling}: {_unheld(spelling, left_out)}")
-
-
-def _unheld(spelling: str, left_out: dict[str, str]) -> str:
-    """Why a spelling below the snapshot is refused: the path it leaves out that the spelling names, by the key the
-    snapshot judges collisions by, or that it holds no path spelled so."""
-    key = snapshot_name_key(spelling)
-    rule = (
-        "below the snapshot only a path its manifest holds, spelled exactly, may be opened, since another spelling can "
-        "open another file's bytes"
-    )
-    for excluded, reason in left_out.items():
-        if key in {snapshot_name_key(way) for way in _ways(excluded)}:
-            return f"the review's snapshot leaves out {excluded} ({reason}), and {rule}; review that path from the diff"
-    return (
-        f"the review's snapshot holds no file or folder spelled so, and {rule}; name a path as the diff or a search of "
-        "the whole snapshot spells it"
-    )
+            raise Denied(
+                f"{tool} may not open {spelling}: the review's snapshot holds no file or folder spelled so, and below "
+                "the snapshot only a path its manifest holds, spelled exactly, may be opened, since another spelling "
+                "can open another file's bytes; review a path the snapshot leaves out from the diff, and name any "
+                "other as the diff or a search of the whole snapshot spells it"
+            )
 
 
 def _pattern_folders(pattern: str) -> list[str]:

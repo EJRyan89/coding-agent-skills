@@ -1,18 +1,16 @@
 """A source snapshot's manifest, read and checked without walking or hashing the files it lists.
 
-This module holds what the reviewer guard needs to judge a read of the snapshot: the manifest's names and limits,
-the checks of its fields and exclusions, and the key the snapshot judges a name collision by. It runs no program and
-imports no module that runs gh or pdftotext, so a skill that reaches the reviewer guard, such as review-insights,
-reaches neither through it. review_runtime writes and verifies the whole snapshot with it.
+This module holds what the reviewer guard needs to judge a read of the snapshot: the manifest's name and fields, the
+reader of its fields, and the paths it holds. It runs no program and imports no module that runs gh or pdftotext, so
+a skill that reaches the reviewer guard, such as review-insights, reaches neither through it. review_runtime writes and
+verifies the whole snapshot with it.
 """
 
 from __future__ import annotations
 
 import hashlib
-import re
 import sys
-import unicodedata
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
@@ -36,31 +34,7 @@ SOURCE_SNAPSHOT_FIELDS = frozenset({"schema_version", "repository", "source_comm
 SNAPSHOT_FETCHABLE = "fetchable"
 # The changed documents the snapshot holds as extracted text rather than their committed bytes, with their format.
 SNAPSHOT_EXTRACTED = "extracted"
-# The folder at the snapshot's root that holds the text of a document whose own path a reviewer's file reader would
-# parse as that format: Claude Code's Read takes any file named .pdf for a PDF and refuses text there. No path of
-# the repository may be in it, as none may be the manifest.
-HELD_TEXT_FOLDER = "source-snapshot-text"
-# The formats whose text is held in HELD_TEXT_FOLDER, at the document's path with this suffix added, rather than at
-# the document's own path.
-HELD_BESIDE = {"pdf": ".txt"}
 SNAPSHOT_OPTIONAL_FIELDS = frozenset({SNAPSHOT_FETCHABLE, SNAPSHOT_EXTRACTED})
-# A path a case-insensitive file system, or a Windows short name, would merge with one the snapshot keeps.
-NAME_COLLISION = "name-collision"
-SNAPSHOT_EXCLUSION_REASONS = {
-    "agent-instruction",
-    "binary",
-    "configured",
-    "file-size-limit",
-    NAME_COLLISION,
-    "unsafe-path",
-    "symbolic-link",
-    "non-regular",
-    "unextractable",
-}
-# A reserved character or a control character, DEL among them as diff_paths.unsafe_snapshot_name reads it, so the
-# snapshot writer never holds a name a snapshot reader refuses.
-WINDOWS_UNSAFE = re.compile(r'[:<>"|?*\x00-\x1f\x7f]')
-DOCUMENT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
 
 
 class RuntimeContractError(ValueError):
@@ -72,18 +46,6 @@ class RuntimeContractFieldError(FieldError, RuntimeContractError):
 
 
 READ = FieldReader(RuntimeContractFieldError)
-
-
-def _safe_relative_path(value: Any, field: str, reader: FieldReader = READ) -> str:
-    """A repository-relative POSIX path that stays inside the repository, a blank one included, as git names a file;
-    `reader` reads it as the format holding it."""
-    text = reader.repository_path(value, field)
-    if "\\" in text:
-        raise RuntimeContractError(f"{field} must be a non-empty POSIX relative path")
-    path = PurePosixPath(text)
-    if path.is_absolute() or any(part in {"", ".", ".."} or WINDOWS_UNSAFE.search(part) for part in path.parts):
-        raise RuntimeContractError(f"{field} is unsafe: {text!r}")
-    return path.as_posix()
 
 
 def _read_snapshot_metadata(root: Path) -> tuple[Any, str]:
@@ -115,81 +77,21 @@ def _snapshot_maps(metadata: dict[str, Any]) -> tuple[Any, Any, Any]:
     return hashes, excluded, fetchable
 
 
-def _validate_snapshot_exclusion(relative: Any, reason: Any, hashes: dict[str, Any]) -> None:
-    """One exclusion: an unsafe name the snapshot does not also hold, or a safe path it does not hold, excluded for a
-    known reason."""
-    path = f"{SOURCE_SNAPSHOT_MANIFEST}.excluded_paths"
-    if reason == "unsafe-path":
-        # Recorded, never written: the name itself is what could not be represented safely.
-        if READ.string(relative, f"a key of {path}", empty=True) in hashes or not relative:
-            raise RuntimeContractError(f"Source snapshot exclusion is invalid: {relative!r}")
-        return
-    normalized = _safe_relative_path(relative, f"a key of {SOURCE_SNAPSHOT_MANIFEST}.excluded_paths")
-    READ.one_of(reason, f"{path}.{relative}", SNAPSHOT_EXCLUSION_REASONS)
-    if normalized != relative or relative in hashes or _is_reserved_snapshot_path(relative):
-        raise RuntimeContractError(f"Source snapshot exclusion is invalid: {relative!r}")
+def snapshot_paths(root: Path) -> frozenset[str]:
+    """The paths the snapshot at `root` holds or can hold, spelled as its manifest spells them, for the reviewer guard
+    to judge a read of the snapshot by: each file `source_hashes` lists, each a lazy snapshot can fetch, and each
+    document it holds as extracted text, by its own path.
 
-
-def held_path(relative: str, form: str) -> str:
-    """Where the snapshot holds the extracted text of the document at `relative` in format `form`: its own path, or
-    a path in HELD_TEXT_FOLDER for a format held beside it."""
-    suffix = HELD_BESIDE.get(form)
-    return relative if suffix is None else f"{HELD_TEXT_FOLDER}/{relative}{suffix}"
-
-
-def _is_manifest_path(relative: str) -> bool:
-    """Whether a path is the snapshot's manifest, in any case, since a case-insensitive file system merges the
-    spellings."""
-    return relative.casefold() == SOURCE_SNAPSHOT_MANIFEST
-
-
-def _is_reserved_snapshot_path(relative: str) -> bool:
-    """Whether a path is one the snapshot writes itself, in any case: its manifest or a path in HELD_TEXT_FOLDER."""
-    return _is_manifest_path(relative) or _in_held_text_folder(relative)
-
-
-def _in_held_text_folder(relative: str) -> bool:
-    """Whether a path is in HELD_TEXT_FOLDER, in any case, since a case-insensitive file system merges the spellings."""
-    return relative.split("/", 1)[0].casefold() == HELD_TEXT_FOLDER
-
-
-def snapshot_name_key(relative: str) -> str:
-    """The key the snapshot judges a name collision by, Unicode's canonical caseless match: two paths with one key are
-    one file or folder to a case-insensitive file system, so review_runtime's `_claim_name` keeps the first and leaves
-    the others out as `name-collision`. The reviewer guard compares a path a reviewer names with the paths the
-    snapshot leaves out by it too, so a left-out spelling never opens the kept file."""
-    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", relative).casefold())
-
-
-def document_format(path: str) -> str | None:
-    """The format whose text the snapshot extracts from a changed file at `path`, by its suffix ignoring case."""
-    dot = path.rfind(".")
-    return None if dot == -1 or "/" in path[dot:] else DOCUMENT_FORMATS.get(path[dot:].casefold())
-
-
-def snapshot_names(root: Path) -> tuple[dict[str, str], frozenset[str]]:
-    """The paths the snapshot at `root` leaves out, each with the reason its manifest records, and the paths it holds or
-    can hold, for the reviewer guard to judge a read of the snapshot by.
-
-    The left-out paths are each of `excluded_paths`, and, for one that is a document whose format is held beside it,
-    the path its text would be held at, which another document's text may hold. The held paths are each file
-    `source_hashes` lists, each a lazy snapshot can fetch, and each document it holds as extracted text, by its own
-    path. The manifest is read as review_runtime's `verify_source_snapshot` reads it: its fields, their kinds, and its
-    schema version, and each exclusion is checked as it checks one, so it raises RuntimeContractError, naming why, for
-    a manifest that cannot be read or holds what those checks refuse. It skips the rest of that verification: it
-    walks and hashes no file, and it checks neither the file-count limit nor each extracted document's format and the
-    place its text is held. Those bound the whole snapshot, which `prepare` verifies when it writes the snapshot; the
-    reviewer guard reads the manifest on each call for its names alone, and opens only a name it lists."""
+    The manifest is read as review_runtime's `verify_source_snapshot` reads it, its fields, their kinds, and its schema
+    version, so it raises RuntimeContractError, naming why, for a manifest that cannot be read or holds what those
+    checks refuse. It reads no exclusion and skips the rest of that verification: it walks and hashes no file, and it
+    checks neither the file-count limit nor each path, exclusion, and extracted document. `prepare` verifies those when
+    it writes the snapshot; the reviewer guard reads the manifest on each call for the paths it holds alone, and opens
+    only a path spelled as one of them, so a path the manifest does not hold, a left-out one among them, is refused
+    without being read."""
     metadata, _ = _read_snapshot_metadata(root)
-    hashes, excluded, fetchable = _snapshot_maps(metadata)
-    left_out: dict[str, str] = {}
-    for relative, reason in excluded.items():
-        _validate_snapshot_exclusion(relative, reason, hashes)
-        left_out[relative] = reason
-        form = document_format(relative)
-        if form is not None:  # a format held in its own place adds no other path
-            left_out.setdefault(held_path(relative, form), reason)
+    hashes, _, fetchable = _snapshot_maps(metadata)
     extracted = READ.json_object(
         metadata.get(SNAPSHOT_EXTRACTED, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_EXTRACTED}"
     )
-    return left_out, frozenset({*hashes, *fetchable, *extracted})
+    return frozenset({*hashes, *fetchable, *extracted})
