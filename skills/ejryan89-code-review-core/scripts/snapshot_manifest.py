@@ -1,0 +1,97 @@
+"""A source snapshot's manifest, read and checked without walking or hashing the files it lists.
+
+This module holds what the reviewer guard needs to judge a read of the snapshot: the manifest's name and fields, the
+reader of its fields, and the paths it holds. It runs no program and imports no module that runs gh or pdftotext, so
+a skill that reaches the reviewer guard, such as review-insights, reaches neither through it. review_runtime writes and
+verifies the whole snapshot with it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+
+from review_io import CONTENT_ERRORS, parse_json
+from typed_fields import FieldError, FieldReader
+
+# A repository's condition scripts read a snapshot's recorded exclusions from its manifest.
+DUPLICATION_ALLOWED = {
+    "SOURCE_SNAPSHOT_MANIFEST": (
+        ".claude/skills/review-repository/scripts/conditions.py reads the manifest by this name, from a reviewer "
+        "folder that holds only the resources its manifest declares, where this module and its imports are not"
+    ),
+}
+
+SOURCE_SNAPSHOT_SCHEMA_VERSION = 1
+SOURCE_SNAPSHOT_MANIFEST = "source-snapshot.json"
+SOURCE_SNAPSHOT_FIELDS = frozenset({"schema_version", "repository", "source_commit", "source_hashes", "excluded_paths"})
+# A lazy snapshot's manifest also lists, by blob id, each path it can hold that prepare did not write; review_source.py
+# writes one when a reviewer asks for it.
+SNAPSHOT_FETCHABLE = "fetchable"
+# The changed documents the snapshot holds as extracted text rather than their committed bytes, with their format.
+SNAPSHOT_EXTRACTED = "extracted"
+SNAPSHOT_OPTIONAL_FIELDS = frozenset({SNAPSHOT_FETCHABLE, SNAPSHOT_EXTRACTED})
+
+
+class RuntimeContractError(ValueError):
+    """Raised when a runtime or repository reviewer violates the trust contract."""
+
+
+class RuntimeContractFieldError(FieldError, RuntimeContractError):
+    """A reviewer manifest, source snapshot manifest, or review request field of the wrong kind."""
+
+
+READ = FieldReader(RuntimeContractFieldError)
+
+
+def _read_snapshot_metadata(root: Path) -> tuple[Any, str]:
+    """The snapshot's manifest, once it holds exactly the contract's fields, and a lazy one's fetchable paths, at a
+    supported schema version, and the SHA-256 of the bytes it was read from."""
+    metadata_path = root / SOURCE_SNAPSHOT_MANIFEST
+    try:
+        content = metadata_path.read_bytes()
+        metadata = parse_json(content.decode("utf-8-sig"))
+    except (OSError, *CONTENT_ERRORS) as exc:
+        raise RuntimeContractError(f"Source snapshot metadata is invalid: {exc}") from exc
+    READ.json_object(
+        metadata, SOURCE_SNAPSHOT_MANIFEST, required=SOURCE_SNAPSHOT_FIELDS, optional=SNAPSHOT_OPTIONAL_FIELDS
+    )
+    version = READ.integer(metadata["schema_version"], f"{SOURCE_SNAPSHOT_MANIFEST}.schema_version")
+    if version != SOURCE_SNAPSHOT_SCHEMA_VERSION:
+        raise RuntimeContractError("Source snapshot schema version is unsupported")
+    return metadata, hashlib.sha256(content).hexdigest()
+
+
+def _snapshot_maps(metadata: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """The source hashes, the exclusions, and a lazy snapshot's fetchable paths (empty for a full snapshot), once each
+    is an object."""
+    hashes = READ.json_object(metadata["source_hashes"], f"{SOURCE_SNAPSHOT_MANIFEST}.source_hashes")
+    excluded = READ.json_object(metadata["excluded_paths"], f"{SOURCE_SNAPSHOT_MANIFEST}.excluded_paths")
+    fetchable = READ.json_object(
+        metadata.get(SNAPSHOT_FETCHABLE, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_FETCHABLE}"
+    )
+    return hashes, excluded, fetchable
+
+
+def snapshot_paths(root: Path) -> frozenset[str]:
+    """The paths the snapshot at `root` holds or can hold, spelled as its manifest spells them, for the reviewer guard
+    to judge a read of the snapshot by: each file `source_hashes` lists and each a lazy snapshot can fetch. A document
+    held as extracted text is held where `source_hashes` lists its text, which is its own path only for a format held
+    in place; a PDF's own path is never written, so it is not held, and on a case-insensitive file system it would
+    open a file the snapshot holds under another case.
+
+    The manifest is read as review_runtime's `verify_source_snapshot` reads it, its fields, their kinds, and its schema
+    version, so it raises RuntimeContractError, naming why, for a manifest that cannot be read or holds what those
+    checks refuse. It reads no exclusion and skips the rest of that verification: it walks and hashes no file, and it
+    checks neither the file-count limit nor each path, exclusion, and extracted document. `prepare` verifies those when
+    it writes the snapshot; the reviewer guard reads the manifest on each call for the paths it holds alone, and opens
+    only a path spelled as one of them, so a path the manifest does not hold, a left-out one among them, is refused
+    without being read."""
+    metadata, _ = _read_snapshot_metadata(root)
+    hashes, _, fetchable = _snapshot_maps(metadata)
+    READ.json_object(metadata.get(SNAPSHOT_EXTRACTED, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_EXTRACTED}")
+    return frozenset({*hashes, *fetchable})

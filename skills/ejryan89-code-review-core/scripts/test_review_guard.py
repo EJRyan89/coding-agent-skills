@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import Any, override
+from typing import Any, ClassVar, override
 from unittest import mock
 
 import pytest
@@ -35,6 +35,7 @@ import review_guard as guard
 import review_pipeline as rp
 import review_run
 import review_runtime
+import snapshot_manifest
 from executable_locator import PYTHON
 from review_source import filled, source_commands
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
@@ -91,7 +92,22 @@ def make_run(folder: Path, roles: list[str], *, entrypoint: bool = False) -> Pat
         ]
     )
     (folder / "run.json").write_text(json.dumps({"roles": entries}), encoding="utf-8")
+    # The snapshot holds the one file the tests read in it, so a read below it is a held path.
+    write_manifest(folder / "source", source_hashes={"app/Service.cs": "b" * 64})
     return folder
+
+
+def write_manifest(source: Path, **fields: object) -> None:
+    """The snapshot's manifest as prepare writes it, holding `fields` over an empty snapshot's."""
+    manifest = {
+        "schema_version": 1,
+        "repository": "octo/product",
+        "source_commit": "a" * 40,
+        "source_hashes": {},
+        "excluded_paths": {},
+        **fields,
+    }
+    (source / "source-snapshot.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
 
 class GuardFixture(unittest.TestCase):
@@ -218,6 +234,8 @@ class ReadTests(GuardFixture):
         metadata.write_text("not reviewer metadata", encoding="utf-8")
         source = nested / "Service.cs"
         source.write_text("class Service {}\n", encoding="utf-8")
+        held = ("app/Service.cs", f"{nested.name}/run.json", f"{nested.name}/Service.cs")
+        write_manifest(self.run_directory / "source", source_hashes=dict.fromkeys(held, "b" * 64))
         self.claim()
         claim = (self.claims / f"{AGENT}.json").read_bytes()
         for tool, tool_input in (
@@ -358,6 +376,8 @@ class WithheldInputTests(GuardFixture):
         for tool, tool_input in (
             ("Read", {"file_path": str(run / "closing-issues.json")}),
             ("Read", {"file_path": str(run / "source" / ".." / "closing-issues.json")}),
+            # The long s, which APFS folds onto s: a spelling that may name the file is refused wherever it does.
+            ("Read", {"file_path": str(run / "clo\u017fing-i\u017f\u017fues.json")}),
             ("Grep", {"pattern": "Totals", "path": str(run)}),
             ("Glob", {"pattern": "*.json", "path": str(run)}),
         ):
@@ -417,6 +437,303 @@ class WithheldInputTests(GuardFixture):
             (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
             with self.subTest(restricted=restricted):
                 self.assert_denied(self.decide("Read", file_path=str(self.run_directory / "pull-request-body.md")))
+
+
+# Why the guard refuses a path below the snapshot that its manifest does not hold.
+UNHELD = "the review's snapshot holds no file or folder spelled so"
+
+
+class LeftOutPathTests(GuardFixture):
+    """Below the snapshot a read or search may name only a path its manifest holds, spelled exactly, so a left-out
+    spelling, or any other the manifest does not hold, is refused before a case-insensitive file system, or Windows,
+    opens the kept file in its place."""
+
+    HASH = "b" * 64
+    HELD = (
+        "Foo.IX.Test/.editorconfig",
+        "app/Service.cs",
+        "app/trailing",
+        "docs/café.md",
+        "docs/straße.md",
+        "docs/na\u00efve.md",
+        "lib/util.py",
+        "source-snapshot-text/docs/spec.pdf.txt",
+    )
+    LEFT_OUT: ClassVar[dict[str, str]] = {
+        "Foo.iX.Test/.editorconfig": "name-collision",  # kept first as Foo.IX.Test/.editorconfig
+        "app/trailing.": "unsafe-path",  # Windows opens it as app/trailing
+        "assets/logo.png": "binary",
+        "docs/Café.md": "name-collision",
+        "docs/STRASSE.md": "name-collision",  # one name with docs/straße.md by Unicode's caseless match
+        "docs/Spec.pdf": "name-collision",  # its text would be held beside it, where docs/spec.pdf's is
+    }
+    # A lazy snapshot's file a reviewer fetches by its blob id, and a PDF held as its text, beside it in
+    # source-snapshot-text, which HELD lists.
+    FETCHABLE: ClassVar[dict[str, str]] = {"lib/fetched.py": "c" * 40}
+    EXTRACTED: ClassVar[dict[str, str]] = {"docs/spec.pdf": "pdf"}
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.source = self.run_directory / "source"
+        for relative in self.HELD:
+            (self.source / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.source / relative).write_text(f"{relative}\n", encoding="utf-8")
+        write_manifest(
+            self.source,
+            source_hashes=dict.fromkeys(self.HELD, self.HASH),
+            excluded_paths=self.LEFT_OUT,
+            fetchable=self.FETCHABLE,
+            extracted=self.EXTRACTED,
+        )
+        self.claim()
+
+    def at(self, relative: str) -> str:
+        return str(self.source.joinpath(*relative.split("/")))
+
+    def test_the_manifest_gives_the_paths_it_holds_and_no_exclusion_is_read(self) -> None:
+        self.assertEqual(frozenset({*self.HELD, *self.FETCHABLE}), snapshot_manifest.snapshot_paths(self.source))
+        # The exclusions are prepare's to verify: the guard reads none, so a manifest leaving out many paths costs a
+        # call nothing more, and one the guard would refuse leaves the held paths readable and the rest refused.
+        for case, exclusions in (
+            ("an exclusion for no known reason", {"assets/logo.png": "too-big"}),
+            ("an exclusion that escapes", {"../outside.cs": "binary"}),
+            ("an exclusion of a held file", {"app/Service.cs": "binary"}),
+            ("an exclusion that is no string", {"assets/logo.png": 1}),
+        ):
+            with self.subTest(case=case):
+                write_manifest(
+                    self.source, source_hashes=dict.fromkeys(self.HELD, self.HASH), excluded_paths=exclusions
+                )
+                self.assertEqual(frozenset(self.HELD), snapshot_manifest.snapshot_paths(self.source))
+                self.assertIsNone(self.decide("Read", file_path=self.at("app/Service.cs")))
+                self.assert_denied(self.decide("Read", file_path=self.at("assets/logo.png")), UNHELD)
+
+    def test_a_grep_glob_or_a_path_of_the_wrong_kind_is_denied_unlogged(self) -> None:
+        # A Grep glob's literal folders are judged as a path below the snapshot, so one that is no string denies the
+        # call rather than leave its folders unjudged; a Read or Glob path that is no string denies as Grep's does.
+        glob = "Code-review reviewer boundary: a Grep glob must be a string."
+        path = "Code-review reviewer boundary: give an absolute path inside the review run."
+        for tool, tool_input, reason in (
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": 5}, glob),
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": ["lib/*.py"]}, glob),
+            ("Read", {"file_path": 5}, path),
+            ("Glob", {"pattern": "*.py", "path": ["lib"]}, path),
+        ):
+            with self.subTest(tool=tool, input=tool_input):
+                self.assertEqual(reason, self.decide(tool, **tool_input))
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+
+    def test_a_fetchable_file_is_opened_in_its_own_spelling_alone(self) -> None:
+        # A file a lazy snapshot fetches is a held path: a read of it spelled as the manifest spells it is allowed, and
+        # in another case refused, like any held file.
+        self.assertIsNone(self.decide("Read", file_path=self.at("lib/fetched.py")))
+        self.assertIsNone(self.decide("Grep", pattern="x", path=self.at("lib/fetched.py")))
+        self.assert_denied(
+            self.decide("Read", file_path=self.at("lib/Fetched.py")), f"may not open lib/Fetched.py: {UNHELD}"
+        )
+
+    def test_a_pdf_is_opened_only_at_its_text(self) -> None:
+        # A PDF's own path is never written: on a case-insensitive file system it would open a file the snapshot holds
+        # in another case, so only the text held for it is read.
+        for tool in ("Read", "Grep"):
+            with self.subTest(tool=tool):
+                key = "file_path" if tool == "Read" else "path"
+                pattern = {} if tool == "Read" else {"pattern": "x"}
+                reason = self.decide(tool, **{key: self.at("docs/spec.pdf")}, **pattern)
+                self.assert_denied(reason, f"{tool} may not open docs/spec.pdf: {UNHELD}")
+                text = self.decide(tool, **{key: self.at("source-snapshot-text/docs/spec.pdf.txt")}, **pattern)
+                self.assertIsNone(text)
+
+    def test_a_path_that_may_lie_in_the_snapshot_under_another_spelling_of_its_folder_is_refused(self) -> None:
+        # The long s, which APFS folds onto s, names the snapshot's folder there, so no path below it can be judged as
+        # the manifest spells it; it is refused wherever a file system may take it as the snapshot, as given and as it
+        # resolves, and never logged.
+        other = self.run_directory / "\u017fource"
+        for tool, tool_input in (
+            ("Read", {"file_path": str(other / "Foo.iX.Test" / ".editorconfig")}),
+            ("Grep", {"pattern": "x", "path": str(other / "Foo.iX.Test")}),
+            ("Glob", {"pattern": "\u017fource/Foo.iX.Test/*", "path": str(self.run_directory)}),
+        ):
+            with self.subTest(tool=tool, input=tool_input):
+                self.assert_denied(self.decide(tool, **tool_input))
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+
+    def test_a_read_or_search_naming_a_left_out_path_is_denied_unlogged_and_a_held_spelling_allowed(self) -> None:
+        for tool, relative, spelling in (
+            ("Read", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
+            ("Read", "foo.ix.test/.EDITORCONFIG", "foo.ix.test/.EDITORCONFIG"),  # a third spelling
+            ("Read", "app/../Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
+            ("Grep", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
+            ("Grep", "Foo.iX.Test", "Foo.iX.Test"),  # a folder on a left-out way
+            ("Glob", "Foo.iX.Test", "Foo.iX.Test"),
+            ("Read", "app/trailing.", "app/trailing."),
+            ("Read", "assets/logo.png", "assets/logo.png"),
+            ("Grep", "assets", "assets"),
+            ("Read", "docs/Cafe\u0301.md", "docs/Cafe\u0301.md"),  # the decomposed form of a left-out name
+            ("Read", "docs/Strasse.md", "docs/Strasse.md"),  # one name with docs/STRASSE.md by the caseless match
+            ("Read", "docs/Spec.pdf", "docs/Spec.pdf"),
+            # Where docs/Spec.pdf's text would be held.
+            ("Read", "source-snapshot-text/docs/Spec.pdf.txt", "source-snapshot-text/docs/Spec.pdf.txt"),
+        ):
+            with self.subTest(tool=tool, relative=relative):
+                key = "file_path" if tool == "Read" else "path"
+                pattern = {} if tool == "Read" else {"pattern": "x"}
+                reason = self.decide(tool, **{key: self.at(relative)}, **pattern)
+                self.assert_denied(reason, f"{tool} may not open {spelling}: {UNHELD}")
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+        for tool, tool_input in (
+            ("Read", {"file_path": self.at("Foo.IX.Test/.editorconfig")}),
+            ("Grep", {"pattern": "x", "path": self.at("Foo.IX.Test")}),
+            ("Read", {"file_path": self.at("app/trailing")}),
+            ("Read", {"file_path": self.at("app/Service.cs")}),
+            ("Read", {"file_path": self.at("docs/café.md")}),
+            ("Read", {"file_path": self.at("docs/straße.md")}),
+            ("Read", {"file_path": self.at("source-snapshot-text/docs/spec.pdf.txt")}),
+            ("Read", {"file_path": self.at("source-snapshot.json")}),
+            # A search of the whole snapshot, or of the run holding it, walks only the names the snapshot holds.
+            ("Grep", {"pattern": "x", "path": str(self.source)}),
+            ("Grep", {"pattern": "x", "path": str(self.run_directory)}),
+        ):
+            with self.subTest(tool=tool, input=tool_input):
+                self.assertIsNone(self.decide(tool, **tool_input))
+
+    def test_the_spelling_given_and_the_one_it_resolves_to_are_each_judged(self) -> None:
+        # Windows resolves a left-out spelling, a trailing dot, or a short name to the kept file's name, and a link
+        # could resolve a held spelling to a left-out one: either spelling the snapshot does not hold denies.
+        alias, kept = self.at("Foo.iX.Test/.editorconfig"), self.at("Foo.IX.Test/.editorconfig")
+        real = path_containment.resolved_path
+        for given, resolves_to in (
+            (self.at("Foo.IX.Test./.editorconfig"), kept),
+            (self.at("FOOIXT~1.TES/.editorconfig"), kept),
+            (self.at("lib/UTIL.py"), self.at("lib/util.py")),
+        ):
+
+            def resolves(path: Any, given: str = given, resolves_to: str = resolves_to) -> Path:
+                return Path(resolves_to) if str(path) == given else real(path)
+
+            with self.subTest(given=given), mock.patch.object(guard, "resolved_path", resolves):
+                self.assert_denied(self.decide("Read", file_path=given), UNHELD)
+        for given, resolves_to in ((alias, kept), (kept, alias)):
+
+            def resolved(path: Any, given: str = given, resolves_to: str = resolves_to) -> Path:
+                return Path(resolves_to) if str(path) == given else real(path)
+
+            with self.subTest(given=given), mock.patch.object(guard, "resolved_path", resolved):
+                self.assert_denied(
+                    self.decide("Read", file_path=given), f"may not open Foo.iX.Test/.editorconfig: {UNHELD}"
+                )
+
+    def test_below_the_snapshot_only_a_path_its_manifest_holds_spelled_exactly_is_opened(self) -> None:
+        # Each spelling opens a held file, or a folder holding one, on some file system, though none is a path the
+        # manifest leaves out: an allowlist refuses them, and a spelling no one has listed, by one rule.
+        for tool, relative in (
+            ("Read", "Foo.IX.Test./.editorconfig"),  # a trailing dot Windows drops
+            ("Read", "app/trailing.."),
+            ("Read", "app/trailing "),  # a trailing space Windows drops
+            ("Read", "lib/util.py::$DATA"),  # the file's default stream on NTFS
+            ("Read", "FOOIXT~1.TES/.editorconfig"),  # a Windows short name
+            ("Read", "docs/nai\u0308ve.md"),  # the decomposed form of a held composed name
+            ("Read", "lib/Util.py"),  # another case of a held file no exclusion names
+            ("Read", "LIB/util.py"),
+            ("Grep", "LIB"),  # another case of a held folder
+            ("Glob", "Lib"),
+            ("Read", "src/missing.py"),  # no path of the head at all
+        ):
+            with self.subTest(tool=tool, relative=relative):
+                key = "file_path" if tool == "Read" else "path"
+                pattern = {} if tool == "Read" else {"pattern": "x"}
+                reason = self.decide(tool, **{key: self.at(relative)}, **pattern)
+                self.assert_denied(reason, f"{tool} may not open {relative}: {UNHELD}")
+        # A pattern's literal folders are judged as a path: a walk may open them as they are spelled.
+        for tool, tool_input, spelling in (
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": "LIB/*.py"}, "LIB"),
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": "!Foo.iX.Test/**"}, "Foo.iX.Test"),
+            ("Grep", {"pattern": "x", "path": self.at("lib"), "glob": "Sub/*.py"}, "lib/Sub"),
+            ("Glob", {"pattern": "Foo.iX.Test/*", "path": str(self.source)}, "Foo.iX.Test"),
+            ("Glob", {"pattern": "source/LIB/*", "path": str(self.run_directory)}, "LIB"),
+            ("Glob", {"pattern": "Foo.IX.Test./*", "path": str(self.source)}, "Foo.IX.Test."),
+        ):
+            with self.subTest(tool=tool, input=tool_input):
+                self.assert_denied(self.decide(tool, **tool_input), f"{tool} may not open {spelling}: ")
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+        for tool, tool_input in (
+            ("Read", {"file_path": self.at("lib/util.py")}),
+            ("Read", {"file_path": self.at("docs/na\u00efve.md")}),
+            ("Grep", {"pattern": "x", "path": self.at("lib")}),
+            ("Glob", {"pattern": "*.py", "path": self.at("lib")}),
+            # A pattern with no literal folder, or whose literal folders the snapshot holds, filters held names.
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": "**/*.py"}),
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": "*.MD"}),
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": "lib/*.py"}),
+            ("Grep", {"pattern": "x", "path": str(self.source), "glob": "Foo.IX.Test/**"}),
+            ("Glob", {"pattern": "**/*", "path": str(self.source)}),
+            ("Glob", {"pattern": "source/lib/*", "path": str(self.run_directory)}),
+            ("Glob", {"pattern": "{lib,docs}/*", "path": str(self.source)}),
+        ):
+            with self.subTest(tool=tool, input=tool_input):
+                self.assertIsNone(self.decide(tool, **tool_input))
+
+    def test_a_manifest_the_guard_cannot_read_denies_every_read_below_the_snapshot_naming_why(self) -> None:
+        manifest = self.source / "source-snapshot.json"
+        cases: dict[str, Any] = {
+            **{f"JSON the reader refuses: {reason}": content for reason, content in UNPARSEABLE_JSON.items()},
+            "no manifest": None,
+            "a folder in its place": "folder",
+            "another schema version": {"schema_version": 2},
+            "a field it does not know": {"held": {}},
+            "excluded_paths not an object": {"excluded_paths": ["assets/logo.png"]},
+            "fetchable not an object": {"fetchable": []},
+            "extracted not an object": {"extracted": []},
+        }
+        for case, content in cases.items():
+            with self.subTest(case=case):
+                if manifest.is_dir():
+                    manifest.rmdir()
+                manifest.unlink(missing_ok=True)
+                if isinstance(content, bytes):
+                    manifest.write_bytes(content)
+                elif content == "folder":
+                    manifest.mkdir()
+                elif content is not None:
+                    write_manifest(self.source, source_hashes=dict.fromkeys(self.HELD, self.HASH), **content)
+                for tool, relative in (("Read", "app/Service.cs"), ("Grep", "app")):
+                    key = "file_path" if tool == "Read" else "path"
+                    reason = self.decide(tool, **{key: self.at(relative)}, pattern="x")
+                    self.assert_denied(reason, f"the manifest of the review's snapshot {self.source} could not be read")
+                # Nothing below the snapshot is named by a search of it whole, or a read elsewhere in the run.
+                self.assertIsNone(self.decide("Grep", pattern="x", path=str(self.source)))
+                self.assertIsNone(self.decide("Read", file_path=str(self.run_directory / "work" / "x.diff")))
+
+    def test_the_hook_as_the_agent_runs_it_reads_the_manifest_and_denies_a_left_out_read(self) -> None:
+        # The agent's hook runs the guard through runpy in isolated mode, which puts none of its folders on sys.path,
+        # so the guard finds snapshot_manifest only through its own entry there.
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": self.at("Foo.iX.Test/.editorconfig")},
+            "cwd": str(self.outside_cwd),
+            "agent_id": OTHER_AGENT,
+        }
+        variables = dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(self.root))
+        script = str(SCRIPT_DIRECTORY / "review_guard.py")
+        command = [sys.executable, "-I", "-B", "-c", f"import runpy; runpy.run_path({script!r}, run_name='__main__')"]
+        claims = private_folder.location(CLAIMS_NAME, self.root)
+        for step, file_path, denied in (
+            ("claim", self.prompt(), None),
+            ("left out", self.at("Foo.iX.Test/.editorconfig"), f"may not open Foo.iX.Test/.editorconfig: {UNHELD}"),
+            ("held", self.at("Foo.IX.Test/.editorconfig"), None),
+        ):
+            with self.subTest(step=step):
+                stdin = json.dumps({**event, "tool_input": {"file_path": file_path}})
+                done = subprocess.run(
+                    command, input=stdin.encode(), capture_output=True, env={**os.environ, **variables}, check=False
+                )
+                self.assertEqual(0, done.returncode, done.stderr)
+                if denied is None:
+                    self.assertEqual(b"", done.stdout)
+                else:
+                    self.assertIn(denied, json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertTrue((claims / f"{OTHER_AGENT}.json").is_file())
 
 
 class LocalPathTests(GuardFixture):
@@ -522,6 +839,7 @@ class ReadLogTests(GuardFixture):
         self.source = self.run_directory / "source"
         (self.source / "app" / "Service.cs").write_text("class Service {}\n", encoding="utf-8")
         (self.source / "app" / "Role.cs").write_text("class Role {}\n", encoding="utf-8")
+        write_manifest(self.source, source_hashes=dict.fromkeys(("app/Service.cs", "app/Role.cs"), "b" * 64))
 
     def logged(self, role: str = "csharp-review") -> list[str]:
         return [json.loads(line) for line in guard.read_log(self.run_directory, role).read_text("utf-8").splitlines()]
@@ -597,12 +915,10 @@ class ReadLogTests(GuardFixture):
             ("Glob", {"pattern": "**/*.cs", "path": str(self.source)}),
             ("Grep", {"pattern": "class", "path": str(self.run_directory)}),
             ("Glob", {"pattern": "**/*.cs", "path": str(self.run_directory)}),
-            # Allowed, but neither a read of a snapshot file nor a search of the snapshot: a pattern under one file, a
-            # missing file or folder, the work folder, and the work, reviewer, and reference files.
+            # Allowed, but neither a read of a snapshot file nor a search of the snapshot: a pattern under one file,
+            # the work folder, and the work, reviewer, and reference files.
             ("Glob", {"pattern": "*", "path": service}),
             ("Read", {"file_path": str(self.source / "app")}),  # a Read of a folder reads no file and is no search
-            ("Read", {"file_path": str(self.source / "app" / "Missing.cs")}),
-            ("Grep", {"pattern": "class", "path": str(self.source / "missing")}),
             ("Grep", {"pattern": "class", "path": str(self.run_directory / "work")}),
             ("Glob", {"pattern": "*", "path": str(self.run_directory / "work")}),
             ("Read", {"file_path": str(self.run_directory / "work" / "csharp-review.diff")}),
@@ -613,7 +929,10 @@ class ReadLogTests(GuardFixture):
         ):
             with self.subTest(tool=tool, input=tool_input):
                 self.assertIsNone(self.decide(tool, **tool_input))
-        # A denied read or search is not logged, and a reviewer cannot write its log.
+        # A denied read or search is not logged, and a reviewer cannot write its log. A file or folder the snapshot
+        # does not hold is denied, since another spelling of a held one would open it.
+        self.assert_denied(self.decide("Read", file_path=str(self.source / "app" / "Missing.cs")))
+        self.assert_denied(self.decide("Grep", pattern="class", path=str(self.source / "missing")))
         self.assert_denied(self.decide("Read", file_path=str(self.other_run / "source" / "app" / "Service.cs")))
         self.assert_denied(self.decide("Grep", pattern="class", path=str(self.other_run / "source")))
         self.assert_denied(self.decide("Write", file_path=str(log), content="[]"))

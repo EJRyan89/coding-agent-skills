@@ -685,6 +685,24 @@ REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
         RuntimeContractError,
         "Source snapshot file set mismatch; missing=[], extra=['a/b.txt', 'z.txt']",
     ),
+    *(
+        (
+            # A case-insensitive file system holds one file at both spellings, as the snapshot's name key says.
+            f"a fetchable path that is a held file {how}",
+            _chain(
+                _file("src/café.py", APP),
+                _entry("source_hashes", "src/café.py", _sha(APP)),
+                _meta("fetchable", {spelling: "b" * 40}),
+            ),
+            RuntimeContractError,
+            f"Source snapshot fetchable path is invalid: {spelling!r}",
+        )
+        for how, spelling in (
+            ("in another case", "SRC/CAFÉ.py"),
+            ("in another normalization form", "src/café.py"),
+            ("in another case and form", "Src/Café.PY"),
+        )
+    ),
 ]
 
 # One fault per check, in the order verify_source_snapshot detects them. Each later fault is applied first, so an

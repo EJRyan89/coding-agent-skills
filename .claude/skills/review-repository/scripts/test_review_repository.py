@@ -92,6 +92,8 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{PIPELINE_SCRIPTS}/review_source.py",
     f"{PIPELINE_SCRIPTS}/review_specialists.py",
     f"{PIPELINE_SCRIPTS}/review_vocabularies.py",
+    # The reader of a snapshot's manifest the reviewer guard judges a read of the snapshot by.
+    f"{PIPELINE_SCRIPTS}/snapshot_manifest.py",
     f"{PIPELINE_SCRIPTS}/test_adversarial_inputs.py",
     # The suites docs/design.md's trust model names as holding the PDF parser's bounds and the reviewer guard.
     f"{PIPELINE_SCRIPTS}/test_review_documents.py",

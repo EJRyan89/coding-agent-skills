@@ -71,15 +71,18 @@ from review_records import (
     is_suite_profile,
 )
 from review_vocabularies import DispatchMode
+from snapshot_manifest import READ as READ
+from snapshot_manifest import SNAPSHOT_EXTRACTED as SNAPSHOT_EXTRACTED
+from snapshot_manifest import SNAPSHOT_FETCHABLE as SNAPSHOT_FETCHABLE
+from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST as SOURCE_SNAPSHOT_MANIFEST
+from snapshot_manifest import SOURCE_SNAPSHOT_SCHEMA_VERSION, _read_snapshot_metadata, _snapshot_maps
+from snapshot_manifest import RuntimeContractError as RuntimeContractError
+from snapshot_manifest import RuntimeContractFieldError as RuntimeContractFieldError
 from text_lines import LINE_BREAK
-from typed_fields import FieldError, FieldReader
+from typed_fields import FieldReader
 
 # A repository's condition scripts read a snapshot's recorded exclusions from its manifest.
 DUPLICATION_ALLOWED = {
-    "SOURCE_SNAPSHOT_MANIFEST": (
-        ".claude/skills/review-repository/scripts/conditions.py reads the manifest by this name, from a reviewer "
-        "folder that holds only the resources its manifest declares, where this module and its imports are not"
-    ),
     "glob_matcher": (
         ".claude/skills/review-repository/scripts/conditions.py matches a snapshot's recorded exclusions against a "
         "route's `reads` globs with it, from a reviewer folder that holds only the resources its manifest declares, "
@@ -88,16 +91,8 @@ DUPLICATION_ALLOWED = {
 }
 
 ADAPTER_PROTOCOL_VERSION = 1
-SOURCE_SNAPSHOT_SCHEMA_VERSION = 1
-SOURCE_SNAPSHOT_MANIFEST = "source-snapshot.json"
 # The record of what prepare wrote under a reviewer root, which lists every other file there.
 MATERIALIZATION_FILE = "materialization.json"
-SOURCE_SNAPSHOT_FIELDS = frozenset({"schema_version", "repository", "source_commit", "source_hashes", "excluded_paths"})
-# A lazy snapshot's manifest also lists, by blob id, each path it can hold that prepare did not write; review_source.py
-# writes one when a reviewer asks for it.
-SNAPSHOT_FETCHABLE = "fetchable"
-# The changed documents the snapshot holds as extracted text rather than their committed bytes, with their format.
-SNAPSHOT_EXTRACTED = "extracted"
 # The folder at the snapshot's root that holds the text of a document whose own path a reviewer's file reader would
 # parse as that format: Claude Code's Read takes any file named .pdf for a PDF and refuses text there. No path of
 # the repository may be in it, as none may be the manifest.
@@ -105,7 +100,6 @@ HELD_TEXT_FOLDER = "source-snapshot-text"
 # The formats whose text is held in HELD_TEXT_FOLDER, at the document's path with this suffix added, rather than at
 # the document's own path.
 HELD_BESIDE = {"pdf": ".txt"}
-SNAPSHOT_OPTIONAL_FIELDS = frozenset({SNAPSHOT_FETCHABLE, SNAPSHOT_EXTRACTED})
 MAX_SOURCE_SNAPSHOT_FILES = 50_000
 MAX_SOURCE_SNAPSHOT_BYTES = 256 * 1024 * 1024
 MAX_SOURCE_FILE_BYTES = 1024 * 1024
@@ -291,17 +285,6 @@ PRESENCE_ALLOWED = {
         "it cannot stat raises it again too"
     ),
 }
-
-
-class RuntimeContractError(ValueError):
-    """Raised when a runtime or repository reviewer violates the trust contract."""
-
-
-class RuntimeContractFieldError(FieldError, RuntimeContractError):
-    """A reviewer manifest, source snapshot manifest, or review request field of the wrong kind."""
-
-
-READ = FieldReader(RuntimeContractFieldError)
 
 
 # The schema version each reviewer manifest format has, by the name the contract's tables give it.
@@ -1659,6 +1642,8 @@ def _verify_snapshot(
     metadata, manifest_digest = _read_snapshot_metadata(root)
     require_snapshot_source(metadata, expected_repository, expected_commit)
     hashes, excluded, fetchable = _snapshot_maps(metadata)
+    if len(hashes) + len(fetchable) > MAX_SOURCE_SNAPSHOT_FILES:
+        raise RuntimeContractError("Source snapshot exceeds the file-count limit")
     tree = _walk_snapshot(root)
     expected_files, total_bytes = _verify_snapshot_files(tree, hashes, contents=contents)
     for relative, reason in excluded.items():
@@ -1671,24 +1656,6 @@ def _verify_snapshot(
     return metadata, tree, total_bytes, manifest_digest
 
 
-def _read_snapshot_metadata(root: Path) -> tuple[Any, str]:
-    """The snapshot's manifest, once it holds exactly the contract's fields, and a lazy one's fetchable paths, at a
-    supported schema version, and the SHA-256 of the bytes it was read from."""
-    metadata_path = root / SOURCE_SNAPSHOT_MANIFEST
-    try:
-        content = metadata_path.read_bytes()
-        metadata = parse_json(content.decode("utf-8-sig"))
-    except (OSError, *CONTENT_ERRORS) as exc:
-        raise RuntimeContractError(f"Source snapshot metadata is invalid: {exc}") from exc
-    READ.json_object(
-        metadata, SOURCE_SNAPSHOT_MANIFEST, required=SOURCE_SNAPSHOT_FIELDS, optional=SNAPSHOT_OPTIONAL_FIELDS
-    )
-    version = READ.integer(metadata["schema_version"], f"{SOURCE_SNAPSHOT_MANIFEST}.schema_version")
-    if version != SOURCE_SNAPSHOT_SCHEMA_VERSION:
-        raise RuntimeContractError("Source snapshot schema version is unsupported")
-    return metadata, hashlib.sha256(content).hexdigest()
-
-
 def require_snapshot_source(metadata: dict[str, Any], expected_repository: str, expected_commit: str) -> None:
     """The snapshot is of the requested repository at the requested head."""
     repository = READ.string(metadata["repository"], f"{SOURCE_SNAPSHOT_MANIFEST}.repository")
@@ -1697,19 +1664,6 @@ def require_snapshot_source(metadata: dict[str, Any], expected_repository: str, 
     commit = READ.hex_digest(metadata["source_commit"], f"{SOURCE_SNAPSHOT_MANIFEST}.source_commit", 40, 64)
     if commit != expected_commit:
         raise RuntimeContractError("Source snapshot commit does not match the request head")
-
-
-def _snapshot_maps(metadata: dict[str, Any]) -> tuple[Any, Any, Any]:
-    """The source hashes, the exclusions, and a lazy snapshot's fetchable paths (empty for a full snapshot), once each
-    is an object and the files it can hold are within the file-count limit."""
-    hashes = READ.json_object(metadata["source_hashes"], f"{SOURCE_SNAPSHOT_MANIFEST}.source_hashes")
-    excluded = READ.json_object(metadata["excluded_paths"], f"{SOURCE_SNAPSHOT_MANIFEST}.excluded_paths")
-    fetchable = READ.json_object(
-        metadata.get(SNAPSHOT_FETCHABLE, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_FETCHABLE}"
-    )
-    if len(hashes) + len(fetchable) > MAX_SOURCE_SNAPSHOT_FILES:
-        raise RuntimeContractError("Source snapshot exceeds the file-count limit")
-    return hashes, excluded, fetchable
 
 
 def _verify_snapshot_files(tree: _SnapshotTree, hashes: dict[str, Any], *, contents: bool) -> tuple[set[str], int]:
@@ -1736,10 +1690,11 @@ def _verify_fetched_files(
     tree: _SnapshotTree, fetchable: dict[str, Any], metadata: dict[str, Any], total_bytes: int, *, contents: bool
 ) -> int:
     """The bytes the snapshot holds once the fetched files are added to `total_bytes`, once each fetchable path is a
-    safe name the snapshot neither holds from the start nor excludes, with a blob id of the commit's hash, and each
-    one fetched is within the per-file and total limits. `contents` also compares each fetched file's blob id."""
+    safe name the snapshot neither holds from the start, in any spelling its name key merges with one it holds, nor
+    excludes, with a blob id of the commit's hash, and each one fetched is within the per-file and total limits.
+    `contents` also compares each fetched file's blob id."""
     excluded = metadata["excluded_paths"]
-    held = {relative.casefold() for relative in metadata["source_hashes"]}
+    held = {snapshot_name_key(relative) for relative in metadata["source_hashes"]}
     length = len(metadata["source_commit"])
     for relative, value in fetchable.items():
         normalized = _safe_relative_path(relative, f"a key of {SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_FETCHABLE}")
@@ -1747,7 +1702,7 @@ def _verify_fetched_files(
         if (
             normalized != relative
             or _is_reserved_snapshot_path(relative)
-            or relative.casefold() in held
+            or snapshot_name_key(relative) in held
             or relative in excluded
             or _is_agent_instruction_path(relative)
             or unsafe_snapshot_name(relative)
@@ -1933,6 +1888,13 @@ def is_binary(content: bytes) -> bool:
     return b"\0" in content[:BINARY_PROBE_BYTES]
 
 
+def snapshot_name_key(relative: str) -> str:
+    """The key the snapshot judges a name collision by, Unicode's canonical caseless match: two paths with one key are
+    one file or folder to a case-insensitive file system, so `_claim_name` keeps the first and leaves the others out as
+    `name-collision`, and `_verify_fetched_files` refuses a fetchable path with the key of one the snapshot holds."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", relative).casefold())
+
+
 def _claim_name(relative: str, written: dict[str, str]) -> bool:
     """Record a kept path in `written`, with each folder on its way, keyed as a case-insensitive file system names
     them, and return True; or return False, leaving `written` as it was, when the file system would merge it with a
@@ -1944,7 +1906,7 @@ def _claim_name(relative: str, written: dict[str, str]) -> bool:
     # A name ending in a dot or a space, which Windows would also merge, is never kept.
     parts = relative.split("/")
     prefixes = ["/".join(parts[: index + 1]) for index in range(len(parts))]
-    keys = [unicodedata.normalize("NFD", unicodedata.normalize("NFD", prefix).casefold()) for prefix in prefixes]
+    keys = [snapshot_name_key(prefix) for prefix in prefixes]
     for prefix, key in zip(prefixes, keys, strict=True):
         held = written.get(key)
         if held is not None and (held != prefix or prefix == relative):
