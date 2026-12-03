@@ -4,10 +4,10 @@ Prints the Markdown report on stdout and progress on stderr. A failure prints no
 `FAILED <reason> [<kind>]` on stdout. A group, or a history file the caller names, gets one comparison table of a
 metric instead of the per-user table. With a history, each user's months are written to it as soon as that user's
 searches succeed, and the run goes on past a user whose searches fail, printing a FAILED line for each such user at
-the end; a user who failed keeps the rows they had. A failure of the machine or the token, one RUN_STOPPING_KINDS
-names, stops the run at the user it hit instead, and so does a history that cannot be written. Each write replaces
-the file whole, so a run stopped between users, or during a write, leaves it holding every user recorded before, never
-part of a write. Without a history, a group stops at its first failed user.
+the end; a user who failed keeps the rows they had. A failure of the machine, the token, or the connection, one
+RUN_STOPPING_KINDS names, stops the run at the user it hit instead, and so does a history that cannot be written.
+Each write replaces the file whole, so a run stopped between users, or during a write, leaves it holding every user
+recorded before, never part of a write. Without a history, a group stops at its first failed user.
 
 Exit status:
   0  the Markdown report was printed
@@ -99,11 +99,13 @@ COUNT = re.compile(r"0|[1-9][0-9]*")
 # The longest history field a refusal quotes; a longer one is named by its length.
 QUOTED_FIELD = 40
 PARTIAL = {"true": True, "false": False}
-# The failures of the machine or the token rather than of one user's searches, which every later user would meet the
-# same way, so a run with a history stops at the first: gh missing or unable to start, a token GitHub refuses, and one
-# not authorized for the organization's single sign-on. A run goes on past every other kind.
+# The failures of the machine, the token, or the connection rather than of one user's searches, which every later user
+# would meet the same way, so a run with a history stops at the first: gh missing or unable to start, a token GitHub
+# refuses, one not authorized for the organization's single sign-on, and a rate limit, a network failure, or a timeout
+# the client's retries did not outlast, which each later user would only wait through again. A run goes on past every
+# other kind, among them a search that came back short, `incomplete`.
 RUN_STOPPING_KINDS: frozenset[GitHubErrorKind] = frozenset(
-    {"prerequisite", "execution", "authentication", "sso_partial"}
+    {"prerequisite", "execution", "authentication", "sso_partial", "rate_limit", "network", "timeout"}
 )
 
 REVIEW_SEARCH_QUERY = """

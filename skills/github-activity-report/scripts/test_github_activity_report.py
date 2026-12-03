@@ -1541,8 +1541,16 @@ def test_a_failure_of_the_token_or_the_machine_stops_the_run_keeping_the_users_s
     assert not [query for query in github.queries if "author:hubot " in query], "no user after the stop is searched"
 
 
-def test_the_failures_that_stop_a_run_are_those_of_the_machine_or_the_token() -> None:
-    assert {"prerequisite", "execution", "authentication", "sso_partial"} == report.RUN_STOPPING_KINDS
+def test_the_failures_that_stop_a_run_are_those_of_the_machine_the_token_or_the_connection() -> None:
+    assert {
+        "prerequisite",
+        "execution",
+        "authentication",
+        "sso_partial",
+        "rate_limit",
+        "network",
+        "timeout",
+    } == report.RUN_STOPPING_KINDS
 
 
 def test_a_user_removed_from_the_group_keeps_their_rows(tmp_path: Path) -> None:
