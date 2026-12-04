@@ -1226,7 +1226,7 @@ class UntrackedReplyTests(TrackerPipelineFixture):
                 ]
                 lines = self.untracked(reviewed_node("other/five", 5, latest))
                 self.assertEqual(["UNTRACKED_REPOSITORY other/five"] if named else [], lines)
-                self.assertEqual(3, len(self.follow_ups()), "every review, then both pages of the crowded one's comments")
+                self.assertEqual(3, len(self.follow_ups()), "every review, then both comment pages")
 
     def test_no_review_is_read_in_a_repository_already_tracked_or_named(self) -> None:
         self.github.searches["is:pr is:open archived:false author:reviewer"] = [search_page(["Other/Four"])]
