@@ -449,9 +449,11 @@ class RunListCase(MainCase):
         self.run_list = self.directory / "runs list.json"
         self.stub("working_path", self.run_list)
 
-    def runs_line(self, pending: int = 0, *, unwritten: bool = False) -> str:
-        """The RUNS line a prepare call ends with; `unwritten` when a write of its list failed."""
-        return f"RUNS {self.run_list} pending={pending}{' unwritten' if unwritten else ''}\n"
+    def runs_line(self, pending: int = 0, *, unwritten: bool = False, unread: bool = False) -> str:
+        """The RUNS line a prepare call ends with; `unwritten` when a write of its list failed, `unread` when the list
+        it was given could not be read."""
+        mark = " unwritten" if unwritten else " unread" if unread else ""
+        return f"RUNS {self.run_list} pending={pending}{mark}\n"
 
     def listed(self) -> dict[str, Any]:
         return dict(json.loads(self.run_list.read_text(encoding="utf-8")))
@@ -1173,7 +1175,65 @@ class PrepareTests(RunListCase):
                 code, out, _ = self.run_main("prepare", "--runs", str(self.run_list))
                 self.assertEqual(1, code)
                 self.assertTrue(out.startswith("FAILED ") and reason in out, out)
+                self.assertTrue(out.endswith(f"\n{self.runs_line(unread=True)}"), out)
                 self.assertEqual(value, json.loads(self.run_list.read_text(encoding="utf-8")), "left as it was")
+
+    def last_runs_line_goes_on(self, out: str) -> bool:
+        """Whether the skills' prepare loop prepares again after `out`: while the last RUNS line's `pending` is above 0
+        and the line ends neither `unwritten` nor `unread`, as review-prs and review-document say."""
+        last = [line for line in out.splitlines() if line.startswith("RUNS ")][-1]
+        if last.endswith((" unwritten", " unread")):
+            return False
+        return int(last.rsplit(" pending=", 1)[1]) > 0
+
+    def test_a_run_list_that_cannot_be_read_ends_the_prepare_loop_and_leaves_its_pull_requests_unprepared(
+        self,
+    ) -> None:
+        # Six pull requests: the first call records four and leaves two pending, so the loop goes on. Then the list
+        # cannot be read: the call prepares nothing and its RUNS line ends the loop, never the earlier line's pending.
+        prepare = self.stub("prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}"))
+        self.stub("mark_dispatched")
+        arguments = [part for number in range(1, 7) for part in ("--pull", f"example/app#{number}")]
+        code, first, _ = self.run_main("prepare", *arguments)
+        self.assertEqual((0, True), (code, self.last_runs_line_goes_on(first)))
+        held = self.directory / "held.json"
+        self.run_list.rename(held)
+        self.run_list.mkdir()  # a folder in its place, which no read takes as the list
+        prepared = len(prepare.calls)
+        code, out, _ = self.run_main("prepare", "--runs", str(self.run_list))
+        self.assertEqual(1, code)
+        self.assertTrue(out.startswith("FAILED Cannot read valid JSON from "), out)
+        self.assertEqual(2, len(out.splitlines()), out)
+        self.assertTrue(out.endswith(self.runs_line(unread=True)), out)
+        self.assertFalse(self.last_runs_line_goes_on(first + out))
+        self.assertEqual(prepared, len(prepare.calls), "nothing is prepared")
+        # Nothing reads the list as finished: unfinalized cannot read it either, and says so rather than ALL_FINALIZED.
+        code, out, _ = self.run_main("unfinalized", "--runs", str(self.run_list))
+        self.assertEqual(1, code)
+        self.assertTrue(out.startswith("FAILED ") and "ALL_FINALIZED" not in out, out)
+        # The call wrote nothing, so once the list reads again its two pull requests are still pending, reported as
+        # UNPREPARED, and the first group's runs as they were.
+        self.run_list.rmdir()
+        held.rename(self.run_list)
+        self.stub("unfinalized_selector")  # the first group's runs are finalized
+        self.assertEqual(
+            (1, "UNPREPARED example/app#5\nUNPREPARED example/app#6\n", ""),
+            self.run_main("unfinalized", "--runs", str(self.run_list)),
+        )
+
+    def test_a_run_list_read_that_is_interrupted_or_meets_a_bug_still_ends_the_prepare_loop(self) -> None:
+        self.write_list([], [{"kind": "pull", "target": "example/app#1"}])
+        prepare = self.stub("prepare")
+        self.stub("load_run_list", effect=lambda path: (_ for _ in ()).throw(KeyboardInterrupt()))
+        interrupted = self.interrupted("--runs", str(self.run_list))
+        self.assertEqual(f"FAILED interrupted\n{self.runs_line(unread=True)}", interrupted)
+        self.stub("load_run_list", effect=lambda path: (_ for _ in ()).throw(RuntimeError("bug")))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(RuntimeError):
+            rp.main(["prepare", "--runs", str(self.run_list)], services=SERVICES)
+        # run_main prints the bug's own FAILED line after this one.
+        self.assertEqual(self.runs_line(unread=True), out.getvalue())
+        self.assertEqual([], prepare.calls)
 
     def test_a_run_list_inside_a_skills_directory_is_refused(self) -> None:
         self.write_list([])
@@ -1182,7 +1242,7 @@ class PrepareTests(RunListCase):
             (
                 1,
                 f"FAILED {self.run_list} is inside the skills directory skills root; "
-                "pass the run list prepare printed\n",
+                f"pass the run list prepare printed\n{self.runs_line(unread=True)}",
                 "",
             ),
             self.run_main("prepare", "--runs", str(self.run_list)),

@@ -23,7 +23,8 @@
 Every command prints machine-readable lines on stdout, an expected failure as a `FAILED <reason>` line.
 `prepare` takes any number of pull requests, or a batch file, prepares them four at a time, and keeps the runs it
 publishes in a run list it names in a `RUNS <file> pending=<n>` line, which ends `unwritten` when a write of the list
-failed; `prepare --runs <file>` prepares the next four.
+failed; `prepare --runs <file>` prepares the next four, and one that cannot read that list ends
+`RUNS <file> pending=0 unread`.
 `workflow`, `wait-reviewers`, `check`, `finalize`, and `unfinalized` take that list as `--runs <file>` in place of
 one `--run` per run directory, so the orchestrator never carries run directories from one command to the next. Each
 pull request or run succeeds or fails on its own, and every line names its pull request. A fixture's listed run also
@@ -926,7 +927,13 @@ def _prepare_run(
                 review.unreviewed_suffixes,
             )
         documents, patches = _document_diffs(
-            diff_path, parsed, manifest, source, _base_reader(repository_path, repository, pull, services), notes
+            diff_path,
+            parsed,
+            manifest,
+            source,
+            _base_reader(repository_path, repository, pull, services),
+            notes,
+            patches,
         ) or ({}, patches)
         lazy = SNAPSHOT_FETCHABLE in manifest
         # The Copilot CLI host starts in a process of its own, so it checks the snapshot against this stamp.
@@ -1538,6 +1545,31 @@ def _prepare_item(item: dict[str, str], options: dict[str, Any], services: Servi
 
 # What ends the RUNS line of a prepare call in which a write of its run list failed, so the skills stop preparing.
 UNWRITTEN_MARK = " unwritten"
+# What ends the RUNS line of a prepare call that could not read the run list it was given, so the skills stop preparing.
+UNREAD_MARK = " unread"
+
+
+def _read_run_list(path: Path) -> dict[str, Any] | None:
+    """The run list `prepare --runs` was given, or None once a read that failed is reported. A call that cannot read
+    its list prints its RUNS line however the read ends, short of a killed process, as `RUNS <list> pending=0 unread`:
+    with no RUNS line of its own the skills' loop would read the previous call's, whose pending count is still above 0,
+    and prepare again from a list it cannot read without end. It is the last line, after the FAILED line of the read or
+    of an interruption, except after an error no read expects, a bug whose FAILED line run_main prints after it."""
+    read = False
+    try:
+        try:
+            runs = load_run_list(path)  # left as it is until a run is recorded in it
+        except KeyboardInterrupt:
+            print(single_line(INTERRUPTED_LINE), flush=True)
+            raise SystemExit(INTERRUPTED_EXIT) from None
+        except EXPECTED_ERRORS as exc:
+            print(single_line(f"FAILED {exc}"))
+            return None
+        read = True
+        return runs
+    finally:
+        if not read:
+            print(single_line(f"RUNS {path} pending=0{UNREAD_MARK}"), flush=True)
 
 
 def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
@@ -1548,14 +1580,18 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
     the whole group is settled are its failed and skipped pull requests dropped, as the lines printed for them: one
     whose preparation raised anything but an interruption is one of them, so a later call never meets it again. A
     call in which a write of the list failed says so on its RUNS line, which ends `unwritten`, since a later call
-    could meet the same group again, never recording it, without end."""
+    could meet the same group again, never recording it, without end; one that cannot read the list it was given ends
+    `RUNS <list> pending=0 unread`, as `_read_run_list` says."""
     if args.run_list is None:
         runs = _first_run_list(args)
         path = working_path(None, RUN_LIST_PREFIX, RUN_LIST_FILE)
         atomic_write_json(path, runs)  # a new list exists before anything is prepared
     else:
         path = args.run_list
-        runs = load_run_list(path)  # left as it is until a run is recorded in it
+        read = _read_run_list(path)
+        if read is None:
+            return 1
+        runs = read
     group, rest = runs["pending"][:MAX_PREPARE_PULLS], runs["pending"][MAX_PREPARE_PULLS:]
     unrecorded = list(group)
     written = [len(runs["pending"])]  # what the list on disk counts as pending
