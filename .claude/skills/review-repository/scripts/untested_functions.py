@@ -154,9 +154,10 @@ LANGUAGE_READER_ALLOWED = {
 }
 PYTHON_HEADER = re.compile(r"^\s*(?:async\s+def|def|class)\s+[A-Za-z_]")
 # The PowerShell readers below take as blanks the characters pwsh's parser skips there: a tab, a vertical tab, a form
-# feed, a space, U+0085, U+00A0, and Unicode's space, line, and paragraph separators, and between `function` and its
-# name a NUL too. Python's `\s` also takes the file, group, record, and unit separators U+001C-U+001F, after which pwsh
-# reads a `#` or a `function` as part of a word, so the line runs. test_untested_functions.py holds each class to pwsh.
+# feed, a space, U+0085, U+00A0, and Unicode's space, line, and paragraph separators. Python's `\s` also takes the file,
+# group, record, and unit separators U+001C-U+001F, after which pwsh reads a `#` or a `function` as part of a word, so
+# the line runs. Between `function` and its name the header also takes a NUL, which pwsh reads as the name's first
+# character, so the function is still named rather than left unread. test_untested_functions.py holds each to pwsh.
 # A stated limit: a header after another statement's end on its line, as `;function Foo {`, is not read.
 POWERSHELL_HEADER = re.compile(
     r"^[\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*function"

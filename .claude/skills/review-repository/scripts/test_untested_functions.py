@@ -924,21 +924,44 @@ class PresenceReadTests(unittest.TestCase):
 # The characters pwsh's own parser reads as blanks before a comment's `#`, before `function`, and between `function`
 # and its name, each printed as a code point: every character of the Basic Multilingual Plane but a surrogate and a
 # line break, placed there in turn.
+# pwsh's own parser, compiled once, finds the characters it skips before a `#` and around `function`: run as script,
+# its many parses outlast a busy runner. A name is compared ordinally, since PowerShell's `-eq` ignores a NUL.
 PWSH_BLANKS = """\
-$found = @{ comment = @(); lead = @(); between = @() }
-foreach ($code in 0..0xFFFF) {
-    if (($code -ge 0xD800 -and $code -le 0xDFFF) -or $code -eq 10 -or $code -eq 13) { continue }
-    $c = [string][char]$code
-    $tokens = $null; $errors = $null
-    [void][System.Management.Automation.Language.Parser]::ParseInput("${c}#x", [ref]$tokens, [ref]$errors)
-    if ($tokens[0].Kind -eq 'Comment') { $found.comment += $code }
-    foreach ($form in @(@('lead', "${c}function Foo { 1 }"), @('between', "function${c}Foo { 1 }"))) {
-        $ast = [System.Management.Automation.Language.Parser]::ParseInput($form[1], [ref]$tokens, [ref]$errors)
-        $defined = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
-        if ($null -ne $defined -and $defined.Name -eq 'Foo') { $found[$form[0]] += $code }
+Add-Type -TypeDefinition @'
+using System.Collections.Generic;
+using System.Management.Automation.Language;
+
+public static class BlankProbe
+{
+    static bool DefinesFoo(string text)
+    {
+        Token[] tokens;
+        ParseError[] errors;
+        Ast ast = Parser.ParseInput(text, out tokens, out errors);
+        var defined = ast.Find(node => node is FunctionDefinitionAst, true) as FunctionDefinitionAst;
+        return defined != null && defined.Name == "Foo";
+    }
+
+    public static Dictionary<string, List<int>> Run()
+    {
+        var found = new Dictionary<string, List<int>> {
+            { "comment", new List<int>() }, { "lead", new List<int>() }, { "between", new List<int>() } };
+        for (int code = 0; code <= 0xFFFF; code++)
+        {
+            if ((code >= 0xD800 && code <= 0xDFFF) || code == 10 || code == 13) continue;
+            string c = ((char)code).ToString();
+            Token[] tokens;
+            ParseError[] errors;
+            Parser.ParseInput(c + "#x", out tokens, out errors);
+            if (tokens[0].Kind == TokenKind.Comment) found["comment"].Add(code);
+            if (DefinesFoo(c + "function Foo { 1 }")) found["lead"].Add(code);
+            if (DefinesFoo("function" + c + "Foo { 1 }")) found["between"].Add(code);
+        }
+        return found;
     }
 }
-$found | ConvertTo-Json -Compress
+'@
+[BlankProbe]::Run() | ConvertTo-Json -Compress
 """
 
 
@@ -982,7 +1005,10 @@ class PowerShellBlankTests(unittest.TestCase):
         self.assertEqual(set(")+,;{}"), pwsh["lead"] - lead)
         self.assertEqual(set(), lead - pwsh["lead"])
         between = {c for c in every if self.module._powershell_header(f"function{c}Foo {{ 1 }}") == "Foo"}
-        self.assertEqual(pwsh["between"], between)
+        # pwsh reads a NUL after `function` as the name's first character; the header reads it as a blank, so the
+        # function is still named, without the NUL, rather than left unread.
+        self.assertEqual({"\0"}, between - pwsh["between"])
+        self.assertEqual(set(), pwsh["between"] - between)
 
     def test_a_separator_before_a_powershell_hash_or_function_leaves_the_line_code(self) -> None:
         for separator in "\x1c\x1d\x1e\x1f":

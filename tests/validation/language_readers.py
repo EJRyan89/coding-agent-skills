@@ -35,7 +35,7 @@ match a candidate its agent judges, and its literal model and effort, a word quo
   owner's used line by line, as `ATX_HEADING.match(line)` on a line no block walk read.
 - Each family is read in the spellings the repository writes, the forms the fixture suite lists. In the `#` comment
   test and the Bash function header, a bracket class every character of which is a blank, one Python's `\s` matches
-  or a NUL, which pwsh's parser takes between `function` and a function's name, reads as `\s`, so a reader that
+  or a NUL, which a PowerShell reader may take before a function's name, reads as `\s`, so a reader that
   spells another program's own blanks is read; a class matching any other character, as `[^#]`, `[\s\S]`, `[\w ]`,
   or `[^\n]` does, is not a blank. Not read are: a
   function header's `function` followed by a literal space; heading marks as `#+` inside a group, as `#{2,}`, or
@@ -96,8 +96,8 @@ FIELD = "{}"
 # A pattern text's escape, or its bracket class: `[`, an optional `^`, a `]` it opens with as a member, then escapes
 # and any other character but `]`, then `]`. An escape is matched first, so an escaped `[` opens no class.
 ESCAPE_OR_CLASS = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\\\]])*\]", re.DOTALL)
-# The blanks a class may hold and still read as `\s`: every character Python's `\s` matches, and NUL, which pwsh's
-# parser takes between the `function` keyword and a function's name.
+# The blanks a class may hold and still read as `\s`: every character Python's `\s` matches, and NUL, which a
+# PowerShell reader may take between the `function` keyword and a function's name, as untested_functions.py does.
 BLANK = "\0" + "".join(chr(code) for code in range(0x110000) if chr(code).isspace())
 
 
