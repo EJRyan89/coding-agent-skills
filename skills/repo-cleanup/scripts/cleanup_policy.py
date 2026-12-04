@@ -13,23 +13,26 @@ holds it, with the files one of which must sit beside it for it to count: the pr
 manager rebuilds it from, or none. An ignored path inside one carries no work of the user's, so a worktree holding
 only such paths is removed with them; any other ignored path, such as a `.env` or a `bin` with no project beside it,
 preserves the worktree. A regenerable file is a single file a tool writes and rewrites, such as a coverage data file,
-named by its exact file name, never a pattern or a path: an ignored path counts as one only when its last component is
-that name exactly, it is a plain file, no link or junction, reached from the worktree through plain directories, and
+named by its file name, never a path: a shipped one by its exact name, and an added one by its exact name or by a file
+name pattern in which `*` matches any run of characters and `?` any one, with a literal part besides them and `.`. An
+ignored path counts as one only when its last component is a shipped name exactly or matches an added name or pattern
+in its letter case, it is a plain file, no link or junction, reached from the worktree through plain directories, and
 Git tracks no file at it. A protected prefix is one a branch name, or a folder of a worktree's path, starts with, in
 any letter case: such a branch is never deleted and such a worktree never removed.
 
 The user adds to the three lists through the deployer's configured variables, which the skill passes to `sweep`: the
 regenerable directories as entries separated by spaces, each a directory or a directory, an equals sign, and its
-project files separated by commas (`.venv .tox=tox.ini,setup.cfg`), the regenerable files as file names separated by
-spaces (`coverage.xml .DS_Store`), and the protected additions as prefixes separated by spaces. An addition never
-removes or changes a shipped entry. An added regenerable directory or file that could hold work is refused, with its
-reason, and not used, so every worktree holding paths only it would have covered is kept; `refusal` and
-`file_refusal` name what they refuse. The shipped entries are held to the same rules, so a file that breaks one stops
-the skill.
+project files separated by commas (`.venv .tox=tox.ini,setup.cfg`), the regenerable files as file names or file
+name patterns separated by spaces (`coverage.xml .DS_Store *.csproj.user`), and the protected additions as prefixes
+separated by spaces. An addition never removes or changes a shipped entry. An added regenerable directory or file
+that could hold work is refused, with its reason, and not used, so every worktree holding paths only it would have
+covered is kept; `refusal` and `file_refusal` name what they refuse. The shipped entries are held to the same rules,
+and a shipped file name to no pattern, so a file that breaks one stops the skill.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import functools
 import re
 from dataclasses import dataclass
@@ -42,8 +45,14 @@ from typed_fields import FieldError, FieldReader
 
 POLICY_FILE = Path(__file__).resolve().parents[1] / "references" / "cleanup-policy.json"
 SCHEMA_VERSION = 1
-# What a directory name may not hold: it is matched by its name as written, never as a pattern.
+# What a directory name, or a shipped file name, may not hold: it is matched by its name as written, never as a pattern.
 WILDCARDS = re.compile(r"[*?\[\]]")
+# What an added file name pattern may not hold: fnmatch reads a bracket as a set of characters, and a pattern takes
+# only * and ?.
+BRACKETS = re.compile(r"[\[\]]")
+# What a file name pattern's literal part leaves out: a pattern of wildcards and dots alone, such as * or *.*, would
+# make every ignored file, or every one with an extension, regenerable.
+NOT_LITERAL = "*?."
 BACKSLASH = chr(92)
 # What a file name may not hold besides a wildcard: a folder separator, which would make it a path, and a colon, which
 # names a drive or, on Windows, a file's alternate stream.
@@ -78,11 +87,22 @@ class Regenerable:
 
 @dataclass(frozen=True)
 class RegenerableFile:
-    """A regenerable file, by its exact file name; `added` when the user's configuration, not the shipped file, names
-    it."""
+    """A regenerable file, by its file name: exact when shipped, or, when `added` because the user's configuration
+    names it, a file name pattern in which `*` matches any run of characters and `?` any one."""
 
     name: str
     added: bool = False
+
+    def matches(self, file_name: str) -> bool:
+        """Whether `file_name`, one file name and never a path, is the file this entry names, in its letter case.
+
+        A shipped name matches only itself. An added one is matched by fnmatchcase, never fnmatch, which folds case
+        on Windows, so a pattern matches as an exact name does; a name holding a folder separator is no file name and
+        matches nothing, though `*` would match across one.
+        """
+        if not file_name or any(character in file_name for character in FILE_NAME_SEPARATORS):
+            return False
+        return fnmatch.fnmatchcase(file_name, self.name) if self.added else file_name == self.name
 
 
 @dataclass(frozen=True)
@@ -158,11 +178,12 @@ def refusal(directory: str, projects: list[str], shipped_names: set[tuple[str, .
     return ""
 
 
-def file_refusal(name: str, shipped_names: set[str]) -> str:
+def file_refusal(name: str, shipped_names: set[str], *, added: bool = False) -> str:
     """Why a regenerable file entry could hold work, or an empty string when it may be used.
 
-    A file is named by its exact file name: not empty, `.`, or `..`, and holding no folder separator, drive or stream
-    colon, or wildcard; an addition may not name a shipped file.
+    A file is named by its file name: not empty, `.`, or `..`, and holding no folder separator or drive or stream
+    colon. A shipped one holds no wildcard. An `added` one may be a pattern of `*` and `?`, never a bracket, with a
+    literal part besides them and `.`; an addition may not name a shipped file.
     """
     if not name:
         return "names no file"
@@ -172,10 +193,17 @@ def file_refusal(name: str, shipped_names: set[str]) -> str:
         return "is a parent-relative path, which reaches outside the worktree"
     if name == ".":
         return "names the whole worktree"
-    if WILDCARDS.search(name):
-        return "holds a wildcard; a file is matched by its name as written"
     if any(character in name for character in FILE_NAME_SEPARATORS):
         return "is not a file name; a file is matched by its file name alone, never a path"
+    if not added and WILDCARDS.search(name):
+        return "holds a wildcard; a file is matched by its name as written"
+    if BRACKETS.search(name):
+        return "holds a bracket; a file name pattern takes only * for any run of characters and ? for any one"
+    if not set(name) - set(NOT_LITERAL):
+        return (
+            "is a pattern with no literal part, which would match every file; name a part of the file name besides "
+            "* ? and ."
+        )
     if name in shipped_names:
         return "is a shipped entry"
     return ""
@@ -242,8 +270,8 @@ def configured(
     regenerable: str = "", protected: str = "", path: Path | None = None, *, regenerable_files: str = ""
 ) -> Policy:
     """The shipped lists from `path`, POLICY_FILE when None, with the configured additions: `regenerable` directory
-    entries, `protected` prefixes, and `regenerable_files` file names, each separated by whitespace. A refused
-    directory entry is named in `refused`, a refused file in `refused_files`, and either is left out."""
+    entries, `protected` prefixes, and `regenerable_files` file names or patterns, each separated by whitespace. A
+    refused directory entry is named in `refused`, a refused file in `refused_files`, and either is left out."""
     defaults, prefixes = shipped(path)
     default_files = shipped_files(path)
     shipped_names = {entry.directory for entry in defaults}
@@ -263,7 +291,7 @@ def configured(
     added_files: list[RegenerableFile] = []
     refused_files: list[Refused] = []
     for name in dict.fromkeys(regenerable_files.split()):
-        reason = file_refusal(name, shipped_file_names)
+        reason = file_refusal(name, shipped_file_names, added=True)
         if reason:
             refused_files.append(Refused(name, reason))
         else:
