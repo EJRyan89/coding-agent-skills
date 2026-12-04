@@ -46,9 +46,12 @@ match a candidate its agent judges, and its literal model and effort, a word quo
   or a group and then a lookahead, as `` `(?!-)(?!\s)[^`]+` ``, `` `((?:[^`]+))` ``, or `` `(?:(?!`).)+` ``, behind a
   lookaround holding a class, or holding a group, as `` `(?!(?:--))[^`]+` ``, or longer than 64 characters, or in a
   conditional group; a span opened by a class or an escape that holds the backtick, as `` [`]([^`]+)[`] `` or
-  `\x60`; a header's bare `\(\)` before `\s+`, ` *`, a literal space, or no `{`, and `\( *\)`; and a brace count
-  written other than `a.count("{") - b.count("}")`.
-  A backtick before an unescaped `.`, as `` `(.+?)` ``, which no code here writes, is read as a span.
+  `\x60`; a header's bare `\(\)` before `\s+`, ` *`, a literal space, or no `{`, and `\( *\)`; a `function` right
+  after an escape whose letter or digit is a word character, as `\bfunction`, `\Afunction`, `\tfunction`,
+  `\nfunction`, or `\x20function`, where `\b` finds no boundary; and a brace count written other than
+  `a.count("{") - b.count("}")`.
+  A backtick before an unescaped `.`, as `` `(.+?)` ``, which no code here writes, is read as a span. A `function`
+  after an escaped backslash and an `s`, as `\\sfunction`, which no code here writes, is read as a header.
 """
 
 from __future__ import annotations

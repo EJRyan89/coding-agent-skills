@@ -11,6 +11,7 @@ import ast
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -22,6 +23,7 @@ from language_readers import (
     LINE_SPAN_READERS,
     MARKDOWN_OWNER,
     PROSE_PATH_OWNER,
+    is_blank_class,
     language_reader_problems,
     spelled_families,
     unread_python,
@@ -167,6 +169,23 @@ class LanguageReaderFixtures(LanguageReaderCase):
                 self.assertEqual(1, len(problems), problems)
                 self.assertTrue(problems[0].startswith(f"{READER}:4 spells "), problems)
 
+    def test_a_class_re_refuses_reads_as_no_blanks_and_raises_nothing(self) -> None:
+        # A reversed range is a class `re` refuses to compile, so it is no class of blanks, and the policy reports the
+        # module's pattern as spelling no family rather than failing on it.
+        for pattern in (r"^[z-a]*#", r"function[\x0b-\t]+(\w)", r"^[\x0c-\t]*#"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual([], self.problems({READER: self.module(f"P = re.compile(r'{pattern}')")}))
+
+    def test_a_nested_set_class_is_read_with_no_warning_escaping_the_policy(self) -> None:
+        # `re` warns that `[[ ]` may read as a nested set some day; the policy reads it as `re` does today, a class of
+        # `[` and a space, which is no class of blanks, and lets no warning reach the run's output.
+        is_blank_class.cache_clear()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            problems = self.problems({READER: self.module("P = re.compile(r'^[[ ]*#')")})
+        self.assertEqual([], problems)
+        self.assertEqual([], [str(warning.message) for warning in caught])
+
     def test_a_pattern_held_in_a_name_and_joined_in_later_is_not_read_as_the_module_states(self) -> None:
         module = "import re\n\nSPAN = r'`[^`]+`'\nCUE = re.compile(rf'see {SPAN}')\n"
         self.assertEqual([], self.problems({READER: module}))
@@ -215,6 +234,11 @@ class LanguageReaderFixtures(LanguageReaderCase):
             "a bare header before a space": "import re\nP = re.compile(r'\\(\\) \\{')\n",
             "a bare header with no body": "import re\nP = re.compile(r'^(\\w+)\\(\\)$')\n",
             "parentheses spaced inside": "import re\nP = re.compile(r'\\( *\\)')\n",
+            "function after \\b": "import re\nP = re.compile(r'\\bfunction\\s+(\\w)')\n",
+            "function after \\A": "import re\nP = re.compile(r'\\Afunction\\s+(\\w)')\n",
+            "function after \\t": "import re\nP = re.compile(r'\\tfunction\\s+(\\w)')\n",
+            "function after \\n": "import re\nP = re.compile(r'\\nfunction\\s+(\\w)')\n",
+            "function after \\x20": "import re\nP = re.compile(r'\\x20function\\s+(\\w)')\n",
         }
         for label, module in limits.items():
             with self.subTest(label):
@@ -235,6 +259,13 @@ class LanguageReaderFixtures(LanguageReaderCase):
         problems = self.problems({READER: self.module(r'HEADER = re.compile(r"`(.+?)`")')})
         self.assertEqual(1, len(problems), problems)
         self.assertIn("spells a single-backtick code span", problems[0])
+
+    def test_a_function_after_an_escaped_backslash_and_an_s_is_read_as_a_header(self) -> None:
+        # `\\sfunction` matches a backslash, an `s`, and `function`, which the header family reads as `\s` before the
+        # keyword, so it is refused as one; no code here writes it.
+        problems = self.problems({READER: self.module(r'HEADER = re.compile(r"\\sfunction\s+(\w)")')})
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("spells a Bash function header", problems[0])
 
     def test_a_module_outside_the_roots_is_reported_and_one_inside_or_left_out_is_not(self) -> None:
         # The policy reads the duplication policy's roots and leaves out its omissions, so a module elsewhere is one its
