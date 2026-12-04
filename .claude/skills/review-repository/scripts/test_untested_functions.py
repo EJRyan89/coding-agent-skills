@@ -417,7 +417,8 @@ class ConditionTests(unittest.TestCase):
 
     def test_shell_functions_are_named_by_their_file_and_a_whole_word_a_powershell_one_ignoring_case(self) -> None:
         bash = "#!/usr/bin/env bash\ndays_old() {\n  echo 1\n}\n"
-        powershell = "function Get-ReportAge {\n    param($Path)\n    1\n}\n"
+        # pwsh reads its keywords in any case, so a header whose keyword is capitalized names its function too.
+        powershell = "Function Get-ReportAge {\n    param($Path)\n    1\n}\n"
         before = {"tools/report.sh": bash, "tools/Report.ps1": powershell}
         after = {"tools/report.sh": bash.replace("echo 1", "echo 2"), "tools/Report.ps1": powershell.replace("1", "2")}
         code, out, written = self.run_condition(before, after)

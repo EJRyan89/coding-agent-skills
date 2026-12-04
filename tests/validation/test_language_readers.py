@@ -44,6 +44,8 @@ FAMILY_PATTERNS = {
     ),
     "an ATX heading by its marks": (MARKDOWN_OWNER, r'HEADER = re.compile(r" {0,3}(#{1,6})[ \t]+(.*)")'),
     "an ATX heading by its first marks": (MARKDOWN_OWNER, r'HEADER = re.compile(r"## (.*)")'),
+    # A class of blanks reads as itself outside the comment test and the function header, so it spells a heading.
+    "an ATX heading by a class of blanks after its marks": (MARKDOWN_OWNER, r'HEADER = re.compile(r"^##[ \t]+(.*)")'),
     "an f-string's ATX heading": (MARKDOWN_OWNER, r'HEADER = re.compile(rf"^## {NAME}[ \t]*$")'),
     "a single-backtick code span": (MARKDOWN_OWNER, r'HEADER = re.compile(r"`([^`]+)`")'),
     "a code span after a lookahead": (MARKDOWN_OWNER, r'HEADER = re.compile(r"`(?!--)[^`\n]+`")'),
@@ -141,6 +143,7 @@ class LanguageReaderFixtures(LanguageReaderCase):
             r"^[^\n]*#",
             r"^[^\s\S]*#",
             r"^[ \t#]*#",
+            r"^[ X]*#",
             r"^\[ \t\]*#",
             r"function[^\n]+(\w)",
             r"function[\w ]+(\w)",
@@ -158,6 +161,7 @@ class LanguageReaderFixtures(LanguageReaderCase):
             r"^[ \t\x0b\x0c]*#",
             r"^[^\S]*#",
             r"function[\x00 ]+(\w)",
+            r"function[\x00]+(\w)",
             r"^[ ]*function[\t]+(\w)",
             r"^[ \t]function\s+(\w+)",
             r"^[\s]function\s+(\w)",
@@ -168,6 +172,13 @@ class LanguageReaderFixtures(LanguageReaderCase):
                 problems = self.problems({READER: self.module(f"P = re.compile(r'{pattern}')")})
                 self.assertEqual(1, len(problems), problems)
                 self.assertTrue(problems[0].startswith(f"{READER}:4 spells "), problems)
+
+    def test_a_class_of_blanks_holding_an_escaped_line_break_reads_as_blanks(self) -> None:
+        # A non-raw literal's `\\` and `\n` reach the policy as a backslash and a line break, which `re` reads as a
+        # line break, a blank, so the class holds blanks alone and the pattern spells the comment test.
+        problems = self.problems({READER: self.module(r'P = re.compile("^[ \\\n]*#")')})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith(f"{READER}:4 spells a `#` comment test"), problems)
 
     def test_a_class_re_refuses_reads_as_no_blanks_and_raises_nothing(self) -> None:
         # A reversed range is a class `re` refuses to compile, so it is no class of blanks, and the policy reports the
