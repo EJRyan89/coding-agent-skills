@@ -81,6 +81,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{PIPELINE_SCRIPTS}/review_languages.py",
     f"{PIPELINE_SCRIPTS}/review_operation.py",
     f"{PIPELINE_SCRIPTS}/review_pipeline.py",
+    f"{PIPELINE_SCRIPTS}/review_post.py",
     f"{PIPELINE_SCRIPTS}/review_process.py",
     f"{PIPELINE_SCRIPTS}/review_records.py",
     f"{PIPELINE_SCRIPTS}/review_reporting.py",
@@ -98,6 +99,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     # The suites docs/design.md's trust model names as holding the PDF parser's bounds and the reviewer guard.
     f"{PIPELINE_SCRIPTS}/test_review_documents.py",
     f"{PIPELINE_SCRIPTS}/test_review_guard.py",
+    f"{PIPELINE_SCRIPTS}/test_review_post.py",
     "skills/review-document/scripts/review_document.py",
     # The review-insights synthesis: its prompt and run.json, and the finding text, guidance passages, and signals
     # it carries into that prompt's input.

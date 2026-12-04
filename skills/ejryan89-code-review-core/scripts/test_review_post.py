@@ -1,0 +1,644 @@
+"""review_post.py: a pending review from chosen findings, and an edit of a pending comment, never with an event."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, override
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+
+import review_post
+import test_review_fixture
+from github_client import CommandResult, GitHubError
+from review_config import write_config
+from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, pending_review_payload
+
+REPOSITORY = "example/one"
+PULL = "12"
+HEAD = test_review_fixture.HEADS[3]
+OTHER_HEAD = "4" * 40
+NODE = "PRRC_kwDOexample1"
+# src/lock.py adds lines 13 and 14 and keeps 12 and 15; src/retry.py is new, adding lines 1 to 5.
+DIFF = (
+    "diff --git a/src/lock.py b/src/lock.py\n"
+    "--- a/src/lock.py\n"
+    "+++ b/src/lock.py\n"
+    "@@ -12,2 +12,4 @@\n"
+    " context\n"
+    "+    log()\n"
+    "+    return None\n"
+    " context\n"
+    "diff --git a/src/retry.py b/src/retry.py\n"
+    "new file mode 100644\n"
+    "--- /dev/null\n"
+    "+++ b/src/retry.py\n"
+    "@@ -0,0 +1,5 @@\n"
+    "+a\n"
+    "+b\n"
+    "+c\n"
+    "+d\n"
+    "+for attempt in range(3):\n"
+)
+# The same file with line 14 kept rather than added.
+DIFF_KEEPING_14 = DIFF.replace(
+    "@@ -12,2 +12,4 @@\n context\n+    log()\n+    return None\n",
+    "@@ -12,3 +12,4 @@\n context\n+    log()\n     return None\n",
+)
+REVIEW_ANSWER = {
+    "id": 77,
+    "state": "PENDING",
+    "html_url": "https://github.com/example/one/pull/12#pullrequestreview-77",
+}
+
+
+class FakeGitHub:
+    """gh as GitHub answers for example/one#12: each pull request read answers the next head of `heads`, the last one
+    from then on. Every command is recorded, and each request file sent with --input is read as it is sent."""
+
+    def __init__(
+        self,
+        *,
+        heads: Sequence[str] = (HEAD,),
+        diff: str = DIFF,
+        state: str = "open",
+        merged_at: str | None = None,
+        review: dict[str, Any] | None = None,
+        pending: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.heads = list(heads)
+        self.diff = diff
+        self.state = state
+        self.merged_at = merged_at
+        self.review = REVIEW_ANSWER if review is None else review
+        self.pending = (
+            [{"viewerDidAuthor": True, "comments": {"pageInfo": {"hasNextPage": False}, "nodes": [comment()]}}]
+            if pending is None
+            else pending
+        )
+        self.calls: list[list[str]] = []
+        self.sent: list[str] = []
+
+    def __call__(self, command: Sequence[str]) -> CommandResult:
+        self.calls.append(list(command))
+        arguments = list(command[1:])
+        if arguments == ["api", f"repos/{REPOSITORY}/pulls/{PULL}"]:
+            head = self.heads.pop(0) if len(self.heads) > 1 else self.heads[0]
+            return answer(self.pull(head))
+        if arguments == ["api", "-H", "Accept: application/vnd.github.diff", f"repos/{REPOSITORY}/pulls/{PULL}"]:
+            return CommandResult(0, self.diff, "")
+        if "--input" in arguments:
+            self.sent.append(Path(arguments[arguments.index("--input") + 1]).read_text(encoding="utf-8"))
+            if arguments[:2] == ["api", "graphql"]:
+                node = json.loads(self.sent[-1])["variables"]["id"]
+                return answer({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": node}}}})
+            return answer(self.review)
+        if arguments[:2] == ["api", "graphql"]:
+            connection = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": self.pending}
+            return answer({"data": {"repository": {"pullRequest": {"reviews": connection}}}})
+        raise AssertionError(f"unexpected gh command: {command}")
+
+    def pull(self, head: str) -> dict[str, Any]:
+        return {
+            "number": int(PULL),
+            "title": "Release the lock",
+            "html_url": f"https://github.com/{REPOSITORY}/pull/{PULL}",
+            "state": self.state,
+            "draft": False,
+            "base": {"ref": "main", "sha": "0" * 40},
+            "head": {"ref": "fix", "sha": head},
+            "merged_at": self.merged_at,
+            "body": "",
+        }
+
+    def writes(self) -> list[list[str]]:
+        """Each command that could change something on GitHub: a POST, or a request sent from a file."""
+        return [call for call in self.calls if "--input" in call or "POST" in call or "mutation" in " ".join(call)]
+
+
+def answer(value: Any) -> CommandResult:
+    return CommandResult(0, json.dumps(value), "")
+
+
+def comment(node: str = NODE, path: str = "src/lock.py", line: int | None = 14) -> dict[str, Any]:
+    return {"id": node, "path": path, "line": line, "originalLine": 14}
+
+
+class PostTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self._temporary.name) / "root with spaces"
+        self.archive = self.root / "archive"
+        self.config = self.root / "config.json"
+        reviewer = {
+            "reviewer": {
+                "id": "generic",
+                "protocol_version": 1,
+                "trusted_ref": None,
+                "scope": "generic",
+                "manifest_path": None,
+            },
+            "checkout_path": None,
+        }
+        write_config(
+            {
+                "schema_version": 1,
+                "default_repository_set": "primary",
+                "repository_sets": {"primary": [REPOSITORY]},
+                "repositories": {REPOSITORY: reviewer},
+                "operation_repository_sets": {},
+                "archive_root": str(self.archive),
+                "local_mirror_root": None,
+                "summary_root": str(self.root / "summary"),
+                "dashboard_file": str(self.root / "dashboard.md"),
+                "github_login": "reviewer",
+            },
+            self.config,
+        )
+        test_review_fixture.commit_fixture(self.archive)
+        self.temporary = self.root / "temporary"
+        self.temporary.mkdir()
+        patcher = mock.patch("private_folder.temporary_directory", return_value=self.temporary)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @override
+    def tearDown(self) -> None:
+        self._temporary.cleanup()
+
+    def run_post(self, github: FakeGitHub, *arguments: str) -> tuple[int, list[str]]:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = review_post.main(["--config", str(self.config), *arguments], github)
+        return code, output.getvalue().splitlines()
+
+    def review(self, github: FakeGitHub, *arguments: str) -> tuple[int, list[str]]:
+        return self.run_post(github, "review", "--repository", REPOSITORY, "--pull", PULL, *arguments)
+
+    def findings_file(self, findings: list[dict[str, Any]], **fields: Any) -> Path:
+        value = {
+            "protocol_version": 1,
+            "repository": "review-document.local/skill-audit",
+            "pull_number": 1,
+            "head_sha": HEAD,
+            "summary": "audit-skill example: FIX BEFORE SHIPPING",
+            "reviewer": "audit-skill",
+            "status": "complete",
+            "findings": findings,
+            **fields,
+        }
+        path = self.root / "report.findings.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    @staticmethod
+    def audit_finding(key: str, path: str, line: int, body: str) -> dict[str, Any]:
+        return {
+            "candidate_key": key,
+            "severity": "MUST_FIX",
+            "category": "token-footprint",
+            "path": path,
+            "line": line,
+            "body": body,
+            "evidence": f"{path}:{line}: text",
+            "source": "audit-skill",
+        }
+
+    def sent_payload(self, github: FakeGitHub) -> dict[str, Any]:
+        self.assertEqual(1, len(github.sent), github.calls)
+        value: dict[str, Any] = json.loads(github.sent[0])
+        return value
+
+    def assert_refused(self, github: FakeGitHub, result: tuple[int, list[str]], *reason: str) -> None:
+        code, lines = result
+        self.assertEqual(1, code, lines)
+        self.assertEqual(1, len(lines), lines)
+        self.assertTrue(lines[0].startswith("FAILED "), lines)
+        for part in reason:
+            self.assertIn(part, lines[0])
+        self.assertEqual([], github.writes())
+
+    def test_without_post_it_drafts_every_comment_and_writes_nothing_to_github(self) -> None:
+        github = FakeGitHub()
+        code, lines = self.review(github, "--version", "3", "F002", "v3 F001")
+        self.assertEqual(0, code, lines)
+        self.assertTrue(lines[0].startswith("PAYLOAD "), lines)
+        self.assertEqual(
+            [
+                "COMMENT F002 src/retry.py:5 Name the retry limit Name the retry limit so its purpose is clear.",
+                "COMMENT v3 F001 src/lock.py:14 Lock leaks on the timeout path The timeout branch returns before "
+                "releasing the lock.",
+            ],
+            lines[1:3],
+        )
+        self.assertTrue(lines[3].startswith("DIGEST "), lines)
+        self.assertEqual(4, len(lines), lines)
+        self.assertEqual([], github.writes())
+        payload = json.loads(Path(lines[0].removeprefix("PAYLOAD ")).read_text(encoding="utf-8"))
+        self.assertEqual(
+            {
+                "commit_id": HEAD,
+                "comments": [
+                    {
+                        "path": "src/retry.py",
+                        "line": 5,
+                        "side": "RIGHT",
+                        "body": "Name the retry limit\n\nName the retry limit so its purpose is clear.",
+                    },
+                    {
+                        "path": "src/lock.py",
+                        "line": 14,
+                        "side": "RIGHT",
+                        "body": "Lock leaks on the timeout path\n\n"
+                        "The timeout branch returns before releasing the lock.",
+                    },
+                ],
+            },
+            payload,
+        )
+
+    def test_post_with_the_drafts_digest_creates_a_pending_review_whose_payload_has_no_event(self) -> None:
+        _, draft = self.review(FakeGitHub(), "--version", "3", "F001", "F002")
+        digest = draft[-1].removeprefix("DIGEST ")
+        github = FakeGitHub()
+        code, lines = self.review(github, "--version", "3", "--post", digest, "F001", "F002")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(draft[1:], lines[1:-1])
+        self.assertEqual(f"PENDING 77 {REVIEW_ANSWER['html_url']}", lines[-1])
+        posts = github.writes()
+        self.assertEqual(1, len(posts), posts)
+        request = Path(lines[0].removeprefix("PAYLOAD "))
+        self.assertEqual(
+            ["gh", "api", "--method", "POST", f"repos/{REPOSITORY}/pulls/{PULL}/reviews", "--input", str(request)],
+            posts[0],
+        )
+        payload = self.sent_payload(github)
+        self.assertNotIn("event", payload)
+        self.assertEqual({"commit_id", "comments"}, set(payload))
+        self.assertEqual(request.read_text(encoding="utf-8"), github.sent[0])
+        self.assertEqual(digest, hashlib.sha256(github.sent[0].encode("utf-8")).hexdigest())
+
+    def test_post_with_another_digest_sends_nothing(self) -> None:
+        github = FakeGitHub()
+        result = self.review(github, "--version", "3", "--post", "0" * 64, "F001")
+        self.assert_refused(github, result, "not " + "0" * 64, "run without --post")
+
+    def test_a_repository_the_configuration_does_not_name_is_refused_before_github_is_asked(self) -> None:
+        github = FakeGitHub()
+        result = self.run_post(github, "review", "--repository", "example/two", "--pull", PULL, "--version", "3", "F1")
+        self.assert_refused(github, result, "example/two is not a configured repository")
+        self.assertEqual([], github.calls)
+
+    def test_an_id_the_record_does_not_hold_is_refused_before_github_is_asked(self) -> None:
+        github = FakeGitHub()
+        self.assert_refused(github, self.review(github, "--version", "3", "F001", "F009"), "has no finding F009")
+        self.assertEqual([], github.calls)
+
+    def test_a_label_of_another_version_a_repeated_finding_and_a_missing_review_are_refused(self) -> None:
+        for arguments, reason in (
+            (("--version", "3", "v2 F001"), "names review v2, not v3"),
+            (("--version", "3", "F001", "v3 F001"), "F001, v3 F001 name one finding more than once"),
+            (("--version", "9", "F001"), "has no review v9"),
+            (("--version", "3", "lock"), "is not a finding ID"),
+        ):
+            with self.subTest(arguments=arguments):
+                github = FakeGitHub()
+                self.assert_refused(github, self.review(github, *arguments), reason)
+                self.assertEqual([], github.calls)
+
+    def test_a_record_whose_head_is_not_the_pull_requests_head_now_is_refused(self) -> None:
+        github = FakeGitHub(heads=(OTHER_HEAD,))
+        self.assert_refused(
+            github,
+            self.review(github, "--version", "3", "F001"),
+            f"review v3 reviewed {HEAD}, but {REPOSITORY}#{PULL}'s head is now {OTHER_HEAD}",
+            "review it again",
+        )
+
+    def test_a_head_that_moves_while_the_diff_is_read_is_refused(self) -> None:
+        github = FakeGitHub(heads=(HEAD, OTHER_HEAD))
+        self.assert_refused(github, self.review(github, "--version", "3", "F001"), "moved from", "while its diff")
+
+    def test_a_finding_on_a_line_the_pull_request_does_not_add_is_refused_naming_each(self) -> None:
+        github = FakeGitHub(diff=DIFF_KEEPING_14)
+        self.assert_refused(
+            github,
+            self.review(github, "--version", "3", "F001", "F002"),
+            "F001 is on src/lock.py:14",
+            f"does not add or change at {HEAD}",
+        )
+        github = FakeGitHub(diff=DIFF.split("diff --git a/src/retry.py")[0])
+        self.assert_refused(
+            github, self.review(github, "--version", "3", "F002"), "F002 is on src/retry.py:5", "does not add"
+        )
+
+    def test_a_pull_request_that_is_not_open_is_refused(self) -> None:
+        github = FakeGitHub(state="closed", merged_at="2026-01-01T00:00:00Z")
+        self.assert_refused(github, self.review(github, "--version", "3", "F001"), f"{REPOSITORY}#{PULL} is merged")
+
+    def test_a_findings_file_with_the_audit_placeholder_is_taken_for_the_named_pull_request(self) -> None:
+        path = self.findings_file([self.audit_finding("A001", "src/retry.py", 5, "Name it.\n\nRecommendation: do.")])
+        github = FakeGitHub()
+        code, lines = self.review(github, "--findings-file", str(path), "A001")
+        self.assertEqual(0, code, lines)
+        self.assertEqual("COMMENT A001 src/retry.py:5 Name it. Recommendation: do.", lines[1])
+        _, posted = self.review(github, "--findings-file", str(path), "--post", lines[-1][7:], "A001")
+        self.assertEqual("Name it.\n\nRecommendation: do.", self.sent_payload(github)["comments"][0]["body"])
+        self.assertTrue(posted[-1].startswith("PENDING 77 "), posted)
+
+    def test_a_findings_file_naming_the_same_pull_request_is_taken(self) -> None:
+        finding = self.audit_finding("A001", "src/retry.py", 5, "Body.")
+        path = self.findings_file([finding], repository=REPOSITORY, pull_number=int(PULL))
+        code, lines = self.review(FakeGitHub(), "--findings-file", str(path), "A001")
+        self.assertEqual(0, code, lines)
+
+    def test_a_findings_file_naming_any_other_pair_is_refused(self) -> None:
+        finding = self.audit_finding("A001", "src/retry.py", 5, "Body.")
+        for fields, named in (
+            ({"repository": "review-document.local/other"}, "review-document.local/other#1"),
+            ({"pull_number": 2}, "review-document.local/skill-audit#2"),
+            ({"repository": "example/two", "pull_number": 12}, "example/two#12"),
+            ({"repository": REPOSITORY, "pull_number": 13}, "example/one#13"),
+        ):
+            with self.subTest(fields=fields):
+                github = FakeGitHub()
+                path = self.findings_file([finding], **fields)
+                self.assert_refused(github, self.review(github, "--findings-file", str(path), "A001"), named)
+                self.assertEqual([], github.calls)
+
+    def test_a_findings_file_measured_at_another_head_or_lacking_a_key_is_refused(self) -> None:
+        finding = self.audit_finding("A001", "src/retry.py", 5, "Body.")
+        github = FakeGitHub()
+        path = self.findings_file([finding], head_sha=OTHER_HEAD)
+        self.assert_refused(
+            github, self.review(github, "--findings-file", str(path), "A001"), f"measured at {OTHER_HEAD}"
+        )
+        github = FakeGitHub()
+        path = self.findings_file([finding])
+        self.assert_refused(github, self.review(github, "--findings-file", str(path), "A002"), "has no finding A002")
+        self.assertEqual([], github.calls)
+
+    def test_a_body_with_backslashes_and_backticks_arrives_unchanged(self) -> None:
+        body = 'Use `re.compile(r"\\d+\\\\")`, not "\\n" in ```python\nprint("\\t")\n```.\n\n$HOME `$(x)` \\'
+        path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, body)])
+        _, draft = self.review(FakeGitHub(), "--findings-file", str(path), "A001")
+        github = FakeGitHub()
+        code, lines = self.review(github, "--findings-file", str(path), "--post", draft[-1][7:], "A001")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(body, self.sent_payload(github)["comments"][0]["body"])
+
+    def test_one_leading_severity_label_is_removed_from_a_title_and_a_body(self) -> None:
+        body = "**MUST FIX**: Release it.\n\nRecommendation: SHOULD_FIX: keep this one."
+        path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, body)])
+        _, lines = self.review(FakeGitHub(), "--findings-file", str(path), "A001")
+        self.assertEqual("COMMENT A001 src/lock.py:13 Release it. Recommendation: SHOULD_FIX: keep this one.", lines[1])
+
+    def test_label_forms_the_renderers_write_are_removed_once_and_prose_is_kept(self) -> None:
+        for text, kept in (
+            ("MUST_FIX: Release it.", "Release it."),
+            ("SHOULD FIX: Check it.", "Check it."),
+            ("**SUGGESTION** Name it.", "Name it."),
+            ("**MUST FIX:** Release it.", "Release it."),
+            ("[SUGGESTIONS] — Name it.", "Name it."),
+            ("MUST_FIX: SHOULD_FIX: once.", "SHOULD_FIX: once."),
+            ("Suggestions for naming the retry limit.", "Suggestions for naming the retry limit."),
+            ("SUGGESTION is a word here.", "SUGGESTION is a word here."),
+            ("must_fix: lower case is prose.", "must_fix: lower case is prose."),
+            ("Note MUST_FIX: later.", "Note MUST_FIX: later."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(kept, review_post.without_label(text))
+
+    def test_a_finding_with_only_a_label_is_refused(self) -> None:
+        github = FakeGitHub()
+        path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, "MUST_FIX:")])
+        self.assert_refused(github, self.review(github, "--findings-file", str(path), "A001"), "has no text")
+
+    def edit(self, github: FakeGitHub, body: bytes, *arguments: str) -> tuple[int, list[str]]:
+        path = self.root / "body.md"
+        path.write_bytes(body)
+        return self.run_post(
+            github,
+            "edit",
+            "--repository",
+            REPOSITORY,
+            "--pull",
+            PULL,
+            "--comment",
+            NODE,
+            "--body-file",
+            str(path),
+            *arguments,
+        )
+
+    def test_an_edit_goes_through_the_graphql_mutation_with_the_comments_node_id(self) -> None:
+        body = "SUGGESTION: Rename `x` to `count`, as in C:\\path.\n"
+        code, draft = self.edit(FakeGitHub(), body.encode("utf-8"))
+        self.assertEqual(0, code, draft)
+        self.assertEqual([f"EDIT {NODE} src/lock.py:14", "BODY Rename `x` to `count`, as in C:\\path."], draft[1:3])
+        github = FakeGitHub()
+        code, lines = self.edit(github, body.encode("utf-8"), "--post", draft[-1][7:])
+        self.assertEqual(0, code, lines)
+        self.assertEqual(f"EDITED {NODE}", lines[-1])
+        request = Path(lines[0].removeprefix("PAYLOAD "))
+        self.assertEqual([["gh", "api", "graphql", "--input", str(request)]], github.writes())
+        self.assertEqual(
+            {
+                "query": UPDATE_COMMENT_MUTATION,
+                "variables": {"id": NODE, "body": "Rename `x` to `count`, as in C:\\path.\n"},
+            },
+            self.sent_payload(github),
+        )
+
+    def test_an_edits_digest_covers_its_body(self) -> None:
+        _, draft = self.edit(FakeGitHub(), b"First text.")
+        github = FakeGitHub()
+        self.assert_refused(github, self.edit(github, b"Other text.", "--post", draft[-1][7:]), "run without --post")
+
+    def test_an_edit_of_a_comment_not_in_the_users_pending_review_is_refused(self) -> None:
+        for pending, reason in (
+            (
+                [
+                    {
+                        "viewerDidAuthor": True,
+                        "comments": {"pageInfo": {"hasNextPage": False}, "nodes": [comment("OTHER")]},
+                    }
+                ],
+                "is not a comment of your pending review",
+            ),
+            (
+                [{"viewerDidAuthor": False, "comments": {"pageInfo": {"hasNextPage": False}, "nodes": [comment()]}}],
+                "is not a comment of your pending review",
+            ),
+            ([], "is not a comment of your pending review"),
+            (
+                [
+                    {
+                        "viewerDidAuthor": True,
+                        "comments": {"pageInfo": {"hasNextPage": True}, "nodes": [comment("OTHER")]},
+                    }
+                ],
+                "more than 100 comments",
+            ),
+        ):
+            with self.subTest(reason=reason, pending=pending):
+                github = FakeGitHub(pending=pending)
+                self.assert_refused(github, self.edit(github, b"Text."), NODE, reason)
+
+    def test_an_edit_is_refused_for_an_unconfigured_repository_a_closed_pull_request_and_a_body_that_is_not_text(
+        self,
+    ) -> None:
+        github = FakeGitHub()
+        path = self.root / "body.md"
+        path.write_text("Text.", encoding="utf-8")
+        result = self.run_post(
+            github, "edit", "--repository", "example/two", "--pull", PULL, "--comment", NODE, "--body-file", str(path)
+        )
+        self.assert_refused(github, result, "example/two is not a configured repository")
+        self.assertEqual([], github.calls)
+        github = FakeGitHub(state="closed", merged_at="2026-01-01T00:00:00Z")
+        self.assert_refused(github, self.edit(github, b"Text."), "is merged, not open")
+        github = FakeGitHub()
+        self.assert_refused(github, self.edit(github, b"\xff\xfe"), "is not UTF-8")
+        self.assert_refused(github, self.edit(github, b"MUST_FIX:  \n"), "has no text")
+        self.assert_refused(github, self.edit(github, b"Text\x00."), "holds a NUL character")
+        self.assert_refused(github, self.edit(github, b"x" * (review_post.BODY_LIMIT + 1)), "more than the 65536")
+        self.assertEqual([], github.calls)
+
+    def test_a_body_files_byte_order_mark_is_no_part_of_the_body(self) -> None:
+        github = FakeGitHub()
+        _, draft = self.edit(FakeGitHub(), b"\xef\xbb\xbfText.")
+        code, lines = self.edit(github, b"\xef\xbb\xbfText.", "--post", draft[-1][7:])
+        self.assertEqual(0, code, lines)
+        self.assertEqual("Text.", self.sent_payload(github)["variables"]["body"])
+
+    def test_an_outdated_comment_is_named_by_its_original_line_or_by_none(self) -> None:
+        outdated = {**comment(line=None), "originalLine": 9}
+        both = {**comment(line=None), "originalLine": None}
+        for node, place in ((outdated, "src/lock.py:9"), (both, "src/lock.py:-")):
+            with self.subTest(place=place):
+                pending = [{"viewerDidAuthor": True, "comments": {"pageInfo": {"hasNextPage": False}, "nodes": [node]}}]
+                code, lines = self.edit(FakeGitHub(pending=pending), b"Text.")
+                self.assertEqual(0, code, lines)
+                self.assertEqual(f"EDIT {NODE} {place}", lines[1])
+
+    def test_a_record_filed_under_another_pull_request_is_refused(self) -> None:
+        pulls = self.archive / "example" / "one" / "pulls"
+        shutil.copytree(pulls / PULL, pulls / "13")
+        github = FakeGitHub()
+        result = self.run_post(github, "review", "--repository", REPOSITORY, "--pull", "13", "--version", "3", "F001")
+        self.assert_refused(github, result, "is a review of another pull request")
+        self.assertEqual([], github.calls)
+
+    def test_a_version_label_too_long_to_read_is_refused(self) -> None:
+        github = FakeGitHub()
+        label = "v" + "9" * 5000 + " F001"
+        self.assert_refused(github, self.review(github, "--version", "3", label), "too long to read")
+
+    def test_a_findings_file_that_is_not_a_reviewer_result_is_refused(self) -> None:
+        values: tuple[object, ...] = ([], {"repository": 7, "pull_number": 12})
+        for value in values:
+            with self.subTest(value=value):
+                path = self.root / "report.findings.json"
+                path.write_text(json.dumps(value), encoding="utf-8")
+                github = FakeGitHub()
+                code, lines = self.review(github, "--findings-file", str(path), "A001")
+                self.assertEqual(1, code, lines)
+                self.assertTrue(lines[0].startswith("FAILED "), lines)
+                self.assertEqual([], github.calls)
+
+    def test_a_finding_longer_than_github_takes_is_refused(self) -> None:
+        github = FakeGitHub()
+        path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, "x" * (review_post.BODY_LIMIT + 1))])
+        self.assert_refused(github, self.review(github, "--findings-file", str(path), "A001"), "more than the 65536")
+
+
+class ClientWriteTests(unittest.TestCase):
+    """The client's two writes take one endpoint each, built from their arguments, and nothing but a pending review's
+    payload or the one mutation."""
+
+    @override
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.folder = Path(self._temporary.name)
+        self.addCleanup(self._temporary.cleanup)
+        self.payload = pending_review_payload(HEAD, [{"path": "a.py", "line": 1, "body": "Body."}])
+
+    def test_a_payload_with_an_event_or_another_field_or_side_is_refused_before_anything_is_sent(self) -> None:
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        side = {**self.payload, "comments": [{**self.payload["comments"][0], "side": "LEFT"}]}
+        for payload, reason in (
+            ({**self.payload, "event": "COMMENT"}, "never sent with an event"),
+            ({**self.payload, "event": "PENDING"}, "never sent with an event"),
+            ({**self.payload, "body": "Summary."}, "not commit_id and comments"),
+            (side, "the side RIGHT"),
+            ({**self.payload, "comments": []}, "holds no comment"),
+        ):
+            with self.subTest(reason=reason), self.assertRaises(GitHubError) as raised:
+                client.create_pending_review(REPOSITORY, 12, payload, self.folder)
+            self.assertIn(reason, str(raised.exception))
+            self.assertEqual("input", raised.exception.kind)
+        self.assertEqual([], github.calls)
+        self.assertEqual([], list(self.folder.iterdir()))
+
+    def test_a_repository_or_number_that_names_another_endpoint_is_refused_before_anything_is_sent(self) -> None:
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        for repository, number in (("example/one/pulls/1/comments", 12), ("example", 12), (REPOSITORY, 0)):
+            with self.subTest(repository=repository, number=number), self.assertRaises(ValueError):
+                client.create_pending_review(repository, number, self.payload, self.folder)
+        self.assertEqual([], github.calls)
+
+    def test_an_answer_that_is_not_a_pending_review_fails_naming_its_state(self) -> None:
+        github = FakeGitHub(review={**REVIEW_ANSWER, "state": "COMMENTED"})
+        with self.assertRaises(GitHubError) as raised:
+            GitHubClient(github).create_pending_review(REPOSITORY, 12, self.payload, self.folder)
+        self.assertIn("state COMMENTED, not PENDING", str(raised.exception))
+
+    def test_a_write_is_never_retried(self) -> None:
+        attempts: list[list[str]] = []
+
+        def failing(command: Sequence[str]) -> CommandResult:
+            attempts.append(list(command))
+            return CommandResult(1, "", "HTTP 502: Bad Gateway")
+
+        client = GitHubClient(failing)
+        with self.assertRaises(GitHubError) as raised:
+            client.create_pending_review(REPOSITORY, 12, self.payload, self.folder)
+        self.assertEqual("unknown_outcome", raised.exception.kind)
+        with self.assertRaises(GitHubError) as raised:
+            client.update_pending_comment(NODE, "Body.", self.folder)
+        self.assertEqual("unknown_outcome", raised.exception.kind)
+        self.assertEqual(2, len(attempts), attempts)
+
+    def test_an_edit_sends_only_the_one_mutation_for_a_node_id(self) -> None:
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        with self.assertRaises(GitHubError):
+            client.update_pending_comment("bad id; query", "Body.", self.folder)
+        self.assertEqual([], github.calls)
+        request = client.update_pending_comment(NODE, "Body.", self.folder)
+        self.assertEqual([["gh", "api", "graphql", "--input", str(request)]], github.calls)
+        self.assertEqual(
+            {"query": UPDATE_COMMENT_MUTATION, "variables": {"id": NODE, "body": "Body."}}, json.loads(github.sent[0])
+        )
+
+    def test_an_answer_naming_another_comment_fails(self) -> None:
+        def other(command: Sequence[str]) -> CommandResult:
+            return answer({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": "OTHER"}}}})
+
+        with self.assertRaises(GitHubError) as raised:
+            GitHubClient(other).update_pending_comment(NODE, "Body.", self.folder)
+        self.assertIn(f"comment OTHER, not {NODE}", str(raised.exception))

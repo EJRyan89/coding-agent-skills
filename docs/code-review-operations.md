@@ -76,12 +76,44 @@ The fixture of a path goes in `<output>/fixture`, where `<output>` is `--output`
 
 ## Posting findings
 
-`review-prs` never posts to GitHub. If you then ask the agent to post findings, it should post only the ones you
-choose, as one review whose payload a JSON serializer builds and `gh api --input <file>` sends, never `--field`
-arguments or a shell heredoc. The payload omits `event` entirely, so no review state (approve, request changes, or
-comment) is submitted, and comment bodies are plain text without internal finding IDs or labels. The skill carries
-only the rule against sending an `event`, on every runtime; the rest of this paragraph is guidance for the maintainer
-to give a session asked to post, and no runtime is given it.
+A review never posts to GitHub. When you then ask `review-prs` to post findings you choose, it runs
+`ejryan89-code-review-core/scripts/review_post.py`, the suite's one command that writes to GitHub, and only to a review
+you have not submitted: a pending review, which GitHub shows to you alone until you submit it in its own interface. It
+never sends a review `event`, so it never approves, requests changes, comments, or submits.
+
+- `review --repository owner/repo --pull N --version V FINDING ...` drafts one comment per finding of archived review
+  vV, named by ID (`F003`) or report label (`v2 F003`). `--findings-file FILE` in place of `--version` takes findings of
+  a reviewer result by candidate key (`A001`), such as the `report.findings.json` `audit-skill` writes. That file names
+  the placeholder repository `review-document.local/skill-audit` and pull request 1, which the command takes as the
+  pull request its arguments name; a file naming any other pair must name that pull request itself.
+- `edit --repository owner/repo --pull N --comment NODE_ID --body-file FILE` drafts new text, read from a UTF-8 file,
+  for a comment of your pending review, by its GraphQL node ID. GitHub's REST endpoint for editing a review comment
+  answers 404 for one in a pending review, so the edit goes through GraphQL's `updatePullRequestReviewComment`.
+
+Without `--post`, either command writes nothing to GitHub. It checks everything, writes the request it would send to a
+new `code-review-post-*` folder under the temporary directory, and prints `PAYLOAD <path>`, then, for `review`,
+`COMMENT <finding> <path>:<line> <body>` per comment, or, for `edit`, `EDIT <node id> <path>:<line>` and
+`BODY <body>`, each body whole on one line, then `DIGEST <sha256>`. The agent shows you the drafts and asks whether to
+post. `--post <digest>` builds the request again from the same arguments, checks everything again against GitHub's
+state now, and sends it only when its SHA-256 is the digest you approved, then prints `PENDING <review id> <address>`
+or `EDITED <node id>`. A review's request holds the head commit and, per comment, its path, its line, the side the
+pull request adds, and its body: the finding's title, a blank line, and its body, each without one leading severity
+label (`MUST_FIX:`, `**MUST FIX**`, `[SUGGESTIONS]`, and the like, in capitals as the record and report write them),
+and never a finding ID. The program writes the request as JSON and gh sends the file with `--input`, never as
+`--field` arguments or through a shell heredoc. A write is never retried: one whose outcome GitHub did not give fails
+telling you to check the pull request before running it again.
+
+Before anything is written to GitHub, a last line `FAILED <reason>` refuses a repository the code-review configuration
+does not name, a pull request that is not open, a finding the record or file does not hold or one named twice, a
+findings file naming another pull request, a review or findings file whose head is not the pull request's head now, a
+head that moved while its diff was read, a finding on a line the pull request does not add or change at its head
+(naming each), a comment that is not one of your pending review of the pull request, and a digest that is not the
+request's. After a push, the review no longer covers the head: re-review the pull request and post from the new
+review.
+
+In Claude Code, `review-prs` grants this command with its other scripts, so a grant cannot tell the draft from
+`--post`: the agent asks you with `AskUserQuestion` after showing the drafts and posts only on your yes, and the digest
+binds that yes to the exact text you read.
 
 ## Review pipeline
 

@@ -16,6 +16,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import github_client
+import json_writer
 from github_client import Clock, GitHubError, GitHubErrorKind, Runner, Sleeper, subprocess_runner
 from review_config import ConfigurationError, validate_repository_identity
 from review_records import Comment
@@ -232,6 +233,89 @@ query($owner: String!, $name: String!, $number: Int!, $first: Int!) {
 # the node is then null, and the review counts it without its text rather than failing.
 UNREADABLE_NODE_ERRORS = ("FORBIDDEN", "NOT_FOUND")
 CLOSING_NODE_PATH = ["repository", "pullRequest", "closingIssuesReferences", "nodes"]
+
+# The two writes the suite makes to GitHub, both to a review the user has not submitted. A pending review is one created
+# with no `event`: GitHub keeps it visible to its author alone until they submit it in its own interface, and any
+# `event` would approve, request changes, or comment instead. The payload holds a review's comments and the commit they
+# are on, and nothing else, so a review created from it is always pending.
+PENDING_REVIEW_FIELDS = frozenset({"commit_id", "comments"})
+PENDING_COMMENT_FIELDS = frozenset({"path", "line", "side", "body"})
+# GitHub's REST endpoint that edits a review comment answers 404 for one in a pending review, so an edit goes through
+# GraphQL's mutation, the one GraphQL write, given the comment's node ID.
+UPDATE_COMMENT_MUTATION = (
+    "mutation($id: ID!, $body: String!) { updatePullRequestReviewComment(input: {pullRequestReviewCommentId: $id, "
+    "body: $body}) { pullRequestReviewComment { id } } }"
+)
+# A GraphQL node ID as GitHub writes one, such as PRRC_kwDOABCD1234: letters, digits, `_`, `-`, and `=`.
+NODE_ID = re.compile(r"[A-Za-z0-9_=-]{1,200}")
+# The viewer's pending reviews of a pull request, which GitHub shows to their author alone, with each one's comments.
+PENDING_REVIEWS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(states: [PENDING], first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          viewerDidAuthor
+          comments(first: 100) { pageInfo { hasNextPage } nodes { id path line originalLine } }
+        }
+      }
+    }
+  }
+}
+""".strip()
+
+
+def request_text(value: dict[str, Any]) -> str:
+    """The text a write's request file holds: `value` as JSON, keys sorted and ASCII only, and a newline. A caller's
+    digest of it is a digest of the exact bytes gh sends."""
+    return json_writer.dumps(value, sort_keys=True) + "\n"
+
+
+def pending_review_payload(commit: str, comments: list[dict[str, Any]]) -> dict[str, Any]:
+    """The payload of a pending review of `commit` holding `comments`, each a path, a line, and a body, on the side of
+    the line the pull request adds; it has no `event`."""
+    return {
+        "commit_id": commit,
+        "comments": [
+            {"path": comment["path"], "line": comment["line"], "side": "RIGHT", "body": comment["body"]}
+            for comment in comments
+        ],
+    }
+
+
+def comment_update_request(node_id: str, body: str) -> dict[str, Any]:
+    """The GraphQL request that sets the body of the pending review comment `node_id` to `body`."""
+    return {"query": UPDATE_COMMENT_MUTATION, "variables": {"id": node_id, "body": body}}
+
+
+def write_request(folder: Path, name: str, value: dict[str, Any]) -> Path:
+    """`value` written to `name` in `folder` as `request_text` gives it, the one form a request file takes, whether it
+    is sent or only shown; the path."""
+    path = folder / name
+    json_writer.write(path, value, sort_keys=True)
+    return path
+
+
+def _checked_payload(payload: dict[str, Any]) -> None:
+    """Refuse, as an `input` GitHubError, a payload that is not a pending review's: one with an `event` or any field
+    but the commit and the comments, or a comment of any other shape or side."""
+    if "event" in payload:
+        raise GitHubError("a pending review is never sent with an event, which would submit it", kind="input")
+    if set(payload) != PENDING_REVIEW_FIELDS:
+        raise GitHubError(
+            f"a pending review's payload holds {sorted(payload)}, not commit_id and comments", kind="input"
+        )
+    ARGUMENTS.hex_digest(payload["commit_id"], "commit_id", 40, 64)
+    comments = ARGUMENTS.array(payload["comments"], "comments", ARGUMENTS.json_object)
+    if not comments:
+        raise GitHubError("a pending review's payload holds no comment", kind="input")
+    for index, comment in enumerate(comments):
+        if set(comment) != PENDING_COMMENT_FIELDS or comment["side"] != "RIGHT":
+            raise GitHubError(f"comments[{index}] is not a path, a line, a body, and the side RIGHT", kind="input")
+        ARGUMENTS.string(comment["path"], f"comments[{index}].path")
+        ARGUMENTS.integer(comment["line"], f"comments[{index}].line", minimum=1)
+        ARGUMENTS.string(comment["body"], f"comments[{index}].body")
 
 
 def _unreadable_closing_issue(error: Any) -> bool:
@@ -572,6 +656,90 @@ class GitHubClient:
         # where an author's text has no place.
         body = READ.optional(READ.string, value.get("body"), "pull.body", empty=True)
         return {**pull, "body": body or ""}
+
+    def create_pending_review(
+        self, repository: str, number: int, payload: dict[str, Any], folder: Path
+    ) -> tuple[int, str, Path]:
+        """Create a pending review of the pull request from `payload`, which `pending_review_payload` builds, and
+        return its ID, its address, and the request file written in `folder`.
+
+        This and `update_pending_comment` are the client's only writes. The payload is written to a file as
+        `request_text` gives it and sent with `--input`, never as fields, to the one endpoint the repository and
+        number name, by POST, once: it is never retried, so a failure whose outcome GitHub did not give is an
+        `unknown_outcome` to check before running it again. A payload with an `event` or of any other shape is refused
+        before anything is written or sent, and an answer whose state is not PENDING fails naming the state.
+        """
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.integer(number, "pull number", minimum=1)
+        _checked_payload(payload)
+        request = write_request(folder, "review.json", payload)
+        endpoint = f"repos/{repository}/pulls/{number}/reviews"
+        answer = READ.json_object(
+            self.github.json(["api", "--method", "POST", endpoint, "--input", str(request)], retry=False), "review"
+        )
+        state = READ.string(answer.get("state"), "review.state")
+        if state != "PENDING":
+            raise GitHubError(
+                f"GitHub answered with a review in state {state}, not PENDING; open the pull request to see it",
+                kind="malformed",
+            )
+        identifier = READ.integer(answer.get("id"), "review.id", minimum=1)
+        return identifier, READ.string(answer.get("html_url"), "review.html_url"), request
+
+    def pending_review_comment(self, repository: str, number: int, node_id: str) -> tuple[str, int | None]:
+        """The path and line of comment `node_id` of a pending review the viewer authored on the pull request, or an
+        `input` GitHubError when no such review holds it. A pending review whose comments run past the first hundred,
+        without this one among them, is refused rather than paged."""
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.integer(number, "pull number", minimum=1)
+        if not NODE_ID.fullmatch(node_id):
+            raise GitHubError(f"{node_id!r} is not a GraphQL node ID", kind="input")
+        owner, name = repository.split("/", 1)
+        reviews = self.graphql_nodes(
+            PENDING_REVIEWS_QUERY,
+            {"owner": owner, "name": name, "number": number},
+            ("repository", "pullRequest", "reviews"),
+        )
+        cut = False
+        for index, review in enumerate(reviews):
+            path = f"pending reviews[{index}]"
+            if not READ.boolean(review.get("viewerDidAuthor"), f"{path}.viewerDidAuthor"):
+                continue
+            comments = READ.json_object(review.get("comments"), f"{path}.comments")
+            info = READ.json_object(comments.get("pageInfo"), f"{path}.comments.pageInfo")
+            cut = cut or READ.boolean(info.get("hasNextPage"), f"{path}.comments.pageInfo.hasNextPage")
+            for place, comment in enumerate(READ.array(comments.get("nodes"), f"{path}.comments.nodes")):
+                item = READ.json_object(comment, f"{path}.comments.nodes[{place}]")
+                if READ.string(item.get("id"), f"{path}.comments.nodes[{place}].id") == node_id:
+                    line = item.get("line") if item.get("line") is not None else item.get("originalLine")
+                    found = READ.optional(READ.integer, line, f"{path}.comments.nodes[{place}].line", minimum=1)
+                    return READ.string(item.get("path"), f"{path}.comments.nodes[{place}].path"), found
+        more = "; your pending review has more than 100 comments, which are not read past the first" if cut else ""
+        raise GitHubError(
+            f"{node_id} is not a comment of your pending review of {repository}#{number}{more}", kind="input"
+        )
+
+    def update_pending_comment(self, node_id: str, body: str, folder: Path) -> Path:
+        """Set the body of pending review comment `node_id` through GraphQL's `updatePullRequestReviewComment`, the
+        one mutation this client sends, and return the request file written in `folder`. The request is written as
+        `request_text` gives `comment_update_request`, sent with `--input`, once and never retried, and an answer
+        that names another comment fails."""
+        if not NODE_ID.fullmatch(node_id):
+            raise GitHubError(f"{node_id!r} is not a GraphQL node ID", kind="input")
+        ARGUMENTS.string(body, "body")
+        request = write_request(folder, "edit.json", comment_update_request(node_id, body))
+        answer = READ.json_object(
+            self.github.json(["api", "graphql", "--input", str(request)], retry=False, graphql=True), "graphql response"
+        )
+        data = READ.json_object(answer.get("data"), "graphql response.data")
+        update = READ.json_object(
+            data.get("updatePullRequestReviewComment"), "graphql response.data.updatePullRequestReviewComment"
+        )
+        comment = READ.json_object(update.get("pullRequestReviewComment"), "pullRequestReviewComment")
+        edited = READ.string(comment.get("id"), "pullRequestReviewComment.id")
+        if edited != node_id:
+            raise GitHubError(f"GitHub answered with comment {edited}, not {node_id}", kind="malformed")
+        return request
 
 
 def read_check_runs(value: Any) -> tuple[list[dict[str, Any]], int]:

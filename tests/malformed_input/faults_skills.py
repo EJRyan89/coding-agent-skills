@@ -609,6 +609,39 @@ def flag_store(fixture: Fixture) -> None:
     (folder / "flags.json").write_text(json.dumps(store, indent=2) + "\n", encoding="utf-8")
 
 
+POST_SCRIPT = f"{CORE}/review_post.py"
+POST_FINDINGS = "{root}/report.findings.json"
+POST_BODY = "{root}/body.md"
+
+
+def posting(fixture: Fixture) -> None:
+    """The flag store's configuration and archive, a findings file audit-skill would write at review v3's head, and a
+    comment body to edit a pending comment to."""
+    flag_store(fixture)
+    finding = {
+        "candidate_key": "A001",
+        "severity": "SUGGESTION",
+        "category": "token-footprint",
+        "path": "src/retry.py",
+        "line": 5,
+        "body": "Name the retry limit.\n\nRecommendation: name it.",
+        "evidence": "src/retry.py:5: for attempt in range(3):",
+        "source": "audit-skill",
+    }
+    result = {
+        "protocol_version": 1,
+        "repository": "review-document.local/skill-audit",
+        "pull_number": 1,
+        "head_sha": test_review_fixture.HEADS[3],
+        "summary": "audit-skill example: READY TO SHIP",
+        "reviewer": "audit-skill",
+        "status": "complete",
+        "findings": [finding],
+    }
+    (fixture.root / "report.findings.json").write_text(json.dumps(result) + "\n", encoding="utf-8")
+    (fixture.root / "body.md").write_text("Name the retry limit.\n", encoding="utf-8")
+
+
 def history(fixture: Fixture) -> None:
     """A history file the report wrote, with its header alone."""
     header = ",".join(github_activity_report.HISTORY_COLUMNS)
@@ -1378,6 +1411,33 @@ DRIVERS: list[Driver] = [
         prepare=flag_store,
         inputs=(CONFIG, f"{ARCHIVED_PULL}/review.json", f"{ARCHIVED_PULL}/review.md"),
         not_run={f"{STAT_RAISES} {ARCHIVED_PULL}/review.md": OPENED_ONLY},
+    ),
+    Driver(
+        POST_SCRIPT,
+        "review",
+        ("review", "--repository", "example/one", "--pull", "12", "--version", "3", "F001"),
+        prepare=posting,
+        inputs=(CONFIG, f"{ARCHIVED_PULL}/review-v3.json", f"{ARCHIVED_PULL}/review-v3.md"),
+        gh=True,
+        not_run={f"{STAT_RAISES} {ARCHIVED_PULL}/review-v3.md": OPENED_ONLY},
+    ),
+    Driver(
+        POST_SCRIPT,
+        "review",
+        ("review", "--repository", "example/one", "--pull", "12", "--findings-file", POST_FINDINGS, "A001"),
+        prepare=posting,
+        inputs=(CONFIG, POST_FINDINGS),
+        gh=True,
+        not_run={f"{STAT_RAISES} {POST_FINDINGS}": OPENED_ONLY},
+    ),
+    Driver(
+        POST_SCRIPT,
+        "edit",
+        ("edit", "--repository", "example/one", "--pull", "12", "--comment", "PRRC_1", "--body-file", POST_BODY),
+        prepare=posting,
+        inputs=(CONFIG, POST_BODY),
+        gh=True,
+        not_run={f"{STAT_RAISES} {POST_BODY}": OPENED_ONLY},
     ),
     Driver(
         ACTIVITY,

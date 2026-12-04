@@ -27,6 +27,7 @@ import check_provenance
 import frontmatter
 import guidance_record
 import hub_state
+import json_reader
 import removed_statements
 import skill_menu
 import skill_roots
@@ -47,6 +48,7 @@ import review_flags
 import review_guard
 import review_languages
 import review_operation
+import review_post
 import review_records
 import review_reviewers
 import review_run
@@ -317,6 +319,34 @@ def _language_map(path: Path) -> object:
 
 def _report(path: Path) -> None:
     path.with_name("review.md").write_bytes(REPORT.encode("utf-8"))
+
+
+# A findings file as audit-skill writes it, with the placeholder repository and pull request it names.
+POST_FINDINGS = {
+    "protocol_version": 1,
+    "repository": "review-document.local/skill-audit",
+    "pull_number": 1,
+    "head_sha": "b" * 40,
+    "summary": "audit-skill example: READY TO SHIP",
+    "reviewer": "audit-skill",
+    "status": "complete",
+    "findings": [
+        {
+            "candidate_key": "A001",
+            "severity": "SUGGESTION",
+            "category": "token-footprint",
+            "path": "SKILL.md",
+            "line": 3,
+            "body": "Shorten the description.",
+            "evidence": "SKILL.md:3: description: A long one.",
+            "source": "audit-skill",
+        }
+    ],
+}
+
+
+def _post_findings(path: Path) -> object:
+    return review_post.file_findings(path, "example/one", 12, ["A001"])
 
 
 def _record(path: Path) -> object:
@@ -666,6 +696,24 @@ READERS = [
         # A repository part that is not one, such as one behind a byte-order mark, is refused as a configuration error.
         (review_operation.ReviewOperationError, review_config.ConfigurationError),
         number=lambda digits: b"owner/repo#" + digits,
+    ),
+    Reader(
+        "review_post.file_findings",
+        "json",
+        _json(POST_FINDINGS),
+        _post_findings,
+        (review_post.PostError, review_records.RecordError, OSError, *json_reader.CONTENT_ERRORS),
+    ),
+    Reader(
+        "review_post.read_body",
+        "text",
+        b"Shorten the description.\n",
+        review_post.read_body,
+        (review_post.PostError, OSError),
+        accepts={
+            "bom": UTF8_SIG,
+            "truncated": "a comment body is whatever text the user wrote, so text that stops part way is a body",
+        },
     ),
     Reader(
         "review_records.validate_record_pair",
