@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -22,7 +23,7 @@ import review_post
 import test_review_fixture
 from github_client import CommandResult, GitHubError
 from review_config import write_config
-from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, pending_review_payload
+from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, PendingComment, pending_review_payload
 
 REPOSITORY = "example/one"
 PULL = "12"
@@ -75,7 +76,11 @@ class FakeGitHub:
         merged_at: str | None = None,
         review: dict[str, Any] | None = None,
         pending: list[dict[str, Any]] | None = None,
+        pull: str = PULL,
+        failing_writes: bool = False,
     ) -> None:
+        self.number = pull
+        self.failing_writes = failing_writes
         self.heads = list(heads)
         self.diff = diff
         self.state = state
@@ -92,11 +97,13 @@ class FakeGitHub:
     def __call__(self, command: Sequence[str]) -> CommandResult:
         self.calls.append(list(command))
         arguments = list(command[1:])
-        if arguments == ["api", f"repos/{REPOSITORY}/pulls/{PULL}"]:
+        if arguments == ["api", f"repos/{REPOSITORY}/pulls/{self.number}"]:
             head = self.heads.pop(0) if len(self.heads) > 1 else self.heads[0]
             return answer(self.pull(head))
-        if arguments == ["api", "-H", "Accept: application/vnd.github.diff", f"repos/{REPOSITORY}/pulls/{PULL}"]:
+        if arguments == ["api", "-H", "Accept: application/vnd.github.diff", f"repos/{REPOSITORY}/pulls/{self.number}"]:
             return CommandResult(0, self.diff, "")
+        if "--input" in arguments and self.failing_writes:
+            return CommandResult(1, "", "HTTP 502: Bad Gateway")
         if "--input" in arguments:
             self.sent.append(Path(arguments[arguments.index("--input") + 1]).read_text(encoding="utf-8"))
             if arguments[:2] == ["api", "graphql"]:
@@ -110,9 +117,9 @@ class FakeGitHub:
 
     def pull(self, head: str) -> dict[str, Any]:
         return {
-            "number": int(PULL),
+            "number": int(self.number),
             "title": "Release the lock",
-            "html_url": f"https://github.com/{REPOSITORY}/pull/{PULL}",
+            "html_url": f"https://github.com/{REPOSITORY}/pull/{self.number}",
             "state": self.state,
             "draft": False,
             "base": {"ref": "main", "sha": "0" * 40},
@@ -134,7 +141,17 @@ def comment(node: str = NODE, path: str = "src/lock.py", line: int | None = 14) 
     return {"id": node, "path": path, "line": line, "originalLine": 14}
 
 
-class PostTests(unittest.TestCase):
+def payload_path(line: str, pull: str = PULL) -> Path:
+    """The request file a PAYLOAD line names, after the pull request it names, which must be `pull`'s."""
+    prefix = f"PAYLOAD {REPOSITORY}#{pull} "
+    assert line.startswith(prefix), line
+    return Path(line.removeprefix(prefix))
+
+
+class PostFixture(unittest.TestCase):
+    """A configuration naming example/one, an archive holding its review v3 at HEAD, and the temporary directory the
+    command writes its requests in; no test of its own, so a suite that shares it runs only its own."""
+
     @override
     def setUp(self) -> None:
         self._temporary = tempfile.TemporaryDirectory()
@@ -178,9 +195,18 @@ class PostTests(unittest.TestCase):
         self._temporary.cleanup()
 
     def run_post(self, github: FakeGitHub, *arguments: str) -> tuple[int, list[str]]:
+        """The command's exit code and lines. A post reads the configuration CODE_REVIEW_CONFIG names, since --post
+        refuses --config, and a draft is given --config."""
         output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            code = review_post.main(["--config", str(self.config), *arguments], github)
+        if "--post" in arguments:
+            with (
+                mock.patch.dict(os.environ, {"CODE_REVIEW_CONFIG": str(self.config)}),
+                contextlib.redirect_stdout(output),
+            ):
+                code = review_post.main(list(arguments), github)
+        else:
+            with contextlib.redirect_stdout(output):
+                code = review_post.main(["--config", str(self.config), *arguments], github)
         return code, output.getvalue().splitlines()
 
     def review(self, github: FakeGitHub, *arguments: str) -> tuple[int, list[str]]:
@@ -229,11 +255,29 @@ class PostTests(unittest.TestCase):
             self.assertIn(part, lines[0])
         self.assertEqual([], github.writes())
 
+    def edit(self, github: FakeGitHub, body: bytes, *arguments: str, comment: str = NODE) -> tuple[int, list[str]]:
+        path = self.root / "body.md"
+        path.write_bytes(body)
+        return self.run_post(
+            github,
+            "edit",
+            "--repository",
+            REPOSITORY,
+            "--pull",
+            PULL,
+            "--comment",
+            comment,
+            "--body-file",
+            str(path),
+            *arguments,
+        )
+
+
+class PostTests(PostFixture):
     def test_without_post_it_drafts_every_comment_and_writes_nothing_to_github(self) -> None:
         github = FakeGitHub()
         code, lines = self.review(github, "--version", "3", "F002", "v3 F001")
         self.assertEqual(0, code, lines)
-        self.assertTrue(lines[0].startswith("PAYLOAD "), lines)
         self.assertEqual(
             [
                 "COMMENT F002 src/retry.py:5 Name the retry limit Name the retry limit so its purpose is clear.",
@@ -245,7 +289,7 @@ class PostTests(unittest.TestCase):
         self.assertTrue(lines[3].startswith("DIGEST "), lines)
         self.assertEqual(4, len(lines), lines)
         self.assertEqual([], github.writes())
-        payload = json.loads(Path(lines[0].removeprefix("PAYLOAD ")).read_text(encoding="utf-8"))
+        payload = json.loads(payload_path(lines[0]).read_text(encoding="utf-8"))
         self.assertEqual(
             {
                 "commit_id": HEAD,
@@ -278,7 +322,7 @@ class PostTests(unittest.TestCase):
         self.assertEqual(f"PENDING 77 {REVIEW_ANSWER['html_url']}", lines[-1])
         posts = github.writes()
         self.assertEqual(1, len(posts), posts)
-        request = Path(lines[0].removeprefix("PAYLOAD "))
+        request = payload_path(lines[0])
         self.assertEqual(
             ["gh", "api", "--method", "POST", f"repos/{REPOSITORY}/pulls/{PULL}/reviews", "--input", str(request)],
             posts[0],
@@ -287,12 +331,57 @@ class PostTests(unittest.TestCase):
         self.assertNotIn("event", payload)
         self.assertEqual({"commit_id", "comments"}, set(payload))
         self.assertEqual(request.read_text(encoding="utf-8"), github.sent[0])
-        self.assertEqual(digest, hashlib.sha256(github.sent[0].encode("utf-8")).hexdigest())
+        destination = f"repos/{REPOSITORY}/pulls/{PULL}/reviews\n"
+        self.assertEqual(digest, hashlib.sha256((destination + github.sent[0]).encode("utf-8")).hexdigest())
 
     def test_post_with_another_digest_sends_nothing(self) -> None:
         github = FakeGitHub()
         result = self.review(github, "--version", "3", "--post", "0" * 64, "F001")
         self.assert_refused(github, result, "not " + "0" * 64, "run without --post")
+
+    def test_a_digest_drafted_for_one_pull_request_is_refused_for_another_with_the_same_head(self) -> None:
+        # The findings file names the placeholder pair, so it is taken for either pull request, which both have HEAD
+        # and add the same lines: only the destination in the digest tells them apart.
+        path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, "Release it.")])
+        _, draft = self.run_post(
+            FakeGitHub(), "review", "--repository", REPOSITORY, "--pull", "12", "--findings-file", str(path), "A001"
+        )
+        self.assertEqual(f"{REPOSITORY}#12", draft[0].split(" ")[1])
+        github = FakeGitHub(pull="13")
+        result = self.run_post(
+            github,
+            "review",
+            "--repository",
+            REPOSITORY,
+            "--pull",
+            "13",
+            "--findings-file",
+            str(path),
+            "--post",
+            draft[-1][7:],
+            "A001",
+        )
+        self.assert_refused(github, result, "run without --post")
+
+    def test_post_refuses_a_configuration_named_with_config(self) -> None:
+        github = FakeGitHub()
+        error = io.StringIO()
+        arguments = ["--config", str(self.config), "review", "--repository", REPOSITORY, "--pull", PULL]
+        with contextlib.redirect_stderr(error), self.assertRaises(SystemExit) as raised:
+            review_post.main([*arguments, "--version", "3", "--post", "0" * 64, "F001"], github)
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("never --config", error.getvalue())
+        self.assertEqual([], github.calls)
+
+    def test_a_post_whose_answer_is_lost_says_its_outcome_is_unknown(self) -> None:
+        _, draft = self.review(FakeGitHub(), "--version", "3", "F001")
+        github = FakeGitHub(failing_writes=True)
+        code, lines = self.review(github, "--version", "3", "--post", draft[-1][7:], "F001")
+        self.assertEqual(1, code, lines)
+        self.assertEqual(1, len(lines), lines)
+        self.assertTrue(lines[0].startswith("FAILED HTTP 502: Bad Gateway"), lines)
+        self.assertIn("the outcome of this POST request is unknown", lines[0])
+        self.assertEqual(1, len(github.writes()), github.calls)
 
     def test_a_repository_the_configuration_does_not_name_is_refused_before_github_is_asked(self) -> None:
         github = FakeGitHub()
@@ -377,6 +466,13 @@ class PostTests(unittest.TestCase):
                 self.assert_refused(github, self.review(github, "--findings-file", str(path), "A001"), named)
                 self.assertEqual([], github.calls)
 
+    def test_a_findings_file_finding_chosen_twice_is_refused_before_github_is_asked(self) -> None:
+        path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, "Release it.")])
+        github = FakeGitHub()
+        result = self.review(github, "--findings-file", str(path), "A001", "A001")
+        self.assert_refused(github, result, "A001 name one finding more than once")
+        self.assertEqual([], github.calls)
+
     def test_a_findings_file_measured_at_another_head_or_lacking_a_key_is_refused(self) -> None:
         finding = self.audit_finding("A001", "src/retry.py", 5, "Body.")
         github = FakeGitHub()
@@ -425,23 +521,6 @@ class PostTests(unittest.TestCase):
         path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, "MUST_FIX:")])
         self.assert_refused(github, self.review(github, "--findings-file", str(path), "A001"), "has no text")
 
-    def edit(self, github: FakeGitHub, body: bytes, *arguments: str) -> tuple[int, list[str]]:
-        path = self.root / "body.md"
-        path.write_bytes(body)
-        return self.run_post(
-            github,
-            "edit",
-            "--repository",
-            REPOSITORY,
-            "--pull",
-            PULL,
-            "--comment",
-            NODE,
-            "--body-file",
-            str(path),
-            *arguments,
-        )
-
     def test_an_edit_goes_through_the_graphql_mutation_with_the_comments_node_id(self) -> None:
         body = "SUGGESTION: Rename `x` to `count`, as in C:\\path.\n"
         code, draft = self.edit(FakeGitHub(), body.encode("utf-8"))
@@ -451,7 +530,7 @@ class PostTests(unittest.TestCase):
         code, lines = self.edit(github, body.encode("utf-8"), "--post", draft[-1][7:])
         self.assertEqual(0, code, lines)
         self.assertEqual(f"EDITED {NODE}", lines[-1])
-        request = Path(lines[0].removeprefix("PAYLOAD "))
+        request = payload_path(lines[0])
         self.assertEqual([["gh", "api", "graphql", "--input", str(request)]], github.writes())
         self.assertEqual(
             {
@@ -460,6 +539,12 @@ class PostTests(unittest.TestCase):
             },
             self.sent_payload(github),
         )
+
+    def test_an_edit_of_a_malformed_node_id_is_refused_without_a_graphql_call(self) -> None:
+        github = FakeGitHub()
+        result = self.edit(github, b"Text.", comment="bad id; query")
+        self.assert_refused(github, result, "'bad id; query' is not a GraphQL node ID")
+        self.assertEqual([], [call for call in github.calls if "graphql" in call])
 
     def test_an_edits_digest_covers_its_body(self) -> None:
         _, draft = self.edit(FakeGitHub(), b"First text.")
@@ -607,7 +692,11 @@ class ClientWriteTests(unittest.TestCase):
             GitHubClient(github).create_pending_review(REPOSITORY, 12, self.payload, self.folder)
         self.assertIn("state COMMENTED, not PENDING", str(raised.exception))
 
+    def found(self) -> PendingComment:
+        return GitHubClient(FakeGitHub()).pending_review_comment(REPOSITORY, 12, NODE)
+
     def test_a_write_is_never_retried(self) -> None:
+        comment = self.found()
         attempts: list[list[str]] = []
 
         def failing(command: Sequence[str]) -> CommandResult:
@@ -619,18 +708,31 @@ class ClientWriteTests(unittest.TestCase):
             client.create_pending_review(REPOSITORY, 12, self.payload, self.folder)
         self.assertEqual("unknown_outcome", raised.exception.kind)
         with self.assertRaises(GitHubError) as raised:
-            client.update_pending_comment(NODE, "Body.", self.folder)
+            client.update_pending_comment(comment, "Body.", self.folder)
         self.assertEqual("unknown_outcome", raised.exception.kind)
         self.assertEqual(2, len(attempts), attempts)
 
-    def test_an_edit_sends_only_the_one_mutation_for_a_node_id(self) -> None:
+    def test_an_edit_takes_only_a_comment_the_pending_review_check_found(self) -> None:
         github = FakeGitHub()
         client = GitHubClient(github)
-        with self.assertRaises(GitHubError):
-            client.update_pending_comment("bad id; query", "Body.", self.folder)
+        with self.assertRaises(GitHubError) as raised:
+            client.update_pending_comment(NODE, "Body.", self.folder)  # type: ignore[arg-type]  # a bare node ID
+        self.assertEqual("input", raised.exception.kind)
+        with self.assertRaises(GitHubError) as raised:
+            PendingComment(REPOSITORY, 12, NODE, "src/lock.py", 14, object())
+        self.assertIn("pending_review_comment found", str(raised.exception))
+        with self.assertRaises(GitHubError) as raised:
+            client.pending_review_comment(REPOSITORY, 12, "bad id; query")
+        self.assertEqual("input", raised.exception.kind)
         self.assertEqual([], github.calls)
-        request = client.update_pending_comment(NODE, "Body.", self.folder)
-        self.assertEqual([["gh", "api", "graphql", "--input", str(request)]], github.calls)
+
+    def test_an_edit_sends_only_the_one_mutation_for_a_found_comment(self) -> None:
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        comment = client.pending_review_comment(REPOSITORY, 12, NODE)
+        self.assertEqual((NODE, "src/lock.py", 14), (comment.node_id, comment.path, comment.line))
+        request = client.update_pending_comment(comment, "Body.", self.folder)
+        self.assertEqual([["gh", "api", "graphql", "--input", str(request)]], github.writes())
         self.assertEqual(
             {"query": UPDATE_COMMENT_MUTATION, "variables": {"id": NODE, "body": "Body."}}, json.loads(github.sent[0])
         )
@@ -640,5 +742,5 @@ class ClientWriteTests(unittest.TestCase):
             return answer({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": "OTHER"}}}})
 
         with self.assertRaises(GitHubError) as raised:
-            GitHubClient(other).update_pending_comment(NODE, "Body.", self.folder)
+            GitHubClient(other).update_pending_comment(self.found(), "Body.", self.folder)
         self.assertIn(f"comment OTHER, not {NODE}", str(raised.exception))

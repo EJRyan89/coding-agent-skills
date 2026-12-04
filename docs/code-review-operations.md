@@ -91,24 +91,27 @@ never sends a review `event`, so it never approves, requests changes, comments, 
   answers 404 for one in a pending review, so the edit goes through GraphQL's `updatePullRequestReviewComment`.
 
 Without `--post`, either command writes nothing to GitHub. It checks everything, writes the request it would send to a
-new `code-review-post-*` folder under the temporary directory, and prints `PAYLOAD <path>`, then, for `review`,
+new `code-review-post-*` folder under the temporary directory, and prints `PAYLOAD <owner/repo#number> <path>`, naming the pull request it is for, then, for `review`,
 `COMMENT <finding> <path>:<line> <body>` per comment, or, for `edit`, `EDIT <node id> <path>:<line>` and
 `BODY <body>`, each body whole on one line, then `DIGEST <sha256>`. The agent shows you the drafts and asks whether to
 post. `--post <digest>` builds the request again from the same arguments, checks everything again against GitHub's
-state now, and sends it only when its SHA-256 is the digest you approved, then prints `PENDING <review id> <address>`
-or `EDITED <node id>`. A review's request holds the head commit and, per comment, its path, its line, the side the
+state now, and sends it only when the SHA-256 of its destination and its text is the digest you approved, so a
+digest drafted for one pull request posts to no other; it then prints `PENDING <review id> <address>` or
+`EDITED <node id>`. With `--post`, the configuration is the one `CODE_REVIEW_CONFIG` names, or the default path,
+and `--config` is a usage error. A review's request holds the head commit and, per comment, its path, its line, the side the
 pull request adds, and its body: the finding's title, a blank line, and its body, each without one leading severity
 label (`MUST_FIX:`, `**MUST FIX**`, `[SUGGESTIONS]`, and the like, in capitals as the record and report write them),
 and never a finding ID. The program writes the request as JSON and gh sends the file with `--input`, never as
 `--field` arguments or through a shell heredoc. A write is never retried: one whose outcome GitHub did not give fails
-telling you to check the pull request before running it again.
+saying its outcome is unknown, and an answer that is not a pending review, or names another comment, fails naming
+what GitHub answered. Either may have been applied, so check the pull request before running `--post` again.
 
-Before anything is written to GitHub, a last line `FAILED <reason>` refuses a repository the code-review configuration
-does not name, a pull request that is not open, a finding the record or file does not hold or one named twice, a
-findings file naming another pull request, a review or findings file whose head is not the pull request's head now, a
-head that moved while its diff was read, a finding on a line the pull request does not add or change at its head
-(naming each), a comment that is not one of your pending review of the pull request, and a digest that is not the
-request's. After a push, the review no longer covers the head: re-review the pull request and post from the new
+Before anything is written to GitHub, a last line `FAILED <reason>` refuses, for either command, a repository the
+code-review configuration does not name, a pull request that is not open, and a digest that is not the request's.
+`review` also refuses a finding the record or file does not hold or one named twice, a findings file naming another
+pull request, a review or findings file whose head is not the pull request's head now, a head that moved while its
+diff was read, and a finding on a line the pull request does not add or change at its head (naming each); `edit`
+refuses a comment that is not one of your pending review of the pull request. After a push, the review no longer covers the head: re-review the pull request and post from the new
 review.
 
 In Claude Code, `review-prs` grants this command with its other scripts, so a grant cannot tell the draft from

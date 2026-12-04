@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import dataclasses
 import re
 import sys
 from collections.abc import Sequence, Set
@@ -264,6 +265,37 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
   }
 }
 """.strip()
+
+
+# Only `GitHubClient.pending_review_comment` holds this, so only that check builds a `PendingComment`.
+_FOUND_IN_PENDING_REVIEW = object()
+
+
+@dataclass(frozen=True)
+class PendingComment:
+    """A comment of a pending review the viewer authored on pull request `number` of `repository`, as
+    `GitHubClient.pending_review_comment` found it on GitHub: its node ID, path, and line, or None for a comment whose
+    line is gone. Only that check builds one, so `update_pending_comment`, which takes nothing else, cannot be reached
+    without it."""
+
+    repository: str
+    number: int
+    node_id: str
+    path: str
+    line: int | None
+    _found: object = dataclasses.field(repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._found is not _FOUND_IN_PENDING_REVIEW:
+            raise GitHubError(
+                "a pending comment is one pending_review_comment found in the viewer's pending review", kind="input"
+            )
+
+
+def pending_review_endpoint(repository: str, number: int) -> str:
+    """The REST endpoint a pending review of the pull request is created at, the one `create_pending_review` sends
+    to."""
+    return f"repos/{validate_repository_identity(repository)}/pulls/{number}/reviews"
 
 
 def request_text(value: dict[str, Any]) -> str:
@@ -673,7 +705,7 @@ class GitHubClient:
         ARGUMENTS.integer(number, "pull number", minimum=1)
         _checked_payload(payload)
         request = write_request(folder, "review.json", payload)
-        endpoint = f"repos/{repository}/pulls/{number}/reviews"
+        endpoint = pending_review_endpoint(repository, number)
         answer = READ.json_object(
             self.github.json(["api", "--method", "POST", endpoint, "--input", str(request)], retry=False), "review"
         )
@@ -686,10 +718,11 @@ class GitHubClient:
         identifier = READ.integer(answer.get("id"), "review.id", minimum=1)
         return identifier, READ.string(answer.get("html_url"), "review.html_url"), request
 
-    def pending_review_comment(self, repository: str, number: int, node_id: str) -> tuple[str, int | None]:
-        """The path and line of comment `node_id` of a pending review the viewer authored on the pull request, or an
-        `input` GitHubError when no such review holds it. A pending review whose comments run past the first hundred,
-        without this one among them, is refused rather than paged."""
+    def pending_review_comment(self, repository: str, number: int, node_id: str) -> PendingComment:
+        """Comment `node_id` of a pending review the viewer authored on the pull request, with its path and line, or
+        an `input` GitHubError when no such review holds it. A node ID of any other form is refused before anything is
+        asked. A pending review whose comments run past the first hundred, without this one among them, is refused
+        rather than paged."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.integer(number, "pull number", minimum=1)
         if not NODE_ID.fullmatch(node_id):
@@ -713,19 +746,22 @@ class GitHubClient:
                 if READ.string(item.get("id"), f"{path}.comments.nodes[{place}].id") == node_id:
                     line = item.get("line") if item.get("line") is not None else item.get("originalLine")
                     found = READ.optional(READ.integer, line, f"{path}.comments.nodes[{place}].line", minimum=1)
-                    return READ.string(item.get("path"), f"{path}.comments.nodes[{place}].path"), found
+                    where = READ.string(item.get("path"), f"{path}.comments.nodes[{place}].path")
+                    return PendingComment(repository, number, node_id, where, found, _FOUND_IN_PENDING_REVIEW)
         more = "; your pending review has more than 100 comments, which are not read past the first" if cut else ""
         raise GitHubError(
             f"{node_id} is not a comment of your pending review of {repository}#{number}{more}", kind="input"
         )
 
-    def update_pending_comment(self, node_id: str, body: str, folder: Path) -> Path:
-        """Set the body of pending review comment `node_id` through GraphQL's `updatePullRequestReviewComment`, the
-        one mutation this client sends, and return the request file written in `folder`. The request is written as
-        `request_text` gives `comment_update_request`, sent with `--input`, once and never retried, and an answer
-        that names another comment fails."""
-        if not NODE_ID.fullmatch(node_id):
-            raise GitHubError(f"{node_id!r} is not a GraphQL node ID", kind="input")
+    def update_pending_comment(self, comment: PendingComment, body: str, folder: Path) -> Path:
+        """Set the body of `comment`, which `pending_review_comment` found in the viewer's pending review, through
+        GraphQL's `updatePullRequestReviewComment`, the one mutation this client sends, and return the request file
+        written in `folder`. It takes nothing but a found comment, so no caller reaches it without that check. The
+        request is written as `request_text` gives `comment_update_request`, sent with `--input`, once and never
+        retried, and an answer that names another comment fails."""
+        if not isinstance(comment, PendingComment):
+            raise GitHubError("an edit takes a comment pending_review_comment found, not a node ID", kind="input")
+        node_id = comment.node_id
         ARGUMENTS.string(body, "body")
         request = write_request(folder, "edit.json", comment_update_request(node_id, body))
         answer = READ.json_object(
@@ -735,8 +771,8 @@ class GitHubClient:
         update = READ.json_object(
             data.get("updatePullRequestReviewComment"), "graphql response.data.updatePullRequestReviewComment"
         )
-        comment = READ.json_object(update.get("pullRequestReviewComment"), "pullRequestReviewComment")
-        edited = READ.string(comment.get("id"), "pullRequestReviewComment.id")
+        answered = READ.json_object(update.get("pullRequestReviewComment"), "pullRequestReviewComment")
+        edited = READ.string(answered.get("id"), "pullRequestReviewComment.id")
         if edited != node_id:
             raise GitHubError(f"GitHub answered with comment {edited}, not {node_id}", kind="malformed")
         return request

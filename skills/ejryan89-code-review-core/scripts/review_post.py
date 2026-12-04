@@ -5,7 +5,9 @@ pending review to its author alone until they submit it in its own interface. It
 never approves, requests changes, comments, or submits. Without --post it writes nothing to GitHub: it checks
 everything, writes the request it would send to a new folder under the temporary directory, and prints it. --post
 takes the DIGEST line that run printed; the command builds the request again, checks everything again against
-GitHub's state now, and sends it only when the request's SHA-256 is that digest, so what it sends is what was read.
+GitHub's state now, and sends it only when the SHA-256 of its destination and its text is that digest, so what it
+sends, and where, is what was read. With --post the configuration is the one CODE_REVIEW_CONFIG names, or the default
+path, never --config, so the post's check of a configured repository reads the configuration the user keeps.
 
   review  A pending review of the pull request holding one comment per chosen finding, on the line the finding names,
           on the side the pull request adds. --version V takes findings of archived review vV of the pull request by
@@ -15,12 +17,12 @@ GitHub's state now, and sends it only when the request's SHA-256 is that digest,
           request 1, is taken as one for the pull request --repository and --pull name, and any other file must name
           that pull request itself. A comment's body is the finding's title, a blank line, and its body, or its body
           alone for a finding with no title, each with one leading severity label removed.
-          Prints PAYLOAD <path>, then COMMENT <finding> <path>:<line> <body> for each comment, the body on one line,
-          then DIGEST <sha256>; with --post, then PENDING <review id> <address>.
+          Prints PAYLOAD <owner/repo#number> <path>, then COMMENT <finding> <path>:<line> <body> for each comment,
+          the body on one line, then DIGEST <sha256>; with --post, then PENDING <review id> <address>.
   edit    The body of comment --comment, a GraphQL node ID, of the user's pending review of the pull request, set to
           the text of --body-file (UTF-8), with one leading severity label removed.
-          Prints PAYLOAD <path>, EDIT <node id> <path>:<line>, BODY <body on one line>, then DIGEST <sha256>; with
-          --post, then EDITED <node id>.
+          Prints PAYLOAD <owner/repo#number> <path>, EDIT <node id> <path>:<line>, BODY <body on one line>, then
+          DIGEST <sha256>; with --post, then EDITED <node id>.
 
 Before anything is written to GitHub, each command refuses a repository the code-review configuration does not name
 and a pull request that is not open. review also refuses a finding the record or the file does not hold, a record or
@@ -28,6 +30,10 @@ file whose head is not the pull request's head now (after a push, review again a
 that moved while its diff was read, and a finding on a line the pull request does not add or change at that head,
 naming each. edit also refuses a comment that is not one of the user's pending review of the pull request. --post
 refuses a digest that is not the request's. A refusal sends nothing.
+
+A FAILED line after the request went out says so: a write whose answer was lost fails as one whose outcome is
+unknown, and an answer that is not a pending review, or names another comment, fails naming what GitHub answered.
+Either may have been applied, so check the pull request before running --post again.
 
 Exit status:
   0  the command printed its facts
@@ -65,6 +71,7 @@ from review_config import (
 from review_github import (
     GitHubClient,
     comment_update_request,
+    pending_review_endpoint,
     pending_review_payload,
     request_text,
     write_request,
@@ -273,12 +280,19 @@ def check_lines(chosen: list[Chosen], added: dict[str, set[int]], repository: st
         raise PostError(f"{places}: a line {repository}#{pull} does not add or change at {head}")
 
 
-def digest_of(value: dict[str, Any]) -> str:
-    return hashlib.sha256(request_text(value).encode("utf-8")).hexdigest()
+def digest_of(destination: str, value: dict[str, Any]) -> str:
+    """The SHA-256 of where a request goes, a line, and the request file's text: a digest drafted for one pull request
+    is no other's, even for an identical request."""
+    return hashlib.sha256(f"{destination}\n{request_text(value)}".encode()).hexdigest()
 
 
-def check_digest(value: dict[str, Any], expected: str | None) -> str:
-    digest = digest_of(value)
+def edit_destination(repository: str, pull: int) -> str:
+    """Where an edit goes: GraphQL's mutation, for a comment of the pull request's pending review."""
+    return f"graphql repos/{repository}/pulls/{pull}"
+
+
+def check_digest(destination: str, value: dict[str, Any], expected: str | None) -> str:
+    digest = digest_of(destination, value)
     if expected is not None and expected != digest:
         raise PostError(
             f"the request's digest is {digest}, not {flat_text(expected)}: something changed since it was read; run "
@@ -308,14 +322,15 @@ def review(args: argparse.Namespace, config: dict[str, Any], client: GitHubClien
         )
     check_lines(chosen, added_lines(client, repository, args.pull, head), repository, args.pull, head)
     payload = pending_review_payload(head, [{"path": c.path, "line": c.line, "body": c.body} for c in chosen])
-    digest = check_digest(payload, args.post)
+    digest = check_digest(pending_review_endpoint(repository, args.pull), payload, args.post)
     folder = new_folder()
     lines = [f"COMMENT {flat_text(c.name)} {flat_text(c.path)}:{c.line} {flat_text(c.body)}" for c in chosen]
+    target = f"{repository}#{args.pull}"
     if args.post is None:
         path = write_request(folder, "review.json", payload)
-        return [f"PAYLOAD {path}", *lines, f"DIGEST {digest}"]
+        return [f"PAYLOAD {target} {path}", *lines, f"DIGEST {digest}"]
     identifier, address, path = client.create_pending_review(repository, args.pull, payload, folder)
-    return [f"PAYLOAD {path}", *lines, f"DIGEST {digest}", f"PENDING {identifier} {flat_text(address)}"]
+    return [f"PAYLOAD {target} {path}", *lines, f"DIGEST {digest}", f"PENDING {identifier} {flat_text(address)}"]
 
 
 def read_body(path: Path) -> str:
@@ -335,20 +350,27 @@ def edit(args: argparse.Namespace, config: dict[str, Any], client: GitHubClient)
     repository = configured(config, args.repository)
     body = read_body(args.body_file)
     open_head(client, repository, args.pull)
-    path, line = client.pending_review_comment(repository, args.pull, args.comment)
-    request = comment_update_request(args.comment, body)
-    digest = check_digest(request, args.post)
+    comment = client.pending_review_comment(repository, args.pull, args.comment)
+    request = comment_update_request(comment.node_id, body)
+    digest = check_digest(edit_destination(repository, args.pull), request, args.post)
     folder = new_folder()
-    place = f"{flat_text(path)}:{line if line is not None else '-'}"
-    lines = [f"EDIT {args.comment} {place}", f"BODY {flat_text(body)}", f"DIGEST {digest}"]
+    place = f"{flat_text(comment.path)}:{comment.line if comment.line is not None else '-'}"
+    lines = [f"EDIT {comment.node_id} {place}", f"BODY {flat_text(body)}", f"DIGEST {digest}"]
+    target = f"{repository}#{args.pull}"
     if args.post is None:
-        return [f"PAYLOAD {write_request(folder, 'edit.json', request)}", *lines]
-    written = client.update_pending_comment(args.comment, body, folder)
-    return [f"PAYLOAD {written}", *lines, f"EDITED {args.comment}"]
+        return [f"PAYLOAD {target} {write_request(folder, 'edit.json', request)}", *lines]
+    written = client.update_pending_comment(comment, body, folder)
+    return [f"PAYLOAD {target} {written}", *lines, f"EDITED {comment.node_id}"]
 
 
 def main(arguments: list[str] | None = None, runner: Runner = subprocess_runner) -> int:
-    args = build_parser().parse_args(arguments)
+    parser = build_parser()
+    args = parser.parse_args(arguments)
+    if args.post is not None and args.config is not None:
+        parser.error(
+            "--post reads the configuration CODE_REVIEW_CONFIG names, or the default path, never --config; "
+            "run without --config"
+        )
     try:
         config = load_config(args.config)
         client = GitHubClient(runner)
