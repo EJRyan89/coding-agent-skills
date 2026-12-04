@@ -278,6 +278,11 @@ scenario every row for that skill ran. A note about model behavior can name the 
   design document, and misses a wrong value in an error message that the other models report. The suite supports it
   for finding the planted must-fix and should-fix defects and for re-review, not for approving a clean design or
   for suggestion-level detail.
+- **Haiku starting `audit-skill`:** on the cost and status-line requests it searches for the named skill's folder
+  and answers itself rather than starting the skill, a miss that recurs on a rerun and with the description's earlier
+  wording, "Read-only findings report.", so it is the model's, not the wording's. The earlier wording started the skill
+  on the slowness request on most runs, where the current wording, and the same wording moved after the "Use it when"
+  clause, started it on none; sonnet and opus start it on every request.
 
 ## Transcript samples
 
