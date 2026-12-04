@@ -479,12 +479,22 @@ class FakeGitHub(DatedSearch):
     def __init__(self) -> None:
         super().__init__()
         self.reviews: dict[str, list[dict[str, Any]]] = {}
+        # Each review's comments, by its ID, as the comment each replies to or None for one that starts a thread, and
+        # the review IDs each read of review comments asked for.
+        self.comments: dict[str, list[str | None]] = {}
+        self.comment_reads: list[list[str]] = []
 
     @override
     def graphql(self, arguments: list[str]) -> CommandResult:
-        values = dict(entry.partition("=")[::2] for entry in arguments[1::2])
+        pairs = [entry.partition("=")[::2] for entry in arguments[1::2]]
+        values = dict(pairs)
         if "q" in values:
             return self.search(values["q"], int(values.get("after", "0")))
+        ids = [value for name, value in pairs if name == "ids[]"]
+        if ids:
+            self.comment_reads.append(ids)
+            nodes = [{"id": review_id, "comments": comment_page(self.comments[review_id])} for review_id in ids]
+            return ok({"data": {"nodes": nodes}})
         node_id = values["id"]
         second = self.reviews[node_id][1]
         return ok(
@@ -528,8 +538,14 @@ class FakeGitHub(DatedSearch):
         )
 
 
-def review(state: str, submitted: str) -> dict[str, str]:
-    return {"state": state, "submittedAt": submitted}
+def review(state: str, submitted: str, body: str = "Looks right.", review_id: str | None = None) -> dict[str, str]:
+    return {"id": review_id or f"R_{state}_{submitted}", "state": state, "body": body, "submittedAt": submitted}
+
+
+def comment_page(replies: list[str | None], cursor: str | None = None) -> dict[str, Any]:
+    """One page of a review's comments, each replying to the comment its ID names, or starting a thread for None."""
+    nodes = [{"replyTo": None if to is None else {"id": to}} for to in replies]
+    return {"pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor}, "nodes": nodes}
 
 
 def commit(sha: str, when: str) -> dict[str, Any]:
@@ -781,6 +797,39 @@ class CollectTests(unittest.TestCase):
         with self.assertRaises(GitHubError) as context:
             self.collect(github)
         self.assertEqual("malformed", context.exception.kind)
+
+    def test_a_pull_request_only_replied_on_counts_neither_as_reviewed_nor_as_a_review(self) -> None:
+        github = self.fake()
+        github.dated[REVIEWED].append((date(2026, 4, 20), {"id": "PR_3", "author": {"login": "someone"}}))
+        github.reviews["PR_3"] = [
+            {
+                "nodes": [
+                    review("COMMENTED", "2026-04-20T09:00:00Z", "", "R_reply"),
+                    review("COMMENTED", "2026-04-21T09:00:00Z", " \n", "R_replies"),
+                ]
+            }
+        ]
+        github.comments.update(R_reply=["C_1"], R_replies=["C_1", "C_2"])
+        activity = self.collect(github)
+        self.assertEqual({"2026-03": 2, "2026-04": 1, "2026-05": 2}, activity.reviews_submitted)
+        self.assertEqual({"2026-03": 1, "2026-04": 1, "2026-05": 1}, activity.prs_reviewed)
+        self.assertEqual(2, activity.prs_reviewed_total)
+        self.assertEqual([["R_reply", "R_replies"]], github.comment_reads)
+
+    def test_a_comment_on_a_line_made_outside_a_review_counts_as_a_review(self) -> None:
+        github = self.fake()
+        github.dated[REVIEWED].append((date(2026, 4, 20), {"id": "PR_3", "author": {"login": "someone"}}))
+        github.reviews["PR_3"] = [{"nodes": [review("COMMENTED", "2026-04-20T09:00:00Z", "", "R_line")]}]
+        github.comments["R_line"] = [None]
+        activity = self.collect(github)
+        self.assertEqual({"2026-03": 2, "2026-04": 2, "2026-05": 2}, activity.reviews_submitted)
+        self.assertEqual({"2026-03": 1, "2026-04": 2, "2026-05": 1}, activity.prs_reviewed)
+        self.assertEqual(3, activity.prs_reviewed_total)
+
+    def test_reviews_with_a_body_or_a_decision_are_counted_without_reading_their_comments(self) -> None:
+        github = self.fake()
+        self.collect(github)
+        self.assertEqual([], github.comment_reads)
 
 
 def sample_activity(capped: dict[str, list[str]] | None = None) -> Activity:
@@ -1089,6 +1138,239 @@ def test_a_pull_request_author_must_be_an_object_with_a_login(author: object) ->
     assert isinstance(failure, GitHubError)
     assert failure.kind == "malformed"
     assert "author" in str(failure)
+
+
+def read_reviews(nodes: list[Any], *answers: CommandResult) -> tuple[Any, list[list[str]]]:
+    """`_review_dates` from 2026-01-01 over one pull request whose only page of reviews holds `nodes`, each GraphQL
+    request after the search answered by the next of `answers`: the dates or the GitHubError raised, and the requests.
+    A request past the last answer fails the test."""
+    pull = {"id": "PR_1", "author": None, "reviews": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}
+    search = {"data": {"search": {"issueCount": 1, "pageInfo": {"hasNextPage": False}, "nodes": [pull]}}}
+    queue = [ok(search), *answers]
+    calls: list[list[str]] = []
+
+    def run(arguments: Sequence[str]) -> CommandResult:
+        calls.append(list(arguments))
+        if not queue:
+            raise AssertionError(f"unexpected request {arguments}")
+        return queue.pop(0)
+
+    client = GitHubSearchClient(run, Recorder())
+    try:
+        return report._review_dates(client, "acme", "octo", date(2026, 1, 1), date(2026, 1, 31), {}), calls
+    except GitHubError as exc:
+        return exc, calls
+
+
+def comments_of(review_id: str, replies: list[str | None], cursor: str | None = None) -> dict[str, Any]:
+    return {"id": review_id, "comments": comment_page(replies, cursor)}
+
+
+def first_comments(*nodes: Any) -> CommandResult:
+    """The answer to a read of the first comments of several reviews by their IDs."""
+    return ok({"data": {"nodes": list(nodes)}})
+
+
+def more_comments(node: Any) -> CommandResult:
+    """The answer to a read of one more page of one review's comments."""
+    return ok({"data": {"node": node}})
+
+
+def asked(call: list[str], name: str) -> list[str]:
+    """The values `call` passes for the GraphQL variable `name`, an array's items for `name[]`."""
+    return [entry.partition("=")[2] for entry in call if entry.partition("=")[0] == name]
+
+
+BLANK = pytest.mark.parametrize("body", [pytest.param("", id="an-empty-body"), pytest.param(" \n\t", id="whitespace")])
+DAY = "2026-01-12T10:00:00Z"
+
+
+@BLANK
+@pytest.mark.parametrize(
+    ("replies", "counted"),
+    [
+        pytest.param(["C_0"], False, id="a-reply-to-a-thread"),
+        pytest.param(["C_0", "C_1"], False, id="several-replies-submitted-together"),
+        pytest.param([], False, id="no-comment-left-as-deleting-the-reply-leaves"),
+        pytest.param([None], True, id="a-comment-on-a-line-made-outside-a-review"),
+        pytest.param(["C_0", None], True, id="a-reply-and-a-new-thread"),
+    ],
+)
+def test_a_commented_review_with_a_blank_body_counts_only_when_a_comment_starts_a_thread(
+    body: str, replies: list[str | None], counted: bool
+) -> None:
+    dates, calls = read_reviews(
+        [review("COMMENTED", DAY, body, "R_1")], first_comments(comments_of("R_1", replies))
+    )
+    assert dates == {"PR_1": [date(2026, 1, 12)] if counted else []}
+    assert asked(calls[1], "ids[]") == ["R_1"]
+
+
+def test_a_review_with_a_body_or_a_decision_counts_without_its_comments_read() -> None:
+    nodes = [
+        review("COMMENTED", DAY, "Two questions inline."),
+        review("APPROVED", "2026-01-13T10:00:00Z", ""),
+        review("CHANGES_REQUESTED", "2026-01-14T10:00:00Z", ""),
+        review("DISMISSED", "2026-01-15T10:00:00Z", ""),
+    ]
+    dates, calls = read_reviews(nodes)
+    assert dates == {"PR_1": [date(2026, 1, day) for day in (12, 13, 14, 15)]}
+    assert len(calls) == 1
+
+
+def test_a_pending_review_is_neither_counted_nor_read() -> None:
+    dates, calls = read_reviews([{"id": "R_1", "state": "PENDING", "body": "", "submittedAt": None}])
+    assert (dates, len(calls)) == ({"PR_1": []}, 1)
+
+
+def test_a_review_submitted_before_the_window_is_neither_counted_nor_read() -> None:
+    nodes = [
+        review("COMMENTED", "2026-01-01T02:00:00+05:00", "", "R_1"),
+        review("APPROVED", "2025-12-31T23:59:00Z"),
+        review("APPROVED", "2026-01-01T00:00:00Z"),
+    ]
+    dates, calls = read_reviews(nodes)
+    assert (dates, len(calls)) == ({"PR_1": [date(2026, 1, 1)]}, 1)
+
+
+@pytest.mark.parametrize(("last", "counted"), [(["C_2"], False), (["C_2", None], True)])
+def test_a_review_whose_comments_read_are_all_replies_is_read_page_by_page(
+    last: list[str | None], counted: bool
+) -> None:
+    dates, calls = read_reviews(
+        [review("COMMENTED", DAY, "", "R_1")],
+        first_comments(comments_of("R_1", ["C_0"], "c1")),
+        more_comments(comments_of("R_1", ["C_1"], "c2")),
+        more_comments(comments_of("R_1", last)),
+    )
+    assert dates == {"PR_1": [date(2026, 1, 12)] if counted else []}
+    assert [(asked(call, "id"), asked(call, "after")) for call in calls[2:]] == [(["R_1"], ["c1"]), (["R_1"], ["c2"])]
+
+
+def test_a_review_is_read_no_further_than_its_first_comment_that_starts_a_thread() -> None:
+    dates, calls = read_reviews(
+        [review("COMMENTED", DAY, "", "R_1")], first_comments(comments_of("R_1", ["C_0", None], "c1"))
+    )
+    assert (dates, len(calls)) == ({"PR_1": [date(2026, 1, 12)]}, 2)
+
+
+def test_reviews_have_their_comments_read_a_hundred_at_a_time() -> None:
+    ids = [f"R_{index}" for index in range(101)]
+    nodes = [review("COMMENTED", DAY, "", review_id) for review_id in ids]
+    replies: list[str | None] = ["C_0"]
+    dates, calls = read_reviews(
+        nodes,
+        first_comments(*(comments_of(review_id, replies) for review_id in ids[:100])),
+        first_comments(comments_of("R_100", [None])),
+    )
+    assert dates == {"PR_1": [date(2026, 1, 12)]}
+    assert [asked(call, "ids[]") for call in calls[1:]] == [ids[:100], ids[100:]]
+
+
+def test_graphql_passes_a_list_as_an_array_variable() -> None:
+    run, calls = scripted(ok({"data": {}}))
+    client_for(run)[0].graphql("query", {"ids": ["R_1", "R_2"], "after": "c1"})
+    assert calls[0][-6:] == ["-f", "ids[]=R_1", "-f", "ids[]=R_2", "-f", "after=c1"]
+
+
+NOT_FOUND = "gh: Not Found (HTTP 404)"
+
+
+@pytest.mark.parametrize(
+    ("answers", "kind", "message"),
+    [
+        pytest.param([failed(NOT_FOUND)], "not_found", "Not Found", id="a-failed-read"),
+        pytest.param([ok({"data": {"nodes": None}})], "malformed", "data.nodes must be an array", id="no-nodes"),
+        pytest.param([first_comments()], "malformed", "returned 0 reviews for the 1 asked", id="too-few"),
+        pytest.param(
+            [first_comments(None)], "forbidden", "Review R_1 is not readable with this token", id="an-unreadable-one"
+        ),
+        pytest.param(
+            [first_comments({})], "malformed", "data.nodes[0] must be an object with fields comments, id", id="not-one"
+        ),
+        pytest.param(
+            [first_comments(comments_of("R_2", [None]))],
+            "malformed",
+            'data.nodes[0].id must be the review asked for, R_1, found string "R_2"',
+            id="another-review",
+        ),
+        pytest.param(
+            [first_comments({"id": "R_1", "comments": {"nodes": [{"replyTo": None}]}})],
+            "malformed",
+            "data.nodes[0].comments.pageInfo must be an object, found null",
+            id="no-page-info",
+        ),
+        pytest.param(
+            [first_comments({"id": "R_1", "comments": {"pageInfo": {"hasNextPage": False}, "nodes": [{}]}})],
+            "malformed",
+            "data.nodes[0].comments.nodes[0] must be an object with field replyTo",
+            id="a-comment-without-reply-to",
+        ),
+        pytest.param(
+            [
+                first_comments(
+                    {"id": "R_1", "comments": {"pageInfo": {"hasNextPage": False}, "nodes": [{"replyTo": "C_0"}]}}
+                )
+            ],
+            "malformed",
+            "data.nodes[0].comments.nodes[0].replyTo must be an object or null",
+            id="a-reply-to-that-is-no-object",
+        ),
+        pytest.param(
+            [first_comments(comments_of("R_1", ["C_0"], "c1")), failed(NOT_FOUND)],
+            "not_found",
+            "Not Found",
+            id="a-failed-later-page",
+        ),
+        pytest.param(
+            [first_comments(comments_of("R_1", ["C_0"], "c1")), more_comments(None)],
+            "forbidden",
+            "Review R_1 is not readable with this token",
+            id="an-unreadable-later-page",
+        ),
+        pytest.param(
+            [first_comments(comments_of("R_1", ["C_0"], "c1")), more_comments(comments_of("R_1", ["C_1"], "c1"))],
+            "malformed",
+            "data.node.comments.pageInfo.endCursor must be a cursor not already followed",
+            id="a-page-that-repeats",
+        ),
+    ],
+)
+def test_comments_that_cannot_be_read_whole_fail_the_user_rather_than_count(
+    answers: list[CommandResult], kind: str, message: str
+) -> None:
+    failure, _ = read_reviews([review("COMMENTED", DAY, "", "R_1")], *answers)
+    assert isinstance(failure, GitHubError)
+    assert failure.kind == kind
+    assert message in str(failure)
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        pytest.param(
+            {"state": "APPROVED", "body": "", "submittedAt": DAY},
+            "reviews.nodes[0].id must be a non-empty string, found null",
+            id="no-id",
+        ),
+        pytest.param(
+            {"id": "R_1", "state": "COMMENTED", "submittedAt": DAY},
+            "reviews.nodes[0].body must be a string, found null",
+            id="no-body",
+        ),
+        pytest.param(
+            {"id": "R_1", "state": "APPROVED", "body": 5, "submittedAt": DAY},
+            "reviews.nodes[0].body must be a string, found integer 5",
+            id="a-body-that-is-no-string-on-a-decision",
+        ),
+    ],
+)
+def test_a_review_must_have_an_id_and_a_body(node: dict[str, Any], message: str) -> None:
+    failure, calls = read_reviews([node])
+    assert isinstance(failure, GitHubError)
+    assert failure.kind == "malformed"
+    assert message in str(failure)
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -1939,3 +2221,21 @@ def test_a_comparison_with_a_history_says_which_months_it_searches_again(tmp_pat
         "the history records as capped are searched on every run, and a month the history captured while it was "
         "partial once more after it ends.\n"
     ) in stdout
+
+
+def test_the_notes_say_a_reply_to_a_review_thread_is_not_a_review() -> None:
+    text = render_report(sample_activity(), "acme", "octo", TODAY)
+    assert (
+        "Reviews submitted counts every submitted review, including re-reviews and comment-only reviews, but not a "
+        "reply to a review thread made outside a review, though GitHub records one as a review."
+    ) in text
+    assert report.METRIC_NOTES["reviews_submitted"] == (
+        "Reviews submitted counts every review each user submitted in the month, including re-reviews and "
+        "comment-only reviews, excluding reviews on their own pull requests and replies to review threads made "
+        "outside a review, which GitHub records as reviews."
+    )
+    assert report.METRIC_NOTES["prs_reviewed"] == (
+        "PRs reviewed counts distinct pull requests each user reviewed in the month, excluding their own and any "
+        "they only replied on in review threads; a pull request reviewed in two months appears in both, and twice in "
+        "the total."
+    )

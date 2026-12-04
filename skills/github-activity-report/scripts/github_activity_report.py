@@ -23,7 +23,7 @@ import io
 import re
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -108,6 +108,10 @@ RUN_STOPPING_KINDS: frozenset[GitHubErrorKind] = frozenset(
     {"prerequisite", "execution", "authentication", "sso_partial", "rate_limit", "network", "timeout"}
 )
 
+# Each review is read with its body but not its comments: GitHub records a reply to a review thread, made outside a
+# review, as a COMMENTED review with a blank body that holds only the reply, which is no review, so only such a review
+# has its comments read, by `REVIEW_COMMENTS_QUERY`. Reading every review's comments here would multiply what each
+# search page costs against GitHub's GraphQL rate limit by the reviews it holds.
 REVIEW_SEARCH_QUERY = """
 query($q: String!, $user: String!, $after: String) {
   search(type: ISSUE, query: $q, first: 100, after: $after) {
@@ -119,7 +123,7 @@ query($q: String!, $user: String!, $after: String) {
         author { login }
         reviews(author: $user, first: 100) {
           pageInfo { hasNextPage endCursor }
-          nodes { state submittedAt }
+          nodes { id state body submittedAt }
         }
       }
     }
@@ -134,12 +138,44 @@ query($id: ID!, $user: String!, $after: String!) {
       id
       reviews(author: $user, first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { state submittedAt }
+        nodes { id state body submittedAt }
       }
     }
   }
 }
 """
+
+# The first comments of up to `REVIEW_BATCH` reviews, by their IDs, for whether each comment replies to a review thread.
+REVIEW_COMMENTS_QUERY = """
+query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequestReview {
+      id
+      comments(first: 100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { replyTo { id } }
+      }
+    }
+  }
+}
+"""
+
+# One more page of one review's comments, read when every comment read so far replies to a review thread.
+REVIEW_COMMENT_PAGE_QUERY = """
+query($id: ID!, $after: String!) {
+  node(id: $id) {
+    ... on PullRequestReview {
+      id
+      comments(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { replyTo { id } }
+      }
+    }
+  }
+}
+"""
+# The most reviews one `REVIEW_COMMENTS_QUERY` reads, GitHub's limit on the IDs `nodes` takes.
+REVIEW_BATCH = 100
 
 
 class SearchPacer:
@@ -444,10 +480,16 @@ class GitHubSearchClient:
             raise ReportFailure(f"Team {org}/{team} has no members", "team")
         return logins
 
-    def graphql(self, query: str, variables: dict[str, str], *, search: bool = False) -> dict[str, Any]:
+    def graphql(self, query: str, variables: Mapping[str, str | list[str]], *, search: bool = False) -> dict[str, Any]:
+        """The `data` of one GraphQL request. A variable given as a list is passed as an array, one `name[]` field for
+        each item, as `gh api` builds one."""
         arguments = ["graphql", "-f", f"query={query}"]
         for name, value in variables.items():
-            arguments.extend(["-f", f"{name}={value}"])
+            if isinstance(value, str):
+                arguments.extend(["-f", f"{name}={value}"])
+            else:
+                for item in value:
+                    arguments.extend(["-f", f"{name}[]={item}"])
         payload = self._request(arguments, _graphql_payload, search=search)
         data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, dict):
@@ -651,15 +693,83 @@ def _review_connection(node: Any, node_id: str) -> tuple[list[dict[str, Any]], d
         return READ.array(reviews["nodes"], "reviews.nodes", READ.json_object), reviews["pageInfo"]
 
 
-def _submitted_dates(reviews: list[dict[str, Any]], node_id: str) -> list[date]:
-    """The submission dates of the reviews that are not pending; a pending review has none yet."""
-    dates: list[date] = []
+@dataclass(frozen=True)
+class SubmittedReview:
+    """One review of the user's that is not pending: its ID, the UTC day GitHub says it was submitted, and whether it
+    is a review without its comments read, as a decision or a review with a body is. A COMMENTED review with a blank
+    body is one only when a comment of it starts a review thread, since GitHub records a reply to a thread, made
+    outside a review, as such a review holding only the reply."""
+
+    review_id: str
+    day: date
+    told: bool
+
+
+def _submitted_reviews(reviews: list[dict[str, Any]], node_id: str, start: date) -> list[SubmittedReview]:
+    """The reviews that are not pending, a pending review having no submission yet, and were submitted on or after
+    `start`, the first day of the earliest month counted."""
+    found: list[SubmittedReview] = []
     with _shape_of(f"Reviews of pull request {node_id}"):
         for index, review in enumerate(reviews):
             path = f"reviews.nodes[{index}]"
-            if READ.string(review.get("state"), f"{path}.state") != "PENDING":
-                dates.append(_utc_date(review.get("submittedAt"), f"{path}.submittedAt"))
-    return dates
+            state = READ.string(review.get("state"), f"{path}.state")
+            if state == "PENDING":
+                continue
+            day = _utc_date(review.get("submittedAt"), f"{path}.submittedAt")
+            review_id = READ.string(review.get("id"), f"{path}.id")
+            body = READ.string(review.get("body"), f"{path}.body", empty=True)
+            if day >= start:
+                found.append(SubmittedReview(review_id, day, state != "COMMENTED" or bool(body.strip())))
+    return found
+
+
+def _is_reply(value: object, path: str) -> bool:
+    """Whether one comment of a review replies to a review thread rather than starting one."""
+    comment = READ.json_object(value, path, required=("replyTo",))
+    return READ.optional(READ.json_object, comment["replyTo"], f"{path}.replyTo") is not None
+
+
+def _starts_thread(client: GitHubSearchClient, review_id: str, node: Any, path: str) -> bool:
+    """Whether a comment of the review starts a review thread, from `node`, the review with its first comments as read
+    at `path`, reading more of its comments while every one read replies to a thread and GitHub holds more. Fails
+    closed: a review GitHub does not return, or comments of an unexpected shape, raise rather than count as no review."""
+    followed: set[str] = set()
+    while True:
+        if node is None:
+            raise GitHubError(f"Review {review_id} is not readable with this token", kind="forbidden")
+        with _shape_of(f"Comments of review {review_id}"):
+            review = READ.json_object(node, path, required=("id", "comments"))
+            if review["id"] != review_id:
+                raise READ.fail(f"{path}.id", f"the review asked for, {review_id}", describe(review["id"]))
+            comments = READ.json_object(review["comments"], f"{path}.comments")
+            cursor = _next_cursor(comments.get("pageInfo"), f"{path}.comments.pageInfo", followed)
+            replies = READ.array(comments.get("nodes"), f"{path}.comments.nodes", _is_reply)
+        if not all(replies):
+            return True
+        if cursor is None:
+            return False
+        data = client.graphql(REVIEW_COMMENT_PAGE_QUERY, {"id": review_id, "after": cursor})
+        node, path = data.get("node"), "data.node"
+
+
+def _thread_starters(client: GitHubSearchClient, review_ids: list[str]) -> set[str]:
+    """The IDs among `review_ids` of the reviews with a comment that starts a review thread, read `REVIEW_BATCH`
+    reviews at a time. A failed read, or an answer that does not hold each review asked for, raises, failing the user,
+    rather than count or drop a review."""
+    starters: set[str] = set()
+    for offset in range(0, len(review_ids), REVIEW_BATCH):
+        batch = review_ids[offset : offset + REVIEW_BATCH]
+        data = client.graphql(REVIEW_COMMENTS_QUERY, {"ids": batch})
+        with _shape_of("Review comments"):
+            nodes = READ.array(data.get("nodes"), "data.nodes")
+        if len(nodes) != len(batch):
+            raise GitHubError(
+                f"Review comments returned {len(nodes)} reviews for the {len(batch)} asked", kind="malformed"
+            )
+        for index, (review_id, node) in enumerate(zip(batch, nodes, strict=True)):
+            if _starts_thread(client, review_id, node, f"data.nodes[{index}]"):
+                starters.add(review_id)
+    return starters
 
 
 def _author_login(node: dict[str, Any], node_id: str) -> str | None:
@@ -672,21 +782,22 @@ def _author_login(node: dict[str, Any], node_id: str) -> str | None:
 def _review_dates(
     client: GitHubSearchClient, org: str, user: str, start: date, today: date, capped: dict[str, list[str]]
 ) -> dict[str, list[date]]:
-    """Submission dates of the user's non-pending reviews, per pull request someone else authored and updated from
-    `start` through `today`."""
+    """Submission dates, on or after `start`, of the user's reviews, per pull request someone else authored and updated
+    from `start` through `today`. A reply to a review thread, made outside a review, is not one: a COMMENTED review
+    with a blank body counts only when `_thread_starters` finds a comment of it that starts a thread."""
     search = RangedSearch(
         f"org:{org} reviewed-by:{user} -author:{user} is:pr updated:{{span}}", "created", slice_after=False, today=today
     )
     nodes, truncated = client.graphql_search_range(search, user, start, today)
     if truncated:
         capped.setdefault("Reviews", []).extend(truncated)
-    dates: dict[str, list[date]] = {}
+    submitted: dict[str, list[SubmittedReview]] = {}
     for node in nodes:
         node_id = node.get("id") if isinstance(node, dict) else None
         if not isinstance(node_id, str):
             raise GitHubError("Review search returned a result that is not a readable pull request", kind="forbidden")
         login = _author_login(node, node_id)
-        if node_id in dates or (login is not None and login.casefold() == user.casefold()):
+        if node_id in submitted or (login is not None and login.casefold() == user.casefold()):
             continue
         reviews, page_info = _review_connection(node, node_id)
         followed: set[str] = set()
@@ -698,8 +809,13 @@ def _review_dates(
             data = client.graphql(REVIEW_PAGE_QUERY, {"id": node_id, "user": user, "after": cursor})
             more, page_info = _review_connection(data.get("node"), node_id)
             reviews = reviews + more
-        dates[node_id] = _submitted_dates(reviews, node_id)
-    return dates
+        submitted[node_id] = _submitted_reviews(reviews, node_id, start)
+    untold = [review.review_id for reviews in submitted.values() for review in reviews if not review.told]
+    starters = _thread_starters(client, untold)
+    return {
+        node_id: [review.day for review in reviews if review.told or review.review_id in starters]
+        for node_id, reviews in submitted.items()
+    }
 
 
 def month_spans(firsts: list[date], today: date) -> list[tuple[date, date]]:
@@ -801,7 +917,8 @@ def render_report(activity: Activity, org: str, user: str, today: date) -> str:
         "Notes:",
         f"- PRs reviewed counts distinct pull requests {user} reviewed in each month; a pull request reviewed in two "
         "months appears in both, but only once in the total. Reviews submitted counts every submitted review, "
-        f"including re-reviews and comment-only reviews. Reviews on {user}'s own pull requests are excluded.",
+        "including re-reviews and comment-only reviews, but not a reply to a review thread made outside a review, "
+        f"though GitHub records one as a review. Reviews on {user}'s own pull requests are excluded.",
         f"- Commits counts distinct default-branch commits whose author email is linked to {user}'s account.",
     ]
     lines.append(
@@ -1002,12 +1119,14 @@ METRIC_NOTES = {
     "prs_merged": "PRs merged counts each user's pull requests merged in the month.",
     "commits": "Commits counts distinct default-branch commits whose author email is linked to each user's account.",
     "prs_reviewed": (
-        "PRs reviewed counts distinct pull requests each user reviewed in the month, excluding their own; a pull "
-        "request reviewed in two months appears in both, and twice in the total."
+        "PRs reviewed counts distinct pull requests each user reviewed in the month, excluding their own and any "
+        "they only replied on in review threads; a pull request reviewed in two months appears in both, and twice in "
+        "the total."
     ),
     "reviews_submitted": (
         "Reviews submitted counts every review each user submitted in the month, including re-reviews and "
-        "comment-only reviews, excluding reviews on their own pull requests."
+        "comment-only reviews, excluding reviews on their own pull requests and replies to review threads made "
+        "outside a review, which GitHub records as reviews."
     ),
 }
 
