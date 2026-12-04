@@ -30,6 +30,7 @@ def _open_flag() -> dict[str, Any]:
         "repository": "owner/repo",
         "pull_number": 7,
         "review_version": 2,
+        "review_sha256": "a" * 64,
         "finding_id": "F001",
         "category": "false-positive",
         "body": "Not a bug.",
@@ -46,6 +47,7 @@ def _resolved_flag() -> dict[str, Any]:
         "repository": None,
         "pull_number": None,
         "review_version": None,
+        "review_sha256": None,
         "finding_id": None,
         "category": "noise",
         "body": "Too chatty.",
@@ -55,7 +57,7 @@ def _resolved_flag() -> dict[str, Any]:
 
 def _store() -> dict[str, Any]:
     """An open flag on a finding and a resolved flag on nothing in particular."""
-    return {"schema_version": 2, "next_id": 3, "flags": [_open_flag(), _resolved_flag()]}
+    return {"schema_version": 3, "next_id": 3, "flags": [_open_flag(), _resolved_flag()]}
 
 
 def _set(path: tuple[Key, ...], value: Any) -> Mutation:
@@ -122,13 +124,24 @@ ACCEPTED: list[tuple[str, Mutation]] = [
     ("IDs out of order", _chain(_set(("flags", 0, "id"), "RF-000002"), _set(("flags", 1, "id"), "RF-000001"))),
     ("a repository in another case", _set(("flags", 0, "repository"), "Owner/Repo")),
     ("a pull number without a repository", _set(("flags", 0, "repository"), None)),
-    ("a pull number without a review version", _set(("flags", 0, "review_version"), None)),
+    (
+        "a pull number without a review version",
+        _chain(_set(("flags", 0, "review_version"), None), _set(("flags", 0, "review_sha256"), None)),
+    ),
     (
         "no repository, pull number, or review version",
-        _chain(*(_set(("flags", 0, k), None) for k in ("repository", "pull_number", "review_version"))),
+        _chain(
+            *(_set(("flags", 0, k), None) for k in ("repository", "pull_number", "review_version")),
+            _set(("flags", 0, "review_sha256"), None),
+        ),
     ),
     ("a finding ID in any form", _set(("flags", 0, "finding_id"), "v2 F002")),
-    ("an empty finding ID", _set(("flags", 0, "finding_id"), "")),
+    (
+        "an empty finding ID, which names no review's hash",
+        _chain(_set(("flags", 0, "finding_id"), ""), _set(("flags", 0, "review_sha256"), None)),
+    ),
+    # A flag written before flags named their review's hash, or added without a finding's record to hash.
+    ("a finding without its review's hash", _set(("flags", 0, "review_sha256"), None)),
     ("a created_at with Z", _set(("flags", 0, "created_at"), "2026-10-06T12:00:00Z")),
     ("a created_at that is only a date", _set(("flags", 0, "created_at"), "2026-10-06")),
     ("a resolution with spaces around it", _set(("flags", 1, "resolution"), " Tuned. ")),
@@ -252,6 +265,19 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
     ),
     ("a finding ID that is a number", _set(("flags", 0, "finding_id"), 5), F, f"{FINDING} integer 5"),
     ("a finding ID that is a list", _set(("flags", 0, "finding_id"), ["F001"]), F, f"{FINDING} an array"),
+    (
+        "a review hash that is not one",
+        _set(("flags", 0, "review_sha256"), "A" * 64),
+        F,
+        "flag-store.flags[0].review_sha256 must be a lowercase hexadecimal digest of 64 characters or null, found a "
+        "string with a character that is not a lowercase hexadecimal digit",
+    ),
+    (
+        "a review hash without a finding",
+        _set(("flags", 0, "finding_id"), None),
+        FlagError,
+        "Flag review_sha256 names the review of a finding, so it needs the finding and its version",
+    ),
     (
         "a created_at that is not a string",
         _set(("flags", 0, "created_at"), 5),
@@ -390,6 +416,19 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
     ("review version's pull request", _set(("flags", 0, "pull_number"), None), FlagError, REVIEW_VERSION),
     ("finding ID", _set(("flags", 0, "finding_id"), ["F001"]), F, f"{FINDING} an array"),
     (
+        "review hash",
+        _set(("flags", 0, "review_sha256"), "a"),
+        F,
+        "flag-store.flags[0].review_sha256 must be a lowercase hexadecimal digest of 64 characters or null, found a "
+        "string of 1 character",
+    ),
+    (
+        "review hash's finding",
+        _set(("flags", 0, "finding_id"), None),
+        FlagError,
+        "Flag review_sha256 names the review of a finding, so it needs the finding and its version",
+    ),
+    (
         "created_at kind",
         _set(("flags", 0, "created_at"), 5),
         F,
@@ -510,6 +549,13 @@ class FlagStoreValidationTests(unittest.TestCase):
 
 
 class UpgradeStoreTests(unittest.TestCase):
+    def test_a_version_2_store_s_flags_name_no_review_hash_so_they_set_nothing_aside(self) -> None:
+        flags = [{key: value for key, value in flag.items() if key != "review_sha256"} for flag in _store()["flags"]]
+        upgraded = validate_store(upgrade_store({"schema_version": 2, "next_id": 3, "flags": flags}))
+        self.assertEqual(3, upgraded["schema_version"])
+        self.assertEqual([None, None], [flag["review_sha256"] for flag in upgraded["flags"]])
+        self.assertEqual([2, None], [flag["review_version"] for flag in upgraded["flags"]], "a version stays")
+
     def test_a_store_that_is_not_a_version_1_store_is_left_for_validate_store(self) -> None:
         for name, value, error, message in NOT_UPGRADED:
             with self.subTest(name):
@@ -522,12 +568,12 @@ class UpgradeStoreTests(unittest.TestCase):
                 self.assertEqual(message, str(caught.exception))
 
     def test_a_version_1_flag_that_is_not_an_object_is_left_for_validate_store(self) -> None:
-        flag = {key: value for key, value in _open_flag().items() if key != "review_version"}
+        flag = {key: value for key, value in _open_flag().items() if key not in ("review_version", "review_sha256")}
         legacy: dict[str, Any] = {"schema_version": 1, "next_id": 3, "flags": [[], flag]}
         upgraded = upgrade_store(copy.deepcopy(legacy))
-        self.assertEqual(2, upgraded["schema_version"])
+        self.assertEqual(3, upgraded["schema_version"])
         self.assertEqual([], upgraded["flags"][0])
-        self.assertIsNone(upgraded["flags"][1]["review_version"])
+        self.assertEqual((None, None), (upgraded["flags"][1]["review_version"], upgraded["flags"][1]["review_sha256"]))
         with self.assertRaises(Exception) as caught:
             validate_store(upgraded)
         self.assertIs(F, type(caught.exception))

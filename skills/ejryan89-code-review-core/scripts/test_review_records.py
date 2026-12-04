@@ -557,7 +557,12 @@ class RecordTests(unittest.TestCase):
                 validate_adapter_result(result, prior_ids=["F001"], comment_ids=["C1"], **arguments)
         record = build_record(valid_request(), valid_adapter_result(), version=1, policy={})
         for field, value, expected, found in (
-            ("verdict", ["APPROVED"], 'one of "APPROVED", "CHANGES_REQUESTED", "INCOMPLETE"', "an array"),
+            (
+                "verdict",
+                ["APPROVED"],
+                'one of "APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE"',
+                "an array",
+            ),
             ("mode", {"initial": 1}, 'one of "initial", "re-review"', "an object"),
         ):
             broken: Any = copy.deepcopy(record)

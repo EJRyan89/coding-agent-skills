@@ -6,7 +6,7 @@ import copy
 import hashlib
 import re
 import sys
-from collections.abc import Iterable, Set
+from collections.abc import Collection, Iterable, Mapping, Set
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, NotRequired, TypedDict, cast
@@ -35,6 +35,7 @@ from review_vocabularies import (
     LEDGER_STATE_NAMES,
     LEDGER_STATES,
     OPEN_DISPOSITIONS,
+    SET_ASIDE_CATEGORIES,
     SEVERITIES,
     SEVERITY_RANK,
     SEVERITY_SECTIONS,
@@ -48,10 +49,11 @@ from review_vocabularies import (
 from text_lines import text_lines
 from typed_fields import FieldError, FieldReader, describe
 
-RECORD_SCHEMA_VERSION = 2
+RECORD_SCHEMA_VERSION = 3
 # The record versions a reader accepts. A version 1 record, written before unreviewed files were recorded, has no
-# `review.coverage.unreviewed_files`; a version 2 record may.
-READABLE_RECORD_VERSIONS = (1, RECORD_SCHEMA_VERSION)
+# `review.coverage.unreviewed_files`; a version 2 record may. A version 2 record, written before flags could set a
+# finding aside, has no `review.flagged` and no APPROVED_WITH_FLAGGED verdict; a version 3 record may.
+READABLE_RECORD_VERSIONS = (1, 2, RECORD_SCHEMA_VERSION)
 # Where the reviewer that ran came from, as its record's `review.adapter.source` says, with each one's scope: the
 # suite's generic reviewer the repository is configured with; a repository reviewer read at its trusted ref, at the pull
 # request's base, or at the default branch's tip because the base predates its review skill; a repository reviewer
@@ -419,6 +421,9 @@ class Review(TypedDict):
     scope: NotRequired[Scope]
     dispatch: NotRequired[DispatchMode]
     snapshot: NotRequired[Snapshot]
+    # The open ledger entries the verdict set aside, by ledger ID, each with the IDs of the flags that set it aside, as
+    # `set_aside_entries` gives them; absent when it set none aside, and from records written before flags could.
+    flagged: NotRequired[dict[str, list[str]]]
 
 
 class Comment(TypedDict):
@@ -1071,19 +1076,78 @@ def flagged_entries(
     return flagged
 
 
-def calculate_verdict(
-    ledger: Iterable[LedgerEntry], policy: VerdictPolicy, unavailable_sources: Iterable[str] = ()
-) -> Verdict:
-    """CHANGES_REQUESTED when the open ledger entries require it; else INCOMPLETE when changed source could not be
-    reviewed in full; else APPROVED. A blocking finding is never hidden by a coverage gap. A finding carried from an
-    earlier review counts until a review closes it, and a linked repeat counts once, as its entry."""
-    severities = [entry["severity"] for entry in ledger if entry["state"] == "open"]
+def review_hashes(records: Iterable[ReviewRecord]) -> dict[int, str]:
+    """The payload hash of each review record, by its review version: what a flag names its review by."""
+    return {record["review"]["version"]: payload_hash(record) for record in records}
+
+
+def _anchored(flag: dict[str, Any], reviews: Mapping[int, str]) -> bool:
+    """Whether the flag names its review by the payload hash of the record the archive holds for that version, so a
+    flag left from an archive that started again, whose finding IDs now name other findings, or one written before
+    flags named their review so, sets nothing aside."""
+    named = flag.get("review_sha256")
+    return named is not None and reviews.get(flag["review_version"]) == named
+
+
+def set_aside_entries(
+    ledger: Iterable[LedgerEntry],
+    flags: Iterable[dict[str, Any]],
+    repository: str,
+    number: int,
+    reviews: Mapping[int, str],
+) -> dict[str, list[str]]:
+    """The open ledger entries flags set aside from the verdict, keyed by ledger ID, each with the IDs of those flags in
+    order. A flag sets aside the entry `flagged_entries` ties it to, through the lineage of the entry's first finding
+    and its repeats, when its category is one of SET_ASIDE_CATEGORIES exactly and its `review_sha256` is the payload
+    hash `reviews` gives the review it names; resolved or not, as there. A flag the lineage ties to no entry, one of any
+    other category, one whose review is not the archived one, and one on a closed or unverified entry set nothing
+    aside."""
+    ledger = list(ledger)
+    flagged = flagged_entries(ledger, flags, repository, number)
+    set_aside: dict[str, list[str]] = {}
+    for entry in ledger:
+        identifier = ledger_id(entry["version"], entry["id"])
+        wrong = sorted(
+            flag["id"]
+            for flag in flagged.get(identifier, [])
+            if flag["category"] in SET_ASIDE_CATEGORIES and _anchored(flag, reviews)
+        )
+        if entry["state"] == "open" and wrong:
+            set_aside[identifier] = wrong
+    return set_aside
+
+
+def _requests_changes(severities: list[Severity], policy: VerdictPolicy) -> bool:
+    """Whether open entries of these severities request changes under the policy."""
     if any(severity in policy.request_changes_for for severity in severities):
-        return "CHANGES_REQUESTED"
-    if severities.count("SHOULD_FIX") >= policy.should_fix_threshold:
+        return True
+    return severities.count("SHOULD_FIX") >= policy.should_fix_threshold
+
+
+def calculate_verdict(
+    ledger: Iterable[LedgerEntry],
+    policy: VerdictPolicy,
+    unavailable_sources: Iterable[str] = (),
+    *,
+    set_aside: Collection[str] = frozenset(),
+) -> Verdict:
+    """CHANGES_REQUESTED when the open ledger entries require it, counting none whose ledger ID is in `set_aside`;
+    else INCOMPLETE when changed source could not be reviewed in full; else APPROVED_WITH_FLAGGED when the entries
+    set aside would have required changes; else APPROVED. A blocking finding is never hidden by a coverage gap, and
+    a flag never makes a plain approval. A finding carried from an earlier review counts until a review closes it,
+    and a linked repeat counts once, as its entry."""
+    opened = [entry for entry in ledger if entry["state"] == "open"]
+    counted = [
+        entry["severity"]
+        for entry in opened
+        if not set_aside or ledger_id(entry["version"], entry["id"]) not in set_aside
+    ]
+    if _requests_changes(counted, policy):
         return "CHANGES_REQUESTED"
     if list(unavailable_sources):
         return "INCOMPLETE"
+    if _requests_changes([entry["severity"] for entry in opened], policy):
+        return "APPROVED_WITH_FLAGGED"
     return "APPROVED"
 
 
@@ -1095,9 +1159,14 @@ def build_record(
     policy: dict[str, Any],
     reviewed_at: str | None = None,
     prior_ledger: Iterable[LedgerEntry] | None = None,
+    flags: Iterable[dict[str, Any]] = (),
+    reviews: Mapping[int, str] | None = None,
 ) -> ReviewRecord:
     """A review record. A re-review passes the latest record's ledger as `prior_ledger`, which this review's
-    dispositions judge and its findings extend; an initial review starts a fresh ledger."""
+    dispositions judge and its findings extend; an initial review starts a fresh ledger. `flags` are the flag store's
+    flags, and `reviews` the payload hash of each earlier record of the pull request by version (`review_hashes`): the
+    open entries flags set aside (`set_aside_entries`) are not counted by the verdict, and the record lists them as
+    `review.flagged`."""
     numbered = assign_finding_ids(adapter_result["findings"])
     identifiers = {finding["candidate_key"]: identifier for identifier, finding in numbered}
     findings = [_record_finding(identifier, finding, identifiers, version) for identifier, finding in numbered]
@@ -1111,6 +1180,7 @@ def build_record(
     )
     counts = {severity: sum(item["severity"] == severity for item in findings) for severity in sorted(SEVERITIES)}
     unavailable = sorted(request.get("unavailable_sources", []))
+    set_aside = set_aside_entries(ledger, flags, request["repository"], request["pull_number"], reviews or {})
     adapter: Adapter = {
         "name": request["adapter"]["name"],
         "protocol_version": ADAPTER_PROTOCOL_VERSION,
@@ -1142,7 +1212,7 @@ def build_record(
             "mode": request["mode"],
             "reviewed_at": reviewed_at or datetime.now(UTC).isoformat(),
             "summary": adapter_result["summary"],
-            "verdict": calculate_verdict(ledger, verdict_policy(policy), unavailable),
+            "verdict": calculate_verdict(ledger, verdict_policy(policy), unavailable, set_aside=set_aside),
             "counts": counts,
             "adapter": adapter,
         },
@@ -1165,23 +1235,30 @@ def build_record(
             "total": closing["total"],
             "issues": copy.deepcopy(closing["issues"]),
         }
-    coverage = _record_coverage(request)
-    if coverage is not None:
-        record["review"]["coverage"] = coverage
-    if request.get("reviewers"):
-        record["review"]["reviewers"] = copy.deepcopy(request["reviewers"])
-    if request.get("patches"):
-        record["review"]["patches"] = copy.deepcopy(request["patches"])
-    if request.get("scope"):
-        record["review"]["scope"] = copy.deepcopy(request["scope"])
-    if request.get("dispatch"):
-        record["review"]["dispatch"] = request["dispatch"]
-    if request.get("snapshot"):
-        record["review"]["snapshot"] = copy.deepcopy(request["snapshot"])
+    _add_review_fields(record["review"], request, set_aside)
     if adapter_result.get("comment_dispositions"):
         record["github_comments"] = [_comment(comment) for comment in request.get("github_comments", [])]
         record["comment_dispositions"] = copy.deepcopy(adapter_result["comment_dispositions"])
     return record
+
+
+def _add_review_fields(review: Review, request: dict[str, Any], set_aside: dict[str, list[str]]) -> None:
+    """The review's optional fields, each only when the request, or the entries the verdict set aside, give one."""
+    coverage = _record_coverage(request)
+    if coverage is not None:
+        review["coverage"] = coverage
+    if request.get("reviewers"):
+        review["reviewers"] = copy.deepcopy(request["reviewers"])
+    if request.get("patches"):
+        review["patches"] = copy.deepcopy(request["patches"])
+    if request.get("scope"):
+        review["scope"] = copy.deepcopy(request["scope"])
+    if request.get("dispatch"):
+        review["dispatch"] = request["dispatch"]
+    if request.get("snapshot"):
+        review["snapshot"] = copy.deepcopy(request["snapshot"])
+    if set_aside:
+        review["flagged"] = set_aside
 
 
 def _record_ci_dispositions(accounts: list[CiDisposition], identifiers: dict[str, str]) -> list[CiDisposition]:
@@ -1573,6 +1650,36 @@ def _validate_ledger(record: dict[str, Any], version: int, mode: str) -> None:
     _validate_listed_repeats(ledger, linked, version)
 
 
+FLAG_ID = re.compile(r"RF-[0-9]{6}")
+
+
+def _validate_set_aside(review: dict[str, Any], ledger: list[LedgerEntry] | None) -> None:
+    """The open entries the verdict set aside, once the ledger is validated: each an open entry of this record's
+    ledger, named with the IDs of the flags that set it aside, distinct and in order. An APPROVED_WITH_FLAGGED review
+    names at least one, and a record without a ledger, written before ledgers, can name none."""
+    if "flagged" not in review:
+        if review["verdict"] == "APPROVED_WITH_FLAGGED":
+            raise RecordError("An APPROVED_WITH_FLAGGED review must list the findings flags set aside")
+        return
+    flagged = READ.json_object(review["flagged"], "record.review.flagged")
+    if ledger is None:
+        raise RecordError("Review flagged entries need a ledger")
+    if not flagged:
+        raise RecordError("Review flagged names no entry; a review that sets none aside leaves it out")
+    opened = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] == "open"}
+    for identifier, value in flagged.items():
+        if identifier not in opened:
+            raise RecordError(f"Review flagged names {identifier}, which is not an open entry of its ledger")
+        ids = READ.array(value, f"record.review.flagged.{identifier}")
+        if not ids:
+            raise RecordError(f"Review flagged names {identifier} with no flag")
+        for item in ids:
+            if not isinstance(item, str) or not FLAG_ID.fullmatch(item):
+                raise RecordError(f"Review flagged names {identifier} with a flag ID that is not one: {item!r}")
+        if ids != sorted(set(ids)):
+            raise RecordError(f"Review flagged names {identifier} with flag IDs out of order or repeated")
+
+
 def _ledger_entries(value: object, version: int, mode: str) -> dict[LedgerKey, LedgerEntry]:
     """The ledger's entries by key: each well formed and unique, in order, and all of this version in an initial
     review."""
@@ -1855,8 +1962,17 @@ def _validate_unreviewed(value: object, unavailable: set[str]) -> None:
 def _validate_review(review: dict[str, Any], version: int) -> None:
     """The review's own metadata, up to its adapter."""
     review_fields = {"version", "mode", "reviewed_at", "summary", "verdict", "counts", "adapter"}
-    # Records written before patches, scopes, dispatch modes, or snapshots were recorded omit them.
-    optional = {"coverage", "reviewers", "patches", "scope", "dispatch", "snapshot"}
+    # Records written before patches, scopes, dispatch modes, or snapshots were recorded omit them, and only a version
+    # 3 record may name the findings flags set aside.
+    optional = {
+        "coverage",
+        "reviewers",
+        "patches",
+        "scope",
+        "dispatch",
+        "snapshot",
+        *(["flagged"] if version >= 3 else []),
+    }
     READ.json_object(review, "record.review", required=review_fields, optional=optional)
     if "dispatch" in review:
         READ.one_of(review["dispatch"], "record.review.dispatch", DISPATCH_MODES)
@@ -2004,6 +2120,7 @@ def validate_record(value: object) -> ReviewRecord:
         identifiers = {finding["id"] for finding in findings}
         _validate_ci_dispositions(record["ci_dispositions"], "record.ci_dispositions", identifiers, failing)
     _validate_ledger(record, review["version"], review["mode"])
+    _validate_set_aside(review, record.get("ledger"))
     _validate_artifacts(record.get("artifacts"))
     # Every field the shape gives a type was read above.
     return cast(ReviewRecord, record)
@@ -2258,6 +2375,14 @@ def _finding_block(
     ]
 
 
+def _headline_key(finding: Finding) -> tuple[str, str]:
+    """A finding's file and headline, its title or else its body's first line, with runs of whitespace as one space
+    and letter case folded: two findings with the same key are offered to the user as possibly the same, never
+    taken as one."""
+    headline = finding.get("title") or finding["body"].strip().split("\n", 1)[0]
+    return finding["path"], " ".join(headline.split()).casefold()
+
+
 class _Ledger:
     """What a report needs from a pull request's records: its ledger at the rendered version, each finding by version
     and ID, each disposition's rationale by version and ledger ID, and the flags on each entry."""
@@ -2279,6 +2404,28 @@ class _Ledger:
         initial = [item["review"]["version"] for item in records if item["review"]["mode"] == "initial"]
         self.start = max(initial) if initial else records[0]["review"]["version"]
         self.flags = flagged_entries(self.entries, flags, record["repository"], record["pull_request"]["number"])
+        # The earlier records' hashes, which a flag must name its review by to say an entry is wrong, as the verdict
+        # reads it (`set_aside_entries`).
+        self.reviews = review_hashes(records[:-1])
+        # Each finding of an entry a flag says is wrong, by its file and headline, with that flag: what a finding
+        # matching it only by text is offered as a candidate against.
+        self.wrong: dict[tuple[str, str], list[tuple[FindingReference, dict[str, Any]]]] = {}
+        for entry in self.entries:
+            for flag in self.wrong_flags(entry):
+                for occurrence in self.occurrences(entry):
+                    key = _headline_key(self.finding(occurrence["version"], occurrence["id"]))
+                    self.wrong.setdefault(key, []).append((occurrence, flag))
+
+    def wrong_flags(self, entry: LedgerEntry) -> list[dict[str, Any]]:
+        """The flags on an entry that say its finding is wrong, whatever the entry's state: of a category that sets an
+        entry aside, naming the review it was added against. A flag that does not, such as one left from an archive
+        that started again, still has its **Flagged** line, but says nothing is wrong."""
+        flags = self.flags.get(ledger_id(entry["version"], entry["id"]), [])
+        return [flag for flag in flags if flag["category"] in SET_ASIDE_CATEGORIES and _anchored(flag, self.reviews)]
+
+    def occurrences(self, entry: LedgerEntry) -> list[FindingReference]:
+        """Where an entry's finding was raised, then each repeat of it, by version and finding ID."""
+        return [_reference(entry), *entry["repeats"]]
 
     def finding(self, version: int, identifier: str) -> Finding:
         finding = self.findings.get((version, identifier))
@@ -2315,9 +2462,25 @@ class _Ledger:
         return lines + self.flag_lines(entry)
 
     def flag_lines(self, entry: LedgerEntry) -> list[str]:
-        return [
-            f"**Flagged:** {_text(flag['id'])} ({_text(flag['category'])}): {_prose(flag['body'])}"
-            for flag in self.flags.get(ledger_id(entry["version"], entry["id"]), [])
+        """A line for each flag on the entry, then, for an entry no flag says is wrong, a line for each such flag on
+        another entry whose finding has the same file and headline: a candidate for the user to confirm with a flag of
+        its own, which changes no count and no verdict."""
+        flags = self.flags.get(ledger_id(entry["version"], entry["id"]), [])
+        lines = [
+            f"**Flagged:** {_text(flag['id'])} ({_text(flag['category'])}): {_prose(flag['body'])}" for flag in flags
+        ]
+        if self.wrong_flags(entry):
+            return lines
+        # Each flag and flagged finding once, however many of this entry's findings match it.
+        offers: dict[tuple[str, int, str], str] = {}
+        for occurrence in self.occurrences(entry):
+            key = _headline_key(self.finding(occurrence["version"], occurrence["id"]))
+            for flagged, flag in self.wrong.get(key, []):
+                offers.setdefault((flag["id"], flagged["version"], flagged["id"]), flag["category"])
+        return lines + [
+            f"**Possibly flagged:** {_text(flag)} marks {display_id(version, finding)}, in the same file with the same "
+            f"headline, as {_text(category)}; this finding counts until a flag names it too."
+            for (flag, version, finding), category in offers.items()
         ]
 
     def counts(self) -> str:
@@ -2381,6 +2544,19 @@ def render_markdown(
         *([f"| **Scope** | {_prose(describe_scope(review['scope']), table=True)} |"] if "scope" in review else []),
         "",
     ]
+    set_aside = review.get("flagged", {})
+    if set_aside:
+        named = ", ".join(
+            f"{ledger_display_id(identifier)} ({', '.join(_text(flag) for flag in flags)})"
+            for identifier, flags in set_aside.items()
+        )
+        lines.extend(
+            [
+                "> **Set aside:** the verdict does not count these open findings, which a flag says are a false "
+                f"positive or an incorrect claim; each is still listed below: {named}.",
+                "",
+            ]
+        )
     fallback = review.get("snapshot", {}).get("diff")
     if fallback is not None:
         lines.extend(
