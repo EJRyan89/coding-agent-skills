@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar, cast, override
 from unittest import mock
@@ -181,6 +181,34 @@ def search_page(repositories: list[str], cursor: str | None = None) -> str:
     nodes = [{"repository": {"nameWithOwner": repository}} for repository in repositories]
     info = {"hasNextPage": cursor is not None, "endCursor": cursor}
     return json.dumps({"data": {"search": {"pageInfo": info, "nodes": nodes}}})
+
+
+def reviewed_node(repository: str, number: int, *reviews: dict[str, Any], earlier: bool = False) -> dict[str, Any]:
+    """A pull request the `reviewed-by:` search finds, with the user's latest reviews read, and `earlier` when GitHub
+    holds earlier ones."""
+    return {
+        "number": number,
+        "repository": {"nameWithOwner": repository},
+        "reviews": {"pageInfo": {"hasPreviousPage": earlier}, "nodes": list(reviews)},
+    }
+
+
+def reviewed_search_page(nodes: list[dict[str, Any]], cursor: str | None = None) -> str:
+    """One page of the `reviewed-by:` search, each node a pull request as `reviewed_node` gives it."""
+    info = {"hasNextPage": cursor is not None, "endCursor": cursor}
+    return json.dumps({"data": {"search": {"pageInfo": info, "nodes": nodes}}})
+
+
+def user_review(state: str, body: str, comments: dict[str, Any], review_id: str = REVIEW_ID) -> dict[str, Any]:
+    """One review of the user's, as the collection reads it."""
+    return {
+        "id": review_id,
+        "state": state,
+        "body": body,
+        "submittedAt": "2026-11-01T00:00:00Z",
+        "commit": {"oid": USER_REVIEWED},
+        "comments": comments,
+    }
 
 
 class FakeGitHub:
@@ -790,7 +818,9 @@ class CollectTests(TrackerPipelineFixture):
                 search_page(["other/four"], "cursor-1"),
                 search_page(["example/two"]),
             ],
-            "is:pr is:open archived:false reviewed-by:reviewer": [search_page(["other/three"])],
+            "is:pr is:open archived:false reviewed-by:reviewer": [
+                reviewed_search_page([reviewed_node("other/three", 3, user_review("APPROVED", "", review_comments()))])
+            ],
         }
 
     def test_collect_names_each_repository_outside_the_set_where_the_user_has_an_open_pull_request(self) -> None:
@@ -1115,6 +1145,205 @@ class ThreadReplyTests(TrackerPipelineFixture):
                 node = pull_node(1, reviews=reviews)
                 with self.assertRaisesRegex(tp.CollectionError, f"^example/one#1 {message}"):
                     tp.tracker_item("example/one", node, self.archive)
+
+
+class UntrackedReplyTests(TrackerPipelineFixture):
+    """GitHub's `reviewed-by:` search also finds a pull request whose only review by the user is the one GitHub records
+    for a reply to a review thread. A repository is named as untracked on that search's account only when a pull
+    request it found holds a review of the user's that counts, told as the collection tells it."""
+
+    REVIEWED = "is:pr is:open archived:false reviewed-by:reviewer"
+
+    def untracked(self, *nodes: dict[str, Any]) -> list[str]:
+        """The UNTRACKED_ lines a collection of the default set prints when the `reviewed-by:` search finds `nodes`;
+        the collection itself succeeds and writes its input."""
+        self.serve_default_pages()
+        self.github.searches[self.REVIEWED] = [reviewed_search_page(list(nodes))]
+        code, out, err = self.run_main("collect", "--output", str(self.input))
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual(f"INPUT {self.input}", out.splitlines()[-1])
+        return [line for line in out.splitlines() if line.startswith("UNTRACKED_")]
+
+    def follow_ups(self) -> list[list[str]]:
+        """The gh calls that read one pull request's reviews or one review's comments again."""
+        return [call for call in self.github.calls if any(arg.startswith(("number=", "id=")) for arg in call)]
+
+    def test_the_page_query_and_the_reviewed_search_read_the_same_latest_review(self) -> None:
+        def flat(query: str) -> str:
+            return " ".join(query.split())
+
+        selection = flat(
+            """
+            reviews(last: 1, author: $login, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+              pageInfo { hasPreviousPage }
+              nodes {
+                id state body submittedAt commit { oid }
+                comments(first: 10) { pageInfo { hasNextPage } nodes { replyTo { id } } }
+              }
+            }
+            """
+        )
+        pulls = flat(tp.PULLS_QUERY)
+        search = flat(tp.REVIEWED_SEARCH_QUERY)
+        for name, query in (("PULLS_QUERY", pulls), ("REVIEWED_SEARCH_QUERY", search)):
+            with self.subTest(name):
+                self.assertNotIn("LATEST_USER_REVIEW", query)
+                self.assertEqual(1, query.count(selection), query)
+        self.assertIn(f"nodes {{ ... on PullRequest {{ number repository {{ nameWithOwner }} {selection} }} }}", search)
+        self.assertIn(f"}} }} {selection} decidingReviews: reviews(last: 1, author: $login,", pulls)
+        self.assertIn("query($q: String!, $login: String!, $after: String)", search)
+
+    def test_a_repository_where_the_user_only_replied_is_not_named(self) -> None:
+        cases = {
+            "a reply to a thread": thread_reply(),
+            "several replies submitted together": user_review("COMMENTED", "", review_comments(True, True)),
+            "a blank body beside a reply": user_review("COMMENTED", " \n", review_comments(True)),
+            "no comments, as a reply deleted later leaves": user_review("COMMENTED", "", review_comments()),
+        }
+        for name, review in cases.items():
+            with self.subTest(name):
+                self.github.calls.clear()
+                self.assertEqual([], self.untracked(reviewed_node("other/five", 5, review)))
+                self.assertEqual([], self.follow_ups(), "GitHub holds no earlier review of the user's")
+
+    def test_a_repository_where_the_user_reviewed_is_named_without_reading_more(self) -> None:
+        cases = {
+            "a comment that starts a thread": user_review("COMMENTED", "", review_comments(False)),
+            "a reply and a comment that starts a thread": user_review("COMMENTED", "", review_comments(True, False)),
+            "a body beside a reply": user_review("COMMENTED", "Looks right.", review_comments(True)),
+            "a decision holding only a reply": user_review("APPROVED", "", review_comments(True)),
+            "a dismissed review": user_review("DISMISSED", "", review_comments()),
+        }
+        for name, review in cases.items():
+            with self.subTest(name):
+                self.github.calls.clear()
+                node = reviewed_node("Other/Five", 5, review, earlier=True)
+                self.assertEqual(["UNTRACKED_REPOSITORY other/five"], self.untracked(node))
+                self.assertEqual([], self.follow_ups())
+
+    def test_every_review_of_the_user_s_is_read_when_the_latest_is_a_reply(self) -> None:
+        cases = {
+            "an earlier review with a body": ([user_review("COMMENTED", "A question.", review_comments())], True),
+            "earlier replies alone": ([thread_reply("PRR_kwDOfirst")], False),
+        }
+        for name, (earlier, named) in cases.items():
+            with self.subTest(name):
+                self.github.calls.clear()
+                self.github.connection_pages[("other/five", 5, "reviews")] = [
+                    connection_page("reviews", [*earlier, thread_reply()])
+                ]
+                lines = self.untracked(reviewed_node("other/five", 5, thread_reply(), earlier=True))
+                self.assertEqual(["UNTRACKED_REPOSITORY other/five"] if named else [], lines)
+                [call] = self.follow_ups()
+                self.assertIn("login=reviewer", call)
+                self.assertEqual("-F", call[call.index("number=5") - 1], "the number is typed")
+
+    def test_a_review_whose_comments_read_are_all_replies_is_read_with_every_comment(self) -> None:
+        for rest, named in (((True, False), True), ((True,), False)):
+            with self.subTest(rest=rest):
+                self.github.calls.clear()
+                latest = user_review("COMMENTED", "", review_comments(*[True] * 10, more=True), REPLY_ID)
+                crowded = user_review("COMMENTED", "", review_comments(*[True] * 100, more=True), REPLY_ID)
+                self.github.connection_pages[("other/five", 5, "reviews")] = [connection_page("reviews", [crowded])]
+                self.github.comment_pages[REPLY_ID] = [
+                    comment_page(*[True] * 100, cursor="cursor-1"),
+                    comment_page(*rest),
+                ]
+                lines = self.untracked(reviewed_node("other/five", 5, latest))
+                self.assertEqual(["UNTRACKED_REPOSITORY other/five"] if named else [], lines)
+                self.assertEqual(3, len(self.follow_ups()), "every review, then both comment pages")
+
+    def test_no_review_is_read_in_a_repository_already_tracked_or_named(self) -> None:
+        self.github.searches["is:pr is:open archived:false author:reviewer"] = [search_page(["Other/Four"])]
+        reviewed = user_review("COMMENTED", "Looks right.", review_comments())
+        nodes = [
+            reviewed_node("example/one", 1, thread_reply(), earlier=True),
+            reviewed_node("other/four", 4, thread_reply(), earlier=True),
+            reviewed_node("other/five", 5, reviewed),
+            reviewed_node("other/five", 6, thread_reply(), earlier=True),
+        ]
+        self.assertEqual(["UNTRACKED_REPOSITORY other/five", "UNTRACKED_REPOSITORY other/four"], self.untracked(*nodes))
+        self.assertEqual([], self.follow_ups())
+
+    def test_a_failed_read_of_the_user_s_reviews_fails_the_check_and_names_no_repository(self) -> None:
+        reviewed = reviewed_node("other/four", 4, user_review("APPROVED", "", review_comments()))
+        cases = {
+            "every review": ("connection", reviewed_node("other/five", 5, thread_reply(), earlier=True)),
+            "a review's comments": (
+                "comments",
+                reviewed_node(
+                    "other/five", 5, user_review("COMMENTED", "", review_comments(True, more=True), REPLY_ID)
+                ),
+            ),
+        }
+        for name, (read, node) in cases.items():
+            with self.subTest(name):
+                self.github.connection_failures.clear()
+                self.github.comment_failures.clear()
+                crowded = user_review("COMMENTED", "", review_comments(*[True] * 100, more=True), REPLY_ID)
+                self.github.connection_pages[("other/five", 5, "reviews")] = [connection_page("reviews", [crowded])]
+                if read == "connection":
+                    self.github.connection_failures[("other/five", 5, "reviews")] = "HTTP 404: Not Found"
+                else:
+                    self.github.comment_failures[REPLY_ID] = "HTTP 404: Not Found"
+                [line] = self.untracked(reviewed, node)
+                self.assertTrue(line.startswith("UNTRACKED_CHECK_FAILED "), line)
+                self.assertIn("HTTP 404: Not Found", line)
+                self.assertEqual(4, len(json.loads(self.input.read_text(encoding="utf-8"))), "the input is written")
+
+    def test_a_pull_request_of_an_unexpected_shape_fails_the_check_and_names_no_repository(self) -> None:
+        def shaped(edit: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+            node = reviewed_node("other/five", 5, thread_reply())
+            edit(node)
+            return node
+
+        cases: dict[str, tuple[dict[str, Any], str]] = {
+            "no number": (shaped(lambda node: node.pop("number")), "other/five search data has an unexpected shape"),
+            "a number that is text": (
+                shaped(lambda node: node.update(number="5")),
+                "other/five search data has an unexpected shape",
+            ),
+            "a number that is true": (
+                shaped(lambda node: node.update(number=True)),
+                "other/five search data has an unexpected shape",
+            ),
+            "no reviews": (
+                shaped(lambda node: node.pop("reviews")),
+                "other/five#5 search data has an unexpected shape",
+            ),
+            "reviews without their pageInfo": (
+                shaped(lambda node: node["reviews"].pop("pageInfo")),
+                "other/five#5 search data has an unexpected shape",
+            ),
+            "a review without its body": (
+                shaped(lambda node: node["reviews"]["nodes"][0].pop("body")),
+                "other/five#5 search data has an unexpected shape",
+            ),
+            "a review without its comments": (
+                shaped(lambda node: node["reviews"]["nodes"][0].pop("comments")),
+                "other/five#5 search data has an unexpected shape",
+            ),
+            "a comment without its replyTo": (
+                shaped(lambda node: node["reviews"]["nodes"][0]["comments"]["nodes"][0].pop("replyTo")),
+                "other/five#5 search data has an unexpected shape",
+            ),
+        }
+        reviewed = reviewed_node("other/four", 4, user_review("APPROVED", "", review_comments()))
+        for name, (node, message) in cases.items():
+            with self.subTest(name):
+                self.assertEqual([f"UNTRACKED_CHECK_FAILED {message}"], self.untracked(reviewed, node))
+
+    def test_a_review_whose_comments_cannot_be_read_further_fails_the_check(self) -> None:
+        crowded = user_review("COMMENTED", "", review_comments(True, more=True))
+        crowded["id"] = None
+        self.github.connection_pages[("other/five", 5, "reviews")] = [connection_page("reviews", [crowded])]
+        node = reviewed_node("other/five", 5, user_review("COMMENTED", "", review_comments(True, more=True)))
+        [line] = self.untracked(node)
+        self.assertEqual(
+            "UNTRACKED_CHECK_FAILED other/five#5 has a review of the user's whose comments read are all replies to "
+            "review threads and that has more, so whether it is their review cannot be told",
+            line,
+        )
 
 
 class ExitContractTests(TrackerPipelineFixture):
