@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Any, override
 
 from review_archive import commit_record, current_ledger, pull_records
-from review_records import ReviewRecord, build_record, carried_findings, validate_adapter_result
+from review_records import (
+    ReviewRecord,
+    build_record,
+    carried_findings,
+    review_hashes,
+    validate_adapter_result,
+)
 
 REPOSITORY = "example/one"
 NUMBER = 12
@@ -137,6 +143,17 @@ VERSIONS: tuple[dict[str, Any], ...] = (
 )
 
 
+def anchored_flags(records: Iterable[ReviewRecord], flags: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each flag as flag-review-finding adds it once the review it names is archived: naming that review by its
+    record's payload hash, or by none while no record of that version is in `records`. A flag that states its
+    `review_sha256`, None included, keeps it."""
+    hashes = review_hashes(records)
+    return [
+        flag if "review_sha256" in flag else {**flag, "review_sha256": hashes.get(flag["review_version"])}
+        for flag in flags
+    ]
+
+
 def commit_fixture(
     archive: Path, *, versions: int = 3, model_names: dict[str, str] | None = None, flags: Iterable[dict[str, Any]] = ()
 ) -> list[ReviewRecord]:
@@ -197,7 +214,8 @@ def commit_fixture(
             policy=POLICY,
             reviewed_at=f"2026-10-0{version}T09:30:00+00:00",
             prior_ledger=prior_ledger,
-            flags=flags,
+            flags=anchored_flags(records, flags),
+            reviews=review_hashes(records),
         )
         _, _, saved = commit_record(
             archive,

@@ -18,6 +18,7 @@ from review_archive import (
     ledger_digest,
     list_versions,
     pull_directory,
+    pull_records,
     record_paths,
 )
 from review_config import validate_repository_identity
@@ -30,6 +31,7 @@ from review_records import (
     ledger_history,
     ledger_summary,
     payload_hash,
+    review_hashes,
     review_identity,
     validate_adapter_result,
 )
@@ -391,8 +393,17 @@ def commit_adapter_result(
     )
     # A re-review judges and extends the archive's latest ledger; an initial review starts a fresh one.
     prior_ledger = ledger if request["mode"] == "re-review" else []
+    # A flag sets a finding aside only when it names its review by the hash of the record the archive holds for it,
+    # so only a re-review with flags, whose ledger holds earlier reviews' entries, reads them.
+    reviews = review_hashes(pull_records(archive_root, repository, number)) if prior_ledger and report.flags else {}
     record = build_record(
-        record_input, result, version=version, policy=policy, prior_ledger=prior_ledger, flags=report.flags
+        record_input,
+        result,
+        version=version,
+        policy=policy,
+        prior_ledger=prior_ledger,
+        flags=report.flags,
+        reviews=reviews,
     )
     if local_mirror_root is not None:
         local_versions = list_versions(pull_directory(local_mirror_root, repository, number))
@@ -409,6 +420,7 @@ def commit_adapter_result(
                 reviewed_at=pending["review"]["reviewed_at"],
                 prior_ledger=prior_ledger,
                 flags=report.flags,
+                reviews=reviews,
             )
             if payload_hash(candidate) != payload_hash(pending):
                 raise ReviewOperationError(

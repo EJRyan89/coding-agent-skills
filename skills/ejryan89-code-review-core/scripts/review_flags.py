@@ -20,7 +20,9 @@ from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader
 
 # Version 2 adds review_version, so a finding ID names one review; finding IDs restart at F001 in every review.
-SCHEMA_VERSION = 2
+# Version 3 adds review_sha256, the payload hash of that review's record, so a flag names the review it was added
+# against and not whichever review takes its version when an archive starts again.
+SCHEMA_VERSION = 3
 FIELDS = frozenset(
     {
         "id",
@@ -30,6 +32,7 @@ FIELDS = frozenset(
         "repository",
         "pull_number",
         "review_version",
+        "review_sha256",
         "finding_id",
         "category",
         "body",
@@ -126,7 +129,10 @@ def _validate_flag_target(flag: dict[str, Any], path: str) -> None:
     if review_version is not None and pull_number is None:
         raise FlagError("Flag review version is invalid")
     # A flag written before add checked the finding ID's form keeps whatever string it was given.
-    READ.optional(READ.string, flag["finding_id"], f"{path}.finding_id", empty=True)
+    finding_id = READ.optional(READ.string, flag["finding_id"], f"{path}.finding_id", empty=True)
+    review_sha256 = READ.optional(READ.hex_digest, flag["review_sha256"], f"{path}.review_sha256", 64)
+    if review_sha256 is not None and (review_version is None or not finding_id):
+        raise FlagError("Flag review_sha256 names the review of a finding, so it needs the finding and its version")
 
 
 def _validate_flag_text(flag: dict[str, Any], path: str) -> None:
@@ -155,26 +161,28 @@ def _validate_flag_resolution(flag: dict[str, Any], path: str) -> None:
 
 
 def upgrade_store(value: Any) -> Any:
-    """A version 1 store as version 2: its flags name no review version, so none of them can be linked to a finding.
-    Anything else is returned as it is, for validate_store to judge."""
+    """A version 1 or 2 store as version 3. A version 1 store's flags name no review version, so none of them can be
+    linked to a finding, and no earlier flag names its review by its record's hash, so none of them sets a finding
+    aside. Anything else is returned as it is, for validate_store to judge."""
     try:
         store = READ.json_object(value, "flag-store")
-        legacy = READ.integer(store.get("schema_version"), "flag-store.schema_version") == 1
+        version = READ.integer(store.get("schema_version"), "flag-store.schema_version")
         flags = READ.array(store.get("flags"), "flag-store.flags")
     except FieldError:
         return value
-    if not legacy:
+    if version not in (1, 2):
         return value
     return {**store, "schema_version": SCHEMA_VERSION, "flags": [_upgraded_flag(flag) for flag in flags]}
 
 
 def _upgraded_flag(flag: Any) -> Any:
-    """A version 1 flag with no review version; anything that is not a flag object is left for validate_store."""
+    """An earlier flag with no review hash, and, from version 1, no review version; anything that is not a flag object
+    is left for validate_store."""
     try:
         READ.json_object(flag, "flag-store.flags[]")
     except FieldError:
         return flag
-    return flag if "review_version" in flag else {**flag, "review_version": None}
+    return {"review_version": None, **flag, "review_sha256": None}
 
 
 def load_store(path: Path) -> dict[str, Any]:
@@ -259,14 +267,20 @@ def add_flag(
     pull_number: int | None = None,
     review_version: int | None = None,
     finding_id: str | None = None,
+    review_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Add an open flag. A finding is named by its ID within one review, so it needs the review version too. That the
-    finding exists is the caller's to check, against the archive."""
+    """Add an open flag. A finding is named by its ID within one review, so it needs the review version too, and
+    `review_sha256`, the payload hash of that review's record, without which the flag sets nothing aside. That the
+    finding exists in that record is the caller's to check, against the archive."""
     if not category.strip() or not body.strip():
         raise FlagError("Flag category and body are required")
     _check_text(category, "category")
     _check_text(body, "body")
     repository = validate_target(repository, pull_number, review_version, finding_id)
+    if review_sha256 is not None:
+        READ.hex_digest(review_sha256, "flag.review_sha256", 64)
+        if finding_id is None:
+            raise FlagError("Only a flag that names a finding names its review's record hash")
     # A store it cannot read or replace is refused before the lock makes the lock's folder; the read under the lock is
     # the one the flag is added to.
     refuse_in_skills_directory(path)
@@ -285,6 +299,7 @@ def add_flag(
             "repository": repository,
             "pull_number": pull_number,
             "review_version": review_version,
+            "review_sha256": review_sha256,
             "finding_id": finding_id,
             "category": category,
             "body": body,

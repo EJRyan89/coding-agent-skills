@@ -18,8 +18,8 @@ import review_insights as ri
 import review_signals
 import review_synthesis as rs
 from markdown_literal import markdown_line
-from review_archive import commit_record, current_ledger
-from review_records import build_record, validate_adapter_result
+from review_archive import commit_record, current_ledger, pull_records
+from review_records import build_record, review_hashes, validate_adapter_result
 from test_review_insights import LINE_BREAKS, LITERAL, MARKUP, UNTRUSTED, InsightFixture, reviewer
 
 HEAD = "c" * 40
@@ -72,7 +72,7 @@ class SignalFixture(InsightFixture):
         wrong: tuple[str, ...] = (),
     ) -> None:
         """Commit one review of owner/repo; a re-review carries the prior ledger, as `finalize` assembles it. Each of
-        `wrong` names a finding of version 1 a false-positive flag sets aside."""
+        `wrong` names a finding of version 1 a false-positive flag sets aside, added against the archived version 1."""
         result: Any = {
             "protocol_version": 1,
             "repository": "owner/repo",
@@ -104,6 +104,7 @@ class SignalFixture(InsightFixture):
             "adapter": {"name": "generic", "scope": "generic", "source_commit": None, "source_hashes": {}},
             **({"reviewers": reviewers} if reviewers else {}),
         }
+        reviews = review_hashes(pull_records(self.archive, "owner/repo", number))
         built = build_record(
             request,
             result,
@@ -111,6 +112,7 @@ class SignalFixture(InsightFixture):
             policy=POLICY,
             reviewed_at=f"2026-01-{10 + version:02d}T12:00:00+00:00",
             prior_ledger=current_ledger(self.archive, "owner/repo", number) if mode == "re-review" else None,
+            reviews=reviews,
             flags=[
                 {
                     "id": f"RF-{index:06d}",
@@ -118,6 +120,7 @@ class SignalFixture(InsightFixture):
                     "repository": "owner/repo",
                     "pull_number": number,
                     "review_version": 1,
+                    "review_sha256": reviews.get(1),
                     "finding_id": finding_id,
                     "category": "false-positive",
                 }
@@ -268,12 +271,14 @@ class VerdictFlipTests(SignalFixture):
         self.assertEqual([], lines)
 
     def test_reviewers_who_stop_holding_a_flagged_must_fix_at_one_head_make_a_decisive_flip(self) -> None:
-        self.review(7, 1, [finding("MUST_FIX", "src/a.cs", 3, "Unchecked input")], wrong=("F001",))
-        self.review(7, 2, [], mode="re-review", dispositions=(("v1:F001", "addressed"),))
+        # v2 reads APPROVED_WITH_FLAGGED, which is no flip from v1; v3's reviewers no longer hold the must-fix.
+        self.review(7, 1, [finding("MUST_FIX", "src/a.cs", 3, "Unchecked input")])
+        self.review(7, 2, [], mode="re-review", dispositions=(("v1:F001", "still_present"),), wrong=("F001",))
+        self.review(7, 3, [], mode="re-review", dispositions=(("v1:F001", "addressed"),))
         json_path, lines = self.signal_lines()
         self.assertEqual(
             [
-                f"VERDICT_FLIP V1 owner/repo#7 head={HEAD[:12]} v1=APPROVED_WITH_FLAGGED v2=APPROVED",
+                f"VERDICT_FLIP V1 owner/repo#7 head={HEAD[:12]} v2=APPROVED_WITH_FLAGGED v3=APPROVED",
                 "FLIP_DIFFERENCE V1 src/a.cs:3 MUST_FIX -> absent owner/repo#7 v1 F001",
             ],
             lines,

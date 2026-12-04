@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -211,7 +212,9 @@ class ArchiveFixture:
             adapter=ADAPTER,
             base=archive_base(*archive_head(self.archive, "example/one", 12)),
             scope=scope,
-            report=ReportInputs(flags=list(flags)),
+            report=ReportInputs(
+                flags=review_fixture.anchored_flags(pull_records(self.archive, "example/one", 12), flags)
+            ),
         )
         return record
 
@@ -823,6 +826,15 @@ def fixture_report(archive: Path, version: int) -> str:
     ].read_text(encoding="utf-8")
 
 
+def anchor(item: dict[str, Any], reviews: dict[int, str]) -> dict[str, Any]:
+    """The flag naming its review by the hash `reviews` gives that version, as flag-review-finding adds it."""
+    return {**item, "review_sha256": reviews.get(item["review_version"])}
+
+
+def verdict_and_flagged(record: ReviewRecord) -> tuple[str, Any]:
+    return record["review"]["verdict"], record["review"].get("flagged")
+
+
 def flag(
     identifier: int,
     version: int | None,
@@ -1250,35 +1262,50 @@ class FlaggedVerdictTests(unittest.TestCase):
 
     def test_only_a_flag_saying_the_finding_is_wrong_sets_an_open_entry_aside(self) -> None:
         ledger = [*blocking_must_fix(), entry(1, "F002", "SHOULD_FIX", "closed", 2, [(2, "addressed")])]
+        reviews = {1: "1" * 64, 2: "2" * 64, 3: "3" * 64}
         flags = [
-            flag(4, 1, "F001", category="incorrect-claim", status="resolved"),
-            flag(2, 1, "F001", category="false-positive"),
-            flag(3, 1, "F002", category="false-positive"),
-            flag(5, 2, "F001", category="missed"),
+            anchor(flag(4, 1, "F001", category="incorrect-claim", status="resolved"), reviews),
+            anchor(flag(2, 1, "F001", category="false-positive"), reviews),
+            anchor(flag(3, 1, "F002", category="false-positive"), reviews),
+            anchor(flag(5, 2, "F001", category="missed"), reviews),
         ]
         # Open and resolved flags both count, in ID order; a closed entry is never set aside.
-        self.assertEqual({"v1:F001": ["RF-000002", "RF-000004"]}, set_aside_entries(ledger, flags, "Example/One", 12))
+        self.assertEqual(
+            {"v1:F001": ["RF-000002", "RF-000004"]}, set_aside_entries(ledger, flags, "Example/One", 12, reviews)
+        )
         for category in ("missed", "over-rated", "noise", "False-Positive", "false-positive ", "incorrect claim"):
             with self.subTest(category=category):
-                only = [flag(1, 1, "F001", category=category)]
-                self.assertEqual({}, set_aside_entries(ledger, only, "example/one", 12))
+                only = [anchor(flag(1, 1, "F001", category=category), reviews)]
+                self.assertEqual({}, set_aside_entries(ledger, only, "example/one", 12, reviews))
         # A flag the lineage ties to no entry sets nothing aside: another pull request, a version or finding the
         # ledger does not hold, or no finding at all.
         for unlinked in (
-            flag(1, 1, "F001", number=13, category="false-positive"),
-            flag(1, 2, "F009", category="false-positive"),
-            flag(1, 3, "F001", category="false-positive"),
+            anchor(flag(1, 1, "F001", number=13, category="false-positive"), reviews),
+            anchor(flag(1, 2, "F009", category="false-positive"), reviews),
+            anchor(flag(1, 3, "F001", category="false-positive"), reviews),
             flag(1, None, None, category="false-positive"),
         ):
             with self.subTest(unlinked=unlinked):
-                self.assertEqual({}, set_aside_entries(ledger, [unlinked], "example/one", 12))
-        self.assertEqual({}, set_aside_entries(ledger, flags, "example/two", 12))
+                self.assertEqual({}, set_aside_entries(ledger, [unlinked], "example/one", 12, reviews))
+        self.assertEqual({}, set_aside_entries(ledger, flags, "example/two", 12, reviews))
+        # Nor does a flag that names its review by no hash, as one written before flags did, or by another review's
+        # hash, as one left from an archive that started again does, or a review the archive does not hold.
+        for stale in (
+            {**flags[1], "review_sha256": None},
+            {key: value for key, value in flags[1].items() if key != "review_sha256"},
+            {**flags[1], "review_sha256": "2" * 64},
+        ):
+            with self.subTest(stale=stale.get("review_sha256", "absent")):
+                self.assertEqual({}, set_aside_entries(ledger, [stale], "example/one", 12, reviews))
+        self.assertEqual({}, set_aside_entries(ledger, [flags[1]], "example/one", 12, {}))
 
     def test_a_flag_follows_its_finding_through_the_ledger_to_every_later_review(self) -> None:
-        # The flag names v1 F001; v2 judges it still present and v3 repeats it, so each review sets it aside.
+        # The flag names v1 F001 once v1 is archived; v2 judges it still present and v3 repeats it, so each review
+        # after v1 sets it aside.
         flags = [flag(1, 1, "F001", category="false-positive")]
         records = review_fixture.commit_fixture(self.archive, flags=flags)
-        for record in records:
+        self.assertEqual("CHANGES_REQUESTED", records[0]["review"]["verdict"], "v1 is not yet archived to name")
+        for record in records[1:]:
             with self.subTest(version=record["review"]["version"]):
                 self.assertEqual("APPROVED_WITH_FLAGGED", record["review"]["verdict"])
                 self.assertEqual({"v1:F001": ["RF-000001"]}, record["review"].get("flagged"))
@@ -1294,14 +1321,42 @@ class FlaggedVerdictTests(unittest.TestCase):
         )
         self.assertIn("> **Flagged:** RF&#45;000001 (false&#45;positive): The context manager<br>", report)
 
-    def test_a_flag_on_a_repeat_sets_aside_the_entry_holding_it_from_that_review_on(self) -> None:
+    def test_a_flag_on_a_repeat_sets_aside_the_entry_holding_it_from_the_next_review_on(self) -> None:
+        # v3 F001 repeats v1 F001; a flag on the repeat sets the entry aside in v4.
         flags = [flag(1, 3, "F001", category="incorrect-claim")]
         records = review_fixture.commit_fixture(self.archive, flags=flags)
-        self.assertEqual(
-            ["CHANGES_REQUESTED", "CHANGES_REQUESTED", "APPROVED_WITH_FLAGGED"],
-            [record["review"]["verdict"] for record in records],
+        self.assertEqual(["CHANGES_REQUESTED"] * 3, [record["review"]["verdict"] for record in records])
+        fourth = ArchiveFixture(self.root).commit(
+            [], [disposition("v1:F001", "still_present"), disposition("v3:F002", "still_present")], flags=flags
         )
-        self.assertEqual([False, False, True], ["flagged" in record["review"] for record in records])
+        self.assertEqual(("APPROVED_WITH_FLAGGED", {"v1:F001": ["RF-000001"]}), verdict_and_flagged(fourth))
+
+    def test_a_flag_left_from_an_archive_that_started_again_sets_nothing_aside(self) -> None:
+        # The flag names v1 F001 of the first archive. The archive is lost and starts again, and its new v1 F001 is
+        # another finding: the flag still names it by version and ID, but by the first archive's record.
+        reviews = ArchiveFixture(self.root)
+        reviews.commit([finding("lock", "MUST_FIX")], mode="initial")
+        first = review_fixture.anchored_flags(
+            pull_records(self.archive, "example/one", 12), [flag(1, 1, "F001", category="false-positive")]
+        )
+        self.assertEqual(
+            ("APPROVED_WITH_FLAGGED", {"v1:F001": ["RF-000001"]}),
+            verdict_and_flagged(reviews.commit([], [disposition("v1:F001", "still_present")], flags=first)),
+        )
+        shutil.rmtree(self.archive)
+        again = ArchiveFixture(self.root)
+        again.commit([finding("other", "MUST_FIX", line=30)], mode="initial", flags=first)
+        second = again.commit([], [disposition("v1:F001", "still_present")], flags=first)
+        self.assertEqual(("CHANGES_REQUESTED", None), verdict_and_flagged(second))
+        self.assertIn("> **Flagged:** RF&#45;000001 (false&#45;positive)", report_text(self.archive, 2))
+
+    def test_a_flag_written_before_flags_named_their_review_sets_nothing_aside(self) -> None:
+        reviews = ArchiveFixture(self.root)
+        reviews.commit([finding("lock", "MUST_FIX")], mode="initial")
+        legacy = [{**flag(1, 1, "F001", category="false-positive"), "review_sha256": None}]
+        second = reviews.commit([], [disposition("v1:F001", "still_present")], flags=legacy)
+        self.assertEqual(("CHANGES_REQUESTED", None), verdict_and_flagged(second))
+        self.assertIn("> **Flagged:** RF&#45;000001 (false&#45;positive)", report_text(self.archive, 2))
 
     def test_a_flag_of_another_category_leaves_the_records_as_they_were(self) -> None:
         unflagged = review_fixture.commit_fixture(self.archive)
@@ -1432,7 +1487,7 @@ class FlaggedVerdictTests(unittest.TestCase):
         earlier["review"]["verdict"] = "CHANGES_REQUESTED"
         self.assertIs(earlier, validate_record(earlier))
         # A record without a ledger, as one written before ledgers, can set nothing aside.
-        legacy = copy.deepcopy(records[0])
+        legacy = copy.deepcopy(records[1])
         del cast(dict[str, Any], legacy)["ledger"]
         with self.assertRaisesRegex(RecordError, "^Review flagged entries need a ledger$"):
             validate_record(legacy)

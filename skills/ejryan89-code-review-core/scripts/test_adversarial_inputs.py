@@ -62,7 +62,7 @@ from review_archive import latest_record, list_versions, pull_directory, record_
 from review_config import ConfigurationError, write_config
 from review_github import GitHubClient, PullFiles
 from review_operation import reviewed_head
-from review_records import Comment, ReviewRecord
+from review_records import Comment, ReviewRecord, payload_hash
 from review_runtime import materialize_source_snapshot, verify_github_tarball
 from test_review_archive import unlistable
 from test_review_documents import StubPdftotext, body_xml, paragraph, pdf_document, word_document
@@ -3291,12 +3291,12 @@ class FlagBoundaryTests(AdversarialFixture):
 
     def write_flags(self, *flags: dict[str, Any]) -> None:
         self.flags.parent.mkdir(parents=True, exist_ok=True)
-        store = {"schema_version": 2, "next_id": len(flags) + 1, "flags": list(flags)}
+        store = {"schema_version": 3, "next_id": len(flags) + 1, "flags": list(flags)}
         self.flags.write_text(json.dumps(store), encoding="utf-8")
 
     @staticmethod
-    def wrong(identifier: int, version: int, finding: str) -> dict[str, Any]:
-        """An open false-positive flag on this pull request's finding `finding` of review `version`."""
+    def wrong(identifier: int, version: int, finding: str, review_sha256: str | None) -> dict[str, Any]:
+        """An open false-positive flag on finding `finding` of review `version`, whose record hashes to the digest."""
         return {
             "id": f"RF-{identifier:06d}",
             "status": "open",
@@ -3305,6 +3305,7 @@ class FlagBoundaryTests(AdversarialFixture):
             "repository": REPOSITORY,
             "pull_number": NUMBER,
             "review_version": version,
+            "review_sha256": review_sha256,
             "finding_id": finding,
             "category": "false-positive",
             "body": "The caller sums the list.",
@@ -3334,7 +3335,7 @@ class FlagBoundaryTests(AdversarialFixture):
 
     def test_an_unreadable_flag_store_fails_the_review_and_records_nothing(self) -> None:
         self.flags.parent.mkdir(parents=True)
-        self.flags.write_text('{"schema_version": 2, "next_id": 2, "flags": [', encoding="utf-8")
+        self.flags.write_text('{"schema_version": 3, "next_id": 2, "flags": [', encoding="utf-8")
         ready = self.prepare()
         self.review(ready, [self.BLOCKING])
         code, out, err = self.main("finalize", "--run", str(ready["run"]))
@@ -3342,13 +3343,16 @@ class FlagBoundaryTests(AdversarialFixture):
         self.assertTrue(out.startswith(f"FAILED {ready['run']} "), out)
         self.assertIsNone(latest_record(self.archive, REPOSITORY, NUMBER), "nothing is recorded")
 
-    def test_a_new_finding_whose_path_and_headline_match_a_flagged_one_still_counts(self) -> None:
+    def first_review(self, finding: dict[str, Any]) -> str:
+        """Record v1 with `finding` as F001, and return the hash a flag names v1's record by."""
         initial = self.prepare()
-        self.review(initial, [self.BLOCKING])
+        self.review(initial, [finding])
         rp.finalize(initial["run"], self.services)
-        self.write_flags(self.wrong(1, 1, "F001"))
-        # The author pushes again, and the re-review raises, unlinked, a must-fix whose file and headline are the
-        # flagged finding's, as text an author steers a reviewer to could.
+        return payload_hash(cast(ReviewRecord, self.latest()))
+
+    def re_review(self) -> dict[str, Any]:
+        """The author pushes again; the re-review raises the blocking finding, unlinked, and judges v1 F001 still
+        present. Returns what finalize printed."""
         self.github.head = write_commit(
             self.checkout, {**BASE, **files({"app/service.py": b"def total(items):\n    return -1\n"})}
         )
@@ -3362,13 +3366,39 @@ class FlagBoundaryTests(AdversarialFixture):
             services=self.services,
         )
         self.review(again, [self.BLOCKING], dispositions=["v1:F001"])
-        finalized = rp.finalize(again["run"], self.services)
+        return rp.finalize(again["run"], self.services)
+
+    def test_a_new_finding_whose_path_and_headline_match_a_flagged_one_still_counts(self) -> None:
+        self.write_flags(self.wrong(1, 1, "F001", self.first_review(self.BLOCKING)))
+        # The re-review's must-fix has the flagged finding's file and headline, as text an author steers a reviewer
+        # to could.
+        finalized = self.re_review()
         record = self.latest()
         self.assertEqual("CHANGES_REQUESTED", record["review"]["verdict"], "the matching finding counts")
         self.assertEqual({"v1:F001": ["RF-000001"]}, record["review"]["flagged"], "only the flagged entry is set aside")
         self.assertEqual(1, finalized["flagged"])
         report = Path(finalized["markdown"]).read_text(encoding="utf-8")
         self.assertIn("**Possibly flagged:** RF&#45;000001 marks v1 F001", report)
+
+    def assert_flag_sets_nothing_aside(self) -> None:
+        finalized = self.re_review()
+        record = self.latest()
+        self.assertEqual(("CHANGES_REQUESTED", 0), (record["review"]["verdict"], finalized["flagged"]))
+        self.assertNotIn("flagged", record["review"])
+
+    def test_a_flag_left_from_an_archive_that_started_again_sets_nothing_aside(self) -> None:
+        # The flag names v1 F001 of an archive that is then lost. The archive starts again, and its v1 F001 is a
+        # different finding: the flag names it by version and ID, but by the lost record's hash.
+        stale = self.first_review({**self.BLOCKING, "title": "total ignores the empty list"})
+        shutil.rmtree(self.archive)
+        self.assertNotEqual(stale, self.first_review(self.BLOCKING))
+        self.write_flags(self.wrong(1, 1, "F001", stale))
+        self.assert_flag_sets_nothing_aside()
+
+    def test_a_flag_written_before_flags_named_their_review_sets_nothing_aside(self) -> None:
+        self.first_review(self.BLOCKING)
+        self.write_flags(self.wrong(1, 1, "F001", None))
+        self.assert_flag_sets_nothing_aside()
 
 
 class FixtureInputTests(AdversarialFixture):

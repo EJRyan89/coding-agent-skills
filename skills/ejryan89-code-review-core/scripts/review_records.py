@@ -6,7 +6,7 @@ import copy
 import hashlib
 import re
 import sys
-from collections.abc import Collection, Iterable, Set
+from collections.abc import Collection, Iterable, Mapping, Set
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, NotRequired, TypedDict, cast
@@ -1076,19 +1076,42 @@ def flagged_entries(
     return flagged
 
 
+def review_hashes(records: Iterable[ReviewRecord]) -> dict[int, str]:
+    """The payload hash of each review record, by its review version: what a flag names its review by."""
+    return {record["review"]["version"]: payload_hash(record) for record in records}
+
+
+def _anchored(flag: dict[str, Any], reviews: Mapping[int, str]) -> bool:
+    """Whether the flag names its review by the payload hash of the record the archive holds for that version, so a
+    flag left from an archive that started again, whose finding IDs now name other findings, or one written before
+    flags named their review so, sets nothing aside."""
+    named = flag.get("review_sha256")
+    return named is not None and reviews.get(flag["review_version"]) == named
+
+
 def set_aside_entries(
-    ledger: Iterable[LedgerEntry], flags: Iterable[dict[str, Any]], repository: str, number: int
+    ledger: Iterable[LedgerEntry],
+    flags: Iterable[dict[str, Any]],
+    repository: str,
+    number: int,
+    reviews: Mapping[int, str],
 ) -> dict[str, list[str]]:
     """The open ledger entries flags set aside from the verdict, keyed by ledger ID, each with the IDs of those flags in
     order. A flag sets aside the entry `flagged_entries` ties it to, through the lineage of the entry's first finding
-    and its repeats, when its category is one of SET_ASIDE_CATEGORIES exactly; resolved or not, as there. A flag the
-    lineage ties to no entry, one of any other category, and one on a closed or unverified entry set nothing aside."""
+    and its repeats, when its category is one of SET_ASIDE_CATEGORIES exactly and its `review_sha256` is the payload
+    hash `reviews` gives the review it names; resolved or not, as there. A flag the lineage ties to no entry, one of any
+    other category, one whose review is not the archived one, and one on a closed or unverified entry set nothing
+    aside."""
     ledger = list(ledger)
     flagged = flagged_entries(ledger, flags, repository, number)
     set_aside: dict[str, list[str]] = {}
     for entry in ledger:
         identifier = ledger_id(entry["version"], entry["id"])
-        wrong = sorted(flag["id"] for flag in flagged.get(identifier, []) if flag["category"] in SET_ASIDE_CATEGORIES)
+        wrong = sorted(
+            flag["id"]
+            for flag in flagged.get(identifier, [])
+            if flag["category"] in SET_ASIDE_CATEGORIES and _anchored(flag, reviews)
+        )
         if entry["state"] == "open" and wrong:
             set_aside[identifier] = wrong
     return set_aside
@@ -1137,11 +1160,13 @@ def build_record(
     reviewed_at: str | None = None,
     prior_ledger: Iterable[LedgerEntry] | None = None,
     flags: Iterable[dict[str, Any]] = (),
+    reviews: Mapping[int, str] | None = None,
 ) -> ReviewRecord:
     """A review record. A re-review passes the latest record's ledger as `prior_ledger`, which this review's
     dispositions judge and its findings extend; an initial review starts a fresh ledger. `flags` are the flag store's
-    flags: the open entries they set aside (`set_aside_entries`) are not counted by the verdict, and the record lists
-    them as `review.flagged`."""
+    flags, and `reviews` the payload hash of each earlier record of the pull request by version (`review_hashes`): the
+    open entries flags set aside (`set_aside_entries`) are not counted by the verdict, and the record lists them as
+    `review.flagged`."""
     numbered = assign_finding_ids(adapter_result["findings"])
     identifiers = {finding["candidate_key"]: identifier for identifier, finding in numbered}
     findings = [_record_finding(identifier, finding, identifiers, version) for identifier, finding in numbered]
@@ -1155,7 +1180,7 @@ def build_record(
     )
     counts = {severity: sum(item["severity"] == severity for item in findings) for severity in sorted(SEVERITIES)}
     unavailable = sorted(request.get("unavailable_sources", []))
-    set_aside = set_aside_entries(ledger, flags, request["repository"], request["pull_number"])
+    set_aside = set_aside_entries(ledger, flags, request["repository"], request["pull_number"], reviews or {})
     adapter: Adapter = {
         "name": request["adapter"]["name"],
         "protocol_version": ADAPTER_PROTOCOL_VERSION,

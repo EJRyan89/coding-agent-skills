@@ -61,7 +61,7 @@ from review_github import GitHubClient, GitHubFieldError
 from review_hosts import HOST_CLAIM, ProcessResult, host_state, new_claim, write_outcome
 from review_io import PersistenceError, atomic_write_json
 from review_operation import ReviewOperationError, archive_base
-from review_records import Coverage, ReviewRecord
+from review_records import Coverage, ReviewRecord, payload_hash
 from review_runtime import RuntimeContractError, RuntimeContractFieldError, validate_adapter_manifest
 from review_state import load_state
 from test_atomic_file import without_waits
@@ -2564,6 +2564,7 @@ class ReReviewTests(PipelineFixture):
             pull_number=12,
             review_version=1,
             finding_id="F001",
+            review_sha256=payload_hash(archived_record(self.archive, 12)),
         )
         self.push({"app/service.py": "def total(items):\n    return sum(items or [])  # unchanged\n"})
         ready = self.prepare(re_review=True, scope="full")
