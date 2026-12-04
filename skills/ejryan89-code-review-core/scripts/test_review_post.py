@@ -660,16 +660,21 @@ class ClientWriteTests(unittest.TestCase):
         self.addCleanup(self._temporary.cleanup)
         self.payload = pending_review_payload(HEAD, [{"path": "a.py", "line": 1, "body": "Body."}])
 
-    def test_a_payload_with_an_event_or_another_field_or_side_is_refused_before_anything_is_sent(self) -> None:
+    def test_a_payload_of_any_other_shape_is_refused_before_anything_is_sent(self) -> None:
         github = FakeGitHub()
         client = GitHubClient(github)
-        side = {**self.payload, "comments": [{**self.payload["comments"][0], "side": "LEFT"}]}
+        comment = self.payload["comments"][0]
+        side = {**self.payload, "comments": [{**comment, "side": "LEFT"}]}
         for payload, reason in (
             ({**self.payload, "event": "COMMENT"}, "never sent with an event"),
             ({**self.payload, "event": "PENDING"}, "never sent with an event"),
             ({**self.payload, "body": "Summary."}, "not commit_id and comments"),
             (side, "the side RIGHT"),
             ({**self.payload, "comments": []}, "holds no comment"),
+            ({**self.payload, "commit_id": "xyz"}, "commit_id must be"),
+            ({**self.payload, "comments": [{**comment, "line": 0}]}, "comments[0].line must be"),
+            ({**self.payload, "comments": [{**comment, "path": 5}]}, "comments[0].path must be"),
+            ({**self.payload, "comments": [{**comment, "body": None}]}, "comments[0].body must be"),
         ):
             with self.subTest(reason=reason), self.assertRaises(GitHubError) as raised:
                 client.create_pending_review(REPOSITORY, 12, payload, self.folder)
