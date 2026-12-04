@@ -642,6 +642,45 @@ class DiffAndRoutingTests(unittest.TestCase):
         self.assertEqual(first, fingerprint("9999999..2222222"), "only the base side moved")
         self.assertNotEqual(first["sha256"], fingerprint("1111111..3333333")["sha256"])
 
+    def test_a_left_out_patch_fingerprint_follows_its_head_blob_and_counts_and_counts_its_changed_lines(
+        self,
+    ) -> None:
+        # A file whose patch GitHub's files API leaves out is git's header alone, the same on every head, so what
+        # GitHub lists of it stands for its change: its head blob and its counts, and its changed lines are `changes`.
+        parsed = rs.parse_unified_diff("diff --git a/app/big.py b/app/big.py\n")
+
+        def fingerprint(left: rs.LeftOut | None) -> dict[str, Any]:
+            return rs.patch_fingerprints(parsed, {} if left is None else {"app/big.py": left})["app/big.py"]
+
+        first = fingerprint(rs.LeftOut("1" * 40, 900, 600))
+        # Pinned to its own spelling, which records carry from one review to the next.
+        spelled = f"omitted blob {'1' * 40} changes 900 additions 600"
+        self.assertEqual({"sha256": hashlib.sha256(spelled.encode("utf-8")).hexdigest(), "lines": 900}, first)
+        self.assertEqual(first, fingerprint(rs.LeftOut("1" * 40, 900, 600)), "the same head blob and counts")
+        for title, left in (
+            ("a new head blob", rs.LeftOut("2" * 40, 900, 600)),
+            ("a new count of changed lines", rs.LeftOut("1" * 40, 901, 600)),
+            ("a new count of added lines", rs.LeftOut("1" * 40, 900, 601)),
+            ("no count of added lines", rs.LeftOut("1" * 40, 900, None)),
+            ("the header alone, as a record from before fingerprinted it", None),
+        ):
+            with self.subTest(title):
+                self.assertNotEqual(first["sha256"], fingerprint(left)["sha256"])
+        self.assertEqual(
+            {"sha256": hashlib.sha256(f"omitted blob {'1' * 40} changes 900 additions none".encode()).hexdigest()},
+            {"sha256": fingerprint(rs.LeftOut("1" * 40, 900, None))["sha256"]},
+        )
+        # With no head blob nothing stands for its content, so it never matches any fingerprint, its own included.
+        blind = [fingerprint(rs.LeftOut(None, 900, 600)) for _ in range(2)]
+        self.assertEqual([900, 900], [entry["lines"] for entry in blind])
+        self.assertNotEqual(blind[0]["sha256"], blind[1]["sha256"])
+        self.assertNotIn(first["sha256"], {entry["sha256"] for entry in blind})
+        # A file GitHub patches is fingerprinted from its patch, whatever is listed for another path.
+        whole = rs.parse_unified_diff("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n")
+        self.assertEqual(
+            rs.patch_fingerprints(whole), rs.patch_fingerprints(whole, {"app/big.py": rs.LeftOut("1" * 40, 900, 600)})
+        )
+
     def test_an_unsafe_diff_path_is_excluded_not_parsed(self) -> None:
         text = "diff --git a/../x b/../x\n--- a/../x\n+++ b/../x\n@@ -1 +1 @@\n+y\n"
         self.assertEqual(({}, ["../x"]), rs.split_unified_diff(text))

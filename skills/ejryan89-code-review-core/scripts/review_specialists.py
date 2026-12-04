@@ -12,6 +12,7 @@ from __future__ import annotations
 import codecs
 import hashlib
 import re
+import secrets
 import stat
 import subprocess
 import sys
@@ -19,7 +20,8 @@ import tempfile
 import textwrap
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any
+from types import MappingProxyType
+from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -309,12 +311,32 @@ def _finish_diff_block(files: dict[str, dict[str, Any]], unsafe: list[str], curr
     entry["added"].update(current["added"])
 
 
-def patch_fingerprints(diff: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+class LeftOut(NamedTuple):
+    """What GitHub's files API lists of a changed file whose patch it leaves out, as it does for a diff too large to
+    show: its head blob, None where GitHub names none, its count of changed lines, and its count of added lines, None
+    where GitHub gives none."""
+
+    blob: str | None
+    changes: int
+    additions: int | None
+
+
+def patch_fingerprints(
+    diff: dict[str, dict[str, Any]], left_out: Mapping[str, LeftOut] = MappingProxyType({})
+) -> dict[str, dict[str, Any]]:
     """Per changed file, a hash of what the pull request changes in it and its count of changed lines.
 
     Only added and removed lines and file-level headers count, never hunk positions, context, or blob IDs,
     so a base merge or rebase that leaves a file's change alone leaves its fingerprint alone. A binary file
     has no lines to compare, so its new blob ID stands for its content.
+
+    A file `left_out` names is git's header alone, the same on every head, so what GitHub lists of it stands for its
+    change, `omitted blob <head blob> changes <n> additions <n|none>`, and its changed lines are GitHub's `changes`.
+    With no head blob nothing stands for its content, so a random value takes the blob's place and the file differs
+    from every review, its own included: it counts as changed, never as unchanged. Stated limit: the same head blob
+    and counts over a different base side read as unchanged, since GitHub's listing names no base blob; such a file
+    is already an unavailable source, which makes its own review INCOMPLETE either way, so only the scope chosen for
+    the other files can miss it.
     """
     fingerprints: dict[str, dict[str, Any]] = {}
     for path, entry in diff.items():
@@ -340,6 +362,12 @@ def patch_fingerprints(diff: dict[str, dict[str, Any]]) -> dict[str, dict[str, A
                 kept.append(line)
         if binary and blob:
             kept.append(f"blob {blob}")
+        left = left_out.get(path)
+        if left is not None:
+            head = left.blob if left.blob is not None else f"unknown {secrets.token_hex(32)}"
+            added = "none" if left.additions is None else left.additions
+            kept.append(f"omitted blob {head} changes {left.changes} additions {added}")
+            changed = left.changes
         fingerprints[path] = {"sha256": hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest(), "lines": changed}
     return fingerprints
 

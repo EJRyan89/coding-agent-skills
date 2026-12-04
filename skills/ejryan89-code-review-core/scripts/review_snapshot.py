@@ -47,6 +47,7 @@ from review_runtime import (
     verify_checkout_remote,
 )
 from review_specialists import (
+    LeftOut,
     SpecialistError,
     condition_reads,
     diff_block_sides,
@@ -116,13 +117,15 @@ EMPTY_BLOBS = frozenset(
 
 class PullDiff(NamedTuple):
     """A pull request's diff, how many undecodable bytes in it became U+FFFD, where it came from when GitHub's diff
-    endpoint refused it, and the changed files whose patch GitHub's files API left out, each with the lines GitHub
-    counts it adding, or None where GitHub gives no count."""
+    endpoint refused it, the changed files whose patch GitHub's files API left out, each with the lines GitHub
+    counts it adding, or None where GitHub gives no count, and what GitHub lists of each of them, which its patch
+    fingerprint is taken from."""
 
     text: str
     undecodable: int
     fallback: DiffFallback | None = None
     omitted: Mapping[str, int | None] = MappingProxyType({})
+    left_out: Mapping[str, LeftOut] = MappingProxyType({})
 
 
 class ChangeRead(NamedTuple):
@@ -175,7 +178,12 @@ def read_pull_diff(
     text, omitted = files_diff(listing.files)
     if len(text.encode("utf-8", "surrogateescape")) > MAX_DIFF_BYTES:
         raise PipelineError(f"{over}, and its diff from GitHub's files API is over {MAX_DIFF_BYTES:,} bytes")
-    return PullDiff(text, 0, {"source": "files-api", "limit": limit}, omitted)
+    left_out = {
+        entry["filename"]: LeftOut(entry["sha"], entry["changes"], entry["additions"])
+        for entry in listing.files
+        if entry["filename"] in omitted
+    }
+    return PullDiff(text, 0, {"source": "files-api", "limit": limit}, omitted, left_out)
 
 
 def _checkout_diff(
@@ -284,7 +292,7 @@ def _write_diff(
 ) -> tuple[dict[str, dict[str, Any]], list[str], list[str], dict[str, dict[str, Any]]]:
     """Write a pull request's diff to `diff_path`. Returns the parsed diff, its changed paths, the changed paths whose
     change no reviewer can be given whole, each noted: those whose path a reviewer cannot be given, and those whose
-    patch GitHub's files API left out; and their patch fingerprints."""
+    patch GitHub's files API left out; and their patch fingerprints, a left-out file's from what GitHub lists of it."""
     atomic_write_text(diff_path, diff.text)
     if diff.fallback is not None:
         notes.append(describe_fallback(diff.fallback))
@@ -292,7 +300,7 @@ def _write_diff(
         notes.append(f"{diff.undecodable} undecodable bytes replaced in the diff")
     parsed, unsafe = split_unified_diff(diff.text)
     changed = list(parsed)
-    patches = patch_fingerprints(parsed)
+    patches = patch_fingerprints(parsed, diff.left_out)
     # Escaped, because each note is a line the orchestrator reads, and a raw path could add a line of its own.
     named = ", ".join(json_writer.dumps(path) for path in unsafe)
     if not changed:
@@ -570,11 +578,14 @@ def _document_diffs(
     source: Path,
     read_base: BaseReader,
     notes: list[str],
+    patches: Mapping[str, dict[str, Any]],
 ) -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]] | None:
     """Give each changed document the snapshot holds as extracted text, or the pull request deletes, a diff of its
     base and head text in place of its binary block in `diff_path`. Returns, for each document the snapshot holds,
-    each line's place in the document, which a finding on that line records, and the patch fingerprints of the diff
-    as rewritten; None when it changes nothing.
+    each line's place in the document, which a finding on that line records, and `patches`, the diff's patch
+    fingerprints, with each rewritten document's taken from its new block; None when it changes nothing. Every other
+    file keeps the fingerprint `patches` gives it, a file whose patch GitHub's files API left out included, which its
+    block alone could not give.
 
     The head text is the snapshot's own file, so a hunk's line numbers are that file's and a finding anchors to it.
     """
@@ -609,4 +620,5 @@ def _document_diffs(
         files = list(parse_unified_diff(block))
         pieces.append(rendered.get(files[0], block) if len(files) == 1 else block)
     atomic_write_text(diff_path, "".join(pieces))
-    return places, patch_fingerprints(parse_unified_diff("".join(pieces)))
+    fingerprints = patch_fingerprints(parse_unified_diff("".join(pieces)))
+    return places, {**patches, **{path: fingerprints[path] for path in rendered}}

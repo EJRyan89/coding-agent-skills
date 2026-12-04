@@ -5,9 +5,11 @@ which source it was."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import re
+import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,8 +23,10 @@ import review_pipeline as rp
 import review_runtime
 import review_snapshot
 from github_client import CommandResult
+from review_archive import pull_directory
 from review_github import GitHubClient, PullFiles
-from review_specialists import build_plan, parse_unified_diff
+from review_specialists import LeftOut, build_plan, parse_unified_diff, patch_fingerprints
+from snapshot_manifest import SNAPSHOT_EXTRACTED
 from test_review_pipeline import checked_run_list
 from test_review_pipeline_prepare import (
     DIFF,
@@ -310,6 +314,79 @@ class FilesApiTests(LargeChangeFixture):
             ],
             result["notes"],
         )
+
+    def left_out_service(self, blob: str | None) -> None:
+        """List app/service.py as GitHub lists a change too large to show: no patch, 900 changed lines, 600 of them
+        added, and `blob` as its head blob."""
+        service = {key: value for key, value in FILES[1][0].items() if key != "patch"}
+        self.over.pages = [FILES[0], [{**service, "changes": 900, "additions": 600, "sha": blob}]]
+
+    def test_a_left_out_file_is_fingerprinted_by_its_head_blob_and_counts_so_a_re_review_sees_its_change(self) -> None:
+        # The other two files are unchanged since version 1; app/service.py's 900 lines are past half the change.
+        unchanged = patch_fingerprints(
+            parse_unified_diff(
+                review_snapshot.files_diff([{"previous_filename": None, **entry} for entry in FILES[0]])[0]
+            )
+        )
+        recorded = hashlib.sha256(f"omitted blob {'4' * 40} changes 900 additions 600".encode()).hexdigest()
+        header_only = hashlib.sha256(b"").hexdigest()  # what a record before this fingerprinted the header alone as
+        for title, earlier, blob, used, differs in (
+            ("the same head blob and counts", recorded, "4" * 40, "incremental", (0, 0)),
+            ("a new head blob", recorded, "5" * 40, "full", (1, 900)),
+            ("a record from before, of the header alone", header_only, "4" * 40, "full", (1, 900)),
+            ("no head blob", recorded, None, "full", (1, 900)),
+        ):
+            with self.subTest(title):
+                shutil.rmtree(pull_directory(self.archive, REPOSITORY, NUMBER), ignore_errors=True)
+                self.seed_review(patches={**unchanged, "app/service.py": {"sha256": earlier, "lines": 900}})
+                self.left_out_service(blob)
+                result, _ = self.prepare(re_review=True, scope="auto", run_directory=self.root / title)
+                scope = result["scope"]
+                self.assertEqual(
+                    (used, *differs, 3, 902),
+                    (
+                        scope["used"],
+                        scope["files_changed"],
+                        scope["lines_changed"],
+                        scope["files_total"],
+                        scope["lines_total"],
+                    ),
+                )
+                self.assertEqual(900, result["patches"]["app/service.py"]["lines"])
+                if blob is not None:
+                    self.assertEqual(
+                        hashlib.sha256(f"omitted blob {blob} changes 900 additions 600".encode()).hexdigest(),
+                        result["patches"]["app/service.py"]["sha256"],
+                    )
+
+    def test_a_document_s_rewritten_diff_keeps_a_left_out_file_s_fingerprint(self) -> None:
+        # An added Word document's diff is rewritten as its extracted text, and fingerprinted again from its new block;
+        # every other file keeps the fingerprint the diff gave it, a left-out file's head blob and counts included,
+        # which the rewritten diff's header-only block could not give again.
+        held = review_runtime.held_path("docs/design.docx", "docx")
+        source = self.root / "documents source"
+        (source / Path(held).parent).mkdir(parents=True)
+        (source / held).write_text("[P1] Scope\n", encoding="utf-8")
+        diff_path = self.root / "documents.patch"
+        diff_path.write_text(
+            "diff --git a/docs/design.docx b/docs/design.docx\nnew file mode 100644\nindex 0000000..1234567\n"
+            "Binary files /dev/null and b/docs/design.docx differ\ndiff --git a/app/big.py b/app/big.py\n",
+            encoding="utf-8",
+        )
+        parsed = parse_unified_diff(diff_path.read_text(encoding="utf-8"))
+        given = patch_fingerprints(parsed, {"app/big.py": LeftOut("4" * 40, 900, 600)})
+        snapshot = {SNAPSHOT_EXTRACTED: {"docs/design.docx": held}}
+
+        def unread(path: str, blob: str) -> bytes | None:
+            raise AssertionError("an added document has no base to read")
+
+        result = review_snapshot._document_diffs(diff_path, parsed, snapshot, source, unread, [], given)
+        assert result is not None
+        rewritten = patch_fingerprints(parse_unified_diff(diff_path.read_text(encoding="utf-8")))
+        recorded = hashlib.sha256(f"omitted blob {'4' * 40} changes 900 additions 600".encode()).hexdigest()
+        self.assertEqual({"sha256": recorded, "lines": 900}, result[1]["app/big.py"])
+        self.assertEqual(rewritten["docs/design.docx"], result[1]["docs/design.docx"])
+        self.assertNotEqual(given["docs/design.docx"], result[1]["docs/design.docx"])
 
     def test_a_file_github_gives_neither_a_patch_nor_a_count_for_reaches_the_plan_with_no_count(self) -> None:
         # The plan, given no count, applies a size effort the file could pass, with a note, never counting it as no
