@@ -154,6 +154,33 @@ class FlagTests(unittest.TestCase):
                 )
                 self.assertEqual(before, path.read_bytes())
 
+    def test_a_flag_names_its_review_by_record_hash_only_beside_a_finding(self) -> None:
+        finding: dict[str, Any] = {
+            "repository": "example/one",
+            "pull_number": 12,
+            "review_version": 2,
+            "finding_id": "F001",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "flags.json"
+            created = add_flag(path, category="false-positive", body="Wrong.", review_sha256="c" * 64, **finding)
+            self.assertEqual("c" * 64, created["review_sha256"])
+            self.assertEqual(created, load_store(path)["flags"][0])
+            self.assertIsNone(add_flag(path, category="false-positive", body="Wrong.", **finding)["review_sha256"])
+            before = path.read_bytes()
+            refusals: tuple[tuple[dict[str, Any], str], ...] = (
+                ({"review_sha256": "C" * 64, **finding}, "flag.review_sha256 must be a lowercase hexadecimal digest"),
+                ({"review_sha256": "c" * 63, **finding}, "flag.review_sha256 must be a lowercase hexadecimal digest"),
+                (
+                    {"review_sha256": "c" * 64, "repository": "example/one", "pull_number": 12},
+                    "^Only a flag that names a finding names its review's record hash$",
+                ),
+            )
+            for arguments, message in refusals:
+                with self.subTest(message=message, arguments=arguments), self.assertRaisesRegex(FlagError, message):
+                    add_flag(path, category="false-positive", body="Wrong.", **arguments)
+            self.assertEqual(before, path.read_bytes())
+
     def test_add_and_resolve_flag(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "flags.json"
@@ -171,7 +198,7 @@ class FlagTests(unittest.TestCase):
             resolved = resolve_flag(path, created["id"], "Accepted")
             self.assertEqual("resolved", resolved["status"])
             self.assertEqual(2, load_store(path)["next_id"])
-            self.assertEqual(2, json.loads(path.read_text(encoding="utf-8"))["schema_version"])
+            self.assertEqual(3, json.loads(path.read_text(encoding="utf-8"))["schema_version"])
             before = path.read_bytes()
             with self.assertRaises(FlagAlreadyResolved) as caught:
                 resolve_flag(path, created["id"], "Again")
@@ -344,11 +371,11 @@ class FlagTests(unittest.TestCase):
                 "resolution": None,
             }
             path.write_text(json.dumps({"schema_version": 1, "next_id": 2, "flags": [legacy]}), encoding="utf-8")
-            self.assertEqual({**legacy, "review_version": None}, load_store(path)["flags"][0])
+            self.assertEqual({**legacy, "review_version": None, "review_sha256": None}, load_store(path)["flags"][0])
             add_flag(path, category="Guideline", body="Second.")
             written = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(2, written["schema_version"])
+            self.assertEqual(3, written["schema_version"])
             self.assertEqual([None, None], [flag["review_version"] for flag in written["flags"]])
-            path.write_text(json.dumps({"schema_version": 3, "next_id": 1, "flags": []}), encoding="utf-8")
+            path.write_text(json.dumps({"schema_version": 4, "next_id": 1, "flags": []}), encoding="utf-8")
             with self.assertRaisesRegex(FlagError, "schema version is unsupported"):
                 load_store(path)

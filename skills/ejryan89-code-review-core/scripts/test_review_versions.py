@@ -137,7 +137,7 @@ class VersionBoundaryTests(unittest.TestCase):
                     self.assertEqual(f"{kind} {found}", str(caught.exception))
                     self.assertEqual(before, path.read_bytes())
         path.write_text(json.dumps({"schema_version": 1, "next_id": 1, "flags": []}), encoding="utf-8")
-        self.assertEqual(2, load_store(path)["schema_version"])
+        self.assertEqual(3, load_store(path)["schema_version"])
 
     def test_prepared_run_version_is_checked_before_any_run_field_is_read(self) -> None:
         path = self.root / review_run.RUN_FILE

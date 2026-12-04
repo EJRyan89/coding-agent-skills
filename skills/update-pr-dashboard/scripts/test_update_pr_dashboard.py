@@ -30,8 +30,10 @@ from github_client import CommandResult, GitHubError
 from pr_change import CHANGED, UNCHANGED, UNKNOWN, ChangeDetector, ComparisonError, Query
 from review_config import ConfigurationError, dashboard_status_heading, dashboard_status_key
 from review_github import GitHubClient
+from review_vocabularies import VERDICTS as REVIEW_VERDICTS
 from typed_fields import FieldError
 from update_pr_dashboard import (
+    AI_VERDICTS,
     SECTION_AWAITING,
     SECTION_SUMMARIES,
     SECTION_TO_REVIEW,
@@ -246,6 +248,24 @@ class LayoutTests(unittest.TestCase):
         )
         self.assertNotIn("Awaiting Response", content)
         self.assertLess(content.index("### Drafts"), content.index("### My PRs"))
+
+    def test_a_review_whose_only_blocking_findings_are_flagged_reads_as_approved_with_flagged(self) -> None:
+        # The review's verdict says its one open must-fix was set aside by a flag: the row shows that verdict, never
+        # Changes Requested nor a plain Approved, and the finding still counts in the Findings cell.
+        flagged = item(number=4)
+        review = ai("APPROVED_WITH_FLAGGED", must=1)
+        flagged["ai_review"] = review | {"since_review": None, "flagged": 1}
+        content, _ = run([flagged])
+        self.assertIn(
+            "| owner/repo | [#4 Improve &#124; behavior](https://github.com/owner/repo/pull/4) | Open | "
+            "Approved with flagged | 1M open (1 flagged) | [AI Review]",
+            content,
+        )
+        self.assertNotIn("Changes Requested", content)
+
+    def test_every_verdict_a_review_record_may_hold_has_a_label(self) -> None:
+        # A verdict a record may hold that the dashboard cannot show would end a collection that reads one.
+        self.assertEqual(sorted(REVIEW_VERDICTS), sorted(AI_VERDICTS))
 
     def test_pinned_sections_link_the_configuration_and_are_collapsed(self) -> None:
         pinned = item(number=4)
@@ -2076,7 +2096,7 @@ VERSION_OR_NULL = "an integer of at least 1 or null"
 USER_REVIEW_STATES = 'one of "APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED" or null'
 REVIEW_DECISIONS = 'one of "APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED" or null'
 USER_REVIEW_DECISIONS = 'one of "APPROVED", "CHANGES_REQUESTED", "DISMISSED" or null'
-VERDICTS = 'one of "APPROVED", "CHANGES_REQUESTED", "INCOMPLETE"'
+VERDICTS = 'one of "APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE"'
 SECOND = "tracker input[1]"
 REVIEW = "tracker input[0].ai_review"
 

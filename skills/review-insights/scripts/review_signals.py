@@ -4,8 +4,11 @@ thing disagreed with themselves or with each other, which is the main symptom of
 - Severity drift: a group of findings with the same repository, category, and headline, or one ledger entry's finding
   and its repeats in the range, that carries more than one severity.
 - A verdict flip: two consecutive reviews of one pull request at the same head commit with different verdicts, with
-  the findings each held open whose severity or presence differs. Findings are matched by their ledger entry, then by
-  file and a line within ANCHOR_WINDOW of each other, so two initial reviews of the same code compare too.
+  the findings each held open whose severity or presence differs. A verdict is compared as its reviewers reached it:
+  APPROVED_WITH_FLAGGED as the CHANGES_REQUESTED its findings would give, since a flag added between two reviews
+  changes the verdict and not what the reviewers found (REVIEWERS_VERDICT). Findings are matched by their ledger
+  entry, then by file and a line within ANCHOR_WINDOW of each other, so two initial reviews of the same code compare
+  too.
 - Reviewer disagreement: findings at the same head commit of one pull request, in the same file within ANCHOR_WINDOW
   lines, raised by reviewers that share none of their sources, at different severities.
 
@@ -50,6 +53,9 @@ REPORTS_KEPT = 5
 # A flip between these two verdicts is a contradiction; one to or from an incomplete review may be a review that did
 # not finish.
 DECISIVE_VERDICTS = frozenset({"APPROVED", "CHANGES_REQUESTED"})
+# The verdict a review's reviewers reached, where a flag changed the recorded one: a review whose only blocking
+# findings a flag set aside would have requested changes without the flag.
+REVIEWERS_VERDICT = {"APPROVED_WITH_FLAGGED": "CHANGES_REQUESTED"}
 # Each signal the report keeps: the prefix of its items' IDs and the kind of its synthesis input lines.
 SIGNALS = {
     "severity_drift": ("D", "severity-drift"),
@@ -443,10 +449,14 @@ def _flip(records: list[ReviewRecord], before: ReviewRecord, after: ReviewRecord
     return flip, len(differences)
 
 
+def _reviewers_verdict(verdict: str) -> str:
+    return REVIEWERS_VERDICT.get(verdict, verdict)
+
+
 def flip_rank(flip: VerdictFlip, differences: int) -> tuple[bool, int, str, int, list[int]]:
     """Strongest first: a flip between approval and requested changes, then the most findings that differ, then by
     repository, pull request, and versions."""
-    decisive = set(flip["verdicts"]) == DECISIVE_VERDICTS
+    decisive = {_reviewers_verdict(verdict) for verdict in flip["verdicts"]} == DECISIVE_VERDICTS
     return not decisive, -differences, flip["repository"], flip["pull_number"], flip["versions"]
 
 
@@ -466,7 +476,7 @@ def verdict_flips(records: Iterable[ReviewRecord]) -> list[VerdictFlip]:
             found += [
                 _flip(history, before, after)
                 for before, after in pairwise(runs)
-                if before["review"]["verdict"] != after["review"]["verdict"]
+                if _reviewers_verdict(before["review"]["verdict"]) != _reviewers_verdict(after["review"]["verdict"])
             ]
     return [flip for flip, _ in sorted(found, key=lambda item: flip_rank(*item))]
 
