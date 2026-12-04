@@ -174,7 +174,8 @@ SKIP_WORKTREE_TAG = "S"
 REGULAR_MODES = ("100644", "100755")
 # How many paths one `git hash-object` names, so its command line stays inside Windows' limit.
 HASHED_PER_CALL = 100
-# How many paths a report line names before it counts the rest, so a worktree full of them does not flood the line.
+# How many paths the reason a worktree was kept names before it counts the rest, so a worktree full of them does not
+# flood the line. What a removal deleted is named in full, since nothing else records it.
 NAMED_PATHS = 5
 # git worktree remove checks for changes with a status of its own, which reads status.showUntrackedFiles, so it is
 # named as git_worktrees.STATUS_ARGUMENTS names the untracked-files mode of every reading of a worktree's changes.
@@ -1388,14 +1389,16 @@ def regenerable_holders(path: str, worktree: str, entries: tuple[Regenerable, ..
 def regenerable_file(services: Services, worktree: str, path: str, policy: Policy) -> bool:
     """Whether the ignored `path` of the worktree is a file one of the policy's regenerable files names.
 
-    It counts only when its last component is an entry's name exactly, never as a pattern or in another letter case;
-    every folder from the worktree down to it is a plain directory, and the path itself a plain file, so no link or
-    junction is followed and nothing outside the worktree is deleted; and Git tracks no file at it. Anything else,
-    such as a directory Git lists with a trailing slash, does not count, so the worktree is kept.
+    It counts only when its last component is an entry's file name as RegenerableFile.matches matches it, a shipped
+    name exactly and an added name or pattern in its letter case, never across a folder; every folder from the
+    worktree down to it is a plain directory, and the path itself a plain file, so no link or junction is followed
+    and nothing outside the worktree is deleted; and Git tracks no file at it. Anything else, such as a directory Git
+    lists with a trailing slash, does not count, so the worktree is kept.
     """
-    names = {entry.name for entry in policy.regenerable_files}
     parts = path.split("/")
-    if parts[-1] not in names or any(part in ("", ".", "..") for part in parts):
+    if any(part in ("", ".", "..") for part in parts):
+        return False
+    if not any(entry.matches(parts[-1]) for entry in policy.regenerable_files):
         return False
     folder = Path(worktree, *parts[:-1])
     if len(parts) > 1 and not linkless_below(str(folder), worktree):
@@ -1474,8 +1477,8 @@ def ignored_paths(services: Services, path: str, policy: Policy) -> tuple[str, s
     git worktree remove counts a worktree holding only ignored files, such as a .env, as clean and deletes them, so
     a worktree holding any ignored path that is not regenerable under `policy` is kept, and the reason names the
     paths, then each added entry refused because the directory it matched holds tracked files. The second string
-    names the regenerable paths, present with the reason or, when they are all the worktree holds, alone with an
-    empty reason, so the removal can say what it deleted. Both are empty for a worktree with no ignored path.
+    names every regenerable path, present with the reason or, when they are all the worktree holds, alone with an
+    empty reason, so the removal records all it deleted. Both are empty for a worktree with no ignored path.
     """
     try:
         entries = ignored_entries(services, path)
@@ -1484,7 +1487,7 @@ def ignored_paths(services: Services, path: str, policy: Policy) -> tuple[str, s
         return str(exc), ""
     kept = [entry for entry in entries if entry not in regenerable]
     rebuilt = [entry for entry in entries if entry in regenerable]
-    disposed = f"deleted {counted(len(rebuilt), 'regenerable path')}: {named(rebuilt)}" if rebuilt else ""
+    disposed = f"deleted {counted(len(rebuilt), 'regenerable path')}: {', '.join(rebuilt)}" if rebuilt else ""
     if not kept:
         return "", disposed
     reason = (
@@ -2580,7 +2583,8 @@ def build_parser() -> argparse.ArgumentParser:
     sweep_parser.add_argument(
         "--regenerable-files",
         default="",
-        help="regenerable files to add to the shipped list, separated by spaces, each a file name matched exactly",
+        help="regenerable files to add to the shipped list, separated by spaces, each a file name, or a file name "
+        "pattern where * matches any run of characters and ? any one, matched in its letter case",
     )
     sweep_parser.add_argument(
         "--protected", default="", help="branch prefixes to protect beside the shipped ones, separated by spaces"
