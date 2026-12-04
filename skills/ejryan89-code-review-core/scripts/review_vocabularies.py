@@ -22,10 +22,15 @@ SEVERITY_SECTIONS: tuple[tuple[Severity, str], ...] = (
     ("SUGGESTION", "SUGGESTIONS"),
 )
 
-# What a review concludes: changes requested by its open findings, else incomplete when changed source could not be
-# reviewed in full, else approved.
-Verdict = Literal["APPROVED", "CHANGES_REQUESTED", "INCOMPLETE"]
+# What a review concludes: changes requested by its open findings no flag sets aside, else incomplete when changed
+# source could not be reviewed in full, else approved with flagged when the findings flags set aside would have
+# requested changes, else approved. Approved with flagged is never a plain approval: it says findings were set aside.
+Verdict = Literal["APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE"]
 VERDICTS: tuple[Verdict, ...] = get_args(Verdict)
+# The flag-review-finding categories that say a finding is wrong, so a flag of one, tied to the finding through the
+# ledger, sets it aside from the verdict. Matched exactly: any other category, `over-rated` among them, since that
+# finding still stands at a lower severity, leaves the finding counting.
+SET_ASIDE_CATEGORIES: frozenset[str] = frozenset({"false-positive", "incorrect-claim"})
 
 # How a review judged a prior finding or a review comment.
 Disposition = Literal["addressed", "partially_addressed", "still_present", "superseded", "unable_to_verify"]

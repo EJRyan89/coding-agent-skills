@@ -26,6 +26,7 @@ from flag_review_finding import flag_line, main
 from review_archive import ArchiveError, ArchiveFieldError, pull_directory
 from review_config import write_config
 from review_io import PersistenceError, ResourceLock
+from review_records import payload_hash
 from test_review_archive import unstatable
 from typed_fields import FieldError
 
@@ -255,10 +256,13 @@ class FlagCliTests(unittest.TestCase):
                 )
 
     def test_add_list_and_resolve(self) -> None:
-        review_fixture.commit_fixture(self.archive)
+        records = review_fixture.commit_fixture(self.archive)
         self.assert_result(self.flag_finding("3", "F002"), 0, "ADDED RF-000001\n")
         stored = json.loads(Path(self.store).read_text(encoding="utf-8"))["flags"][0]
         self.assertEqual((3, "F002"), (stored["review_version"], stored["finding_id"]))
+        # The flag names v3 by its record's hash, so a later archive's v3 is not the review it marks.
+        self.assertEqual(payload_hash(records[2]), stored["review_sha256"])
+        self.assertNotIn(stored["review_sha256"], {payload_hash(record) for record in records[:2]})
         self.assert_result(
             self.store_cli("list"), 0, "FLAG RF-000001 guideline example/one#12 v3 F002 Clarify boundary\nCOUNT 1\n"
         )
@@ -755,6 +759,7 @@ class FlagCliTests(unittest.TestCase):
                 "repository": None,
                 "pull_number": None,
                 "review_version": None,
+                "review_sha256": None,
                 "finding_id": None,
                 "category": "noise",
                 "body": body,
@@ -766,7 +771,7 @@ class FlagCliTests(unittest.TestCase):
 
         flags = [flag(1, "a"), flag(2, "")]
         flags.extend(flag(number, "x" * 4000) for number in range(3, 3 + size // 4500))
-        store = {"schema_version": 2, "next_id": len(flags) + 1, "flags": flags}
+        store = {"schema_version": 3, "next_id": len(flags) + 1, "flags": flags}
         flags[1]["body"] = "p" * (size - len(serialized(store)))
         Path(self.store).parent.mkdir(parents=True, exist_ok=True)
         Path(self.store).write_bytes(serialized(store))

@@ -69,6 +69,7 @@ from review_records import (
     ReviewRecord,
     build_record,
     carried_findings,
+    review_hashes,
     validate_adapter_result,
     validate_record,
 )
@@ -599,7 +600,8 @@ def _result(findings: list[dict[str, Any]], dispositions: Sequence[dict[str, Any
 def record_fixtures() -> list[ReviewRecord]:
     """An initial review with every optional field; a re-review by a repository reviewer that judges each of its
     entries with a different disposition, the same re-review by a reviewer read from another checkout, and the same
-    re-review when it could not compare with v1; and a re-review recorded before ledgers."""
+    re-review when it could not compare with v1; a re-review recorded before ledgers; and the same re-review when
+    false-positive flags set aside the findings that would otherwise block it."""
     initial = build_record(
         _record_request(
             "initial",
@@ -686,50 +688,76 @@ def record_fixtures() -> list[ReviewRecord]:
         reviewed_at="2026-10-01T09:00:00+00:00",
     )
     initial["artifacts"] = {"payload_sha256": "d" * 64, "markdown_sha256": "e" * 64}
+    rereview_request = _record_request(
+        "re-review",
+        adapter={
+            "name": "one-review",
+            "scope": "repository",
+            "source": "default-branch",
+            "source_commit": "c" * 40,
+            "source_hashes": {".claude/skills/review/SKILL.md": "e" * 64},
+        },
+        scope={
+            "requested": "auto",
+            "used": "incremental",
+            "reason": "4 of 40 changed lines differ",
+            "since_version": 1,
+            "files_changed": 1,
+            "files_total": 3,
+            "lines_changed": 4,
+            "lines_total": 40,
+        },
+        dispatch="copilot-host",
+        ci=CI_UNREAD,
+        snapshot={
+            "source": "tarball",
+            "files": 3,
+            "bytes": 96,
+            "seconds": {"fetch": 1, "materialize": 0, "prompts": 0},
+            "diff": {"source": "files-api", "limit": "300 files"},
+        },
+    )
+    rereview_result = _result(
+        [_finding("g", "SUGGESTION", 70), _finding("h", "MUST_FIX", 80, repeats="v1:F001")],
+        [
+            _disposition("v1:F001", "still_present"),
+            _disposition("v1:F002", "partially_addressed"),
+            _disposition("v1:F003", "addressed"),
+            _disposition("v1:F004", "superseded"),
+            _disposition("v1:F005", "unable_to_verify"),
+        ],
+    )
     rereview = build_record(
-        _record_request(
-            "re-review",
-            adapter={
-                "name": "one-review",
-                "scope": "repository",
-                "source": "default-branch",
-                "source_commit": "c" * 40,
-                "source_hashes": {".claude/skills/review/SKILL.md": "e" * 64},
-            },
-            scope={
-                "requested": "auto",
-                "used": "incremental",
-                "reason": "4 of 40 changed lines differ",
-                "since_version": 1,
-                "files_changed": 1,
-                "files_total": 3,
-                "lines_changed": 4,
-                "lines_total": 40,
-            },
-            dispatch="copilot-host",
-            ci=CI_UNREAD,
-            snapshot={
-                "source": "tarball",
-                "files": 3,
-                "bytes": 96,
-                "seconds": {"fetch": 1, "materialize": 0, "prompts": 0},
-                "diff": {"source": "files-api", "limit": "300 files"},
-            },
-        ),
-        _result(
-            [_finding("g", "SUGGESTION", 70), _finding("h", "MUST_FIX", 80, repeats="v1:F001")],
-            [
-                _disposition("v1:F001", "still_present"),
-                _disposition("v1:F002", "partially_addressed"),
-                _disposition("v1:F003", "addressed"),
-                _disposition("v1:F004", "superseded"),
-                _disposition("v1:F005", "unable_to_verify"),
-            ],
-        ),
+        rereview_request,
+        rereview_result,
         version=2,
         policy={},
         reviewed_at="2026-10-02T09:00:00+00:00",
         prior_ledger=initial["ledger"],
+    )
+    # The same review when flags say its blocking findings are wrong: the first names the finding that opened its
+    # entry in the archived review it was added against, and the second the finding of this review that repeats it,
+    # which no archived record holds yet, so it sets nothing aside.
+    reviews = review_hashes([initial])
+    wrong = [
+        {
+            **flag_fixtures()[0]["flags"][0],
+            "id": identifier,
+            "review_version": version,
+            "review_sha256": reviews.get(version),
+            "finding_id": finding,
+        }
+        for identifier, version, finding in (("RF-000003", 1, "F001"), ("RF-000004", 2, "F002"))
+    ]
+    flagged = build_record(
+        copy.deepcopy(rereview_request),
+        copy.deepcopy(rereview_result),
+        version=2,
+        policy={},
+        reviewed_at="2026-10-02T09:00:00+00:00",
+        prior_ledger=initial["ledger"],
+        flags=wrong,
+        reviews=reviews,
     )
     # The same review by a reviewer read from another checkout, which the record names beside the commit.
     rooted = copy.deepcopy(rereview)
@@ -753,7 +781,7 @@ def record_fixtures() -> list[ReviewRecord]:
     older["schema_version"] = 1  # written before unreviewed files were recorded
     older["review"].update({"version": 2, "mode": "re-review"})
     older["prior_dispositions"] = [_disposition("F001", "addressed")]
-    return [initial, rereview, rooted, uncompared, older]
+    return [initial, rereview, rooted, uncompared, older, flagged]
 
 
 def config_fixtures() -> list[dict[str, Any]]:
@@ -939,7 +967,7 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
 def flag_fixtures() -> list[dict[str, Any]]:
     return [
         {
-            "schema_version": 2,
+            "schema_version": 3,
             "next_id": 3,
             "flags": [
                 {
@@ -950,6 +978,7 @@ def flag_fixtures() -> list[dict[str, Any]]:
                     "repository": "example/one",
                     "pull_number": 12,
                     "review_version": 2,
+                    "review_sha256": "c" * 64,
                     "finding_id": "F001",
                     "category": "false-positive",
                     "body": "The zero case is handled by the caller.",
@@ -963,6 +992,7 @@ def flag_fixtures() -> list[dict[str, Any]]:
                     "repository": None,
                     "pull_number": None,
                     "review_version": None,
+                    "review_sha256": None,
                     "finding_id": None,
                     "category": "missed",
                     "body": "Reviews miss retries.",
@@ -970,7 +1000,7 @@ def flag_fixtures() -> list[dict[str, Any]]:
                 },
             ],
         },
-        {"schema_version": 2, "next_id": 1, "flags": []},
+        {"schema_version": 3, "next_id": 1, "flags": []},
     ]
 
 
@@ -1982,6 +2012,7 @@ class FormatContractTest(unittest.TestCase):
                         "re-review record from a reviewer root",
                         "uncompared re-review record",
                         "older record",
+                        "re-review record a flag set findings aside for",
                     ),
                     records,
                     strict=True,

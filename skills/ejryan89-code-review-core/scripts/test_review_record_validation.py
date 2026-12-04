@@ -44,7 +44,7 @@ DIGEST_KIND = "a lowercase hexadecimal digest of 64 characters"
 SEVERITY_KIND = 'one of "MUST_FIX", "SHOULD_FIX", "SUGGESTION"'
 DISPOSITION_KIND = 'one of "addressed", "partially_addressed", "still_present", "superseded", "unable_to_verify"'
 STATUS_KIND = 'one of "complete", "partial", "failed"'
-VERDICT_KIND = 'one of "APPROVED", "CHANGES_REQUESTED", "INCOMPLETE"'
+VERDICT_KIND = 'one of "APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE"'
 DISPATCH_KIND = 'one of "subagents", "copilot-host", "inline"'
 SNAPSHOT_SOURCE_KIND = 'one of "checkout", "checkout-lazy", "tarball"'
 ADAPTER_SOURCE_KIND = 'one of "generic", "trusted-ref", "reviewer-root", "base", "default-branch", "generic-fallback"'
@@ -700,7 +700,7 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
     ("unknown top-level key", _set(("extra",), 1), F, _unknown("record", "extra")),
     *(
         (f"schema_version {value}", _set(("schema_version",), value), R, "Unsupported or malformed review record")
-        for value in (0, 3)
+        for value in (0, 4)
     ),
     ("schema_version missing", _delete(("schema_version",)), F, "record.schema_version must be an integer, found null"),
     (
@@ -1398,7 +1398,7 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         "record.schema_version must be an integer, found boolean true",
     ),
-    ("schema_version", _set(("schema_version",), 3), R, "Unsupported or malformed review record"),
+    ("schema_version", _set(("schema_version",), 4), R, "Unsupported or malformed review record"),
     (
         "comments needed",
         _chain(_set(("github_comments",), None), _set(("comment_dispositions",), [])),
@@ -1866,7 +1866,7 @@ WRONG_KINDS: list[tuple[str, Mutation, str]] = [
     (
         "enumerated value",
         _set((*REVIEW, "verdict"), True),
-        'record.review.verdict must be one of "APPROVED", "CHANGES_REQUESTED", "INCOMPLETE", found boolean true',
+        f"record.review.verdict must be {VERDICT_KIND}, found boolean true",
     ),
     (
         "hash",

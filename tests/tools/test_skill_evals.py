@@ -596,6 +596,15 @@ class LoaderTests(unittest.TestCase):
         extra = scenario_spec({"kind": "verdict", "verdict": "APPROVED", "note": "x"})
         self.assertIn("verdict expectation does not take note", self.load_error(extra))
 
+    def test_a_verdict_expectation_names_a_verdict_a_scenario_can_reach(self) -> None:
+        # A review scenario's run holds no flag store, so no flag sets a finding aside there.
+        flagged = scenario_spec({"kind": "verdict", "verdict": "APPROVED_WITH_FLAGGED"})
+        self.assertIn('"APPROVED_WITH_FLAGGED"', self.load_error(flagged))
+        for verdict in ("APPROVED", "CHANGES_REQUESTED", "INCOMPLETE"):
+            with self.subTest(verdict):
+                expectation = skill_evals_scenarios.expectation({"kind": "verdict", "verdict": verdict}, "initial")
+                self.assertEqual(f"verdict {verdict}", expectation.label)
+
     def test_scenario_fields_are_exact(self) -> None:
         self.assertIn("must have exactly", self.load_error(scenario_spec(extra="x")))
         # The pull request's title is pull.json's, which prepare reads.
@@ -6460,6 +6469,11 @@ def synthesis_scenario(root: Path, spec: dict[str, Any], skill: str = "review-in
         ),
         ({"expectations": [{**RECOMMENDS, "types": ["rewrite"]}]}, "each of types must be one of new-rule"),
         ({"expectations": [{**RECOMMENDS, "flags": ["F001"]}]}, "each of flags must be a flag ID such as RF-000001"),
+        # Six digits, as the flag store allocates and a record names a flag; a seventh is no flag ID.
+        (
+            {"expectations": [{**RECOMMENDS, "flags": ["RF-0000001"]}]},
+            "each of flags must be a flag ID such as RF-000001",
+        ),
         ({"expectations": [{**RECOMMENDS, "paths": ["../x.md"]}]}, 'path must be a plain relative path, not "../x.md"'),
         ({"expectations": [{**RECOMMENDS, "paths": ["a.md", "a.md"]}]}, "paths name a value twice"),
         (

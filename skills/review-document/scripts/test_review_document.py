@@ -1086,7 +1086,7 @@ class PipelineTestCase(DocumentTestCase):
     def finalized(self, runs: str) -> list[Path]:
         """Finalize the run list's valid runs and return the report each RECORDED line names, in order."""
         recorded = [fact for fact in self.pipeline("finalize", "--runs", runs) if fact.startswith("RECORDED ")]
-        return [Path(fact.split(" ", 6)[6]) for fact in recorded]
+        return [Path(fact.split(" ", 7)[7]) for fact in recorded]
 
     def review(self, document: str, line: int, fixture: Path | None = None) -> tuple[str, dict[str, Any]]:
         """Prepare the fixture `build` wrote, have the design reviewer report one finding on `line` of `document`'s

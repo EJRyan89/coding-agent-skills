@@ -2,7 +2,8 @@
 
 Every command prints one fact per line:
   add       ADDED <id>. A pull request is named with its repository, and a review version with its finding; a flag
-            that names a finding is refused unless that review of the pull request is archived and has that finding.
+            that names a finding is refused unless that review of the pull request is archived and has that finding,
+            and names that review by its record's payload hash, so it sets the finding aside only in that review.
             --finding takes the finding's report label, as findings prints it (v2 F003), or its ID (F003) beside
             --review-version; a --review-version beside a label must be the version the label names.
             A category or body past its length limit is refused, naming the limit, and so is a write that would take
@@ -59,7 +60,14 @@ from review_flags import (
     validate_target,
 )
 from review_io import PersistenceError
-from review_records import FINDING_ID, RecordError, carried_findings, ledger_display_id, validate_record_pair
+from review_records import (
+    FINDING_ID,
+    RecordError,
+    carried_findings,
+    ledger_display_id,
+    payload_hash,
+    validate_record_pair,
+)
 
 BODY_LIMIT = 160
 # A finding's label in its review report and on a findings line: v<review version> <finding ID>.
@@ -135,8 +143,9 @@ def named_finding(review_version: int | None, finding: str | None) -> tuple[int 
     return version, match[2]
 
 
-def check_finding(config: Path | None, repository: str, pull: int, version: int, finding_id: str) -> None:
-    """Refuse a finding that review `version` of the pull request, as archived, does not have."""
+def check_finding(config: Path | None, repository: str, pull: int, version: int, finding_id: str) -> str:
+    """The payload hash of review `version` of the pull request, as archived; refuse a finding that review does not
+    have."""
     directory = pull_directory(Path(load_config(config)["archive_root"]), repository, pull)
     json_path, markdown_path = record_paths(directory, version)
     try:
@@ -147,8 +156,10 @@ def check_finding(config: Path | None, repository: str, pull: int, version: int,
         # A version missing below the latest is a record gone from the archive, which every_version names.
         every_version(directory)
         raise FlagError(f"{repository}#{pull} has no review v{version} in the archive")
-    if finding_id not in {finding["id"] for finding in validate_record_pair(json_path, markdown_path)["findings"]}:
+    record = validate_record_pair(json_path, markdown_path)
+    if finding_id not in {finding["id"] for finding in record["findings"]}:
         raise FlagError(f"Review v{version} of {repository}#{pull} has no finding {finding_id}")
+    return payload_hash(record)
 
 
 def finding_lines(config: Path | None, repository: str, pull: int) -> list[str]:
@@ -170,10 +181,11 @@ def run(args: argparse.Namespace) -> list[str]:
         return finding_lines(args.config, args.repository, args.pull)
     if args.command == "add":
         review_version, finding = named_finding(args.review_version, args.finding)
+        review_sha256 = None
         if finding is not None:
             validate_target(args.repository, args.pull, review_version, finding)
             # validate_target refuses a finding without its review version.
-            check_finding(args.config, args.repository, args.pull, cast(int, review_version), finding)
+            review_sha256 = check_finding(args.config, args.repository, args.pull, cast(int, review_version), finding)
         flag = add_flag(
             args.store,
             category=args.category,
@@ -182,6 +194,7 @@ def run(args: argparse.Namespace) -> list[str]:
             pull_number=args.pull,
             review_version=review_version,
             finding_id=finding,
+            review_sha256=review_sha256,
         )
         return [f"ADDED {flag['id']}"]
     if args.command == "edit":

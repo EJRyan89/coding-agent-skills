@@ -1190,9 +1190,11 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         "markdown": markdown_path,
         "verdict": record["review"]["verdict"],
         # The findings this review raised, and the ledger's open and addressed entries after it, as its report's
-        # verdict counts them: an incremental re-review seeks new findings only in the files that changed.
+        # verdict counts them: an incremental re-review seeks new findings only in the files that changed. `flagged`
+        # counts the open entries the verdict set aside, which `open` counts too.
         "new": len(record["findings"]),
         "open": sum(ledger["open"].values()),
+        "flagged": len(record["review"].get("flagged", {})),
         "addressed": ledger["addressed"],
         "canary_root": canary_root,
         "hashes": {json_path: _sha256(json_path), markdown_path: _sha256(markdown_path)} if canary_root else {},
@@ -1816,7 +1818,7 @@ def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
         print(
             single_line(
                 f"RECORDED {result['selector']} verdict={result['verdict']} new={result['new']} open={result['open']} "
-                f"addressed={result['addressed']} {result['markdown']}"
+                f"flagged={result['flagged']} addressed={result['addressed']} {result['markdown']}"
             )
         )
     _save_run_list(args, runs)

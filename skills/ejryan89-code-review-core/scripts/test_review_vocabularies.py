@@ -48,8 +48,14 @@ def test_a_legacy_report_counts_each_severity_under_its_section_title() -> None:
 
 
 def test_verdicts() -> None:
-    assert get_args(vocabularies.Verdict) == ("APPROVED", "CHANGES_REQUESTED", "INCOMPLETE")
-    assert vocabularies.VERDICTS == ("APPROVED", "CHANGES_REQUESTED", "INCOMPLETE")
+    verdicts = ("APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE")
+    assert get_args(vocabularies.Verdict) == verdicts
+    assert verdicts == vocabularies.VERDICTS
+
+
+def test_the_flag_categories_that_set_a_finding_aside() -> None:
+    # Only a flag saying the finding is wrong; `over-rated` is left out, since that finding still stands.
+    assert frozenset({"false-positive", "incorrect-claim"}) == vocabularies.SET_ASIDE_CATEGORIES
 
 
 def test_dispositions_and_the_ledger_state_each_leaves() -> None:
