@@ -223,6 +223,39 @@ def test_a_line_outside_the_buckets_that_is_not_of_a_findings_form_is_not_read()
     assert audit_findings.read_report(scope + bucketed("No issues found. ✓")) == []
 
 
+def test_text_before_the_first_heading_is_not_read() -> None:
+    assert audit_findings.read_report("A line before any heading.\n\n" + bucketed("No issues found. ✓")) == []
+
+
+def test_a_severity_heading_outside_a_bucket_is_named_whole() -> None:
+    with pytest.raises(audit_findings.ReportError) as raised:
+        audit_findings.read_report(bucketed("## MUST FIX\n- [SKILL.md:1] A — b."))
+    assert str(raised.value) == (
+        "report line 11 is a severity heading that is not a ### heading of a bucket section: ## MUST FIX"
+    )
+
+
+def test_each_bucket_names_its_category() -> None:
+    names = ["Token footprint", "Tool-call efficiency", "Agent delegation cost", "Model, tools & listing"]
+    text = "".join(
+        f"## {name}\n### SUGGESTIONS\n- [SKILL.md:{line}] A — b.\n\n" for line, name in enumerate(names, start=1)
+    )
+    found = audit_findings.read_report(text)
+    result = audit_findings.reviewer_result(found, ["x"] * len(found), "", "a" * 40, "demo")
+    assert [item["category"] for item in result["findings"]] == [
+        "token-footprint",
+        "tool-call-efficiency",
+        "agent-delegation-cost",
+        "model-tools-listing",
+    ]
+
+
+def test_a_finding_without_its_anchored_line_is_refused() -> None:
+    found = audit_findings.read_report(bucketed("### SUGGESTIONS\n- [SKILL.md:1] A — b."))
+    with pytest.raises(ValueError, match="zip"):
+        audit_findings.reviewer_result(found, [], "", "a" * 40, "demo")
+
+
 def test_a_report_without_a_bucket_names_each_bucket_it_lacks() -> None:
     text = EMPTY.replace("## Tool-call efficiency\n", "## Tool calls\n").replace("## Agent delegation cost\n", "")
     with pytest.raises(audit_findings.ReportError) as raised:
