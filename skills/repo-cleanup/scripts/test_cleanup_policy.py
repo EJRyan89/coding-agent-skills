@@ -122,7 +122,20 @@ def test_an_added_file_that_could_hold_work_is_refused_with_its_reason_and_not_u
 
 
 def test_an_added_file_name_pattern_with_a_literal_part_is_used_as_written() -> None:
-    patterns = ("*.csproj.user", "*.feature.cs", "coverage.xm?", ".coverage.*", "?a", "*~", "*.?y")
+    # The last ones have a literal part of one character, each a letter, digit, or punctuation configure allows.
+    patterns = (
+        "*.csproj.user",
+        "*.feature.cs",
+        "coverage.xm?",
+        ".coverage.*",
+        "?a",
+        "*~",
+        "*.?y",
+        "X*",
+        "*.0",
+        "_?",
+        "*-",
+    )
     policy = cleanup_policy.configured(regenerable_files=" ".join(patterns))
     assert policy.refused_files == ()
     assert policy.added_regenerable_files() == list(patterns)
