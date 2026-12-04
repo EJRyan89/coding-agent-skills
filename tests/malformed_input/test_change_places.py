@@ -76,6 +76,10 @@ NOT_HELD: dict[str, str] = {
     "dashboard_pipeline.collect": AFTER_GITHUB,
     "github_activity_report.compare": AFTER_GITHUB,
     "review_dispatch.count_reads": RUN,
+    "skill_inventory.findings": (
+        "writes report.findings.json beside the report, a file of the audit's own in the folder the report command "
+        "makes, which a rerun replaces whole through atomic_file; test_audit_findings.py holds its write"
+    ),
     "review_dispatch.next_role": RUN,
     "review_dispatch._check_roles": RUN,
     "review_dispatch.take_results": RUN,

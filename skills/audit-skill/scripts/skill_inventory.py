@@ -13,6 +13,9 @@
                                             a skill folder stands for its SKILL.md and then every other Markdown
                                             file inventory lists, in its order, and also compares the status lines
                                             its Markdown names with what its scripts print
+    report                                  make a new owner-only folder for the report and name the report's path
+    findings REPORT DIR                     write the findings of the report REPORT, an audit of the skill folder DIR,
+                                            beside it as a reviewer result
 
 Every command prints one fact per line in forward-slash paths. locate prefers a source skill to its deployed
 copy, and counts a .agents/skills shim that points to the .claude/skills skill of its name as that skill. It ends
@@ -247,6 +250,21 @@ runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capabi
 needs it, without that skill's user-only start. It reads a Bash script through ejryan89-skill-core's Bash grammar, and
 fails on one the grammar refuses, as on a Python script that does not parse, since the git commands of a script Bash
 would refuse cannot be read.
+
+Report and findings: report makes a folder under the temporary directory, owner only, through ejryan89-skill-core's
+private_folder, and prints REPORT <path>, report.md in it, where the agent writes the rendered report. findings reads
+that report as audit_findings reads one, refusing a report that lies inside a skills directory, and fails naming the
+first line it cannot read as a finding, a bucket section the report lacks or repeats, or a finding whose file is not
+a UTF-8 file of the skill folder or holds fewer lines than its anchor. Then, when the skill folder lies in a git
+checkout, it prints COMMIT <commit>, the checkout's HEAD; when every file of the folder is that commit's, as git status
+says, untracked files included and ignored ones not, and git tracks each file a finding names, it writes
+report.findings.json beside the report, a reviewer result ejryan89-code-review-core's validate_adapter_result accepts,
+and prints FINDINGS <path> <count>. A report with no finding writes a result with none. Otherwise it writes nothing and
+prints NO_FINDINGS_FILE <reason>, since the lines it measured are no commit's: the folder lies in no checkout, the
+checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. Each finding
+carries the path of its file in the repository, its line, its severity, its bucket as its category, a body of its
+description and recommendation, and the line it anchors on as its evidence; audit_findings names the placeholder
+repository and pull request number the result carries.
 """
 
 from __future__ import annotations
@@ -258,6 +276,7 @@ import fnmatch
 import os
 import re
 import sys
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -266,6 +285,7 @@ from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import audit_findings
 import bash_syntax
 import check_provenance
 import command_wrappers
@@ -274,8 +294,11 @@ import exit_calls
 import exit_constants
 import frontmatter
 import git_subcommands
+import git_worktrees
 import json_reader
+import json_writer
 import powershell_commands
+import private_folder
 import python_reader
 import runtime_support
 import skill_menu
@@ -311,6 +334,7 @@ from path_keys import path_key
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
 from prose_paths import PATH_CHARACTER, RELATIVE_PATH
 from python_names import chosen_callee, import_aliases, qualified_name, type_parameter_names
+from skill_roots import skills_directory_holding
 from suite_names import is_suite_name
 from text_lines import LINE_FEED, line_index, line_starts, text_lines
 from tree_reader import TreeReader, TreeRefused
@@ -4097,6 +4121,78 @@ def provenance(names: list[str], path: Path | None = None) -> list[str]:
     ]
 
 
+# --- report and findings --------------------------------------------------------------------------------------------
+
+# The report's name in the folder `report` makes; the findings file beside it is named after it.
+REPORT_NAME = "report.md"
+FINDINGS_SUFFIX = ".findings.json"
+
+
+def report() -> list[str]:
+    """A new owner-only folder under the temporary directory, as private_folder judges it, and the report's path in
+    it, which the agent writes the rendered report to."""
+    folder = Path(tempfile.mkdtemp(prefix="audit-skill-", dir=private_folder.temporary_directory()))
+    return [f"REPORT {posix(folder / REPORT_NAME)}"]
+
+
+def findings(report_path: Path, directory: Path, git: GitClient | None = None) -> list[str]:
+    """Write the findings of the report at `report_path`, an audit of the skill folder `directory`, beside it as a
+    reviewer result, and name the commit measured and the file; or name why no file is written, when the folder's
+    files are not those of a commit. Every finding is read and its line found first, whatever the checkout holds."""
+    holding = skills_directory_holding(report_path)
+    if holding is not None:
+        raise InputError(
+            f"{posix(report_path)} lies inside the skills directory {posix(holding)}; write the report "
+            "where REPORT names"
+        )
+    try:
+        found = audit_findings.read_report(require_text(report_path))
+    except audit_findings.ReportError as error:
+        raise InputError(f"{posix(report_path)}: {error}") from error
+    reader = TreeReader(directory)
+    shown = [anchored_line(reader, directory, finding) for finding in found]
+    git = git or GitClient()
+    if git_toplevel(directory, git) is None:
+        return [f"NO_FINDINGS_FILE {posix(directory)} lies in no git checkout, so its lines are no commit's"]
+    try:
+        # `@` is git's own name for HEAD, which keeps a word the audit would read as a printed line out of the script.
+        commit = git.commit_of("@", directory=directory)
+        prefix = git.output(["rev-parse", "--show-prefix"], directory=directory).rstrip("\n")
+        changed = [change.path for change in git_worktrees.changes(git, directory, "--", ".")]
+        tracked = set(git.names(["ls-files", "--", "."], directory=directory))
+    except GitError as error:
+        raise InputError(f"git could not read the checkout at {posix(directory)}: {error}") from error
+    if commit is None:
+        return [f"NO_FINDINGS_FILE the checkout at {posix(directory)} has no commit"]
+    lines = [f"COMMIT {commit}"]
+    if changed:
+        return [*lines, f"NO_FINDINGS_FILE the skill folder differs from commit {commit}: {changed[0]}"]
+    untracked = next((finding.file for finding in found if finding.file not in tracked), None)
+    if untracked is not None:
+        return [*lines, f"NO_FINDINGS_FILE {untracked} is not in commit {commit}"]
+    result = audit_findings.reviewer_result(found, shown, prefix, commit, directory.name)
+    try:
+        audit_findings.validate(result, commit)
+    except audit_findings.ReportError as error:
+        raise InputError(str(error)) from error
+    target = report_path.with_name(report_path.name.removesuffix(".md") + FINDINGS_SUFFIX)
+    json_writer.write(target, result, indent=2)
+    return [*lines, f"FINDINGS {posix(target)} {len(found)}"]
+
+
+def anchored_line(reader: TreeReader, directory: Path, finding: audit_findings.ReportFinding) -> str:
+    """The text of the line a finding anchors on, on one line, or InputError when its file is not a UTF-8 file of the
+    skill folder or holds fewer lines."""
+    anchor = f"report line {finding.report_line} anchors on {finding.file}:{finding.line}"
+    try:
+        lines = text_lines(require_text(directory / finding.file, reader))
+    except InputError as error:
+        raise InputError(f"{anchor}, but {error}") from error
+    if finding.line > len(lines):
+        raise InputError(f"{anchor}, past the file's {len(lines)} lines")
+    return flat_text(lines[finding.line - 1]).strip()
+
+
 def user_home() -> Path:
     """The user's home folder, or InputError naming its variable where it is not an absolute path, so no skill is
     looked for under the working directory."""
@@ -4117,6 +4213,10 @@ def main(arguments: list[str] | None = None) -> int:
     commands.add_parser("tools", help="compare referenced tools with allowed-tools").add_argument("file", type=Path)
     commands.add_parser("scan", help="list cost cues").add_argument("paths", type=Path, nargs="+")
     commands.add_parser("provenance", help="name the guidance a check derives from").add_argument("checks", nargs="+")
+    commands.add_parser("report", help="make a folder for the report and name the report's path")
+    write_findings = commands.add_parser("findings", help="write the report's findings beside it as a reviewer result")
+    write_findings.add_argument("report", type=Path)
+    write_findings.add_argument("directory", type=Path)
     args = parser.parse_args(arguments)
     try:
         if args.command == "locate":
@@ -4131,6 +4231,10 @@ def main(arguments: list[str] | None = None) -> int:
             output = tools(given_path(args.file))
         elif args.command == "provenance":
             output = provenance(args.checks)
+        elif args.command == "report":
+            output = report()
+        elif args.command == "findings":
+            output = findings(given_path(args.report), given_path(args.directory))
         else:
             output = scan([given_path(path) for path in args.paths])
     except InputError as exc:
@@ -4141,6 +4245,9 @@ def main(arguments: list[str] | None = None) -> int:
         return 1
     except FileRefused as exc:
         print(single_line(f"FAILED cannot read {posix(exc.path)}: {exc.reason}"))
+        return 1
+    except json_writer.CONTENT_ERRORS as exc:
+        print(single_line(f"FAILED cannot write the findings file: {exc}"))
         return 1
     except OSError as exc:
         where = f" {Path(exc.filename).as_posix()}" if exc.filename else ""
