@@ -1,13 +1,13 @@
 ---
 name: audit-skill
-description: "Audit an agent skill's contract, grants, and cost: whether its Markdown names the lines and exit codes its scripts print, its allowed-tools grants and listing, deterministic work left to prose, token footprint, tool calls, subagents, and model. Read-only findings report. Use it when asked to audit or check a skill: whether its allowed-tools grants are too broad, whether its SKILL.md names the lines its scripts print, what it costs to run or why it is slow, or before shipping it."
+description: "Audit an agent skill's contract, grants, and cost: whether its Markdown names the lines and exit codes its scripts print, its allowed-tools grants and listing, deterministic work left to prose, token footprint, tool calls, subagents, and model. Writes a findings report and changes nothing it audits. Use it when asked to audit or check a skill: whether its allowed-tools grants are too broad, whether its SKILL.md names the lines its scripts print, what it costs to run or why it is slow, or before shipping it."
 argument-hint: "[<plugin>:]<SkillName> [<plugin folder>]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py\" *)", "Read"]
 ---
 
-Audit a named agent skill's contract, grants, and cost, and render a bucketed findings report. Read-only — no edits, no prompts.
+Audit a named agent skill's contract, grants, and cost, and render a bucketed findings report. It writes only its report and findings file, in a new owner-only folder under the temporary directory, and edits nothing else.
 
-The measurements are commands of `skill_inventory.py`, run exactly as shown. Each prints one fact per line, with paths in forward-slash form; a command that cannot finish prints `FAILED <reason>` as its last line, the line naming why: stop and report it, without rerunning the command with a flag the line suggests, such as `--home`. `inventory` is the exception for a Markdown file the skill loads that is not UTF-8 text, or one outside its folder that cannot be examined: it prints an `UNREADABLE` line naming why, measures the rest, and exits 1, as Step 2 says. Do not re-measure, re-count, or write your own code for anything a command reports. Your job is the judgment the commands cannot make.
+The measurements are commands of `skill_inventory.py`, run exactly as shown. Each prints one fact per line, with paths in forward-slash form; a command that cannot finish prints `FAILED <reason>` as its last line, the line naming why: stop and report it, without rerunning the command with a flag the line suggests, such as `--home`. `inventory` is the exception for a Markdown file the skill loads that is not UTF-8 text, or one outside its folder that cannot be examined: it prints an `UNREADABLE` line naming why, measures the rest, and exits 1, as Step 2 says; and `findings` for a line of your report it cannot read, as Step 8 says. Do not re-measure, re-count, or write your own code for anything a command reports. Your job is the judgment the commands cannot make.
 
 ## Step 1 — Locate the skill
 
@@ -25,7 +25,7 @@ It searches `.claude/skills/` in your home folder, the current repository's `.ag
 
 ## Step 2 — Inventory and token estimate
 
-This command, Step 5's `scan`, and Step 7's `tools` need only Step 1's lines, so run all three in one turn as parallel tool calls, and read each output at its own step.
+This command, Step 5's `scan`, Step 7's `tools`, and Step 8's `report` need only Step 1's lines, so run all four in one turn as parallel tool calls, and read each output at its own step.
 
 ```bash
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py" inventory "<SKILL_DIR>"
@@ -142,12 +142,33 @@ Allowed-tools grants. `ALLOWED` lines fill the Scope. `NO_ALLOWED_TOOLS` renders
 
 ## Step 8 — Bucket and render
 
+```bash
+{{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py" report
+```
+
+`REPORT <path>` names the file to `Write` the report to, in a folder made for this run. In Claude Code, writing it is the one approval the run asks the user for: the skill grants no `Write`, since a grant would let any write go unasked in a skill that reads text it does not control. Say so before you write it.
+
 Group all findings into four buckets. Within each bucket, subdivide into MUST FIX and SUGGESTIONS; omit empty subsections. A bucket with zero findings renders as `No issues found. ✓` (omit the sub-headings). No `SHOULD FIX` tier — promote to MUST FIX.
 
 1. **Token footprint** — Step 4
 2. **Tool-call efficiency** — Step 5, including deterministic steps left to prose and status lines
 3. **Agent delegation cost** — Step 6
 4. **Model, tools & listing** — Step 7
+
+Write each finding as one bullet line, `- [<file>:<line>] <description> — <recommendation>`, where `<file>` is relative to `<SKILL_DIR>` in forward slashes and `<line>` the line the finding is about, or, for a finding about the skill as a whole, the line its fix would change, such as the frontmatter line it names. The description and the recommendation each read as a sentence a reviewer would leave on that line.
+
+Write the report to `<REPORT>`, then turn its findings into the findings file beside it:
+
+```bash
+{{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py" findings "<REPORT>" "<SKILL_DIR>"
+```
+
+- `COMMIT <commit>`: the commit of the skill's checkout the audit measured.
+- `FINDINGS <path> <count>`: the findings file, which holds every finding of the report.
+- `NO_FINDINGS_FILE <reason>`: no file was written, since the skill's files are not a commit's, such as uncommitted changes; the report stands.
+- `FAILED <reason>` naming a report line: correct that line of the report as the reason says and run it again.
+
+Give the user the report's Overall verdict and Top wins, the `REPORT` path, and the `COMMIT` and `FINDINGS` lines, or the `NO_FINDINGS_FILE` reason.
 
 ### Report template
 

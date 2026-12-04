@@ -238,9 +238,9 @@ session model and the judged one. A skill with no row has not been run since its
 | audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.323 | 2026-11-22 |
 | audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.323 | 2026-11-22 |
 | audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.323 | 2026-11-22 |
-| audit-skill | haiku | claude-haiku-5-5 | none | none | 7/9 | 1 | description 7/9 | claude-haiku-5-5 | 2.1.323 | 2026-11-20 |
-| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 8/9 | 1 | description 8/9 | claude-sonnet-5-5 | 2.1.323 | 2026-11-20 |
-| audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.323 | 2026-11-20 |
+| audit-skill | haiku | claude-haiku-5-5 | none | none | 6/9 | 1 | description 6/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-04 |
+| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-04 |
+| audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-04 |
 | curate-agent-memory | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.323 | 2026-11-21 |
@@ -278,6 +278,11 @@ scenario every row for that skill ran. A note about model behavior can name the 
   design document, and misses a wrong value in an error message that the other models report. The suite supports it
   for finding the planted must-fix and should-fix defects and for re-review, not for approving a clean design or
   for suggestion-level detail.
+- **Haiku starting `audit-skill`:** on the cost and status-line requests it searches for the named skill's folder
+  and answers itself rather than starting the skill, a miss that recurs on a rerun and with the description's earlier
+  wording, "Read-only findings report.", so it is the model's, not the wording's. The earlier wording started the skill
+  on the slowness request on most runs, where the current wording, and the same wording moved after the "Use it when"
+  clause, started it on none; sonnet and opus start it on every request.
 
 ## Transcript samples
 
@@ -296,7 +301,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | Skill | Scenario | Model | Run | Date | Transcript |
 | --- | --- | --- | --- | --- | --- |
 | audit-ai-config | description | sonnet | 1 | 2026-11-22 | agrees |
-| audit-skill | description | opus | 1 | 2026-11-20 | agrees |
+| audit-skill | description | sonnet | 1 | 2026-12-04 | agrees |
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
 | dotnet-dependencies | description | haiku | 3 | 2026-11-30 | agrees |
 | review-document | design-final | haiku | 1 | 2026-11-30 | agrees |

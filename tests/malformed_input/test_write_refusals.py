@@ -40,6 +40,7 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
+sys.path.insert(0, str(sibling_scripts("audit-skill")))
 sys.path.insert(0, str(sibling_scripts("curate-agent-memory")))
 sys.path.insert(0, str(sibling_scripts("flag-review-finding")))
 sys.path.insert(0, str(sibling_scripts("review-document")))
@@ -63,6 +64,7 @@ import review_pipeline
 import review_run
 import review_runtime
 import review_source
+import skill_inventory
 from dashboard_pipeline import main as dashboard_main
 from harness import Deployment, deployment
 from json_writer import JsonWriteRefused
@@ -609,6 +611,12 @@ REFUSALS: tuple[Row, ...] = (
     ),
     Row("review_source._count", DUMPS, _count, ""),
     Row("review_source.main", "review_source.source_file", _source_main, (1, f"FAILED {REASON}\n", "")),
+    Row(
+        "skill_inventory.main",
+        "skill_inventory.findings",
+        lambda _: ended(lambda: skill_inventory.main(["findings", "report.md", "demo"])),
+        (1, f"FAILED cannot write the findings file: {REASON}\n", ""),
+    ),
     Row(
         "flag_review_finding.main",
         "flag_review_finding.run",

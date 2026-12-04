@@ -94,6 +94,24 @@ def configured_repository(fixture: Fixture) -> None:
     fixture.repository(CONFIGURED_FILES)
 
 
+# An audit-skill report of the fixture's skill, as its Step 8 renders one, with one finding on its SKILL.md.
+AUDIT_REPORT = "{root}/audit/report.md"
+AUDIT_REPORT_TEXT = (
+    "## Token footprint\n### SUGGESTIONS\n- [SKILL.md:2] The name is short — keep it.\n\n"
+    "## Tool-call efficiency\nNo issues found. ✓\n\n## Agent delegation cost\nNo issues found. ✓\n\n"
+    "## Model, tools & listing\nNo issues found. ✓\n"
+)
+
+
+def audited_repository(fixture: Fixture) -> None:
+    """configured_repository, and an audit report of its skill outside it, where audit-skill's report command puts
+    one."""
+    configured_repository(fixture)
+    report = fixture.root / "audit" / "report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(AUDIT_REPORT_TEXT, encoding="utf-8")
+
+
 def conforming_repository(fixture: Fixture) -> None:
     """configured_repository whose CLAUDE.md holds MAINTAINING, so the audit runs every check, those that read
     .mcp.json and .claude/settings.json included. Where the authority is not conforming no check reads either file, so
@@ -929,6 +947,15 @@ DRIVERS: list[Driver] = [
     ),
     Driver(
         SKILL_INVENTORY,
+        "findings",
+        ("findings", AUDIT_REPORT, SKILL),
+        prepare=audited_repository,
+        inputs=(AUDIT_REPORT, f"{SKILL}/SKILL.md"),
+        git=True,
+        outputs=("{root}/audit/report.findings.json",),
+    ),
+    Driver(
+        SKILL_INVENTORY,
         "provenance",
         ("provenance", "UNGRANTED"),
         inputs=("{checkout}/skills/audit-skill/references/provenance.json",),
@@ -1547,6 +1574,9 @@ DRIVERS: list[Driver] = [
     ),
 ]
 NOT_RUN: dict[str, str] = {
+    f"{SKILL_INVENTORY} report": "reads no file: it makes a new folder under the temporary directory that "
+    "private_folder judges, which test_private_folder.py holds, and names a path in it; test_audit_findings.py holds "
+    "the folder it makes",
     **{
         f"{ASK_SDK} {command}": f"ask_sdk.py runs why alone: it puts why before its arguments, so {command} is a "
         "package name there, never a command; dependency_graph.py's driver drives the command"
