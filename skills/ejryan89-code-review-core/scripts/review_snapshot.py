@@ -118,8 +118,8 @@ EMPTY_BLOBS = frozenset(
 class PullDiff(NamedTuple):
     """A pull request's diff, how many undecodable bytes in it became U+FFFD, where it came from when GitHub's diff
     endpoint refused it, the changed files whose patch GitHub's files API left out, each with the lines GitHub
-    counts it adding, or None where GitHub gives no count, and what GitHub lists of each of them, which its patch
-    fingerprint is taken from."""
+    counts it adding, or None where GitHub gives no count, and what GitHub lists of each file it gives no patch for,
+    a binary included, which that file's patch fingerprint is taken from."""
 
     text: str
     undecodable: int
@@ -178,10 +178,12 @@ def read_pull_diff(
     text, omitted = files_diff(listing.files)
     if len(text.encode("utf-8", "surrogateescape")) > MAX_DIFF_BYTES:
         raise PipelineError(f"{over}, and its diff from GitHub's files API is over {MAX_DIFF_BYTES:,} bytes")
+    # Every file GitHub gives no patch for, a binary's and an empty or renamed one's as well as one too large to show,
+    # is a block with no changed line, the same on every head, so what GitHub lists of it stands for its change.
     left_out = {
         entry["filename"]: LeftOut(entry["sha"], entry["changes"], entry["additions"])
         for entry in listing.files
-        if entry["filename"] in omitted
+        if not entry["patch"]
     }
     return PullDiff(text, 0, {"source": "files-api", "limit": limit}, omitted, left_out)
 

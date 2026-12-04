@@ -312,9 +312,9 @@ def _finish_diff_block(files: dict[str, dict[str, Any]], unsafe: list[str], curr
 
 
 class LeftOut(NamedTuple):
-    """What GitHub's files API lists of a changed file whose patch it leaves out, as it does for a diff too large to
-    show: its head blob, None where GitHub names none, its count of changed lines, and its count of added lines, None
-    where GitHub gives none."""
+    """What GitHub's files API lists of a changed file whose patch it leaves out, as it does for a binary and for a
+    diff too large to show: its head blob, None where GitHub names none, its count of changed lines, and its count of
+    added lines, None where GitHub gives none."""
 
     blob: str | None
     changes: int
@@ -330,13 +330,14 @@ def patch_fingerprints(
     so a base merge or rebase that leaves a file's change alone leaves its fingerprint alone. A binary file
     has no lines to compare, so its new blob ID stands for its content.
 
-    A file `left_out` names is git's header alone, the same on every head, so what GitHub lists of it stands for its
-    change, `omitted blob <head blob> changes <n> additions <n|none>`, and its changed lines are GitHub's `changes`.
-    With no head blob nothing stands for its content, so a random value takes the blob's place and the file differs
-    from every review, its own included: it counts as changed, never as unchanged. Stated limit: the same head blob
-    and counts over a different base side read as unchanged, since GitHub's listing names no base blob; such a file
-    is already an unavailable source, which makes its own review INCOMPLETE either way, so only the scope chosen for
-    the other files can miss it.
+    A file `left_out` names, one GitHub's files API gives no patch for, is git's header alone, with git's binary line
+    for a binary, the same on every head, so what GitHub lists of it stands for its change, `omitted blob <head blob>
+    changes <n> additions <n|none>`, and its changed lines are GitHub's `changes`. With no head blob nothing stands
+    for its content, so a random value takes the blob's place and the file differs from every review, its own
+    included: it counts as changed, never as unchanged. Stated limit: the same head blob and counts over a different
+    base side read as unchanged, since GitHub's listing names no base blob. A binary's fingerprint never reads its
+    base side on any route; a file with changed lines GitHub leaves out is already an unavailable source, which makes
+    its own review INCOMPLETE either way, so only the scope chosen for the other files can miss it.
     """
     fingerprints: dict[str, dict[str, Any]] = {}
     for path, entry in diff.items():

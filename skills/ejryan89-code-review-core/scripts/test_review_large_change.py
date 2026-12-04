@@ -359,6 +359,28 @@ class FilesApiTests(LargeChangeFixture):
                         result["patches"]["app/service.py"]["sha256"],
                     )
 
+    def test_a_binary_the_files_api_lists_is_fingerprinted_by_its_head_blob(self) -> None:
+        # GitHub leaves a binary's patch out too, with no changed line, and the listing names no base blob, so its
+        # block is git's header and binary line alone, the same on every head: its head blob stands for its content.
+        self.tarball.members = [*MEMBERS, ("assets/logo.png", b"\x89PNG\0data", "file")]
+        self.over.changed = 4
+        fingerprints: list[dict[str, Any]] = []
+        for index, blob in enumerate(("5" * 40, "5" * 40, "8" * 40, None, None)):
+            logo = {"filename": "assets/logo.png", "status": "modified", "changes": 0, "additions": 0, "sha": blob}
+            self.over.pages = [[*FILES[0], logo], FILES[1]]
+            result, _ = self.prepare(run_directory=self.root / f"run {index}")
+            fingerprints.append(result["patches"]["assets/logo.png"])
+        spelled = (
+            "Binary files a/assets/logo.png and b/assets/logo.png differ\n"
+            f"omitted blob {'5' * 40} changes 0 additions 0"
+        )
+        self.assertEqual({"sha256": hashlib.sha256(spelled.encode("utf-8")).hexdigest(), "lines": 0}, fingerprints[0])
+        self.assertEqual(fingerprints[0], fingerprints[1], "the same head blob")
+        self.assertNotEqual(fingerprints[0]["sha256"], fingerprints[2]["sha256"], "a new head blob")
+        # With no head blob, nothing stands for its content: it matches no fingerprint, its own included, so the five
+        # hold four, the first two being one.
+        self.assertEqual(4, len({entry["sha256"] for entry in fingerprints}))
+
     def test_a_document_s_rewritten_diff_keeps_a_left_out_file_s_fingerprint(self) -> None:
         # An added Word document's diff is rewritten as its extracted text, and fingerprinted again from its new block;
         # every other file keeps the fingerprint the diff gave it, a left-out file's head blob and counts included,
