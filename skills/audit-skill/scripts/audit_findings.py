@@ -6,9 +6,12 @@ a `### MUST FIX` or `### SUGGESTIONS` heading starts a severity, and every other
 a finding bullet under one of them, `- [<file>:<line>] <description> — <recommendation>`, or, for a bucket with no
 finding, `No issues found. ✓` before any severity heading. `<file>` is a path relative to the skill folder, in forward
 slashes, that stays inside it. Anything else in a bucket section is refused, naming its line, so no finding is dropped:
-a bullet of another shape, text between findings, or a heading other than a severity. A heading is read as
-ejryan89-skill-core's `markdown_sections` reads one, so a heading-shaped line in a code block is the block's text, which
-the section then refuses. The report's other sections, its Scope, verdict, and top wins, are not read.
+a bullet of another shape, text between findings, or a heading other than a severity. Outside the bucket sections, a
+severity heading is refused wherever it stands, and a line of a finding's form is refused until the last bucket section
+has been met, since either would hold a finding no bucket reads. A heading is read as ejryan89-skill-core's
+`markdown_sections` reads one, so a heading-shaped line in a code block is the block's text, which the section then
+refuses. The report's other sections, its Scope, verdict, and top wins, are not otherwise read; the top wins, after
+the buckets, may restate a finding in its form.
 
 `reviewer_result` builds the result from those findings, and `validate` checks it with the core's own
 `validate_adapter_result`, so the file is held to the rule a reviewer's result is.
@@ -95,8 +98,11 @@ def read_report(text: str) -> list[ReportFinding]:
         if heading is not None:
             bucket, severity = _heading(heading, bucket, number, seen)
             closed = None
-        elif is_blank(line) or (bucket is None and closed is None):
+        elif is_blank(line):
             continue
+        elif bucket is None and closed is None:
+            if len(seen) < len(BUCKETS) and _parsed(line) is not None:
+                raise ReportError(f"report line {number} is a finding outside the four bucket sections: {_shown(line)}")
         elif closed is not None:
             raise ReportError(
                 f"report line {number} follows the --- that ends ## {closed}, before the next heading: {_shown(line)}"
@@ -115,6 +121,11 @@ def _heading(heading: re.Match[str], bucket: str | None, number: int, seen: set[
     """The bucket and severity a heading at report line `number` starts, given the bucket it lies in; `seen` gathers
     the buckets met so far."""
     level, text = len(heading.group("marks")), heading.group("text").strip()
+    if text in SEVERITY_HEADINGS and (bucket is None or level != 3):
+        raise ReportError(
+            f"report line {number} is a severity heading that is not a ### heading of a bucket section: "
+            f"{flat_text(heading.group(0)).strip()}"
+        )
     if level <= 2:
         if level == 2 and text in BUCKETS:
             if text in seen:
@@ -139,18 +150,29 @@ def _finding(line: str, bucket: str, severity: str | None, number: int) -> Repor
         raise ReportError(
             f"report line {number} under ## {bucket} lies outside a ### MUST FIX or ### SUGGESTIONS heading: {shown}"
         )
-    item = list_item(line)
-    anchored = None if item is None else ANCHORED.fullmatch(item)
-    description, _, recommendation = ("" if anchored is None else anchored.group("text")).partition(SEPARATOR)
-    file = "" if anchored is None else anchored.group("file")
-    anchor = None if anchored is None else whole_number.parse(anchored.group("line"))
-    if anchor is None or not description.strip() or not recommendation.strip():
+    parsed = _parsed(line)
+    if parsed is None:
         raise ReportError(f"report line {number} is not a finding of the form {FINDING_FORM}: {shown}")
+    file, anchor, description, recommendation = parsed
     if not anchor or not safe_repository_path(file) or any(part in ("", ".") for part in file.split("/")):
         raise ReportError(
             f"report line {number} anchors on {file}:{anchor}, not a line of a file inside the skill folder: {shown}"
         )
-    return ReportFinding(bucket, severity, file, anchor, description.strip(), recommendation.strip(), number)
+    return ReportFinding(bucket, severity, file, anchor, description, recommendation, number)
+
+
+def _parsed(line: str) -> tuple[str, int, str, str] | None:
+    """The file, line, description, and recommendation of a line of a finding's form, `FINDING_FORM`, whatever its
+    anchor names, or None for a line of another form."""
+    item = list_item(line)
+    anchored = None if item is None else ANCHORED.fullmatch(item)
+    if anchored is None:
+        return None
+    description, _, recommendation = anchored.group("text").partition(SEPARATOR)
+    anchor = whole_number.parse(anchored.group("line"))
+    if anchor is None or not description.strip() or not recommendation.strip():
+        return None
+    return anchored.group("file"), anchor, description.strip(), recommendation.strip()
 
 
 def _shown(line: str) -> str:

@@ -146,7 +146,7 @@ Allowed-tools grants. `ALLOWED` lines fill the Scope. `NO_ALLOWED_TOOLS` renders
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py" report
 ```
 
-`REPORT <path>` names the file to `Write` the report to, in a folder made for this run.
+`REPORT <path>` names the file to `Write` the report to, in a folder made for this run. In Claude Code, writing it is the one approval the run asks the user for: the skill grants no `Write`, since a grant would let any write go unasked in a skill that reads text it does not control. Say so before you write it.
 
 Group all findings into four buckets. Within each bucket, subdivide into MUST FIX and SUGGESTIONS; omit empty subsections. A bucket with zero findings renders as `No issues found. ✓` (omit the sub-headings). No `SHOULD FIX` tier — promote to MUST FIX.
 

@@ -187,11 +187,40 @@ def test_a_finding_bullet_may_use_any_list_marker() -> None:
         ("### MUST FIX\n#### Detail\n- [SKILL.md:1] A — b.", "report line 12 is a heading under ## Model, tools"),
         ("### MUST FIX\n```\n## Scope\n```", "report line 12 is not a finding of the form"),
         ("---\n- [SKILL.md:1] A — b.", "report line 12 follows the --- that ends ## Model, tools & listing"),
+        ("No issues found. ✓\n\n---\n\n### MUST FIX\n- [SKILL.md:1] A — b.", "report line 15 is a severity heading"),
+        (
+            "No issues found. ✓\n## Overall verdict\n### SUGGESTIONS\n- [SKILL.md:1] A — b.",
+            "report line 13 is a severity",
+        ),
+        ("## MUST FIX\n- [SKILL.md:1] A — b.", "report line 11 is a severity heading that is not a ### heading"),
+        ("#### SUGGESTIONS\n- [SKILL.md:1] A — b.", "report line 11 is a severity heading that is not a ### heading"),
     ],
 )
 def test_a_line_of_a_bucket_that_is_no_finding_is_refused_by_its_line(section: str, reason: str) -> None:
     with pytest.raises(audit_findings.ReportError, match="^" + reason.replace("\\", "\\\\").replace("(", r"\(")):
         audit_findings.read_report(bucketed(section))
+
+
+@pytest.mark.parametrize(
+    ("text", "number"),
+    [
+        ("# Skill Audit\n\n## Scope\n- [SKILL.md:1] A — b.\n\n" + bucketed("No issues found. ✓"), 4),
+        (
+            bucketed("No issues found. ✓").replace(
+                "## Agent delegation cost", "## Notes\n* [SKILL.md:2] C — d.\n\n## Agent delegation cost"
+            ),
+            8,
+        ),
+    ],
+)
+def test_a_finding_outside_the_bucket_sections_before_the_last_of_them_is_refused(text: str, number: int) -> None:
+    with pytest.raises(audit_findings.ReportError, match=f"^report line {number} is a finding outside the four bucket"):
+        audit_findings.read_report(text)
+
+
+def test_a_line_outside_the_buckets_that_is_not_of_a_findings_form_is_not_read() -> None:
+    scope = "## Scope\n- [SKILL.md:1] names a file with no recommendation\n- Location: skills/demo/SKILL.md\n\n"
+    assert audit_findings.read_report(scope + bucketed("No issues found. ✓")) == []
 
 
 def test_a_report_without_a_bucket_names_each_bucket_it_lacks() -> None:
