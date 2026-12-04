@@ -6469,6 +6469,11 @@ def synthesis_scenario(root: Path, spec: dict[str, Any], skill: str = "review-in
         ),
         ({"expectations": [{**RECOMMENDS, "types": ["rewrite"]}]}, "each of types must be one of new-rule"),
         ({"expectations": [{**RECOMMENDS, "flags": ["F001"]}]}, "each of flags must be a flag ID such as RF-000001"),
+        # Six digits, as the flag store allocates and a record names a flag; a seventh is no flag ID.
+        (
+            {"expectations": [{**RECOMMENDS, "flags": ["RF-0000001"]}]},
+            "each of flags must be a flag ID such as RF-000001",
+        ),
         ({"expectations": [{**RECOMMENDS, "paths": ["../x.md"]}]}, 'path must be a plain relative path, not "../x.md"'),
         ({"expectations": [{**RECOMMENDS, "paths": ["a.md", "a.md"]}]}, "paths name a value twice"),
         (

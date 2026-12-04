@@ -44,7 +44,7 @@ from review_document import specialists_manifest
 from review_documents import document_format
 from review_flags import FlagError, load_store
 from review_io import PersistenceError
-from review_records import LEDGER_ID, source_parts
+from review_records import FLAG_ID, LEDGER_ID, source_parts
 from review_runtime import (
     DOCUMENT_STAGES,
     GENERIC_SPECIALIST,
@@ -93,11 +93,10 @@ TRIGGER = "trigger"
 SYNTHESIS = "synthesis"
 MODES = ("initial", "re-review", SYNTHESIS, TRIGGER)
 # A synthesis scenario: the one skill whose synthesis it judges, the folders of its fixture, which a run copies, and
-# its flag store, and how a flag is named.
+# its flag store. A flag is named as the record and the flag store name it (FLAG_ID).
 SYNTHESIS_SKILL = "review-insights"
 SYNTHESIS_FOLDERS = ("archive", "checkout")
 FLAGS = "flags.json"
-FLAG_ID = re.compile(r"RF-[0-9]{6,}")
 SCENARIO_FIELDS = frozenset({"skill", "mode", "expectations"})
 # The field that marks a scenario known to pass inconsistently on unchanged code, and the runs of it each model gets
 # at least, so its row carries a pass count of several runs where one run could not tell a regression from noise.
