@@ -13,6 +13,11 @@ import cleanup_policy
 from cleanup_policy import PolicyError, Refused, Regenerable, RegenerableFile
 
 SKILL = Path(__file__).resolve().parents[1]
+BRACKET = "holds a bracket; a file name pattern takes only * for any run of characters and ? for any one"
+NOT_A_NAME = "is not a file name; a file is matched by its file name alone, never a path"
+NO_LITERAL = (
+    "is a pattern with no literal part, which would match every file; name a part of the file name besides * ? and ."
+)
 DOTNET = ("*.csproj", "*.vbproj", "*.fsproj")
 
 
@@ -79,15 +84,33 @@ def test_a_directory_entry_never_names_a_file_nor_a_file_entry_a_directory() -> 
         ("../coverage.xml", "is a parent-relative path, which reaches outside the worktree"),
         ("build\\..\\coverage.xml", "is a parent-relative path, which reaches outside the worktree"),
         (".", "names the whole worktree"),
-        ("*.xml", "holds a wildcard; a file is matched by its name as written"),
-        (".coverage.*", "holds a wildcard; a file is matched by its name as written"),
-        ("coverage.[xj]ml", "holds a wildcard; a file is matched by its name as written"),
-        ("coverage.xm?", "holds a wildcard; a file is matched by its name as written"),
-        ("build/coverage.xml", "is not a file name; a file is matched by its file name alone, never a path"),
-        ("build\\coverage.xml", "is not a file name; a file is matched by its file name alone, never a path"),
-        ("coverage.xml/", "is not a file name; a file is matched by its file name alone, never a path"),
-        ("coverage.xml:stream", "is not a file name; a file is matched by its file name alone, never a path"),
+        ("coverage.[xj]ml", BRACKET),
+        ("[", BRACKET),
+        ("*.csproj.user]", BRACKET),
+        ("build/coverage.xml", NOT_A_NAME),
+        ("build\\coverage.xml", NOT_A_NAME),
+        ("coverage.xml/", NOT_A_NAME),
+        ("coverage.xml:stream", NOT_A_NAME),
         (".coverage", "is a shipped entry"),
+        ("*", NO_LITERAL),
+        ("?", NO_LITERAL),
+        ("**", NO_LITERAL),
+        ("*.*", NO_LITERAL),
+        (".*", NO_LITERAL),
+        ("*.", NO_LITERAL),
+        ("?.?", NO_LITERAL),
+        ("..*", NO_LITERAL),
+        ("*..", NO_LITERAL),
+        ("*/*.user", NOT_A_NAME),
+        ("bin/*.user", NOT_A_NAME),
+        ("*\\*.user", NOT_A_NAME),
+        ("*.user/", NOT_A_NAME),
+        ("*.user:stream", NOT_A_NAME),
+        ("/*.user", "is an absolute path; name a file by its file name alone"),
+        ("C:*.user", "is an absolute path; name a file by its file name alone"),
+        ("../*.user", "is a parent-relative path, which reaches outside the worktree"),
+        ("..\\*.user", "is a parent-relative path, which reaches outside the worktree"),
+        ("*/../*.user", "is a parent-relative path, which reaches outside the worktree"),
     ],
 )
 def test_an_added_file_that_could_hold_work_is_refused_with_its_reason_and_not_used(entry: str, reason: str) -> None:
@@ -96,6 +119,52 @@ def test_an_added_file_that_could_hold_work_is_refused_with_its_reason_and_not_u
     assert policy.refused == (), "a refused file is never named among the directories"
     assert policy.added_regenerable_files() == ["coverage.xml"], "the other additions are still used"
     assert policy.regenerable_files == (*cleanup_policy.shipped_files(), RegenerableFile("coverage.xml", added=True))
+
+
+def test_an_added_file_name_pattern_with_a_literal_part_is_used_as_written() -> None:
+    patterns = ("*.csproj.user", "*.feature.cs", "coverage.xm?", ".coverage.*", "?a", "*~", "*.?y")
+    policy = cleanup_policy.configured(regenerable_files=" ".join(patterns))
+    assert policy.refused_files == ()
+    assert policy.added_regenerable_files() == list(patterns)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "name", "matches"),
+    [
+        ("*.csproj.user", "App.csproj.user", True),
+        ("*.csproj.user", ".csproj.user", True),
+        ("*.csproj.user", "App.csproj.user.bak", False),
+        ("*.csproj.user", "App.CSPROJ.USER", False),
+        ("*.csproj.user", "App.Csproj.user", False),
+        ("coverage.xm?", "coverage.xml", True),
+        ("coverage.xm?", "coverage.xm", False),
+        ("coverage.xm?", "coverage.xmll", False),
+        ("coverage.xm?", "COVERAGE.XML", False),
+        ("*.user", "App/x.user", False),
+        ("*.user", "App\\x.user", False),
+        ("?.user", "/.user", False),
+        ("*.user", "x:y.user", False),
+        ("*.user", "C:x.user", False),
+        ("x*", "x/", False),
+        ("*.user", "", False),
+    ],
+)
+def test_an_added_pattern_matches_one_file_name_in_its_letter_case_never_a_path(
+    pattern: str, name: str, matches: bool
+) -> None:
+    (entry,) = [
+        entry for entry in cleanup_policy.configured(regenerable_files=pattern).regenerable_files if entry.added
+    ]
+    assert entry.matches(name) is matches
+
+
+def test_a_shipped_name_matches_only_itself_exactly() -> None:
+    (shipped,) = cleanup_policy.shipped_files()
+    assert shipped.matches(".coverage")
+    for name in (".Coverage", ".COVERAGE", "x.coverage", ".coverage.1", "pkg/.coverage", ""):
+        assert not shipped.matches(name), name
+    assert not RegenerableFile("cov?rage").matches("coverage"), "a shipped name is never read as a pattern"
+    assert not RegenerableFile("*").matches("anything"), "a shipped name is never read as a pattern"
 
 
 def test_an_added_file_name_in_any_letters_digits_and_allowed_punctuation_is_used_as_written() -> None:
@@ -248,6 +317,10 @@ def test_a_shipped_file_may_name_no_regenerable_file(tmp_path: Path) -> None:
             r"\$\.regenerable_files\[0\] build/\.coverage is not a file name",
         ),
         (shipped_document(regenerable_files=["*.xml"]), r"\$\.regenerable_files\[0\] \*\.xml holds a wildcard"),
+        (
+            shipped_document(regenerable_files=["coverage.xm?"]),
+            r"\$\.regenerable_files\[0\] coverage\.xm\? holds a wildcard",
+        ),
         (shipped_document(regenerable_files=[".."]), r"\$\.regenerable_files\[0\] \.\. is a parent-relative path"),
         (shipped_document(regenerable_files=[".coverage", ".coverage"]), "names a file more than once"),
     ],
