@@ -89,7 +89,14 @@ OPTIONAL_FIELDS = {
 }
 LEDGER_KEYS = {"ledger", "flagged", "since_review"}
 REVIEW_DECISIONS = {None, "APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"}
-AI_VERDICTS = {"APPROVED": "Approved", "CHANGES_REQUESTED": "Changes Requested", "INCOMPLETE": "Incomplete"}
+# A review's verdict as the AI Result cell shows it. Approved with flagged is a review whose only blocking findings a
+# flag says are wrong: never a plain approval, nor shown as needing changes.
+AI_VERDICTS = {
+    "APPROVED": "Approved",
+    "APPROVED_WITH_FLAGGED": "Approved with flagged",
+    "CHANGES_REQUESTED": "Changes Requested",
+    "INCOMPLETE": "Incomplete",
+}
 # A row's Status: a decision on the pull request, GitHub's for one the user authored and the user's own for any other.
 DECISION_STATUSES = {"APPROVED": "Approved", "CHANGES_REQUESTED": "Changes Requested"}
 STATUS_DRAFT = "Draft"

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +15,7 @@ from atomic_file import is_read_only
 from executable_locator import absolute_home
 from review_config import validate_repository_identity
 from review_io import ResourceLock, atomic_write_json, read_json, record_present
-from review_records import FINDING_ID
+from review_records import FINDING_ID, FLAG_ID
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader
 
@@ -111,7 +110,7 @@ def _validate_flag_identity(flag: Any, path: str, ids: set[str]) -> None:
     identifier = READ.string(flag["id"], f"{path}.id")
     if identifier in ids:
         raise FlagError("Flag IDs must be unique strings")
-    if not re.fullmatch(r"RF-[0-9]{6}", identifier):
+    if not FLAG_ID.fullmatch(identifier):
         raise FlagError("Flag ID format is invalid")
 
 

@@ -10,14 +10,14 @@ import tempfile
 import unittest
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, override
+from typing import Any, cast, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_review_fixture as review_fixture
 from review_archive import archive_head, commit_record, current_ledger, pull_directory, pull_records, record_paths
 from review_config import verdict_policy
-from review_operation import archive_base, commit_adapter_result, reviewed_head
+from review_operation import ReportInputs, archive_base, commit_adapter_result, reviewed_head
 from review_records import (
     AdapterResult,
     CarriedFinding,
@@ -37,7 +37,9 @@ from review_records import (
     ledger_history,
     ledger_id,
     ledger_summary,
+    payload_hash,
     render_markdown,
+    set_aside_entries,
     source_parts,
     validate_adapter_result,
     validate_record,
@@ -164,6 +166,7 @@ class ArchiveFixture:
         *,
         mode: str = "re-review",
         used: str = "incremental",
+        flags: Sequence[dict[str, Any]] = (),
     ) -> ReviewRecord:
         self.count += 1
         prior = self.prior() if mode == "re-review" else []
@@ -208,6 +211,7 @@ class ArchiveFixture:
             adapter=ADAPTER,
             base=archive_base(*archive_head(self.archive, "example/one", 12)),
             scope=scope,
+            report=ReportInputs(flags=list(flags)),
         )
         return record
 
@@ -820,7 +824,13 @@ def fixture_report(archive: Path, version: int) -> str:
 
 
 def flag(
-    identifier: int, version: int | None, finding_id: str | None, *, number: int = 12, status: str = "open"
+    identifier: int,
+    version: int | None,
+    finding_id: str | None,
+    *,
+    number: int = 12,
+    status: str = "open",
+    category: str = "noise",
 ) -> dict[str, Any]:
     resolved = status == "resolved"
     return {
@@ -832,7 +842,7 @@ def flag(
         "pull_number": number,
         "review_version": version,
         "finding_id": finding_id,
-        "category": "noise",
+        "category": category,
         "body": "The context manager\nreleases the lock.",
         "resolution": "Prompt adjusted." if resolved else None,
     }
@@ -1181,3 +1191,248 @@ class LedgerReportTests(unittest.TestCase):
                 for item in carried_findings(records, flags)
             ],
         )
+
+
+def blocking_must_fix() -> list[LedgerEntry]:
+    """An open must-fix raised in version 1 and judged still present in version 2, beside an open suggestion."""
+    return [
+        entry(1, "F001", "MUST_FIX", "open", 2, [(2, "still_present")]),
+        entry(2, "F001", "SUGGESTION", "open", 2),
+    ]
+
+
+def report_text(archive: Path, version: int) -> str:
+    return record_paths(pull_directory(archive, "example/one", 12), version)[1].read_text(encoding="utf-8")
+
+
+CANDIDATE = (
+    "**Possibly flagged:** RF&#45;000001 marks v1 F001, in the same file with the same headline, as "
+    "false&#45;positive; this finding counts until a flag names it too."
+)
+
+
+class FlaggedVerdictTests(unittest.TestCase):
+    """A flag saying a finding is wrong sets that finding aside from the verdict, through the ledger's lineage only,
+    and the finding stays in the record and the report."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.archive = self.root / "archive"
+
+    def test_a_set_aside_blocking_finding_gives_its_own_verdict_never_a_plain_approval(self) -> None:
+        ledger = blocking_must_fix()
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(ledger, VERDICT_POLICY))
+        self.assertEqual("APPROVED_WITH_FLAGGED", calculate_verdict(ledger, VERDICT_POLICY, set_aside={"v1:F001"}))
+        # Another open must-fix no flag sets aside still requests changes.
+        both = [*ledger, entry(2, "F002", "MUST_FIX", "open", 2)]
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(both, VERDICT_POLICY, set_aside={"v1:F001"}))
+        # A coverage gap is never hidden by a flag.
+        self.assertEqual(
+            "INCOMPLETE", calculate_verdict(ledger, VERDICT_POLICY, ["src/large.cs"], set_aside={"v1:F001"})
+        )
+        # A flagged finding that would not block anyway leaves a plain approval.
+        suggestion = [entry(2, "F001", "SUGGESTION", "open", 2)]
+        self.assertEqual("APPROVED", calculate_verdict(suggestion, VERDICT_POLICY, set_aside={"v2:F001"}))
+        # A set-aside key naming no open entry changes nothing, and neither does one naming a closed entry.
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(ledger, VERDICT_POLICY, set_aside={"v3:F001"}))
+        closed = [entry(1, "F001", "MUST_FIX", "closed", 2, [(2, "addressed")]), *ledger[1:]]
+        self.assertEqual("APPROVED", calculate_verdict(closed, VERDICT_POLICY, set_aside={"v1:F001"}))
+
+    def test_the_should_fix_threshold_counts_only_findings_no_flag_sets_aside(self) -> None:
+        should = [entry(1, f"F00{n}", "SHOULD_FIX", "open", 1) for n in (1, 2, 3)]
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(should, VERDICT_POLICY))
+        self.assertEqual("APPROVED_WITH_FLAGGED", calculate_verdict(should, VERDICT_POLICY, set_aside={"v1:F002"}))
+        lower = verdict_policy({"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 2})
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(should, lower, set_aside={"v1:F002"}))
+
+    def test_only_a_flag_saying_the_finding_is_wrong_sets_an_open_entry_aside(self) -> None:
+        ledger = [*blocking_must_fix(), entry(1, "F002", "SHOULD_FIX", "closed", 2, [(2, "addressed")])]
+        flags = [
+            flag(4, 1, "F001", category="incorrect-claim", status="resolved"),
+            flag(2, 1, "F001", category="false-positive"),
+            flag(3, 1, "F002", category="false-positive"),
+            flag(5, 2, "F001", category="missed"),
+        ]
+        # Open and resolved flags both count, in ID order; a closed entry is never set aside.
+        self.assertEqual({"v1:F001": ["RF-000002", "RF-000004"]}, set_aside_entries(ledger, flags, "Example/One", 12))
+        for category in ("missed", "over-rated", "noise", "False-Positive", "false-positive ", "incorrect claim"):
+            with self.subTest(category=category):
+                only = [flag(1, 1, "F001", category=category)]
+                self.assertEqual({}, set_aside_entries(ledger, only, "example/one", 12))
+        # A flag the lineage ties to no entry sets nothing aside: another pull request, a version or finding the
+        # ledger does not hold, or no finding at all.
+        for unlinked in (
+            flag(1, 1, "F001", number=13, category="false-positive"),
+            flag(1, 2, "F009", category="false-positive"),
+            flag(1, 3, "F001", category="false-positive"),
+            flag(1, None, None, category="false-positive"),
+        ):
+            with self.subTest(unlinked=unlinked):
+                self.assertEqual({}, set_aside_entries(ledger, [unlinked], "example/one", 12))
+        self.assertEqual({}, set_aside_entries(ledger, flags, "example/two", 12))
+
+    def test_a_flag_follows_its_finding_through_the_ledger_to_every_later_review(self) -> None:
+        # The flag names v1 F001; v2 judges it still present and v3 repeats it, so each review sets it aside.
+        flags = [flag(1, 1, "F001", category="false-positive")]
+        records = review_fixture.commit_fixture(self.archive, flags=flags)
+        for record in records:
+            with self.subTest(version=record["review"]["version"]):
+                self.assertEqual("APPROVED_WITH_FLAGGED", record["review"]["verdict"])
+                self.assertEqual({"v1:F001": ["RF-000001"]}, record["review"].get("flagged"))
+                self.assertIs(record, validate_record(record))
+        # Nothing is hidden: the entry stays open in the ledger and in full in the report.
+        self.assertEqual("open", records[2]["ledger"][0]["state"])
+        report = fixture_report(self.archive, 3)
+        self.assertIn("| **Verdict** | APPROVED WITH FLAGGED, 2 open since v1 (1 flagged), 1 addressed |\n", report)
+        self.assertIn(
+            "> **Set aside:** the verdict does not count these open findings, which a flag says are a false positive "
+            "or an incorrect claim; each is still listed below: v1 F001 (RF&#45;000001).\n",
+            report,
+        )
+        self.assertIn("> **Flagged:** RF&#45;000001 (false&#45;positive): The context manager<br>", report)
+
+    def test_a_flag_on_a_repeat_sets_aside_the_entry_holding_it_from_that_review_on(self) -> None:
+        flags = [flag(1, 3, "F001", category="incorrect-claim")]
+        records = review_fixture.commit_fixture(self.archive, flags=flags)
+        self.assertEqual(
+            ["CHANGES_REQUESTED", "CHANGES_REQUESTED", "APPROVED_WITH_FLAGGED"],
+            [record["review"]["verdict"] for record in records],
+        )
+        self.assertEqual([False, False, True], ["flagged" in record["review"] for record in records])
+
+    def test_a_flag_of_another_category_leaves_the_records_as_they_were(self) -> None:
+        unflagged = review_fixture.commit_fixture(self.archive)
+        with tempfile.TemporaryDirectory() as other:
+            flagged = review_fixture.commit_fixture(Path(other), flags=[flag(1, 1, "F001", category="missed")])
+        self.assertEqual(["CHANGES_REQUESTED"] * 3, [record["review"]["verdict"] for record in flagged])
+        # The records' payloads are the same; only the reports, which show the flag, and so their hashes differ.
+        self.assertEqual([payload_hash(record) for record in unflagged], [payload_hash(record) for record in flagged])
+
+    def test_a_finding_matching_a_flagged_one_only_by_text_is_offered_as_a_candidate_and_still_counts(self) -> None:
+        fixture = ArchiveFixture(self.root)
+        fixture.commit([finding("lock", "MUST_FIX")], mode="initial")
+        flags = [flag(1, 1, "F001", category="false-positive")]
+        # Version 2 judges the flagged finding still present and raises, unlinked, one with the same file and the
+        # same headline in other spacing and case, and one with the same headline in another file.
+        record = fixture.commit(
+            [
+                finding("again", "MUST_FIX", line=30, title="problem   LOCK"),
+                finding("elsewhere", "MUST_FIX", line=30, title="Problem lock", path="src/other.cs"),
+            ],
+            [disposition("v1:F001", "still_present")],
+            flags=flags,
+        )
+        self.assertEqual("CHANGES_REQUESTED", record["review"]["verdict"])
+        self.assertEqual({"v1:F001": ["RF-000001"]}, record["review"].get("flagged"))
+        report = report_text(self.archive, 2)
+        self.assertEqual(1, report.count(CANDIDATE), report)
+        block = report[report.index("v2 F001. [Correctness]") :]
+        self.assertIn(CANDIDATE, block[: block.index("</details>")])
+        self.assertEqual(1, report.count("**Set aside:**"))
+
+    def test_a_candidate_is_offered_when_the_flagged_entry_has_closed(self) -> None:
+        fixture = ArchiveFixture(self.root)
+        fixture.commit([finding("lock", "MUST_FIX")], mode="initial")
+        record = fixture.commit(
+            [finding("again", "MUST_FIX", line=30, title="Problem lock")],
+            [disposition("v1:F001", "superseded")],
+            flags=[flag(1, 1, "F001", category="false-positive")],
+        )
+        self.assertEqual("CHANGES_REQUESTED", record["review"]["verdict"])
+        self.assertNotIn("flagged", record["review"])
+        report = report_text(self.archive, 2)
+        self.assertIn(CANDIDATE, report)
+        self.assertNotIn("**Set aside:**", report)
+
+    def test_a_finding_without_a_title_is_matched_by_its_body_s_first_line_and_offered_once(self) -> None:
+        fixture = ArchiveFixture(self.root)
+        untitled = {key: value for key, value in finding("lock", "MUST_FIX").items() if key != "title"}
+        fixture.commit([{**untitled, "body": "The lock leaks.\nOn every path."}], mode="initial")
+        # Version 2 raises the same first line twice, the second a repeat of the first: one entry, offered once.
+        again = {**untitled, "candidate_key": "again", "line": 30, "body": " The  LOCK leaks.\nElsewhere."}
+        record = fixture.commit(
+            [again, {**again, "candidate_key": "twice", "line": 40, "repeats": "again"}],
+            [disposition("v1:F001", "superseded")],
+            flags=[flag(1, 1, "F001", category="false-positive")],
+        )
+        self.assertEqual(["v1:F001", "v2:F001"], [ledger_id(item["version"], item["id"]) for item in record["ledger"]])
+        self.assertEqual(1, report_text(self.archive, 2).count(CANDIDATE))
+        # A first line that differs offers nothing.
+        with tempfile.TemporaryDirectory() as other:
+            elsewhere = ArchiveFixture(Path(other))
+            elsewhere.commit([{**untitled, "body": "The lock leaks.\nOn every path."}], mode="initial")
+            elsewhere.commit(
+                [{**again, "body": "The lock leaks twice.\nOn every path."}],
+                [disposition("v1:F001", "superseded")],
+                flags=[flag(1, 1, "F001", category="false-positive")],
+            )
+            self.assertNotIn("Possibly flagged", report_text(elsewhere.archive, 2))
+
+    def test_a_flag_of_another_category_offers_no_candidate(self) -> None:
+        fixture = ArchiveFixture(self.root)
+        fixture.commit([finding("lock", "MUST_FIX")], mode="initial")
+        fixture.commit(
+            [finding("again", "MUST_FIX", line=30, title="Problem lock")],
+            [disposition("v1:F001", "superseded")],
+            flags=[flag(1, 1, "F001", category="missed")],
+        )
+        self.assertNotIn("Possibly flagged", report_text(self.archive, 2))
+
+    def test_a_record_s_set_aside_findings_are_validated(self) -> None:
+        records = review_fixture.commit_fixture(self.archive, flags=[flag(1, 1, "F001", category="false-positive")])
+        cases: list[tuple[Any, str]] = [
+            (None, "^An APPROVED_WITH_FLAGGED review must list the findings flags set aside$"),
+            ({}, "^Review flagged names no entry; a review that sets none aside leaves it out$"),
+            ({"v3:F009": ["RF-000001"]}, "^Review flagged names v3:F009, which is not an open entry of its ledger$"),
+            ({"v1:F002": ["RF-000001"]}, "^Review flagged names v1:F002, which is not an open entry of its ledger$"),
+            ({"v1:F001": []}, "^Review flagged names v1:F001 with no flag$"),
+            ({"v1:F001": ["RF-1"]}, "^Review flagged names v1:F001 with a flag ID that is not one: 'RF-1'$"),
+            ({"v1:F001": [7]}, "^Review flagged names v1:F001 with a flag ID that is not one: 7$"),
+            (
+                {"v1:F001": ["RF-000002", "RF-000001"]},
+                "^Review flagged names v1:F001 with flag IDs out of order or repeated$",
+            ),
+            (
+                {"v1:F001": ["RF-000001", "RF-000001"]},
+                "^Review flagged names v1:F001 with flag IDs out of order or repeated$",
+            ),
+            (["v1:F001"], field_pattern("record.review.flagged", "an object", "an array")),
+            (
+                {"v1:F001": "RF-000001"},
+                field_pattern("record.review.flagged.v1:F001", "an array", 'string "RF-000001"'),
+            ),
+        ]
+        for value, message in cases:
+            with self.subTest(message=message):
+                changed = copy.deepcopy(records[2])
+                review = cast(dict[str, Any], changed["review"])
+                if value is None:
+                    del review["flagged"]
+                else:
+                    review["flagged"] = value
+                with self.assertRaisesRegex(RecordError, message):
+                    validate_record(changed)
+        # An open suggestion may be set aside beside a must-fix.
+        accepted = copy.deepcopy(records[2])
+        accepted["review"]["flagged"] = {"v1:F001": ["RF-000001"], "v3:F002": ["RF-000007"]}
+        self.assertIs(accepted, validate_record(accepted))
+        # A record that sets findings aside is written at version 3; a version 2 record, written before flags could,
+        # holds neither the field nor the verdict.
+        self.assertEqual([3, 3, 3], [record["schema_version"] for record in records])
+        earlier = copy.deepcopy(records[2])
+        earlier["schema_version"] = 2
+        with self.assertRaisesRegex(RecordError, "flagged"):
+            validate_record(earlier)
+        del cast(dict[str, Any], earlier["review"])["flagged"]
+        with self.assertRaisesRegex(RecordError, "^An APPROVED_WITH_FLAGGED review must list the findings flags"):
+            validate_record(earlier)
+        earlier["review"]["verdict"] = "CHANGES_REQUESTED"
+        self.assertIs(earlier, validate_record(earlier))
+        # A record without a ledger, as one written before ledgers, can set nothing aside.
+        legacy = copy.deepcopy(records[0])
+        del cast(dict[str, Any], legacy)["ledger"]
+        with self.assertRaisesRegex(RecordError, "^Review flagged entries need a ledger$"):
+            validate_record(legacy)

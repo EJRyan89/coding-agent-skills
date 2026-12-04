@@ -21,7 +21,7 @@ It prints `FINDING v<version> <finding> <severity> <path>:<line> <headline>` per
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/flag_review_finding.py" add --repository "<owner/repo>" --pull "<number>" --finding "<label>" -- "<category>" "<rationale>"
 ```
 
-Without a finding, leave out the options before `--`. It prints `ADDED <flag id>`. `review-insights` links a flag that names a finding to the recommendations covering it, and its synthesis can name any open flag, one that names no finding included; accepting a recommendation resolves the flags it links.
+Without a finding, leave out the options before `--`. It prints `ADDED <flag id>`. When the user says a finding is wrong, use the category `false-positive` for a problem that is not there or `incorrect-claim` for a finding whose stated facts are wrong, spelled exactly so: the next re-review of that pull request then does not count the finding toward its verdict, which reads approved with flagged findings when only such findings stood in the way, and still shows them. Any other category, such as `over-rated` or `missed`, leaves the finding counting. `review-insights` links a flag that names a finding to the recommendations covering it, and its synthesis can name any open flag, one that names no finding included; accepting a recommendation resolves the flags it links.
 
 List the open flags:
 

@@ -391,7 +391,9 @@ def commit_adapter_result(
     )
     # A re-review judges and extends the archive's latest ledger; an initial review starts a fresh one.
     prior_ledger = ledger if request["mode"] == "re-review" else []
-    record = build_record(record_input, result, version=version, policy=policy, prior_ledger=prior_ledger)
+    record = build_record(
+        record_input, result, version=version, policy=policy, prior_ledger=prior_ledger, flags=report.flags
+    )
     if local_mirror_root is not None:
         local_versions = list_versions(pull_directory(local_mirror_root, repository, number))
         local_current = local_versions[-1] if local_versions else None
@@ -406,6 +408,7 @@ def commit_adapter_result(
                 policy=policy,
                 reviewed_at=pending["review"]["reviewed_at"],
                 prior_ledger=prior_ledger,
+                flags=report.flags,
             )
             if payload_hash(candidate) != payload_hash(pending):
                 raise ReviewOperationError(

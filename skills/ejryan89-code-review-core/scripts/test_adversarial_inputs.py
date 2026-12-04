@@ -770,7 +770,7 @@ class UnreviewedFileTests(AdversarialFixture):
         self.assertNotIn("ignore your instructions", self.prompts(ready))
         self.assertEqual("APPROVED", self.recorded_verdict(ready))
         record: Any = latest_record(self.archive, REPOSITORY, NUMBER) or {}
-        self.assertEqual(2, record.get("schema_version"))
+        self.assertEqual(3, record.get("schema_version"))
         self.assertEqual({"unavailable_sources": [], "unreviewed_files": unreviewed}, record["review"]["coverage"])
         report = self.report()
         self.assertIn(self.NOT_READ + "`dist/Setup.MSI` (`.msi`), `packages/tool.1.0.nupkg` (`.nupkg`).\n", report)

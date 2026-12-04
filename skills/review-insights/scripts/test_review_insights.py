@@ -606,7 +606,7 @@ class ReportTests(InsightFixture):
         older["schema_version"] = 1  # written before unreviewed files were recorded
         commit_record(self.archive, "owner/repo", 7, older, expected_latest_version=None)
         newer = record("owner/other", 3, ["Correctness"])
-        self.assertEqual(2, newer["schema_version"])
+        self.assertEqual(3, newer["schema_version"])
         newer["review"]["coverage"] = {"unavailable_sources": [], "unreviewed_files": {"dist/Setup.MSI": ".msi"}}
         commit_record(self.archive, "owner/other", 3, newer, expected_latest_version=None)
         json_path, lines = self.report()

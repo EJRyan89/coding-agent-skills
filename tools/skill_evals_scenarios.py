@@ -56,6 +56,7 @@ from review_specialists import diff_block_sides, ignores_uncovered, parse_unifie
 from review_synthesis import TYPES as RECOMMENDATION_TYPES
 from review_vocabularies import DISPOSITIONS as RECORD_DISPOSITIONS
 from review_vocabularies import SEVERITY_RANK
+from review_vocabularies import VERDICTS as RECORD_VERDICTS
 from suite_names import is_suite_name
 
 from deployer import fsops
@@ -83,9 +84,10 @@ PLATFORM_ALLOWED = {
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SCENARIO_ROOT = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals"
 # The record's own vocabulary, from ejryan89-code-review-core's record module, in a stable order for messages:
-# severities from the lowest rank, dispositions alphabetically.
+# severities from the lowest rank, dispositions alphabetically. A review scenario's run holds no flag store, so no flag
+# sets a finding aside and no review there reaches APPROVED_WITH_FLAGGED.
 SEVERITIES = tuple(sorted(SEVERITY_RANK, key=SEVERITY_RANK.__getitem__))
-VERDICTS = ("APPROVED", "CHANGES_REQUESTED", "INCOMPLETE")
+VERDICTS = tuple(verdict for verdict in RECORD_VERDICTS if verdict != "APPROVED_WITH_FLAGGED")
 DISPOSITIONS = tuple(sorted(RECORD_DISPOSITIONS))
 TRIGGER = "trigger"
 SYNTHESIS = "synthesis"

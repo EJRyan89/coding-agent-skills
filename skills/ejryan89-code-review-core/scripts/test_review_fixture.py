@@ -197,6 +197,7 @@ def commit_fixture(
             policy=POLICY,
             reviewed_at=f"2026-10-0{version}T09:30:00+00:00",
             prior_ledger=prior_ledger,
+            flags=flags,
         )
         _, _, saved = commit_record(
             archive,

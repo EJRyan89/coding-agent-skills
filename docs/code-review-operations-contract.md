@@ -511,7 +511,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `schema_version` | integer | yes | One of `1`, or `2`. A review writes `2`; a `1` record, written before unreviewed files were recorded, is still read, and has no `review.coverage.unreviewed_files`. |
+| `schema_version` | integer | yes | One of `1`, `2`, or `3`. A review writes `3`; a `1` record, written before unreviewed files were recorded, is still read, and has no `review.coverage.unreviewed_files`; a `2` record, written before flags could set a finding aside, is still read, and has no `review.flagged` and no `APPROVED_WITH_FLAGGED` verdict. |
 | `repository` | string | yes | The `owner/repo` identity. |
 | `pull_request` | object | yes | The pull request reviewed. |
 | `review` | object | yes | This review version. |
@@ -547,7 +547,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 | `mode` | string | yes | One of `initial` or `re-review`. |
 | `reviewed_at` | string | yes | When it was recorded, as an ISO 8601 time. |
 | `summary` | string | yes | The reviewer's summary. |
-| `verdict` | string | yes | One of `APPROVED`, `CHANGES_REQUESTED`, or `INCOMPLETE`. `INCOMPLETE` needs `coverage.unavailable_sources`. |
+| `verdict` | string | yes | One of `APPROVED`, `APPROVED_WITH_FLAGGED`, `CHANGES_REQUESTED`, or `INCOMPLETE`. `INCOMPLETE` needs `coverage.unavailable_sources`, and `APPROVED_WITH_FLAGGED` needs `flagged`. |
 | `counts` | object | yes | Keyed by severity: `MUST_FIX`, `SHOULD_FIX`, and `SUGGESTION`, each the number of this review's findings of that severity. |
 | `adapter` | object | yes | The reviewer that produced it. |
 | `coverage` | object | no | Changed files no reviewer saw in full. Present only when one of its lists or objects is not empty. |
@@ -556,6 +556,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 | `scope` | object | no | A re-review's scope. Only a re-review has one; absent from older records. |
 | `dispatch` | string | no | One of `subagents`, `copilot-host`, or `inline`. How the reviewers were worked: as subagents (or by a Claude Code Workflow), by the bounded Copilot CLI host, or inline by the orchestrating session. Absent from older records. |
 | `snapshot` | object | no | The [source snapshot](#source-snapshot-measured-recordreviewsnapshot) the reviewers read: where it came from, how large it was, and how long `prepare` took around it. Absent from older records. |
+| `flagged` | object | no | The open ledger entries the verdict set aside, keyed by ledger ID, such as `v1:F001`, each an array of the IDs of the flags that set it aside, such as `RF-000001`, distinct and in order. A flag sets an entry aside when it names the finding that opened the entry or one of its repeats, and its category is `false-positive` or `incorrect-claim`, exactly. Each key names an open entry of this record's `ledger`, so a record without one has none. Not empty; absent when the verdict set nothing aside, and never in a record whose `schema_version` is below `3`. |
 
 #### Review coverage (`record.review.coverage`)
 
@@ -1015,7 +1016,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `severity_drift` | array | yes | The strongest groups and ledger entries whose findings carry more than one severity: the most severities first, then the most findings. |
-| `verdict_flips` | array | yes | The strongest pairs of consecutive reviews of one head commit whose verdicts differ: a flip between `APPROVED` and `CHANGES_REQUESTED` first, then the most findings that differ. |
+| `verdict_flips` | array | yes | The strongest pairs of consecutive reviews of one head commit whose verdicts differ, reading `APPROVED_WITH_FLAGGED` as the `CHANGES_REQUESTED` its reviewers reached: a flip between approval and requested changes first, then the most findings that differ. |
 | `reviewer_disagreements` | array | yes | The strongest places where reviewers that share no source gave one head commit's findings different severities: the widest spread of severities first, then the most findings. |
 | `guidance_overlaps` | array | yes | The strongest candidate pairs of rules from two guidance files that conflict or repeat each other: conflicts first, then the most similar. |
 | `unsupplied_references` | array | yes | The first Markdown files a reviewer's guidance names that the reviewer is not given. |
