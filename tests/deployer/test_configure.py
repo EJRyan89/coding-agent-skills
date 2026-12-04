@@ -279,7 +279,8 @@ class ConfigureTests(DeployerTestCase):
         self.make_source_json()
         self.repos.mkdir()
         result = self.configure(
-            stdin=f"{forward(self.repos)}\n\n.venv .tox=tox.ini,setup.cfg *.csproj\ncoverage.xml .DS_Store\n"
+            stdin=f"{forward(self.repos)}\n\n.venv .tox=tox.ini,setup.cfg *.csproj\n"
+            "coverage.xml .DS_Store *.csproj.user build?.log\n"
             "hotfix/ support/\n"
         )
         self.assertEqual(0, result.code, result.output)
@@ -292,8 +293,9 @@ class ConfigureTests(DeployerTestCase):
         )
         self.assertIn(
             "REPO_CLEANUP_REGENERABLE_FILES: ignored files repo-cleanup may delete with a worktree, besides the ones "
-            "it ships with, separated by spaces: each a file name, matched exactly in any folder, such as coverage.xml "
-            ".DS_Store\n  Value (Enter for none, Ctrl+C cancels): ",
+            "it ships with, separated by spaces: each a file name, matched in its letter case in any folder, where * "
+            "matches any run of characters and ? any one, with a part besides them and dots, such as coverage.xml "
+            ".DS_Store *.csproj.user\n  Value (Enter for none, Ctrl+C cancels): ",
             result.output,
         )
         self.assertIn(
@@ -304,14 +306,15 @@ class ConfigureTests(DeployerTestCase):
         self.assertEqual(
             f"_source_id=test/skills\nREPOS_ROOT={forward(self.repos)}\nUPDATE_CHANNEL=release\n"
             "REPO_CLEANUP_REGENERABLE=.venv .tox=tox.ini,setup.cfg *.csproj\n"
-            "REPO_CLEANUP_REGENERABLE_FILES=coverage.xml .DS_Store\nREPO_CLEANUP_PROTECTED=hotfix/ support/\n".encode(),
+            "REPO_CLEANUP_REGENERABLE_FILES=coverage.xml .DS_Store *.csproj.user build?.log\n"
+            "REPO_CLEANUP_PROTECTED=hotfix/ support/\n".encode(),
             self.config_file().read_bytes(),
         )
         # Enter keeps each on a rerun; the script, not the configuration, refuses an entry that could hold work.
         result = self.configure(stdin="\n\n\n\n\n\n")
         self.assertEqual(0, result.code, result.output)
         self.assertIn("  Current: .venv .tox=tox.ini,setup.cfg *.csproj\n", result.output)
-        self.assertIn("  Current: coverage.xml .DS_Store\n", result.output)
+        self.assertIn("  Current: coverage.xml .DS_Store *.csproj.user build?.log\n", result.output)
         self.assertIn("REPO_CLEANUP_PROTECTED=hotfix/ support/\n", self.config_file().read_text(encoding="utf-8"))
 
     def test_a_lone_dash_clears_a_repo_cleanup_list_already_set_and_the_prompt_says_so(self) -> None:
@@ -358,8 +361,16 @@ class ConfigureTests(DeployerTestCase):
                 "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character '/' at position 5",
             ),
             (
-                "\n\n\n*.xml\n\n",
-                "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character '*' at position 0",
+                "\n\n\n[ab].xml\n\n",
+                "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character '[' at position 0",
+            ),
+            (
+                "\n\n\n*.xm]\n\n",
+                "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character ']' at position 4",
+            ),
+            (
+                "\n\n\n*.xml:x\n\n",
+                "ERROR: Config key REPO_CLEANUP_REGENERABLE_FILES contains disallowed character ':' at position 5",
             ),
             (
                 "\n\n\nbuild\\coverage.xml\n\n",

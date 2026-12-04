@@ -91,7 +91,11 @@ class RegenerableHelpTests(CleanupTestCase):
         text = " ".join(output.getvalue().split())
         self.assertIn("each <directory> or <directory>=<project file>,<project file>", text)
         self.assertIn("--regenerable-files REGENERABLE_FILES regenerable files to add to the shipped list", text)
-        self.assertIn("each a file name matched exactly", text)
+        self.assertIn(
+            "each a file name, or a file name pattern where * matches any run of characters and ? any one, matched in "
+            "its letter case",
+            text,
+        )
         (entry,) = cleanup_policy.configured(".tox=tox.ini,setup.cfg").added_regenerable()
         self.assertEqual(".tox=tox.ini,setup.cfg", entry, "the form the help shows is read as one entry with projects")
 
@@ -200,9 +204,8 @@ class AddedRegenerableTests(WorktreeTestCase):
         self.assertTrue((path / "cache" / "data.bin").is_file())
 
 
-class RegenerableFileTests(WorktreeTestCase):
-    """A regenerable file lets a worktree go only as a plain, untracked file its exact name names; anything else Git
-    ignores keeps the worktree."""
+class KeptWorktreeCase(WorktreeTestCase):
+    """A worktree a test expects kept for its ignored paths."""
 
     def kept(self, name: str, path: Path, *ignored: str) -> None:
         removed, events, _ = self.remove(name)
@@ -220,6 +223,11 @@ class RegenerableFileTests(WorktreeTestCase):
         )
         self.assertTrue(path.is_dir())
         self.assertIsNotNone(self.tip(name))
+
+
+class RegenerableFileTests(KeptWorktreeCase):
+    """A regenerable file lets a worktree go only as a plain, untracked file its exact name names; anything else Git
+    ignores keeps the worktree."""
 
     def test_a_worktree_whose_only_ignored_path_is_the_shipped_file_goes_and_names_it(self) -> None:
         self.ignore(".coverage")
@@ -354,7 +362,7 @@ class RegenerableFileTests(WorktreeTestCase):
         self.fill(path, "coverage.xml")
         self.kept("report", path, "coverage.xml")
         for policy in (
-            {"regenerable_files": "*.xml"},
+            {"regenerable_files": "*"},
             {"regenerable_files": "./coverage.xml"},
             {"regenerable_files": "../coverage.xml"},
             {"regenerable_files": "coverage.xml/"},
@@ -390,6 +398,126 @@ class RegenerableFileTests(WorktreeTestCase):
             ],
             lines,
             "a refused file alone adds nothing to the defaults",
+        )
+
+
+class RegenerableFilePatternTests(KeptWorktreeCase):
+    """An added file name pattern lets a worktree go only where every file it matches is one an exact name would
+    count; anything else it reaches keeps the worktree."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.plan["policy"] = {"regenerable": "", "protected": "", "regenerable_files": "*.csproj.user"}
+
+    def test_a_pattern_lets_a_worktree_go_and_the_removal_and_summary_name_every_file_it_matched(self) -> None:
+        self.ignore("*.user", "__pycache__/")
+        path = self.add("projects")
+        matched = [f"{name}/{name}.csproj.user" for name in ("App", "Core", "Data", "Lib", "Tests", "Web")]
+        self.fill(path, *matched, ".csproj.user", "App/__pycache__/a.pyc")
+        removed, events, _ = self.remove("projects")
+        self.assertEqual(rc.Removal(removed=True, refused=False), removed)
+        every = [".csproj.user", "App/App.csproj.user", "App/__pycache__/", *matched[1:]]
+        disposed = f"deleted 8 regenerable paths: {', '.join(every)}"
+        self.assertEqual([["REMOVED", str(path), "projects", disposed], ["DELETED", "projects"]], events)
+        summarized = {**self.plan, "branches": [], "worktrees": [], "fastforward_skipped": []}
+        self.assertEqual([f"{path} (projects; {disposed})"], rc.summary_items(summarized)["Worktrees removed"])
+        self.assertFalse(path.exists())
+
+    def test_a_question_mark_matches_one_character(self) -> None:
+        self.ignore("*.log")
+        self.plan["policy"] = {"regenerable": "", "protected": "", "regenerable_files": "build?.log"}
+        path = self.add("logs")
+        self.fill(path, "build1.log", "sub/build2.log")
+        removed, events, _ = self.remove("logs")
+        self.assertEqual(rc.Removal(removed=True, refused=False), removed)
+        self.assertEqual(
+            ["REMOVED", str(path), "logs", "deleted 2 regenerable paths: build1.log, sub/build2.log"], events[0]
+        )
+        self.plan["events"].clear()
+        path = self.add("longer")
+        self.fill(path, "build12.log")
+        self.kept("longer", path, "build12.log")
+
+    def test_a_pattern_matches_in_its_letter_case_only(self) -> None:
+        self.ignore("*.USER", "*.User")
+        for index, name in enumerate(("App.CSPROJ.USER", "App.csproj.User")):
+            with self.subTest(name=name):
+                self.plan["events"].clear()
+                path = self.add(f"case{index}")
+                self.fill(path, name)
+                self.kept(f"case{index}", path, name)
+
+    def test_a_directory_a_pattern_matches_keeps_the_worktree(self) -> None:
+        self.ignore("*.csproj.user/", "out*/")
+        self.plan["policy"] = {"regenerable": "", "protected": "", "regenerable_files": "*.csproj.user out*"}
+        path = self.add("folder")
+        self.fill(path, "App.csproj.user/data", "output/App.csproj.user")
+        self.kept("folder", path, "App.csproj.user/", "output/")
+        self.assertTrue((path / "output" / "App.csproj.user").is_file())
+
+    def test_a_pattern_never_matches_through_a_folder(self) -> None:
+        path = self.add("through")
+        (path / "App.csproj.user").mkdir()
+        (path / "App.csproj.user" / "notes.txt").write_text("work", encoding="utf-8")
+        policy = cleanup_policy.configured(regenerable_files="*.csproj.user *.txt")
+        for listed in ("App.csproj.user/", "App.csproj.user", "App.csproj.user/notes.txt/"):
+            with self.subTest(listed=listed):
+                self.assertFalse(rc.regenerable_file(rc.Services(), str(path), listed, policy))
+        self.assertTrue(rc.regenerable_file(rc.Services(), str(path), "App.csproj.user/notes.txt", policy))
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a file link needs a privilege Windows does not grant")
+    def test_a_link_a_pattern_matches_keeps_the_worktree_and_what_it_leads_to(self) -> None:
+        self.ignore("*.user")
+        outside = self.root / "outside.dat"
+        outside.write_text("work", encoding="utf-8")
+        path = self.add("linked")
+        (path / "App.csproj.user").symlink_to(outside)
+        self.kept("linked", path, "App.csproj.user")
+        self.assertEqual("work", outside.read_text(encoding="utf-8"))
+
+    def test_a_file_a_pattern_matches_through_a_linked_folder_does_not_count(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "App.csproj.user").write_text("work", encoding="utf-8")
+        path = self.add("through")
+        link_folder(outside, path / "App")
+        policy = cleanup_policy.configured(regenerable_files="*.csproj.user")
+        self.assertFalse(rc.regenerable_file(rc.Services(), str(path), "App/App.csproj.user", policy))
+        self.assertEqual((set(), {}), rc.regenerable_under(rc.Services(), str(path), ["App/App.csproj.user"], policy))
+        self.assertTrue((outside / "App.csproj.user").is_file())
+
+    def test_a_tracked_file_a_pattern_matches_does_not_count_even_when_listed_as_ignored(self) -> None:
+        (self.repo / "App.csproj.user").write_text("tracked", encoding="utf-8")
+        git(self.repo, "add", "App.csproj.user")
+        git(self.repo, "commit", "--quiet", "-m", "tracked settings")
+        path = self.add("tracked")
+        policy = cleanup_policy.configured(regenerable_files="*.csproj.user")
+        self.assertTrue((path / "App.csproj.user").is_file())
+        self.assertFalse(rc.regenerable_file(rc.Services(), str(path), "App.csproj.user", policy))
+        self.assertEqual((set(), {}), rc.regenerable_under(rc.Services(), str(path), ["App.csproj.user"], policy))
+
+    def test_a_refused_pattern_never_lets_a_worktree_go(self) -> None:
+        self.ignore("*.user")
+        path = self.add("refused")
+        self.fill(path, "App.csproj.user")
+        for files in ("*", "*.*", ".*", "?", "*/*.user", "App/*.user", "../*.user", "[A]*.user", "*.user:x"):
+            with self.subTest(files=files):
+                self.plan["events"].clear()
+                self.plan["policy"] = {"regenerable": "", "protected": "", "regenerable_files": files}
+                self.kept("refused", path, "App.csproj.user")
+        self.assertTrue((path / "App.csproj.user").is_file())
+
+    def test_the_lists_name_an_added_pattern_as_written_and_a_refused_one_with_its_reason(self) -> None:
+        lines = rc.policy_lines(cleanup_policy.configured(regenerable_files="*.csproj.user *.*"))
+        self.assertEqual(
+            [
+                f"POLICY\tdefaults+additions\t{cleanup_policy.POLICY_FILE.as_posix()}",
+                "ADDED\tregenerable-files\t*.csproj.user",
+                "REFUSED_ENTRY\tregenerable-files\t*.*\tis a pattern with no literal part, which would match every "
+                "file; name a part of the file name besides * ? and .",
+            ],
+            lines,
         )
 
 
@@ -457,7 +585,7 @@ class PolicyLinesTests(Fixture):
             "--regenerable",
             ".venv ../cache bin .tox=tox.ini",
             "--regenerable-files",
-            "coverage.xml *.xml",
+            "coverage.xml * *.csproj.user",
             "--protected",
             "hotfix/ Release/",
         )
@@ -467,17 +595,19 @@ class PolicyLinesTests(Fixture):
             "ADDED\tregenerable\t.venv",
             "ADDED\tregenerable\t.tox=tox.ini",
             "ADDED\tregenerable-files\tcoverage.xml",
+            "ADDED\tregenerable-files\t*.csproj.user",
             "ADDED\tprotected\thotfix/",
             "REFUSED_ENTRY\tregenerable\t../cache\tis a parent-relative path, which reaches outside the worktree",
             "REFUSED_ENTRY\tregenerable\tbin\tis a shipped entry; an addition cannot change the project files it needs",
-            "REFUSED_ENTRY\tregenerable-files\t*.xml\tholds a wildcard; a file is matched by its name as written",
+            "REFUSED_ENTRY\tregenerable-files\t*\tis a pattern with no literal part, which would match every file; "
+            "name a part of the file name besides * ? and .",
         ]
-        self.assertEqual(used, lines[1:9])
+        self.assertEqual(used, lines[1:10])
         self.assertEqual(
             {
                 "regenerable": ".venv ../cache bin .tox=tox.ini",
                 "protected": "hotfix/ Release/",
-                "regenerable_files": "coverage.xml *.xml",
+                "regenerable_files": "coverage.xml * *.csproj.user",
             },
             rc.load_plan(self.plan_file)["policy"],
         )

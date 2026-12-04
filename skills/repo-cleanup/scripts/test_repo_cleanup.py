@@ -2111,7 +2111,7 @@ class RemoveWorktreeTests(WorktreeTestCase):
                     str(path),
                     "cached",
                     "deleted 6 regenerable paths: .mypy_cache/, .pytest_cache/, .ruff_cache/, __pycache__/, "
-                    "node_modules/.cache/, and 1 more",
+                    "node_modules/.cache/, pkg/__pycache__/",
                 ],
                 ["DELETED", "cached"],
             ],

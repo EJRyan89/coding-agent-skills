@@ -32,7 +32,7 @@ CONFIGURED_VARIABLES: dict[str, str] = {
     "REPOS_ROOT": ALLOW_PATH,
     "UPDATE_CHANNEL": "[a-z]",
     "REPO_CLEANUP_REGENERABLE": "[A-Za-z0-9 ._*=,/-]",
-    "REPO_CLEANUP_REGENERABLE_FILES": "[A-Za-z0-9 ._-]",
+    "REPO_CLEANUP_REGENERABLE_FILES": "[A-Za-z0-9 ._*?-]",
     "REPO_CLEANUP_PROTECTED": "[A-Za-z0-9 ._/-]",
 }
 DIRECTORY_VARIABLES = ("REPOS_ROOT",)
@@ -50,7 +50,8 @@ PROMPTS: dict[str, str] = {
     "ships with, separated by spaces: a directory, or a directory, an equals sign, and the project files one of which "
     "must sit beside it, such as .venv .tox=tox.ini,setup.cfg",
     "REPO_CLEANUP_REGENERABLE_FILES": "ignored files repo-cleanup may delete with a worktree, besides the ones it "
-    "ships with, separated by spaces: each a file name, matched exactly in any folder, such as coverage.xml .DS_Store",
+    "ships with, separated by spaces: each a file name, matched in its letter case in any folder, where * matches any "
+    "run of characters and ? any one, with a part besides them and dots, such as coverage.xml .DS_Store *.csproj.user",
     "REPO_CLEANUP_PROTECTED": "branch prefixes repo-cleanup never deletes, besides the ones it ships with, separated "
     "by spaces, such as hotfix/ support/",
 }
