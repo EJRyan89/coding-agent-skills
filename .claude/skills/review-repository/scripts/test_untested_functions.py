@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import difflib
 import json
@@ -436,6 +437,28 @@ class ConditionTests(unittest.TestCase):
             "function days_old, added lines 3, hunk @@ -1,4 +1,4 @@, tests of its file tests/test_report.py\n", written
         )
 
+    def test_a_powershell_comment_or_header_is_read_only_after_the_blanks_pwsh_skips(self) -> None:
+        # pwsh reads a `#` or a `function` after a file, group, record, or unit separator as part of a word, so the
+        # line runs: `\x1c#x; Invoke-Helper` calls Invoke-Helper, and `\x1cfunction Get-Gone {` defines nothing.
+        powershell = "function Invoke-Helper {\n    1\n}\n"
+        before = {"tools/helper.ps1": powershell}
+        after = {"tools/helper.ps1": powershell.replace("1", "2")}
+        test = {"tests/test-helper.ps1": ". ./tools/helper.ps1\n\x1c#x; Invoke-Helper\n"}
+        self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition({**before, **test}, {**after, **test}))
+        # After a tab and a no-break space, both blanks pwsh skips, the line is a comment, which names nothing.
+        test = {"tests/test-helper.ps1": ". ./tools/helper.ps1\n\t\xa0# Invoke-Helper\n"}
+        code, out, written = self.run_condition({**before, **test}, {**after, **test})
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertTrue(written.startswith("UNTESTED tools/helper.ps1:1 function Invoke-Helper, added lines 2, "))
+        # Removed lines holding `\x1ffunction Get-Gone` remove no definition: they were the body of the one around them.
+        # (U+001F, since str.splitlines, which diff_of reads with, breaks a line at U+001C to U+001E and git does not.)
+        outer = "function Get-Outer {\n    1\n\x1ffunction Get-Gone {\n    2\n}\n}\n"
+        before = {"tools/outer.ps1": outer}
+        after = {"tools/outer.ps1": outer.replace("\x1ffunction Get-Gone {\n    2\n}\n", "")}
+        code, out, written = self.run_condition(before, after)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertTrue(written.startswith("UNTESTED tools/outer.ps1:1 function Get-Outer, added lines none "), written)
+
     def test_a_bash_function_spans_the_lines_bash_reads_it_over(self) -> None:
         # A brace in a quoted string ends nothing, and a header-shaped line in a here-document's body defines nothing.
         script = "#!/usr/bin/env bash\nf() {\n  echo \"}\" # }\n  git push\n}\ncat <<'EOF'\nk() {\n  text\nEOF\n"
@@ -708,13 +731,39 @@ class ConditionTests(unittest.TestCase):
             self.output.read_bytes().decode("utf-8"),
         )
 
-    def test_a_changed_script_the_snapshot_holds_is_read_even_when_its_manifest_records_it_excluded(self) -> None:
-        manifest = json.dumps({"excluded_paths": {"app/service.py": "agent-instruction"}})
-        before = {"app/service.py": SERVICE, "source-snapshot.json": manifest}
-        after = {"app/service.py": SERVICE.replace("sum(values)", "sum(values) or 0"), "source-snapshot.json": manifest}
-        code, out, written = self.run_condition(before, after)
-        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
-        self.assertTrue(written.startswith("UNTESTED app/service.py:4 function total, added lines 5, "), written)
+    def test_a_changed_script_its_manifest_records_excluded_is_withheld_though_a_file_answers_at_its_path(self) -> None:
+        # The snapshot keeps the first spelling of a case-colliding path and leaves the other out as name-collision; on
+        # a case-insensitive file system the kept file answers at the left-out path. Its bytes are another file's, so
+        # the left-out script is withheld, never read: neither an UNTESTED entry for the kept file's definitions nor an
+        # UNPARSED one for its text.
+        manifest = json.dumps({"excluded_paths": {"tools/build.py": "name-collision"}})
+        before = {"tools/build.py": SERVICE, "source-snapshot.json": manifest}
+        after = {"tools/build.py": SERVICE.replace("sum(values)", "sum(values) or 0"), "source-snapshot.json": manifest}
+        for kept in (SERVICE.replace("sum(values)", "sum(values) or 0"), "def (\n"):
+            with self.subTest(kept=kept):
+                self.diff.write_bytes(diff_of(before, after).encode("utf-8"))
+                shutil.rmtree(self.root)
+                self.head({"tools/build.py": kept, "source-snapshot.json": manifest})
+                self.output.unlink(missing_ok=True)
+                environment = {
+                    "CODE_REVIEW_DIFF_FILE": str(self.diff),
+                    "CODE_REVIEW_CONDITION_OUTPUT": str(self.output),
+                }
+                clean = {key: value for key, value in os.environ.items() if not key.startswith("CODE_REVIEW_")}
+                finished = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPT), "--source-root", str(self.root)],
+                    env={**clean, **environment},
+                    capture_output=True,
+                    check=False,
+                    timeout=120,
+                )
+                self.assertEqual((0, "UNTESTED 1 given=1\n"), (finished.returncode, finished.stdout.decode("utf-8")))
+                self.assertEqual(
+                    "EXCLUDED tools/build.py: the snapshot leaves it out (name-collision), so no definition in it was "
+                    "read; review its hunks from the diff, hunks @@ -2,7 +2,7 @@\n@@ -2,7 +2,7 @@\n \n \n def total("
+                    "values):\n-    return sum(values)\n+    return sum(values) or 0\n \n \n def run(command):\n",
+                    self.output.read_bytes().decode("utf-8"),
+                )
 
     def test_a_condition_run_without_its_inputs_fails_the_review(self) -> None:
         self.assertEqual(
@@ -869,3 +918,76 @@ class PresenceReadTests(unittest.TestCase):
             ],
             self.module.entries(self.root, [change]),
         )
+
+
+# The characters pwsh's own parser reads as blanks before a comment's `#`, before `function`, and between `function`
+# and its name, each printed as a code point: every character of the Basic Multilingual Plane but a surrogate and a
+# line break, placed there in turn.
+PWSH_BLANKS = """\
+$found = @{ comment = @(); lead = @(); between = @() }
+foreach ($code in 0..0xFFFF) {
+    if (($code -ge 0xD800 -and $code -le 0xDFFF) -or $code -eq 10 -or $code -eq 13) { continue }
+    $c = [string][char]$code
+    $tokens = $null; $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput("${c}#x", [ref]$tokens, [ref]$errors)
+    if ($tokens[0].Kind -eq 'Comment') { $found.comment += $code }
+    foreach ($form in @(@('lead', "${c}function Foo { 1 }"), @('between', "function${c}Foo { 1 }"))) {
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($form[1], [ref]$tokens, [ref]$errors)
+        $defined = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
+        if ($null -ne $defined -and $defined.Name -eq 'Foo') { $found[$form[0]] += $code }
+    }
+}
+$found | ConvertTo-Json -Compress
+"""
+
+
+class PowerShellBlankTests(unittest.TestCase):
+    """The PowerShell comment line and function header are read after the blanks pwsh's own parser skips there, held
+    character by character to pwsh itself, which validation requires."""
+
+    @override
+    def setUp(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        sys.path.insert(0, str(SCRIPT.parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+        import untested_functions
+
+        self.module = untested_functions
+
+    def pwsh_blanks(self) -> dict[str, set[str]]:
+        from executable_locator import find_program
+
+        pwsh = find_program("pwsh")
+        if pwsh is None:
+            self.fail("validation requires PowerShell 7")
+        encoded = base64.b64encode(PWSH_BLANKS.encode("utf-16-le")).decode("ascii")
+        finished = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            capture_output=True,
+            check=False,
+            timeout=300,
+        )
+        self.assertEqual(0, finished.returncode, finished.stderr.decode("utf-8", errors="replace"))
+        found = json.loads(finished.stdout.decode("utf-8"))
+        return {form: {chr(code) for code in codes} for form, codes in found.items()}
+
+    def test_the_comment_line_and_function_header_follow_pwsh_s_own_blanks(self) -> None:
+        pwsh = self.pwsh_blanks()
+        every = [chr(code) for code in range(0x10000) if not 0xD800 <= code <= 0xDFFF and code not in {10, 13}]
+        comment = {c for c in every if self.module.POWERSHELL_COMMENT_LINE.match(f"{c}#x")}
+        # `<#` opens a block comment, which POWERSHELL_BLOCK_COMMENT reads, not the comment line.
+        self.assertEqual(pwsh["comment"] - {"<"}, comment)
+        lead = {c for c in every if self.module._powershell_header(f"{c}function Foo {{ 1 }}") == "Foo"}
+        # A stated limit: a header after another statement's end on its line, as `;function Foo {`, is not read.
+        self.assertEqual(set(")+,;{}"), pwsh["lead"] - lead)
+        self.assertEqual(set(), lead - pwsh["lead"])
+        between = {c for c in every if self.module._powershell_header(f"function{c}Foo {{ 1 }}") == "Foo"}
+        self.assertEqual(pwsh["between"], between)
+
+    def test_a_separator_before_a_powershell_hash_or_function_leaves_the_line_code(self) -> None:
+        for separator in "\x1c\x1d\x1e\x1f":
+            with self.subTest(separator=separator):
+                self.assertIn("Invoke-Helper", self.module._code_text("tests/t.ps1", f"{separator}#x; Invoke-Helper"))
+                self.assertIsNone(self.module._powershell_header(f"{separator}function Invoke-Helper {{"))
+        blanks = " \t\x0b\x0c\x85\xa0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000"
+        self.assertNotIn("Invoke-Helper", self.module._code_text("tests/t.ps1", f"{blanks}# Invoke-Helper"))
+        self.assertEqual("Invoke-Helper", self.module._powershell_header(f"{blanks}function{blanks}Invoke-Helper {{"))

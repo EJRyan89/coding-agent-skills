@@ -8,8 +8,9 @@ CODE_REVIEW_DIFF_FILE and the file to write in CODE_REVIEW_CONDITION_OUTPUT. It 
 or Bash file at the head, except a suite and anything under tests/fixtures/, which holds review inputs rather than
 this repository's code. Its definitions are Python's module-level functions and classes (those in a module-level
 `if`, `try`, or `with` block included) and each class's methods, read through `ast`, leaving out a class that only
-declares fields or constants, as a dataclass, an enumeration, or an exception does, each PowerShell `function`,
-spanning to the brace that closes it, and each Bash function, read through ejryan89-skill-core's Bash grammar as Bash
+declares fields or constants, as a dataclass, an enumeration, or an exception does, each PowerShell `function`
+whose keyword starts its line after only the blanks pwsh skips there, spanning to the brace that closes it, and each
+Bash function, read through ejryan89-skill-core's Bash grammar as Bash
 reads it, from the line Bash defines it on to the last line its body reads, so a brace in a string or a comment ends
 nothing and a header-shaped line in a here-document's body defines nothing. A definition changed when a line the diff
 adds sits inside it, or lines it removes sat inside it and held no definition of their own, so a change inside a
@@ -27,7 +28,9 @@ nothing, its comments included, and gets an `UNREADABLE <test>: <reason>` line o
 words the Bash grammar cannot read. A script's `main` also
 counts as named when a test names the script's file name outside a comment, since that test runs it. A test names a
 PowerShell or Bash function when it names the script's file name and, outside a comment, the function as a whole word
-(a PowerShell one ignoring case), since a test calls a shell function from a string.
+(a PowerShell one ignoring case), since a test calls a shell function from a string. A PowerShell comment is a block
+comment or a line whose `#` follows only the blanks pwsh skips, as pwsh reads it, so a line whose `#` follows a file,
+group, record, or unit separator is code.
 
 It writes each unnamed definition as `UNTESTED <file>:<line> <kind> <name>, added lines <lines>, hunk <header>, tests
 of its file <tests>`, the tests that import its module or name its file, where a reviewer looks for one that reaches
@@ -50,7 +53,8 @@ It reads the diff through conditions.read_files, so a changed file whose path co
 is neither read nor listed, and gets a `REFUSED <path>: ...` line on stdout instead.
 
 A changed script the snapshot leaves out by an exclusion its manifest records, as it leaves out every path under
-`.claude/` as `agent-instruction`, cannot be read, so it gets an `EXCLUDED <file>: the snapshot leaves it out
+`.claude/` as `agent-instruction`, is never read, even where a file answers at its path, as the kept spelling of a
+`name-collision` does on a case-insensitive file system, so it gets an `EXCLUDED <file>: the snapshot leaves it out
 (<reason>), so no definition in it was read; review its hunks from the diff, hunks <headers>` entry followed by its
 first hunk, cut at MAX_HUNK_CHARACTERS, which opens the route for the reviewer to judge it from the diff.
 
@@ -149,9 +153,19 @@ LANGUAGE_READER_ALLOWED = {
     "shell_definitions": "counts a PowerShell function's braces; Bash files go to bash_definitions and the grammar",
 }
 PYTHON_HEADER = re.compile(r"^\s*(?:async\s+def|def|class)\s+[A-Za-z_]")
-POWERSHELL_HEADER = re.compile(r"^\s*function\s+(?:(?:global|script|local|private):)?([A-Za-z_][\w-]*)", re.IGNORECASE)
+# The PowerShell readers below take as blanks the characters pwsh's parser skips there: a tab, a vertical tab, a form
+# feed, a space, U+0085, U+00A0, and Unicode's space, line, and paragraph separators, and between `function` and its
+# name a NUL too. Python's `\s` also takes the file, group, record, and unit separators U+001C-U+001F, after which pwsh
+# reads a `#` or a `function` as part of a word, so the line runs. test_untested_functions.py holds each class to pwsh.
+# A stated limit: a header after another statement's end on its line, as `;function Foo {`, is not read.
+POWERSHELL_HEADER = re.compile(
+    r"^[\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*function"
+    r"[\x00\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+"
+    r"(?:(?:global|script|local|private):)?([A-Za-z_][\w-]*)",
+    re.IGNORECASE,
+)
 # A PowerShell line comment's line, which ejryan89-skill-core has no PowerShell grammar to read.
-POWERSHELL_COMMENT_LINE = re.compile(r"^\s*#")
+POWERSHELL_COMMENT_LINE = re.compile(r"^[\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*#")
 # A call: a dotted name, not itself an attribute of something else, followed by its opening parenthesis.
 CALL = re.compile(r"(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(")
 POWERSHELL_BLOCK_COMMENT = re.compile(r"<#.*?#>", re.DOTALL)
@@ -731,11 +745,9 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
     if not changes:
         return []
     excluded = snapshot_exclusions(root)
-    withheld = [
-        change
-        for change in changes
-        if change.path in excluded and not file_presence.is_present(change.head, other_is_absent=True)
-    ]
+    # A path the manifest leaves out is never written, so a file that answers at it is another path's, as the kept
+    # spelling of a name-collision is on a case-insensitive file system: it is withheld, never read.
+    withheld = [change for change in changes if change.path in excluded]
     for change in changes:
         reason = None if change.path in excluded else file_presence.refusal_reason(change.head)
         if reason == file_presence.MISSING:
