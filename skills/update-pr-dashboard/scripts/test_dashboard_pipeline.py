@@ -1168,6 +1168,31 @@ class UntrackedReplyTests(TrackerPipelineFixture):
         """The gh calls that read one pull request's reviews or one review's comments again."""
         return [call for call in self.github.calls if any(arg.startswith(("number=", "id=")) for arg in call)]
 
+    def test_the_page_query_and_the_reviewed_search_read_the_same_latest_review(self) -> None:
+        def flat(query: str) -> str:
+            return " ".join(query.split())
+
+        selection = flat(
+            """
+            reviews(last: 1, author: $login, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+              pageInfo { hasPreviousPage }
+              nodes {
+                id state body submittedAt commit { oid }
+                comments(first: 10) { pageInfo { hasNextPage } nodes { replyTo { id } } }
+              }
+            }
+            """
+        )
+        pulls = flat(tp.PULLS_QUERY)
+        search = flat(tp.REVIEWED_SEARCH_QUERY)
+        for name, query in (("PULLS_QUERY", pulls), ("REVIEWED_SEARCH_QUERY", search)):
+            with self.subTest(name):
+                self.assertNotIn("LATEST_USER_REVIEW", query)
+                self.assertEqual(1, query.count(selection), query)
+        self.assertIn(f"nodes {{ ... on PullRequest {{ number repository {{ nameWithOwner }} {selection} }} }}", search)
+        self.assertIn(f"}} }} {selection} decidingReviews: reviews(last: 1, author: $login,", pulls)
+        self.assertIn("query($q: String!, $login: String!, $after: String)", search)
+
     def test_a_repository_where_the_user_only_replied_is_not_named(self) -> None:
         cases = {
             "a reply to a thread": thread_reply(),
