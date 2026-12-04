@@ -30,7 +30,9 @@ counts as named when a test names the script's file name outside a comment, sinc
 PowerShell or Bash function when it names the script's file name and, outside a comment, the function as a whole word
 (a PowerShell one ignoring case), since a test calls a shell function from a string. A PowerShell comment is a block
 comment or a line whose `#` follows only the blanks pwsh skips, as pwsh reads it, so a line whose `#` follows a file,
-group, record, or unit separator is code.
+group, record, or unit separator is code. Two stated limits, which no code here writes: a PowerShell header after
+another statement's end on its line, as `;function Foo {`, is not read; and a NUL between `function` and the name
+is read as a blank, though pwsh reads it as the name's first character (`function\\0Foo` defines `\\0Foo`).
 
 It writes each unnamed definition as `UNTESTED <file>:<line> <kind> <name>, added lines <lines>, hunk <header>, tests
 of its file <tests>`, the tests that import its module or name its file, where a reviewer looks for one that reaches
@@ -156,9 +158,10 @@ PYTHON_HEADER = re.compile(r"^\s*(?:async\s+def|def|class)\s+[A-Za-z_]")
 # The PowerShell readers below take as blanks the characters pwsh's parser skips there: a tab, a vertical tab, a form
 # feed, a space, U+0085, U+00A0, and Unicode's space, line, and paragraph separators. Python's `\s` also takes the file,
 # group, record, and unit separators U+001C-U+001F, after which pwsh reads a `#` or a `function` as part of a word, so
-# the line runs. Between `function` and its name the header also takes a NUL, which pwsh reads as the name's first
-# character, so the function is still named rather than left unread. test_untested_functions.py holds each to pwsh.
-# A stated limit: a header after another statement's end on its line, as `;function Foo {`, is not read.
+# the line runs. test_untested_functions.py holds each to pwsh. Two stated limits, which no code here writes: a
+# header after another statement's end on its line, as `;function Foo {`, is not read; and a NUL between `function`
+# and the name is read as a blank, though pwsh reads it as the name's first character (`function\0Foo` defines
+# `\0Foo`), so the function is still named, without the NUL, rather than left unread.
 POWERSHELL_HEADER = re.compile(
     r"^[\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*function"
     r"[\x00\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+"
