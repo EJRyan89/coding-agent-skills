@@ -1,6 +1,6 @@
 ---
 name: audit-skill
-description: "Audit an agent skill's contract, grants, and cost: whether its Markdown names the lines and exit codes its scripts print, its allowed-tools grants and listing, deterministic work left to prose, token footprint, tool calls, subagents, and model. Read-only findings report. Use it when asked to audit or check a skill: whether its allowed-tools grants are too broad, whether its SKILL.md names the lines its scripts print, what it costs to run or why it is slow, or before shipping it."
+description: "Audit an agent skill's contract, grants, and cost: whether its Markdown names the lines and exit codes its scripts print, its allowed-tools grants and listing, deterministic work left to prose, token footprint, tool calls, subagents, and model. Writes a findings report and changes nothing it audits. Use it when asked to audit or check a skill: whether its allowed-tools grants are too broad, whether its SKILL.md names the lines its scripts print, what it costs to run or why it is slow, or before shipping it."
 argument-hint: "[<plugin>:]<SkillName> [<plugin folder>]"
 allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py\" *)", "Read"]
 ---
@@ -150,6 +150,11 @@ Allowed-tools grants. `ALLOWED` lines fill the Scope. `NO_ALLOWED_TOOLS` renders
 
 Group all findings into four buckets. Within each bucket, subdivide into MUST FIX and SUGGESTIONS; omit empty subsections. A bucket with zero findings renders as `No issues found. ✓` (omit the sub-headings). No `SHOULD FIX` tier — promote to MUST FIX.
 
+1. **Token footprint** — Step 4
+2. **Tool-call efficiency** — Step 5, including deterministic steps left to prose and status lines
+3. **Agent delegation cost** — Step 6
+4. **Model, tools & listing** — Step 7
+
 Write each finding as one bullet line, `- [<file>:<line>] <description> — <recommendation>`, where `<file>` is relative to `<SKILL_DIR>` in forward slashes and `<line>` the line the finding is about, or, for a finding about the skill as a whole, the line its fix would change, such as the frontmatter line it names. The description and the recommendation each read as a sentence a reviewer would leave on that line.
 
 Write the report to `<REPORT>`, then turn its findings into the findings file beside it:
@@ -164,11 +169,6 @@ Write the report to `<REPORT>`, then turn its findings into the findings file be
 - `FAILED <reason>` naming a report line: correct that line of the report as the reason says and run it again.
 
 Give the user the report's Overall verdict and Top wins, the `REPORT` path, and the `COMMIT` and `FINDINGS` lines, or the `NO_FINDINGS_FILE` reason.
-
-1. **Token footprint** — Step 4
-2. **Tool-call efficiency** — Step 5, including deterministic steps left to prose and status lines
-3. **Agent delegation cost** — Step 6
-4. **Model, tools & listing** — Step 7
 
 ### Report template
 
