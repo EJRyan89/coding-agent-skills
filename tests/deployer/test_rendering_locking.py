@@ -117,7 +117,7 @@ class RenderedExecutableTests(DeployerTestCase):
         if windows_powershell is not None:
             self.assertEqual(empty, windows_run())
         regenerable = ".venv .tox=tox.ini,setup.cfg build/*.csproj"
-        files = "coverage.xml .DS_Store test-results_1.trx"
+        files = "coverage.xml .DS_Store test-results_1.trx *.csproj.user build?.log"
         protected = "hotfix/ support/v-1.2_x"
         self.make_config(
             extra=f"REPO_CLEANUP_REGENERABLE={regenerable}\nREPO_CLEANUP_REGENERABLE_FILES={files}\n"
