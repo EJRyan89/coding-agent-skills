@@ -35,6 +35,11 @@ FAMILY_PATTERNS = {
     "a Bash `function` header": (BASH_OWNER, r'HEADER = re.compile(r"^\s*function\s+(\w+)")'),
     "a bare Bash function header": (BASH_OWNER, r'HEADER = re.compile(r"^\s*(\w+)\s*\(\)\s*\{")'),
     "a `#` comment test": (BASH_OWNER, r'HEADER = re.compile(r"^\s*#")'),
+    "a `#` comment test after a class of blanks": (BASH_OWNER, r'HEADER = re.compile(r"^[\t\v\f \x85\xa0]*#")'),
+    "a `function` header after classes of blanks": (
+        BASH_OWNER,
+        r'HEADER = re.compile(r"^[ \t]*function[\x00\t ]+(\w)")',
+    ),
     "an ATX heading by its marks": (MARKDOWN_OWNER, r'HEADER = re.compile(r" {0,3}(#{1,6})[ \t]+(.*)")'),
     "an ATX heading by its first marks": (MARKDOWN_OWNER, r'HEADER = re.compile(r"## (.*)")'),
     "an f-string's ATX heading": (MARKDOWN_OWNER, r'HEADER = re.compile(rf"^## {NAME}[ \t]*$")'),
@@ -117,10 +122,39 @@ class LanguageReaderFixtures(LanguageReaderCase):
             r"[^`\s]+",
             r"(?:\(\))?",
         ]
+        # Each stands in the module as written, a raw literal, so its backslashes reach the policy as they are.
         module = "import re\n\n" + "".join(
-            f"P{index} = re.compile(r{pattern!r})\n" for index, pattern in enumerate(patterns)
+            f"P{index} = re.compile(r'{pattern}')\n" for index, pattern in enumerate(patterns)
         )
         self.assertEqual([], self.problems({READER: module}))
+
+    def test_a_class_holding_any_character_but_a_blank_reads_as_no_blanks(self) -> None:
+        # A class reads as `\s` in the comment test and the function header only when every character it matches is a
+        # blank, so a class that also matches `#`, a word character, or a line's other characters, or none at all,
+        # spells neither family, and an escaped bracket opens no class.
+        patterns = [
+            r"^[^#]*#",
+            r"^[\s\S]*#",
+            r"^[\w ]*#",
+            r"^[^\n]*#",
+            r"^[^\s\S]*#",
+            r"^[ \t#]*#",
+            r"^\[ \t\]*#",
+            r"function[^\n]+(\w)",
+            r"function[\w ]+(\w)",
+            r"function[ \t-]+(\w)",
+        ]
+        # Each pattern stands in the module as written, a raw literal, so its backslashes reach the policy as they are.
+        for pattern in patterns:
+            with self.subTest(pattern=pattern):
+                self.assertEqual([], self.problems({READER: self.module(f"P = re.compile(r'{pattern}')")}))
+        # Patterns of the same shape whose classes hold blanks alone, in either order and with a NUL, spell them.
+        blanks = [r"^[\t ]*#", r"^[ \t\x0b\x0c]*#", r"^[^\S]*#", r"function[\x00 ]+(\w)", r"^[ ]*function[\t]+(\w)"]
+        for pattern in blanks:
+            with self.subTest(pattern=pattern):
+                problems = self.problems({READER: self.module(f"P = re.compile(r'{pattern}')")})
+                self.assertEqual(1, len(problems), problems)
+                self.assertTrue(problems[0].startswith(f"{READER}:4 spells "), problems)
 
     def test_a_pattern_held_in_a_name_and_joined_in_later_is_not_read_as_the_module_states(self) -> None:
         module = "import re\n\nSPAN = r'`[^`]+`'\nCUE = re.compile(rf'see {SPAN}')\n"

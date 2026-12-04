@@ -33,7 +33,11 @@ match a candidate its agent judges, and its literal model and effort, a word quo
   one given as bytes or by `pattern=`; one built with `+`, `%`, or `.format`; one reached through `from re import *`;
   a glob given to `fnmatch`; a `re.VERBOSE` pattern whose blanks split a family's spelling; and a pattern of the
   owner's used line by line, as `ATX_HEADING.match(line)` on a line no block walk read.
-- Each family is read in the spellings the repository writes, the forms the fixture suite lists. Not read are: a
+- Each family is read in the spellings the repository writes, the forms the fixture suite lists. In the `#` comment
+  test and the Bash function header, a bracket class every character of which is a blank, one Python's `\s` matches
+  or a NUL, which pwsh's parser takes between `function` and a function's name, reads as `\s`, so a reader that
+  spells another program's own blanks is read; a class matching any other character, as `[^#]`, `[\s\S]`, `[\w ]`,
+  or `[^\n]` does, is not a blank. Not read are: a
   function header's `function` followed by a literal space; heading marks as `#+` inside a group, as `#{2,}`, or
   followed by `\s`; a comment test with anything after its `#`, or indented by ` *`; a prompt after `\s+`, `(?m)^`,
   or ` *`; a prose path with no lookbehind, folders counted `{1,}`, or a backslash in its separator; a code span whose
@@ -50,8 +54,10 @@ match a candidate its agent judges, and its literal model and effort, a word quo
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import unittest
+import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,14 +90,50 @@ PATTERN_CALLS = frozenset(
 FIELD = "{}"
 
 
+# A pattern text's escape, or its bracket class: `[`, an optional `^`, a `]` it opens with as a member, then escapes
+# and any other character but `]`, then `]`. An escape is matched first, so an escaped `[` opens no class.
+ESCAPE_OR_CLASS = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\\\]])*\]", re.DOTALL)
+# The blanks a class may hold and still read as `\s`: every character Python's `\s` matches, and NUL, which pwsh's
+# parser takes between the `function` keyword and a function's name.
+BLANK = "\0" + "".join(chr(code) for code in range(0x110000) if chr(code).isspace())
+
+
+@functools.cache
+def _not_blank() -> str:
+    """Every character but a blank, surrogates included, which a class is searched in for one it matches."""
+    blank = set(BLANK)
+    return "".join(chr(code) for code in range(0x110000) if chr(code) not in blank)
+
+
+@functools.cache
+def is_blank_class(spelled: str) -> bool:
+    """Whether a bracket class, as a pattern's text spells it, matches at least one character and only blanks. A class
+    `re` refuses is none."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # `re` warns of a nested set, which reads as it does today
+            compiled = re.compile(spelled)
+    except re.error:
+        return False
+    return compiled.search(BLANK) is not None and compiled.search(_not_blank()) is None
+
+
+def blank_classes_as_blanks(text: str) -> str:
+    r"""A pattern's text with each class of blanks alone written `\s`, and every escape and other class as it was."""
+    return ESCAPE_OR_CLASS.sub(
+        lambda match: "\\s" if match[0].startswith("[") and is_blank_class(match[0]) else match[0], text
+    )
+
+
 @dataclass(frozen=True)
 class Family:
-    """A structure of a language a pattern may spell, the module that owns its reading, and how its spelling reads in
-    a pattern's text."""
+    r"""A structure of a language a pattern may spell, the module that owns its reading, how its spelling reads in a
+    pattern's text, and whether a class of blanks alone reads as `\s` there."""
 
     name: str
     owner: str
     spelling: re.Pattern[str]
+    blank_classes: bool = False
 
 
 FAMILIES = (
@@ -101,9 +143,15 @@ FAMILIES = (
         "a Bash function header",
         BASH_OWNER,
         re.compile(r"\\\((?:\\s|\[ \\t\])\*\\\)|\\\(\\\)(?:\\s\*|\[ \\t\]\*)?\\\{|\bfunction(?:\\s|\[ \\t\])\+"),
+        blank_classes=True,
     ),
     # A whole pattern that asks whether a line is a `#` comment: an optional anchor, blanks, and `#`, nothing after.
-    Family("a `#` comment test", BASH_OWNER, re.compile(r"\A(?:\^|\\A)?(?:\\s\*|\[ \\t\]\*|\[\\t \]\*)?#\Z")),
+    Family(
+        "a `#` comment test",
+        BASH_OWNER,
+        re.compile(r"\A(?:\^|\\A)?(?:\\s\*|\[ \\t\]\*|\[\\t \]\*)?#\Z"),
+        blank_classes=True,
+    ),
     # An ATX heading's marks: `#{1,6}`, or the pattern's first `#`s, after any anchor and indentation, then a blank.
     Family(
         "an ATX heading",
@@ -182,7 +230,7 @@ def spelled_families(tree: ast.Module) -> Iterator[tuple[int, str, Family]]:
         if text is None:
             continue
         for family in FAMILIES:
-            if family.spelling.search(text):
+            if family.spelling.search(blank_classes_as_blanks(text) if family.blank_classes else text):
                 yield node.lineno, scope, family
 
 
