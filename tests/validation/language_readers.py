@@ -138,11 +138,14 @@ class Family:
 
 FAMILIES = (
     # A Bash function's header: a name's empty parentheses with blanks allowed inside, or bare ones before the body's
-    # `{`, or the `function` keyword and its blanks.
+    # `{`, or the `function` keyword and its blanks. The keyword starts a word, or follows the `\s` a class of blanks
+    # before it is read as, where `\b` finds no boundary between the `s` and the `f`.
     Family(
         "a Bash function header",
         BASH_OWNER,
-        re.compile(r"\\\((?:\\s|\[ \\t\])\*\\\)|\\\(\\\)(?:\\s\*|\[ \\t\]\*)?\\\{|\bfunction(?:\\s|\[ \\t\])\+"),
+        re.compile(
+            r"\\\((?:\\s|\[ \\t\])\*\\\)|\\\(\\\)(?:\\s\*|\[ \\t\]\*)?\\\{|(?:\b|(?<=\\s))function(?:\\s|\[ \\t\])\+"
+        ),
         blank_classes=True,
     ),
     # A whole pattern that asks whether a line is a `#` comment: an optional anchor, blanks, and `#`, nothing after.

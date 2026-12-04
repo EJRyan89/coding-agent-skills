@@ -143,13 +143,24 @@ class LanguageReaderFixtures(LanguageReaderCase):
             r"function[^\n]+(\w)",
             r"function[\w ]+(\w)",
             r"function[ \t-]+(\w)",
+            r"myfunction\s+(\w)",
         ]
         # Each pattern stands in the module as written, a raw literal, so its backslashes reach the policy as they are.
         for pattern in patterns:
             with self.subTest(pattern=pattern):
                 self.assertEqual([], self.problems({READER: self.module(f"P = re.compile(r'{pattern}')")}))
-        # Patterns of the same shape whose classes hold blanks alone, in either order and with a NUL, spell them.
-        blanks = [r"^[\t ]*#", r"^[ \t\x0b\x0c]*#", r"^[^\S]*#", r"function[\x00 ]+(\w)", r"^[ ]*function[\t]+(\w)"]
+        # Patterns of the same shape whose classes hold blanks alone, in either order and with a NUL, spell them, a
+        # class right before `function` included, which reads as `\s` with no word boundary before the keyword.
+        blanks = [
+            r"^[\t ]*#",
+            r"^[ \t\x0b\x0c]*#",
+            r"^[^\S]*#",
+            r"function[\x00 ]+(\w)",
+            r"^[ ]*function[\t]+(\w)",
+            r"^[ \t]function\s+(\w+)",
+            r"^[\s]function\s+(\w)",
+            r"^\sfunction\s+(\w)",
+        ]
         for pattern in blanks:
             with self.subTest(pattern=pattern):
                 problems = self.problems({READER: self.module(f"P = re.compile(r'{pattern}')")})
