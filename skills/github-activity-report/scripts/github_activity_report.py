@@ -732,7 +732,8 @@ def _is_reply(value: object, path: str) -> bool:
 def _starts_thread(client: GitHubSearchClient, review_id: str, node: Any, path: str) -> bool:
     """Whether a comment of the review starts a review thread, from `node`, the review with its first comments as read
     at `path`, reading more of its comments while every one read replies to a thread and GitHub holds more. Fails
-    closed: a review GitHub does not return, or comments of an unexpected shape, raise rather than count as no review."""
+    closed: a review GitHub does not return, or comments of an unexpected shape, raise rather than count as no
+    review."""
     followed: set[str] = set()
     while True:
         if node is None:

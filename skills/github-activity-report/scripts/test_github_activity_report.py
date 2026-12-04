@@ -1199,9 +1199,7 @@ DAY = "2026-01-12T10:00:00Z"
 def test_a_commented_review_with_a_blank_body_counts_only_when_a_comment_starts_a_thread(
     body: str, replies: list[str | None], counted: bool
 ) -> None:
-    dates, calls = read_reviews(
-        [review("COMMENTED", DAY, body, "R_1")], first_comments(comments_of("R_1", replies))
-    )
+    dates, calls = read_reviews([review("COMMENTED", DAY, body, "R_1")], first_comments(comments_of("R_1", replies)))
     assert dates == {"PR_1": [date(2026, 1, 12)] if counted else []}
     assert asked(calls[1], "ids[]") == ["R_1"]
 
