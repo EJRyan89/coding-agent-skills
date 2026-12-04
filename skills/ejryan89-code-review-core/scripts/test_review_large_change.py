@@ -381,6 +381,24 @@ class FilesApiTests(LargeChangeFixture):
         # hold four, the first two being one.
         self.assertEqual(4, len({entry["sha256"] for entry in fingerprints}))
 
+    def test_a_removed_binary_the_files_api_lists_is_fingerprinted_without_its_base_blob(self) -> None:
+        # For a removed file GitHub's `sha` is the blob being deleted, its base side, so a fixed marker stands in for
+        # the head blob it has none of: a base merge that edits the file upstream leaves its fingerprint as it was.
+        self.over.changed = 4
+        fingerprints: list[dict[str, Any]] = []
+        for index, blob in enumerate(("5" * 40, "8" * 40, None)):
+            logo = {"filename": "assets/logo.png", "status": "removed", "changes": 0, "additions": 0, "sha": blob}
+            self.over.pages = [[*FILES[0], logo], FILES[1]]
+            result, _ = self.prepare(run_directory=self.root / f"run {index}")
+            fingerprints.append(result["patches"]["assets/logo.png"])
+        spelled = (
+            "deleted file mode 100644\nBinary files a/assets/logo.png and /dev/null differ\n"
+            f"omitted blob {'0' * 40} changes 0 additions 0"
+        )
+        self.assertEqual({"sha256": hashlib.sha256(spelled.encode("utf-8")).hexdigest(), "lines": 0}, fingerprints[0])
+        self.assertEqual(fingerprints[0], fingerprints[1], "a new base blob")
+        self.assertEqual(fingerprints[0], fingerprints[2], "no base blob")
+
     def test_a_document_s_rewritten_diff_keeps_a_left_out_file_s_fingerprint(self) -> None:
         # An added Word document's diff is rewritten as its extracted text, and fingerprinted again from its new block;
         # every other file keeps the fingerprint the diff gave it, a left-out file's head blob and counts included,

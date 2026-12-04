@@ -313,8 +313,8 @@ def _finish_diff_block(files: dict[str, dict[str, Any]], unsafe: list[str], curr
 
 class LeftOut(NamedTuple):
     """What GitHub's files API lists of a changed file whose patch it leaves out, as it does for a binary and for a
-    diff too large to show: its head blob, None where GitHub names none, its count of changed lines, and its count of
-    added lines, None where GitHub gives none."""
+    diff too large to show: its head blob, forty zeros for a removed file, which has none, or None where GitHub names
+    none, its count of changed lines, and its count of added lines, None where GitHub gives none."""
 
     blob: str | None
     changes: int

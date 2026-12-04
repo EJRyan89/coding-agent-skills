@@ -113,6 +113,8 @@ EMPTY_BLOBS = frozenset(
         "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
     }
 )
+# The head blob a removed file's patch fingerprint names, as git's diff names its new side's: it has none.
+REMOVED_BLOB = "0" * 40
 
 
 class PullDiff(NamedTuple):
@@ -179,9 +181,12 @@ def read_pull_diff(
     if len(text.encode("utf-8", "surrogateescape")) > MAX_DIFF_BYTES:
         raise PipelineError(f"{over}, and its diff from GitHub's files API is over {MAX_DIFF_BYTES:,} bytes")
     # Every file GitHub gives no patch for, a binary's and an empty or renamed one's as well as one too large to show,
-    # is a block with no changed line, the same on every head, so what GitHub lists of it stands for its change.
+    # is a block with no changed line, the same on every head, so what GitHub lists of it stands for its change. A
+    # removed file's `sha` is the blob being deleted, its base side, so the marker for no head blob stands in for it.
     left_out = {
-        entry["filename"]: LeftOut(entry["sha"], entry["changes"], entry["additions"])
+        entry["filename"]: LeftOut(
+            REMOVED_BLOB if entry["status"] == "removed" else entry["sha"], entry["changes"], entry["additions"]
+        )
         for entry in listing.files
         if not entry["patch"]
     }
