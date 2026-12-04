@@ -1350,6 +1350,35 @@ class FlaggedVerdictTests(unittest.TestCase):
         self.assertEqual(("CHANGES_REQUESTED", None), verdict_and_flagged(second))
         self.assertIn("> **Flagged:** RF&#45;000001 (false&#45;positive)", report_text(self.archive, 2))
 
+    def test_a_flag_that_names_no_archived_review_says_nothing_is_wrong_in_the_report(self) -> None:
+        # v1 raises three findings with one file and headline. RF-000001 names v1 F002 by v1's record, so v2 sets it
+        # aside; RF-000002 names v1 F001 by another record's hash, as a flag left from an archive that started again
+        # does, or by none, as one written before flags named their review, so it never sets anything aside.
+        for stale in ("0" * 64, None):
+            with self.subTest(stale=stale), tempfile.TemporaryDirectory() as folder:
+                reviews = ArchiveFixture(Path(folder))
+                reviews.commit(
+                    [
+                        finding("a", "MUST_FIX", title="Problem lock"),
+                        finding("b", "MUST_FIX", line=20, title="Problem lock"),
+                        finding("c", line=30, title="Problem lock"),
+                    ],
+                    mode="initial",
+                )
+                flags = [
+                    flag(1, 1, "F002", category="false-positive"),
+                    {**flag(2, 1, "F001", category="false-positive"), "review_sha256": stale},
+                ]
+                judged = [disposition(f"v1:F00{index}", "still_present") for index in (1, 2, 3)]
+                second = reviews.commit([], judged, flags=flags)
+                self.assertEqual(("CHANGES_REQUESTED", {"v1:F002": ["RF-000001"]}), verdict_and_flagged(second))
+                report = report_text(reviews.archive, 2)
+                # F001 keeps its Flagged line and, as its flag says nothing is wrong, is offered RF-000001 as F003 is;
+                # nothing is offered the flag that says nothing.
+                self.assertIn("> **Flagged:** RF&#45;000002 (false&#45;positive)", report)
+                self.assertEqual(2, report.count("**Possibly flagged:** RF&#45;000001 marks v1 F002"))
+                self.assertNotIn("**Possibly flagged:** RF&#45;000002", report)
+
     def test_a_flag_written_before_flags_named_their_review_sets_nothing_aside(self) -> None:
         reviews = ArchiveFixture(self.root)
         reviews.commit([finding("lock", "MUST_FIX")], mode="initial")

@@ -2404,6 +2404,9 @@ class _Ledger:
         initial = [item["review"]["version"] for item in records if item["review"]["mode"] == "initial"]
         self.start = max(initial) if initial else records[0]["review"]["version"]
         self.flags = flagged_entries(self.entries, flags, record["repository"], record["pull_request"]["number"])
+        # The earlier records' hashes, which a flag must name its review by to say an entry is wrong, as the verdict
+        # reads it (`set_aside_entries`).
+        self.reviews = review_hashes(records[:-1])
         # Each finding of an entry a flag says is wrong, by its file and headline, with that flag: what a finding
         # matching it only by text is offered as a candidate against.
         self.wrong: dict[tuple[str, str], list[tuple[FindingReference, dict[str, Any]]]] = {}
@@ -2414,9 +2417,11 @@ class _Ledger:
                     self.wrong.setdefault(key, []).append((occurrence, flag))
 
     def wrong_flags(self, entry: LedgerEntry) -> list[dict[str, Any]]:
-        """The flags on an entry that say its finding is wrong, whatever the entry's state."""
+        """The flags on an entry that say its finding is wrong, whatever the entry's state: of a category that sets an
+        entry aside, naming the review it was added against. A flag that does not, such as one left from an archive
+        that started again, still has its **Flagged** line, but says nothing is wrong."""
         flags = self.flags.get(ledger_id(entry["version"], entry["id"]), [])
-        return [flag for flag in flags if flag["category"] in SET_ASIDE_CATEGORIES]
+        return [flag for flag in flags if flag["category"] in SET_ASIDE_CATEGORIES and _anchored(flag, self.reviews)]
 
     def occurrences(self, entry: LedgerEntry) -> list[FindingReference]:
         """Where an entry's finding was raised, then each repeat of it, by version and finding ID."""

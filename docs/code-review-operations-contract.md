@@ -512,7 +512,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `schema_version` | integer | yes | One of `1`, `2`, or `3`. A review writes `3`; a `1` record, written before unreviewed files were recorded, is still read, and has no `review.coverage.unreviewed_files`; a `2` record, written before flags could set a finding aside, is still read, and has no `review.flagged` and no `APPROVED_WITH_FLAGGED` verdict. |
+| `schema_version` | integer | yes | One of `1`, `2`, or `3`. A review writes `3`; a `1` record, written before unreviewed files were recorded, is still read, and has no `review.coverage.unreviewed_files`; a `2` record, written before flags could set a finding aside, is still read, and has no `review.flagged` and no `APPROVED_WITH_FLAGGED` verdict. A release that writes `2` refuses a `3` record, so once a review is archived as `3`, an earlier release of these skills cannot read that pull request's records. |
 | `repository` | string | yes | The `owner/repo` identity. |
 | `pull_request` | object | yes | The pull request reviewed. |
 | `review` | object | yes | This review version. |
