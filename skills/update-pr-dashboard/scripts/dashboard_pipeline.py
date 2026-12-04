@@ -19,8 +19,9 @@
              print the `review-prs` arguments for the candidates the user confirmed, read from that record and the
              configuration's overrides, or name the confirmed stale ones when the re-review scope is still to be asked
 
-Every command prints machine-readable lines. `collect` names a failed search for untracked repositories on an
-UNTRACKED_CHECK_FAILED <reason> line, which alone leaves the exit 0: the selected repositories were still collected.
+Every command prints machine-readable lines. `collect` names a failed search for untracked repositories, or a failed
+read of the reviews that tell whether the user reviewed a pull request it found, on an UNTRACKED_CHECK_FAILED <reason>
+line, which alone leaves the exit 0: the selected repositories were still collected.
 
 Exit status:
   0  the command succeeded
@@ -108,6 +109,15 @@ from update_pr_dashboard import (
 # with its body and whether its first comments reply to review threads, since GitHub records a reply to a thread as a
 # COMMENTED review with no body that holds only the reply, which is not a review; when that review leaves the user's
 # review untold, `USER_REVIEWS_QUERY` reads every review of theirs on the pull request.
+LATEST_USER_REVIEW = """
+reviews(last: 1, author: $login, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+  pageInfo { hasPreviousPage }
+  nodes {
+    id state body submittedAt commit { oid }
+    comments(first: 10) { pageInfo { hasNextPage } nodes { replyTo { id } } }
+  }
+}
+""".strip()
 PULLS_QUERY = """
 query($owner: String!, $name: String!, $login: String!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -121,13 +131,7 @@ query($owner: String!, $name: String!, $login: String!, $after: String) {
           pageInfo { hasNextPage }
           nodes { requestedReviewer { ... on User { login } ... on Bot { login } ... on Mannequin { login } } }
         }
-        reviews(last: 1, author: $login, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
-          pageInfo { hasPreviousPage }
-          nodes {
-            id state body submittedAt commit { oid }
-            comments(first: 10) { pageInfo { hasNextPage } nodes { replyTo { id } } }
-          }
-        }
+        LATEST_USER_REVIEW
         decidingReviews: reviews(last: 1, author: $login, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) {
           nodes { state }
         }
@@ -135,7 +139,7 @@ query($owner: String!, $name: String!, $login: String!, $after: String) {
     }
   }
 }
-""".strip()
+""".strip().replace("LATEST_USER_REVIEW", LATEST_USER_REVIEW)
 # Every page of one pull request's review requests, by connection name.
 CONNECTION_QUERIES = {
     connection: f"""
@@ -190,9 +194,21 @@ query($q: String!, $after: String) {
   }
 }
 """.strip()
-# The searches whose repositories a tracked set should hold: open pull requests the user authored, is asked to review,
-# or has reviewed, outside archived repositories, which take no new pull requests.
-UNTRACKED_SEARCHES = ("author", "review-requested", "reviewed-by")
+# Every open pull request the `reviewed-by:` search matches, each read with its repository, its number, and the user's
+# latest review as `PULLS_QUERY` reads it, since GitHub's search also matches one whose only review by the user is the
+# one GitHub records for a reply to a review thread, which is not a review.
+REVIEWED_SEARCH_QUERY = """
+query($q: String!, $login: String!, $after: String) {
+  search(type: ISSUE, query: $q, first: 100, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { number repository { nameWithOwner } LATEST_USER_REVIEW } }
+  }
+}
+""".strip().replace("LATEST_USER_REVIEW", LATEST_USER_REVIEW)
+# The searches whose repositories a tracked set should hold: open pull requests the user authored or is asked to review,
+# then, through `REVIEWED_SEARCH_QUERY`, those they have reviewed, outside archived repositories, which take no new pull
+# requests.
+UNTRACKED_SEARCHES = ("author", "review-requested")
 # The entry a repository added without one gets: the generic reviewer, the one reviewer that needs no checkout or
 # review skill of the repository's own, so it is valid for any repository.
 GENERIC_REPOSITORY_ENTRY: dict[str, Any] = {
@@ -511,15 +527,53 @@ class Collection:
 
 def untracked_repositories(github: GitHubClient, login: str, tracked: Iterable[str]) -> list[str]:
     """The repositories, lowercase and sorted, outside `tracked` that hold an open pull request `login` authored, is
-    asked to review, or has reviewed."""
+    asked to review, or has reviewed, a review told by `_has_user_review`. A pull request the `reviewed-by:` search
+    finds in a repository already tracked or found has its reviews left unread. Fails closed: a failed read raises its
+    GitHubError and a pull request whose review cannot be told raises CollectionError, so no repository is named from
+    a check that did not finish."""
+    left_out = set(tracked)
     found: set[str] = set()
     for qualifier in UNTRACKED_SEARCHES:
         query = f"is:pr is:open archived:false {qualifier}:{login}"
         for node in github.graphql_nodes(SEARCH_QUERY, {"q": query}, ("search",)):
-            name = READ.json_object(node.get("repository", {}), "search node.repository").get("nameWithOwner")
+            name = _search_repository(node)
             if name is not None:
-                found.add(validate_repository_identity(name, "search node.repository.nameWithOwner"))
-    return sorted(found - set(tracked))
+                found.add(name)
+    query = f"is:pr is:open archived:false reviewed-by:{login}"
+    for node in github.graphql_nodes(REVIEWED_SEARCH_QUERY, {"q": query, "login": login}, ("search",)):
+        name = _search_repository(node)
+        if name is not None and name not in found | left_out and _has_user_review(github, name, node, login):
+            found.add(name)
+    return sorted(found - left_out)
+
+
+def _search_repository(node: dict[str, Any]) -> str | None:
+    """The repository, lowercase, of a pull request a search found, or None for a node that names none."""
+    name = READ.json_object(node.get("repository", {}), "search node.repository").get("nameWithOwner")
+    if name is None:
+        return None
+    return validate_repository_identity(name, "search node.repository.nameWithOwner")
+
+
+def _has_user_review(github: GitHubClient, repository: str, node: dict[str, Any], login: str) -> bool:
+    """Whether the pull request a `reviewed-by:` search found holds a review of `login`'s that counts as theirs, told
+    as `collect` tells it: from the latest one the search read, or from every one when that leaves it untold.
+
+    GitHub's search also matches a pull request whose only review by the user is the one it records for a reply to a
+    review thread. Fails closed: a node of an unexpected shape, and a review that cannot be told, raise
+    CollectionError, and a failed read raises its GitHubError, rather than name the repository or leave it out."""
+    number = node.get("number")
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise CollectionError(f"{repository} search data has an unexpected shape")
+    try:
+        reviews = node["reviews"]
+        if _leaves_user_review_untold(reviews):
+            reviews = _every_user_review(github, repository, number, login)
+        return _user_review(reviews) is not None
+    except CollectionError as exc:
+        raise CollectionError(f"{repository}#{number} {exc}") from exc
+    except (KeyError, TypeError, IndexError, AttributeError) as exc:
+        raise CollectionError(f"{repository}#{number} search data has an unexpected shape") from exc
 
 
 def collect(
@@ -536,7 +590,8 @@ def collect(
     The input file is written only when every repository succeeded. Rendering from a partial collection would
     silently drop the failed repositories' rows, so a failure leaves the dashboard to keep its previous rows.
     Missing GitHub CLI, authentication, and rate-limit failures stop the collection at once. A failed search for
-    untracked repositories is reported rather than failing the collection, since it changes no row.
+    untracked repositories, or of a read that tells whether the user reviewed a pull request it found, is reported
+    rather than failing the collection, since it changes no row.
     """
     services = services or Services()
     config = load_config(config_path)
@@ -582,7 +637,7 @@ def collect(
     if repositories is None:
         try:
             found = untracked_repositories(services.github, login, selected)
-        except (GitHubError, ConfigurationError) as exc:
+        except (GitHubError, ConfigurationError, CollectionError) as exc:
             collection.untracked_error = str(exc)
         else:
             ignored = config["dashboard"]["ignored_repositories"]
