@@ -6984,6 +6984,74 @@ def test_a_chain_of_choices_each_writing_its_own_print_takes_time_in_proportion_
 @pytest.mark.parametrize(
     ("script", "read"),
     [
+        pytest.param(
+            "import sys\na = b\nb = a\nb = sys.exit\na(3)\n", ({0, 3}, []), id="two names, entered at the first"
+        ),
+        pytest.param(
+            "import sys\nb = a\na = b\nb = sys.exit\na(3)\n", ({0, 3}, []), id="two names, entered at the second"
+        ),
+        pytest.param("import sys\na = b\nb = c\nc = a\nc = sys.exit\nb(3)\na(4)\n", ({0, 3, 4}, []), id="three names"),
+        pytest.param(
+            "import sys\ng = f if c else sys.exit\nf = g if c else print\ng(3)\nf(4)\n",
+            ({0}, [(4, "g"), (5, "f")]),
+            id="two choices",
+        ),
+        pytest.param(
+            "import functools, sys\np = functools.partial(q, 1)\nq = functools.partial(p, 2)\nq = sys.exit\np()\n",
+            ({0, 1}, []),
+            id="two partials",
+        ),
+        pytest.param(
+            "def f(x):\n    x = x if c else 'a'\ndef g(x):\n    x = x if d else 'b'\n    x(3)\n",
+            ({0}, []),
+            id="a choice rebinding a name in two functions",
+        ),
+        pytest.param(
+            "import sys\nnode = sys\nnode = node.parent\nnode.exit(3)\n", ({0, 3}, []), id="a name its own attribute"
+        ),
+        pytest.param(
+            "import sys\nstop = sys.exit\nstop = stop or print\nstop(3)\n",
+            ({0, 3}, [(4, "stop")]),
+            id="a name its own choice",
+        ),
+    ],
+)
+def test_a_cycle_of_bindings_is_read_whole(script: str, read: tuple[set[int], list[tuple[int, str]]]) -> None:
+    # Each name read while the cycle's first was still read was kept as holding only part of what the cycle held, so
+    # a call through it read as no exit at all once a reference had entered the cycle elsewhere.
+    facts = skill_inventory.python_facts(script)
+    assert (facts.codes, facts.unread) == read
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param("a = b\nb = a\nb = print\na('READY x')\n", id="two names"),
+        pytest.param(
+            "import sys\ng = f if c else sys.exit\nf = g if c else print\ng('READY x')\nf(3)\n", id="two choices"
+        ),
+    ],
+)
+def test_a_call_through_a_cycle_of_bindings_may_print(script: str) -> None:
+    assert skill_inventory.python_facts(script).lines == {"READY": 4}
+
+
+def test_a_cycle_of_names_each_called_takes_time_in_proportion_to_it() -> None:
+    def cycle(links: int) -> str:
+        bound = "".join(f"a{index} = a{index - 1}\n" for index in range(1, links))
+        calls = "".join(f"a{index}({index + 3})\n" for index in range(links))
+        return f"import sys\na0 = a{links - 1}\n{bound}a0 = sys.exit\n{calls}"
+
+    def read(links: int) -> object:
+        return skill_inventory.python_facts(cycle(links))
+
+    assert skill_inventory.python_facts(cycle(5)).codes == {0, 3, 4, 5, 6, 7}
+    assert_time_in_proportion(read, 400, 3200, 8**1.5)
+
+
+@pytest.mark.parametrize(
+    ("script", "read"),
+    [
         pytest.param("class Usage(SystemExit):\n    pass\nraise Usage(2)\n", ({2}, []), id="a raise of a plain one"),
         pytest.param("class Done(SystemExit):\n    pass\nraise Done\n", ({0}, []), id="a raise of the class"),
         pytest.param(
@@ -7028,12 +7096,65 @@ def test_a_chain_of_choices_each_writing_its_own_print_takes_time_in_proportion_
             ({3}, []),
             id="one an annotation names",
         ),
+        pytest.param(
+            "class Usage(SystemExit):\n    def __init__(self, why):\n        super().__init__(2)\n"
+            "class BadFlag(Usage):\n    def __init__(self, flag):\n        super().__init__(f'bad {flag}')\n"
+            "raise BadFlag('x')\n",
+            (set(), [(4, "Usage")]),
+            id="an __init__ calling another's",
+        ),
+        pytest.param(
+            "class A(SystemExit):\n    def __init__(self):\n        super().__init__(4)\n"
+            "class B(A):\n    def __init__(self):\n        super().__init__()\nraise B()\n",
+            (set(), [(4, "A")]),
+            id="an __init__ calling another's with nothing",
+        ),
+        pytest.param(
+            "class Report:\n    def __init__(self, *args):\n        super().__init__(9)\n"
+            "class Usage(Report, SystemExit):\n    pass\nraise Usage(3)\n",
+            (set(), [(4, "SystemExit")]),
+            id="after a mixin's __init__",
+        ),
+        pytest.param(
+            "class Report:\n    code = 9\nclass Usage(Report, SystemExit):\n    pass\nraise Usage(3)\n",
+            (set(), [(3, "SystemExit")]),
+            id="after a mixin's code",
+        ),
+        pytest.param(
+            "class A(SystemExit):\n    pass\nclass B(SystemExit):\n    def __init__(self):\n"
+            "        super().__init__(4)\nclass C(A, B):\n    pass\nraise C()\n",
+            (set(), [(6, "A"), (6, "B")]),
+            id="two bases, one with an __init__",
+        ),
+        pytest.param(
+            "class A(SystemExit):\n    pass\nclass B(SystemExit):\n    pass\nclass C(A, B):\n    pass\nraise C(3)\n",
+            ({3}, []),
+            id="two bases, neither with an __init__",
+        ),
+        pytest.param(
+            "class Usage(SystemExit, metaclass=Meta):\n    pass\nraise Usage(3)\n",
+            (set(), [(1, "SystemExit")]),
+            id="one with a metaclass",
+        ),
+        pytest.param(
+            "class Usage(SystemExit):\n    @classmethod\n    def of(cls, why):\n        return cls(2)\n"
+            "raise Usage.of('bad')\n",
+            (set(), [(5, "Usage")]),
+            id="one a classmethod makes",
+        ),
+        pytest.param(
+            "class Usage(SystemExit):\n    @classmethod\n    def fail(cls):\n        raise cls(2)\nUsage.fail()\n",
+            (set(), [(5, "Usage")]),
+            id="one a classmethod raises",
+        ),
     ],
 )
 def test_a_class_of_the_script_s_own_that_subclasses_system_exit_exits_as_system_exit_or_is_unread(
     script: str, read: tuple[set[int], list[tuple[int, str]]]
 ) -> None:
-    # A class's base was read as kept nowhere, so a raise of a SystemExit subclass was read as no exit.
+    # A class's base was read as kept nowhere, so a raise of a SystemExit subclass was read as no exit; a
+    # super().__init__ call was read as SystemExit's own however many classes lay between, and an attribute of one,
+    # such as a classmethod, was read as kept nowhere, so each read a code Python does not exit with, or none.
     assert skill_inventory.exit_codes(ast.parse(script)) == read
 
 
@@ -7110,13 +7231,26 @@ def test_a_print_an_attribute_keeps_may_print_through_an_attribute_by_that_name(
             (set(), [(2, "run_main(**options)")]),
             id="by unpacked keywords",
         ),
+        pytest.param(
+            "import sys\nclass App:\n    def run_main(self, f):\n        sys.exit(f())\n"
+            "def main():\n    return 3\nApp().run_main(main)\n",
+            (set(), [(4, "f()")]),
+            id="a method named run_main",
+        ),
+        pytest.param(
+            "import sys\ndef outer():\n    def run_main(f):\n        sys.exit(f())\n    run_main(main)\n"
+            "def main():\n    return 3\n",
+            (set(), [(4, "f()")]),
+            id="a nested run_main",
+        ),
     ],
 )
 def test_a_run_main_given_its_function_by_keyword_or_defined_by_the_script_is_read(
     script: str, read: tuple[set[int], list[tuple[int, str]]]
 ) -> None:
     # A run_main of the script's own left its exit to its callers, which only console.run_main's calls read, and a
-    # call that named its function by keyword read nothing, so either was read as no exit.
+    # call that named its function by keyword read nothing, so either was read as no exit; a method named run_main
+    # left its exit to calls that a call by its name never reaches.
     assert skill_inventory.exit_codes(ast.parse(script)) == read
 
 
@@ -7139,3 +7273,36 @@ def test_a_powershell_scriptblock_made_from_a_string_is_an_unread_exit(
 ) -> None:
     # The string was masked, so an exit [scriptblock]::Create runs from one was read as none.
     assert skill_inventory.shell_facts(script, ".ps1").unread == unread
+
+
+@pytest.mark.parametrize(
+    ("script", "printed"),
+    [
+        pytest.param("try:\n    go()\nexcept E as out:\n    out('READY x')\n", {"READY": 4}, id="a caught exception"),
+        pytest.param("match x:\n    case [*out]:\n        out('READY x')\n", {"READY": 3}, id="a starred capture"),
+        pytest.param("match x:\n    case {**out}:\n        out('READY x')\n", {"READY": 3}, id="a mapping's rest"),
+        pytest.param("match x:\n    case _ as out:\n        out('READY x')\n", {"READY": 3}, id="a capture"),
+        pytest.param("out('READY x')\n", {}, id="a name nothing binds"),
+    ],
+)
+def test_a_name_any_binding_holds_may_be_a_print_that_left_sight(script: str, printed: dict[str, int]) -> None:
+    # Each name the script binds, by any form bound_name reads, may hold a print a display keeps, and a name it never
+    # binds is a builtin or none.
+    assert skill_inventory.python_facts(f"handlers = [print]\n{script}").lines == {
+        word: line + 1 for word, line in printed.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("script", "printed"),
+    [
+        pytest.param('write-host "FAILED x"\n', {"FAILED": 1}, id="in lower case"),
+        pytest.param("Echo FAILED\n", {"FAILED": 1}, id="capitalized"),
+        pytest.param("WRITE-OUTPUT 'READY'\n", {"READY": 1}, id="in upper case"),
+        pytest.param('Write-Host "failed x"\n', {}, id="a word in lower case"),
+    ],
+)
+def test_a_powershell_print_is_read_in_any_case(script: str, printed: dict[str, int]) -> None:
+    # PowerShell reads command names in any case, but only the names as written printed a word, so the word read as
+    # one no script prints.
+    assert skill_inventory.shell_facts(script, ".ps1").lines == printed

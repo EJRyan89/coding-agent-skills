@@ -775,8 +775,10 @@ EXAMPLE_LEAD = re.compile(r"(?i)\b(?:such as|e\.g\.)\s*$")
 EXIT_STATED = re.compile(
     r"(?i)\bexit(?:s|ing)?\s+(?:with\s+)?(?:(?:code|status)\s+)?(\d+)\b|\bexit (?:code|status) (?:of )?(\d+)\b"
 )
+# A PowerShell command that prints a status word it is given first: its name in any case, as PowerShell reads command
+# names, and the status word as written, since a status word is upper case.
 SHELL_PRINT = re.compile(
-    rf"\b(?:echo|printf|Write-Output|Write-Host)\s+(?:-\w+\s+)*[\"']?({STATUS_WORD})(?=[\s\"'=]|$)"
+    rf"\b(?i:echo|printf|Write-Output|Write-Host)\s+(?:-\w+\s+)*[\"']?({STATUS_WORD})(?=[\s\"'=]|$)"
 )
 # A PowerShell exit in a line of a script's statements, as powershell_views gives them, comments blanked and strings
 # masked: its keyword in any case, as PowerShell reads its keywords, where a statement starts, at the line's start or
@@ -798,7 +800,6 @@ POWERSHELL_SINGLE_QUOTES = "'\u2018\u2019\u201a\u201b"
 # What a PowerShell token may start after, so a `#` or a `<#` there starts a comment: a line break, a space or a tab,
 # and the characters that end a token by themselves.
 POWERSHELL_WORD_BREAKS = " \t\r\n;{}()|&,"
-# A PowerShell here-string's opening, `@"` or `@'` and the blanks before its line's end, by its quote.
 # The exit keyword anywhere, as a word, which a subexpression of an expanding string may run.
 POWERSHELL_EXIT_WORD = re.compile(r"(?i)(?<![\w$-])exit(?![\w-])")
 # Invoke-Expression, by its name or its alias, and [scriptblock]::Create, under its namespace or not, each of which
@@ -810,6 +811,7 @@ POWERSHELL_INVOKED = re.compile(
 # What the statements view of a PowerShell script masks an expanding string's text with, and a verbatim one's.
 POWERSHELL_EXPANDING = "~"
 POWERSHELL_VERBATIM = "_"
+# A PowerShell here-string's opening, `@"` or `@'` and the blanks before its line's end, by its quote.
 POWERSHELL_HERE_STRING = re.compile(r"@([\"\u201c\u201d\u201e'\u2018\u2019\u201a\u201b])[ \t]*(?=\r\n|\r|\n)")
 # The Bash builtins that print their words, and the option words each may take first, as `-n` or `-e`.
 BASH_PRINTS = frozenset({"echo", "printf"})
@@ -3079,7 +3081,16 @@ class CallTargets:
                 if isinstance(target, ast.Name):
                     self.bound.setdefault(target.id, []).append(value)
         self.named: dict[str, list[ast.expr]] = {}
-        self.read: dict[int, tuple[ast.expr, list[CallTarget]]] = {}
+        self.read: dict[int, list[CallTarget]] = {}
+        # Each form read, so its id names no other while the reader lasts.
+        self.alive: dict[int, ast.expr] = {}
+        # As `whole` reads a cycle: each name or form it has begun and not yet kept, by the order it began; the
+        # earliest of them each reading leads back to, innermost last; and those finished, but not yet kept, since
+        # the cycle they lead back into is still read.
+        self.reading: dict[str | int, int] = {}
+        self.lows: list[int] = []
+        self.members: list[tuple[dict[Any, Any], str | int]] = []
+        self.begun = 0
         self.depth = 0
         self.defined = {
             node.name
@@ -3100,36 +3111,46 @@ class CallTargets:
         self.exit_classes = self.subclasses_of_exit(tree)
 
     def subclasses_of_exit(self, tree: ast.Module) -> dict[str, ast.ClassDef]:
-        """The script's own classes that subclass SystemExit, at any remove, by a base CallTargets reads, and keep
-        the code their bases give, as `exiting_init` reads them, by name, with `exit_inits` set for each: raising or
+        """The script's own classes that subclass SystemExit, at any remove, by bases CallTargets reads, and keep the
+        code their bases give, as `exiting_init` reads them, by name, with `exit_inits` set for each: raising or
         calling one exits as SystemExit does, given the arguments of the super().__init__ call it makes or inherits,
-        or its own. A class that may choose its code otherwise, such as by assigning `code`, is none, and its base
-        leaves the reader's sight, as `escapes` reads it."""
-        based: dict[str, list[tuple[ast.ClassDef, ast.Call | None]]] = {}
-        pending: list[tuple[ast.ClassDef, ast.Call | None]] = []
+        or its own. One is read only where its __init__, if any, is the only one between it and SystemExit, so the
+        call's arguments are SystemExit's: each of its bases is SystemExit or such a class, an __init__ it defines
+        overrides none of theirs, and one it inherits comes from its only base. Any other class that subclasses
+        SystemExit, such as one that assigns `code`, one after a mixin, or one whose __init__ calls another's, is
+        none, and its base leaves the reader's sight, as `escapes` reads it, so raising or calling it is unread."""
+        candidates: list[tuple[ast.ClassDef, ast.Call | None, list[set[str]]]] = []
         for node in ast.walk(tree):
-            if not isinstance(node, ast.ClassDef):
+            if not isinstance(node, ast.ClassDef) or not node.bases or node.keywords:
                 continue
             kept, init = exiting_init(node)
-            if not kept:
-                continue
-            names: set[str] = set()
-            for base in node.bases:
-                try:
-                    names |= {qualified_name(each.callee, self.aliases) for each in self.targets(base)}
-                except FollowedTooDeep:
-                    continue  # its base escapes, as escaping_references reads a reference followed past the bound
-            if exit_calls.SYSTEM_EXIT in names:
-                pending.append((node, init))
-            for name in names:
-                based.setdefault(name, []).append((node, init))
+            try:
+                bases = [
+                    {qualified_name(each.callee, self.aliases) for each in self.targets(base)} for base in node.bases
+                ]
+            except FollowedTooDeep:
+                continue  # its base escapes, as escaping_references reads a reference followed past the bound
+            if kept and all(bases):
+                candidates.append((node, init, bases))
         found: dict[str, ast.ClassDef] = {}
-        while pending:
-            node, init = pending.pop()
-            if node.name not in found:
+        initialized: set[str] = set()  # each one whose code an __init__ of its own or a base's chooses
+        changed = True
+        while changed:
+            changed = False
+            for node, init, bases in candidates:
+                names = set().union(*bases)
+                if node.name in found or not names <= {exit_calls.SYSTEM_EXIT, *found}:
+                    continue
+                inheriting = names & initialized
+                if inheriting and (init is not None or len(node.bases) != 1):
+                    continue  # another __init__ lies between its call and SystemExit, or the order of bases picks one
                 found[node.name] = node
-                self.exit_inits[node.name] = init
-                pending += [(child, own or init) for child, own in based.get(node.name, [])]
+                self.exit_inits[node.name] = (
+                    init if init is not None else next((self.exit_inits[name] for name in inheriting), None)
+                )
+                if init is not None or inheriting:
+                    initialized.add(node.name)
+                changed = True
         return found
 
     def exit_name(self, function: ast.expr) -> str:
@@ -3152,13 +3173,13 @@ class CallTargets:
     def holds(self, name: str) -> list[ast.expr]:
         """The forms of each value an assignment binds a name to, read once per name, leaving out each name on the way
         that `kept` reads as standing only for its own values, so a chain of bindings holds what it ends at, and
-        reading every name of it takes time in proportion to it."""
-        if name not in self.named:
-            self.named[name] = []  # a name bound to itself, at any remove, holds nothing more
-            with self.deeper(self.named, name):
-                found = [form for value in self.bound[name] for form in self.forms(value) if self.kept(form)]
-                self.named[name] = list(dict.fromkeys(found))  # once each, so rebindings do not multiply
-        return self.named[name]
+        reading every name of it takes time in proportion to it; a cycle of bindings is read as `whole` reads it."""
+
+        def read() -> list[ast.expr]:
+            found = [form for value in self.bound[name] for form in self.forms(value) if self.kept(form)]
+            return list(dict.fromkeys(found))  # once each, so rebindings do not multiply
+
+        return self.whole(self.named, name, read)
 
     def kept(self, form: ast.expr) -> bool:
         """Whether a form may mean a function of its own, not only what an assignment binds it to: any but a name an
@@ -3178,21 +3199,63 @@ class CallTargets:
 
     def form_targets(self, form: ast.expr) -> list[CallTarget]:
         """The functions one form may run, read once per form, so a script's chained bindings take time in proportion
-        to them; a form that leads back to itself while it is read leads to nothing more."""
-        if id(form) not in self.read:
-            self.read[id(form)] = (form, [])  # the form is held, so its id names no other while the reading lasts
-            with self.deeper(self.read, id(form)):
-                options = chosen_callables(form) if chosen_callee(form) else []
-                if isinstance(form, ast.Subscript) and not options:
-                    options = self.displayed(form)
-                if options:
-                    found = [replace(each, chosen=True) for option in options for each in self.targets(option)]
-                elif isinstance(form, ast.Call):
-                    found = self.wrapped(form)
-                else:
-                    found = [CallTarget(form)]
-                self.read[id(form)] = (form, distinct(found))  # once each, so choices do not multiply
-        return self.read[id(form)][1]
+        to them; a cycle of choices is read as `whole` reads it."""
+        self.alive.setdefault(id(form), form)
+
+        def read() -> list[CallTarget]:
+            options = chosen_callables(form) if chosen_callee(form) else []
+            if isinstance(form, ast.Subscript) and not options:
+                options = self.displayed(form)
+            if options:
+                found = [replace(each, chosen=True) for option in options for each in self.targets(option)]
+            elif isinstance(form, ast.Call):
+                found = self.wrapped(form)
+            else:
+                found = [CallTarget(form)]
+            return distinct(found)  # once each, so choices do not multiply
+
+        return self.whole(self.read, id(form), read)
+
+    def whole[T](self, readings: dict[Any, list[T]], key: str | int, read: Callable[[], list[T]]) -> list[T]:
+        """What `read` gives for one name or form, read once and kept in `readings`, with a cycle of them read whole,
+        as Tarjan's strongly connected components are found: a chain that leads back to one still being read leads to
+        nothing more there, and each reading such a chain began in is kept only once the earliest one the cycle leads
+        back to is finished, which has then read everything any of them leads to, so each of them is kept as what it
+        holds. A name reads only names, and a form only forms, so a cycle is all of one; past nesting_depth's
+        DEPTH_LIMIT links `deeper` raises FollowedTooDeep, and no reading the error leaves unfinished is kept."""
+        if key in readings:
+            return readings[key]
+        if key in self.reading:
+            self.lows[-1] = min(self.lows[-1], self.reading[key])
+            return []  # the reading it leads back to holds the rest
+        begun = self.begun
+        self.begun += 1
+        self.reading[key] = begun
+        self.lows.append(begun)
+        mark = len(self.members)
+        try:
+            with self.deeper(readings, key):
+                value = read()
+        except BaseException:  # any error ends the question, so no reading it leaves begun may read as finished
+            for _, member in self.members[mark:]:
+                del self.reading[member]
+            del self.members[mark:]
+            del self.reading[key]
+            raise
+        finally:
+            low = self.lows.pop()
+        if self.lows:
+            self.lows[-1] = min(self.lows[-1], low)
+        if low < begun:
+            self.members.append((readings, key))  # kept once the cycle it leads back into is finished
+            return value
+        for kept, member in self.members[mark:]:
+            kept[member] = value
+            del self.reading[member]
+        del self.members[mark:]
+        del self.reading[key]
+        readings[key] = value
+        return value
 
     @contextmanager
     def deeper[K](self, readings: dict[K, Any], key: K) -> Iterator[None]:
@@ -3475,15 +3538,17 @@ class ExitReading:
         return sorted(values)
 
     def passed_on(self, node: ast.expr) -> bool:
-        """Whether an exit expression, in a function named run_main, is a call of one of its parameters or a local
-        that only such calls bind, as ejryan89-skill-core's console.run_main exits with what the function it runs
-        returns: those codes are read where run_main, ejryan89-skill-core's or the script's own, is called, as `ran`
-        reads them, never here."""
+        """Whether an exit expression, in a module-level function named run_main, is a call of one of its parameters or
+        a local that only such calls bind, as ejryan89-skill-core's console.run_main exits with what the function it
+        runs returns: those codes are read where run_main, ejryan89-skill-core's or the script's own, is called, as
+        `ran` reads them, never here."""
         holder = self.parents.get(id(node))
         while holder is not None and not isinstance(holder, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
             holder = self.parents.get(id(holder))
         if not isinstance(holder, ast.FunctionDef | ast.AsyncFunctionDef) or holder.name != RUN_MAIN.rpartition(".")[2]:
             return False
+        if not isinstance(self.parents.get(id(holder)), ast.Module):
+            return False  # a method or a nested run_main is no function a call by its name reaches
         arguments = holder.args
         parameters = {each.arg for each in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]}
         if isinstance(node, ast.Call):
@@ -3641,13 +3706,16 @@ def exit_codes(
     resolve it to, so `from sys import exit as leave` is one and a method such as `smtp.quit()` or `parser.exit()` is
     not, or by a form CallTargets reads, such as a name bound to it, a getattr, or a functools.partial; a call whose
     function a value chooses, as python_names' chosen_callee reads it, may be one, so it is unread, by its line and
-    the function as written, and so is one CallTargets reads as choosing an exit call. A class of the script's own
-    that only subclasses SystemExit, as CallTargets' exit_classes reads it, is SystemExit, and a call of run_main,
-    ejryan89-skill-core's or the script's own, exits with what the function it is given returns. Stated limits: an
-    exit reached through a module object, or through text exec or eval runs, as escaping_references states, is not
-    read; a SystemExit whose code an assignment sets, as `e = SystemExit(); e.code = 3; raise e`, is read as the
-    code it was made with; and console.run_main called through its module, as `console.run_main(main)`, reads what
-    `main` returns but not run_main's own 1 and 130, which python_facts adds only for a run_main imported by name."""
+    the function as written, and so is one CallTargets reads as choosing an exit call. A class of the script's own that
+    only subclasses SystemExit, as CallTargets' exit_classes reads it, is SystemExit, and a call of run_main,
+    ejryan89-skill-core's or the script's own, a module-level function, exits with what the function it is given
+    returns. Stated limits: an exit reached through a module object, or through text exec or eval runs, as
+    escaping_references states, is not read; a SystemExit, or a subclass of one, whose code is set after it is made, as
+    `e = SystemExit(); e.code = 3; raise e` or `setattr(self, 'code', 3)` in its __init__, is read as the code it was
+    made with; a cycle of bindings or choices, which CallTargets' `whole` reads whole, is read one pass round where it
+    runs through an attribute or a functools.partial, as `node = node.parent` holds `node.parent` but not
+    `node.parent.parent`; and console.run_main called through its module, as `console.run_main(main)`, reads what `main`
+    returns but not run_main's own 1 and 130, which python_facts adds only for a run_main imported by name."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []
@@ -3704,7 +3772,8 @@ def escaping_references(
     as `importlib.import_module('sys').exit`, `__import__('sys').exit`, `sys.modules['sys'].exit`,
     `vars(sys)['exit']`, `sys.__dict__['exit']`, `__builtins__.exit`, `operator.attrgetter('exit')(sys)`, or
     `operator.methodcaller('exit', 3)(sys)`, or through text exec or eval runs, is no reference, so it is read as
-    neither."""
+    neither. An attribute of one of those classes, such as a classmethod that makes or raises it, leaves the reader's
+    sight wherever it is, since what it makes or raises is read nowhere."""
     for node in ast.walk(tree):
         if not isinstance(node, ast.Name | ast.Attribute) or not isinstance(node.ctx, ast.Load):
             continue
@@ -3713,7 +3782,11 @@ def escaping_references(
         named = last_name(node) in REFERENCE_NAMES or (
             root is not None and (root.id in calls.bound or root.id in calls.exit_classes)
         )
-        if (isinstance(holder, ast.Attribute) and holder.value is node) or not named:
+        if isinstance(holder, ast.Attribute) and holder.value is node:
+            if isinstance(node, ast.Name) and node.id in calls.exit_classes and node.id not in calls.aliases:
+                yield node, True, False  # what its attribute makes or raises is read nowhere
+            continue
+        if not named:
             continue
         try:
             names = {calls.exit_name(each.callee) for each in calls.targets(node)}
