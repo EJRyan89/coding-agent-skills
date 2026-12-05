@@ -1430,10 +1430,24 @@ def tracked_below(services: Services, worktree: str, directory: str) -> bool:
     return bool(git_output(services, worktree, "ls-files", "-z", "--", f":(literal){directory}"))
 
 
+def shown(name: str) -> str:
+    """`name` as a list in a printed line gives it: as it is, or, when it holds a comma, a semicolon, or a double quote,
+    or begins with "and ", in double quotes with JSON's escapes, so no name reads as two, as the end of its clause, or
+    as the count `named` gives of the rest."""
+    if any(mark in name for mark in ',;"') or name.startswith("and "):
+        return json.dumps(name, ensure_ascii=False)
+    return name
+
+
+def listed(names: list[str]) -> str:
+    """Every name as `shown` gives it, comma-separated."""
+    return ", ".join(shown(name) for name in names)
+
+
 def named(paths: list[str]) -> str:
-    """The first paths, comma-separated, then how many more there are."""
+    """The first paths, as `listed` gives them, then how many more there are."""
     rest = len(paths) - NAMED_PATHS
-    return ", ".join(paths[:NAMED_PATHS]) + (f", and {rest} more" if rest > 0 else "")
+    return listed(paths[:NAMED_PATHS]) + (f", and {rest} more" if rest > 0 else "")
 
 
 def counted(count: int, noun: str) -> str:
@@ -1487,7 +1501,7 @@ def ignored_paths(services: Services, path: str, policy: Policy) -> tuple[str, s
         return str(exc), ""
     kept = [entry for entry in entries if entry not in regenerable]
     rebuilt = [entry for entry in entries if entry in regenerable]
-    disposed = f"deleted {counted(len(rebuilt), 'regenerable path')}: {', '.join(rebuilt)}" if rebuilt else ""
+    disposed = f"deleted {counted(len(rebuilt), 'regenerable path')}: {listed(rebuilt)}" if rebuilt else ""
     if not kept:
         return "", disposed
     reason = (
@@ -2486,7 +2500,7 @@ def aborted_entries(entries: list[dict[str, Any]], aborted: list[str]) -> list[d
     waiting = [entry["root"] for entry in entries if entry["state"] == "dirty" and entry not in dropped]
     if waiting:
         raise CleanupError(
-            f"still dirty: {', '.join(waiting)}; sweep each again with --skip-checkout and the same --record, or name "
+            f"still dirty: {listed(waiting)}; sweep each again with --skip-checkout and the same --record, or name "
             "it with --aborted"
         )
     return dropped
