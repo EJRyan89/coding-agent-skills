@@ -389,9 +389,9 @@ class SkillGrantsFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     "skills/unread/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
-                    "script the skill reads exits with a constant the inventory cannot read; bind that constant to an "
-                    "int literal in the script, or import it from a script beside it or ejryan89-skill-core's; see "
-                    f"{RESULTS_DOC}"
+                    "script the skill reads exits with a code the inventory cannot read; give that exit an int "
+                    "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
+                    f"see {RESULTS_DOC}"
                 ],
                 status_line_problems(root),
             )

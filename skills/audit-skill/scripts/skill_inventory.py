@@ -229,12 +229,12 @@ run_main, and 2 with argparse; a code is a literal, negative or not, a name a co
 not, which ejryan89-skill-core's exit_constants reads as validation does, an int literal bound at the module's top or in
 a module-level block, annotated or not, or one an import names in a script the scan reads, from the script's own folder
 or ejryan89-skill-core's, or what a function of the script's own returns, as `sys.exit(main())` exits. A code no such
-reading settles, such as a name no constant reading reaches, another call, arithmetic, a subscript, or an unpacked
-argument, is an unread exit, never one the script does not take, and so is an exit call whose function a value chooses
-as chosen_callee reads it, an `or`, an if-expression, `:=`, or a subscript of a literal, or a getattr of an exit call's
-module given a name no literal spells, or a subscript of a name bound to a literal that holds an exit call, and so is
-a call followed through more links than nesting_depth's DEPTH_LIMIT; a local or a parameter is not read. A Bash
-script, read through the Bash grammar, holds the status words of its commands' words, its functions' names, and its
+reading settles, such as a name no constant reading reaches, a local or a parameter, another call, arithmetic, a
+subscript, or an unpacked argument, is an unread exit, never one the script does not take, and so is an exit call whose
+function a value chooses as chosen_callee reads it, an `or`, an if-expression, `:=`, or a subscript of a literal, or a
+getattr of an exit call's module given a name no literal spells, or a subscript of a name bound to a literal that holds
+an exit call, and so is a call followed through more links than nesting_depth's DEPTH_LIMIT. A Bash script, read
+through the Bash grammar, holds the status words of its commands' words, its functions' names, and its
 here-documents' bodies, but none of a comment's; prints a line starting with the word an echo or printf command's first
 word after its options starts with; and exits with each code an exit command names, one in a trap's action included,
 and one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell script is read line by line,
@@ -3243,12 +3243,13 @@ class ExitReading:
         return self.named(node, node)
 
     def named(self, node: ast.expr, written: ast.expr) -> list[int]:
-        """The values a dotted name's constant holds; [] for a name a function binds itself, a local or a parameter,
-        which is not read, and, for one no constant reading reaches, [] with `written` recorded as unread."""
+        """The values a dotted name's constant holds, or, for a name a function binds itself, a local or a parameter,
+        which the constant reading does not settle, and for one no constant reading reaches, [] with `written`
+        recorded as unread, never no exit."""
         root = dotted_root(node)
-        if root is None or self.is_local(root):
-            return []
-        values = exit_constants.resolve(node, self.constants, self.locate)
+        values = (
+            None if root is None or self.is_local(root) else exit_constants.resolve(node, self.constants, self.locate)
+        )
         if values is None:
             self.unread[(written.lineno, ast.unparse(written))] = None
             return []
@@ -3331,12 +3332,12 @@ def exit_codes(
     function, as ExitReading.literal reads it, with a constant read by ejryan89-skill-core's exit_constants as
     validation's exit tables read it: an int literal, negative or not, bound at the module's top or in a module-level
     block, annotated or not, or one an import names in a module `locate` finds. An expression no such reading settles is
-    unread, never a code the script does not exit with; a name a function binds itself, a local or a parameter, is not
-    read. A call is an exit call by the dotted name the module's imports resolve it to, so `from sys import exit as
-    leave` is one and a method such as `smtp.quit()` or `parser.exit()` is not, or by a form CallTargets reads, such
-    as a name bound to it, a getattr, or a functools.partial; a call whose function a value chooses, as python_names'
-    chosen_callee reads it, may be one, so it is unread, by its line and the function as written, and so is one
-    CallTargets reads as choosing an exit call."""
+    unread, never a code the script does not exit with, and so is a name a function binds itself, a local or a
+    parameter, which no constant reading settles. A call is an exit call by the dotted name the module's imports
+    resolve it to, so `from sys import exit as leave` is one and a method such as `smtp.quit()` or `parser.exit()` is
+    not, or by a form CallTargets reads, such as a name bound to it, a getattr, or a functools.partial; a call whose
+    function a value chooses, as python_names' chosen_callee reads it, may be one, so it is unread, by its line and
+    the function as written, and so is one CallTargets reads as choosing an exit call."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     for node in ast.walk(tree):
@@ -3456,10 +3457,11 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
     `powershell_views`: its status words and the lines it prints from its code, comments left out, and its exits from
     its statements, comments left out and strings masked. An exit is the exit keyword, in any case, as PowerShell
     reads its keywords, where a statement starts: at a line's start, unless the line before ends with a backtick or a
-    pipe, which carry its statement on, or after `;`, `{`, `}`, `$(`, `@(`, `&&`, or `||`; and a call that ends the
-    process with a code, `[Environment]::Exit(<code>)`, `[System.Environment]::Exit(<code>)`, or
-    `$host.SetShouldExit(<code>)`, anywhere in a statement. One given ASCII digits within the digit limit exits with
-    them, and one given anything else is unread, by its line and its code as written."""
+    single pipe, which carry its statement on, where `||` and `&&` do not, or after `;`, `{`, `}`, `$(`, `@(`, `&&`,
+    or `||`; and a call that ends the process with a code, `[Environment]::Exit(<code>)`,
+    `[System.Environment]::Exit(<code>)`, or `$host.SetShouldExit(<code>)`, anywhere in a statement. One given ASCII
+    digits within the digit limit exits with them, and one given anything else is unread, by its line and its code
+    as written."""
     if suffix.casefold() != ".ps1":
         return bash_facts(text)
     facts = ScriptFacts()
@@ -3480,7 +3482,9 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
                 facts.codes.add(read)
             elif given or match.re is POWERSHELL_EXIT_CALL:
                 facts.unread.append((number, given or "()"))
-        continued = statement.rstrip().endswith(("`", "|"))
+        ending = statement.rstrip()
+        # A backtick or a pipe carries the statement on; `||` and `&&` end a pipeline, so what follows starts one.
+        continued = ending.endswith("`") or (ending.endswith("|") and not ending.endswith("||"))
     return facts
 
 

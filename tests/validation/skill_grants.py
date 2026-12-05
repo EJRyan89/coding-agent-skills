@@ -167,8 +167,8 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
             elif kind == "EXIT_UNREAD":
                 problems.append(
                     f"{where} states exit code {word}, which no exit the inventory reads gives, and a script the "
-                    f"skill reads exits with a constant the inventory cannot read; bind that constant to an int "
-                    f"literal in the script, or import it from a script beside it or ejryan89-skill-core's; see "
+                    f"skill reads exits with a code the inventory cannot read; give that exit an int literal, or a "
+                    f"constant bound to one in the script, a script beside it, or ejryan89-skill-core's; see "
                     f"{RESULTS_DOC}"
                 )
     return problems
