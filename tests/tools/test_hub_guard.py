@@ -3780,6 +3780,27 @@ class UnderstoodSetTests(GuardTestCase):
         self.bash(f'if true; then cd "{self.tree}"; fi; git commit -m x', self.hub)
         self.assertIn("The guard could not tell where `git commit` runs", self.reason)
 
+    def test_a_hash_right_after_a_cr_is_a_part_not_settled_and_the_git_calls_beside_it_are_still_read(self) -> None:
+        # Bash elsewhere reads a `#` right after a CR outside quotes as a word's text and runs the rest of its line,
+        # where Git Bash, which drops the CR, reads a comment. The reader refuses the word and reads on, so a git call
+        # before or after it is still read and the command is refused from the hub.
+        for command in (
+            "git commit -m x\necho a\r#b\n",
+            "git commit -m x; echo a\r#b\n",
+            "echo a\r#b; git commit -m x\n",
+            "echo a\r\\\n#b; git commit -m x\n",
+            # As a function's name, which Git Bash reads with the rest of its line as a comment. A definition Git Bash
+            # refuses, such as one after `function` or with its body on the lines below, is left to test_bash_syntax,
+            # since this suite holds every text to the verdict of the Bash it runs on.
+            "\r#f() { git commit -m x; }\n",
+            "\r#f() { :; }; echo ok\n",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.hub))
+        self.assertIn(UNREAD + "a `#` right after a CR", self.reason)
+        # A blank between the CR and the `#` starts a comment in every Bash, so the commit after it never runs.
+        self.assertIsNone(self.bash("echo a\r #b; git commit -m x\n", self.hub))
+
     def test_words_and_arguments_the_text_does_not_settle_are_judged_by_where_git_acts(self) -> None:
         for command, cwd, expected in (
             # A word log is given may be --output; one after -- is a path.

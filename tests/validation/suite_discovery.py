@@ -763,6 +763,8 @@ class _BashReading:
         under its name for each command that calls it. Raises NotRead at a word or an unquoted here-document's body
         holding a form bash_syntax refuses, as Bash 5.3's `${ command; }`, whose commands are not read."""
         if isinstance(node, FunctionDefinition):
+            if node.refusal:
+                raise NotRead(node.refusal)  # its name's word, which no command expands
             self.bodies.append([])
             self.read_command(node.body, False)
             body = self.bodies.pop()
