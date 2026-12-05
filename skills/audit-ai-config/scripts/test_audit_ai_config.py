@@ -5771,10 +5771,14 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "<!--\n@unclosed.md\n": [],
             "```\n<!--\n```\n@after_fence.md\n": ["after_fence.md"],
             "`<!--` @after_span.md `-->`\n": ["after_span.md"],
+            # A comment is block-level by where its <!-- stands on its own line, on any line of the file.
+            "Text.\n\n<!-- @later.md -->\n@kept.md\n": ["kept.md"],
+            # What a comment holds starts no HTML block, even a tag on a line of its own.
+            "<!--\n<div>\n-->\n@after_comment.md\n": ["after_comment.md"],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(expected, audit.claude_imports(text))
+                self.assertEqual(audit.ClaudeImports(expected, []), audit.read_claude_imports(text))
         self.assertEqual(
             [
                 (
@@ -5833,6 +5837,26 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "<div>\n<!-- @comment_line_in_block.md -->\n</div>\n": ([], ["comment_line_in_block.md"]),
             "<div>\n<!-- c -->\n@after_comment_in_block.md\n": ([], ["after_comment_in_block.md"]),
             "Text <!--> @after_empty.md\n": (["after_empty.md"], []),
+            # A comment within a line after a block-level one's line is no part of that block.
+            "<!-- a -->\nText <!-- @next_line.md -->\n": ([], ["next_line.md"]),
+            # Only a comment's inside is read as one: its delimiters, and the text before it, are not.
+            "Text @ab<!-- c --> end\n": (["ab"], []),
+            "<div> <!--@one.md--> <!--@two.md-->\n": ([], ["one.md", "two.md"]),
+            # Conditions 1 to 6 interrupt a paragraph, and their names are read in any case; condition 7 does not.
+            "Text\n<pre>\n@interrupt_raw.md\n</pre>\n": ([], ["interrupt_raw.md"]),
+            "Text\n<?php\n@interrupt_instruction.md\n?>\n": ([], ["interrupt_instruction.md"]),
+            "Text\n<!DOCTYPE\n@interrupt_declaration.md\n>\n": ([], ["interrupt_declaration.md"]),
+            "Text\n<![CDATA[\n@interrupt_cdata.md\n]]>\n": ([], ["interrupt_cdata.md"]),
+            "Text\n<DIV>\n@interrupt_upper.md\n": ([], ["interrupt_upper.md"]),
+            "<PRE>\n@upper_raw.md\n\n@still_upper_raw.md\n</PRE>\n": ([], ["upper_raw.md", "still_upper_raw.md"]),
+            "<PRE/>\n@after_raw_name.md\n": (["after_raw_name.md"], []),
+            # A tag alone on a line starts a block after a blank line or a code block's line.
+            "Text\n\n<span>\n@after_blank.md\n": ([], ["after_blank.md"]),
+            "    code\n<span>\n@after_indented_code.md\n": ([], ["after_indented_code.md"]),
+            # A block ends at the line before a blank one, or at its closer's line, and the next line may start one.
+            "<div>\n\n@after_blank_end.md\n": (["after_blank_end.md"], []),
+            "<pre>\n</pre>\n<div>\n@next_block.md\n": ([], ["next_block.md"]),
+            "<pre>\n</pre>\n\n<pre>\n@after_earlier_closer.md\n": ([], ["after_earlier_closer.md"]),
         }
         for text, (loaded, in_html) in cases.items():
             with self.subTest(text=text):
@@ -5849,6 +5873,96 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 )
             ],
             claude_code_rows({"CLAUDE.md": "<!-- Retired: @old.md -->\n\n<div>\n@inside_html_block.md\n</div>\n"}),
+        )
+
+    def test_each_block_level_tag_commonmark_names_starts_an_html_block_that_interrupts_a_paragraph(self) -> None:
+        # CommonMark's start condition 6, its list written out here rather than read from the module.
+        names = [
+            "address",
+            "article",
+            "aside",
+            "base",
+            "basefont",
+            "blockquote",
+            "body",
+            "caption",
+            "center",
+            "col",
+            "colgroup",
+            "dd",
+            "details",
+            "dialog",
+            "dir",
+            "div",
+            "dl",
+            "dt",
+            "fieldset",
+            "figcaption",
+            "figure",
+            "footer",
+            "form",
+            "frame",
+            "frameset",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "head",
+            "header",
+            "hr",
+            "html",
+            "iframe",
+            "legend",
+            "li",
+            "link",
+            "main",
+            "menu",
+            "menuitem",
+            "nav",
+            "noframes",
+            "ol",
+            "optgroup",
+            "option",
+            "p",
+            "param",
+            "search",
+            "section",
+            "summary",
+            "table",
+            "tbody",
+            "td",
+            "tfoot",
+            "th",
+            "thead",
+            "title",
+            "tr",
+            "track",
+            "ul",
+        ]
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    audit.ClaudeImports([], ["held.md"]), audit.read_claude_imports(f"Text\n<{name}>\n@held.md\n")
+                )
+        self.assertEqual(
+            audit.ClaudeImports(["continued.md"], []), audit.read_claude_imports("Text\n<span>\n@continued.md\n")
+        )
+
+    def test_each_import_inside_html_is_named_in_one_line(self) -> None:
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Holds @a.md, @b.md inside HTML other than a block-level comment, where the memory page does not "
+                    "say whether an import loads, so whether each loads is unknown and it was not examined; move it "
+                    "out of the HTML to import it, or into a code span to keep it literal",
+                )
+            ],
+            claude_code_rows({"CLAUDE.md": "<div>\n@a.md @b.md\n"}),
         )
 
     def test_an_html_block_the_audit_reads_wrongly_still_reports_each_import_it_holds(self) -> None:
