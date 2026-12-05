@@ -13,7 +13,10 @@ an explicit indentation indicator, raises FrontmatterError rather than guessing.
 otherwise or not at all, which a runtime's parser would refuse to load: a plain value holding `: ` or ending in `:`,
 which YAML reads as a mapping, or starting with an indicator such as `- ` or `? `, a scalar that goes on after a comment
 has ended it, as a comment line at column 0 ends a block scalar, and a line whose `#` follows a blank other than YAML's
-space and tab, such as U+00A0, which YAML reads as a value's text rather than a comment. A key that is never read is
+space and tab, such as U+00A0, which YAML reads as a value's text rather than a comment. YAML's blanks alone are its
+indentation and separation, so the reader takes a line's indentation, a folded line's blanks, and a blank line by them
+alone, a U+00A0 inside a value staying its text, and refuses a plain value starting with any other blank, which
+str.strip would take for indentation before an indicator such as `- `. A key that is never read is
 never parsed, so a skill or agent may carry hooks or other structured settings this reader does not interpret; a line
 indented with a tab, which YAML forbids anywhere, is refused when the frontmatter is parsed. Lines break only where YAML
 1.2 breaks them, at CR, LF, and CRLF, as `text_lines` splits them, so a line separator in a value is text, and a
@@ -46,6 +49,9 @@ DOUBLE_QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"(?:[ \t]+#.*)?$', re.DOTALL)
 SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'(?:[ \t]+#.*)?$", re.DOTALL)
 FLOW_ITEM = re.compile(r"""[ \t]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^,\[\]{}"'#][^,\[\]{}]*?))[ \t]*(,|$)""")
 COMMENT = re.compile(r"[ \t]+#.*$")
+# YAML's blanks, a space and a tab: the only characters it takes for indentation, for separation, or around a folded
+# line. Every other character str.strip takes off, such as U+00A0 or U+3000, is text to YAML.
+BLANKS = " \t"
 # A quoted scalar from its opening quote to its closing one, by quote: a backslash escapes the next character in a
 # double-quoted scalar, and `''` is a quote in a single-quoted one.
 QUOTED_SPAN = {'"': re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL), "'": re.compile(r"'(?:[^']|'')*'")}
@@ -128,11 +134,11 @@ class Frontmatter:
             line = line.rstrip("\r")
             if found := non_printable(line):
                 raise FrontmatterError(f"frontmatter line {number} holds U+{ord(found):04X}, which YAML forbids")
-            if line.startswith("\t") and line.strip():
+            if line.startswith("\t") and line.strip(BLANKS):
                 raise FrontmatterError(f"frontmatter line {number} is indented with a tab, which YAML forbids")
-            if not line.strip() or line[0] in " \t" or line.startswith("-"):
+            if not line.strip(BLANKS) or line[0] in BLANKS or line.startswith("-"):
                 if current is None:
-                    if line.strip():
+                    if line.strip(BLANKS):
                         raise FrontmatterError(f"frontmatter line {number} belongs to no key")
                     continue
                 current.append(line)
@@ -235,21 +241,22 @@ def _indent(line: str) -> int:
 
 def _trim(lines: list[str]) -> list[str]:
     end = len(lines)
-    while end and not lines[end - 1].strip():
+    while end and not lines[end - 1].strip(BLANKS):
         end -= 1
     return lines[:end]
 
 
 def _fold(lines: list[str]) -> str:
-    """Join lines as YAML folds them: a line break becomes a space, and each empty line a newline."""
+    """Join lines as YAML folds them: a line break becomes a space, and each empty line a newline. A line is empty, and
+    loses the blanks around its text, by YAML's blanks alone."""
     text, blanks = "", 0
     for line in lines:
-        if not line.strip():
+        if not line.strip(BLANKS):
             blanks += 1
             continue
         if text:
             text += "\n" * blanks if blanks else " "
-        text += line.strip()
+        text += line.strip(BLANKS)
         blanks = 0
     return text
 
@@ -265,19 +272,19 @@ def _value(inline: str, following: list[str]) -> Value:
         raise FrontmatterError("a block scalar with an indentation indicator is not supported")
     if not inline:
         # A comment line between a sequence's items, or a nested mapping's lines, is no part of either.
-        lines = [line for line in following if line.strip() and not _comment_line(line)]
+        lines = [line for line in following if line.strip(BLANKS) and not _comment_line(line)]
         if not lines:
             return None
-        if all(SEQUENCE_ITEM.match(line.strip()) for line in lines):
+        if all(SEQUENCE_ITEM.match(line.strip(BLANKS)) for line in lines):
             return _block_sequence(lines)
-        if NESTED_KEY.match(lines[0].strip()) or any(SEQUENCE_ITEM.match(line.strip()) for line in lines):
+        if NESTED_KEY.match(lines[0].strip(BLANKS)) or any(SEQUENCE_ITEM.match(line.strip(BLANKS)) for line in lines):
             raise FrontmatterError("a nested mapping is not supported")
     content = _scalar_lines(inline, following)
     if inline.startswith("["):
         if len(content) > 1:
             raise FrontmatterError("a flow sequence must be on one line")
         return _flow_sequence(inline)
-    if content[0].strip().startswith(('"', "'")):
+    if content[0].strip(BLANKS).startswith(('"', "'")):
         # A line after the closing quote is a comment's only where its `#` follows YAML's blanks.
         for line in content[_closing_line(content) + 1 :]:
             _comment_line(line)
@@ -290,7 +297,7 @@ def _before_column_comment(following: list[str]) -> list[str]:
     comment, since they then belong to no key."""
     for index, line in enumerate(following):
         if line.startswith("#"):
-            if any(rest.strip() for rest in following[index + 1 :]):
+            if any(rest.strip(BLANKS) for rest in following[index + 1 :]):
                 raise FrontmatterError(
                     "a comment at column 0 ends a block scalar, so the lines after it belong to no key"
                 )
@@ -305,10 +312,10 @@ def _scalar_lines(inline: str, following: list[str]) -> list[str]:
     lines = [inline] if inline else []
     for index, line in enumerate(following):
         if not lines:
-            if line.strip() and not _comment_line(line):
+            if line.strip(BLANKS) and not _comment_line(line):
                 lines.append(line)
         elif line.startswith("#"):
-            if any(rest.strip() for rest in following[index + 1 :]):
+            if any(rest.strip(BLANKS) for rest in following[index + 1 :]):
                 raise FrontmatterError("a comment at column 0 ends the value, so the lines after it belong to no key")
             break
         else:
@@ -321,7 +328,7 @@ def _closing_line(content: list[str]) -> int:
     escapes the next character in a double-quoted scalar, and `''` is a quote in a single-quoted one; the last line
     when no quote closes it."""
     text = "\n".join(content)
-    start = text.index(content[0].strip()[0])
+    start = text.index(content[0].strip(BLANKS)[0])
     closed = QUOTED_SPAN[text[start]].match(text, start)
     return len(content) - 1 if closed is None else text.count("\n", 0, closed.end())
 
@@ -342,14 +349,14 @@ def _plain_lines(lines: list[str]) -> str:
     when it goes on after that comment."""
     kept = []
     for index, line in enumerate(lines):
-        text = line.strip()
-        comment = COMMENT_START.search(text)
-        if comment is not None and comment.start() == 0:
+        if line.strip().startswith("#"):
             _comment_line(line)  # refuses a `#` after a blank YAML reads as text
+        text = line.strip(BLANKS)
+        comment = COMMENT_START.search(text)
         if comment is None:
             kept.append(text)
             continue
-        if any(rest.strip() for rest in lines[index + 1 :]):
+        if any(rest.strip(BLANKS) for rest in lines[index + 1 :]):
             raise FrontmatterError("a comment ends a plain value, so the lines after it belong to no key")
         kept.append(text[: comment.start()])
         break
@@ -357,7 +364,13 @@ def _plain_lines(lines: list[str]) -> str:
 
 
 def _plain(text: str) -> str:
-    """A plain scalar, refused when YAML would read it as something other than a scalar or not at all."""
+    """A plain scalar, refused when YAML would read it as something other than a scalar or not at all, or when it
+    starts with a blank YAML reads as text, such as U+00A0, which str.strip would take for indentation or separation
+    before an indicator."""
+    if text[:1].isspace():
+        raise FrontmatterError(
+            f"a plain value starting with U+{ord(text[0]):04X}, a blank YAML reads as text, is not supported"
+        )
     if text[:1] in UNSUPPORTED:
         raise FrontmatterError(f"{UNSUPPORTED[text[0]]} is not supported")
     if text[:1] in PLAIN_FIRST:
@@ -388,13 +401,13 @@ def _scalar(text: str) -> str:
         if match is None:
             raise FrontmatterError("a single-quoted value is not closed")
         return match.group(1).replace("''", "'")
-    return _plain(COMMENT.sub("", text).strip())
+    return _plain(COMMENT.sub("", text).strip(BLANKS))
 
 
 def _block_scalar(style: str, chomping: str, following: list[str]) -> str:
     content = _trim(following)
     trailing = len(following) - len(content)
-    first = next((line for line in content if line.strip()), None)
+    first = next((line for line in content if line.strip(BLANKS)), None)
     if first is None:
         return "\n" * trailing if chomping == "+" else ""
     indent = _indent(first)
@@ -402,7 +415,7 @@ def _block_scalar(style: str, chomping: str, following: list[str]) -> str:
         raise FrontmatterError("a block scalar must be indented")
     body = []
     for line in content:
-        if not line.strip():
+        if not line.strip(BLANKS):
             body.append("")
         elif _indent(line) < indent:
             raise FrontmatterError("a block scalar line is less indented than its first line")
@@ -429,10 +442,10 @@ def _block_sequence(lines: list[str]) -> list[str]:
     for line in lines:
         if line[_indent(line)] == "\t":
             raise FrontmatterError("a block sequence item is indented with a tab, which YAML forbids")
-        match = SEQUENCE_ITEM.match(line.strip())
+        match = SEQUENCE_ITEM.match(line.strip(BLANKS))
         if match is None:
             raise FrontmatterError("a block sequence item must start with '-'")
-        item = (match.group(1) or "").strip()
+        item = (match.group(1) or "").strip(BLANKS)
         if not item or NESTED_KEY.match(item) or item.startswith(("[", "-")):
             raise FrontmatterError("a block sequence item must be a one-line scalar")
         items.append(_scalar(item))
@@ -444,7 +457,7 @@ def _flow_sequence(text: str) -> list[str]:
     if not body.endswith("]"):
         raise FrontmatterError("a flow sequence is not closed")
     inner, position, items = body[1:-1], 0, []
-    while inner[position:].strip():
+    while inner[position:].strip(BLANKS):
         match = FLOW_ITEM.match(inner, position)
         if match is None:
             raise FrontmatterError("a flow sequence item is not a scalar")
@@ -454,10 +467,10 @@ def _flow_sequence(text: str) -> list[str]:
         elif single is not None:
             items.append(single.replace("''", "'"))
         else:
-            items.append(_plain(plain.strip()))
+            items.append(_plain(plain.strip(BLANKS)))
         position = match.end()
         if not separator:
             break
-    if inner[position:].strip():
+    if inner[position:].strip(BLANKS):
         raise FrontmatterError("a flow sequence item is not a scalar")
     return items

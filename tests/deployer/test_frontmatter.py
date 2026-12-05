@@ -239,6 +239,60 @@ class RefusalTests(unittest.TestCase):
             with self.subTest(block=block):
                 self.assertEqual(expected, parse(block).value("key"))
 
+    def test_a_blank_yaml_reads_as_text_is_never_taken_for_indentation_or_an_indicator(self) -> None:
+        # YAML's blanks are a space and a tab; U+00A0 and the other Unicode spaces are text to it, so a value that
+        # starts with one is a plain scalar starting with that text, never a sequence item, a nested key, a quoted
+        # scalar, or a flow sequence. The reader refuses such a value rather than read where str.strip would lead it.
+        for blank in ("\u0085", "\u00a0", "\u2003", "\u2028", "\u3000"):
+            for block in (
+                f"key:\n  {blank}- a",
+                f"key:\n  - {blank}a",
+                f"key:\n  {blank}name: v",
+                f"key:\n  {blank}\n  value",
+                f"key: {blank}value",
+                f'key: {blank}"quoted"',
+                f"key: {blank}[a]",
+                f"key: [{blank}a]",
+                f"key: [a, {blank}]",
+            ):
+                with (
+                    self.subTest(block=block),
+                    self.assertRaisesRegex(
+                        FrontmatterError,
+                        f"^key: a plain value starting with U\\+{ord(blank):04X}, a blank YAML reads as text, is not "
+                        "supported$",
+                    ),
+                ):
+                    parse(block).value("key")
+            # Beside a sequence's items, such a line is a value of another form.
+            with self.assertRaisesRegex(FrontmatterError, "^key: a nested mapping is not supported$"):
+                parse(f"key:\n  {blank}- a\n  - b").value("key")
+            # Inside a value such a blank is the value's text, which folding keeps, as YAML reads it.
+            cases: dict[str, frontmatter.Value] = {
+                f"key: a\n  {blank} b": f"a {blank} b",
+                f"key: a\n  {blank}": f"a {blank}",
+                f"key: a{blank}": f"a{blank}",
+                f"key: a{blank} # comment": f"a{blank}",
+                f'key: "a\n  {blank}b"': f"a {blank}b",
+                f"key:\n  - a{blank}": [f"a{blank}"],
+                f"key: [a{blank}, b]": [f"a{blank}", "b"],
+                f"key: |\n  a\n  {blank}\n": f"a\n{blank}\n",
+                f"key: >\n  a\n  {blank}b\n": f"a {blank}b\n",
+            }
+            for block, expected in cases.items():
+                with self.subTest(block=block):
+                    self.assertEqual(expected, parse(block).value("key"))
+
+    def test_a_line_of_a_blank_yaml_reads_as_text_is_no_blank_line(self) -> None:
+        # At column 0 such a line is a value of no key, which YAML refuses; after a tab, a tab-indented one.
+        for blank in ("\u00a0", "\u3000"):
+            for block, message in (
+                (f"name: a\n{blank}\nother: b", "^frontmatter line 2 is not a 'key: value' line$"),
+                (f"name: a\n\t{blank}", "^frontmatter line 2 is indented with a tab, which YAML forbids$"),
+            ):
+                with self.subTest(block=block), self.assertRaisesRegex(FrontmatterError, message):
+                    parse(block)
+
     def test_a_hash_after_a_quoted_scalar_and_a_blank_yaml_reads_as_text_is_refused(self) -> None:
         # After a quoted scalar's closing quote, a line whose `#` follows U+00A0 or U+3000 is text YAML refuses there,
         # where str.strip made it a comment; a `#` inside the quotes is the value's own text, never a comment.

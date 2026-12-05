@@ -85,7 +85,9 @@ checks for quoting. Where they differ is a limit stated here and pinned there:
 - Text nested deeper than Python's recursion limit, such as a few hundred `$( )` one inside another, which Bash reads,
   raises NotRead.
 - A CR outside quotes is read as a blank, where Bash reads it as a character of the word it stands in, so
-  `git push<CR>` is read as git's push and `a<CR>b` as two words.
+  `git push<CR>` is read as git's push and `a<CR>b` as two words. A `#` right after such a CR, which Bash elsewhere
+  reads as the word's text and Git Bash, which drops the CR, as a comment's start, raises NotRead, so the commands
+  after it on the line are never taken for a comment.
 - A here-document's delimiter line is compared without the CRs that end it, as Git Bash on Windows compares it, so
   `EOF<CR>` closes the body there, and the lines after it are read as the commands Git Bash runs; Bash elsewhere keeps
   the CR and reads them as body text, running none of them. Where those lines do not parse, the whole command goes
@@ -742,8 +744,7 @@ class Lexer:
             elif character in " \t\r":
                 self.index += 1
             elif character == "#":
-                while self.index < len(self.text) and self.peek() != "\n":
-                    self.index += 1
+                self.comment()
             elif character in "<>" and self.peek(1) == "(":
                 self.tokens.append(self.word())
             elif self.text.startswith("((", self.index) and (self.reserved or self.after_for) and self.double_paren():
@@ -763,6 +764,17 @@ class Lexer:
             raise BashSyntaxError("a command substitution is not closed")
         self.read_here_documents()
         return self.tokens
+
+    def comment(self) -> None:
+        """Reads past the comment the `#` at the index starts, up to the newline that ends it. A `#` right after a CR
+        raises NotRead: Bash elsewhere reads the CR as a character of a word, so the `#` is that word's text and the
+        rest of the line runs, where Git Bash drops the CR and reads a comment."""
+        if self.text[self.index - 1 : self.index] == "\r":
+            raise NotRead(
+                "a `#` right after a CR, which Bash elsewhere reads as a word's text and Git Bash as a comment"
+            )
+        while self.peek() not in ("", "\n"):
+            self.index += 1
 
     def operator(self) -> bool:
         """Reads the operator at the index; True, reading nothing, for the `)` that closes a nested `$( )` body."""
@@ -1078,8 +1090,7 @@ class Lexer:
                 if character == "\n":
                     self.read_here_documents()  # a body pending from before the array starts at its first newline
             elif character == "#":
-                while self.peek() not in ("", "\n"):
-                    self.index += 1
+                self.comment()
             elif character == ")":
                 self.index += 1
                 return

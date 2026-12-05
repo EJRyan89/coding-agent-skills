@@ -329,6 +329,50 @@ def test_a_documented_limit_a_cr_outside_quotes_is_read_as_a_blank() -> None:
     assert simple_commands(parse("git push\r\na\rb")) == [["git", "push"], ["a", "b"]]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Bash elsewhere runs the word `<CR>#x` and then `exit 4`, and Git Bash, which drops the CR, a comment.
+        "\r#x; exit 4\n",
+        "echo a\r#x; git commit -m x\n",
+        "echo a \r\r#x; git commit -m x\n",
+        "echo $(\r#x\ngit commit -m x)\n",
+        # Among an array's elements Bash elsewhere runs the substitution in the word `x<CR>#$( )`.
+        "a=( x\r#$(git commit -m x)\n )\n",
+        "a=(\r#$(git commit -m x)\n)\n",
+    ],
+)
+def test_a_hash_right_after_a_cr_outside_quotes_which_bash_reads_as_word_text_is_not_read(text: str) -> None:
+    assert bash_agreement.bash_verdicts([text])[text][0]
+    with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
+        bash_syntax.parse(text)
+    with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
+        bash_syntax.simple_commands(text)
+    with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
+        bash_syntax.uncommented_text(text)
+
+
+def test_a_shell_s_here_document_body_with_a_hash_right_after_a_cr_is_kept_whole_as_data() -> None:
+    # The body is Bash the grammar does not read, so uncommented_text keeps it whole, the command after the `#` too.
+    text = "bash <<'EOF'\n\r#x; git commit -m x\nEOF\n"
+    assert "git commit -m x" in bash_syntax.uncommented_text(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A blank between the CR and the `#` starts a comment in every Bash, and a CR inside a comment is its text.
+        ("echo a\r #x; git commit -m x\n", [["echo", "a"]]),
+        ("echo a #x\r#y; git commit -m x\n", [["echo", "a"]]),
+        # A quoted or escaped `#` after a CR is word text, as Bash reads it.
+        ("echo a\r'#x'; git commit -m x\n", [["echo", "a", "'#x'"], ["git", "commit", "-m", "x"]]),
+        ("echo a\r\\#x; git commit -m x\n", [["echo", "a", "\\#x"], ["git", "commit", "-m", "x"]]),
+    ],
+)
+def test_a_hash_bash_reads_alike_around_a_cr_is_read(text: str, expected: list[list[str]]) -> None:
+    assert simple_commands(parse(text)) == expected
+
+
 # Deeper than the reader follows under Python's default recursion limit, and shallow enough for the Bash that checks
 # every fixture, which reads each text through `eval` and overflows its own stack a little deeper.
 DEPTH = 300
