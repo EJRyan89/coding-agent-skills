@@ -5763,11 +5763,25 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "<!-- Retired: @old.md -->\n@kept.md\n": ["kept.md"],
             "<!--\n@a.md\n-->\n@b.md\n": ["b.md"],
             "<!-- note --> @after.md\n": ["after.md"],
-            # A second comment on a block-level comment's line is that block's, whether its line opens or closes it.
-            "<!-- a --> <!-- @second.md --> @after.md\n": ["after.md"],
-            "<!--\nx\n--> <!-- @on_closing_line.md -->\n": [],
             "> <!-- @quoted.md -->\n> @kept.md\n": ["kept.md"],
             "- <!-- @listed.md -->\n- @kept.md\n": ["kept.md"],
+            # A comment's <!-- stands up to three columns into what holds it, tabs read to CommonMark's stops.
+            "   <!-- @indented.md -->\n": [],
+            ">    <!-- @quote_indented.md -->\n": [],
+            "-    <!-- @item_indented.md -->\n": [],
+            "-\t<!-- @tab_after_marker.md -->\n": [],
+            "> - > <!-- @nested.md -->\n": [],
+            # A list item interrupts a paragraph only with a bullet or the number 1, and a blank line ends one.
+            "Text\n- <!-- @bullet.md -->\n": [],
+            "Text\n01. <!-- @one.md -->\n": [],
+            # A <!-- that interrupts a paragraph stands at the start of what holds it.
+            "Text\n<!-- @interrupting.md -->\n": [],
+            "> Text\n> <!-- @quoted_interrupting.md -->\n": [],
+            "Text\n> - <!-- @nested_interrupting.md -->\n": [],
+            "Text\n\n2. <!-- @after_blank.md -->\n": [],
+            # A comment over several lines stays block-level while each of them stays inside what holds it.
+            "> <!-- a\n> @quoted_on.md\n> -->\n@after.md\n": ["after.md"],
+            "- <!-- a\n\n  @listed_on.md\n  -->\n": [],
             "<!--\n@unclosed.md\n": [],
             "```\n<!--\n```\n@after_fence.md\n": ["after_fence.md"],
             "`<!--` @after_span.md `-->`\n": ["after_span.md"],
@@ -5837,8 +5851,11 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "<div>\n<!-- @comment_line_in_block.md -->\n</div>\n": ([], ["comment_line_in_block.md"]),
             "<div>\n<!-- c -->\n@after_comment_in_block.md\n": ([], ["after_comment_in_block.md"]),
             "Text <!--> @after_empty.md\n": (["after_empty.md"], []),
-            # A comment within a line after a block-level one's line is no part of that block.
+            # A comment within a line after a block-level one's line is no part of that block, and nor is a second
+            # comment on that line, whether the line opens the block or closes it.
             "<!-- a -->\nText <!-- @next_line.md -->\n": ([], ["next_line.md"]),
+            "<!-- a --> <!-- @second.md --> @after.md\n": (["after.md"], ["second.md"]),
+            "<!--\nx\n--> <!-- @on_closing_line.md -->\n": ([], ["on_closing_line.md"]),
             # Only a comment's inside is read as one: its delimiters, and the text before it, are not.
             "Text @ab<!-- c --> end\n": (["ab"], []),
             "<div> <!--@one.md--> <!--@two.md-->\n": ([], ["one.md", "two.md"]),
@@ -5964,6 +5981,59 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ],
             claude_code_rows({"CLAUDE.md": "<div>\n@a.md @b.md\n"}),
         )
+
+    def test_an_import_past_where_an_html_block_ends_is_reported_never_passed_over(self) -> None:
+        # CommonMark or Claude Code's lexer places each of these outside the HTML block a reading could put it in, so
+        # it is named, as loading or as unknown, and never passed over.
+        cases = {
+            # A comment block ends on the line its first --> is on, and a second <!-- there is within that line.
+            "<!--\nx\n--> <!-- @y.md\n@z.md\n": ([], ["y.md", "z.md"]),
+            "<!-- a --> <!-- @x.md\n@y.md\n": ([], ["x.md", "y.md"]),
+            "<!-- a\n--> <!-- b\n@c.md\n-->\n@d.md\n": (["d.md"], ["c.md"]),
+            # An HTML block takes no lazy line, so the blockquote or list item that holds a comment ends before one.
+            "> <!-- a\n@lazy.md\n-->\n": ([], ["lazy.md"]),
+            "- <!-- a\n@lazy.md\n-->\n": ([], ["lazy.md"]),
+            "- a\n\n  <!-- b\n@outside.md\n-->\n": ([], ["outside.md"]),
+            "> <!-- a\n  @indented_lazy.md\n  -->\n": ([], ["indented_lazy.md"]),
+            "> <!-- a\n    > @no_quote_marker.md\n> -->\n": ([], ["no_quote_marker.md"]),
+            # Up to three columns: one four in that a list item would hold as a block is read as within a line.
+            "- a\n\n    <!-- @x.md -->\n": ([], ["x.md"]),
+            "Text\n    > <!-- @x.md -->\n": ([], ["x.md"]),
+            # A <!-- four or more columns into what holds it, tabs read to CommonMark's stops, continues a paragraph.
+            "- Text\n      <!-- @x.md -->\n": ([], ["x.md"]),
+            "1. Text\n       <!-- @x.md -->\n": ([], ["x.md"]),
+            "- Text\n  \t<!-- @x.md -->\n": ([], ["x.md"]),
+            "Text\n    <!-- @x.md -->\n": ([], ["x.md"]),
+            "Text\n\t<!-- @x.md -->\n": ([], ["x.md"]),
+            # A list item numbered other than 1 does not interrupt a paragraph, so its <!-- continues the paragraph.
+            "Text\n2. <!-- @x.md -->\n": ([], ["x.md"]),
+            "> Text\n> 2. <!-- @x.md -->\n": ([], ["x.md"]),
+            "- Text\n  2. <!-- @x.md -->\n": ([], ["x.md"]),
+            # Claude Code's lexer lets no indented <!-- interrupt a paragraph, so one left open is text it reads.
+            "Text\n <!-- @x.md\n": ([], ["x.md"]),
+            "> Text\n>  <!-- @x.md\n": ([], ["x.md"]),
+            "Text\n- a\n   <!-- @x.md\n": ([], ["x.md"]),
+            # A fence-like line an HTML block holds opens no code block past the block's end.
+            "<pre>\n```bash\nls\n</pre>\n\n@a.md\n": (["a.md"], []),
+            "<div>\n```\n</div>\n\n@a.md\n": (["a.md"], []),
+            "<div>\n```\n\n@a.md\n```\n": (["a.md"], []),
+            "<!--\n```\n-->\n@a.md\n": (["a.md"], []),
+            # Nor does one a comment's later line holds, a comment within a line or one that leaves its container.
+            " <!-- @a.md\n~~~\n-->\n@b.md\n": (["b.md"], ["a.md"]),
+            # A comment's first line keeps its own reading, so a heading there still lets a list item start after it.
+            "# H <!-- a -->\n2. two\n\n   ```\n@after.md\n": (["after.md"], []),
+            # A comment's blank line stays blank, so an indented line after it is code, as Claude Code reads it.
+            "> <!-- a\n\n    @code.md\n": ([], []),
+            # A comment within a line hides no HTML block's start, as CommonMark reads blocks before what is inline.
+            "Text <!--\n<pre> -->\n```\n</pre>\n@after.md\n": (["after.md"], []),
+            # A line is code only where both readings of an HTML block's lines say so: as a one-line block, after
+            # which a list item may start that ends a fence it holds, and as text, which an indented line continues.
+            "<!-- a -->\n2. two\n\n   ```\n@after.md\n": (["after.md"], []),
+            "<!X a\n<b> @x.md\n    @indented.md\n": (["indented.md"], ["x.md"]),
+        }
+        for text, (loaded, in_html) in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(loaded, in_html), audit.read_claude_imports(text))
 
     def test_an_html_block_the_audit_reads_wrongly_still_reports_each_import_it_holds(self) -> None:
         # The stated limits, each way: a block CommonMark starts after a heading is read as text, so its import is
