@@ -1731,9 +1731,19 @@ class RecoveryBranchTests(RecoveryTestCase):
         self.assertEqual("installed by the interrupted run\n", (beta / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_a_kept_installed_copy_is_rolled_back_once_what_its_hash_leaves_out_is_gone(self) -> None:
-        # The stop is no dead end: once the user removes the file, the next deployment's recovery rolls the run back.
-        self.assert_kept_holding_left_out("local.pyc", lambda alpha: (alpha / "local.pyc").write_bytes(b"\x00"))
-        (self.skills_dir / "alpha" / "local.pyc").unlink()
+        # The stop is no dead end: the warning names everything the copy holds that the hash leaves out, sorted as
+        # left_out gives it, so once the user removes what it names, the next deployment's recovery rolls the run back.
+        alpha = self.skills_dir / "alpha"
+
+        def plant(alpha: Path) -> None:
+            (alpha / "local.pyc").write_bytes(b"\x00user bytecode")
+            (alpha / "__pycache__").mkdir()
+            (alpha / "__pycache__" / "x.pyc").write_bytes(b"\x00cache")
+            (alpha / "._SKILL.md").write_bytes(SIDECAR_BYTES)
+
+        self.assert_kept_holding_left_out("._SKILL.md, __pycache__, local.pyc", plant)
+        for named in ("._SKILL.md", "__pycache__", "local.pyc"):
+            fsops.remove(alpha / named)
         result = self.deploy_ok("--all")
         self.assert_lines(result.output, f"Recovering uncommitted run {self.RUN} (rolling back)...")
         self.assertIn("Alpha content", self.skill_text("alpha"))
