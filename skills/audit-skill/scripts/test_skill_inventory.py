@@ -6951,3 +6951,191 @@ def test_a_powershell_exit_a_string_runs_is_unread(script: str, unread: list[tup
 def test_a_powershell_string_that_runs_no_exit_gives_none(script: str) -> None:
     facts = skill_inventory.shell_facts(script, ".ps1")
     assert (facts.codes, facts.unread) == ({0}, [])
+
+
+def test_a_chain_of_names_each_bound_to_the_last_takes_time_in_proportion_to_it() -> None:
+    # Each name's forms held every name before it, and every reference read its own, so a chain took time and memory
+    # in proportion to its square: 38 seconds at ten thousand names.
+    def chain(links: int) -> str:
+        bound = "".join(f"a{index} = a{index - 1}\n" for index in range(1, links))
+        return f"import sys\na0 = sys.exit\n{bound}a{links - 1}(3)\n"
+
+    def read(links: int) -> object:
+        return skill_inventory.python_facts(chain(links))
+
+    assert skill_inventory.exit_codes(ast.parse(chain(60))) == ({3}, [])
+    assert_time_in_proportion(read, 1250, 10000, 8**1.5)
+
+
+def test_a_chain_of_choices_each_writing_its_own_print_takes_time_in_proportion_to_it() -> None:
+    # Each choice wrote its own `print`, and the functions a choice may run were kept once per node, so every link
+    # held one more: 70 seconds at six thousand links.
+    def chain(links: int) -> str:
+        bound = "".join(f"f{index} = f{index - 1} if c else print\n" for index in range(1, links))
+        return f"import sys\nf0 = sys.exit\n{bound}f{links - 1}(3)\n"
+
+    def read(links: int) -> object:
+        return skill_inventory.python_facts(chain(links))
+
+    assert skill_inventory.exit_codes(ast.parse(chain(750))) == (set(), [(752, "f749")])
+    assert_time_in_proportion(read, 750, 6000, 8**1.5)
+
+
+@pytest.mark.parametrize(
+    ("script", "read"),
+    [
+        pytest.param("class Usage(SystemExit):\n    pass\nraise Usage(2)\n", ({2}, []), id="a raise of a plain one"),
+        pytest.param("class Done(SystemExit):\n    pass\nraise Done\n", ({0}, []), id="a raise of the class"),
+        pytest.param(
+            "class Done(SystemExit):\n    pass\ndef stop():\n    raise Done(3)\nstop()\n", ({3}, []), id="in a function"
+        ),
+        pytest.param(
+            "class Usage(SystemExit):\n    def __init__(self, why):\n        super().__init__(2)\n"
+            "        self.why = why\nraise Usage('x')\n",
+            ({2}, []),
+            id="an __init__ choosing a literal",
+        ),
+        pytest.param(
+            "class A(SystemExit):\n    def __init__(self):\n        super().__init__(2)\nclass B(A):\n    pass\n"
+            "raise B()\n",
+            ({2}, []),
+            id="a subclass of one inheriting its __init__",
+        ),
+        pytest.param(
+            "class Usage(SystemExit):\n    def __init__(self, rc):\n        super().__init__(rc)\nraise Usage(4)\n",
+            (set(), [(3, "rc")]),
+            id="an __init__ passing its parameter on",
+        ),
+        pytest.param(
+            "class Usage(SystemExit):\n    def __init__(self):\n        super().__init__(2)\n"
+            "        self.code = 5\nraise Usage()\n",
+            (set(), [(1, "SystemExit")]),
+            id="one that sets its code",
+        ),
+        pytest.param(
+            "class Usage(SystemExit):\n    @property\n    def code(self):\n        return 5\nraise Usage(2)\n",
+            (set(), [(1, "SystemExit")]),
+            id="one with a code property",
+        ),
+        pytest.param(
+            "class Done(SystemExit):\n    pass\nL = [Done]\nL[0](3)\n",
+            (set(), [(4, "L[0]"), (3, "Done")]),
+            id="one kept in a list",
+        ),
+        pytest.param("class Done(SystemExit):\n    pass\nE = Done\nraise E(3)\n", ({3}, []), id="a name bound to one"),
+        pytest.param(
+            "class Done(SystemExit):\n    pass\ndef stop() -> Done:\n    return Done(3)\n",
+            ({3}, []),
+            id="one an annotation names",
+        ),
+    ],
+)
+def test_a_class_of_the_script_s_own_that_subclasses_system_exit_exits_as_system_exit_or_is_unread(
+    script: str, read: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # A class's base was read as kept nowhere, so a raise of a SystemExit subclass was read as no exit.
+    assert skill_inventory.exit_codes(ast.parse(script)) == read
+
+
+@pytest.mark.parametrize(
+    ("script", "unread"),
+    [
+        pytest.param(
+            "import sys\nclass Cli:\n    leave = sys.exit\nCli.leave(2)\n", [(3, "sys.exit")], id="by the class"
+        ),
+        pytest.param(
+            "import sys\nclass Cli:\n    leave = sys.exit\n    def go(self):\n        self.leave(2)\n",
+            [(3, "sys.exit")],
+            id="by self",
+        ),
+        pytest.param(
+            "import sys\nclass Cli:\n    if quiet:\n        leave = sys.exit\n", [(4, "sys.exit")], id="in a block"
+        ),
+        pytest.param("import sys\n@sys.exit\nclass Cli:\n    pass\n", [(2, "sys.exit")], id="a class decorator"),
+    ],
+)
+def test_an_exit_call_a_class_body_binds_or_decorates_a_class_with_is_unread(
+    script: str, unread: list[tuple[int, str]]
+) -> None:
+    # A class body's name was read as a name CallTargets follows, but it becomes the class's attribute, and a class's
+    # decorator was read as kept nowhere, so either exit was read as no exit.
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), unread)
+
+
+@pytest.mark.parametrize(
+    ("script", "printed"),
+    [
+        pytest.param('class A:\n    out = print\nA.out("READY x")\n', ["READY"], id="a class body's name"),
+        pytest.param(
+            "class A:\n    def __init__(self):\n        self.out = print\n"
+            '    def go(self):\n        self.out("READY x")\n',
+            ["READY"],
+            id="an attribute assigned",
+        ),
+        pytest.param('class A:\n    out = print\nparser.add("READY x")\n', [], id="another attribute"),
+    ],
+)
+def test_a_print_an_attribute_keeps_may_print_through_an_attribute_by_that_name(
+    script: str, printed: list[str]
+) -> None:
+    # An attribute was always read as the method of what holds it, so a print kept as one printed nothing.
+    assert list(skill_inventory.python_facts(script).lines) == printed
+
+
+@pytest.mark.parametrize(
+    ("script", "read"),
+    [
+        pytest.param(
+            "import sys\ndef run_main(f):\n    sys.exit(f())\ndef main():\n    return 3\nrun_main(main)\n",
+            ({3}, []),
+            id="the script's own run_main",
+        ),
+        pytest.param(
+            "import sys\ndef run_main(f):\n    sys.exit(f())\ndef main():\n    return 3\nrun_main(f=main)\n",
+            ({3}, []),
+            id="its own by its parameter's keyword",
+        ),
+        pytest.param(
+            "from console import run_main\ndef main():\n    return 3\nrun_main(main=main)\n",
+            ({3}, []),
+            id="console's by its keyword",
+        ),
+        pytest.param(
+            "from console import run_main\ndef main():\n    return 3\nrun_main(entry=main)\n",
+            (set(), [(4, "run_main(entry=main)")]),
+            id="by another keyword",
+        ),
+        pytest.param(
+            "from console import run_main\nrun_main(**options)\n",
+            (set(), [(2, "run_main(**options)")]),
+            id="by unpacked keywords",
+        ),
+    ],
+)
+def test_a_run_main_given_its_function_by_keyword_or_defined_by_the_script_is_read(
+    script: str, read: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # A run_main of the script's own left its exit to its callers, which only console.run_main's calls read, and a
+    # call that named its function by keyword read nothing, so either was read as no exit.
+    assert skill_inventory.exit_codes(ast.parse(script)) == read
+
+
+@pytest.mark.parametrize(
+    ("script", "unread"),
+    [
+        pytest.param(
+            '& ([scriptblock]::Create("exit 3"))\n', [(1, '[scriptblock]::Create("exit 3"))')], id="a scriptblock"
+        ),
+        pytest.param(
+            "$b = [System.Management.Automation.ScriptBlock]::Create($text)\n",
+            [(1, "[System.Management.Automation.ScriptBlock]::Create($text)")],
+            id="under its namespace",
+        ),
+        pytest.param("$b = [scriptblock]::CreateDelegate\n", [], id="another member"),
+    ],
+)
+def test_a_powershell_scriptblock_made_from_a_string_is_an_unread_exit(
+    script: str, unread: list[tuple[int, str]]
+) -> None:
+    # The string was masked, so an exit [scriptblock]::Create runs from one was read as none.
+    assert skill_inventory.shell_facts(script, ".ps1").unread == unread
