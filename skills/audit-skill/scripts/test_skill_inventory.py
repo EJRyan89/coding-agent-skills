@@ -2245,13 +2245,14 @@ class StatusLineTests(TemporaryTestCase):
         )
         self.assertEqual([], self.status(folder))
 
-    def test_a_code_an_exit_call_does_not_name_as_a_literal_is_not_read(self) -> None:
+    def test_a_code_an_exit_call_unpacks_from_its_arguments_is_unread(self) -> None:
+        # changed: an unpacked argument was read as no exit, so the 4 OPTIONS gives was a false EXIT_MISMATCH.
         folder = self.skill(
             "It exits 3 or exits 4.\n",
             "import sys\n\nOPTIONS = {'code': 4}\n\n"
             "def refuse(code: str) -> None:\n    exit(code=3)\n    exit(**OPTIONS)\n    sys.exit(*code)\n",
         )
-        self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 4 4"], self.status(folder))
+        self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 4"], self.status(folder))
 
     def test_an_exit_call_is_read_by_the_name_its_imports_resolve_never_by_a_methods_name(self) -> None:
         # The calls were matched by their last name, so stack.exit(5) read as an exit with 5, and an exit imported
@@ -6247,3 +6248,327 @@ def test_a_relayed_setting_is_a_code_span_whose_first_word_is_a_status_word_read
 def test_a_relayed_setting_s_span_is_read_on_the_whole_line_a_sentence_split_inside_a_span_holds(line: str) -> None:
     path = Path("SKILL.md")
     assert ("model", path, 1, "printed MODEL", False) in skill_inventory.stated_settings([(path, [line])])
+
+
+@pytest.mark.parametrize(
+    ("script", "unread"),
+    [
+        pytest.param("import sys\nsys.exit(len(errors))\n", "len(errors)", id="a call of another module's function"),
+        pytest.param("import sys\nsys.exit(1 + 2)\n", "1 + 2", id="arithmetic"),
+        pytest.param("import sys\nsys.exit(app.run())\n", "app.run()", id="a method call"),
+        pytest.param("import sys\nsys.exit(*codes)\n", "*codes", id="a starred argument"),
+        pytest.param("import sys\nsys.exit(CODES[0])\n", "CODES[0]", id="a subscript"),
+        pytest.param("import sys\nsys.exit(rc or 3)\n", "rc or 3", id="an or"),
+        pytest.param("import sys\nfrom codes import STALE\nsys.exit(-STALE)\n", "-STALE", id="minus a name unread"),
+        pytest.param("import sys\nsys.exit(~3)\n", "~3", id="another unary operation"),
+        pytest.param("def main() -> int:\n    return len(x)\n", "len(x)", id="an int function's return"),
+        pytest.param("raise SystemExit(len(errors))\n", "len(errors)", id="a raised SystemExit"),
+    ],
+)
+def test_an_exit_whose_code_is_an_expression_the_reader_cannot_settle_is_unread_never_no_exit(
+    script: str, unread: str
+) -> None:
+    # Only a literal or a name was read; any other expression was read as no exit at all, so a stated code it gives
+    # was a false EXIT_MISMATCH.
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n"), unread)])
+
+
+@pytest.mark.parametrize(
+    ("script", "codes"),
+    [
+        pytest.param("import sys\nSTALE = 3\nsys.exit(-STALE)\n", {-3}, id="minus a constant"),
+        pytest.param("import sys\nSTALE = 3\nsys.exit(+STALE)\n", {3}, id="plus a constant"),
+        pytest.param("import sys\ndef main():\n    return 3\nsys.exit(main())\n", {3}, id="an own function's return"),
+        pytest.param("def main():\n    return 3\nraise SystemExit(main())\n", {3}, id="a raised own function's"),
+        pytest.param(
+            "def run() -> int:\n    return 4\n\ndef main() -> int:\n    return run()\n", {4}, id="an int function's"
+        ),
+        pytest.param(
+            "import sys\ndef main():\n    return 3 if x else helper()\ndef helper():\n    return 5\nsys.exit(main())\n",
+            {3, 5},
+            id="through a conditional into another function",
+        ),
+        pytest.param("import sys\ndef main():\n    return main()\nsys.exit(main())\n", set(), id="a recursion"),
+        pytest.param("import sys\ndef main():\n    pass\nsys.exit(main())\n", set(), id="a function returning none"),
+        pytest.param("import sys\nsys.exit(f'failed: {x}')\n", {1}, id="a formatted message"),
+    ],
+)
+def test_an_exit_code_an_own_function_returns_or_a_sign_on_a_constant_gives_is_read(
+    script: str, codes: set[int]
+) -> None:
+    # A call of the module's own function, such as sys.exit(main()), the most common way a script exits, is read
+    # through the function's returns, never as unread; a sign before a constant, and a message an f-string formats,
+    # were read as no exit.
+    assert skill_inventory.exit_codes(ast.parse(script)) == (codes, [])
+
+
+def test_a_method_an_own_class_defines_is_not_followed_by_a_bare_call_of_its_name() -> None:
+    script = "import sys\nclass App:\n    def main(self):\n        return 3\nsys.exit(main())\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(5, "main()")])
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param("import sys\nleave = sys.exit\nleave(3)\n", id="a bound name"),
+        pytest.param("import sys\nleave: object = sys.exit\nleave(3)\n", id="an annotated binding"),
+        pytest.param("import sys\nfirst = sys.exit\nleave = first\nleave(3)\n", id="a name bound to a bound name"),
+        pytest.param("import sys\ndef stop():\n    leave = sys.exit\n    leave(3)\n", id="a name a function binds"),
+        pytest.param("import sys\ngetattr(sys, 'exit')(3)\n", id="a getattr of a constant name"),
+        pytest.param("import sys\nsystem = sys\nsystem.exit(3)\n", id="a module bound to a name"),
+        pytest.param("import functools, sys\nfunctools.partial(sys.exit, 3)()\n", id="a partial given the code"),
+        pytest.param("from functools import partial\nimport sys\npartial(sys.exit)(3)\n", id="a partial given none"),
+        pytest.param("import functools, sys\nleave = functools.partial(sys.exit)\nleave(3)\n", id="a bound partial"),
+        pytest.param(
+            "import functools, sys\nleave = functools.partial(getattr(sys, 'exit'), 3)\nleave()\n",
+            id="a partial of a getattr",
+        ),
+        pytest.param("import os\nfrom functools import partial\npartial(os._exit, status=3)()\n", id="os._exit"),
+    ],
+)
+def test_an_exit_call_reached_through_a_name_getattr_or_partial_is_read(script: str) -> None:
+    # A call was an exit call only by the dotted name its imports resolve it to, so each of these was read as no exit.
+    assert skill_inventory.exit_codes(ast.parse(script)) == ({3}, [])
+
+
+@pytest.mark.parametrize(
+    ("script", "function"),
+    [
+        pytest.param("import sys\ngetattr(sys, name)(3)\n", "getattr(sys, name)", id="a getattr of a name"),
+        pytest.param("import sys as s\ngetattr(s, name)(3)\n", "getattr(s, name)", id="of an imported alias"),
+        pytest.param(
+            "import sys\nhandlers = {'quit': sys.exit}\nhandlers['quit'](3)\n",
+            "handlers['quit']",
+            id="a subscript of a bound dict",
+        ),
+        pytest.param("import sys\nhandlers = [print, sys.exit]\nhandlers[i](3)\n", "handlers[i]", id="of a bound list"),
+        pytest.param(
+            "import functools, sys\nleave = functools.partial(sys.exit if quiet else print)\nleave(3)\n",
+            "leave",
+            id="a partial of a chosen function",
+        ),
+    ],
+)
+def test_an_exit_call_a_name_or_a_subscript_may_reach_is_unread_never_no_exit(script: str, function: str) -> None:
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n"), function)])
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "leave = len\nleave(3)\n",
+        "import sys\ngetattr(sys, 'argv')(3)\n",
+        "getattr(parser, name)(3)\n",
+        "handlers = {'q': print}\nhandlers['q'](3)\n",
+        "import functools\nfunctools.partial(print, 3)()\n",
+        "import sys\nleave = sys.exit\n",
+    ],
+)
+def test_a_call_no_name_getattr_or_partial_leads_to_an_exit_is_no_exit(script: str) -> None:
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [])
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param('out = print\nout("READY x")\n', id="a bound name"),
+        pytest.param('import sys\nwrite = sys.stdout.write\nwrite("READY x\\n")\n', id="a bound method"),
+        pytest.param('import sys\ngetattr(sys.stdout, "write")("READY x\\n")\n', id="a getattr"),
+        pytest.param('import functools\nfunctools.partial(print, "READY x")()\n', id="a partial given the line"),
+        pytest.param('import functools\nout = functools.partial(print, end="")\nout("READY x")\n', id="a partial"),
+    ],
+)
+def test_a_line_a_print_reached_through_a_name_getattr_or_partial_prints_is_read(script: str) -> None:
+    # A print was read by its call's own name alone, so a line printed through any of these was never compared.
+    assert list(skill_inventory.python_facts(script).lines) == ["READY"]
+
+
+def test_a_line_a_call_no_name_getattr_or_partial_leads_to_a_print_takes_is_no_printed_line() -> None:
+    for script in ('out = log\nout("READY x")\n', 'import functools\nfunctools.partial(log, "READY x")()\n'):
+        assert skill_inventory.python_facts(script).lines == {}, script
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param('Write-Output "exit 3 now"\n', id="a double-quoted string"),
+        pytest.param("Write-Output 'exit 3 now'\n", id="a single-quoted string"),
+        pytest.param("Write-Output \u201cexit 3 now\u201d\n", id="a string in curly double quotes"),
+        pytest.param("Write-Output \u2018exit 3 now\u2019\n", id="a string in curly single quotes"),
+        pytest.param('Write-Output "say ""; exit 3"\n', id="a doubled quote inside a string"),
+        pytest.param('Write-Output "say `"; exit 3"\n', id="an escaped quote inside a string"),
+        pytest.param("Write-Output 'it''s; exit 3'\n", id="a doubled single quote inside a string"),
+        pytest.param('$text = @"\nexit 3\n"@\n', id="an expandable here-string"),
+        pytest.param("$text = @'\n{ exit 3 }\n'@\n", id="a literal here-string"),
+        pytest.param("Get-Thing # exit 3\n", id="a trailing comment"),
+        pytest.param("Get-Thing; # exit 3\n", id="a comment after a statement's end"),
+        pytest.param("<# exit 3 #>\n", id="a block comment"),
+        pytest.param("<#\nnotes\nexit 3\n#>\nGet-Thing\n", id="a block comment over lines"),
+        pytest.param("Write-Output exit 3\n", id="an argument"),
+        pytest.param("Write-Output `\n  exit 3\n", id="an argument on a continued line"),
+        pytest.param("Get-Thing |\n  exit 3\n", id="a pipeline's next command"),
+        pytest.param("$codes = @{ exit = 3 }\n", id="a hashtable key"),
+        pytest.param('Write-Output "[Environment]::Exit(3)"\n', id="an exit method in a string"),
+        pytest.param("Get-Thing # $host.SetShouldExit(3)\n", id="a host exit in a comment"),
+    ],
+)
+def test_a_powershell_exit_in_a_string_a_comment_or_an_argument_is_no_exit(script: str) -> None:
+    # A line was read with a regular expression that skipped only a line starting with `#`, so an exit anywhere else
+    # on a line, in a string or a comment included, was read as a code the script exits with.
+    facts = skill_inventory.shell_facts(script, ".ps1")
+    assert (facts.codes, facts.unread) == ({0}, [])
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "exit 3 # done\n",
+        "Get-Thing; exit 3\n",
+        "<# note #> exit 3\n",
+        "<#\nnote\n#>\nexit 3\n",
+        '$a = "x"; exit 3\n',
+        "if ($x) {\n    exit 3\n}\n",
+        "$out = $(exit 3)\n",
+        "Get-Thing && exit 3\n",
+        "Get-Thing || exit 3\n",
+        "Write-Output `\n  done\nexit 3\n",
+        '$t = @"\ntext\n"@\nexit 3\n',
+        "Write-Output it`'s; exit 3\n",
+    ],
+)
+def test_a_powershell_exit_where_a_statement_starts_outside_strings_and_comments_is_read(script: str) -> None:
+    facts = skill_inventory.shell_facts(script, ".ps1")
+    assert (facts.codes, facts.unread) == ({0, 3}, [])
+
+
+def test_a_powershell_exit_given_a_string_is_unread_as_written() -> None:
+    facts = skill_inventory.shell_facts('$rc = 3\nexit "$rc"\n', ".ps1")
+    assert (facts.codes, facts.unread) == ({0}, [(2, '"$rc"')])
+
+
+def test_a_powershell_print_or_status_word_in_a_comment_is_neither_printed_nor_held() -> None:
+    # The print reader read the same lines the exit reader did, so a comment's Write-Output example printed its word.
+    for script in ('Get-Thing # Write-Output "READY x"\n', '<#\nWrite-Output "READY x"\n#>\n'):
+        facts = skill_inventory.shell_facts(script, ".ps1")
+        assert (facts.lines, facts.words) == ({}, set()), script
+    facts = skill_inventory.shell_facts('Write-Output "READY x" # done\n', ".ps1")
+    assert (facts.lines, facts.words) == ({"READY": 1}, {"READY"})
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "[Environment]::Exit(3)\n",
+        "[System.Environment]::Exit(3)\n",
+        "[environment]::exit( 3 )\n",
+        "if ($bad) { [Environment]::Exit(3) }\n",
+        "$host.SetShouldExit(3)\n",
+        "$Host.SetShouldExit(3); return\n",
+    ],
+)
+def test_a_powershell_call_that_ends_the_process_with_digits_exits_with_them(script: str) -> None:
+    # Only the exit keyword was read as an exit, so a stated code such a call gives was a false EXIT_MISMATCH.
+    facts = skill_inventory.shell_facts(script, ".ps1")
+    assert (facts.codes, facts.unread) == ({0, 3}, [])
+
+
+@pytest.mark.parametrize(
+    ("script", "code"),
+    [
+        ("[Environment]::Exit($rc)\n", "$rc"),
+        ("$host.SetShouldExit($LASTEXITCODE)\n", "$LASTEXITCODE"),
+        ('[Environment]::Exit("3")\n', '"3"'),
+        ("[Environment]::Exit(($rc))\n", "($rc"),
+    ],
+)
+def test_a_powershell_call_that_ends_the_process_with_anything_but_digits_is_unread(script: str, code: str) -> None:
+    facts = skill_inventory.shell_facts(script, ".ps1")
+    assert (facts.codes, facts.unread) == ({0}, [(1, code)])
+
+
+@pytest.mark.parametrize(
+    ("script", "read"),
+    [
+        pytest.param("leave = leave\nleave(3)\n", (set(), []), id="a name bound to itself"),
+        pytest.param("leave = [leave][0]\nleave(3)\n", (set(), []), id="a name a display of itself chooses"),
+        pytest.param("import sys\ngetattr(sys)(3)\n", (set(), []), id="a getattr given no name"),
+        pytest.param("import functools\nfunctools.partial(*calls)(3)\n", (set(), []), id="a partial of an unpacking"),
+        pytest.param("import sys\ndef stop(rc):\n    sys.exit(-rc)\n", (set(), []), id="minus a parameter"),
+        pytest.param(
+            "import sys\nfrom app import main\ndef main():\n    return 3\nsys.exit(main())\n",
+            (set(), [(5, "main()")]),
+            id="a function an import binds too",
+        ),
+        pytest.param(
+            "import sys\ndef main():\n    def inner():\n        return 4\n    return 3\nsys.exit(main())\n",
+            ({3}, []),
+            id="a function's own returns, not its nested function's",
+        ),
+    ],
+)
+def test_the_exit_reader_ends_at_a_cycle_and_reads_no_form_it_cannot_follow(
+    script: str, read: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    assert skill_inventory.exit_codes(ast.parse(script)) == read
+
+
+@pytest.mark.parametrize(
+    ("script", "read"),
+    [
+        pytest.param("[Environment]::Exit()\n", ({0}, [(1, "()")]), id="an exit call given nothing"),
+        pytest.param('Write-Output "exit 3\n', ({0}, []), id="a string no quote closes"),
+        pytest.param("<# exit 3\n", ({0}, []), id="a block comment nothing closes"),
+        pytest.param('$t = @"\nexit 3\n', ({0}, []), id="a here-string nothing closes"),
+        pytest.param("exit 3; exit 4\n", ({0, 3, 4}, []), id="two exits on a line"),
+        pytest.param("exit $a; [Environment]::Exit($b)\n", ({0}, [(1, "$a"), (1, "$b")]), id="in order on a line"),
+    ],
+)
+def test_the_powershell_reader_ends_at_an_unclosed_string_or_comment_and_reads_each_exit_on_a_line(
+    script: str, read: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    facts = skill_inventory.shell_facts(script, ".ps1")
+    assert (facts.codes, facts.unread) == read
+
+
+def test_an_exit_call_reached_through_more_bindings_than_the_reader_follows_is_unread_never_an_error() -> None:
+    # Each binding is a statement of its own, so the tree's depth bound does not hold the chain, and following it
+    # recursed once per link.
+    links = "".join(f"leave{index + 1} = leave{index}\n" for index in range(400))
+    script = f"import sys\nleave0 = sys.exit\n{links}leave400(3)\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n"), "leave400")])
+    printing = f"leave0 = print\n{links}leave400('READY x')\n"
+    assert skill_inventory.python_facts(printing).lines == {"READY": printing.count("\n")}
+
+
+def test_an_exit_code_returned_through_more_own_functions_than_the_reader_follows_is_unread_never_an_error() -> None:
+    functions = "".join(f"def step{index}():\n    return step{index + 1}()\n" for index in range(400))
+    script = f"import sys\n{functions}def step400():\n    return 3\nsys.exit(step0())\n"
+    codes, unread = skill_inventory.exit_codes(ast.parse(script))
+    assert codes == set()
+    assert len(unread) == 1
+    assert re.fullmatch(r"step\d+\(\)", unread[0][1])
+
+
+def test_a_question_asked_after_one_the_bound_ended_reads_its_chain_whole() -> None:
+    # The bound's error left each unfinished reading as if finished, so a later call through a shorter part of the
+    # same chain read as no exit.
+    links = "".join(f"leave{index + 1} = leave{index}\n" for index in range(400))
+    script = f"import sys\nleave0 = sys.exit\n{links}leave400(3)\nleave5(4)\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == ({4}, [(script.count("\n") - 1, "leave400")])
+
+
+def test_a_chain_of_subscripted_bindings_is_read_once_per_binding() -> None:
+    # Each binding chooses between two subscripts of the next, so reading the chain anew at each choice takes time
+    # that doubles with every link: 2 ** 40 readings here.
+    links = "".join(f"pick{index} = [pick{index + 1}[0], pick{index + 1}[1]]\n" for index in range(40))
+    script = f"import sys\n{links}pick40 = [sys.exit, print]\npick0[0](3)\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n"), "pick0[0]")])
+
+
+def test_codes_an_own_function_returns_through_repeated_calls_are_read_once_each() -> None:
+    # Each function returns the next one's codes from two calls, so codes kept once per call double with every link.
+    functions = "".join(
+        f"def step{index}():\n    return step{index + 1}() if x else step{index + 1}()\n" for index in range(60)
+    )
+    script = f"import sys\n{functions}def step60():\n    return 3\nsys.exit(step0())\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == ({3}, [])
