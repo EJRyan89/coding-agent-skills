@@ -411,7 +411,11 @@ class ClientTests(unittest.TestCase):
                 self.assertEqual((kind, returncode), (context.exception.kind, context.exception.returncode))
         runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""))
         self.assertIsNone(GitClient(runner).ref_commit("refs/heads/main", directory="d"), "absent")
-        self.assertEqual(2, len(calls), "nothing found, so nothing to confirm")
+        self.assertEqual(
+            [("refs/heads/main^{commit}", False), ("refs/heads/main", True)],
+            [(command[-1], "--symbolic-full-name" in command) for command, _timeout in calls],
+            "no commit found, commit_of asks whether the name is a ref, and no show-ref confirms what is not found",
+        )
         runner, _calls = scripted(found, GitResult(128, "", "fatal: bad config line 1\n"))
         with self.assertRaises(GitError) as context:
             GitClient(runner).ref_commit("refs/heads/main", directory="d")

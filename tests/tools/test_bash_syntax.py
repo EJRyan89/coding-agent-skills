@@ -332,24 +332,30 @@ def test_a_documented_limit_a_cr_outside_quotes_is_read_as_a_blank() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        # Bash elsewhere runs the word `<CR>#x` and then `exit 4`, and Git Bash, which drops the CR, a comment.
-        "\r#x; exit 4\n",
+        # Bash elsewhere runs the word `<CR>#x` and then the commit, and Git Bash, which drops the CR, a comment.
+        "\r#x; git commit -m x\n",
         "echo a\r#x; git commit -m x\n",
         "echo a \r\r#x; git commit -m x\n",
         "echo $(\r#x\ngit commit -m x)\n",
+        # Bash removes a line continuation before it reads the word, so the `#` after one still follows the CR.
+        "echo a\r\\\n#x; git commit -m x\n",
+        "echo a\r\\\n\\\n#x; git commit -m x\n",
         # Among an array's elements Bash elsewhere runs the substitution in the word `x<CR>#$( )`.
         "a=( x\r#$(git commit -m x)\n )\n",
         "a=(\r#$(git commit -m x)\n)\n",
+        "a=( x\r\\\n#$(git commit -m x) )\n",
     ],
 )
-def test_a_hash_right_after_a_cr_outside_quotes_which_bash_reads_as_word_text_is_not_read(text: str) -> None:
+def test_a_hash_right_after_a_cr_outside_quotes_which_bash_reads_as_word_text_is_refused_as_a_word(text: str) -> None:
+    # The `#` starts a word, as Bash elsewhere reads it, so parse reads on and the rest of the line is read as
+    # commands, never a comment, and the command holding the word raises NotRead where each command is read.
     assert bash_agreement.bash_verdicts([text])[text][0]
-    with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
-        bash_syntax.parse(text)
+    bash_syntax.parse(text)
     with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
         bash_syntax.simple_commands(text)
     with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
-        bash_syntax.uncommented_text(text)
+        bash_syntax.every_command(text)
+    assert "git commit -m x" in bash_syntax.uncommented_text(text)
 
 
 def test_a_shell_s_here_document_body_with_a_hash_right_after_a_cr_is_kept_whole_as_data() -> None:
@@ -367,6 +373,10 @@ def test_a_shell_s_here_document_body_with_a_hash_right_after_a_cr_is_kept_whole
         # A quoted or escaped `#` after a CR is word text, as Bash reads it.
         ("echo a\r'#x'; git commit -m x\n", [["echo", "a", "'#x'"], ["git", "commit", "-m", "x"]]),
         ("echo a\r\\#x; git commit -m x\n", [["echo", "a", "\\#x"], ["git", "commit", "-m", "x"]]),
+        # An escaped backslash before a newline is no line continuation, so a `#` on the next line starts a comment;
+        # after a blank and a continuation it starts one too.
+        ("echo a\r\\\\\n#x; git commit -m x\n", [["echo", "a", "\\\\"]]),
+        ("echo a \\\n#x; git commit -m x\n", [["echo", "a"]]),
     ],
 )
 def test_a_hash_bash_reads_alike_around_a_cr_is_read(text: str, expected: list[list[str]]) -> None:

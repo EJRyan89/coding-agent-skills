@@ -11,7 +11,8 @@ subset of YAML that skill and agent frontmatter uses. Values come back as text, 
 Reading a key whose value has any other form, such as a nested mapping, a flow mapping, an anchor, an alias, a tag, or
 an explicit indentation indicator, raises FrontmatterError rather than guessing. So does a value YAML itself reads
 otherwise or not at all, which a runtime's parser would refuse to load: a plain value holding `: ` or ending in `:`,
-which YAML reads as a mapping, or starting with an indicator such as `- ` or `? `, a scalar that goes on after a comment
+which YAML reads as a mapping, or starting with an indicator such as `- ` or `? `, any character str.isspace takes
+counting as the space after an indicator, so U+00A0 there is refused too, a scalar that goes on after a comment
 has ended it, as a comment line at column 0 ends a block scalar, and a line whose `#` follows a blank other than YAML's
 space and tab, such as U+00A0, which YAML reads as a value's text rather than a comment. YAML's blanks alone are its
 indentation and separation, so the reader takes a line's indentation, a folded line's blanks, and a blank line by them
@@ -60,11 +61,13 @@ QUOTED_SPAN = {'"': re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL), "'": re.compile
 PRINTABLE_RANGES = ((0x20, 0x7E), (0x85, 0x85), (0xA0, 0xD7FF), (0xE000, 0xFFFD), (0x10000, 0x10FFFF))
 # Where a comment starts on a line of a plain value stripped of its indentation.
 COMMENT_START = re.compile(r"(?:^|[ \t])#")
-# A colon YAML reads as a mapping indicator: one followed by whitespace, or ending the value.
-MAPPING_INDICATOR = re.compile(r":(?:[ \t\n]|$)")
+# A colon YAML reads as a mapping indicator: one followed by whitespace, or ending the value. Any character
+# str.isspace takes counts as whitespace here, U+0085 and U+2028 among them, which YAML reads as a line break: one
+# YAML reads as text, such as U+00A0, is refused too rather than read more loosely than before.
+MAPPING_INDICATOR = re.compile(r":(?:\s|$)")
 # The indicators a plain value may not start with when whitespace or its end follows: a block sequence entry, an
-# explicit mapping key, and a mapping value.
-PLAIN_INDICATORS = re.compile(r"^[-?:](?:[ \t]|$)")
+# explicit mapping key, and a mapping value. Whitespace is any character str.isspace takes, as above.
+PLAIN_INDICATORS = re.compile(r"^[-?:](?:\s|$)")
 # What else a plain value may not start with, beside UNSUPPORTED's indicators, and why.
 PLAIN_FIRST = {
     ",": "a flow indicator",
