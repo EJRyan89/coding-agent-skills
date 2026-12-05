@@ -2,7 +2,7 @@
 hunks.
 
 review-repository's conditions read a pull request's diff through it, and implement-change's local checks read the
-change since the base through it, so both take a diff's files, its renames, and its refused paths alike.
+change since the base through it, so both take a diff's files, its renames and copies, and its refused paths alike.
 """
 
 from __future__ import annotations
@@ -33,8 +33,9 @@ class FileDiff:
 def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
     """Each file a unified diff changes, in diff order, and each path refused, once.
 
-    A file's paths come from its `---`, `+++`, `rename from`, and `rename to` lines before its first hunk, decoded
-    through diff_paths; inside a hunk, an added line that begins `++ ` or a removed one that begins `-- ` is content.
+    A file's paths come from its `---`, `+++`, `rename from`, `rename to`, `copy from`, and `copy to` lines before its
+    first hunk, decoded through diff_paths; inside a hunk, an added line that begins `++ ` or a removed one that begins
+    `-- ` is content.
     A file any of whose paths `snapshot_path` refuses, as one that could land outside the snapshot at `root`, is left
     out whole and its path refused, so no condition reads it or names it.
 
@@ -53,10 +54,10 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
                 old = header_path(line[4:])
             elif line.startswith("+++ "):
                 new = header_path(line[4:])
-            elif line.startswith("rename from "):
-                old = unquote(line[len("rename from ") :])
-            elif line.startswith("rename to "):
-                new = unquote(line[len("rename to ") :])
+            elif line.startswith(("rename from ", "copy from ")):
+                old = unquote(line.split(" from ", 1)[1])
+            elif line.startswith(("rename to ", "copy to ")):
+                new = unquote(line.split(" to ", 1)[1])
         if old is None and new is None:
             continue
         landed = {path: snapshot_path(root, path) for path in (new, old) if path is not None}

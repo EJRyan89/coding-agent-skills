@@ -53,6 +53,34 @@ class ReadFilesTests(unittest.TestCase):
         )
         self.assertIsNone(files[2].head)
 
+    def test_a_copy_with_no_patch_names_its_source_and_its_target(self) -> None:
+        # As code-review-core's files_diff writes a copy GitHub's files API gives no patch for: only the copy lines name
+        # it, whether or not its names are the same length.
+        diff = (
+            "diff --git a/app/a.py b/app/longer_name.py\ncopy from app/a.py\ncopy to app/longer_name.py\n"
+            'diff --git a/x.py "b/r\\303\\251sum\\303\\251.py"\ncopy from x.py\ncopy to "r\\303\\251sum\\303\\251.py"\n'
+            "diff --git a/y.py b/z.py\ncopy from y.py\ncopy to z.py\n"
+        )
+        files, refused = unified_diff.read_files(diff, self.root)
+        self.assertEqual([], refused)
+        self.assertEqual(
+            [
+                ("app/a.py", "app/longer_name.py", self.root.resolve() / "app" / "longer_name.py"),
+                ("x.py", "résumé.py", self.root.resolve() / "résumé.py"),
+                ("y.py", "z.py", self.root.resolve() / "z.py"),
+            ],
+            [(file.old, file.new, file.head) for file in files],
+        )
+        self.assertEqual([(), (), ()], [file.lines for file in files])
+
+    def test_a_copy_whose_source_could_land_outside_the_root_is_left_out_and_refused(self) -> None:
+        diff = (
+            "diff --git a/x b/x\ncopy from ../outside.py\ncopy to tools/inside.py\n"
+            "diff --git a/x b/x\ncopy from tools/inside.py\ncopy to ../outside.py\n"
+        )
+        files, refused = unified_diff.read_files(diff, self.root)
+        self.assertEqual(([], ["../outside.py"]), (files, refused))
+
     def test_a_file_with_no_hunk_has_no_lines_and_one_with_a_hunk_its_lines_from_the_header_on(self) -> None:
         diff = (
             "diff --git a/a/old.py b/a/new.py\nsimilarity index 100%\nrename from a/old.py\nrename to a/new.py\n"
