@@ -992,7 +992,9 @@ def test_a_function_defined_by_a_name_the_grammar_refuses_is_not_read() -> None:
     # whose name's word the grammar refuses raises NotRead, as a refused word anywhere else does; the same definition
     # by a plain name is read, its body kept under its name. A suite read from its file has its lone CR read as a line
     # break before the grammar sees it, so this reads the script itself.
-    with pytest.raises(suite_discovery.NotRead, match=r"^a `#` right after a CR"):
+    from bash_syntax import NotRead  # here, not with the imports, so the start pinned at line 75 stays there
+
+    with pytest.raises(NotRead, match=r"^a `#` right after a CR"):
         suite_discovery._read_bash("\r#f() {\nseq 1 200000 | head -n 1\n}\n")
     _commands, functions = suite_discovery._read_bash("f() {\nseq 1 200000 | head -n 1\n}\n")
     assert functions == {"f": [["seq", "1", "200000"], ["head", "-n", "1"]]}
