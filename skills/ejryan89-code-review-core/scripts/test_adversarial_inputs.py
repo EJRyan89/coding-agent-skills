@@ -160,6 +160,8 @@ class ScratchGitHub(GitHubClient):
         self.annotations_repositories: list[str] = []  # the repository each of those reads named
         self.annotation_errors: dict[int, GitHubError] = {}  # a run whose annotation read GitHub refuses
         self.check_error: GitHubError | None = None
+        self.merge_bases: list[tuple[str, str, str]] = []  # the repository, base, and head each merge base read named
+        self.blobs_read: list[tuple[str, str, str]] = []  # the repository, commit, and path each blob read named
 
     def _refuse(self, arguments: Sequence[str]) -> CommandResult:
         if self.refusal is not None and "Accept: application/vnd.github.diff" in arguments:
@@ -231,7 +233,15 @@ class ScratchGitHub(GitHubClient):
 
     @override
     def get_merge_base(self, repository: str, base: str, head: str) -> str:
+        self.merge_bases.append((repository, base, head))
         return git_text(self.server, "merge-base", base, head).strip()
+
+    @override
+    def get_file_blob(self, repository: str, commit: str, path: str, *, maximum: int) -> tuple[str, bytes | None]:
+        self.blobs_read.append((repository, commit, path))
+        blob = git_text(self.server, "rev-parse", f"{commit}:{path}")
+        content = git(self.server, "cat-file", "blob", blob)
+        return blob, content if len(content) <= maximum else None
 
     @override
     def list_pull_files(self, repository: str, number: int) -> PullFiles:
@@ -978,6 +988,29 @@ class DocumentExtractionTests(AdversarialFixture):
         self.assertEqual({old.hex(), new.hex()}, {call["document"] for call in stub.calls()})
         self.assertEqual([], self.request(ready)["coverage"]["unavailable_sources"])
         self.assertNotEqual("INCOMPLETE", self.recorded_verdict(ready))
+
+    def test_without_a_checkout_a_modified_document_s_base_is_read_from_the_pull_request_s_merge_base(self) -> None:
+        # The base branch moved on after the head forked from it, so its commit is not the merge base.
+        old, new = word_document(paragraph("Keep one queue.")), word_document(paragraph("Keep two queues."))
+        fork = write_commit(self.checkout, files({"docs/design.docx": old}))
+        head = write_commit(self.checkout, files({"docs/design.docx": new}), [fork])
+        base = write_commit(self.checkout, files({"docs/design.docx": old, "docs/later.md": b"Later\n"}), [fork])
+        self.github.base, self.github.head = base, head
+        git(self.checkout, "update-ref", "refs/heads/main", base)
+        git(self.checkout, "update-ref", f"refs/pull/{NUMBER}/head", head)
+        # GitHub serves the diff against the merge base.
+        arguments = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
+        self.github.diff = git_text(self.checkout, "diff", *arguments, fork, head) + "\n"
+        self.services.fetch_tarball = self.github_archive(head)
+        self.configure(checkout=False)
+        ready = self.prepare()
+        self.assertEqual([(REPOSITORY, base, head)], self.github.merge_bases)
+        self.assertEqual([(REPOSITORY, fork, "docs/design.docx")], self.github.blobs_read)
+        diff = (ready["run"] / "diff.patch").read_text(encoding="utf-8")
+        self.assertIn("Keep one queue.", diff, "the base version's text is in the document's diff")
+        self.assertIn("Keep two queues.", diff)
+        self.assertNotIn("could not be extracted", "\n".join(ready["notes"]))
+        self.assertEqual([], self.request(ready)["coverage"]["unavailable_sources"])
 
     def test_a_hostile_word_document_is_refused_before_parsing_and_leaves_the_review_incomplete(self) -> None:
         external = b'<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///c:/windows/win.ini">]><d>&x;</d>'
