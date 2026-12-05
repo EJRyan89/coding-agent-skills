@@ -1124,6 +1124,43 @@ PARSED_DIFFS: list[tuple[str, str, dict[str, dict[str, Any]]]] = [
         {"x": _entry(["diff --git a/x b/yy", "rename from x"], ["diff --git a/x b/yy", "rename from x"], {})},
     ),
     (
+        # As files_diff writes a copy GitHub's files API gives no patch for: names of different lengths leave the
+        # header ambiguous, so only the copy lines name it.
+        "a copy with no patch",
+        "diff --git a/app/a.py b/app/longer_name.py\ncopy from app/a.py\ncopy to app/longer_name.py",
+        {
+            "app/longer_name.py": _entry(
+                ["diff --git a/app/a.py b/app/longer_name.py", "copy from app/a.py", "copy to app/longer_name.py"],
+                ["diff --git a/app/a.py b/app/longer_name.py", "copy from app/a.py", "copy to app/longer_name.py"],
+                {},
+            )
+        },
+    ),
+    (
+        "a copy whose target git quotes",
+        'diff --git a/x "b/r\\303\\251sum\\303\\251 b.md"\ncopy from x\ncopy to "r\\303\\251sum\\303\\251 b.md"',
+        {
+            "résumé b.md": _entry(
+                [
+                    'diff --git a/x "b/r\\303\\251sum\\303\\251 b.md"',
+                    "copy from x",
+                    'copy to "r\\303\\251sum\\303\\251 b.md"',
+                ],
+                [
+                    'diff --git a/x "b/r\\303\\251sum\\303\\251 b.md"',
+                    "copy from x",
+                    'copy to "r\\303\\251sum\\303\\251 b.md"',
+                ],
+                {},
+            )
+        },
+    ),
+    (
+        "a block named only by its copy source",
+        "diff --git a/x b/yy\ncopy from x",
+        {"x": _entry(["diff --git a/x b/yy", "copy from x"], ["diff --git a/x b/yy", "copy from x"], {})},
+    ),
+    (
         "text before the first file is ignored",
         "From abc\nSubject: x\n+not a line\ndiff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py",
         {"a.py": _entry(HEADERS, HEADERS, {})},
@@ -1153,6 +1190,11 @@ PARSE_ERRORS: list[tuple[str, str, str]] = [
         "Malformed quoted diff path: '\"b/a.py'",
     ),
     (
+        "a malformed quoted copy target",
+        'diff --git a/x b/yy\ncopy from x\ncopy to "yy',
+        "Malformed quoted diff path: '\"yy'",
+    ),
+    (
         "a later block with no path",
         "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\ndiff --git a/x b/yy\nold mode 100644",
         "Diff block without a resolvable path",
@@ -1176,6 +1218,10 @@ class UnifiedDiffParsingTests(unittest.TestCase):
                 rs.parse_unified_diff(text)
             self.assertIs(rs.SpecialistError, type(caught.exception))
             self.assertEqual(message, str(caught.exception))
+
+    def test_a_copy_with_no_patch_names_its_source_and_its_target_as_its_sides(self) -> None:
+        block = "diff --git a/app/a.py b/app/longer_name.py\ncopy from app/a.py\ncopy to app/longer_name.py\n"
+        self.assertEqual(("app/a.py", "app/longer_name.py"), rs.diff_block_sides(block))
 
 
 SAFE_FILE = "diff --git a/src/A.cs b/src/A.cs\n--- a/src/A.cs\n+++ b/src/A.cs\n@@ -1 +1 @@\n-a\n+b\n"

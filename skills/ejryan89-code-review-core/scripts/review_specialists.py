@@ -144,8 +144,8 @@ MODEL_ADVICE = "write the model ID your system prompt names"
 
 
 def _unquote(value: str) -> str:
-    """A `rename from` or `rename to` path with git's quoting undone: one U+FFFD per undecodable byte, as the GitHub
-    client writes the diff and the source snapshot keys the name."""
+    """A rename's or a copy's `from` or `to` path with git's quoting undone: one U+FFFD per undecodable byte, as the
+    GitHub client writes the diff and the source snapshot keys the name."""
     try:
         return unquote(value)
     except DiffPathError as error:
@@ -268,16 +268,23 @@ def _new_diff_block(line: str) -> dict[str, Any]:
     }
 
 
+# The header lines that name a renamed or a copied file's paths, each with the side it names: git writes both for a
+# rename and for a copy, and files_diff writes them for a file GitHub's files API lists as renamed or copied.
+MOVE_HEADERS = (("new", "rename to "), ("old", "rename from "), ("new", "copy to "), ("old", "copy from "))
+
+
 def _read_diff_header(current: dict[str, Any], line: str) -> None:
-    """Take the old or new path from a header line before the block's first hunk."""
+    """Take the old or new path from a header line before the block's first hunk. A rename's or a copy's lines name
+    its two paths in a block with no patch, whose `diff --git` line is ambiguous when the names differ in length."""
     if line.startswith("--- "):
         current["old"] = _strip_prefix(line[4:])
     elif line.startswith("+++ "):
         current["new"] = _strip_prefix(line[4:])
-    elif line.startswith("rename to "):
-        current["new"] = _unquote(line[len("rename to ") :])
-    elif line.startswith("rename from "):
-        current["old"] = _unquote(line[len("rename from ") :])
+    else:
+        for side, prefix in MOVE_HEADERS:
+            if line.startswith(prefix):
+                current[side] = _unquote(line[len(prefix) :])
+                return
 
 
 def _numbered_hunk_line(line: str, new_line: int, added: dict[int, str]) -> tuple[str, int]:
