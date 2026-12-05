@@ -60,6 +60,12 @@ LINKED_RUN_STEP = (
     "  Check what the link points to, remove the link, and reconcile the run by hand if what it pointed to held a "
     f"journal. {SEE_RECOVERY_FAILED}"
 )
+# The first bytes macOS writes in an AppleDouble sidecar on a FAT, exFAT, or SMB volume, written out so the deployer is
+# held to the bytes macOS writes, not to the constant it uses.
+SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+# The warning a rollback stops at for an installed copy holding what its hash leaves out, written out here so a changed
+# line fails a test.
+HOLDS_LEFT_OUT = "  WARNING: Cannot rollback install of alpha: it holds {}, which the deployer's comparison leaves out"
 
 
 def undecided_steps(run: Path) -> list[str]:
@@ -1649,6 +1655,89 @@ class RecoveryBranchTests(RecoveryTestCase):
         self.assertIn(
             "Alpha content", (self.skills_dir / "alpha.deploying-bak" / "SKILL.md").read_text(encoding="utf-8")
         )
+
+    def assert_kept_holding_left_out(self, planted: str, plant: Callable[[Path], None]) -> None:
+        """A rollback keeps the copy the run installed, which still matches the hash the run recorded for it, once
+        plant put in it what that hash leaves out: it stops for alpha, naming planted, and leaves both copies."""
+        journal_file = self.uncommitted_replacement()
+        alpha = self.skills_dir / "alpha"
+        plant(alpha)
+        self.assertTrue(hashing.left_out(alpha), "the hash must leave out what was planted for the test to hold")
+        self.assert_rollback_stopped(
+            journal_file,
+            HOLDS_LEFT_OUT.format(planted),
+            "  WARNING: Both alpha and alpha.deploying-bak exist during rollback",
+        )
+        self.assertEqual("installed by the interrupted run\n", (alpha / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "Alpha content", (self.skills_dir / "alpha.deploying-bak" / "SKILL.md").read_text(encoding="utf-8")
+        )
+        self.assertFalse((self.skills_dir / deletion_name("alpha")).exists())
+
+    def test_an_installed_copy_holding_a_pyc_its_hash_leaves_out_is_kept_and_stops_rollback(self) -> None:
+        def plant(alpha: Path) -> None:
+            (alpha / "local.pyc").write_bytes(b"\x00user bytecode")
+
+        self.assert_kept_holding_left_out("local.pyc", plant)
+        self.assertEqual(b"\x00user bytecode", (self.skills_dir / "alpha" / "local.pyc").read_bytes())
+
+    def test_an_installed_copy_holding_a_bytecode_cache_its_hash_leaves_out_is_kept_and_stops_rollback(self) -> None:
+        def plant(alpha: Path) -> None:
+            (alpha / "__pycache__").mkdir()
+            (alpha / "__pycache__" / "x.pyc").write_bytes(b"\x00cache")
+
+        self.assert_kept_holding_left_out("__pycache__", plant)
+        self.assertEqual(b"\x00cache", (self.skills_dir / "alpha" / "__pycache__" / "x.pyc").read_bytes())
+
+    def test_an_installed_copy_holding_a_sidecar_its_hash_leaves_out_is_kept_and_stops_rollback(self) -> None:
+        def plant(alpha: Path) -> None:
+            (alpha / "._SKILL.md").write_bytes(SIDECAR_BYTES)
+
+        self.assert_kept_holding_left_out("._SKILL.md", plant)
+        self.assertEqual(SIDECAR_BYTES, (self.skills_dir / "alpha" / "._SKILL.md").read_bytes())
+
+    def test_a_failed_runs_own_rollback_keeps_an_installed_copy_holding_what_its_hash_leaves_out(self) -> None:
+        # The run fails at its commit, after its install, and its own rollback, in the same process, meets the copy.
+        self.deployed(("alpha", "Original alpha"))
+        self.make_skill("alpha", "Updated alpha")
+        alpha = self.skills_dir / "alpha"
+        real_write = fsops.write_atomic
+
+        def failing_commit(path: Path, content: bytes) -> None:
+            if path == self.manifest_file:
+                (alpha / "local.pyc").write_bytes(b"\x00user bytecode")
+                raise denied(path)
+            real_write(path, content)
+
+        with mock.patch("deployer.fsops.write_atomic", side_effect=failing_commit):
+            result = self.deploy_fails("--all", pattern="Cannot rollback install", changes_home=FAILS_PARTWAY)
+        self.assert_lines(result.output, HOLDS_LEFT_OUT.format("local.pyc"))
+        self.assertEqual(b"\x00user bytecode", (alpha / "local.pyc").read_bytes())
+        self.assertIn("Updated alpha", self.skill_text("alpha"))
+        self.assertIn(
+            "Original alpha", (self.skills_dir / "alpha.deploying-bak" / "SKILL.md").read_text(encoding="utf-8")
+        )
+
+    def test_a_kept_installed_copy_is_rolled_back_once_what_its_hash_leaves_out_is_gone(self) -> None:
+        # The stop is no dead end: once the user removes the file, the next deployment's recovery rolls the run back.
+        self.assert_kept_holding_left_out("local.pyc", lambda alpha: (alpha / "local.pyc").write_bytes(b"\x00"))
+        (self.skills_dir / "alpha" / "local.pyc").unlink()
+        result = self.deploy_ok("--all")
+        self.assert_lines(result.output, f"Recovering uncommitted run {self.RUN} (rolling back)...")
+        self.assertIn("Alpha content", self.skill_text("alpha"))
+        self.assertFalse((self.skills_dir / "alpha.deploying-bak").exists())
+
+    def test_an_installed_copy_whose_left_out_files_cannot_be_read_is_kept_and_stops_rollback(self) -> None:
+        # A failed look at what the hash leaves out fails the step, closed: the copy is never deleted unread.
+        journal_file = self.uncommitted_replacement()
+        alpha = self.skills_dir / "alpha"
+        with failing_at("left_out", alpha, "deployer.hashing"):
+            self.assert_rollback_stopped(
+                journal_file,
+                f"  ERROR: Recovery of run {self.RUN} failed at {forward(alpha)}: Access is denied",
+                "  WARNING: Both alpha and alpha.deploying-bak exist during rollback",
+            )
+        self.assertEqual("installed by the interrupted run\n", (alpha / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_an_installed_copy_that_appears_while_rollback_reads_it_is_not_removed(self) -> None:
         journal_file = self.uncommitted_replacement()

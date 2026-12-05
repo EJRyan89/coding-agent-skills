@@ -462,11 +462,10 @@ def backup_disposition(paths: Paths, entry: BackupEntry) -> tuple[Disposition, s
     read for a copy kept as unreadable, the first name hashing.left_out gives for one held, or "".
 
     It deletes one the run does not keep while it is unchanged and holds nothing its hash leaves out, holds one that
-    does hold such a file, since a hash that leaves files out never decides alone that such a backup may be deleted
-    (a rollback's removal of what the run installed still does, since refusing there would stop recovery), keeps one
-    that is still there, and does nothing when it is gone. A copy whose stat fails, or whose content hashing refuses,
-    such as one holding a link, is kept, never deleted or left unreported; the run is committed, so the refusal is its
-    reason, never printed as an error to put right."""
+    does hold such a file, since a hash that leaves files out never decides alone that a copy may be deleted, as
+    _undo_install holds for what a rollback removes, keeps one that is still there, and does nothing when it is gone.
+    A copy whose stat fails, or whose content hashing refuses, such as one holding a link, is kept, never deleted or
+    left unreported; the run is committed, so the refusal is its reason, never printed as an error to put right."""
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
     try:
         if not entry["retain"] and backup_unchanged(paths, entry):
@@ -732,6 +731,13 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
     The copy is deleted by its deletion name, so an earlier rollback that stopped partway through deleting it left
     what remains there, which this finishes, rather than a partial copy that matches neither hash. What an earlier
     deletion left there that cannot be deleted is only named, so it never fails the rollback.
+
+    A copy that matches the hash the run recorded is deleted only while it holds nothing that hash leaves out
+    (hashing.left_out): a hash that leaves files out never decides alone that a copy may be deleted, so one holding
+    such a file, a `.pyc` written into it or a sidecar macOS wrote beside one of its files, is kept where it stands and
+    the step fails, naming the first, for the user to reconcile by hand. A failed look at what it holds fails the step
+    the same way, through _guarded. What is written into the copy between that look and its rename to its deletion
+    name is deleted with it: a stated limit, as for the hash before it.
     """
     target = _item_path(paths, entry)
     deletion = _deletion_path(paths, entry)
@@ -744,6 +750,13 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
         _finish_deletion(deletion)
         return True
     if actual == entry["staged_hash"]:
+        held = hashing.left_out(target)
+        if held:
+            _warn(
+                f"Cannot rollback install of {entry['item']}: it holds {held[0]}, which the deployer's comparison "
+                "leaves out"
+            )
+            return False
         _delete_copy(target, deletion, entry["item"])
         return True
     if actual == backup_hash and not file_presence.is_occupied(_item_path(paths, entry, BACKUP_SUFFIX)):
