@@ -277,6 +277,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
 import errno
 import fnmatch
 import os
@@ -783,7 +784,7 @@ SHELL_PRINT = re.compile(
 # as `Write-Output exit 3`, nor part of a variable, a member, or a command's name, such as `$exit`, `$p.ExitCode`,
 # `Stop-Exit`, or `Exit-PSSession`, nor a hashtable's key, as `@{ exit = 3 }`; and the `code` it takes after any blank,
 # a no-break space or a vertical tab included, up to a blank or the end of its statement, empty when it takes none.
-POWERSHELL_EXIT = re.compile(r"(?i)(?P<lead>^|[;{}]|[$@]\(|&&|\|\|)\s*exit(?![\w-])(?!\s*=)\s*(?P<code>[^\s;}#)|]*)")
+POWERSHELL_EXIT = re.compile(r"(?i)(?P<lead>^|[;{}=]|[$@]\(|&&|\|\|)\s*exit(?![\w-])(?!\s*=)\s*(?P<code>[^\s;}#)|]*)")
 # A PowerShell call that ends the process with a code, anywhere in a line of a script's statements: .NET's
 # `[Environment]::Exit`, under the System namespace or not, or the host's `SetShouldExit`, in any case, and the `code`
 # it takes, up to the first closing parenthesis.
@@ -798,6 +799,14 @@ POWERSHELL_SINGLE_QUOTES = "'\u2018\u2019\u201a\u201b"
 # and the characters that end a token by themselves.
 POWERSHELL_WORD_BREAKS = " \t\r\n;{}()|&,"
 # A PowerShell here-string's opening, `@"` or `@'` and the blanks before its line's end, by its quote.
+# The exit keyword anywhere, as a word, which a subexpression of an expanding string may run.
+POWERSHELL_EXIT_WORD = re.compile(r"(?i)(?<![\w$-])exit(?![\w-])")
+# Invoke-Expression, by its name or its alias, which runs a string as a script, and its argument up to its
+# statement's end.
+POWERSHELL_INVOKED = re.compile(r"(?i)(?<![\w$-])(?:invoke-expression|iex)(?![\w-])[^;|}\r\n]*")
+# What the statements view of a PowerShell script masks an expanding string's text with, and a verbatim one's.
+POWERSHELL_EXPANDING = "~"
+POWERSHELL_VERBATIM = "_"
 POWERSHELL_HERE_STRING = re.compile(r"@([\"\u201c\u201d\u201e'\u2018\u2019\u201a\u201b])[ \t]*(?=\r\n|\r|\n)")
 # The Bash builtins that print their words, and the option words each may take first, as `-n` or `-e`.
 BASH_PRINTS = frozenset({"echo", "printf"})
@@ -811,6 +820,23 @@ SKILL_DIR_PREFIX = "${CLAUDE_SKILL_DIR}/"
 PRINTING_CALLS = frozenset({"print", "write", "append", "insert", "extend", "emit", "echo"})
 # The calls that read an object's attribute given its name, through which a call may reach an exit or a print.
 GETATTR_CALLS = frozenset({"getattr", "builtins.getattr"})
+# The prints a reference may stand for, by the dotted name its imports resolve it to: a reference to one that leaves
+# the reader's sight may print whatever a call of it is given.
+PRINT_REFERENCES = frozenset({"print", "builtins.print", "sys.stdout.write", "sys.stderr.write"})
+# The last names a reference to an exit call or a print may end with, so a walk over a script's references asks
+# CallTargets about these, and the names an assignment binds, alone.
+REFERENCE_NAMES = frozenset(
+    {name.rpartition(".")[2] for name in exit_calls.EXIT_CALLS} | {name.rpartition(".")[2] for name in PRINT_REFERENCES}
+)
+# The calls that take a function or an exception class to compare it, never to run it.
+MATCHING_CALLS = frozenset({"isinstance", "issubclass", "raises", "assertRaises", "assertRaisesRegex", "suppress"})
+# The names Python binds before a script runs, which name no function the script holds out of the reader's sight.
+BUILTIN_NAMES = frozenset(dir(builtins))
+# ejryan89-skill-core's console.run_main, by the dotted name a script's imports resolve it to, which exits with what
+# the function a call gives it returns.
+RUN_MAIN = "console.run_main"
+# The last names an exit call may be called by, so a chosen object's attribute by any other name is no exit call.
+EXIT_CALL_NAMES = frozenset(name.rpartition(".")[2] for name in exit_calls.EXIT_CALLS)
 # Each exit call a module holds, by the module and the attribute, as exit_calls' EXIT_CALLS names them: a getattr of
 # such a module given a name no literal spells may be one.
 MODULE_EXIT_CALLS = tuple(
@@ -2987,6 +3013,14 @@ class CallTargets:
         self.named: dict[str, list[ast.expr]] = {}
         self.read: dict[int, tuple[ast.expr, list[CallTarget]]] = {}
         self.depth = 0
+        self.defined = {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        }
+        # Whether a reference to a print leaves the reader's sight, as escaping_references reads it, so a call of
+        # a function the script does not know may be that print.
+        self.prints_escape = False
 
     def forms(self, node: ast.expr) -> list[ast.expr]:
         """The expressions a callable expression may stand for: itself, each value an assignment binds a name to, read
@@ -2996,7 +3030,8 @@ class CallTargets:
                 self.named[node.id] = [node]  # a name bound to itself, at any remove, stands for itself
                 with self.deeper(self.named, node.id):
                     values = self.bound[node.id]
-                    self.named[node.id] = [node, *(form for value in values for form in self.forms(value))]
+                    found = [node, *(form for value in values for form in self.forms(value))]
+                    self.named[node.id] = list(dict.fromkeys(found))  # once each, so rebindings do not multiply
             return self.named[node.id]
         if isinstance(node, ast.Attribute):
             held = self.forms(node.value)[1:]
@@ -3079,7 +3114,8 @@ class CallTargets:
     def may_print(self, node: ast.AST | None) -> bool:
         """Whether a call may print what it takes: one that may run one of PRINTING_CALLS, through any form
         CallTargets reads, one whose function a value chooses, as python_names' chosen_callee reads it, which may
-        choose a print, or a functools.partial of a print, which prints what it is given."""
+        choose a print, a functools.partial of a print, which prints what it is given, and, once a reference to a
+        print leaves the reader's sight, a call `unknown` reads as one that may be that print."""
         if not isinstance(node, ast.Call):
             return False
         if call_name(node) in PRINTING_CALLS or chosen_callee(node.func):
@@ -3088,9 +3124,19 @@ class CallTargets:
         if qualified_name(node.func, self.aliases) == "functools.partial" and node.args:
             functions.append(node.args[0])
         try:
-            return any(last_name(each.callee) in PRINTING_CALLS for one in functions for each in self.targets(one))
+            if any(last_name(each.callee) in PRINTING_CALLS for one in functions for each in self.targets(one)):
+                return True
+            return self.prints_escape and self.unknown(node.func)
         except FollowedTooDeep:
             return True  # a call followed past the bound may reach a print, so what it takes is read as printed
+
+    def unknown(self, function: ast.expr) -> bool:
+        """Whether a call's function may be a print a reference that escaped stands for: a name the script's
+        imports, definitions, and Python's builtins leave unbound, such as a parameter, or any other expression but
+        an attribute, such as a subscript or a call; an attribute is the method of what holds it."""
+        if isinstance(function, ast.Name):
+            return not (function.id in self.aliases or function.id in self.defined or function.id in BUILTIN_NAMES)
+        return not isinstance(function, ast.Attribute)
 
 
 def printed_text(node: ast.Constant, parents: dict[int, ast.AST], calls: CallTargets) -> str | None:
@@ -3131,6 +3177,22 @@ def no_modules(_dotted: str) -> exit_constants.ModuleConstants | None:
     """A module locator that finds none, so a constant only an import names is unread."""
     return None
 
+
+# Where a reference to a function runs nothing and is kept nowhere, so it stays in the reader's sight: a statement
+# of its own, a test, a comparison, an except clause's class, a raise, a class's base, and a formatted value.
+SIGHTED_USES = (
+    ast.Expr,
+    ast.If,
+    ast.While,
+    ast.Assert,
+    ast.IfExp,
+    ast.UnaryOp,
+    ast.Compare,
+    ast.ExceptHandler,
+    ast.Raise,
+    ast.ClassDef,
+    ast.FormattedValue,
+)
 
 # What binds a name in the scope that holds it by a name field: a definition, an except clause, or a match capture.
 NAMED_BINDINGS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)
@@ -3215,18 +3277,33 @@ class ExitReading:
         return False
 
     def literal(self, node: ast.expr) -> list[int]:
-        """The codes an exit expression gives: both arms of a conditional, an int literal, negative or not, a message
-        an f-string formats, which exits 1, a constant's values, with a sign before it or not, and the codes a
-        function of the script's own returns, which a call of its name gives. Any other expression, such as another
-        call, arithmetic, a subscript, or a starred argument, is unread, never no exit."""
-        if isinstance(node, ast.IfExp):
-            return self.literal(node.body) + self.literal(node.orelse)
+        """The codes an exit expression gives: those of each arm of a conditional, read with a stack of its own, so a
+        chain of conditionals takes no recursion, and those `settled` reads of each other expression."""
+        codes: list[int] = []
+        pending = [node]
+        while pending:
+            each = pending.pop()
+            if isinstance(each, ast.IfExp):
+                pending += [each.orelse, each.body]
+            else:
+                codes += self.settled(each)
+        return codes
+
+    def settled(self, node: ast.expr) -> list[int]:
+        """The codes an exit expression that is no conditional gives: an int literal, negative or not, any other
+        constant as sys.exit takes it, None 0, a bool its int, and anything else, a string among them, a message it
+        prints and exits 1 for, as it does a message an f-string formats, a constant's values, with a sign before it
+        or not, and the codes a function of the script's own returns, which a call of its name gives. Any other
+        expression, such as another call, arithmetic, a subscript, or a starred argument, is unread, never no exit."""
         if (number := exit_constants.int_literal(node)) is not None:
             return [number]
         if isinstance(node, ast.JoinedStr):
             return [exit_calls.MESSAGE_CODE]
         if isinstance(node, ast.Constant):
-            return []
+            fixed = exit_calls.fixed_code(node)
+            if fixed is not None:
+                return [fixed]
+            return [int(node.value)] if isinstance(node.value, bool) else [exit_calls.MESSAGE_CODE]
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd) and dotted_root(node.operand):
             sign = -1 if isinstance(node.op, ast.USub) else 1
             return [sign * value for value in self.named(node.operand, node)]
@@ -3236,6 +3313,8 @@ class ExitReading:
                     return [code for function in functions for code in self.returns(function)]
             except FollowedTooDeep:
                 self.unread[(node.lineno, ast.unparse(node))] = None
+                return []
+            if self.passed_on(node):
                 return []
         if dotted_root(node) is None:
             self.unread[(node.lineno, ast.unparse(node))] = None
@@ -3247,6 +3326,8 @@ class ExitReading:
         which the constant reading does not settle, and for one no constant reading reaches, [] with `written`
         recorded as unread, never no exit."""
         root = dotted_root(node)
+        if root is not None and self.is_local(root) and self.passed_on(node):
+            return []
         values = (
             None if root is None or self.is_local(root) else exit_constants.resolve(node, self.constants, self.locate)
         )
@@ -3254,6 +3335,51 @@ class ExitReading:
             self.unread[(written.lineno, ast.unparse(written))] = None
             return []
         return sorted(values)
+
+    def passed_on(self, node: ast.expr) -> bool:
+        """Whether an exit expression, in a function named run_main, is a call of one of its parameters or a local
+        that only such calls bind, as ejryan89-skill-core's console.run_main exits with what the function it runs
+        returns: those codes are read where run_main is called, as `ran` reads them, never here."""
+        holder = self.parents.get(id(node))
+        while holder is not None and not isinstance(holder, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            holder = self.parents.get(id(holder))
+        if not isinstance(holder, ast.FunctionDef | ast.AsyncFunctionDef) or holder.name != RUN_MAIN.rpartition(".")[2]:
+            return False
+        arguments = holder.args
+        parameters = {each.arg for each in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]}
+        if isinstance(node, ast.Call):
+            values: list[ast.expr] = [node]
+        elif isinstance(node, ast.Name):
+            values = [
+                each.value
+                for each in ast.walk(holder)
+                if isinstance(each, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == node.id for target in each.targets)
+            ]
+        else:
+            return False
+        return bool(values) and all(
+            isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in parameters
+            for value in values
+        )
+
+    def ran(self, node: ast.Call) -> list[int]:
+        """The codes a call of run_main exits with for the function it is given: what that function returns, when
+        it is one of the script's own, or what a lambda's body gives, and otherwise unread, by its line and the
+        function as written."""
+        if not node.args:
+            return []
+        given = node.args[0]
+        if isinstance(given, ast.Lambda):
+            return self.literal(given.body)
+        try:
+            functions = self.own_functions(given)
+            if functions:
+                return [code for function in functions for code in self.returns(function)]
+        except FollowedTooDeep:
+            pass
+        self.unread[(node.lineno, ast.unparse(given))] = None
+        return []
 
     def own_functions(self, function: ast.expr) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
         """The script's own functions, outside its classes, a call of `function` may run: each one a name it may stand
@@ -3341,21 +3467,95 @@ def exit_codes(
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and isinstance(node.returns, ast.Name) and node.returns.id == "int":
-            for inner in ast.walk(node):
-                if isinstance(inner, ast.Return) and inner.value is not None:
-                    codes.update(reading.literal(inner.value))
-        elif isinstance(node, ast.Raise) and node.exc is not None and not isinstance(node.exc, ast.Call):
+        if isinstance(node, ast.Raise) and node.exc is not None and not isinstance(node.exc, ast.Call):
             raised = qualified_name(node.exc, reading.aliases)
             codes.update([exit_calls.NO_CODE] if raised == exit_calls.SYSTEM_EXIT else [])
-        elif isinstance(node, ast.Call) and chosen_callee(node.func):
+        elif isinstance(node, ast.Call) and chosen_callee(node.func) and may_name_exit(node.func):
             # A function a value chooses may be an exit call, whose code is then unread.
             reading.unread[(node.lineno, ast.unparse(node.func))] = None
+        elif isinstance(node, ast.Call) and qualified_name(node.func, reading.aliases) == RUN_MAIN:
+            codes.update(reading.ran(node))
         elif isinstance(node, ast.Call):
             function = qualified_name(node.func, reading.aliases)
             exits = function in exit_calls.EXIT_CALLS
             codes.update(reading.call(node, function) if exits else reading.reached(node))
+    for node, exits, _ in escaping_references(tree, reading.calls, reading.parents):
+        if exits:
+            reading.unread[(node.lineno, ast.unparse(node))] = None
     return codes, list(reading.unread)
+
+
+def may_name_exit(function: ast.expr) -> bool:
+    """Whether a function a value chooses may be an exit call: any but an attribute by a name no exit call has, such
+    as `(piece := read()).endswith`, which is the chosen object's method."""
+    return not isinstance(function, ast.Attribute) or function.attr in EXIT_CALL_NAMES
+
+
+def escaping_references(
+    tree: ast.Module, calls: CallTargets, parents: dict[int, ast.AST]
+) -> Iterator[tuple[ast.expr, bool, bool]]:
+    """Each reference to an exit call or a print, through any form CallTargets reads, that leaves the reader's
+    sight, as `escapes` reads it, with whether it may be an exit call and whether it may be a print: what is done
+    with it may run it anywhere, so an exit's code is unread and a print may be any call."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Name | ast.Attribute) or not isinstance(node.ctx, ast.Load):
+            continue
+        holder = parents.get(id(node))
+        root = dotted_root(node)
+        named = last_name(node) in REFERENCE_NAMES or (root is not None and root.id in calls.bound)
+        if (isinstance(holder, ast.Attribute) and holder.value is node) or not named:
+            continue
+        try:
+            names = {qualified_name(each.callee, calls.aliases) for each in calls.targets(node)}
+            exits = any(name in exit_calls.EXIT_CALLS for name in names)
+            prints = bool(names & PRINT_REFERENCES)
+        except FollowedTooDeep:
+            exits = prints = True  # a reference followed past the bound may be either
+        if (exits or prints) and escapes(node, parents, calls.aliases):
+            yield node, exits, prints
+
+
+def escapes(node: ast.expr, parents: dict[int, ast.AST], aliases: dict[str, str]) -> bool:
+    """Whether what is done with a reference to a function leaves the reader's sight, read up through the
+    expressions that pass it on: an if-expression's arm, an `or`, a starred item, a subscript, and a
+    functools.partial's function, each read further, and an assignment expression's value, read further unless a
+    display holds the reference. It stays in sight as a call's function, which the exit and print readers read, as
+    the whole value an assignment binds to names, which CallTargets follows, as a function a call compares, such as
+    isinstance's or pytest.raises' class, and where it runs nothing and is kept nowhere: a statement of its own, a
+    test, a comparison, an except clause's class, a raise, a class's base, and a formatted value. Anywhere else, such
+    as a call's argument, a default, a return, a loop, an assignment to anything but names, or an element of a
+    display an assignment binds, it leaves."""
+    shown = False
+    held: ast.AST = node
+    while True:
+        parent = parents.get(id(held))
+        if isinstance(parent, ast.Call):
+            if parent.func is held:
+                return False
+            partial = qualified_name(parent.func, aliases) == "functools.partial"
+            if partial and parent.args and parent.args[0] is held:
+                held = parent
+                continue
+            return last_name(parent.func) not in MATCHING_CALLS
+        if isinstance(parent, ast.keyword):
+            call = parents.get(id(parent))
+            return not (isinstance(call, ast.Call) and last_name(call.func) in MATCHING_CALLS)
+        if (
+            isinstance(parent, ast.BoolOp | ast.Starred)
+            or (isinstance(parent, ast.IfExp) and parent.test is not held)
+            or (isinstance(parent, ast.Subscript) and parent.value is held)
+        ):
+            held = parent
+        elif isinstance(parent, ast.List | ast.Tuple | ast.Set | ast.Dict):
+            shown = True
+            held = parent
+        elif isinstance(parent, ast.NamedExpr) and parent.value is held and not shown:
+            held = parent
+        elif isinstance(parent, ast.Assign | ast.AnnAssign) and parent.value is held:
+            bound = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+            return shown or not all(isinstance(target, ast.Name) for target in bound)
+        else:
+            return not isinstance(parent, SIGHTED_USES)
 
 
 def python_facts(text: str, locate: exit_constants.Locate = no_modules) -> ScriptFacts:
@@ -3366,6 +3566,7 @@ def python_facts(text: str, locate: exit_constants.Locate = no_modules) -> Scrip
     docstrings = docstring_ids(tree)
     parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     calls = CallTargets(tree)
+    calls.prints_escape = any(prints for _, _, prints in escaping_references(tree, calls, parents))
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             string_facts(facts, node, node.value, parents, calls)
@@ -3392,10 +3593,11 @@ def powershell_views(text: str) -> tuple[str, str]:
     POWERSHELL_WORD_BREAKS, and runs to the line's end or past the next `#>`. A string is a quoted one, in straight or
     curly quotes, whose same kind of quote doubled, or, in double quotes, a backtick, escapes a quote, or a here-string
     from `@"` or `@'` at a line's end to the same kind of quote and `@` at a later line's start; a quote a backtick
-    escapes outside a string starts none. Stated limits: a subexpression inside a double-quoted string is masked as
-    the string's text, so an exit inside one is not read, and a quote inside such a subexpression ends the string
-    early, as a `#` after another blank pwsh skips, such as a vertical tab or U+00A0, is deliberately read as code,
-    which reads more, never less."""
+    escapes outside a string starts none. The statements view masks an expanding string's text, a double-quoted
+    one's or a double-quoted here-string's, with POWERSHELL_EXPANDING and a verbatim one's with POWERSHELL_VERBATIM,
+    so a reader can find a subexpression an expanding string runs. Stated limits: a quote inside such a
+    subexpression ends the string early, and a `#` after another blank pwsh skips, such as a vertical tab or
+    U+00A0, is deliberately read as code, which reads more, never less."""
     code, statements = list(text), list(text)
     index = 0
     while index < len(text):
@@ -3413,14 +3615,17 @@ def powershell_views(text: str) -> tuple[str, str]:
             _mask(code, statements, index, end, " ")
             index = end
         elif here := POWERSHELL_HERE_STRING.match(text, index):
-            quotes = POWERSHELL_DOUBLE_QUOTES if here.group(1) in POWERSHELL_DOUBLE_QUOTES else POWERSHELL_SINGLE_QUOTES
+            expanding = here.group(1) in POWERSHELL_DOUBLE_QUOTES
+            quotes = POWERSHELL_DOUBLE_QUOTES if expanding else POWERSHELL_SINGLE_QUOTES
             closing = re.compile(rf"(?:\r\n|\r|\n)[{quotes}]@").search(text, here.end())
             end = len(text) if closing is None else closing.start()
-            _mask(statements, statements, here.end(), end, "_")
+            fill = POWERSHELL_EXPANDING if expanding else POWERSHELL_VERBATIM
+            _mask(statements, statements, here.end(), end, fill)
             index = len(text) if closing is None else closing.end()
         elif text[index] in POWERSHELL_DOUBLE_QUOTES or text[index] in POWERSHELL_SINGLE_QUOTES:
             end = _string_end(text, index)
-            _mask(statements, statements, index + 1, end - 1, "_")
+            fill = POWERSHELL_EXPANDING if text[index] in POWERSHELL_DOUBLE_QUOTES else POWERSHELL_VERBATIM
+            _mask(statements, statements, index + 1, end - 1, fill)
             index = end
         else:
             index += 1
@@ -3466,6 +3671,7 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
         return bash_facts(text)
     facts = ScriptFacts()
     code, statements = powershell_views(text)
+    facts.unread += expanded_exits(text, code, statements)
     continued = False
     for number, (line, statement, written) in enumerate(
         zip(text_lines(code), text_lines(statements), text_lines(text), strict=True), start=1
@@ -3482,10 +3688,36 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
                 facts.codes.add(read)
             elif given or match.re is POWERSHELL_EXIT_CALL:
                 facts.unread.append((number, given or "()"))
+        # Invoke-Expression runs its argument as a script, which may exit with any code.
+        facts.unread += [
+            (number, written[run.start() : run.end()].strip()) for run in POWERSHELL_INVOKED.finditer(statement)
+        ]
         ending = statement.rstrip()
         # A backtick or a pipe carries the statement on; `||` and `&&` end a pipeline, so what follows starts one.
         continued = ending.endswith("`") or (ending.endswith("|") and not ending.endswith("||"))
     return facts
+
+
+def expanded_exits(text: str, code: str, statements: str) -> list[tuple[int, str]]:
+    """Each subexpression an expanding string runs, from its `$(` to the parenthesis that closes it or the string's
+    end, that holds an exit, the keyword or a call that ends the process, as an unread exit by its line and its
+    text as written: running the string runs the exit, with a code only running settles."""
+    starts = line_starts(text)
+    found: list[tuple[int, str]] = []
+    for opened in re.finditer(r"\$\(", code):
+        at = opened.start()
+        if statements[at] != POWERSHELL_EXPANDING:
+            continue
+        depth, end = 0, at + 1
+        while end < len(code) and (statements[end] == POWERSHELL_EXPANDING or statements[end] in "\r\n"):
+            depth += {"(": 1, ")": -1}.get(code[end], 0)
+            end += 1
+            if depth == 0:
+                break
+        inner = code[at:end]
+        if POWERSHELL_EXIT_WORD.search(inner) or POWERSHELL_EXIT_CALL.search(inner):
+            found.append((line_index(starts, at) + 1, " ".join(text[at:end].split())))
+    return found
 
 
 def bash_facts(text: str) -> ScriptFacts:
