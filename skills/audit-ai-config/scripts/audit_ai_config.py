@@ -85,19 +85,33 @@ from frontmatter import (
     user_only_value,
 )
 from frontmatter import split as split_frontmatter
-from hidden_comments import hidden_spans
+from hidden_comments import (
+    COMMENT_CLOSER,
+    COMMENT_OPENER,
+    CONTAINER_MARKERS,
+    HEADING_STAND_IN,
+    HTML_TEXT,
+    hidden_spans,
+)
 from markdown_literal import markdown_line
-from markdown_sections import code_block_lines, document_headings, top_level_sections, without_code_spans
+from markdown_sections import (
+    LIST_MARKER,
+    code_block_lines,
+    document_headings,
+    is_blank,
+    top_level_sections,
+    without_code_spans,
+)
 from module_assignments import assigned_names, sole_assignment
 from path_containment import posix_within, resolved_path
-from text_lines import text_lines
+from text_lines import line_index, line_starts, text_lines
 from tree_reader import TreeReader
 from typed_fields import FieldError, FieldReader
 
 # Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
 LANGUAGE_READER_ALLOWED = {
-    "claude_imports": (
+    "read_claude_imports": (
         "masks the spans of each line code_block_lines read as prose, so an @path inside a span imports "
         "nothing; prose_code_spans gives a span's text, never the line with its spans masked"
     ),
@@ -2077,13 +2091,17 @@ def heading_lines(lines: list[str]) -> list[str]:
     markdown_sections' document_headings reads a heading-shaped line inside one as no heading, at the line it stands
     on."""
     text = "\n".join(lines)
-    spans = hidden_spans(text)
+    return _blanked(text, hidden_spans(text)).split("\n")
+
+
+def _blanked(text: str, spans: list[tuple[int, int]], fill: str = " ") -> str:
+    """`text` with each character of each span but a line break written as `fill`, so every line keeps its place."""
     if not spans:
-        return lines
+        return text
     characters = list(text)
     for start, end in spans:
-        characters[start:end] = [character if character == "\n" else " " for character in characters[start:end]]
-    return "".join(characters).split("\n")
+        characters[start:end] = [character if character == "\n" else fill for character in characters[start:end]]
+    return "".join(characters)
 
 
 def _has_generator_script(root: Path) -> bool:
@@ -3514,8 +3532,11 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
     return problems
 
 
-# An @path import outside code: a path the memory page resolves relative to the file holding it. Claude Code's own
-# reader scans each Markdown text token, code and code spans skipped, with (?:^|\s)@((?:[^\s\\]|\\ )+): a path runs
+# An @path import outside code and HTML: a path the memory page resolves relative to the file holding it. Claude
+# Code's own reader scans each Markdown text token, code and code spans skipped, and a list item's text token as its
+# raw text; of an HTML token it reads only one whose raw text, trimmed at its start, starts with <!-- and holds -->,
+# and of that only what is left once its comments are taken out, and it skips every other HTML token
+# (read_claude_imports). It scans with (?:^|\s)@((?:[^\s\\]|\\ )+): a path runs
 # to the first space a backslash does not escape, or to a backslash before anything else. It drops what follows a #,
 # turns each "\ " into a space, and loads the path only when IMPORT_START matches it: ./, ~/, or / with more after
 # it, or an ASCII letter, digit, ".", "_", or "-". It lexes with marked's GitHub extensions off, so ~~ is no
@@ -3540,27 +3561,296 @@ LINK_TEXT_CLOSER = re.compile(r"\]\(")
 HTML_OPEN_TAG = re.compile(r"<[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?(?<!/)>")
 HTML_CLOSE_TAG = re.compile(r"</[A-Za-z][A-Za-z0-9-]*\s*>")
 HTML_TAG_CLOSER = re.compile("</")
+# The start of an HTML block other than a comment's, after the blockquote and list item markers that hold it, as
+# CommonMark starts one, each with what ends it (`_html_block_lines`): a <script>, <pre>, <style>, or <textarea> runs
+# to the line closing it, a processing instruction to ?>, a declaration to >, and CDATA to ]]>; a block-level tag, or
+# a line holding one whole open or closing tag of any other name, runs to the next blank line. The last cannot
+# interrupt a paragraph, so it starts a block only after a blank line, a code block's line, or at the file's start.
+# The limits: a block is not ended where the blockquote or list item that holds it ends first, so a line after it is
+# read as the block's; the last condition is not met right after a heading or a thematic break, where CommonMark meets
+# it, so that block's lines are read as text; a line four or more columns in that continues a paragraph is read as
+# starting a block when it opens with a block-level tag, as "Text\n    <div>" does, where CommonMark reads text; and a
+# tag's attributes are read as anything up to its > but < and >, so a quoted attribute value holding either is not
+# read as part of one tag. An import on a line read as the block's where it is text is reported as inside HTML, and
+# one on a line read as text where it is the block's is named as loading, so neither is passed over. A fence-like line
+# a block holds is the block's, so it opens no code block (`_html_and_code`).
+HTML_RAW_NAMES = "pre|script|style|textarea"
+HTML_BLOCK_NAMES = (
+    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|"
+    "fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|"
+    "main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|"
+    "title|tr|track|ul"
+)
+HTML_BLOCK_STARTS = (
+    (
+        re.compile(rf"{CONTAINER_MARKERS}<(?:{HTML_RAW_NAMES})(?:[ \t>]|$)", re.IGNORECASE),
+        re.compile(rf"</(?:{HTML_RAW_NAMES})>", re.IGNORECASE),
+        True,
+    ),
+    (re.compile(rf"{CONTAINER_MARKERS}<\?"), re.compile(r"\?>"), True),
+    (re.compile(rf"{CONTAINER_MARKERS}<![A-Za-z]"), re.compile(">"), True),
+    (re.compile(rf"{CONTAINER_MARKERS}<!\[CDATA\["), re.compile(r"\]\]>"), True),
+    (re.compile(rf"{CONTAINER_MARKERS}</?(?:{HTML_BLOCK_NAMES})(?:[ \t>]|/>|$)", re.IGNORECASE), None, True),
+    (
+        re.compile(
+            rf"{CONTAINER_MARKERS}(?:<(?!(?:{HTML_RAW_NAMES})\b)[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>"
+            r"|</[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$",
+            re.IGNORECASE,
+        ),
+        None,
+        False,
+    ),
+)
+# What may stand before a block-level comment's <!-- on its line, read with each tab advancing to CommonMark's next
+# stop of TAB_STOP columns: up to three spaces, then blockquote markers, each with up to four spaces after it, its one
+# optional space and up to three of indentation, and list item markers, each with the one to four spaces that set where
+# its item's text starts. A <!-- further in continues a paragraph or is indented code. After a line that is not blank,
+# where the <!-- may interrupt a paragraph, what stands before it is read as written, tabs unexpanded: it stands at the
+# start of what holds it, with no indentation of its own, since Claude Code's lexer lets no indented <!-- interrupt one
+# where CommonMark does, and a list item marker is a bullet or the number 1 with no leading zero, followed by spaces,
+# never a tab, since Claude Code's lexer lets no other start a list item that interrupts a paragraph. Such a <!--
+# opens no block when a later line up to its --> is one a setext heading's underline could be (SETEXT_UNDERLINE), since
+# Claude Code's lexer then reads the paragraph, the <!-- with it, as a heading's text. Either way a <!-- read as within
+# a line though it opens a block, as one after "2." that continues a list, is reported as unknown, more rather than
+# less.
+TAB_STOP = 4
+BLOCK_COMMENT_PREFIX = re.compile(rf"[ ]{{0,3}}(?:>[ ]{{0,4}}|{LIST_MARKER}[ ]{{1,4}})*")
+CLAUDE_INTERRUPTING_MARKER = r"(?:[-+*]|1[.)])"
+INTERRUPTING_COMMENT_PREFIX = re.compile(
+    rf"(?:[ ]{{0,3}}(?:>[ ]{{0,4}}|{CLAUDE_INTERRUPTING_MARKER}[ ]{{1,4}})*"
+    rf"(?:>[ ]?|{CLAUDE_INTERRUPTING_MARKER}[ ]{{1,4}}))?"
+)
+# A line a setext heading's underline could be, after any blockquote markers and indentation, read broadly.
+SETEXT_UNDERLINE = re.compile(r"[\s>]*(?:=+|-+)\s*")
+# A blockquote marker that keeps a block-level comment's later line inside the blockquote holding the comment.
+QUOTE_CONTINUATION = re.compile(r"[ ]{0,3}>[ ]?")
+# How many readings `_html_and_code` takes at most; past it, what the last has not settled is named as unknown.
+READING_LIMIT = 8
 # A path ending in one of these is read with it, as Claude Code reads it, which the missing-import WARNING says.
 IMPORT_TRAILING_PUNCTUATION = re.compile(r"[^\w/-]$")
 
 
+@dataclass(frozen=True)
+class ClaudeImports:
+    """The @path imports a CLAUDE.md file holds, in order: those that load, and those inside HTML the memory page does
+    not say Claude Code reads an import from, an HTML block other than a comment's or a comment within a line."""
+
+    loaded: list[str]
+    in_html: list[str]
+
+
 def claude_imports(text: str) -> list[str]:
-    """The @path imports in a CLAUDE.md file, in order, skipping code blocks and code spans as Claude Code does.
-    markdown_sections reads the code blocks, fenced or indented, those a blockquote or list item holds included, and
-    the code spans, as CommonMark reads them."""
+    """The @path imports in a CLAUDE.md file that load, in order (`read_claude_imports`)."""
+    return read_claude_imports(text).loaded
+
+
+def read_claude_imports(text: str) -> ClaudeImports:
+    """The @path imports in a CLAUDE.md file, in order, skipping code blocks, code spans, and block-level HTML comments
+    as Claude Code does, and setting apart those inside other HTML. markdown_sections reads the code blocks, fenced or
+    indented, those a blockquote or list item holds included, and the code spans, as CommonMark reads them;
+    hidden_comments reads the comments, which `_html_comments` sorts into block-level and inline ones; and
+    `_html_block_lines` reads the other HTML blocks, each read before the code blocks (`_html_and_code`)."""
     lines = text_lines(text)
-    code = code_block_lines(lines)
-    imports: list[str] = []
-    for index, line in enumerate(lines):
+    joined = "\n".join(lines)
+    comments = hidden_spans(joined)
+    code, html, block_comments, inline_comments = _html_and_code(lines, comments)
+    delimiters, insides = _comment_parts(joined, inline_comments)
+    uncommented = _blanked(joined, comments).split("\n")
+    in_html_text = _blanked(joined, block_comments + delimiters).split("\n")
+    comment_text = _blanked(joined, _between(insides, len(joined))).split("\n")
+    loaded: list[str] = []
+    in_html: list[str] = []
+    for index, line in enumerate(uncommented):
+        # An HTML block's lines are its own, so a fence-like line it holds is no fence.
+        if index in html:
+            in_html.extend(_line_imports(in_html_text[index]))
+            continue
         if index in code:
             continue
         # A code span is its own token, so the text on either side of it stays apart, as a blank keeps it.
-        prose = without_code_spans(line, " ")
-        for match in CLAUDE_IMPORT.finditer(prose):
-            path = _import_path(prose[: match.start()], match.group(1))
-            if path:
-                imports.append(path)
-    return imports
+        loaded.extend(_line_imports(without_code_spans(line, " ")))
+        in_html.extend(_line_imports(comment_text[index]))
+    return ClaudeImports(loaded, in_html)
+
+
+def _line_imports(prose: str) -> list[str]:
+    """The paths Claude Code loads for the imports a line's prose holds, in order."""
+    return [
+        path
+        for match in CLAUDE_IMPORT.finditer(prose)
+        if (path := _import_path(prose[: match.start()], match.group(1)))
+    ]
+
+
+def _html_and_code(
+    lines: list[str], comments: list[tuple[int, int]]
+) -> tuple[set[int], set[int], list[tuple[int, int]], list[tuple[int, int]]]:
+    """The lines of the code blocks (`_code_lines`), those of the HTML blocks other than a comment's, and the comments
+    as block-level ones and the others (`_html_comments`). The code blocks are read again with each line an HTML block
+    holds, a block-level comment's included, and each later line of any other comment, read as no fence, and the HTML
+    blocks are read again past them, with only the block-level comments taken out, as a comment within a line hides no
+    block's start, until a reading places the blocks where the one before it did. Whether a line is code or a block's
+    depends only on the lines above it, so each reading settles the lines up to the first it places anew. The stated
+    limit: each reading settles the HTML blocks only up to the first it places anew, so a file may need a reading per
+    block; past READING_LIMIT readings, a file's remaining imports inside or after HTML are named in the INFO, every
+    line from the first the last reading placed anew being read as an HTML block's (`_unsettled`)."""
+    joined = "\n".join(lines)
+    starts = line_starts(joined)
+    continued = {
+        line
+        for start, end in comments
+        for line in range(line_index(starts, start) + 1, line_index(starts, end - 1) + 1)
+    }
+    held: set[int] = set()
+    block: list[tuple[int, int]] = []
+    code: set[int] = set()
+    html: set[int] = set()
+    first_unsettled = 0
+    for _ in range(READING_LIMIT):
+        code = _code_lines(lines, held, continued)
+        # A comment's characters are written as one that starts no HTML block, so a line it fills is no blank one.
+        html = _html_block_lines(_blanked(joined, block, "-").split("\n"), code)
+        found_block, inline = _html_comments(lines, starts, comments, html)
+        found = html.union(
+            *(range(line_index(starts, start), line_index(starts, end - 1) + 1) for start, end in found_block)
+        )
+        if found == held and found_block == block:
+            return code, html, block, inline
+        first_unsettled = min(held ^ found | {line_index(starts, start) for start, _ in set(block) ^ set(found_block)})
+        held, block = found, found_block
+    return _unsettled(len(lines), first_unsettled, code, html, block, comments, starts)
+
+
+def _unsettled(
+    count: int,
+    first: int,
+    code: set[int],
+    html: set[int],
+    block: list[tuple[int, int]],
+    comments: list[tuple[int, int]],
+    starts: list[int],
+) -> tuple[set[int], set[int], list[tuple[int, int]], list[tuple[int, int]]]:
+    """The last of readings that never settled, failing toward reporting: up to `first`, the first line it placed
+    anew, it is settled and kept, and from there on each line is read as an HTML block's, which `read_claude_imports`
+    reads before code, and each comment that starts there as within a line, so every import there is named as
+    unknown."""
+    kept = [span for span in block if line_index(starts, span[0]) < first]
+    return code, html | set(range(first, count)), kept, [span for span in comments if span not in kept]
+
+
+def _code_lines(lines: list[str], held: set[int], continued: set[int]) -> set[int]:
+    """The code blocks' lines where two readings agree, each reading a later line of a comment as text, after the
+    blockquote and list item markers that hold it, and each line of an HTML block, `held`, either as a heading, a
+    one-line block that ends a paragraph and takes no lazy line as an HTML block does, so a list item may start after
+    it, or as text, as Claude Code's lexer reads a line CommonMark places after an HTML block, so an indented line may
+    continue it. Either reading alone would read code that the other does not and Claude Code may read as text, so a
+    line is code only where both do, and its import is named rather than passed over."""
+    readings = []
+    for stand_in in (HEADING_STAND_IN, HTML_TEXT):
+        read = []
+        for index, line in enumerate(lines):
+            if is_blank(line) or (index not in held and index not in continued):
+                read.append(line)
+                continue
+            markers = re.match(CONTAINER_MARKERS, line)
+            read.append((markers.group() if markers else "") + (stand_in if index in held else HTML_TEXT))
+        readings.append(code_block_lines(read))
+    return readings[0] & readings[1]
+
+
+def _html_comments(
+    lines: list[str], starts: list[int], spans: list[tuple[int, int]], html: set[int]
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """The comments hidden_comments reads, as block-level ones and the others. A comment is block-level when its <!--
+    starts a line no other HTML block holds, as BLOCK_COMMENT_PREFIX, or INTERRUPTING_COMMENT_PREFIX after a line that
+    is not blank, with no later line that SETEXT_UNDERLINE reads, reads what stands before it, so it opens an HTML
+    block, and each of its later lines stays inside what holds it (`_held_on`), so the block runs to its -->. Any other
+    comment, a second one on a block-level comment's line among them, is within a line, and so is one a reading
+    cannot place, so that its import is reported as unknown rather than skipped."""
+    block: list[tuple[int, int]] = []
+    inline: list[tuple[int, int]] = []
+    for start, end in spans:
+        index = line_index(starts, start)
+        written = lines[index][: start - starts[index]]
+        before = written.expandtabs(TAB_STOP)
+        last = line_index(starts, end - 1)
+        if index == 0 or is_blank(lines[index - 1]):
+            opens = BLOCK_COMMENT_PREFIX.fullmatch(before) is not None
+        else:
+            opens = INTERRUPTING_COMMENT_PREFIX.fullmatch(written) is not None and not any(
+                SETEXT_UNDERLINE.fullmatch(line) for line in lines[index + 1 : last + 1]
+            )
+        if index not in html and opens and _held_on(lines[index + 1 : last + 1], before):
+            block.append((start, end))
+        else:
+            inline.append((start, end))
+    return block, inline
+
+
+def _held_on(later: list[str], before: str) -> bool:
+    """Whether each later line of a block-level comment stays inside the blockquotes and list items holding its first,
+    `before` being what stands before its <!--, tabs expanded: each line opens with a marker of each blockquote, and is
+    blank or starts no nearer the line's start than the <!--, as far in as a list item needs at least. An HTML block
+    takes no lazy line, so a line outside ends the block there, and the lines after it are no comment's."""
+    for line in later:
+        rest = line.expandtabs(TAB_STOP)
+        for _ in range(before.count(">")):
+            marker = QUOTE_CONTINUATION.match(rest)
+            if marker is None:
+                return False
+            rest = rest[marker.end() :]
+        if not is_blank(rest) and len(line.expandtabs(TAB_STOP)) - len(rest.lstrip(" ")) < len(before):
+            return False
+    return True
+
+
+def _html_block_lines(lines: list[str], code: set[int]) -> set[int]:
+    """The indexes of the lines of each HTML block other than a comment's, as `HTML_BLOCK_STARTS` reads one, from its
+    first line to the line that ends it, or the file's end. A line a code block holds starts none, and a block that does
+    not run to a blank line starts only after a blank line, a code block's line, or at the file's start."""
+    held: set[int] = set()
+    index = 0
+    while index < len(lines):
+        after_blank = index == 0 or is_blank(lines[index - 1]) or index - 1 in code
+        start = next(
+            (
+                (opener, closer)
+                for opener, closer, interrupts in HTML_BLOCK_STARTS
+                if (interrupts or after_blank) and opener.match(lines[index])
+            ),
+            None,
+        )
+        if start is None or index in code:
+            index += 1
+            continue
+        closer = start[1]
+        following = range(index + 1, len(lines))
+        if closer is None:
+            last = next((after - 1 for after in following if is_blank(lines[after])), len(lines) - 1)
+        else:
+            last = next((at for at in range(index, len(lines)) if closer.search(lines[at])), len(lines) - 1)
+        held.update(range(index, last + 1))
+        index = last + 1
+    return held
+
+
+def _comment_parts(text: str, spans: list[tuple[int, int]]) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Each comment's delimiters, its <!-- and the --> it ends with, and its inside, between them. A comment left open
+    runs to the end of the text and has no -->, and the empty forms <!--> and <!---> have no inside."""
+    delimiters: list[tuple[int, int]] = []
+    insides: list[tuple[int, int]] = []
+    for start, end in spans:
+        inside = start + len(COMMENT_OPENER)
+        inside_end = max(inside, start + len(text[start:end].removesuffix(COMMENT_CLOSER)))
+        delimiters += [(start, inside), (inside_end, end)]
+        insides.append((inside, inside_end))
+    return delimiters, insides
+
+
+def _between(spans: list[tuple[int, int]], length: int) -> list[tuple[int, int]]:
+    """The stretches of a text of `length` characters outside every span, the spans in order and apart."""
+    bounds = [0, *(bound for span in spans for bound in span), length]
+    return list(zip(bounds[::2], bounds[1::2], strict=True))
 
 
 def _import_path(before: str, written: str) -> str | None:
@@ -3622,7 +3912,20 @@ def _claude_memory(root: Path) -> list[Finding]:
         if text is None:
             continue
         findings.extend(_length_finding(rel, text))
-        imports = claude_imports(text)
+        read = read_claude_imports(text)
+        imports = read.loaded
+        if read.in_html:
+            findings.append(
+                Finding(
+                    "INFO",
+                    "claude-memory",
+                    rel,
+                    message=f"Holds {', '.join(_as_written(name) for name in read.in_html)} inside HTML other than a "
+                    "block-level comment, where the memory page does not say whether an import loads, so whether "
+                    "each loads is unknown and it was not examined; move it out of the HTML to import it, or into a "
+                    "code span to keep it literal",
+                )
+            )
         if imports:
             findings.append(
                 Finding(
