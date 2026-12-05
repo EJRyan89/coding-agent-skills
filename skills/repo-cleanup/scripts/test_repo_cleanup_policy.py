@@ -204,6 +204,59 @@ class AddedRegenerableTests(WorktreeTestCase):
         self.assertTrue((path / "cache" / "data.bin").is_file())
 
 
+class ListedNameTests(WorktreeTestCase):
+    """A name a comma, a semicolon, a double quote, or a leading "and " would blur in a list is quoted, so each name in
+    a REMOVED or PRESERVED line, or in a refusal, reads as one."""
+
+    def test_a_removed_worktrees_regenerable_path_holding_a_comma_is_quoted_so_it_reads_as_one(self) -> None:
+        self.ignore("__pycache__/")
+        path = self.add("comma")
+        self.fill(path, "a, b/__pycache__/x.pyc", "p/__pycache__/y.pyc")
+        removed, events, _ = self.remove("comma")
+        self.assertEqual(rc.Removal(removed=True, refused=False), removed)
+        self.assertEqual(
+            [
+                ["REMOVED", str(path), "comma", 'deleted 2 regenerable paths: "a, b/__pycache__/", p/__pycache__/'],
+                ["DELETED", "comma"],
+            ],
+            events,
+        )
+
+    def test_a_preserved_worktrees_paths_holding_a_comma_or_semicolon_are_quoted_in_both_clauses(self) -> None:
+        # Windows refuses a double quote in a file name, so the named test below covers it without a file.
+        self.ignore("__pycache__/", "*.env")
+        path = self.add("marks")
+        self.fill(path, "say, hi.env", "x; y.env", "a, b/__pycache__/x.pyc", "__pycache__/y.pyc")
+        removed, events, _ = self.remove("marks")
+        self.assertEqual(rc.Removal(removed=False, refused=False), removed)
+        self.assertEqual(
+            f"worktree {path} holds 2 ignored paths git worktree remove would delete: "
+            '"say, hi.env", "x; y.env"; also 2 regenerable paths: __pycache__/, "a, b/__pycache__/"',
+            events[0][2],
+        )
+
+    def test_named_quotes_each_name_a_separator_quote_or_count_would_blur_and_leaves_the_rest_bare(self) -> None:
+        names = ["plain", "a, b", "c;d", 'e"f', "ü, ï", "g\\h", "and 3 more"]
+        self.assertEqual('plain, "a, b", "c;d", "e\\"f", "ü, ï", and 2 more', rc.named(names))
+        # A name that begins as the count of the rest does is quoted too, so it never reads as that count.
+        self.assertEqual('g\\h, "and 3 more", andy', rc.named(["g\\h", "and 3 more", "andy"]))
+        self.assertEqual("", rc.named([]))
+        # Only those marks quote: a name holding any other character, a letter X among them, stays bare.
+        self.assertEqual("X, Y.txt", rc.named(["X", "Y.txt"]))
+        # The count follows only names past the first NAMED_PATHS, one more included.
+        names = [f"p{index}" for index in range(rc.NAMED_PATHS + 1)]
+        self.assertEqual("p0, p1, p2, p3, p4", rc.named(names[: rc.NAMED_PATHS]))
+        self.assertEqual("p0, p1, p2, p3, p4, and 1 more", rc.named(names))
+        # A byte Git gave that is not UTF-8 is U+FFFD quoted or not, as the fact line prints it.
+        self.assertEqual('"a,\ufffd", b\udcff', rc.named(["a,\udcff", "b\udcff"]))
+
+    def test_still_dirty_quotes_a_repository_whose_path_holds_a_comma(self) -> None:
+        entries = [{"root": "/repos/a, b", "state": "dirty"}, {"root": "/repos/c", "state": "dirty"}]
+        with self.assertRaises(rc.CleanupError) as raised:
+            rc.aborted_entries(entries, [])
+        self.assertTrue(str(raised.exception).startswith('still dirty: "/repos/a, b", /repos/c; '), raised.exception)
+
+
 class KeptWorktreeCase(WorktreeTestCase):
     """A worktree a test expects kept for its ignored paths."""
 
