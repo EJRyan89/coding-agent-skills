@@ -95,7 +95,6 @@ from hidden_comments import (
 )
 from markdown_literal import markdown_line
 from markdown_sections import (
-    INTERRUPTING_LIST_MARKER,
     LIST_MARKER,
     code_block_lines,
     document_headings,
@@ -3606,18 +3605,27 @@ HTML_BLOCK_STARTS = (
 # stop of TAB_STOP columns: up to three spaces, then blockquote markers, each with up to four spaces after it, its one
 # optional space and up to three of indentation, and list item markers, each with the one to four spaces that set where
 # its item's text starts. A <!-- further in continues a paragraph or is indented code. After a line that is not blank,
-# where the <!-- may interrupt a paragraph, it stands at the start of what holds it, with no indentation of its own,
-# since Claude Code's lexer lets no indented <!-- interrupt one where CommonMark does, and only a bullet or the number 1
-# starts a list item, as one that interrupts a paragraph must. Either way a <!-- read as within a line though it opens
-# a block, as one after "2." that continues a list, is reported as unknown, more rather than less.
+# where the <!-- may interrupt a paragraph, what stands before it is read as written, tabs unexpanded: it stands at the
+# start of what holds it, with no indentation of its own, since Claude Code's lexer lets no indented <!-- interrupt one
+# where CommonMark does, and a list item marker is a bullet or the number 1 with no leading zero, followed by spaces,
+# never a tab, since Claude Code's lexer lets no other start a list item that interrupts a paragraph. Such a <!--
+# opens no block when a later line up to its --> is one a setext heading's underline could be (SETEXT_UNDERLINE), since
+# Claude Code's lexer then reads the paragraph, the <!-- with it, as a heading's text. Either way a <!-- read as within
+# a line though it opens a block, as one after "2." that continues a list, is reported as unknown, more rather than
+# less.
 TAB_STOP = 4
 BLOCK_COMMENT_PREFIX = re.compile(rf"[ ]{{0,3}}(?:>[ ]{{0,4}}|{LIST_MARKER}[ ]{{1,4}})*")
+CLAUDE_INTERRUPTING_MARKER = r"(?:[-+*]|1[.)])"
 INTERRUPTING_COMMENT_PREFIX = re.compile(
-    rf"(?:[ ]{{0,3}}(?:>[ ]{{0,4}}|{INTERRUPTING_LIST_MARKER}[ ]{{1,4}})*"
-    rf"(?:>[ ]?|{INTERRUPTING_LIST_MARKER}[ ]{{1,4}}))?"
+    rf"(?:[ ]{{0,3}}(?:>[ ]{{0,4}}|{CLAUDE_INTERRUPTING_MARKER}[ ]{{1,4}})*"
+    rf"(?:>[ ]?|{CLAUDE_INTERRUPTING_MARKER}[ ]{{1,4}}))?"
 )
+# A line a setext heading's underline could be, after any blockquote markers and indentation, read broadly.
+SETEXT_UNDERLINE = re.compile(r"[\s>]*(?:=+|-+)\s*")
 # A blockquote marker that keeps a block-level comment's later line inside the blockquote holding the comment.
 QUOTE_CONTINUATION = re.compile(r"[ ]{0,3}>[ ]?")
+# How many readings `_html_and_code` takes at most; past it, what the last has not settled is named as unknown.
+READING_LIMIT = 8
 # A path ending in one of these is read with it, as Claude Code reads it, which the missing-import WARNING says.
 IMPORT_TRAILING_PUNCTUATION = re.compile(r"[^\w/-]$")
 
@@ -3682,9 +3690,10 @@ def _html_and_code(
     holds, a block-level comment's included, and each later line of any other comment, read as no fence, and the HTML
     blocks are read again past them, with only the block-level comments taken out, as a comment within a line hides no
     block's start, until a reading places the blocks where the one before it did. Whether a line is code or a block's
-    depends only on the lines above it, so each reading settles the lines up to the first it places anew, and the
-    readings end within one per line and one more to confirm them; past `_reading_limit`, which a file read from an
-    untrusted repository never reaches, the readings taken are reconciled (`_unsettled`)."""
+    depends only on the lines above it, so each reading settles the lines up to the first it places anew. The stated
+    limit: each reading settles the HTML blocks only up to the first it places anew, so a file may need a reading per
+    block; past READING_LIMIT readings, a file's remaining imports inside or after HTML are named in the INFO, every
+    line from the first the last reading placed anew being read as an HTML block's (`_unsettled`)."""
     joined = "\n".join(lines)
     starts = line_starts(joined)
     continued = {
@@ -3694,8 +3703,10 @@ def _html_and_code(
     }
     held: set[int] = set()
     block: list[tuple[int, int]] = []
-    readings: list[tuple[set[int], set[int], list[tuple[int, int]]]] = []
-    for _ in range(_reading_limit(lines)):
+    code: set[int] = set()
+    html: set[int] = set()
+    first_unsettled = 0
+    for _ in range(READING_LIMIT):
         code = _code_lines(lines, held, continued)
         # A comment's characters are written as one that starts no HTML block, so a line it fills is no blank one.
         html = _html_block_lines(_blanked(joined, block, "-").split("\n"), code)
@@ -3705,28 +3716,26 @@ def _html_and_code(
         )
         if found == held and found_block == block:
             return code, html, block, inline
-        readings.append((code, html, found_block))
+        first_unsettled = min(held ^ found | {line_index(starts, start) for start, _ in set(block) ^ set(found_block)})
         held, block = found, found_block
-    return _unsettled(readings, comments)
-
-
-def _reading_limit(lines: list[str]) -> int:
-    """How many readings `_html_and_code` takes at most: one per line, each settling one more, and one to confirm."""
-    return len(lines) + 1
+    return _unsettled(len(lines), first_unsettled, code, html, block, comments, starts)
 
 
 def _unsettled(
-    readings: list[tuple[set[int], set[int], list[tuple[int, int]]]], comments: list[tuple[int, int]]
+    count: int,
+    first: int,
+    code: set[int],
+    html: set[int],
+    block: list[tuple[int, int]],
+    comments: list[tuple[int, int]],
+    starts: list[int],
 ) -> tuple[set[int], set[int], list[tuple[int, int]], list[tuple[int, int]]]:
-    """What readings that never settled agree on, each as code lines, HTML block lines, and block-level comments,
-    failing toward reporting: a line is code only where every reading reads it so, a line any reading puts in an HTML
-    block, or reads as code where another does not, is read as an HTML block's, so its imports are named as unknown,
-    and a comment is block-level only where every reading reads it so, the rest being within a line."""
-    codes = [code for code, _, _ in readings]
-    code = set.intersection(*codes)
-    html = set.union(*(html for _, html, _ in readings), set.union(*codes) - code)
-    block = [span for span in comments if all(span in found for _, _, found in readings)]
-    return code, html, block, [span for span in comments if span not in block]
+    """The last of readings that never settled, failing toward reporting: up to `first`, the first line it placed
+    anew, it is settled and kept, and from there on each line is read as an HTML block's, which `read_claude_imports`
+    reads before code, and each comment that starts there as within a line, so every import there is named as
+    unknown."""
+    kept = [span for span in block if line_index(starts, span[0]) < first]
+    return code, html | set(range(first, count)), kept, [span for span in comments if span not in kept]
 
 
 def _code_lines(lines: list[str], held: set[int], continued: set[int]) -> set[int]:
@@ -3754,18 +3763,24 @@ def _html_comments(
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
     """The comments hidden_comments reads, as block-level ones and the others. A comment is block-level when its <!--
     starts a line no other HTML block holds, as BLOCK_COMMENT_PREFIX, or INTERRUPTING_COMMENT_PREFIX after a line that
-    is not blank, reads what stands before it, so it opens an HTML block, and each of its later lines stays inside what
-    holds it (`_held_on`), so the block runs to its -->. Any other
+    is not blank, with no later line that SETEXT_UNDERLINE reads, reads what stands before it, so it opens an HTML
+    block, and each of its later lines stays inside what holds it (`_held_on`), so the block runs to its -->. Any other
     comment, a second one on a block-level comment's line among them, is within a line, and so is one a reading
     cannot place, so that its import is reported as unknown rather than skipped."""
     block: list[tuple[int, int]] = []
     inline: list[tuple[int, int]] = []
     for start, end in spans:
         index = line_index(starts, start)
-        before = lines[index][: start - starts[index]].expandtabs(TAB_STOP)
-        prefix = BLOCK_COMMENT_PREFIX if index == 0 or is_blank(lines[index - 1]) else INTERRUPTING_COMMENT_PREFIX
+        written = lines[index][: start - starts[index]]
+        before = written.expandtabs(TAB_STOP)
         last = line_index(starts, end - 1)
-        if index not in html and prefix.fullmatch(before) and _held_on(lines[index + 1 : last + 1], before):
+        if index == 0 or is_blank(lines[index - 1]):
+            opens = BLOCK_COMMENT_PREFIX.fullmatch(before) is not None
+        else:
+            opens = INTERRUPTING_COMMENT_PREFIX.fullmatch(written) is not None and not any(
+                SETEXT_UNDERLINE.fullmatch(line) for line in lines[index + 1 : last + 1]
+            )
+        if index not in html and opens and _held_on(lines[index + 1 : last + 1], before):
             block.append((start, end))
         else:
             inline.append((start, end))

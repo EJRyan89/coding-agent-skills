@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -5773,7 +5774,10 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "> - > <!-- @nested.md -->\n": [],
             # A list item interrupts a paragraph only with a bullet or the number 1, and a blank line ends one.
             "Text\n- <!-- @bullet.md -->\n": [],
-            "Text\n01. <!-- @one.md -->\n": [],
+            "Text\n+  <!-- @plus.md -->\n": [],
+            "Text\n* <!-- @star.md -->\n": [],
+            "Text\n1. <!-- @one.md -->\n": [],
+            "Text\n1) <!-- @one_paren.md -->\n": [],
             # A <!-- that interrupts a paragraph stands at the start of what holds it.
             "Text\n<!-- @interrupting.md -->\n": [],
             "> Text\n> <!-- @quoted_interrupting.md -->\n": [],
@@ -6009,6 +6013,25 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "Text\n2. <!-- @x.md -->\n": ([], ["x.md"]),
             "> Text\n> 2. <!-- @x.md -->\n": ([], ["x.md"]),
             "- Text\n  2. <!-- @x.md -->\n": ([], ["x.md"]),
+            # Claude Code's lexer lets a list item interrupt a paragraph only with a bullet or the number 1, with no
+            # leading zero, and spaces after it, never a tab, so any other <!-- left open is text it reads.
+            "Text\n-\t<!-- @c.md\n": ([], ["c.md"]),
+            "Text\n1.\t<!-- @c.md\n": ([], ["c.md"]),
+            "Text\n*\t<!-- @c.md\n": ([], ["c.md"]),
+            "Text\n01. <!-- @c.md\n": ([], ["c.md"]),
+            "Text\n01. <!-- @closed.md -->\n": ([], ["closed.md"]),
+            "> Text\n> -\t<!-- @c.md\n": ([], ["c.md"]),
+            "Text\n-\t<!-- @c.md\n\n    more -->\n@d.md\n": (["d.md"], ["c.md"]),
+            # A line under one that interrupts a paragraph and could be a setext heading's underline makes the
+            # paragraph, the <!-- with it, a heading's text in Claude Code's lexer, so a comment cut there is read.
+            "Intro\n<!-- Retired imports:\n@old.md\n---\n@older.md\n-->\n@kept.md\n": (
+                ["kept.md"],
+                ["old.md", "older.md"],
+            ),
+            "Text\n<!-- @b.md\n---\n": ([], ["b.md"]),
+            "Text\n<!-- @b.md\n---  \n": ([], ["b.md"]),
+            "Text\n<!-- @b.md\nmore\n===\n": ([], ["b.md"]),
+            "> Text\n> <!-- @b.md\n> ---\n": ([], ["b.md"]),
             # Claude Code's lexer lets no indented <!-- interrupt a paragraph, so one left open is text it reads.
             "Text\n <!-- @x.md\n": ([], ["x.md"]),
             "> Text\n>  <!-- @x.md\n": ([], ["x.md"]),
@@ -6035,28 +6058,51 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(audit.ClaudeImports(loaded, in_html), audit.read_claude_imports(text))
 
-    def test_readings_that_never_settle_name_each_import_they_disagree_on_as_unknown(self) -> None:
-        # Each of these settles on its third reading; capped at two, the first reads the comment's <div> as an HTML
-        # block, holding the import or the fence before it, and the second does not. A line one reads as code and the
-        # other does not, and a comment one reads as block-level and the other does not, are named as unknown too,
-        # while what both read alike stays as they read it: the first comment here, dropped, and the comment inside
-        # a paragraph, named.
-        cases: dict[str, tuple[list[str], list[str], list[str], list[str]]] = {
-            "<!--\n<div>\n-->\n@after_comment.md\n": (["after_comment.md"], [], [], ["after_comment.md"]),
-            "<!--\n<div>\n-->\n```\n@fenced.md\n": ([], [], [], ["fenced.md"]),
-            "<!--\n<div>\n-->\n```\n@x.md\n\n```\n@y.md\n": (["y.md"], [], [], ["x.md", "y.md"]),
-            "<!-- @a.md\n<div>\n-->\n<!-- @c.md -->\n\nText <!-- @i.md -->\n": ([], ["i.md"], [], ["c.md", "i.md"]),
+    def test_readings_that_never_settle_name_each_import_they_have_not_settled_as_unknown(self) -> None:
+        # Each of these settles on its third reading; capped at two or one, every line from the first the last reading
+        # placed anew is read as an HTML block's, so its imports, a comment's included, are named as unknown, while
+        # what lies before it stays as that reading read it, a block-level comment there dropped.
+        cases: dict[str, tuple[list[str], list[str], int, list[str], list[str]]] = {
+            "<!--\n<div>\n-->\n@after_comment.md\n": (["after_comment.md"], [], 2, [], ["after_comment.md"]),
+            "<!--\n<div>\n-->\n```\n@fenced.md\n": ([], [], 2, [], ["fenced.md"]),
+            "<!--\n<div>\n-->\n```\n@x.md\n\n```\n@y.md\n": (["y.md"], [], 2, [], ["x.md", "y.md"]),
+            "<!-- @a.md\n<div>\n-->\n<!-- @c.md -->\n\nText <!-- @i.md -->\n": ([], ["i.md"], 2, [], ["c.md", "i.md"]),
+            "<!-- @a.md\n<div>\n-->\n<!-- @c.md -->\n": ([], [], 1, [], ["a.md", "c.md"]),
+            "@first.md <!-- @i.md -->\n\n<!-- @a.md -->\n<!--\n<div>\n-->\n@b.md\n": (
+                ["first.md", "b.md"],
+                ["i.md"],
+                2,
+                ["first.md"],
+                ["i.md", "b.md"],
+            ),
         }
-        for text, (loaded, in_html, capped_loaded, capped_in_html) in cases.items():
+        for text, (loaded, in_html, limit, capped_loaded, capped_in_html) in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(audit.ClaudeImports(loaded, in_html), audit.read_claude_imports(text))
-                with mock.patch.object(audit, "_reading_limit", return_value=2):
+                with mock.patch.object(audit, "READING_LIMIT", limit):
                     self.assertEqual(
                         audit.ClaudeImports(capped_loaded, capped_in_html), audit.read_claude_imports(text)
                     )
-        # The cap is one reading per line and one more, so a file of one line, settled by its second, never meets it.
-        self.assertEqual(3, audit._reading_limit(["a", "b"]))
-        self.assertEqual(audit.ClaudeImports([], ["x.md"]), audit.read_claude_imports("<div> @x.md"))
+        self.assertEqual(8, audit.READING_LIMIT)
+        # A file settled by its second reading never meets a cap of two.
+        with mock.patch.object(audit, "READING_LIMIT", 2):
+            self.assertEqual(audit.ClaudeImports([], ["x.md"]), audit.read_claude_imports("<div> @x.md"))
+
+    def test_a_file_whose_html_blocks_each_need_a_reading_is_read_in_bounded_time_and_named_past_the_cap(self) -> None:
+        # Each <div> block here holds a fence-like line that a reading reads as a fence until it places that block, so
+        # a reading settles one block; past the cap the imports after the last settled block are named as unknown.
+        stages = 2000
+        text = "".join(f"<div>\n```\n\n@s{stage}.md\n\n" for stage in range(stages))
+        began = time.monotonic()
+        imports = audit.read_claude_imports(text)
+        self.assertLess(time.monotonic() - began, 20)
+        settled = audit.READING_LIMIT - 1
+        self.assertEqual(
+            audit.ClaudeImports(
+                [f"s{stage}.md" for stage in range(settled)], [f"s{stage}.md" for stage in range(settled, stages)]
+            ),
+            imports,
+        )
 
     def test_an_html_block_the_audit_reads_wrongly_still_reports_each_import_it_holds(self) -> None:
         # The stated limits, each way: a block CommonMark starts after a heading is read as text, so its import is
