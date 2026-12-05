@@ -987,6 +987,17 @@ def test_the_pipe_race_policy_names_a_suite_holding_a_form_the_grammar_refuses(t
     )
 
 
+def test_a_function_defined_by_a_name_the_grammar_refuses_is_not_read() -> None:
+    # Git Bash drops the CR and reads `#f() {` as a comment, running the body's pipe where it stands, so a definition
+    # whose name's word the grammar refuses raises NotRead, as a refused word anywhere else does; the same definition
+    # by a plain name is read, its body kept under its name. A suite read from its file has its lone CR read as a line
+    # break before the grammar sees it, so this reads the script itself.
+    with pytest.raises(suite_discovery.NotRead, match=r"^a `#` right after a CR"):
+        suite_discovery._read_bash("\r#f() {\nseq 1 200000 | head -n 1\n}\n")
+    _commands, functions = suite_discovery._read_bash("f() {\nseq 1 200000 | head -n 1\n}\n")
+    assert functions == {"f": [["seq", "1", "200000"], ["head", "-n", "1"]]}
+
+
 def test_a_here_document_s_substitution_bash_cannot_read_runs_nothing_and_the_rest_of_the_body_is_read(
     tmp_path: Path,
 ) -> None:

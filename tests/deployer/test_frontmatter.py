@@ -283,6 +283,27 @@ class RefusalTests(unittest.TestCase):
                 with self.subTest(block=block):
                     self.assertEqual(expected, parse(block).value("key"))
 
+    def test_a_line_of_a_blank_yaml_reads_as_text_after_a_comment_that_ends_a_value_belongs_to_no_key(self) -> None:
+        # Such a line is text YAML reads, not a blank line, so after the comment that ends a value it is a line of
+        # no key, as any other text there is: each reader of the lines after that comment refuses it.
+        for blank in ("\u0085", "\u00a0", "\u2003", "\u2028", "\u3000"):
+            for block, message in (
+                (
+                    f"key: |\n  one\n# note\n  {blank}",
+                    "^key: a comment at column 0 ends a block scalar, so the lines after it belong to no key$",
+                ),
+                (
+                    f"key: foo\n# note\n  {blank}",
+                    "^key: a comment at column 0 ends the value, so the lines after it belong to no key$",
+                ),
+                (
+                    f"key: foo # note\n  {blank}",
+                    "^key: a comment ends a plain value, so the lines after it belong to no key$",
+                ),
+            ):
+                with self.subTest(block=block), self.assertRaisesRegex(FrontmatterError, message):
+                    parse(block).value("key")
+
     def test_an_indicator_before_any_unicode_whitespace_is_refused_as_before_an_end(self) -> None:
         # A value's trailing U+0085 or U+00A0 is no longer stripped, so an indicator before one is refused by what
         # follows it: YAML reads U+0085, U+2028, and U+2029 as line breaks, ending the value at the indicator, and the

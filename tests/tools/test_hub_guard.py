@@ -3789,6 +3789,10 @@ class UnderstoodSetTests(GuardTestCase):
             "git commit -m x; echo a\r#b\n",
             "echo a\r#b; git commit -m x\n",
             "echo a\r\\\n#b; git commit -m x\n",
+            # As a function's name, which Git Bash reads as a comment, running the body's commit where it stands.
+            "\r#f() {\ngit commit -m x\n}\n",
+            "function \r#f {\ngit commit -m x\n}\n",
+            "\r#f() { :; }; echo ok\n",
         ):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.hub))

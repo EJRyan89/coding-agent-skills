@@ -1271,17 +1271,13 @@ class GitClient:
     def commit_of(self, reference: str, *, directory: str | Path) -> str | None:
         """The full name of the commit `reference` names in `directory`'s repository, or None when git answers that it
         names none; see `quiet_output`. An answer that is not one object name raises GitError. `rev-parse --verify
-        --quiet` answers a ref whose commit, or a tag's object on the way to it, the repository does not hold as it
-        answers an absent one, so where it names no commit, a second rev-parse asks which ref, if any, `reference`
-        names: one it names, HEAD included, raises GitError naming that ref, and an object name, which no ref is, is a
-        commit the repository does not hold, None. A limit: git answers an expression past such a ref, as `<ref>~1`, as
-        it answers one past an absent ref, so it reads as absent."""
+        --quiet` answers a ref whose object, or a tag's object on the way down from it, the repository does not hold
+        as it answers an absent one, so where it names no commit, `_refuse_missing` asks whether that is why. A limit:
+        git answers an expression past such a ref, as `<ref>~1`, as it answers one past an absent ref, so it reads as
+        absent."""
         commit = self._object_of(f"{reference}^{{commit}}", directory)
         if commit is None:
-            arguments = ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", reference]
-            ref = output_line(self.quiet_output(arguments, directory=directory) or "")
-            if ref:
-                raise GitError(f"{reference} names {flat_text(ref)}, whose commit the repository does not hold")
+            self._refuse_missing(reference, directory)
         return commit
 
     def ref_commit(self, ref: str, *, directory: str | Path) -> str | None:
@@ -1316,12 +1312,12 @@ class GitClient:
 
     def file_at(self, commit: str, path: str, *, directory: str | Path) -> bytes | None:
         """The bytes of the file at `path` in `commit`, or None when git answers that `commit` holds nothing there or
-        is no commit it knows; see `quiet_output`. Where git names nothing there, `commit_of` reads `commit`, so a ref
-        whose commit the repository does not hold raises GitError as it does there. A path that names a folder, and
-        any other failure, raise GitError."""
+        is no commit it knows; see `quiet_output`. Where git names nothing there, `_refuse_missing` asks whether
+        `commit` is a ref whose object the repository does not hold, which raises GitError as `commit_of` does. A path
+        that names a folder, and any other failure, raise GitError."""
         name = self._object_of(f"{commit}:{path}", directory)
         if name is None:
-            self.commit_of(commit, directory=directory)
+            self._refuse_missing(commit, directory)
             return None
         arguments = ["cat-file", "blob", name]
         result = self.run(arguments, directory=directory)
@@ -1329,6 +1325,18 @@ class GitClient:
             message = f"{commit}:{path}: {failure_message(arguments, result)}"
             raise GitError(message, kind=classify_failure(result.stderr), returncode=result.returncode)
         return result.output_bytes()
+
+    def _refuse_missing(self, reference: str, directory: str | Path) -> None:
+        """Raises GitError where `reference` is a ref, HEAD included, from which an object the repository does not
+        hold is on the way down: the ref's own object, or a tag's. A rev-parse asks which ref, if any, `reference`
+        names, and where it names one, a second asks for the object its tags peel down to (`^{}`), which git finds
+        only where it holds each object on the way; git's own message, as `missing object referenced by`, raises as
+        itself. An object name, which no ref is, and a ref whose objects git holds, a tree or a blob among them, pass,
+        so the caller's None stands."""
+        arguments = ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", reference]
+        ref = output_line(self.quiet_output(arguments, directory=directory) or "")
+        if ref and self._object_of(f"{reference}^{{}}", directory) is None:
+            raise GitError(f"{reference} names {flat_text(ref)}, which leads to an object the repository does not hold")
 
     def _object_of(self, name: str, directory: str | Path) -> str | None:
         """The object name `git rev-parse --verify --quiet` gives `name`, or None when it names nothing."""

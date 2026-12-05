@@ -843,6 +843,8 @@ Within what it reads, it judges only what the text shows, so these too are left 
   not brought into view by it;
 - a script a shell reads from its standard input, from a here-document or a pipe, as `bash <<'EOF'` or
   `echo '...' | bash`;
+- a `#` after a backslash and a CRLF, as `a\<CR><LF>#x`, which Bash elsewhere reads as a comment and Git Bash, which
+  drops the CR, as the text of a word the continuation joins, is read as a comment;
 - where a here-document's delimiter line, or its delimiter word, ends in a CR, the lines after it, which Git Bash runs and Bash elsewhere
   reads as the body, are read as commands, and where they do not parse, the whole command goes unread, the git call
   after the real delimiter line included;

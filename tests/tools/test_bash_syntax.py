@@ -358,6 +358,36 @@ def test_a_hash_right_after_a_cr_outside_quotes_which_bash_reads_as_word_text_is
     assert "git commit -m x" in bash_syntax.uncommented_text(text)
 
 
+@pytest.mark.parametrize("text", ["\r#f() { :; }; exit 4\n", "function \r#f { :; }; exit 4\n"])
+def test_a_function_named_by_a_word_starting_with_a_hash_right_after_a_cr_is_refused(text: str) -> None:
+    # The name's word holds the refusal, and no command expands a definition's name, so the definition carries it.
+    assert bash_agreement.bash_verdicts([text])[text][0]
+    (definition,) = bash_syntax.parse(text).items[0][0].first.commands
+    assert isinstance(definition, bash_syntax.FunctionDefinition)
+    assert definition.refusal.startswith("a `#` right after a CR")
+    with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
+        bash_syntax.every_command(text)
+    with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
+        bash_syntax.simple_commands(text)
+    assert bash_syntax.every_command("f() { :; }; exit 4\n")
+
+
+def test_a_documented_limit_a_hash_after_a_backslash_and_a_crlf_is_read_as_a_comment() -> None:
+    # Bash elsewhere reads the escaped CR as word text and a comment after the LF; Git Bash, which drops the CR,
+    # joins the `#x` to the word.
+    text = "echo a\\\r\n#x; git commit -m x\n"
+    assert bash_agreement.bash_verdicts([text])[text][0]
+    assert simple_commands(parse(text)) == [["echo", "a\\\r"]]
+
+
+def test_a_documented_limit_a_hash_after_a_comment_ending_in_a_cr_and_a_backslash_is_refused() -> None:
+    # Every Bash reads `#y` as a comment, since the backslash is the first comment's text; the reader takes it for a
+    # line continuation after the CR and refuses the word, more than Bash's reading.
+    text = "echo a #x\r\\\n#y; git commit -m x\n"
+    with pytest.raises(bash_syntax.NotRead, match=r"^a `#` right after a CR"):
+        bash_syntax.simple_commands(text)
+
+
 def test_a_shell_s_here_document_body_with_a_hash_right_after_a_cr_is_kept_whole_as_data() -> None:
     # The body is Bash the grammar does not read, so uncommented_text keeps it whole, the command after the `#` too.
     text = "bash <<'EOF'\n\r#x; git commit -m x\nEOF\n"

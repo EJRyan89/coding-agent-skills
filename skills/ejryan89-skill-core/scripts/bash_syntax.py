@@ -88,7 +88,11 @@ checks for quoting. Where they differ is a limit stated here and pinned there:
   `git push<CR>` is read as git's push and `a<CR>b` as two words. A `#` right after such a CR, line continuations
   between them included, which Bash elsewhere reads as the word's text and Git Bash, which drops the CR, as a
   comment's start, is read as the start of a word, as Bash elsewhere reads the rest of the line, and the command
-  holding it raises NotRead.
+  holding it raises NotRead. A `#` after a backslash and a CRLF, as `a\\<CR><LF>#x`, which Bash elsewhere reads as a
+  comment and Git Bash, which drops the CR, as the text of a word the continuation joins, is read as a comment. A
+  `#` that starts a line after a comment ending in a CR and a backslash, as `#x<CR>\\<LF>#y`, which every Bash reads
+  as a comment, raises NotRead, since the backslash in the comment is read as a line continuation: a refusal of
+  more than Bash's reading, never less.
 - A here-document's delimiter line is compared without the CRs that end it, as Git Bash on Windows compares it, so
   `EOF<CR>` closes the body there, and the lines after it are read as the commands Git Bash runs; Bash elsewhere keeps
   the CR and reads them as body text, running none of them. Where those lines do not parse, the whole command goes
@@ -643,6 +647,9 @@ class FunctionDefinition:
     # reports it under extdebug, and the line of the last word or operator its body, its redirections included, reads.
     line: int = field(default=0, compare=False)
     end: int = field(default=0, compare=False)
+    # Why the reader does not read a form of the name's word, as Word.refusal keeps it, which simple_commands and
+    # every_command raise as NotRead at the definition.
+    refusal: str = field(default="", compare=False)
 
 
 Command = Simple | Subshell | Group | If | Loop | Case | Arithmetic | FunctionDefinition
@@ -1775,7 +1782,7 @@ class Parser:
                     continue
                 if token.text == "(" and len(words) == 1 and not redirects and words[0].assignment is None:
                     # Bash reads a function's name wherever a command's first word stands, but never an assignment.
-                    return self.function_definition(words[0].literal, words[0].line)
+                    return self.function_definition(words[0].literal, words[0].line, words[0].refusal)
                 break
             if isinstance(token, HereDocument):
                 raise BashSyntaxError("a here-document has no operator")
@@ -1815,17 +1822,18 @@ class Parser:
             found.append(self.redirect())
         return found
 
-    def function_definition(self, name: str | None, line: int) -> FunctionDefinition:
+    def function_definition(self, name: str | None, line: int, refusal: str) -> FunctionDefinition:
         self.index += 1
         if not self.at_operator(")"):
             raise BashSyntaxError("a function definition is not closed")
         self.index += 1
-        return self.defined(name, line)
+        return self.defined(name, line, refusal)
 
-    def defined(self, name: str | None, line: int) -> FunctionDefinition:
-        """The definition of a function Bash defines on `line`, whose body starts at the next token."""
+    def defined(self, name: str | None, line: int, refusal: str) -> FunctionDefinition:
+        """The definition of a function Bash defines on `line`, whose body starts at the next token, and the refusal
+        its name's word holds."""
         body = self.function_body()
-        return FunctionDefinition(name, body, line, self.last_line())
+        return FunctionDefinition(name, body, line, self.last_line(), refusal)
 
     def last_line(self) -> int:
         """The line of the last word or operator read; a here-document's body keeps none."""
@@ -1852,8 +1860,8 @@ class Parser:
             raise BashSyntaxError("function names nothing")
         self.index += 1
         if self.at_operator("("):
-            return self.function_definition(token.literal, line)
-        return self.defined(token.literal, line)
+            return self.function_definition(token.literal, line, token.refusal)
+        return self.defined(token.literal, line, token.refusal)
 
     def group(self) -> Command:
         body = self.command_list(frozenset({"}"}))
@@ -2083,6 +2091,8 @@ def _tree_commands(node: CommandList | Command) -> Iterator[Command]:
                     yield from _tree_commands(command)
         return
     refusal = option_refusal(node) or next((word.refusal for word in expanded_words(node) if word.refusal), None)
+    if isinstance(node, FunctionDefinition) and node.refusal:
+        refusal = node.refusal  # its name's word, which no command expands
     if refusal is not None:
         raise NotRead(refusal)
     yield node
