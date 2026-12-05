@@ -1005,7 +1005,16 @@ class CheckCommandTests(DeployerTestCase):
         self.record_commit()
         machine = Machine()
         self.assertEqual(f"Deployed commit: {COMMIT}", self.deployed_line(self.check(machine).output))
-        self.assertEqual(1, len(machine.git_calls), "git describe is not asked about a commit git says is not there")
+        # The commit lookup, then commit_of's second, which finds the name is no ref; git describe is not asked.
+        checkout = [GIT, "-C", str(self.source)]
+        self.assertEqual(
+            [
+                [*checkout, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{COMMIT}^{{commit}}"],
+                [*checkout, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", COMMIT],
+            ],
+            machine.git_calls,
+            "git describe is not asked about a commit git says is not there",
+        )
         self.assertEqual(f"Deployed commit: {COMMIT}", self.deployed_line(self.check(Machine(missing=("git",))).output))
 
     def test_the_deployed_commit_is_the_full_hash_when_git_answers_the_source_is_no_repository(self) -> None:

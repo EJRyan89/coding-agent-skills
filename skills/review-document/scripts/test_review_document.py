@@ -3301,7 +3301,8 @@ def test_an_unborn_branch_is_looked_up_by_its_whole_name() -> None:
         return GitResult(1, "", "")
 
     assert review_document.unborn(Path("r"), GitClient(run))
-    assert asked[-1][-1] == "refs/heads/draft\u00a0^{commit}"
+    # The commit lookup, then commit_of's second, which asks which ref the name is: each by the whole name.
+    assert [command[-1] for command in asked[-2:]] == ["refs/heads/draft\u00a0^{commit}", "refs/heads/draft\u00a0"]
 
 
 def test_a_document_line_holding_a_line_break_prints_on_one_line() -> None:

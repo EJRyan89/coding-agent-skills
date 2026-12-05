@@ -1981,6 +1981,8 @@ class LocalCommitTests(PrepareFixture):
     """The pull request's head comes from the checkout's object store, fetched only when it is missing."""
 
     HEAD_PRESENT = ("rev-parse", "--verify", "--quiet", "--end-of-options", "<head>^{commit}")
+    # commit_of's second lookup where git names no commit, which tells a ref whose commit is missing from no ref.
+    HEAD_NAMED = ("rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", "<head>")
     FETCH_HEAD = ("fetch", "--no-tags", "--quiet", "origin", "refs/pull/12/head")
 
     def test_a_missing_head_is_fetched_once_and_checked_again(self) -> None:
@@ -1990,7 +1992,9 @@ class LocalCommitTests(PrepareFixture):
             [
                 g("remote", "get-url", "origin"),
                 g(*self.HEAD_PRESENT),
+                g(*self.HEAD_NAMED),
                 g(*self.HEAD_PRESENT),
+                g(*self.HEAD_NAMED),
                 g(*self.FETCH_HEAD),
                 g(*self.HEAD_PRESENT),
                 # The fetch is not a read, so the snapshot's check of origin is asked again rather than reused.
@@ -2582,11 +2586,13 @@ class RepositoryReviewerTests(PrepareFixture):
     def test_a_missing_base_is_fetched_by_its_branch(self) -> None:
         self.configure(self.repository("review/specialists.json"))
         base = ("rev-parse", "--verify", "--quiet", "--end-of-options", "<base>^{commit}")
+        named = ("rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", "<base>")
         fetch = ("fetch", "--no-tags", "--quiet", "origin", "refs/heads/main")
         self.git.answers = {base: [failed(), failed()], fetch: [GitResult(0, "", "")]}
         self.prepare()
         self.assertEqual(
-            [g(*base), g(*base), g(*fetch), g(*base), *SPECIALIST_GIT[1:]], self.git.calls[len(LOCAL_SNAPSHOT) :]
+            [g(*base), g(*named), g(*base), g(*named), g(*fetch), g(*base), *SPECIALIST_GIT[1:]],
+            self.git.calls[len(LOCAL_SNAPSHOT) :],
         )
 
     def test_uncovered_files_a_manifest_ignores(self) -> None:
@@ -2852,13 +2858,14 @@ class ReviewerFallbackTests(PrepareFixture):
         self.skill("review/late.md")
         self.tip(self.commits["trusted"])
         tip = ("rev-parse", "--verify", "--quiet", "--end-of-options", "<trusted>^{commit}")
+        named = ("rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", "<trusted>")
         fetch = ("fetch", "--no-tags", "--quiet", "origin", "refs/heads/main")
         self.git.answers.update({tip: [failed(), failed()], fetch: [GitResult(0, "", "")]})
         result, _ = self.prepare()
         self.assertEqual(
             ("default-branch", "<trusted>"), (result["adapter"]["source"], result["adapter"]["source_commit"])
         )
-        self.assertEqual([g(*tip), g(*tip), g(*fetch), g(*tip)], self.reviewer_calls()[4:8])
+        self.assertEqual([g(*tip), g(*named), g(*tip), g(*named), g(*fetch), g(*tip)], self.reviewer_calls()[4:10])
 
     def test_a_skill_neither_the_base_nor_the_tip_has_runs_the_generic_reviewer(self) -> None:
         self.skill("review/missing.md")
