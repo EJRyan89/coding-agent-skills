@@ -6035,6 +6035,29 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(audit.ClaudeImports(loaded, in_html), audit.read_claude_imports(text))
 
+    def test_readings_that_never_settle_name_each_import_they_disagree_on_as_unknown(self) -> None:
+        # Each of these settles on its third reading; capped at two, the first reads the comment's <div> as an HTML
+        # block, holding the import or the fence before it, and the second does not. A line one reads as code and the
+        # other does not, and a comment one reads as block-level and the other does not, are named as unknown too,
+        # while what both read alike stays as they read it: the first comment here, dropped, and the comment inside
+        # a paragraph, named.
+        cases: dict[str, tuple[list[str], list[str], list[str], list[str]]] = {
+            "<!--\n<div>\n-->\n@after_comment.md\n": (["after_comment.md"], [], [], ["after_comment.md"]),
+            "<!--\n<div>\n-->\n```\n@fenced.md\n": ([], [], [], ["fenced.md"]),
+            "<!--\n<div>\n-->\n```\n@x.md\n\n```\n@y.md\n": (["y.md"], [], [], ["x.md", "y.md"]),
+            "<!-- @a.md\n<div>\n-->\n<!-- @c.md -->\n\nText <!-- @i.md -->\n": ([], ["i.md"], [], ["c.md", "i.md"]),
+        }
+        for text, (loaded, in_html, capped_loaded, capped_in_html) in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(loaded, in_html), audit.read_claude_imports(text))
+                with mock.patch.object(audit, "_reading_limit", return_value=2):
+                    self.assertEqual(
+                        audit.ClaudeImports(capped_loaded, capped_in_html), audit.read_claude_imports(text)
+                    )
+        # The cap is one reading per line and one more, so a file of one line, settled by its second, never meets it.
+        self.assertEqual(3, audit._reading_limit(["a", "b"]))
+        self.assertEqual(audit.ClaudeImports([], ["x.md"]), audit.read_claude_imports("<div> @x.md"))
+
     def test_an_html_block_the_audit_reads_wrongly_still_reports_each_import_it_holds(self) -> None:
         # The stated limits, each way: a block CommonMark starts after a heading is read as text, so its import is
         # named and checked as today; and a quote's HTML block is not ended where the quote ends, so the plain line

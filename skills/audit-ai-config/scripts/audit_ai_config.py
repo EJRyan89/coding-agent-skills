@@ -3683,7 +3683,8 @@ def _html_and_code(
     blocks are read again past them, with only the block-level comments taken out, as a comment within a line hides no
     block's start, until a reading places the blocks where the one before it did. Whether a line is code or a block's
     depends only on the lines above it, so each reading settles the lines up to the first it places anew, and the
-    readings end."""
+    readings end within one per line and one more to confirm them; past `_reading_limit`, which a file read from an
+    untrusted repository never reaches, the readings taken are reconciled (`_unsettled`)."""
     joined = "\n".join(lines)
     starts = line_starts(joined)
     continued = {
@@ -3693,7 +3694,8 @@ def _html_and_code(
     }
     held: set[int] = set()
     block: list[tuple[int, int]] = []
-    while True:
+    readings: list[tuple[set[int], set[int], list[tuple[int, int]]]] = []
+    for _ in range(_reading_limit(lines)):
         code = _code_lines(lines, held, continued)
         # A comment's characters are written as one that starts no HTML block, so a line it fills is no blank one.
         html = _html_block_lines(_blanked(joined, block, "-").split("\n"), code)
@@ -3703,7 +3705,28 @@ def _html_and_code(
         )
         if found == held and found_block == block:
             return code, html, block, inline
+        readings.append((code, html, found_block))
         held, block = found, found_block
+    return _unsettled(readings, comments)
+
+
+def _reading_limit(lines: list[str]) -> int:
+    """How many readings `_html_and_code` takes at most: one per line, each settling one more, and one to confirm."""
+    return len(lines) + 1
+
+
+def _unsettled(
+    readings: list[tuple[set[int], set[int], list[tuple[int, int]]]], comments: list[tuple[int, int]]
+) -> tuple[set[int], set[int], list[tuple[int, int]], list[tuple[int, int]]]:
+    """What readings that never settled agree on, each as code lines, HTML block lines, and block-level comments,
+    failing toward reporting: a line is code only where every reading reads it so, a line any reading puts in an HTML
+    block, or reads as code where another does not, is read as an HTML block's, so its imports are named as unknown,
+    and a comment is block-level only where every reading reads it so, the rest being within a line."""
+    codes = [code for code, _, _ in readings]
+    code = set.intersection(*codes)
+    html = set.union(*(html for _, html, _ in readings), set.union(*codes) - code)
+    block = [span for span in comments if all(span in found for _, _, found in readings)]
+    return code, html, block, [span for span in comments if span not in block]
 
 
 def _code_lines(lines: list[str], held: set[int], continued: set[int]) -> set[int]:
