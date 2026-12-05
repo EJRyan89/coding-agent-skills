@@ -220,11 +220,24 @@ def test_a_request_the_server_never_reads_fails_within_the_timeout_and_the_serve
     assert report["status"] is not None, "the server was stopped, not left running"
 
 
-def test_the_cursor_limit_is_the_one_the_usage_and_the_skill_name() -> None:
+def test_the_cursor_limit_is_the_one_the_usage_and_the_skill_s_limitations_name() -> None:
     assert mcp_handshake.MAX_CURSOR_CHARACTERS == 4096
     assert "a nextCursor over 4096 characters" in " ".join((mcp_handshake.__doc__ or "").split())
+    limitations = Path(mcp_handshake.__file__).resolve().parents[1] / "references" / "known-limitations.md"
+    assert "`tools/list returned a nextCursor over 4096 characters`" in limitations.read_text(encoding="utf-8")
+
+
+def test_the_skill_names_each_line_the_handshake_prints_as_it_prints_it() -> None:
+    # Each server's line opens with its name and the files that declare it, so the skill names the line as printed.
     skill = (Path(mcp_handshake.__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
-    assert "`tools/list returned a nextCursor over 4096 characters`" in skill
+    usage = mcp_handshake.__doc__ or ""
+    for line in (
+        "HANDSHAKE_OK <name> source=<files> protocol=<version> tools=<count|none>",
+        "HANDSHAKE_FAILED <name> source=<files> <reason>",
+        "SKIPPED <name> source=<files> transport=<transport>",
+    ):
+        assert line in usage
+        assert f"`{line}`" in skill
 
 
 def test_a_message_json_cannot_carry_fails_the_server_never_the_audit() -> None:
