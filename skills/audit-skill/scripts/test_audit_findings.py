@@ -23,6 +23,7 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import audit_findings
 import private_folder
+import review_config
 import skill_inventory
 from git_client import GitClient, GitError
 from review_records import validate_adapter_result
@@ -269,8 +270,8 @@ def test_a_report_that_repeats_a_bucket_is_refused() -> None:
 
 
 def test_the_placeholder_identity_names_no_repository_and_the_first_pull_request() -> None:
-    assert audit_findings.AUDIT_REPOSITORY == "review-document.local/skill-audit"
-    assert audit_findings.AUDIT_PULL_NUMBER == 1
+    assert review_config.SKILL_AUDIT_REPOSITORY == "review-document.local/skill-audit"
+    assert review_config.SKILL_AUDIT_PULL_NUMBER == 1
 
 
 def test_validate_names_the_cores_reason_for_a_result_it_refuses() -> None:

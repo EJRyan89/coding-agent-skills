@@ -75,6 +75,10 @@ NOT_HELD: dict[str, str] = {
     "review_batches.enumerate_batch": AFTER_GITHUB,
     "dashboard_pipeline.collect": AFTER_GITHUB,
     "github_activity_report.compare": AFTER_GITHUB,
+    "review_github.write_request": (
+        "writes the request review_post.py sends, in a new folder of its own under the temporary directory, "
+        "before any GitHub call; nothing a refused command must leave as it was"
+    ),
     "review_dispatch.count_reads": RUN,
     "skill_inventory.findings": (
         "writes report.findings.json beside the report, a file of the audit's own in the folder the report command "

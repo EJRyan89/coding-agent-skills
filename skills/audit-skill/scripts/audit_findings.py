@@ -34,7 +34,9 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 import whole_number
 from flat_text import flat_text
 from markdown_sections import THEMATIC_BREAK, document_headings, is_blank, list_item
-from review_config import LOCAL_OWNER, safe_repository_path
+from review_config import SKILL_AUDIT_PULL_NUMBER as AUDIT_PULL_NUMBER
+from review_config import SKILL_AUDIT_REPOSITORY as AUDIT_REPOSITORY
+from review_config import safe_repository_path
 from review_records import ADAPTER_PROTOCOL_VERSION, RecordError, validate_adapter_result
 from text_lines import text_lines
 
@@ -53,12 +55,11 @@ NO_ISSUES = "No issues found. ✓"
 ANCHORED = re.compile(r"\[(?P<file>[^\]\n]+):(?P<line>[^\]\n:]+)\][ \t]+(?P<text>.*\S)[ \t]*")
 SEPARATOR = " — "
 FINDING_FORM = "- [<file>:<line>] <description> — <recommendation>"
-# Placeholders: the audit measures a commit, not a pull request, and the reviewer result format requires one. The
-# repository is under the core's LOCAL_OWNER, which names nobody's repository, and the number is the first a pull
-# request can have. A poster checks head_sha against the pull request's head and supplies the pull request's real
-# repository and number itself; neither value here names one.
-AUDIT_REPOSITORY = f"{LOCAL_OWNER}/skill-audit"
-AUDIT_PULL_NUMBER = 1
+# The placeholders AUDIT_REPOSITORY and AUDIT_PULL_NUMBER, imported from the core: the audit measures a commit, not a
+# pull request, and the reviewer result format requires one. The repository is under the core's LOCAL_OWNER, which
+# names nobody's repository, and the number is the first a pull request can have. The core's review_post.py checks
+# head_sha against the pull request's head and takes the pull request's real repository and number from its own
+# arguments; neither value here names one.
 # The reviewer each result names, and the source each finding names.
 REVIEWER = "audit-skill"
 

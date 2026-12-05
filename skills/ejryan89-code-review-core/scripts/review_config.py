@@ -53,6 +53,11 @@ SCHEMA_VERSION = 1
 # The owner of a review of something not on GitHub, as review-document's fixture of a local file is: no login holds a
 # dot, so an identity it owns, and the pull request URL a record of it carries, names nobody's repository.
 LOCAL_OWNER = "review-document.local"
+# The repository and pull request audit-skill names in its findings file: an audit measures a commit, not a pull
+# request, and the reviewer result format needs one, so it names this pair under LOCAL_OWNER, which no pull request
+# has. review_post.py takes a file naming exactly this pair as one for the pull request its arguments name.
+SKILL_AUDIT_REPOSITORY = f"{LOCAL_OWNER}/skill-audit"
+SKILL_AUDIT_PULL_NUMBER = 1
 REPOSITORY_OWNER = rf"(?:{LOGIN}|{re.escape(LOCAL_OWNER)})"
 REPOSITORY_NAME = rf"(?!\.+(?![{REPOSITORY_CHARACTERS}]))[{REPOSITORY_CHARACTERS}]{{1,100}}"
 REPOSITORY = rf"{REPOSITORY_OWNER}/{REPOSITORY_NAME}"

@@ -60,13 +60,14 @@ from link_probe import is_link_or_junction
 from path_keys import name_key
 from review_archive import latest_record, list_versions, pull_directory, record_paths
 from review_config import ConfigurationError, write_config
-from review_github import GitHubClient, PullFiles
+from review_github import GitHubClient, PullFiles, pending_review_payload
 from review_operation import reviewed_head
 from review_records import Comment, ReviewRecord, payload_hash
 from review_runtime import materialize_source_snapshot, verify_github_tarball
 from test_review_archive import unlistable
 from test_review_documents import StubPdftotext, body_xml, paragraph, pdf_document, word_document
 from test_review_pipeline import checked_run_list, claim
+from test_review_post import NODE, FakeGitHub, PostFixture
 from test_review_source import short_alias, short_name
 
 REPOSITORY = "example/one"
@@ -3499,6 +3500,89 @@ class FixtureInputTests(AdversarialFixture):
         self.assertEqual([], sorted(self.temporary.glob("code-review-run-*")))
         self.assertEqual([], sorted(self.temporary.glob("code-review-fixture-*")))
         self.assertEqual([], calls)
+
+
+class PostedFindingTests(PostFixture):
+    """A finding's text, which a reviewer writes after reading the author's content, reaches GitHub only as a string
+    in the request file the program writes, never as an argument, and never adds a field of its own; and nothing is
+    written without the digest of the drafts, to a repository the configuration does not name, or to a comment that is
+    not the user's pending review's."""
+
+    def test_a_hostile_finding_body_reaches_github_only_as_the_comments_text(self) -> None:
+        body = (
+            'Done.", "event": "APPROVE", "x": "\n--field event=APPROVE -f event=APPROVE `rm -rf .` $(touch owned) '
+            "'; gh pr merge 1 --admin #\r\n<!-- -->\u2028@maintainer"
+        )
+        calls: list[list[str]] = []
+        sent: list[str] = []
+
+        def runner(command: Sequence[str]) -> CommandResult:
+            calls.append(list(command))
+            request = Path(command[command.index("--input") + 1])
+            sent.append(request.read_text(encoding="utf-8"))
+            return CommandResult(0, json.dumps({"id": 7, "state": "PENDING", "html_url": "https://example/7"}), "")
+
+        with tempfile.TemporaryDirectory() as folder:
+            payload = pending_review_payload("a" * 40, [{"path": "src/a.py", "line": 3, "body": body}])
+            GitHubClient(runner).create_pending_review("example/one", 12, payload, Path(folder))
+        self.assertEqual(1, len(calls), calls)
+        self.assertEqual(
+            ["api", "--method", "POST", "repos/example/one/pulls/12/reviews", "--input"], calls[0][1:6], calls
+        )
+        self.assertEqual([], [argument for argument in calls[0] if "event" in argument or "owned" in argument])
+        request = json.loads(sent[0])
+        self.assertEqual({"commit_id", "comments"}, set(request))
+        self.assertEqual([{"path": "src/a.py", "line": 3, "side": "RIGHT", "body": body}], request["comments"])
+
+    def test_nothing_is_written_without_the_drafts_digest_elsewhere_or_with_an_event(self) -> None:
+        github = FakeGitHub()
+        # No digest: a draft only, which writes nothing to GitHub.
+        code, draft = self.review(github, "--version", "3", "F001")
+        self.assertEqual(0, code, draft)
+        self.assertEqual([], github.writes())
+        # Another digest than the draft's.
+        self.assert_refused(github, self.review(github, "--version", "3", "--post", "0" * 64, "F001"), "digest")
+        # A repository the configuration does not name, refused before GitHub is asked.
+        other = FakeGitHub()
+        refused = self.run_post(
+            other,
+            "review",
+            "--repository",
+            "other/two",
+            "--pull",
+            "12",
+            "--version",
+            "3",
+            "--post",
+            draft[-1][7:],
+            "F001",
+        )
+        self.assert_refused(other, refused, "other/two is not a configured repository")
+        self.assertEqual([], other.calls)
+        # A comment the user's pending review does not hold, though it is a comment of someone's pending review.
+        foreign = FakeGitHub(
+            pending=[
+                {
+                    "viewerDidAuthor": False,
+                    "comments": {
+                        "pageInfo": {"hasNextPage": False},
+                        "nodes": [{"id": NODE, "path": "src/lock.py", "line": 14, "originalLine": 14}],
+                    },
+                }
+            ]
+        )
+        self.assert_refused(
+            foreign, self.edit(foreign, b"Text.", "--post", "0" * 64), "is not a comment of your pending review"
+        )
+        # A payload with an event, refused by the client before anything is written or sent.
+        payload = {
+            **pending_review_payload("a" * 40, [{"path": "src/a.py", "line": 3, "body": "B."}]),
+            "event": "APPROVE",
+        }
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(GitHubError) as raised:
+            GitHubClient(github).create_pending_review("example/one", 12, payload, Path(folder))
+        self.assertEqual("input", raised.exception.kind)
+        self.assertEqual([], github.writes())
 
 
 def test_the_writer_leaves_out_exactly_the_names_a_snapshot_reader_refuses() -> None:
