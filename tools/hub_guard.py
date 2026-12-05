@@ -3441,6 +3441,10 @@ class BashReader:
         if isinstance(node, bash_syntax.Simple):
             return self.read_simple(node, directory)
         if isinstance(node, bash_syntax.FunctionDefinition):
+            if node.refusal:
+                # A form bash_syntax does not read in the name's word, as a `#` right after a CR, which Git Bash
+                # reads as a comment, running the body's commands where they stand.
+                self.reading.cannot_read(node.refusal)
             # A later command may call the function by its name, which may run cd or define another by any name.
             return certain(UNREAD_CODE)
         self.read_redirects(node.redirects, directory)

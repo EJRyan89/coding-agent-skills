@@ -615,14 +615,16 @@ class BranchTipListingTests(unittest.TestCase):
         self.assertIsNotNone(upstream, "the tracking state is everything after the first NUL")
 
     def upstream_answers(self, answer: GitResult) -> Callable[[Sequence[str], float], GitResult]:
-        """A git whose upstream listing names origin/topic, which resolves as `answer` says, and whose local branch
-        resolves to TIP."""
+        """A git whose upstream listing names origin/topic, which resolves as `answer` says, and names no ref when
+        commit_of asks which ref it is after finding no commit, and whose local branch resolves to TIP."""
 
         def answering(command: Sequence[str], timeout: float) -> GitResult:
             if "for-each-ref" in command:
                 return GitResult(0, "refs/remotes/origin/topic\0[ahead 1]\n", "")
             if "refs/remotes/origin/topic^{commit}" in command:
                 return answer
+            if "--symbolic-full-name" in command and "refs/remotes/origin/topic" in command:
+                return GitResult(1, "", "")
             return GitResult(0, f"{TIP}\n", "")
 
         return answering
@@ -1222,8 +1224,14 @@ class ReleaseBaseTests(ReleaseBaseFixture):
         self.assertIs(release, bases("release/1.0"))
         self.assertIsInstance(release, BaseTests)
         self.assertIsInstance(bases("release/old"), BaseTests)
+        # The missing base's commit lookup is followed by commit_of's second, which finds it names no ref either.
         self.assertEqual(
-            [f"refs/remotes/origin/{name}^{{commit}}" for name in ("release/2.0", "release/1.0", "release/old")],
+            [
+                "refs/remotes/origin/release/2.0^{commit}",
+                "refs/remotes/origin/release/2.0",
+                "refs/remotes/origin/release/1.0^{commit}",
+                "refs/remotes/origin/release/old^{commit}",
+            ],
             resolved,
         )
         _, squash, reworded = self.fixes["release/1.0"]

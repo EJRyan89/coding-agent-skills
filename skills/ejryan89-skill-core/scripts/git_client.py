@@ -14,8 +14,8 @@ A git exit status is often an answer, such as `merge-base --is-ancestor` saying 
 that git produced and raises only when git could not run or finish; `output` raises on a nonzero exit as well.
 Where absence is a normal answer, a path query (`rev_parse_paths`), a ref lookup (`commit_of`), a file at a commit
 (`file_at`), and any `--quiet` command (`quiet_output`) give three: what git found, None for what git reports as
-absent, and a GitError with git's reason for every other failure, so a checkout or a ref git cannot read is never
-taken for one that is not there.
+absent, and a GitError with git's reason for every other failure, so a checkout or a ref git cannot read, one whose
+object the repository does not hold included, is never taken for one that is not there.
 stdout is decoded with surrogateescape, so `stdout.encode("utf-8", "surrogateescape")` is exactly what git printed;
 stderr only feeds messages, so a byte that is not UTF-8 becomes U+FFFD there.
 
@@ -1270,8 +1270,15 @@ class GitClient:
 
     def commit_of(self, reference: str, *, directory: str | Path) -> str | None:
         """The full name of the commit `reference` names in `directory`'s repository, or None when git answers that it
-        names none; see `quiet_output`. An answer that is not one object name raises GitError."""
-        return self._object_of(f"{reference}^{{commit}}", directory)
+        names none; see `quiet_output`. An answer that is not one object name raises GitError. `rev-parse --verify
+        --quiet` answers a ref whose object, or a tag's object on the way down from it, the repository does not hold
+        as it answers an absent one, so where it names no commit, `_refuse_missing` asks whether that is why. A limit:
+        git answers an expression past such a ref, as `<ref>~1`, as it answers one past an absent ref, so it reads as
+        absent."""
+        commit = self._object_of(f"{reference}^{{commit}}", directory)
+        if commit is None:
+            self._refuse_missing(reference, directory)
+        return commit
 
     def ref_commit(self, ref: str, *, directory: str | Path) -> str | None:
         """The full name of the commit the ref whose full name is `ref` names, read by that name alone, or None when
@@ -1305,10 +1312,12 @@ class GitClient:
 
     def file_at(self, commit: str, path: str, *, directory: str | Path) -> bytes | None:
         """The bytes of the file at `path` in `commit`, or None when git answers that `commit` holds nothing there or
-        is no commit it knows; see `quiet_output`. A path that names a folder, and any other failure, raise
-        GitError."""
+        is no commit it knows; see `quiet_output`. Where git names nothing there, `_refuse_missing` asks whether
+        `commit` is a ref whose object the repository does not hold, which raises GitError as `commit_of` does. A path
+        that names a folder, and any other failure, raise GitError."""
         name = self._object_of(f"{commit}:{path}", directory)
         if name is None:
+            self._refuse_missing(commit, directory)
             return None
         arguments = ["cat-file", "blob", name]
         result = self.run(arguments, directory=directory)
@@ -1316,6 +1325,18 @@ class GitClient:
             message = f"{commit}:{path}: {failure_message(arguments, result)}"
             raise GitError(message, kind=classify_failure(result.stderr), returncode=result.returncode)
         return result.output_bytes()
+
+    def _refuse_missing(self, reference: str, directory: str | Path) -> None:
+        """Raises GitError where `reference` is a ref, HEAD included, from which an object the repository does not
+        hold is on the way down: the ref's own object, or a tag's. A rev-parse asks which ref, if any, `reference`
+        names, and where it names one, a second asks for the object its tags peel down to (`^{}`), which git finds
+        only where it holds each object on the way; git's own message, as `missing object referenced by`, raises as
+        itself. An object name, which no ref is, and a ref whose objects git holds, a tree or a blob among them, pass,
+        so the caller's None stands."""
+        arguments = ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", reference]
+        ref = output_line(self.quiet_output(arguments, directory=directory) or "")
+        if ref and self._object_of(f"{reference}^{{}}", directory) is None:
+            raise GitError(f"{reference} names {flat_text(ref)}, which leads to an object the repository does not hold")
 
     def _object_of(self, name: str, directory: str | Path) -> str | None:
         """The object name `git rev-parse --verify --quiet` gives `name`, or None when it names nothing."""

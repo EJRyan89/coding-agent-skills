@@ -341,6 +341,59 @@ class ClientTests(unittest.TestCase):
                 GitClient(scripted(GitResult(0, printed, ""))[0]).commit_of("main", directory="d")
             self.assertIn("not one object name", str(context.exception))
 
+    def test_commit_of_asks_which_ref_names_what_it_cannot_read_and_names_that_ref(self) -> None:
+        # Absent: the second rev-parse names no ref either.
+        runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""))
+        self.assertIsNone(GitClient(runner).commit_of("main", directory="d"))
+        self.assertEqual(
+            ["git", "-C", "d", "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", "main"],
+            calls[1][0],
+        )
+        # An object name, which no ref is: a commit the repository does not hold.
+        runner, calls = scripted(GitResult(1, "", ""), GitResult(0, "\n", ""))
+        self.assertIsNone(GitClient(runner).commit_of("a" * 40, directory="d"))
+        # A ref, from which the object its tags peel down to cannot be read: an object on the way is missing.
+        named = GitResult(0, "refs/heads/main\n", "")
+        runner, calls = scripted(GitResult(1, "", ""), named, GitResult(1, "", ""))
+        with self.assertRaises(GitError) as context:
+            GitClient(runner).commit_of("main", directory="d")
+        self.assertEqual(
+            "main names refs/heads/main, which leads to an object the repository does not hold", str(context.exception)
+        )
+        self.assertEqual(("git", None), (context.exception.kind, context.exception.returncode))
+        self.assertEqual(
+            ["git", "-C", "d", "rev-parse", "--verify", "--quiet", "--end-of-options", "main^{}"], calls[2][0]
+        )
+        # A ref whose objects git holds, which name no commit, as a tag of a tree: no commit, None, as before.
+        runner, calls = scripted(GitResult(1, "", ""), named, GitResult(0, "b" * 40 + "\n", ""))
+        self.assertIsNone(GitClient(runner).commit_of("main", directory="d"))
+        # A failure of the second or third lookup is git's, named as any other.
+        for answers in (
+            (GitResult(128, "", "fatal: bad config line 1\n"),),
+            (named, GitResult(128, "", "fatal: bad config line 1\n")),
+        ):
+            runner, calls = scripted(GitResult(1, "", ""), *answers)
+            with self.subTest(answers=answers), self.assertRaisesRegex(GitError, "bad config line 1"):
+                GitClient(runner).commit_of("main", directory="d")
+        # file_at asks the same where its path names nothing: a path the commit does not hold reads as absent.
+        found = GitResult(0, "a" * 40 + "\n", "")
+        runner, calls = scripted(GitResult(1, "", ""), named, found)
+        self.assertIsNone(GitClient(runner).file_at("main", "a file", directory="d"))
+        self.assertEqual(
+            [
+                ["git", "-C", "d", "rev-parse", "--verify", "--quiet", "--end-of-options", "main:a file"],
+                [
+                    *["git", "-C", "d", "rev-parse", "--verify", "--quiet", "--symbolic-full-name"],
+                    *["--end-of-options", "main"],
+                ],
+                ["git", "-C", "d", "rev-parse", "--verify", "--quiet", "--end-of-options", "main^{}"],
+            ],
+            [command for command, _timeout in calls],
+        )
+        runner, calls = scripted(GitResult(1, "", ""), named, GitResult(1, "", ""))
+        with self.assertRaisesRegex(GitError, "^main names refs/heads/main, which leads to an object"):
+            GitClient(runner).file_at("main", "a file", directory="d")
+
     def test_ref_commit_confirms_the_ref_s_full_name_and_names_show_ref_when_it_fails(self) -> None:
         found = GitResult(0, "a" * 40 + "\n", "")
         runner, calls = scripted(found, GitResult(0, "", ""))
@@ -375,9 +428,13 @@ class ClientTests(unittest.TestCase):
                 message, (kind, returncode) = refusal
                 self.assertEqual(message, str(context.exception))
                 self.assertEqual((kind, returncode), (context.exception.kind, context.exception.returncode))
-        runner, calls = scripted(GitResult(1, "", ""))
+        runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""))
         self.assertIsNone(GitClient(runner).ref_commit("refs/heads/main", directory="d"), "absent")
-        self.assertEqual(1, len(calls), "nothing found, so nothing to confirm")
+        self.assertEqual(
+            [("refs/heads/main^{commit}", False), ("refs/heads/main", True)],
+            [(command[-1], "--symbolic-full-name" in command) for command, _timeout in calls],
+            "no commit found, commit_of asks whether the name is a ref, and no show-ref confirms what is not found",
+        )
         runner, _calls = scripted(found, GitResult(128, "", "fatal: bad config line 1\n"))
         with self.assertRaises(GitError) as context:
             GitClient(runner).ref_commit("refs/heads/main", directory="d")
@@ -842,6 +899,65 @@ class ThreeAnswerTests(unittest.TestCase):
         with self.assertRaises(GitError) as context:
             self.client.commit_of("broken", directory=self.repository)
         self.assertIn("ignoring broken ref refs/heads/broken", str(context.exception))
+
+    def test_a_ref_whose_object_is_missing_is_named_not_taken_for_absent(self) -> None:
+        # rev-parse --verify --quiet answers such a ref, and an annotated tag whose commit is missing, as it answers an
+        # absent one: exit 1 with nothing on stderr.
+        missing = "1" * len(self.head)
+        (self.repository / ".git" / "refs" / "heads" / "gone").write_text(f"{missing}\n", encoding="utf-8")
+        header = f"object {missing}\ntype commit\ntag lost\ntagger T <t@example.invalid> 0 +0000\n\nlost\n"
+        tag = plumbing(
+            self.repository, "hash-object", "-t", "tag", "-w", "--stdin", "--literally", data=header.encode()
+        )
+        self.client.output(["update-ref", "refs/tags/lost", tag], directory=self.repository)
+        # git names the tag whose target it lost itself, when it peels the tag.
+        lost = "missing object referenced by 'refs/tags/lost'"
+        for reference, expected in (
+            ("gone", "^gone names refs/heads/gone, which leads to an object the repository does not hold$"),
+            ("refs/heads/gone", "^refs/heads/gone names refs/heads/gone, which leads to an object the repository"),
+            ("lost", "missing object referenced by 'lost'"),
+            ("refs/tags/lost", lost),
+        ):
+            with self.subTest(reference=reference):
+                with self.assertRaisesRegex(GitError, expected):
+                    self.client.commit_of(reference, directory=self.repository)
+                with self.assertRaisesRegex(GitError, expected):
+                    self.client.file_at(reference, "a file.txt", directory=self.repository)
+        for ref, expected in (
+            ("refs/heads/gone", "^refs/heads/gone names refs/heads/gone, which leads"),
+            ("refs/tags/lost", lost),
+        ):
+            with self.subTest(ref=ref), self.assertRaisesRegex(GitError, expected):
+                self.client.ref_commit(ref, directory=self.repository)
+        # A missing object named by its own name is a commit the repository does not hold: absent, as before.
+        self.assertIsNone(self.client.commit_of(missing, directory=self.repository))
+        self.assertIsNone(self.client.file_at(missing, "a file.txt", directory=self.repository))
+        self.assertIsNone(self.client.file_at(tag, "a file.txt", directory=self.repository))
+        # A documented limit: git answers an expression past such a ref as one past an absent ref, so it reads absent.
+        self.assertIsNone(self.client.commit_of("gone~1", directory=self.repository))
+        # A detached HEAD at a missing object, which `@` names too.
+        (self.repository / ".git" / "HEAD").write_text(f"{missing}\n", encoding="utf-8")
+        for reference in ("HEAD", "@"):
+            with self.subTest(reference=reference), self.assertRaisesRegex(GitError, "^.* names HEAD, which leads"):
+                self.client.commit_of(reference, directory=self.repository)
+
+    def test_a_ref_whose_objects_git_holds_but_name_no_commit_is_not_called_missing(self) -> None:
+        # An annotated tag of a tree and a lightweight tag of a blob: every object on the way is held, so neither is a
+        # ref whose object is missing. file_at reads a path in a tree as git does, and answers a path the tree does
+        # not hold as absent, as before; commit_of answers as git does, never as a missing object.
+        tree = plumbing(self.repository, "rev-parse", "HEAD^{tree}")
+        blob = plumbing(self.repository, "hash-object", "-w", "--stdin", data=b"blob text\n")
+        plumbing(self.repository, "tag", "-a", "-m", "a tree", "treetag", tree)
+        plumbing(self.repository, "tag", "blobtag", blob)
+        for reference in ("treetag", "refs/tags/treetag", "blobtag"):
+            with self.subTest(reference=reference):
+                self.assertIsNone(self.client.file_at(reference, "no such file", directory=self.repository))
+                try:
+                    found = self.client.commit_of(reference, directory=self.repository)
+                except GitError as error:
+                    self.assertNotIn("leads to an object", str(error))
+                else:
+                    self.assertIsNone(found)
 
     def test_a_ref_is_read_by_its_full_name_alone_so_a_lookalike_never_stands_in_for_an_absent_one(self) -> None:
         def read(ref: str) -> str | None:
