@@ -311,6 +311,9 @@ STOPS = {
     "Installed {} hash mismatch (expected {}, got {})": "an item changed or went missing after the run installed it",
     "Unexpected state for {} during rollback": "an item changed or went missing after the run installed it",
     "Cannot rollback install of {} (hash mismatch)": "an item changed or went missing after the run installed it",
+    "Cannot rollback install of {}: it holds {}, which the deployer's comparison leaves out": (
+        "an item the run installed holds a file the comparison leaves out"
+    ),
     "Cannot find backup for {}": "a backup is missing",
     "Both {} and backup are missing during rollback": "a backup is missing",
     "The kept backup of {} at {} sits under a symlink or junction, so it is not the copy run {} kept": KEPT_STAND_IN,
