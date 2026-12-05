@@ -304,6 +304,21 @@ class RefusalTests(unittest.TestCase):
                 with self.subTest(block=block), self.assertRaisesRegex(FrontmatterError, message):
                     parse(block).value("key")
 
+    def test_a_line_of_a_blank_yaml_reads_as_text_is_text_wherever_a_blank_line_would_be_skipped(self) -> None:
+        # Each place that skips a blank line keeps such a line, as Psych reads it: as the first line of a literal
+        # block, which sets its indentation; before the first key, where it is text of no key; after a block
+        # sequence's items, where it is no item; and after a quoted flow item, where it is no separator.
+        for blank in ("\u00a0", "\u3000"):
+            with self.subTest(blank=blank):
+                self.assertEqual(f"{blank}\n a\n", parse(f"key: |\n {blank}\n  a\n").value("key"))
+            for block, message in (
+                (f" {blank}\nkey: a", "^frontmatter line 1 belongs to no key$"),
+                (f"key:\n  - a\n  {blank}", "^key: a nested mapping is not supported$"),
+                (f'key: ["a"{blank}]', "^key: a flow sequence item is not a scalar$"),
+            ):
+                with self.subTest(block=block), self.assertRaisesRegex(FrontmatterError, message):
+                    parse(block).value("key")
+
     def test_an_indicator_before_any_unicode_whitespace_is_refused_as_before_an_end(self) -> None:
         # A value's trailing U+0085 or U+00A0 is no longer stripped, so an indicator before one is refused by what
         # follows it: YAML reads U+0085, U+2028, and U+2029 as line breaks, ending the value at the indicator, and the
