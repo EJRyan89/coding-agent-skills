@@ -1656,7 +1656,7 @@ class RecoveryBranchTests(RecoveryTestCase):
             "Alpha content", (self.skills_dir / "alpha.deploying-bak" / "SKILL.md").read_text(encoding="utf-8")
         )
 
-    def assert_kept_holding_left_out(self, planted: str, plant: Callable[[Path], None]) -> None:
+    def assert_kept_holding_left_out(self, planted: str, plant: Callable[[Path], object]) -> None:
         """A rollback keeps the copy the run installed, which still matches the hash the run recorded for it, once
         plant put in it what that hash leaves out: it stops for alpha, naming planted, and leaves both copies."""
         journal_file = self.uncommitted_replacement()
