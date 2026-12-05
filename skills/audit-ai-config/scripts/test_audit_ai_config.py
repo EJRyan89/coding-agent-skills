@@ -5801,8 +5801,20 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "Text\n<span>\n@continued.md\n": (["continued.md"], []),
             "<kbd>Ctrl</kbd> and @inline_tag.md\n": (["inline_tag.md"], []),
             "<pre>\n@raw.md\n\n@still_raw.md\n</pre>\n@after.md\n": (["after.md"], ["raw.md", "still_raw.md"]),
+            "<script type=module>\n@script.md\n</SCRIPT>\n@after.md\n": (["after.md"], ["script.md"]),
+            "<style>\n@style.md\n</style>\n": ([], ["style.md"]),
+            "<textarea>@textarea.md</textarea>\n@after.md\n": (["after.md"], ["textarea.md"]),
+            "<prefix>\n@not_raw.md\n": ([], ["not_raw.md"]),
             "<?php\n@instruction.md\n?>\n@after.md\n": (["after.md"], ["instruction.md"]),
             "<!DOCTYPE html>\n@after.md\n": (["after.md"], []),
+            "<!DOCTYPE\n@declaration.md\n>\n@after.md\n": (["after.md"], ["declaration.md"]),
+            "<DIV>\n@upper.md\n": ([], ["upper.md"]),
+            "</div>\n@after_closing_block_tag.md\n": ([], ["after_closing_block_tag.md"]),
+            "<hr/>\n@after_self_closing.md\n": ([], ["after_self_closing.md"]),
+            '<span class="note" hidden>\n@attributes.md\n': ([], ["attributes.md"]),
+            "</span>\n@after_closing_tag.md\n": ([], ["after_closing_tag.md"]),
+            "<br/>\n@after_br.md\n": ([], ["after_br.md"]),
+            "<span> and text\n@not_alone.md\n": (["not_alone.md"], []),
             "<![CDATA[\n@cdata.md\n]]>\n@after.md\n": (["after.md"], ["cdata.md"]),
             "> <div>\n> @quoted.md\n": ([], ["quoted.md"]),
             "- <div>\n  @held.md\n": ([], ["held.md"]),
@@ -5810,7 +5822,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "```\nx\n```\n<span>\n@after_code.md\n": ([], ["after_code.md"]),
             "    <div>\n@after_indented.md\n": (["after_indented.md"], []),
             # A fence-like line inside an HTML block is the block's, and the block runs on past it to a blank line.
-            "<div>\n```\n@fenced.md\n```\n@still_in.md\n\n@out.md\n": (["out.md"], ["still_in.md"]),
+            "<div>\n```\n@fenced.md\n```\n@still_in.md\n\n@out.md\n": (["out.md"], ["fenced.md", "still_in.md"]),
             "<div>\n@unclosed.md\n": ([], ["unclosed.md"]),
             "<pre>\n@unclosed_raw.md\n": ([], ["unclosed_raw.md"]),
             # An unclosed <!-- within a line is text, as CommonMark reads it; one on an HTML block's line runs on.
@@ -5828,7 +5840,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         self.assertEqual(
             [
                 (
-                    "WARNING",
+                    "INFO",
                     "claude-memory",
                     "CLAUDE.md",
                     "Holds @inside_html_block.md inside HTML other than a block-level comment, where the memory page "
@@ -5837,6 +5849,41 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 )
             ],
             claude_code_rows({"CLAUDE.md": "<!-- Retired: @old.md -->\n\n<div>\n@inside_html_block.md\n</div>\n"}),
+        )
+
+    def test_an_html_block_the_audit_reads_wrongly_still_reports_each_import_it_holds(self) -> None:
+        # The stated limits, each way: a block CommonMark starts after a heading is read as text, so its import is
+        # named and checked as today; and a quote's HTML block is not ended where the quote ends, so the plain line
+        # after it is read as the block's and its import is named as inside HTML. Neither is passed over.
+        missed = "# Heading\n<span>\n@missed.md\n"
+        self.assertEqual(audit.ClaudeImports(["missed.md"], []), audit.read_claude_imports(missed))
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Imports @missed.md; imported files load together with this file, so they organize it without "
+                    "reducing its context cost",
+                ),
+                ("WARNING", "claude-memory", "CLAUDE.md", "Import @missed.md names no file, so nothing loads for it"),
+            ],
+            claude_code_rows({"CLAUDE.md": missed}),
+        )
+        taken = "> <div>\n@plain.md\n"
+        self.assertEqual(audit.ClaudeImports([], ["plain.md"]), audit.read_claude_imports(taken))
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Holds @plain.md inside HTML other than a block-level comment, where the memory page does not say "
+                    "whether an import loads, so whether each loads is unknown and it was not examined; move it out "
+                    "of the HTML to import it, or into a code span to keep it literal",
+                )
+            ],
+            claude_code_rows({"CLAUDE.md": taken}),
         )
 
     def test_an_import_after_a_separator_python_breaks_at_stays_on_its_line(self) -> None:

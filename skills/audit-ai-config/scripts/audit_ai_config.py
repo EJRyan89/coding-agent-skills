@@ -3549,7 +3549,13 @@ HTML_TAG_CLOSER = re.compile("</")
 # CommonMark starts one, each with what ends it (`_html_block_lines`): a <script>, <pre>, <style>, or <textarea> runs
 # to the line closing it, a processing instruction to ?>, a declaration to >, and CDATA to ]]>; a block-level tag, or
 # a line holding one whole open or closing tag of any other name, runs to the next blank line. The last cannot
-# interrupt a paragraph, so it starts a block only after a blank line or at the file's start.
+# interrupt a paragraph, so it starts a block only after a blank line, a code block's line, or at the file's start.
+# The limits: a block is not ended where the blockquote or list item that holds it ends first, so a line after it is
+# read as the block's; the last condition is not met right after a heading or a thematic break, where CommonMark meets
+# it, so that block's lines are read as text; and a tag's attributes are read as anything up to its > but < and >, so
+# a quoted attribute value holding either is not read as part of one tag. An import on a line read as the block's
+# where it is text is reported as inside HTML, and one on a line read as text where it is the block's is named as
+# loading, so neither is passed over.
 HTML_RAW_NAMES = "pre|script|style|textarea"
 HTML_BLOCK_NAMES = (
     "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|"
@@ -3615,10 +3621,11 @@ def read_claude_imports(text: str) -> ClaudeImports:
     loaded: list[str] = []
     in_html: list[str] = []
     for index, line in enumerate(uncommented):
-        if index in code:
-            continue
+        # An HTML block's lines are its own, so a fence-like line it holds is no fence.
         if index in html:
             in_html.extend(_line_imports(in_html_text[index]))
+            continue
+        if index in code:
             continue
         # A code span is its own token, so the text on either side of it stays apart, as a blank keeps it.
         loaded.extend(_line_imports(without_code_spans(line, " ")))
@@ -3770,7 +3777,7 @@ def _claude_memory(root: Path) -> list[Finding]:
         if read.in_html:
             findings.append(
                 Finding(
-                    "WARNING",
+                    "INFO",
                     "claude-memory",
                     rel,
                     message=f"Holds {', '.join(_as_written(name) for name in read.in_html)} inside HTML other than a "
