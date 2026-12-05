@@ -222,15 +222,16 @@ class ListedNameTests(WorktreeTestCase):
             events,
         )
 
-    def test_a_preserved_worktrees_paths_holding_a_comma_semicolon_or_quote_are_quoted_in_both_clauses(self) -> None:
+    def test_a_preserved_worktrees_paths_holding_a_comma_or_semicolon_are_quoted_in_both_clauses(self) -> None:
+        # Windows refuses a double quote in a file name, so the named test below covers it without a file.
         self.ignore("__pycache__/", "*.env")
         path = self.add("marks")
-        self.fill(path, 'say "hi".env', "x; y.env", "a, b/__pycache__/x.pyc", "__pycache__/y.pyc")
+        self.fill(path, "say, hi.env", "x; y.env", "a, b/__pycache__/x.pyc", "__pycache__/y.pyc")
         removed, events, _ = self.remove("marks")
         self.assertEqual(rc.Removal(removed=False, refused=False), removed)
         self.assertEqual(
             f"worktree {path} holds 2 ignored paths git worktree remove would delete: "
-            '"say \\"hi\\".env", "x; y.env"; also 2 regenerable paths: __pycache__/, "a, b/__pycache__/"',
+            '"say, hi.env", "x; y.env"; also 2 regenerable paths: __pycache__/, "a, b/__pycache__/"',
             events[0][2],
         )
 
@@ -240,6 +241,12 @@ class ListedNameTests(WorktreeTestCase):
         # A name that begins as the count of the rest does is quoted too, so it never reads as that count.
         self.assertEqual('g\\h, "and 3 more", andy', rc.named(["g\\h", "and 3 more", "andy"]))
         self.assertEqual("", rc.named([]))
+        # Only those marks quote: a name holding any other character, a letter X among them, stays bare.
+        self.assertEqual("X, Y.txt", rc.named(["X", "Y.txt"]))
+        # The count follows only names past the first NAMED_PATHS, one more included.
+        names = [f"p{index}" for index in range(rc.NAMED_PATHS + 1)]
+        self.assertEqual("p0, p1, p2, p3, p4", rc.named(names[: rc.NAMED_PATHS]))
+        self.assertEqual("p0, p1, p2, p3, p4, and 1 more", rc.named(names))
         # A byte Git gave that is not UTF-8 is U+FFFD quoted or not, as the fact line prints it.
         self.assertEqual('"a,\ufffd", b\udcff', rc.named(["a,\udcff", "b\udcff"]))
 
