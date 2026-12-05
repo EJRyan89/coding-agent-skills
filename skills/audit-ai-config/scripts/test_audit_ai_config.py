@@ -5756,6 +5756,89 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(expected, audit.claude_imports(text))
 
+    def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
+        # The memory page strips a block-level HTML comment before the file reaches the model, and Claude Code reads
+        # what its line holds after the comment's -->; a <!-- that code holds opens no comment.
+        cases = {
+            "<!-- Retired: @old.md -->\n@kept.md\n": ["kept.md"],
+            "<!--\n@a.md\n-->\n@b.md\n": ["b.md"],
+            "<!-- note --> @after.md\n": ["after.md"],
+            # A second comment on a block-level comment's line is that block's, whether its line opens or closes it.
+            "<!-- a --> <!-- @second.md --> @after.md\n": ["after.md"],
+            "<!--\nx\n--> <!-- @on_closing_line.md -->\n": [],
+            "> <!-- @quoted.md -->\n> @kept.md\n": ["kept.md"],
+            "- <!-- @listed.md -->\n- @kept.md\n": ["kept.md"],
+            "<!--\n@unclosed.md\n": [],
+            "```\n<!--\n```\n@after_fence.md\n": ["after_fence.md"],
+            "`<!--` @after_span.md `-->`\n": ["after_span.md"],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.claude_imports(text))
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Imports @kept.md; imported files load together with this file, "
+                    "so they organize it without reducing its context cost",
+                )
+            ],
+            claude_code_rows({"CLAUDE.md": "<!-- Retired: @old.md -->\n\n@kept.md\n", "kept.md": "x"}),
+        )
+
+    def test_an_import_inside_other_html_is_set_apart_as_the_memory_page_does_not_say_whether_it_loads(self) -> None:
+        # An HTML block other than a comment's starts and ends as CommonMark reads it, and a comment within a line is
+        # no block-level one: the memory page says neither whether an import inside loads.
+        cases = {
+            "<!-- Retired: @old.md -->\n\n<div>\n@inside_html_block.md\n</div>\n": ([], ["inside_html_block.md"]),
+            "Text <!-- @inline.md --> and @kept.md\n": (["kept.md"], ["inline.md"]),
+            "Text <!--@tight.md--> here\n": ([], ["tight.md"]),
+            "<div>\n@in.md\n\n@out.md\n": (["out.md"], ["in.md"]),
+            "Text\n<div>\n@interrupting.md\n": ([], ["interrupting.md"]),
+            "<span>\n@tag_alone.md\n\n@out.md\n": (["out.md"], ["tag_alone.md"]),
+            "Text\n<span>\n@continued.md\n": (["continued.md"], []),
+            "<kbd>Ctrl</kbd> and @inline_tag.md\n": (["inline_tag.md"], []),
+            "<pre>\n@raw.md\n\n@still_raw.md\n</pre>\n@after.md\n": (["after.md"], ["raw.md", "still_raw.md"]),
+            "<?php\n@instruction.md\n?>\n@after.md\n": (["after.md"], ["instruction.md"]),
+            "<!DOCTYPE html>\n@after.md\n": (["after.md"], []),
+            "<![CDATA[\n@cdata.md\n]]>\n@after.md\n": (["after.md"], ["cdata.md"]),
+            "> <div>\n> @quoted.md\n": ([], ["quoted.md"]),
+            "- <div>\n  @held.md\n": ([], ["held.md"]),
+            "```\n<div>\n```\n@after_fence.md\n": (["after_fence.md"], []),
+            "```\nx\n```\n<span>\n@after_code.md\n": ([], ["after_code.md"]),
+            "    <div>\n@after_indented.md\n": (["after_indented.md"], []),
+            # A fence-like line inside an HTML block is the block's, and the block runs on past it to a blank line.
+            "<div>\n```\n@fenced.md\n```\n@still_in.md\n\n@out.md\n": (["out.md"], ["still_in.md"]),
+            "<div>\n@unclosed.md\n": ([], ["unclosed.md"]),
+            "<pre>\n@unclosed_raw.md\n": ([], ["unclosed_raw.md"]),
+            # An unclosed <!-- within a line is text, as CommonMark reads it; one on an HTML block's line runs on.
+            "Text <!-- @unclosed_inline.md\n": (["unclosed_inline.md"], []),
+            "<div> <!-- @unclosed_in_block.md\n": ([], ["unclosed_in_block.md"]),
+            # A comment an HTML block holds is that block's, even one that starts its line.
+            "<div> <!--@in_block_comment.md--> @in_block.md\n": ([], ["in_block_comment.md", "in_block.md"]),
+            "<div>\n<!-- @comment_line_in_block.md -->\n</div>\n": ([], ["comment_line_in_block.md"]),
+            "<div>\n<!-- c -->\n@after_comment_in_block.md\n": ([], ["after_comment_in_block.md"]),
+            "Text <!--> @after_empty.md\n": (["after_empty.md"], []),
+        }
+        for text, (loaded, in_html) in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(loaded, in_html), audit.read_claude_imports(text))
+        self.assertEqual(
+            [
+                (
+                    "WARNING",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Holds @inside_html_block.md inside HTML other than a block-level comment, where the memory page "
+                    "does not say whether an import loads, so whether each loads is unknown and it was not examined; "
+                    "move it out of the HTML to import it, or into a code span to keep it literal",
+                )
+            ],
+            claude_code_rows({"CLAUDE.md": "<!-- Retired: @old.md -->\n\n<div>\n@inside_html_block.md\n</div>\n"}),
+        )
+
     def test_an_import_after_a_separator_python_breaks_at_stays_on_its_line(self) -> None:
         # CommonMark ends a line only at CR, LF, or CRLF, so a span opened before a line separator still holds it.
         self.assertEqual([], audit.claude_imports("Run `cat\u2028@inside.md` here.\n"))
