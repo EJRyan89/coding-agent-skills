@@ -78,8 +78,10 @@ class FakeGitHub:
         pending: list[dict[str, Any]] | None = None,
         pull: str = PULL,
         failing_writes: bool = False,
+        edited: dict[str, Any] | None = None,
     ) -> None:
         self.number = pull
+        self.edited = edited
         self.failing_writes = failing_writes
         self.heads = list(heads)
         self.diff = diff
@@ -108,6 +110,8 @@ class FakeGitHub:
             self.sent.append(Path(arguments[arguments.index("--input") + 1]).read_text(encoding="utf-8"))
             if arguments[:2] == ["api", "graphql"]:
                 node = json.loads(self.sent[-1])["variables"]["id"]
+                if self.edited is not None:
+                    return answer(self.edited)
                 return answer({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": node}}}})
             return answer(self.review)
         if arguments[:2] == ["api", "graphql"]:
@@ -255,7 +259,9 @@ class PostFixture(unittest.TestCase):
             self.assertIn(part, lines[0])
         self.assertEqual([], github.writes())
 
-    def edit(self, github: FakeGitHub, body: bytes, *arguments: str, comment: str = NODE) -> tuple[int, list[str]]:
+    def edit(
+        self, github: FakeGitHub, body: bytes, *arguments: str, comment: str = NODE, pull: str = PULL
+    ) -> tuple[int, list[str]]:
         path = self.root / "body.md"
         path.write_bytes(body)
         return self.run_post(
@@ -264,7 +270,7 @@ class PostFixture(unittest.TestCase):
             "--repository",
             REPOSITORY,
             "--pull",
-            PULL,
+            pull,
             "--comment",
             comment,
             "--body-file",
@@ -381,6 +387,17 @@ class PostTests(PostFixture):
         self.assertEqual(1, len(lines), lines)
         self.assertTrue(lines[0].startswith("FAILED HTTP 502: Bad Gateway"), lines)
         self.assertIn("the outcome of this POST request is unknown", lines[0])
+        self.assertEqual(1, len(github.writes()), github.calls)
+
+    def test_a_sent_review_whose_answer_cannot_be_read_says_it_was_sent(self) -> None:
+        _, draft = self.review(FakeGitHub(), "--version", "3", "F001")
+        github = FakeGitHub(review={"state": "PENDING", "html_url": "u"})
+        code, lines = self.review(github, "--version", "3", "--post", draft[-1][7:], "F001")
+        self.assertEqual(1, code, lines)
+        self.assertEqual(1, len(lines), lines)
+        self.assertTrue(lines[0].startswith("FAILED the outcome of this request is unknown: it was sent"), lines)
+        self.assertIn("review.id", lines[0])
+        self.assertIn("check the pull request", lines[0])
         self.assertEqual(1, len(github.writes()), github.calls)
 
     def test_a_repository_the_configuration_does_not_name_is_refused_before_github_is_asked(self) -> None:
@@ -545,6 +562,25 @@ class PostTests(PostFixture):
         result = self.edit(github, b"Text.", comment="bad id; query")
         self.assert_refused(github, result, "'bad id; query' is not a GraphQL node ID")
         self.assertEqual([], [call for call in github.calls if "graphql" in call])
+
+    def test_a_sent_edit_whose_answer_cannot_be_read_says_it_was_sent(self) -> None:
+        _, draft = self.edit(FakeGitHub(), b"Text.")
+        github = FakeGitHub(edited={"data": {"updatePullRequestReviewComment": None}})
+        code, lines = self.edit(github, b"Text.", "--post", draft[-1][7:])
+        self.assertEqual(1, code, lines)
+        self.assertEqual(1, len(lines), lines)
+        self.assertTrue(lines[0].startswith("FAILED the outcome of this request is unknown: it was sent"), lines)
+        self.assertIn("updatePullRequestReviewComment", lines[0])
+        self.assertEqual(1, len(github.writes()), github.calls)
+
+    def test_an_edit_digest_drafted_for_one_pull_request_is_refused_for_another(self) -> None:
+        # The fake's pending review holds the comment for either pull request, so only the destination in the digest
+        # tells the two edits apart.
+        _, draft = self.edit(FakeGitHub(), b"Text.")
+        self.assertEqual(f"{REPOSITORY}#{PULL}", draft[0].split(" ")[1])
+        github = FakeGitHub(pull="13")
+        result = self.edit(github, b"Text.", "--post", draft[-1][7:], pull="13")
+        self.assert_refused(github, result, "run without --post")
 
     def test_an_edits_digest_covers_its_body(self) -> None:
         _, draft = self.edit(FakeGitHub(), b"First text.")

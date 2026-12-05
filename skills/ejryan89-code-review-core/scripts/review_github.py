@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import dataclasses
 import re
 import sys
-from collections.abc import Sequence, Set
+from collections.abc import Iterator, Sequence, Set
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -267,7 +268,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 """.strip()
 
 
-# Only `GitHubClient.pending_review_comment` holds this, so only that check builds a `PendingComment`.
+# `GitHubClient.pending_review_comment` passes this, so no other code in the repository builds a `PendingComment`.
 _FOUND_IN_PENDING_REVIEW = object()
 
 
@@ -275,8 +276,9 @@ _FOUND_IN_PENDING_REVIEW = object()
 class PendingComment:
     """A comment of a pending review the viewer authored on pull request `number` of `repository`, as
     `GitHubClient.pending_review_comment` found it on GitHub: its node ID, path, and line, or None for a comment whose
-    line is gone. Only that check builds one, so `update_pending_comment`, which takes nothing else, cannot be reached
-    without it."""
+    line is gone. No other code in the repository builds one, so `update_pending_comment`, which takes nothing else, is
+    reached only through that check. It is a convention, not a guard: a caller can still copy one with
+    `dataclasses.replace` or pass the private sentinel."""
 
     repository: str
     number: int
@@ -348,6 +350,23 @@ def _checked_payload(payload: dict[str, Any]) -> None:
         ARGUMENTS.string(comment["path"], f"comments[{index}].path")
         ARGUMENTS.integer(comment["line"], f"comments[{index}].line", minimum=1)
         ARGUMENTS.string(comment["body"], f"comments[{index}].body")
+
+
+@contextlib.contextmanager
+def _answer_to_a_sent_request() -> Iterator[None]:
+    """Read the answer to a write that went out: a `malformed` GitHubError inside, an answer GitHub gave that cannot
+    be read, fails as one saying the request was sent and may have been applied. Every other error passes unchanged,
+    since it either stopped the request or, as an `unknown_outcome`, says so already."""
+    try:
+        yield
+    except GitHubError as error:
+        if error.kind != "malformed":
+            raise
+        raise GitHubError(
+            f"the outcome of this request is unknown: it was sent, but GitHub's answer could not be read ({error}); "
+            "check the pull request before sending it again",
+            kind="malformed",
+        ) from error
 
 
 def _unreadable_closing_issue(error: Any) -> bool:
@@ -699,24 +718,27 @@ class GitHubClient:
         `request_text` gives it and sent with `--input`, never as fields, to the one endpoint the repository and
         number name, by POST, once: it is never retried, so a failure whose outcome GitHub did not give is an
         `unknown_outcome` to check before running it again. A payload with an `event` or of any other shape is refused
-        before anything is written or sent, and an answer whose state is not PENDING fails naming the state.
+        before anything is written or sent, an answer whose state is not PENDING fails naming the state, and one
+        that cannot be read fails saying the request was sent.
         """
         repository = validate_repository_identity(repository)
         ARGUMENTS.integer(number, "pull number", minimum=1)
         _checked_payload(payload)
         request = write_request(folder, "review.json", payload)
         endpoint = pending_review_endpoint(repository, number)
-        answer = READ.json_object(
-            self.github.json(["api", "--method", "POST", endpoint, "--input", str(request)], retry=False), "review"
-        )
-        state = READ.string(answer.get("state"), "review.state")
+        with _answer_to_a_sent_request():
+            answer = READ.json_object(
+                self.github.json(["api", "--method", "POST", endpoint, "--input", str(request)], retry=False), "review"
+            )
+            state = READ.string(answer.get("state"), "review.state")
+            identifier = READ.integer(answer.get("id"), "review.id", minimum=1)
+            address = READ.string(answer.get("html_url"), "review.html_url")
         if state != "PENDING":
             raise GitHubError(
                 f"GitHub answered with a review in state {state}, not PENDING; open the pull request to see it",
                 kind="malformed",
             )
-        identifier = READ.integer(answer.get("id"), "review.id", minimum=1)
-        return identifier, READ.string(answer.get("html_url"), "review.html_url"), request
+        return identifier, address, request
 
     def pending_review_comment(self, repository: str, number: int, node_id: str) -> PendingComment:
         """Comment `node_id` of a pending review the viewer authored on the pull request, with its path and line, or
@@ -756,23 +778,26 @@ class GitHubClient:
     def update_pending_comment(self, comment: PendingComment, body: str, folder: Path) -> Path:
         """Set the body of `comment`, which `pending_review_comment` found in the viewer's pending review, through
         GraphQL's `updatePullRequestReviewComment`, the one mutation this client sends, and return the request file
-        written in `folder`. It takes nothing but a found comment, so no caller reaches it without that check. The
+        written in `folder`. It takes nothing but a `PendingComment`, which no other code in the repository builds. The
         request is written as `request_text` gives `comment_update_request`, sent with `--input`, once and never
-        retried, and an answer that names another comment fails."""
+        retried, and an answer that names another comment, or cannot be read, fails saying what GitHub answered or that
+        the request was sent."""
         if not isinstance(comment, PendingComment):
             raise GitHubError("an edit takes a comment pending_review_comment found, not a node ID", kind="input")
         node_id = comment.node_id
         ARGUMENTS.string(body, "body")
         request = write_request(folder, "edit.json", comment_update_request(node_id, body))
-        answer = READ.json_object(
-            self.github.json(["api", "graphql", "--input", str(request)], retry=False, graphql=True), "graphql response"
-        )
-        data = READ.json_object(answer.get("data"), "graphql response.data")
-        update = READ.json_object(
-            data.get("updatePullRequestReviewComment"), "graphql response.data.updatePullRequestReviewComment"
-        )
-        answered = READ.json_object(update.get("pullRequestReviewComment"), "pullRequestReviewComment")
-        edited = READ.string(answered.get("id"), "pullRequestReviewComment.id")
+        with _answer_to_a_sent_request():
+            answer = READ.json_object(
+                self.github.json(["api", "graphql", "--input", str(request)], retry=False, graphql=True),
+                "graphql response",
+            )
+            data = READ.json_object(answer.get("data"), "graphql response.data")
+            update = READ.json_object(
+                data.get("updatePullRequestReviewComment"), "graphql response.data.updatePullRequestReviewComment"
+            )
+            answered = READ.json_object(update.get("pullRequestReviewComment"), "pullRequestReviewComment")
+            edited = READ.string(answered.get("id"), "pullRequestReviewComment.id")
         if edited != node_id:
             raise GitHubError(f"GitHub answered with comment {edited}, not {node_id}", kind="malformed")
         return request

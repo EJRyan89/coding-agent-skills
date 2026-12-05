@@ -7,7 +7,8 @@ everything, writes the request it would send to a new folder under the temporary
 takes the DIGEST line that run printed; the command builds the request again, checks everything again against
 GitHub's state now, and sends it only when the SHA-256 of its destination and its text is that digest, so what it
 sends, and where, is what was read. With --post the configuration is the one CODE_REVIEW_CONFIG names, or the default
-path, never --config, so the post's check of a configured repository reads the configuration the user keeps.
+path, never --config. A command that sets CODE_REVIEW_CONFIG itself does not match the form review-prs grants, so
+Claude Code asks before running it.
 
   review  A pending review of the pull request holding one comment per chosen finding, on the line the finding names,
           on the side the pull request adds. --version V takes findings of archived review vV of the pull request by
