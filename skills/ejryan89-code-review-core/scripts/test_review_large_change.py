@@ -315,6 +315,42 @@ class FilesApiTests(LargeChangeFixture):
             result["notes"],
         )
 
+    def test_a_copied_file_github_gives_no_patch_for_is_read_by_its_new_name(self) -> None:
+        # Names of different lengths leave the block's `diff --git` line ambiguous, so only its copy lines name it.
+        # A copy whose change GitHub leaves out stays unread and is named, as any file with a left-out patch is.
+        copied = {"previous_filename": "app/a.py", "status": "copied", "sha": "8" * 40}
+        self.over.pages = [
+            [
+                *FILES[0],
+                {**copied, "filename": "app/longer_name.py", "changes": 0, "additions": 0},
+                {**copied, "filename": "app/copied_and_large.py", "changes": 900, "additions": 900},
+            ],
+            FILES[1],
+        ]
+        self.over.changed = 5
+        self.tarball.members = [
+            *MEMBERS,
+            ("app/longer_name.py", b"VALUE = 1\n", "file"),
+            ("app/copied_and_large.py", b"VALUE = 2\n", "file"),
+        ]
+        result, printed = self.prepare()
+        self.assertEqual("", printed)
+        diff = (self.run_dir / "diff.patch").read_text(encoding="utf-8")
+        self.assertIn(
+            "diff --git a/app/a.py b/app/longer_name.py\ncopy from app/a.py\ncopy to app/longer_name.py\n"
+            "diff --git a/app/a.py b/app/copied_and_large.py\ncopy from app/a.py\ncopy to app/copied_and_large.py\n",
+            diff,
+        )
+        self.assertEqual(
+            ["CLAUDE.md", "app/cache", "app/longer_name.py", "app/copied_and_large.py", "app/service.py"],
+            list(parse_unified_diff(diff)),
+        )
+        self.assertEqual(
+            {"unavailable_sources": ["app/copied_and_large.py"], "unreviewed_files": {}},
+            self.json_file("request.json")["coverage"],
+        )
+        self.assertEqual(900, result["patches"]["app/copied_and_large.py"]["lines"])
+
     def left_out_service(self, blob: str | None) -> None:
         """List app/service.py as GitHub lists a change too large to show: no patch, 900 changed lines, 600 of them
         added, and `blob` as its head blob."""

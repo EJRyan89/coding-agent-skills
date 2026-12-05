@@ -1,11 +1,12 @@
 """The repository paths a git diff's file headers name, and the line each of its hunks starts at.
 
-Git writes a path in a `--- a/<path>` or `+++ b/<path>` line, and in a `rename from` or `rename to` line, as is, unless
-it holds a byte outside printable ASCII, a double quote, or a backslash: then it writes the whole name, its prefix
-included, between double quotes, each such byte escaped as `\\a`, `\\b`, `\\t`, `\\n`, `\\v`, `\\f`, `\\r`, `\\"`,
-`\\\\`, or three octal digits. A `---` or `+++` path that holds a space ends with a tab, quoted or not, so the name's
-end is plain however it ends. A script that reads those lines decodes the path here, so every reader drops the same tab
-and undoes the same quoting, and one that writes them, as from a listing of changed files, quotes it here.
+Git writes a path in a `--- a/<path>` or `+++ b/<path>` line, and in a `rename from`, `rename to`, `copy from`, or
+`copy to` line, as is, unless it holds a byte outside printable ASCII, a double quote, or a backslash: then it writes
+the whole name, its prefix included, between double quotes, each such byte escaped as `\\a`, `\\b`, `\\t`, `\\n`, `\\v`,
+`\\f`, `\\r`, `\\"`, `\\\\`, or three octal digits. A `---` or `+++` path that holds a space ends with a tab, quoted or
+not, so the name's end is plain however it ends. A script that reads those lines decodes the path here, so every reader
+drops the same tab and undoes the same quoting, and one that writes them, as from a listing of changed files, quotes it
+here.
 
 A decoded path is the pull request author's to choose, and pathlib on Windows reads a backslash in it as a separator,
 so a script that reads the file a diff names finds it through `snapshot_path`, which holds it inside the snapshot,

@@ -374,6 +374,17 @@ class ConditionTests(unittest.TestCase):
             self.run_condition(diff),
         )
 
+    def test_a_copy_with_no_patch_looks_for_the_new_names(self) -> None:
+        # As code-review-core's files_diff writes a copy GitHub's files API gives no patch for: only its copy lines
+        # name it, so a reader of the rename lines alone passed over it.
+        diff = (
+            "diff --git a/tools/old_name.py b/tools/longer_name.py\n"
+            "copy from tools/old_name.py\ncopy to tools/longer_name.py\n"
+        )
+        found = [(name.text, name.kind, name.hunk.path) for name in self.names(diff)]
+        self.assertIn(("longer_name.py", "script", "tools/longer_name.py"), found)
+        self.assertIn(("longer_name", "module", "tools/longer_name.py"), found)
+
     def test_a_rename_with_an_edit_looks_for_the_old_names_with_the_edit_s_hunk(self) -> None:
         self.document("docs/guide.md", "The `old_name.report` call writes it.\n")
         diff = (
