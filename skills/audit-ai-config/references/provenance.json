@@ -55,6 +55,10 @@
       },
       {
         "page": "https://code.claude.com/docs/en/memory",
+        "passage": "Block-level HTML comments in a CLAUDE.md file are stripped before its content is injected into Claude's context, while comments inside code blocks are preserved; the page does not say whether an import inside other HTML loads."
+      },
+      {
+        "page": "https://code.claude.com/docs/en/memory",
         "passage": "Every .md file under .claude/rules is discovered recursively; a rule is scoped to files by a paths frontmatter list of globs, and rules without a paths field are loaded unconditionally."
       }
     ],
