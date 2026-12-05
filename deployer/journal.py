@@ -736,9 +736,11 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
     (hashing.left_out): a hash that leaves files out never decides alone that a copy may be deleted, so one holding
     such a file, a `.pyc` written into it or a sidecar macOS wrote beside one of its files, is kept where it stands and
     the step fails, naming each such file and `__pycache__` folder, so one removal of what it names lets the next
-    recovery roll the run back, or the user reconciles it by hand. A failed look at what it holds fails the step
-    the same way, through _guarded. What is written into the copy between that look and its rename to its deletion
-    name is deleted with it: a stated limit, as for the hash before it.
+    recovery roll the run back, or the user reconciles it by hand. That removal does not finish a replay of the
+    rollback of an adopted item, or of one force-replaced with a copy equal to the render: its staged hash equals its
+    backup hash, so the replay takes the copy an earlier rollback restored for the run's own and deletes it. A failed
+    look at what it holds fails the step the same way, through _guarded. What is written into the copy between that
+    look and its rename to its deletion name is deleted with it: a stated limit, as for the hash before it.
     """
     target = _item_path(paths, entry)
     deletion = _deletion_path(paths, entry)
