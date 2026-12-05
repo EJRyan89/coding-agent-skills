@@ -7137,6 +7137,28 @@ def test_a_cycle_of_names_each_called_takes_time_in_proportion_to_it() -> None:
             id="one with a metaclass",
         ),
         pytest.param(
+            "def deco(c):\n    c.code = property(lambda s: 9)\n    return c\n@deco\nclass E(SystemExit):\n    pass\n"
+            "raise E(3)\n",
+            (set(), [(5, "SystemExit")]),
+            id="one a decorator gives its code",
+        ),
+        pytest.param(
+            "from dataclasses import dataclass\n@dataclass\nclass E(SystemExit):\n    pass\nraise E(3)\n",
+            (set(), [(3, "SystemExit")]),
+            id="a dataclass",
+        ),
+        pytest.param(
+            "def deco(c):\n    c.code = property(lambda s: 9)\n    return c\n@deco\nclass A(SystemExit):\n    pass\n"
+            "class B(A):\n    pass\nraise B(3)\n",
+            (set(), [(5, "SystemExit")]),
+            id="below a decorated one",
+        ),
+        pytest.param(
+            "import typing\n@typing.final\nclass E(SystemExit):\n    pass\nraise E(3)\n",
+            (set(), [(3, "SystemExit")]),
+            id="one any decorator marks",
+        ),
+        pytest.param(
             "class Usage(SystemExit):\n    @classmethod\n    def of(cls, why):\n        return cls(2)\n"
             "raise Usage.of('bad')\n",
             (set(), [(5, "Usage")]),

@@ -3116,12 +3116,14 @@ class CallTargets:
         calling one exits as SystemExit does, given the arguments of the super().__init__ call it makes or inherits,
         or its own. One is read only where its __init__, if any, is the only one between it and SystemExit, so the
         call's arguments are SystemExit's: each of its bases is SystemExit or such a class, an __init__ it defines
-        overrides none of theirs, and one it inherits comes from its only base. Any other class that subclasses
-        SystemExit, such as one that assigns `code`, one after a mixin, or one whose __init__ calls another's, is
-        none, and its base leaves the reader's sight, as `escapes` reads it, so raising or calling it is unread."""
+        overrides none of theirs, one it inherits comes from its only base, and it names no metaclass and has no
+        decorator, either of which may make the class anew. Any other class that subclasses SystemExit, such as one
+        that assigns `code`, one after a mixin, one whose __init__ calls another's, or a decorated one, is none, as
+        is each class below it, and its base leaves the reader's sight, as `escapes` reads it, so raising or calling
+        it is unread."""
         candidates: list[tuple[ast.ClassDef, ast.Call | None, list[set[str]]]] = []
         for node in ast.walk(tree):
-            if not isinstance(node, ast.ClassDef) or not node.bases or node.keywords:
+            if not isinstance(node, ast.ClassDef) or not node.bases or node.keywords or node.decorator_list:
                 continue
             kept, init = exiting_init(node)
             try:
