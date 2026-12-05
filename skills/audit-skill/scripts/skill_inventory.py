@@ -277,7 +277,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import builtins
 import errno
 import fnmatch
 import os
@@ -830,11 +829,9 @@ REFERENCE_NAMES = frozenset(
 )
 # The calls that take a function or an exception class to compare it, never to run it.
 MATCHING_CALLS = frozenset({"isinstance", "issubclass", "raises", "assertRaises", "assertRaisesRegex", "suppress"})
-# The names Python binds before a script runs, which name no function the script holds out of the reader's sight.
-BUILTIN_NAMES = frozenset(dir(builtins))
 # ejryan89-skill-core's console.run_main, by the dotted name a script's imports resolve it to, which exits with what
 # the function a call gives it returns.
-RUN_MAIN = "console.run_main"
+RUN_MAIN = f"{run_main.__module__}.{run_main.__name__}"
 # The last names an exit call may be called by, so a chosen object's attribute by any other name is no exit call.
 EXIT_CALL_NAMES = frozenset(name.rpartition(".")[2] for name in exit_calls.EXIT_CALLS)
 # Each exit call a module holds, by the module and the attribute, as exit_calls' EXIT_CALLS names them: a getattr of
@@ -2987,6 +2984,20 @@ class CallTarget:
     chosen: bool = False
 
 
+def bound_name(node: ast.AST) -> str | None:
+    """The name a node binds as the script runs: a name assigned to or looped over, a parameter, a caught exception,
+    or a pattern's capture; None for any other node, an import or a definition included."""
+    if isinstance(node, ast.Name):
+        return node.id if isinstance(node.ctx, ast.Store) else None
+    if isinstance(node, ast.arg):
+        return node.arg
+    if isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
+        return node.name
+    if isinstance(node, ast.MatchMapping):
+        return node.rest
+    return None
+
+
 class CallTargets:
     """What a script's calls may run, past the forms that reach a function without naming it at the call: a name an
     assignment anywhere in the script binds to it, in any scope, an annotated one or an assignment expression
@@ -3018,6 +3029,9 @@ class CallTargets:
             for node in ast.walk(tree)
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
         }
+        # Every name the script binds as it runs, a parameter, a target, or a caught exception, the only names a
+        # reference that escaped can reach; a name it never binds is a builtin or none.
+        self.held = {name for node in ast.walk(tree) if (name := bound_name(node))}
         # Whether a reference to a print leaves the reader's sight, as escaping_references reads it, so a call of
         # a function the script does not know may be that print.
         self.prints_escape = False
@@ -3131,11 +3145,11 @@ class CallTargets:
             return True  # a call followed past the bound may reach a print, so what it takes is read as printed
 
     def unknown(self, function: ast.expr) -> bool:
-        """Whether a call's function may be a print a reference that escaped stands for: a name the script's
-        imports, definitions, and Python's builtins leave unbound, such as a parameter, or any other expression but
-        an attribute, such as a subscript or a call; an attribute is the method of what holds it."""
+        """Whether a call's function may be a print a reference that escaped stands for: a name the script binds as
+        it runs, such as a parameter, and no import or definition binds, or any other expression but an attribute,
+        such as a subscript or a call; an attribute is the method of what holds it."""
         if isinstance(function, ast.Name):
-            return not (function.id in self.aliases or function.id in self.defined or function.id in BUILTIN_NAMES)
+            return function.id in self.held and not (function.id in self.aliases or function.id in self.defined)
         return not isinstance(function, ast.Attribute)
 
 

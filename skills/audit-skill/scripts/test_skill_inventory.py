@@ -6873,6 +6873,25 @@ def test_a_line_a_method_takes_is_no_printed_line_though_a_print_s_reference_lea
 
 
 @pytest.mark.parametrize(
+    ("script", "printed"),
+    [
+        pytest.param('run(emit=print)\nlen("READY x")\n', [], id="a builtin"),
+        pytest.param('from tools import *\nrun(emit=print)\nlog("READY x")\n', [], id="a name the script never binds"),
+        pytest.param('def log(line):\n    pass\nrun(emit=print)\nlog("READY x")\n', [], id="its own function"),
+        pytest.param('run(emit=print)\ndef say(out):\n    out("READY x")\n', ["READY"], id="a parameter"),
+        pytest.param('run(emit=print)\nout = pick()\nout("READY x")\n', ["READY"], id="a name it binds"),
+        pytest.param('run(emit=print)\nwith open(p) as out:\n    out("READY x")\n', ["READY"], id="a with target"),
+    ],
+)
+def test_a_print_whose_reference_leaves_sight_may_be_only_a_name_the_script_binds(
+    script: str, printed: list[str]
+) -> None:
+    # Only a name the script binds as it runs can hold a print that escaped; a builtin or a name it never binds holds
+    # none, so its argument is no printed line.
+    assert list(skill_inventory.python_facts(script).lines) == printed
+
+
+@pytest.mark.parametrize(
     ("script", "codes"),
     [
         pytest.param("import sys\nsys.exit('bad' if failed else 0)\n", {0, 1}, id="a message in a conditional"),
