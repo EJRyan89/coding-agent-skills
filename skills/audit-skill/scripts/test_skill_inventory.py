@@ -6566,6 +6566,14 @@ def test_an_exit_call_reached_through_more_bindings_than_the_reader_follows_is_u
     assert skill_inventory.python_facts(printing).lines == {"READY": printing.count("\n")}
 
 
+def test_a_system_exit_subclass_whose_base_is_bound_past_the_bound_is_unread_never_an_error() -> None:
+    # The class's base is reached through more bindings than the reader follows, so it is no exit class the reader
+    # reads, and its base leaves sight; reading the bases raised past the bound.
+    links = "".join(f"base{index + 1} = base{index}\n" for index in range(400))
+    script = f"base0 = SystemExit\n{links}class Usage(base400):\n    pass\nraise Usage(3)\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n") - 2, "base400")])
+
+
 def test_an_exit_code_returned_through_more_own_functions_than_the_reader_follows_is_unread_never_an_error() -> None:
     functions = "".join(f"def step{index}():\n    return step{index + 1}()\n" for index in range(400))
     script = f"import sys\n{functions}def step400():\n    return 3\nsys.exit(step0())\n"
