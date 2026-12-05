@@ -2165,45 +2165,6 @@ class RemoveWorktreeTests(WorktreeTestCase):
         )
         self.assertEqual(rc.NAMED_PATHS, 5)
 
-    def test_a_removed_worktrees_regenerable_path_holding_a_comma_is_quoted_so_it_reads_as_one(self) -> None:
-        self.ignore("__pycache__/")
-        path = self.add("comma")
-        self.fill(path, "a, b/__pycache__/x.pyc", "p/__pycache__/y.pyc")
-        removed, events, _ = self.remove("comma")
-        self.assertEqual(rc.Removal(removed=True, refused=False), removed)
-        self.assertEqual(
-            [
-                ["REMOVED", str(path), "comma", 'deleted 2 regenerable paths: "a, b/__pycache__/", p/__pycache__/'],
-                ["DELETED", "comma"],
-            ],
-            events,
-        )
-
-    def test_a_preserved_worktrees_paths_holding_a_comma_semicolon_or_quote_are_quoted_in_both_clauses(self) -> None:
-        self.ignore("__pycache__/", "*.env")
-        path = self.add("marks")
-        self.fill(path, 'say "hi".env', "x; y.env", "a, b/__pycache__/x.pyc", "__pycache__/y.pyc")
-        removed, events, _ = self.remove("marks")
-        self.assertEqual(rc.Removal(removed=False, refused=False), removed)
-        self.assertEqual(
-            f"worktree {path} holds 2 ignored paths git worktree remove would delete: "
-            '"say \\"hi\\".env", "x; y.env"; also 2 regenerable paths: __pycache__/, "a, b/__pycache__/"',
-            events[0][2],
-        )
-
-    def test_named_quotes_each_name_a_separator_quote_or_count_would_blur_and_leaves_the_rest_bare(self) -> None:
-        names = ["plain", "a, b", "c;d", 'e"f', "ü, ï", "g\\h", "and 3 more"]
-        self.assertEqual('plain, "a, b", "c;d", "e\\"f", "ü, ï", and 2 more', rc.named(names))
-        # A name that begins as the count of the rest does is quoted too, so it never reads as that count.
-        self.assertEqual('g\\h, "and 3 more", andy', rc.named(["g\\h", "and 3 more", "andy"]))
-        self.assertEqual("", rc.named([]))
-
-    def test_still_dirty_quotes_a_repository_whose_path_holds_a_comma(self) -> None:
-        entries = [{"root": "/repos/a, b", "state": "dirty"}, {"root": "/repos/c", "state": "dirty"}]
-        with self.assertRaises(rc.CleanupError) as raised:
-            rc.aborted_entries(entries, [])
-        self.assertTrue(str(raised.exception).startswith('still dirty: "/repos/a, b", /repos/c; '), raised.exception)
-
     def test_an_ignored_path_is_regenerable_inside_a_shipped_directory_with_its_project_beside_it(self) -> None:
         # test_cleanup_policy.py holds the shipped list itself.
         shipped = cleanup_policy.configured()

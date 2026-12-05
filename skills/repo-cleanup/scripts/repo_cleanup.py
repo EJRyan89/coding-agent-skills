@@ -65,6 +65,7 @@ import git_client
 import git_worktrees
 import hub_state
 import json_reader
+import json_writer
 import pr_status
 import private_folder
 from atomic_file import replace_bytes, replace_text
@@ -1433,9 +1434,10 @@ def tracked_below(services: Services, worktree: str, directory: str) -> bool:
 def shown(name: str) -> str:
     """`name` as a list in a printed line gives it: as it is, or, when it holds a comma, a semicolon, or a double quote,
     or begins with "and ", in double quotes with JSON's escapes, so no name reads as two, as the end of its clause, or
-    as the count `named` gives of the rest."""
+    as the count `named` gives of the rest. Each byte Git gave that is not UTF-8 is U+FFFD in either form, as
+    `one_line` prints it."""
     if any(mark in name for mark in ',;"') or name.startswith("and "):
-        return json.dumps(name, ensure_ascii=False)
+        return json_writer.dumps(replace_undecodable(name)[0], ensure_ascii=False)
     return name
 
 
