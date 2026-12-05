@@ -3789,9 +3789,10 @@ class UnderstoodSetTests(GuardTestCase):
             "git commit -m x; echo a\r#b\n",
             "echo a\r#b; git commit -m x\n",
             "echo a\r\\\n#b; git commit -m x\n",
-            # As a function's name, which Git Bash reads as a comment, running the body's commit where it stands.
-            "\r#f() {\ngit commit -m x\n}\n",
-            "function \r#f {\ngit commit -m x\n}\n",
+            # As a function's name, which Git Bash reads with the rest of its line as a comment. A definition Git Bash
+            # refuses, such as one after `function` or with its body on the lines below, is left to test_bash_syntax,
+            # since this suite holds every text to the verdict of the Bash it runs on.
+            "\r#f() { git commit -m x; }\n",
             "\r#f() { :; }; echo ok\n",
         ):
             with self.subTest(command=command):

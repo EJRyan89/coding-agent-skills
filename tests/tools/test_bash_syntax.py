@@ -358,10 +358,22 @@ def test_a_hash_right_after_a_cr_outside_quotes_which_bash_reads_as_word_text_is
     assert "git commit -m x" in bash_syntax.uncommented_text(text)
 
 
-@pytest.mark.parametrize("text", ["\r#f() { :; }; exit 4\n", "function \r#f { :; }; exit 4\n"])
-def test_a_function_named_by_a_word_starting_with_a_hash_right_after_a_cr_is_refused(text: str) -> None:
+@pytest.mark.parametrize(
+    ("text", "git_bash_reads"),
+    [
+        # Git Bash, which drops the CR, reads the first as one comment, the second as `function` naming nothing, and
+        # the third as a comment, a commit, and a `}` closing nothing, and refuses the last two; Bash elsewhere reads
+        # each as a definition of the function `<CR>#f`.
+        ("\r#f() { :; }; exit 4\n", True),
+        ("function \r#f { :; }; exit 4\n", False),
+        ("\r#f() {\ngit commit -m x\n}\n", False),
+    ],
+)
+def test_a_function_named_by_a_word_starting_with_a_hash_right_after_a_cr_is_refused(
+    text: str, git_bash_reads: bool
+) -> None:
     # The name's word holds the refusal, and no command expands a definition's name, so the definition carries it.
-    assert bash_agreement.bash_verdicts([text])[text][0]
+    assert bash_agreement.bash_verdicts([text])[text][0] == (git_bash_reads or not platform_support.WINDOWS)
     (definition,) = bash_syntax.parse(text).items[0][0].first.commands
     assert isinstance(definition, bash_syntax.FunctionDefinition)
     assert definition.refusal.startswith("a `#` right after a CR")
