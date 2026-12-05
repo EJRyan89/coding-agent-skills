@@ -131,7 +131,7 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
     """Report each status line a skill's Markdown and its scripts disagree on: a line a script the skill runs prints
     whose first word the Markdown never names, a status word the Markdown names as output that none of its scripts
     prints, and an exit code it states that none of them uses, or none uses as far as the inventory reads when a script
-    exits with a constant it cannot read.
+    exits with a code the inventory cannot read.
 
     The comparison is the audit-skill inventory's status_lines, so the audit and this policy cannot disagree. A line
     the agent need not act on is named as such in the Markdown, which is how a reader learns it needs nothing.
@@ -167,8 +167,8 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
             elif kind == "EXIT_UNREAD":
                 problems.append(
                     f"{where} states exit code {word}, which no exit the inventory reads gives, and a script the "
-                    f"skill reads exits with a constant the inventory cannot read; bind that constant to an int "
-                    f"literal in the script, or import it from a script beside it or ejryan89-skill-core's; see "
+                    f"skill reads exits with a code the inventory cannot read; give that exit an int literal, or a "
+                    f"constant bound to one in the script, a script beside it, or ejryan89-skill-core's; see "
                     f"{RESULTS_DOC}"
                 )
     return problems
