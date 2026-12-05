@@ -223,32 +223,33 @@ SKILL_FILE. A script prints every status word its strings hold, outside docstrin
 ejryan89-skill-core's run_main adds; it prints a line starting with a word when the word leads an f-string, a string a
 print, write, append, insert, extend, emit, or echo call takes, or a call whose function a value chooses as
 python_names' chosen_callee reads it, which may be a print, a listed string, or a string of a word, a space, and more.
-A call reaches a print or an exit call by its name, or through a name bound to it, a getattr given a constant name, or
-a functools.partial. It exits 0, a code an int-returning function returns or an exit call takes, 1 and 130 with
-run_main, and 2 with argparse; a code is a literal, negative or not, a name a constant binds, with a sign before it or
-not, which ejryan89-skill-core's exit_constants reads as validation does, an int literal bound at the module's top or in
-a module-level block, annotated or not, or one an import names in a script the scan reads, from the script's own folder
-or ejryan89-skill-core's, or what a function of the script's own returns, as `sys.exit(main())` exits. A code no such
-reading settles, such as a name no constant reading reaches, a local or a parameter, another call, arithmetic, a
-subscript, or an unpacked argument, is an unread exit, never one the script does not take, and so is an exit call whose
-function a value chooses as chosen_callee reads it, an `or`, an if-expression, `:=`, or a subscript of a literal, or a
-getattr of an exit call's module given a name no literal spells, or a subscript of a name bound to a literal that holds
-an exit call, and so is a call followed through more links than nesting_depth's DEPTH_LIMIT. A Bash script, read
-through the Bash grammar, holds the status words of its commands' words, its functions' names, and its
+A call reaches a print or an exit call by its name, or through a name bound to it, a getattr given a constant name, or a
+functools.partial. It exits 0, a code an exit call takes or a function returns where an exit call or run_main reaches
+it, 1 and 130 with run_main, and 2 with argparse; a code is a literal, negative or not, a name a constant binds, with a
+sign before it or not, which ejryan89-skill-core's exit_constants reads as validation does, an int literal bound at the
+module's top or in a module-level block, annotated or not, or one an import names in a script the scan reads, from the
+script's own folder or ejryan89-skill-core's, or what a function of the script's own returns, as `sys.exit(main())`
+exits. A code no such reading settles, such as a name no constant reading reaches, a local or a parameter, another call,
+arithmetic, a subscript, or an unpacked argument, is an unread exit, never one the script does not take, and so is an
+exit call whose function a value chooses as chosen_callee reads it, an `or`, an if-expression, `:=`, or a subscript of a
+literal, or a getattr of an exit call's module given a name no literal spells, or a subscript of a name bound to a
+literal that holds an exit call, and so is a call followed through more links than nesting_depth's DEPTH_LIMIT. A Bash
+script, read through the Bash grammar, holds the status words of its commands' words, its functions' names, and its
 here-documents' bodies, but none of a comment's; prints a line starting with the word an echo or printf command's first
-word after its options starts with; and exits with each code an exit command names, one in a trap's action included,
-and one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell script is read line by line,
-outside its comments, without pwsh: its exit keyword in any case where a statement starts, outside strings, and
+word after its options starts with; and exits with each code an exit command names, one in a trap's action included, and
+one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell script is read line by line, outside its
+comments, without pwsh: its exit keyword in any case where a statement starts, outside strings, and
 `[Environment]::Exit` and `$host.SetShouldExit` anywhere outside strings; an exit given anything but digits, as `exit
-$rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, is an unread exit. UNPRINTED <file> <line> <word> is a word that leads
-a code span on a prose line about output (one that says print, line, output, report, ends with, or exit) that no
-script prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line> <code> is an exit code the
-prose states that no script uses, and EXIT_UNREAD <file> <line> <code> one when some script has an unread exit, which
-may give it. UNEXPLAINED <script> <line> <word> is a line a script the Markdown runs starts with a word the Markdown
-never names, for a script in the skill's folder or outside every skills folder, such as a repository tool; a sibling
-skill's script is that skill's to explain. A skill with no script of its own that runs none prints none of these.
-SCRIPT_MISSING <file> <line> <script> is a command that runs, through ${CLAUDE_SKILL_DIR} or from the repository root, a
-script that does not exist, so nothing it would print is compared.
+$rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
+`Invoke-Expression` or `iex` argument are unread exits. UNPRINTED <file> <line> <word> is a word that leads a code span
+on a prose line about output (one that says print, line, output, report, ends with, or exit) that no script prints,
+unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line> <code> is an exit code the prose states that no
+script uses, and EXIT_UNREAD <file> <line> <code> one when some script has an unread exit, which may give it.
+UNEXPLAINED <script> <line> <word> is a line a script the Markdown runs starts with a word the Markdown never names, for
+a script in the skill's folder or outside every skills folder, such as a repository tool; a sibling skill's script is
+that skill's to explain. A skill with no script of its own that runs none prints none of these. SCRIPT_MISSING <file>
+<line> <script> is a command that runs, through ${CLAUDE_SKILL_DIR} or from the repository root, a script that does not
+exist, so nothing it would print is compared.
 
 Runtime needs: in a skill source tree, tools derives what the skill needs through ejryan89-skill-core's
 runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capability> <evidence> for each: grant
@@ -779,8 +780,8 @@ SHELL_PRINT = re.compile(
 )
 # A PowerShell exit in a line of a script's statements, as powershell_views gives them, comments blanked and strings
 # masked: its keyword in any case, as PowerShell reads its keywords, where a statement starts, at the line's start or
-# after `;`, `{`, `}`, `$(`, `@(`, `&&`, or `||` (its `lead`, empty at the line's start), so neither an argument such
-# as `Write-Output exit 3`, nor part of a variable, a member, or a command's name, such as `$exit`, `$p.ExitCode`,
+# after `;`, `{`, `}`, `=`, `$(`, `@(`, `&&`, or `||` (its `lead`, empty at the line's start), so neither an argument
+# such as `Write-Output exit 3`, nor part of a variable, a member, or a command's name, such as `$exit`, `$p.ExitCode`,
 # `Stop-Exit`, or `Exit-PSSession`, nor a hashtable's key, as `@{ exit = 3 }`; and the `code` it takes after any blank,
 # a no-break space or a vertical tab included, up to a blank or the end of its statement, empty when it takes none.
 POWERSHELL_EXIT = re.compile(r"(?i)(?P<lead>^|[;{}=]|[$@]\(|&&|\|\|)\s*exit(?![\w-])(?!\s*=)\s*(?P<code>[^\s;}#)|]*)")
@@ -3465,12 +3466,12 @@ def exit_codes(
     tree: ast.Module, locate: exit_constants.Locate = no_modules, calls: CallTargets | None = None
 ) -> tuple[set[int], list[tuple[int, str]]]:
     """The literal codes a script exits with, and each exit whose code is an expression it cannot settle, by its line
-    and the expression as written: what a function annotated to return an int returns, and what an exit call or
-    SystemExit takes, read by ejryan89-skill-core's exit_calls as validation's exit tables read it: no code, or a
-    SystemExit raised as the class, exits 0, a message exits 1, a call Python refuses for its arguments, such as
-    `sys.exit(code=4)`, exits 1, and otherwise a number, a name a constant binds, or a call of the script's own
-    function, as ExitReading.literal reads it, with a constant read by ejryan89-skill-core's exit_constants as
-    validation's exit tables read it: an int literal, negative or not, bound at the module's top or in a module-level
+    and the expression as written: what an exit call or SystemExit takes, and what a function returns where an exit
+    call, SystemExit, or run_main reaches it, read by ejryan89-skill-core's exit_calls as validation's exit tables read
+    it: no code, or a SystemExit raised as the class, exits 0, a message exits 1, a call Python refuses for its
+    arguments, such as `sys.exit(code=4)`, exits 1, and otherwise a number, a name a constant binds, or a call of the
+    script's own function, as ExitReading.literal reads it, with a constant read by ejryan89-skill-core's exit_constants
+    as validation's exit tables read it: an int literal, negative or not, bound at the module's top or in a module-level
     block, annotated or not, or one an import names in a module `locate` finds. An expression no such reading settles is
     unread, never a code the script does not exit with, and so is a name a function binds itself, a local or a
     parameter, which no constant reading settles. A call is an exit call by the dotted name the module's imports
@@ -3676,11 +3677,12 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
     `powershell_views`: its status words and the lines it prints from its code, comments left out, and its exits from
     its statements, comments left out and strings masked. An exit is the exit keyword, in any case, as PowerShell
     reads its keywords, where a statement starts: at a line's start, unless the line before ends with a backtick or a
-    single pipe, which carry its statement on, where `||` and `&&` do not, or after `;`, `{`, `}`, `$(`, `@(`, `&&`,
-    or `||`; and a call that ends the process with a code, `[Environment]::Exit(<code>)`,
+    single pipe, which carry its statement on, where `||` and `&&` do not, or after `;`, `{`, `}`, `=`, `$(`, `@(`,
+    `&&`, or `||`; and a call that ends the process with a code, `[Environment]::Exit(<code>)`,
     `[System.Environment]::Exit(<code>)`, or `$host.SetShouldExit(<code>)`, anywhere in a statement. One given ASCII
     digits within the digit limit exits with them, and one given anything else is unread, by its line and its code
-    as written."""
+    as written. An exit inside an expanding string's `$(...)`, and an `Invoke-Expression` or `iex` argument, are
+    unread, by the line and the text as written, since only running them settles the code."""
     if suffix.casefold() != ".ps1":
         return bash_facts(text)
     facts = ScriptFacts()
