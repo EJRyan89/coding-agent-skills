@@ -1718,6 +1718,18 @@ class RecoveryBranchTests(RecoveryTestCase):
             "Original alpha", (self.skills_dir / "alpha.deploying-bak" / "SKILL.md").read_text(encoding="utf-8")
         )
 
+    def test_a_new_items_installed_copy_holding_what_its_hash_leaves_out_stops_rollback_alone(self) -> None:
+        # No replaced copy stands behind a new item, so its own step is the only one that can stop the rollback: kept
+        # and reported as reconciled, the run's copy would stay in the root with no journal and no manifest entry.
+        self.deployed(("alpha", "Alpha content"))
+        beta = self.skills_dir / "beta"
+        self.write(beta / "SKILL.md", "installed by the interrupted run\n")
+        journal_file = self.write_journal(self.RUN, install_entry("beta", hashing.hash_path(beta)))
+        (beta / "local.pyc").write_bytes(b"\x00user bytecode")
+        self.assert_rollback_stopped(journal_file, HOLDS_LEFT_OUT.replace("alpha", "beta").format("local.pyc"))
+        self.assertEqual(b"\x00user bytecode", (beta / "local.pyc").read_bytes())
+        self.assertEqual("installed by the interrupted run\n", (beta / "SKILL.md").read_text(encoding="utf-8"))
+
     def test_a_kept_installed_copy_is_rolled_back_once_what_its_hash_leaves_out_is_gone(self) -> None:
         # The stop is no dead end: once the user removes the file, the next deployment's recovery rolls the run back.
         self.assert_kept_holding_left_out("local.pyc", lambda alpha: (alpha / "local.pyc").write_bytes(b"\x00"))
