@@ -387,6 +387,27 @@ def test_a_missing_term_list_stops_the_run_before_any_profile(planted: dict[str,
     assert "{" not in stdout
 
 
+# A byte-order mark is no whitespace to str.strip, so a list of a mark alone would hold one term, U+FEFF, that matches
+# nothing, and a mark before a term would leave that term unmatched, as the release procedure's scan would too. The
+# probe refuses such a list rather than read it as the release scan does not.
+@pytest.mark.parametrize(
+    "data",
+    [b"\xef\xbb\xbf", b"\xef\xbb\xbf\r\n", b"\xef\xbb\xbfpython\nqzvterm\n"],
+    ids=["mark alone", "mark and CRLF", "mark before a term"],
+)
+def test_a_term_list_that_starts_with_a_byte_order_mark_stops_the_run(planted: dict[str, Path], data: bytes) -> None:
+    planted["terms"].write_bytes(data)
+
+    code, stdout, stderr = preview(planted)
+
+    terms = planted["terms"]
+    expected = (
+        f"FAILED the private-term list at {terms} starts with a byte-order mark, which the scan would read as part of"
+        " its first term; save it without one\n"
+    )
+    assert (code, stdout, stderr) == (1, expected, "")
+
+
 # A list holding no term is a scan that checks nothing, so it stops the run as a missing list does, and the profile is
 # never shown as though it had passed.
 @pytest.mark.parametrize("text", ["", "\n  \n\t\n"], ids=["empty", "blank lines"])

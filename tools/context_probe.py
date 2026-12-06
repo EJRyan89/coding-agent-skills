@@ -20,8 +20,9 @@ review's text, or a finding category the repository configured. docs/context-pro
 The private-term list, `~/.coding-agent-skills/private-terms.txt` unless `--terms` names another, holds one term per
 line, kept outside every repository. Each field's key and value is matched against every term as the release
 procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word. A list that is missing,
-cannot be read, or holds no term stops the run, since the scan never runs without a term to check, and so does
-anything but a regular file there, such as a folder or a FIFO, refused by its kind before anything opens it. A match
+cannot be read, or holds no term stops the run, since the scan never runs without a term to check, and so do one that
+starts with a byte-order mark, which would leave its first term unmatched, and anything but a regular file there, such
+as a folder or a FIFO, refused by its kind before anything opens it. A match
 prints `PRIVATE_TERM <field> key` or `PRIVATE_TERM <field> value`, naming the field by the keys above it that matched
 no term, never the term, then `STOPPED private term`, and nothing of the profile is printed or written.
 
@@ -103,6 +104,8 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 # The profile's own layout version, raised when a field changes meaning.
 SCHEMA = 1
 DEFAULT_TERMS = Path("~/.coding-agent-skills/private-terms.txt")
+# The byte-order mark an editor may write at the start of a UTF-8 file, as the text decoded from it begins.
+BYTE_ORDER_MARK = "\ufeff"
 # The most folders the walk lists, so a vast tree still ends; past it the walk reports the folder it stopped at.
 WALK_LIMIT = 50_000
 # The most bytes of one rule source read for its lines, headings, and fences; its size is counted whole.
@@ -371,8 +374,11 @@ def allowlisted(profile: Mapping[str, Any]) -> None:
 
 def read_terms(path: Path) -> list[str]:
     """The private terms, one a line, blank lines aside. A list that is missing or unreadable stops the run, and so
-    do a list holding no term, whose scan would check nothing, and anything but a regular file at `path`, such as a
-    folder or a FIFO, whose read would block until a writer came, refused by its kind before anything opens it."""
+    do a list holding no term, whose scan would check nothing; one that starts with a byte-order mark, which
+    `str.strip` keeps, so the mark would be read as part of the first term, or as a term of its own, and match
+    nothing, as the release procedure's scan would not match that term either; and anything but a regular file at
+    `path`, such as a folder or a FIFO, whose read would block until a writer came, refused by its kind before anything
+    opens it."""
     try:
         if not file_presence.is_present(path):
             raise ProbeError(f"no private-term list at {path}; the profile is never shown without its scan")
@@ -381,6 +387,11 @@ def read_terms(path: Path) -> list[str]:
         raise ProbeError(f"the private-term list at {path} is not a file") from None
     except (OSError, UnicodeDecodeError) as error:
         raise ProbeError(f"the private-term list at {path} cannot be read: {type(error).__name__}") from None
+    if text.startswith(BYTE_ORDER_MARK):
+        raise ProbeError(
+            f"the private-term list at {path} starts with a byte-order mark, which the scan would read as part of its"
+            " first term; save it without one"
+        )
     terms = [term for term in (line.strip() for line in text_lines(text)) if term]
     if not terms:
         raise ProbeError(f"the private-term list at {path} holds no term; the profile is never shown without its scan")

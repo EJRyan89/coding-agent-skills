@@ -39,7 +39,11 @@ Something there that is not a regular file, such as a folder, a FIFO, or a link 
 `FAILED the private-term list at <file> is not a file` before the probe opens it; a missing list or a link to nothing
 stops it as missing, and one that cannot be examined as unreadable. A list holding no term, empty or blank lines
 only, stops it with `FAILED the private-term list at <file> holds no term; the profile is never shown without its
-scan`, since a scan that checked nothing would pass the profile as one that matched nothing.
+scan`, since a scan that checked nothing would pass the profile as one that matched nothing. A list that starts with a
+byte-order mark, as Windows PowerShell 5.1's `Set-Content -Encoding UTF8` writes one, stops it with
+`FAILED the private-term list at <file> starts with a byte-order mark, which the scan would read as part of its first
+term; save it without one`: the mark would leave the first term unmatched, or be a term of its own that matches
+nothing. Save the list as UTF-8 without a byte-order mark.
 
 ## What a profile holds
 
@@ -109,8 +113,8 @@ written:
    procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word, so a term inside a longer
    word is not matched. A match prints `PRIVATE_TERM <field> key` or `PRIVATE_TERM <field> value`, naming the field by
    the keys above it that matched no term, so no line repeats a term, then `STOPPED private term`, and nothing of the
-   profile is printed or written. A list that is missing, cannot be read, or holds no term stops the run: the scan
-   never runs without a term to check.
+   profile is printed or written. A list that is missing, cannot be read, holds no term, or starts with a byte-order
+   mark stops the run: the scan never runs without a term to check, nor with a first term it would not match.
 3. **The preview.** `preview` prints the whole profile, and `write` writes only a profile whose digest you previewed.
 
 ## From profiles to a generic issue
