@@ -4,8 +4,9 @@ the reviewer judges each against the token's row in docs/design.md, in whatever 
     python -B token_mentions.py --source-root <snapshot>
 
 A review runs it as a specialists manifest's condition. Its environment names the pull request's unified diff in
-CODE_REVIEW_DIFF_FILE and the file to write in CODE_REVIEW_CONDITION_OUTPUT. It reads the diff alone, in any file, and
-nothing of the snapshot, which `--source-root` names only because every condition is given it.
+CODE_REVIEW_DIFF_FILE and the file to write in CODE_REVIEW_CONDITION_OUTPUT. It reads the diff, in any file, and of
+the snapshot `--source-root` names only the paths its manifest records leaving out, and those only when the diff holds
+a copy, below.
 
 Each run of a file's consecutive added lines is read as one text, so a sentence wrapped across comment lines is read
 whole, each character in Unicode's compatibility form, NFKC, and each format character, such as a soft hyphen or a
@@ -26,6 +27,19 @@ its own or forges a `MENTION` line, and a control, format, or bidirectional char
 right-to-left override, shows escaped for the reviewer to see. It writes at most MAX_MENTIONS of them, in diff
 order, while the file stays within MAX_FILE_BYTES, with an `OMITTED <n>` line for the rest.
 
+A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy
+block, holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch, where the
+checkout's diff gives every line of it as added. Reading the diff alone, it reads only those hunks, so it writes, before
+the mentions, `COPY <file> copied from <source>: its hunks hold only its changes against the source, so the lines it
+keeps were not read`, or `...: the diff gives no patch for it, so no line of it was read`, both paths JSON strings.
+The reviewer reads such a copy under the snapshot, which holds no path its manifest records leaving out, such as every
+path under `.claude/` as `agent-instruction` or a file past its size limit, so a copy at such a path gets `...: <how
+much the diff gives>, and the snapshot leaves it out (<reason>), so no line it keeps can be read`, or `no line of it`
+for a copy with no patch. A manifest that cannot be read, while the diff holds a copy, ends it with `FAILED
+MissingEvidence: ...`: an exclusion is never assumed. A COPY line opens the route as a mention does, counts toward
+MAX_FILE_BYTES and the OMITTED line, and the run prints `COPIES <found> given=<n>` before its MENTIONS line when there
+is one.
+
 A hunk header whose line number is not a whole number whole_number reads ends it with `FAILED ValueError: ...`.
 
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot is
@@ -34,8 +48,8 @@ not read, and gets a `REFUSED <path>: ...` line on stdout instead.
 Prints `MENTIONS <found> given=<n>`.
 
 Exit status:
-  0  it wrote at least one mention, which opens the route
-  1  no added line mentions the token, which closes the route
+  0  it wrote at least one mention or COPY line, which opens the route
+  1  no added line mentions the token and the diff copies no file, which closes the route
   2  a usage error or a last line FAILED <reason>, which fails the review
 """
 
@@ -59,6 +73,7 @@ from conditions import (
     read_files,
     refusal_line,
     run_condition,
+    snapshot_exclusions,
     unset_variables_line,
 )
 from console import run_main
@@ -194,21 +209,48 @@ def excerpt(mention: Mention) -> str:
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
-def render(found: list[Mention]) -> tuple[str, int]:
-    """The condition file and how many mentions it gives: each mention's line and its quoted text, in turn, while
-    MAX_MENTIONS and MAX_FILE_BYTES allow, then an OMITTED line for the rest."""
-    blocks: list[str] = []
-    size = 0
+def copies(files: list[FileDiff], excluded: dict[str, str]) -> list[str]:
+    """A COPY line for each file the diff copies, in diff order. A copy's hunks hold only its changes against its
+    source, where the checkout route gives every line of it as added, so the lines it keeps are not read here, and a
+    copy with no patch is not read at all; each says which, so a route never closes over lines no one read. A copy
+    `excluded` names, a path the snapshot leaves out with its reason, cannot be read under SOURCE_ROOT either, so
+    its line says so."""
+    found: list[str] = []
+    for file in files:
+        if file.copied_from is None:
+            continue
+        read = "its hunks hold only its changes against the source" if file.lines else "the diff gives no patch for it"
+        if file.path in excluded:
+            unread = "no line it keeps" if file.lines else "no line of it"
+            kept = f"{read}, and the snapshot leaves it out ({excluded[file.path]}), so {unread} can be read"
+        else:
+            kept = f"{read}, so {'the lines it keeps were not read' if file.lines else 'no line of it was read'}"
+        found.append(f"COPY {dumps(file.path)} copied from {dumps(file.copied_from)}: {kept}\n")
+    return found
+
+
+def render(found: list[Mention], copied: list[str] | None = None) -> tuple[str, int, int]:
+    """The condition file, how many mentions it gives, and how many COPY lines: each COPY line of `copied` first, then
+    each mention's line and its quoted text, in turn, while MAX_MENTIONS and MAX_FILE_BYTES allow, then an OMITTED
+    line counting the copies and mentions left out."""
+    entries = list(copied or [])
     for mention in found[:MAX_MENTIONS]:
         run = f"(added lines {mention.first}-{mention.last})"
-        block = f"MENTION {dumps(mention.path)}:{mention.line} {mention.what} {run}\nTEXT {dumps(excerpt(mention))}\n"
+        entries.append(
+            f"MENTION {dumps(mention.path)}:{mention.line} {mention.what} {run}\nTEXT {dumps(excerpt(mention))}\n"
+        )
+    blocks: list[str] = []
+    size = 0
+    for block in entries:
         if size + len(block.encode("utf-8")) > MAX_FILE_BYTES:
             break
         blocks.append(block)
         size += len(block.encode("utf-8"))
-    if len(found) > len(blocks):
-        blocks.append(f"OMITTED {len(found) - len(blocks)}\n")
-    return "".join(blocks), sum(block.startswith("MENTION ") for block in blocks)
+    left_out = len(found) + len(copied or []) - len(blocks)
+    if left_out:
+        blocks.append(f"OMITTED {left_out}\n")
+    given = sum(block.startswith("MENTION ") for block in blocks)
+    return "".join(blocks), given, sum(block.startswith("COPY ") for block in blocks)
 
 
 def _run() -> int:
@@ -223,11 +265,15 @@ def _run() -> int:
     files, refused = read_files(diff, arguments.source_root)
     for path in refused:
         print(refusal_line(path))
-    found = mentions(files)
-    if not found:
+    # The snapshot's recorded exclusions are read only when the diff holds a copy, the one entry they change.
+    held = any(file.copied_from is not None for file in files)
+    found, copied = mentions(files), copies(files, snapshot_exclusions(arguments.source_root) if held else {})
+    if not found and not copied:
         print("MENTIONS 0 given=0")
         return 1
-    written, given = render(found)
+    written, given, copies_given = render(found, copied)
+    if copied:
+        print(f"COPIES {len(copied)} given={copies_given}")
     print(f"MENTIONS {len(found)} given={given}")
     Path(os.environ[OUTPUT_VARIABLE]).write_bytes(written.encode("utf-8"))
     return 0

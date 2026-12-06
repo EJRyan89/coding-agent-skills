@@ -54,6 +54,16 @@ each one.
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot
 is neither read nor listed, and gets a `REFUSED <path>: ...` line on stdout instead.
 
+A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy block,
+holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch; the checkout's diff gives
+the same file as an added one. So a copy is read whole from the snapshot, every definition in it changed, and each entry
+for it adds `, copied from <source> and read whole, so a line outside its hunks is no added line` after its tests; a
+definition no hunk changes gives `added lines none in its hunks, hunk none` and its own lines in place of a hunk, and
+one a hunk only removes lines from gives `added lines none in its hunks` and that hunk. A copy the snapshot leaves out
+is never read, so its `EXCLUDED` entry adds `, copied from <source>, so they hold only its changes against it and no
+line it keeps`, or, with no hunk, `hunks none, copied from <source> with no patch, so no line of it is in the diff`, and
+no hunk after it.
+
 A changed script the snapshot leaves out by an exclusion its manifest records, as it leaves out every path under
 `.claude/` as `agent-instruction`, is never read, even where a file answers at its path, as the kept spelling of a
 `name-collision` does on a case-insensitive file system, so it gets an `EXCLUDED <file>: the snapshot leaves it out
@@ -199,6 +209,8 @@ class FileChange:
     removals: list[Removal] = field(default_factory=list)
     # each added head line in the run that directly follows a removed block, and the lines that block removed
     replaced: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    # a copy's source: its hunks, if it has any, are its changes against that source, not the lines it holds
+    copied_from: str | None = None
 
 
 @dataclass(frozen=True)
@@ -238,9 +250,10 @@ def read_diff(text: str, root: Path) -> tuple[list[FileChange], list[str]]:
     changes: list[FileChange] = []
     files, refused = read_files(text, root)
     for file in files:
-        if file.new is None or file.head is None or not file.lines:
+        # A copy GitHub gives no patch for has no lines, but is still a file the change adds, read whole below.
+        if file.new is None or file.head is None or not (file.lines or file.copied_from):
             continue
-        change = FileChange(file.new, file.head)
+        change = FileChange(file.new, file.head, copied_from=file.copied_from)
         for first, hunk_lines in _hunks(list(file.lines)):
             _read_hunk(change, first, hunk_lines)
         changes.append(change)
@@ -398,10 +411,11 @@ def _innermost(candidates: Iterable[Definition]) -> Definition | None:
 
 @dataclass
 class Changed:
-    """A changed definition's added head lines, and the hunk that first changes it."""
+    """A changed definition's added head lines, and the hunk that first changes it, or None for a copy's definition
+    no hunk changes, which is listed because the copy is read whole."""
 
     added: list[int]
-    hunk: Hunk
+    hunk: Hunk | None
 
 
 def changed_definitions(change: FileChange, definitions: list[Definition]) -> dict[Definition, Changed]:
@@ -726,11 +740,40 @@ def _excerpt(text: str) -> str:
 
 
 def excluded_entry(change: FileChange, reason: str) -> str:
-    """The block for a changed script the snapshot leaves out for `reason`, which the reviewer judges from the diff."""
-    headers = ", ".join(hunk.header for hunk in change.hunks)
+    """The block for a changed script the snapshot leaves out for `reason`, which the reviewer judges from the diff.
+    A copy's says its hunks hold only its changes against its source, or that it has none, so no line of it is read."""
+    headers = ", ".join(hunk.header for hunk in change.hunks) or "none"
+    copy = ""
+    if change.copied_from is not None and change.hunks:
+        copy = f", copied from {change.copied_from}, so they hold only its changes against it and no line it keeps"
+    elif change.copied_from is not None:
+        copy = f", copied from {change.copied_from} with no patch, so no line of it is in the diff"
+    first = f"\n{_excerpt(change.hunks[0].text)}" if change.hunks else ""
     return (
         f"EXCLUDED {change.path}: the snapshot leaves it out ({reason}), so no definition in it was read; review its "
-        f"hunks from the diff, hunks {headers}\n{_excerpt(change.hunks[0].text)}\n"
+        f"hunks from the diff, hunks {headers}{copy}{first}\n"
+    )
+
+
+def untested_entry(
+    change: FileChange, definition: Definition, found: Changed, related: str, unread: str, text: str
+) -> str:
+    """The block for a changed definition no test names, `related` its file's tests and `unread` what unread_part
+    adds. A copy's says it was read whole, so a line of it outside the copy's hunks, which hold only its changes
+    against its source, is no added line a finding could sit on; one no hunk changes gives the definition's own lines
+    from `text`, the head, in place of a hunk."""
+    copy = ""
+    if change.copied_from is not None:
+        copy = f", copied from {change.copied_from} and read whole, so a line outside its hunks is no added line"
+    added = "none in its hunks" if change.copied_from is not None and not found.added else _line_ranges(found.added)
+    if found.hunk is None:
+        header, shown = "none", "\n".join(text.split("\n")[definition.start - 1 : definition.end])
+    else:
+        header, shown = found.hunk.header, found.hunk.text
+    return (
+        f"UNTESTED {change.path}:{definition.line} {definition.kind} "
+        f"{f'{definition.owner}.' if definition.owner else ''}{definition.name}, added lines {added}, hunk {header}, "
+        f"tests of its file {related}{copy}{unread}\n{_excerpt(shown)}\n"
     )
 
 
@@ -777,6 +820,11 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
             blocks.append(f"UNPARSED {change.path}: {failed_line(error).removeprefix('FAILED ')}\n")
             continue
         changed = changed_definitions(change, definitions)
+        if change.copied_from is not None:
+            # The checkout route's diff gives a copy as an added file, every line added, so every definition it
+            # holds is changed; its hunks here hold only its changes against its source, so read it whole.
+            for definition in definitions:
+                changed.setdefault(definition, Changed([], None))
         lines = program_lines(text)
         imported = imported_names(parse_python(text)) if change.path.endswith(".py") else set()
         for definition in sorted(changed, key=lambda item: item.line):
@@ -785,13 +833,8 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
                 if calls:
                     blocks.append(converted_entry(change, definition, calls, tests.of_file(definition)))
                 continue
-            found, related = changed[definition], tests.of_file(definition)
-            blocks.append(
-                f"UNTESTED {change.path}:{definition.line} {definition.kind} "
-                f"{f'{definition.owner}.' if definition.owner else ''}{definition.name}, added lines "
-                f"{_line_ranges(found.added)}, hunk {found.hunk.header}, tests of its file "
-                f"{related}{unread_part(definition, unread)}\n{_excerpt(found.hunk.text)}\n"
-            )
+            related, left_out = tests.of_file(definition), unread_part(definition, unread)
+            blocks.append(untested_entry(change, definition, changed[definition], related, left_out, text))
     return blocks
 
 

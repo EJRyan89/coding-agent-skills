@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -210,6 +211,98 @@ class TokenMentionsTests(unittest.TestCase):
             'TEXT "GH_TOKEN: ${{ github.token }}"\n',
             written,
         )
+
+    def test_a_copy_is_named_as_read_only_in_its_hunks_before_the_mentions_and_opens_the_route(self) -> None:
+        # The files-API route writes a copied file as git's copy block, whose patch holds only its changes against its
+        # source, where the checkout route gives every line of it as added. The condition reads the diff alone, so it
+        # names each copy as read only in part, and one GitHub gave no patch for as not read, rather than closing.
+        moves = "copy from tools/a.py\ncopy to tools/b.py\n"
+        patched = (
+            "diff --git a/tools/a.py b/tools/b.py\n"
+            + moves
+            + "--- a/tools/a.py\n+++ b/tools/b.py\n@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3\n"
+        )
+        status, stdout, written = self.run_condition(patched)
+        self.assertEqual((0, "COPIES 1 given=1\nMENTIONS 0 given=0\n"), (status, stdout))
+        self.assertEqual(
+            'COPY "tools/b.py" copied from "tools/a.py": its hunks hold only its changes against the source, so the '
+            "lines it keeps were not read\n",
+            written,
+        )
+        unpatched = "diff --git a/tools/a.py b/tools/b.py\nsimilarity index 100%\n" + moves
+        mentioned = changed("docs/ci.md", 3, ["+Set GH_TOKEN in the job."])
+        status, stdout, written = self.run_condition(mentioned + unpatched)
+        self.assertEqual((0, "COPIES 1 given=1\nMENTIONS 1 given=1\n"), (status, stdout))
+        self.assertEqual(
+            'COPY "tools/b.py" copied from "tools/a.py": the diff gives no patch for it, so no line of it was read\n'
+            'MENTION "docs/ci.md":3 names GH_TOKEN (added lines 3-3)\nTEXT "Set GH_TOKEN in the job."\n',
+            written,
+        )
+
+    def test_a_copy_the_snapshot_leaves_out_is_named_as_one_no_line_of_which_can_be_read(self) -> None:
+        # The reviewer is sent to read a copy under SOURCE_ROOT, which holds no file the snapshot leaves out, such as
+        # every path under .claude/, so the COPY line names the exclusion and its reason instead.
+        excluded = {".claude/docs/b.md": "agent-instruction", "docs/big.md": "file-size-limit"}
+        (self.root / "source-snapshot.json").write_text(json.dumps({"excluded_paths": excluded}), encoding="utf-8")
+        unpatched = (
+            "diff --git a/.claude/docs/a.md b/.claude/docs/b.md\nsimilarity index 100%\n"
+            "copy from .claude/docs/a.md\ncopy to .claude/docs/b.md\n"
+        )
+        patched = (
+            "diff --git a/docs/a.md b/docs/big.md\ncopy from docs/a.md\ncopy to docs/big.md\n--- a/docs/a.md\n"
+            "+++ b/docs/big.md\n@@ -1,1 +1,1 @@\n-Old.\n+New.\n"
+        )
+        status, stdout, written = self.run_condition(unpatched + patched)
+        self.assertEqual((0, "COPIES 2 given=2\nMENTIONS 0 given=0\n"), (status, stdout))
+        self.assertEqual(
+            'COPY ".claude/docs/b.md" copied from ".claude/docs/a.md": the diff gives no patch for it, and the '
+            "snapshot leaves it out (agent-instruction), so no line of it can be read\n"
+            'COPY "docs/big.md" copied from "docs/a.md": its hunks hold only its changes against the source, and the '
+            "snapshot leaves it out (file-size-limit), so no line it keeps can be read\n",
+            written,
+        )
+
+    def test_a_copy_with_a_snapshot_manifest_that_cannot_be_read_fails_the_review(self) -> None:
+        # An exclusion is never assumed: a copy whose snapshot records its exclusions unreadably fails the review
+        # rather than sending the reviewer to a file that may not be there.
+        (self.root / "source-snapshot.json").write_text("{not json", encoding="utf-8")
+        copy = "diff --git a/docs/a.md b/docs/b.md\nsimilarity index 100%\ncopy from docs/a.md\ncopy to docs/b.md\n"
+        status, stdout, written = self.run_condition(copy)
+        self.assertEqual((2, ""), (status, written))
+        self.assertTrue(stdout.startswith("FAILED MissingEvidence: the snapshot's source-snapshot.json "), stdout)
+        # A diff with no copy reads nothing of the snapshot, so the same manifest closes the route as before.
+        self.assertEqual((1, "MENTIONS 0 given=0\n", ""), self.run_condition(changed("tools/a.py", 1, ["+x = 1"])))
+
+    def test_a_copy_s_added_lines_are_still_read_for_mentions(self) -> None:
+        diff = (
+            "diff --git a/docs/a.md b/docs/b.md\ncopy from docs/a.md\ncopy to docs/b.md\n--- a/docs/a.md\n"
+            "+++ b/docs/b.md\n@@ -1,1 +1,1 @@\n-Old.\n+Set GH_TOKEN in the job.\n"
+        )
+        self.assertEqual([("docs/b.md", 1, "names GH_TOKEN", 1, 1)], self.found(diff))
+
+    def test_copies_past_the_file_bound_are_counted_in_the_omitted_line(self) -> None:
+        name = "x" * 200
+        diff = "".join(
+            f"diff --git a/docs/{name}.md b/docs/{name}{index}.md\nsimilarity index 100%\ncopy from docs/{name}.md\n"
+            f"copy to docs/{name}{index}.md\n"
+            for index in range(token_mentions.MAX_FILE_BYTES // 400 + 5)
+        )
+        status, stdout, written = self.run_condition(diff)
+        self.assertEqual(0, status)
+        given = written.count("COPY ")
+        total = token_mentions.MAX_FILE_BYTES // 400 + 5
+        self.assertLess(given, total)
+        self.assertLessEqual(len(written.encode("utf-8")), token_mentions.MAX_FILE_BYTES + len("OMITTED 99\n"))
+        self.assertEqual(f"COPIES {total} given={given}\nMENTIONS 0 given=0\n", stdout)
+        self.assertTrue(written.endswith(f"OMITTED {total - given}\n"), written[-200:])
+
+    def test_entries_that_fill_the_file_bound_exactly_are_all_given(self) -> None:
+        first = "COPY " + "a" * 99 + "\n"
+        last = "COPY " + "b" * (token_mentions.MAX_FILE_BYTES - len(first) - len("COPY \n")) + "\n"
+        self.assertEqual((first + last, 0, 2), token_mentions.render([], [first, last]))
+        # One byte past the bound leaves the last entry out and counts it.
+        longer = last[:-1] + "b\n"
+        self.assertEqual((first + "OMITTED 1\n", 0, 1), token_mentions.render([], [first, longer]))
 
     def test_a_diff_that_mentions_no_token_closes_the_route_and_writes_nothing(self) -> None:
         status, stdout, written = self.run_condition(changed("tools/a.py", 1, ["+x = 1"]))
