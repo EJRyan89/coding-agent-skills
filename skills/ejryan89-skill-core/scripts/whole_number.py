@@ -33,10 +33,15 @@ def parse(text: str, *, limit: int = DIGIT_LIMIT) -> int | None:
 
 
 def read(text: str, refused: Exception, *, limit: int = DIGIT_LIMIT) -> int:
-    """The whole number `parse` reads in `text`, or `refused` raised where it reads none."""
+    """The whole number `parse` reads in `text`, or `refused` raised where it reads none. This frame lets go of
+    `refused` as it raises it, as nesting_depth.deeper does, so the error and the traceback that holds this frame
+    form no cycle that only the cyclic garbage collector frees."""
     number = parse(text, limit=limit)
     if number is None:
-        raise refused
+        try:
+            raise refused
+        finally:
+            del refused
     return number
 
 
@@ -58,7 +63,10 @@ def argument(minimum: int = 0, maximum: int | None = None) -> Callable[[str], in
         if negative:
             number = -number
         if number < minimum or (maximum is not None and number > maximum):
-            raise refused
+            try:
+                raise refused
+            finally:
+                del refused  # as read lets go of it
         return number
 
     return whole_number_argument
