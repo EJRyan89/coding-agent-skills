@@ -19,11 +19,12 @@ review's text, or a finding category the repository configured. docs/context-pro
 
 The private-term list, `~/.coding-agent-skills/private-terms.txt` unless `--terms` names another, holds one term per
 line, kept outside every repository. Each field's key and value is matched against every term as the release
-procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word. A list that is missing or
-cannot be read stops the run, since the scan never runs without one, and so does anything but a regular file there,
-such as a folder or a FIFO, refused by its kind before anything opens it. A match prints `PRIVATE_TERM <field> key` or
-`PRIVATE_TERM <field> value`, naming the field by the keys above it that matched no term, never the term, then
-`STOPPED private term`, and nothing of the profile is printed or written.
+procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word. A list that is missing,
+cannot be read, or holds no term stops the run, since the scan never runs without a term to check, and so do one that
+starts with a byte-order mark, which would leave its first term unmatched, and anything but a regular file there, such
+as a folder or a FIFO, refused by its kind before anything opens it. A match
+prints `PRIVATE_TERM <field> key` or `PRIVATE_TERM <field> value`, naming the field by the keys above it that matched
+no term, never the term, then `STOPPED private term`, and nothing of the profile is printed or written.
 
 No FAILED line quotes an error's text: a failure while the repository or the review records are read names the part
 and the error's class, a git that fails on the probe's own commit names the error's class and git's kind of failure,
@@ -32,13 +33,14 @@ run_main prints without the error's text. The only paths a FAILED line names are
 `--out`'s, which the user gives.
 
 The repository is read without running anything it holds: a walk of its files, the size and the Markdown structure of
-its rule sources, and the hook events its `.claude/settings.json` declares. The review archive and the flag store are
-the ones the code-review configuration names (`CODE_REVIEW_CONFIG` and `CODE_REVIEW_FLAGS` choose others), read for the
-configured repository whose checkout holds `<repository>`, as review-insights finds it, through `GitClient`. The
-profile records the commit of the checkout the probe runs from, read through git, only when that folder is the top of a
-checkout of its own whose commit holds this very `tools/context_probe.py`, and `unknown` otherwise, so a copy unpacked
-inside another repository, or at its top, never records that repository's commit; a git that fails there stops the
-run.
+its rule sources, each fixed name matched as a runtime's open finds it, and the hook events its
+`.claude/settings.json` declares, unless its `.claude` is another checkout, which the walk does not enter either. The
+review archive and the flag store are the ones the code-review configuration names (`CODE_REVIEW_CONFIG` and
+`CODE_REVIEW_FLAGS` choose others), read for the configured repository whose checkout holds `<repository>`, as
+review-insights finds it, through `GitClient`. The profile records the commit of the checkout the probe runs from,
+read through git, only when that folder is the top of a checkout of its own whose commit holds this very
+`tools/context_probe.py`, and `unknown` otherwise, so a copy unpacked inside another repository, or at its top, never
+records that repository's commit; a git that fails there stops the run.
 
 Exit status:
   0  preview: the profile and its DIGEST line; write: WROTE <file>
@@ -79,7 +81,7 @@ from git_client import GitClient, GitError
 from link_probe import is_link_or_junction
 from markdown_sections import document_headings, find_fences
 from path_containment import resolved_path
-from path_keys import path_key
+from path_keys import opens_as, path_key
 from review_archive import record_files
 from review_config import ConfigurationError, default_config_path, load_config
 from review_flags import FlagError, default_flags_path, load_store
@@ -102,6 +104,8 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 # The profile's own layout version, raised when a field changes meaning.
 SCHEMA = 1
 DEFAULT_TERMS = Path("~/.coding-agent-skills/private-terms.txt")
+# The byte-order mark an editor may write at the start of a UTF-8 file, as the text decoded from it begins.
+BYTE_ORDER_MARK = "\ufeff"
 # The most folders the walk lists, so a vast tree still ends; past it the walk reports the folder it stopped at.
 WALK_LIMIT = 50_000
 # The most bytes of one rule source read for its lines, headings, and fences; its size is counted whole.
@@ -370,8 +374,11 @@ def allowlisted(profile: Mapping[str, Any]) -> None:
 
 def read_terms(path: Path) -> list[str]:
     """The private terms, one a line, blank lines aside. A list that is missing or unreadable stops the run, and so
-    does anything but a regular file at `path`, such as a folder or a FIFO, whose read would block until a writer came,
-    refused by its kind before anything opens it."""
+    do a list holding no term, whose scan would check nothing; one that starts with a byte-order mark, which
+    `str.strip` keeps, so the mark would be read as part of the first term, or as a term of its own, and match
+    nothing, as the release procedure's scan would not match that term either; and anything but a regular file at
+    `path`, such as a folder or a FIFO, whose read would block until a writer came, refused by its kind before anything
+    opens it."""
     try:
         if not file_presence.is_present(path):
             raise ProbeError(f"no private-term list at {path}; the profile is never shown without its scan")
@@ -380,24 +387,30 @@ def read_terms(path: Path) -> list[str]:
         raise ProbeError(f"the private-term list at {path} is not a file") from None
     except (OSError, UnicodeDecodeError) as error:
         raise ProbeError(f"the private-term list at {path} cannot be read: {type(error).__name__}") from None
-    terms = [line.strip() for line in text_lines(text)]
-    return [term for term in terms if term]
-
-
-def _term_pattern(terms: Sequence[str]) -> re.Pattern[str] | None:
-    """One pattern matching any term as a whole word, ignoring case, as `git grep -i -w -F` does."""
+    if text.startswith(BYTE_ORDER_MARK):
+        raise ProbeError(
+            f"the private-term list at {path} starts with a byte-order mark, which the scan would read as part of its"
+            " first term; save it without one"
+        )
+    terms = [term for term in (line.strip() for line in text_lines(text)) if term]
     if not terms:
-        return None
+        raise ProbeError(f"the private-term list at {path} holds no term; the profile is never shown without its scan")
+    return terms
+
+
+def _term_pattern(terms: Sequence[str]) -> re.Pattern[str]:
+    """One pattern matching any term as a whole word, ignoring case, as `git grep -i -w -F` does. No term stops the
+    run: a scan that checked nothing would pass every profile as one that matched nothing."""
+    if not terms:
+        raise ProbeError("no private term to scan the profile against; the profile is never shown without its scan")
     alternatives = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
     return re.compile(rf"(?<![0-9A-Za-z_])(?:{alternatives})(?![0-9A-Za-z_])", re.IGNORECASE)
 
 
 def private_hits(profile: Mapping[str, Any], terms: Sequence[str]) -> list[str]:
     """`<field> key` or `<field> value` for each key or value holding a term. A field is named by the keys above it,
-    each of which matched no term, so no line repeats a term."""
+    each of which matched no term, so no line repeats a term. No term stops the run, as `_term_pattern` says."""
     pattern = _term_pattern(terms)
-    if pattern is None:
-        return []
     hits: list[str] = []
 
     def scan(value: object, place: str) -> None:
@@ -435,25 +448,62 @@ def regular_size(path: Path) -> int | None:
     return status.st_size if stat.S_ISREG(status.st_mode) else None
 
 
-def rule_source(parts: tuple[str, ...]) -> str | None:
-    """The rule source a file is, by its path below the repository, or None."""
+# The rule sources a runtime opens by a fixed path below the repository, or by a fixed name in any folder, by key.
+RULE_PATHS: dict[tuple[str, ...], str] = {
+    (".claude", "settings.json"): "claude-settings",
+    (".mcp.json",): "mcp",
+    (".github", "copilot-instructions.md"): "copilot-instructions",
+}
+RULE_NAMES: dict[str, str] = {
+    "CLAUDE.md": "CLAUDE.md",
+    "CLAUDE.local.md": "CLAUDE.md",
+    "AGENTS.md": "AGENTS.md",
+    "AGENTS.override.md": "AGENTS.md",
+}
+# The skills folders, by the folder above `skills`, each holding a skill's SKILL.md one folder down.
+SKILL_FOLDERS: dict[str, str] = {".claude": "claude-skills", ".agents": "agents-skills", ".github": "github-skills"}
+
+
+def opened_as(root: Path, parts: Sequence[str], names: Sequence[str]) -> bool:
+    """Whether `parts`, a path below `root`, is the one a runtime reaches opening `names` there, part by part: each
+    part the entry its folder gives when that name is opened in it, as `path_keys.opens_as` asks the folder, so a part
+    spelled in another case is that name only where its folder folds case."""
+    if len(parts) != len(names):
+        return False
+    path = root
+    for part, name in zip(parts, names, strict=True):
+        path = path / part
+        if not opens_as(path, name):
+            return False
+    return True
+
+
+def rule_source(root: Path, parts: tuple[str, ...]) -> str | None:
+    """The rule source a file is, by its path below the repository `root`, or None. A fixed name a runtime opens is
+    matched as the runtime's open finds it (`opened_as`), so a spelling in another case counts only where its folder
+    folds case; a suffix is matched as written."""
     name = parts[-1]
-    if name in ("CLAUDE.md", "CLAUDE.local.md"):
-        return "CLAUDE.md"
-    if name in ("AGENTS.md", "AGENTS.override.md"):
-        return "AGENTS.md"
-    if parts == (".claude", "settings.json"):
-        return "claude-settings"
-    if parts == (".mcp.json",):
-        return "mcp"
-    if parts == (".github", "copilot-instructions.md"):
-        return "copilot-instructions"
-    if parts[:2] == (".github", "instructions") and name.endswith(".instructions.md"):
+    path = root.joinpath(*parts)
+    for fixed, source in RULE_NAMES.items():
+        if opens_as(path, fixed):
+            return source
+    for fixed_path, source in RULE_PATHS.items():
+        if opened_as(root, parts, fixed_path):
+            return source
+    if (
+        len(parts) >= 3
+        and opened_as(root, parts[:2], (".github", "instructions"))
+        and name.endswith(".instructions.md")
+    ):
         return "copilot-path-instructions"
-    if len(parts) == 4 and parts[1] == "skills" and name == "SKILL.md":
-        return {".claude": "claude-skills", ".agents": "agents-skills", ".github": "github-skills"}.get(parts[0])
+    if len(parts) == 4 and opens_as(path, "SKILL.md"):
+        for folder, source in SKILL_FOLDERS.items():
+            if opened_as(root, parts[:2], (folder, "skills")):
+                return source
     if len(parts) >= 3 and name.endswith(".md"):
-        return RULE_FOLDERS.get(parts[:2])
+        for folders, source in RULE_FOLDERS.items():
+            if opened_as(root, parts[:2], folders):
+                return source
     return None
 
 
@@ -518,7 +568,7 @@ def walk_shape(root: Path) -> Shape:
         system = build_system(parts)
         if system is not None:
             shape.build_systems[system] += 1
-        source = rule_source(parts)
+        source = rule_source(root, parts)
         if source is not None:
             measure_rule_source(path, shape.rule_sources.setdefault(source, Counter()))
     return shape
@@ -528,8 +578,10 @@ def hook_counts(root: Path) -> dict[str, Any]:
     """The hook events `.claude/settings.json` declares, each by its name when Claude Code documents it, else as
     `other`, and the handlers they hold; no matcher, command, or condition. Settings reached through a link, the
     `.claude` folder's or their own, wherever it leads, are counted as unread, as the walk leaves them out of the rule
-    sources, so no link is followed out of the tree; so are settings that cannot be read, are no JSON object, or hold a
-    `hooks` that is no object, never as holding no hooks."""
+    sources, so no link is followed out of the tree; so are settings in a `.claude` folder that is another checkout,
+    holding a `.git` entry as `folder_walk` finds one, which the walk reports as `nested-checkout` and does not enter,
+    and in one that cannot be listed, and settings that cannot be read, are no JSON object, or hold a `hooks` that is
+    no object, never as holding no hooks."""
     folder = root / ".claude"
     settings = folder / "settings.json"
     try:
@@ -538,6 +590,8 @@ def hook_counts(root: Path) -> dict[str, Any]:
                 return {}
             if is_link_or_junction(place):
                 return {"unread": 1}
+        if any(folder_walk.is_checkout_marker(entry.name, folder) for entry in folder.iterdir()):
+            return {"unread": 1}
         if regular_size(settings) is None:
             return {"unread": 1}
         data = json_reader.read_file(settings)
