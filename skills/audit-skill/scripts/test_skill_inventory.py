@@ -8238,6 +8238,12 @@ THREE = "import sys\ndef three():\n    sys.exit(3)\ndef ok():\n    return 1\n"
             id="a module-level display of a function that exits with nothing",
         ),
         pytest.param(
+            "import sys\ndef deco(f):\n    sys.exit(5)\n@deco\ndef go():\n    pass\n",
+            "import errs\nerrs.go()\n",
+            ({0, 5}, []),
+            id="a decorator of its own that exits, read as a call of it, not as a reference kept away",
+        ),
+        pytest.param(
             THREE + "def go(f=three):\n    pass\n",
             "import errs\nerrs.go()\n",
             ({0}, [(2, "errs.go")]),
