@@ -5900,6 +5900,103 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             claude_code_rows({"CLAUDE.md": "> quote\n> ~~~ @x.md\n"}),
         )
 
+    def _assert_imports(self, cases: dict[str, tuple[list[str], list[str]]]) -> None:
+        """Each text's imports, as loaded and as on code lines Claude Code's lexer may read as text, none in HTML."""
+        for text, (loaded, unsure) in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(loaded, [], unsure), audit.read_claude_imports(text))
+
+    def test_a_line_is_read_raw_exactly_where_claude_code_keeps_it_in_a_list_item(self) -> None:
+        # Each is checked against Claude Code's own lexer: a list item after HTML that resumes, and a line a heading or
+        # a fence ends the item before, or a tab item keeps after a quote's markers alone.
+        self._assert_imports(
+            {
+                "<pre>\nx\n</pre>\n2. Run `cat @x.md` now\n<pre>\n": (["x.md`"], []),
+                "- Install.\n# H\nThen run `cat @x.md` now\n": ([], []),
+                "- Install.\n```\nx\n```\nThen run `cat @x.md` now\n": ([], []),
+                "-\tInstall the tools.\n>\n\n  Then run `cat @x.md`.\n": (["x.md`."], []),
+            }
+        )
+        # The broad reading audit-policy.md states, which names more than Claude Code loads: a blockquote's line a list
+        # item holds is read raw, the > dropped, and so is a line after a tab item's.
+        self._assert_imports(
+            {
+                "- >@x.md`a`\n": (["x.md", "x.md`a`"], []),
+                "-\n-\t\nRun `cat @x.md` now\n": (["x.md`"], []),
+            }
+        )
+
+    def test_a_setext_heading_s_text_starts_where_claude_code_starts_it(self) -> None:
+        # A setext heading's text runs up from its underline to a blank line, a heading, or the line a marker opens,
+        # and an underline in a quote, a tab item, or less indented than the text is none; each as Claude Code reads it.
+        self._assert_imports(
+            {
+                "- Run `cat @x.md` now\n>\n\t-\n": (["x.md`"], []),
+                "- Use `cat @x.md` here\n  and more\n  ---\n": ([], []),
+                "- Run `cat @x.md` now\n\nd\n> -\n": (["x.md`"], []),
+                "- # H\nUse `cat @x.md` here\n===\n": ([], []),
+                "- Run `cat @x.md` now\ne\n\t=\n": ([], []),
+                "-\tRun `cat @x.md` now\n-\t\n*\n    -\n": (["x.md`"], []),
+                "2. # H\n1.\t# H `cat @x.md`\n": ([], []),
+                "\n- Run `cat @x.md` now\n  -\n": ([], []),
+                "\n1. Run `cat @x.md` now\n-\n": (["x.md`"], []),
+                "1) `` Run `cat @x.md` now\n>\n -\n": (["x.md`"], []),
+                "`` ``\n>=\n2. Run `cat @x.md` now\n": (["x.md`"], []),
+            }
+        )
+        # The broad reading audit-policy.md states: an === at a line's start after a list item's line is no underline
+        # of it, so the line is read raw where Claude Code reads a heading.
+        self._assert_imports({"\n- a\nUse `cat @x.md` here\n===\n": (["x.md`"], [])})
+
+    def test_a_code_span_pairs_across_exactly_the_runs_claude_code_may_read_as_one_paragraph(self) -> None:
+        # The spans pair across a run's lines, which a heading, a fence-like line, or a list item ends and a code line
+        # Claude Code's lexer may read as text joins; each as Claude Code reads it.
+        self._assert_imports(
+            {
+                "`a\n`@x.md`\n# `b\n": (["x.md`"], []),
+                "`\n\t# `@x.md\n": (["x.md"], []),
+                "`\n    # `@x.md\n": (["x.md"], []),
+                "`a\n- Run `cat @x.md` now\n> -\n": (["x.md`"], []),
+                "Use `a\n\x0b```` `@b.md\n-\t`@d.md\n": (["b.md"], []),
+                "Use `a\nX```` `@b.md\n-\t`@d.md\n": (["b.md"], []),
+                "    ``` `\nb` @q.md `c\n": ([], []),
+                "`\n`@x.md`\n`\n- `\n": (["x.md"], []),
+                "`\n>~~~`@x.md`\n`\n": ([], ["x.md"]),
+                "`\n`@x.md`\n`\n```": (["x.md"], []),
+            }
+        )
+
+    def test_a_code_block_is_unsure_exactly_when_a_neighbour_or_the_file_s_end_makes_it_so(self) -> None:
+        # A code block's import is set apart when a line of it or of the stretch around it up to a blank line is a
+        # quote's, holds a tab, or is a marker alone, or the file ends on it unended; otherwise it is code to both.
+        self._assert_imports(
+            {
+                "Text\n~~~ @x.md\r": ([], []),
+                "*\n`\n``` @x.md\n": ([], ["x.md"]),
+                "\n> q\nText\n~~~ @x.md\n~~~\n": ([], ["x.md"]),
+                "    @x.md\n>": ([], ["x.md"]),
+                "    @x.md\nText\n\t`": ([], ["x.md"]),
+                "`\n\n1.\t``` @x.md\na": ([], ["x.md"]),
+                "    @x.md\nText\n\n>": ([], []),
+                "- ~~~ @x.md\n\n- Text\n> q\n": ([], ["x.md"]),
+                "\n\t`\n\n~~~ @x.md\n": ([], []),
+                "\t@x.md\n\n": ([], ["x.md"]),
+                "\n    @x.md\n>": ([], ["x.md"]),
+                "``` @x.md\n```\n1.": ([], ["x.md"]),
+                "\n2. ``` @x.md\n>": ([], ["x.md"]),
+                "Run `cat @x.md` now\n~~~": ([], []),
+                "\tText\nRun `cat @x.md` now\n": ([], []),
+                "    @x.md\n": ([], []),
+                "---\n    @x.md\n": ([], []),
+            }
+        )
+
+    def test_the_unsure_code_finding_names_each_import_separated_by_a_comma(self) -> None:
+        messages = [row[3] for row in claude_code_rows({"CLAUDE.md": "> quote\n> ~~~ @x.md @y.md\n"})]
+        self.assertTrue(
+            any(message.startswith("Holds @x.md, @y.md on a line read as code") for message in messages), messages
+        )
+
     def test_a_long_file_of_code_blocks_and_imports_is_read_in_linear_time(self) -> None:
         # Each code block's neighbours, and each setext underline's text, were once read anew for every block or
         # underline, so four times the lines took about sixteen times as long. A ratio, not a bound, since runners
