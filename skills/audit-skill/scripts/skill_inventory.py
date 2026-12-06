@@ -3120,7 +3120,9 @@ class NameScopes:
     binds is a builtin or none, or one a star import of the module's own scope may bind. A definition's decorators,
     defaults, and annotations, a class's bases and keywords, and a comprehension's first iterable run in the scope
     around it. Stated limit: a type parameter is read as a name of the definition's own scope, never of the annotation
-    scope Python gives it, so a class's methods do not see it."""
+    scope Python gives it, so a class's methods do not see it; and a `type` statement's value is read as running in the
+    scope around it, though Python runs it only when the alias's value is asked for, with its type parameters binding
+    nothing there."""
 
     def __init__(self, tree: ast.Module) -> None:
         self.module = tree
@@ -3556,11 +3558,15 @@ class CallTargets:
         """What a dotted name an import gives is, as `placement` reads it, read once a name: the longest leading
         part of it `classes` finds is the module, and the name after it what the module holds; an attribute of
         that, such as a method, is NO_EXIT when the name it is an attribute of is a function or a value that is no
-        exit, and UNPLACED when it is a class, whose attribute may be a class it holds, or may be anything else."""
+        exit, and UNPLACED when it is a class, whose attribute may be a class it holds, or may be anything else. A
+        name no leading part of which `classes` finds is NO_EXIT in a module of Python's own, unless the scan finds a
+        module of the scripts by its first part, which Python finds first, and UNPLACED anywhere else, a module the
+        scan finds named alone, as `import code` gives, among them, since an attribute of it may be a class."""
         if dotted in self.placed:
             return self.placed[dotted]
         parts = dotted.split(".")
-        status = NO_EXIT if parts[0] in STANDARD_MODULES else UNPLACED
+        standard = parts[0] in STANDARD_MODULES and self.classes(parts[0]) is None  # Python finds the script's first
+        status = NO_EXIT if standard else UNPLACED
         for index in range(len(parts) - 1, 0, -1):
             names = self.classes(".".join(parts[:index]))
             if names is not None:
@@ -4320,7 +4326,8 @@ def exit_codes(
     those `__all__` lists or, without one, those without a leading underscore; a builtin rebound through the builtins
     module, as `builtins.exit = print`, is read as the builtin; and an exit a module runs when it is imported is read
     in that module, not in each script that imports it. A module of a cycle of imports reads each module of its cycle
-    as not found, as read_modules reads a cycle, so a class it names from one, and a class below that, is unread."""
+    as withheld, holding UNPLACED by every name, as read_modules reads a cycle, so a class it names from one, and a
+    class below that, is unread, a module named as one of Python's own among them."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []
@@ -4770,13 +4777,25 @@ def module_path[T](path: Path, folders: list[Path], modules: dict[Path, T], dott
 
 @dataclass
 class ClassReads:
-    """What class_locator has read, shared by every script of one scan, over the scan's one set of trees: each module's
-    names, by its path; the modules each module may import, as `imported_modules` reads them; and, by the name of
-    each folder above a tree's path, that path and the dotted name of the module it is below that folder."""
+    """What class_locator has read, shared by every script of one scan, over the scan's one set of trees and folders:
+    each module's names, by its path; the modules each module may import, as `imported_modules` reads them; what
+    module_path finds by each folder a script is in and each dotted name; and each tree's path below a folder that
+    holds a tree, with the dotted name of what it is below that folder, by each leading part of that name."""
 
     found: dict[Path, dict[str, str]] = field(default_factory=dict)
     imports: dict[Path, frozenset[Path]] = field(default_factory=dict)
-    under: dict[str, list[tuple[Path, tuple[str, ...]]]] = field(default_factory=dict)
+    paths: dict[tuple[Path, str], Path | None] = field(default_factory=dict)
+    under: dict[str, list[tuple[Path, tuple[str, ...]]]] | None = None
+
+
+def located(
+    path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads, dotted: str
+) -> Path | None:
+    """What module_path finds for a script at `path` by a dotted name, read once a folder and name a scan."""
+    key = (path.parent, dotted)
+    if key not in reads.paths:
+        reads.paths[key] = module_path(path, folders, trees, dotted)
+    return reads.paths[key]
 
 
 def class_locator(path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> ClassLocate:
@@ -4784,12 +4803,9 @@ def class_locator(path: Path, folders: list[Path], trees: dict[Path, ast.Module]
     reads it, among the scripts the audit read, found as module_locator finds a module, read as `read_modules` reads
     it and kept in `reads` for every script, so each module is read once a scan and reads the same whichever script
     the scan reads first."""
-    asked: dict[str, Path | None] = {}
 
     def locate(dotted: str) -> dict[str, str] | None:
-        if dotted not in asked:
-            asked[dotted] = module_path(path, folders, trees, dotted)
-        found = asked[dotted]
+        found = located(path, folders, trees, reads, dotted)
         if found is None:
             return None
         if found not in reads.found:
@@ -4804,8 +4820,8 @@ def read_modules(start: Path, folders: list[Path], trees: dict[Path, ast.Module]
     reads them, that `reads` does not yet hold. Tarjan's reading of strongly connected components, with a stack of its
     own, so a chain of imports of any length takes no recursion, finishes each cycle of imports after every module it
     imports from outside it; each module of a cycle, or a module alone, is then read once, with each module of its
-    cycle, itself included, and each module it was not read as importing as not found, and every other module it
-    imports as kept."""
+    cycle, itself included, and each module it was not read as importing as withheld, holding UNPLACED by every name,
+    as `kept_locator` reads it, and every other module it imports as kept."""
     number: dict[Path, int] = {start: 0}
     low = {start: 0}
     stack = [start]
@@ -4843,15 +4859,15 @@ def kept_locator(
     path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads, kept: frozenset[Path]
 ) -> ClassLocate:
     """Find, for a module `read_modules` reads, what each module it asks for holds, as class_locator does, among the
-    modules `kept` names alone, which `reads` already holds: any other, one of its own cycle of imports among them,
-    is not found."""
-    asked: dict[str, Path | None] = {}
+    modules `kept` names alone, which `reads` already holds: any other module the scan finds, one of its own cycle of
+    imports among them, holds UNPLACED by every name and through a star import, and one it does not find is not
+    found."""
 
     def locate(dotted: str) -> dict[str, str] | None:
-        if dotted not in asked:
-            asked[dotted] = module_path(path, folders, trees, dotted)
-        found = asked[dotted]
-        return reads.found[found] if found in kept else None
+        found = located(path, folders, trees, reads, dotted)
+        if found is None:
+            return None
+        return reads.found[found] if found in kept else {STAR: UNPLACED}
 
     return locate
 
@@ -4863,22 +4879,28 @@ def imported_modules(
     for each dotted name an absolute import names or binds, anywhere in the module, a module a star import names
     among them, the module each of its leading parts names, and each module below the whole name, at any remove,
     each as module_path finds it, since an attribute of what an import binds, as `errs.sub.Usage`, may name a module
-    below it. A module below the name is one of `trees` below a folder named as the name's last part, the dotted name
-    of what it is below that folder added to the name."""
+    below it. A module below the name is one of `trees` below a folder that holds one of `trees`, as the folders
+    module_path searches each hold the module it is asked from or one of ejryan89-skill-core's, whose dotted name
+    below that folder starts with the whole name."""
     if module in reads.imports:
         return reads.imports[module]
-    if not reads.under:
+    if reads.under is None:
+        reads.under = {}
+        holding = {each.parent for each in trees}
         for each in trees:
             steps = (each.parent if each.name == "__init__.py" else each.with_suffix("")).parts
-            for index in range(len(steps) - 1):
-                reads.under.setdefault(steps[index], []).append((each, steps[index + 1 :]))
+            for index in range(len(steps) - 2):
+                if Path(*steps[: index + 1]) in holding:
+                    below = steps[index + 1 :]
+                    for cut in range(1, len(below)):
+                        reads.under.setdefault(".".join(below[:cut]), []).append((each, below[cut:]))
     found: set[Path] = set()
     for statement in module_imports(trees[module]):
         for dotted in {statement.module, *(target.removesuffix(".*") for _, target in statement.bindings)}:
             parts = dotted.split(".")
             names = [".".join(parts[:index]) for index in range(1, len(parts) + 1)]
-            names += [".".join((*parts, *below)) for _, below in reads.under.get(parts[-1], [])]
-            found.update(each for each in (module_path(module, folders, trees, name) for name in names) if each)
+            names += [".".join((dotted, *below)) for _, below in reads.under.get(dotted, [])]
+            found.update(each for each in (located(module, folders, trees, reads, name) for name in names) if each)
     reads.imports[module] = frozenset(found)
     return reads.imports[module]
 

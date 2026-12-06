@@ -7172,6 +7172,17 @@ def test_a_cycle_of_names_each_called_takes_time_in_proportion_to_it() -> None:
             (set(), [(3, "code")]),
             id="a function its scope binds again",
         ),
+        pytest.param(
+            "import sys\nleave = sys.exit\ndef run[leave]():\n    leave(3)\n",
+            (set(), []),
+            id="a function's type parameter hiding the module's",
+        ),
+        pytest.param(
+            "import sys\nleave = sys.exit\nclass Run[leave]:\n    leave(3)\n",
+            (set(), []),
+            id="a class's type parameter hiding the module's",
+        ),
+        pytest.param("type exit = int\nexit(3)\n", (set(), [(2, "exit")]), id="a type statement binding exit"),
     ],
 )
 def test_a_name_reads_its_own_scope_s_bindings_and_one_bound_more_than_once_is_unread(
@@ -7392,6 +7403,24 @@ def classes_of(modules: dict[str, str]) -> skill_inventory.ClassLocate:
             "from errors import Usage\nraise Usage(3)\n",
             ({0, 3}, []),
             id="below one a module below an import holds",
+        ),
+        pytest.param(
+            {"m": "from platform import Usage\n", "platform": "import m\nclass Usage(SystemExit):\n    pass\n"},
+            "from m import Usage\nraise Usage(3)\n",
+            ({0}, [(2, "Usage")]),
+            id="one a module of a cycle named as one of Python's own holds",
+        ),
+        pytest.param(
+            {"m": "import code\n", "code": "class Usage(SystemExit):\n    pass\n"},
+            "from m import code\nraise code.Usage(3)\n",
+            ({0}, [(2, "code.Usage")]),
+            id="an attribute of a module named as one of Python's own a module re-exports",
+        ),
+        pytest.param(
+            {"m": "import code\n"},
+            "from m import code\nraise code.Usage(3)\n",
+            ({0}, []),
+            id="an attribute of a module of Python's own a module re-exports",
         ),
     ],
 )
@@ -7685,6 +7714,25 @@ def test_a_chain_of_imports_longer_than_python_recurses_is_read() -> None:
     modules[f"m{count - 1}"] = f"class C{count - 1}(SystemExit):\n    pass\n"
     facts = skill_inventory.python_facts("from m0 import C0\nraise C0(3)\n", classes=classes_of(modules))
     assert (facts.codes, facts.unread) == ({0, 3}, [])
+
+
+def test_modules_that_import_the_name_of_the_folder_above_them_are_read_in_proportion_to_them() -> None:
+    # Each folder above a script was read as one an import might name a module below, so a module importing the name of
+    # a folder above the scripts looked for every script below it: in proportion to the square of the modules.
+    def modules(count: int) -> dict[Path, ast.Module]:
+        return {
+            skill_inventory.opened_path(Path(f"/m/m{index}.py")): ast.parse(
+                f"from m import Thing\nclass C{index}(SystemExit):\n    pass\n"
+            )
+            for index in range(count)
+        }
+
+    def read(trees: dict[Path, ast.Module]) -> list[dict[str, str] | None]:
+        locate = skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
+        return [locate(f"m{index}") for index in range(len(trees))]
+
+    assert read(modules(2))[0] == {"Thing": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT}
+    assert_time_in_proportion(read, modules(40), modules(320), 8**1.5)
 
 
 def test_each_module_of_a_cycle_of_imports_is_read_once_a_scan() -> None:
