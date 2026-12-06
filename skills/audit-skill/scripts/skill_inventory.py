@@ -4331,7 +4331,9 @@ def exit_codes(
     class below that, is unread, a module named as one of Python's own among them. A module below a folder named as one
     of Python's own, as `os/path.py`, or a module so named, as `os.py`, is read as the scan's, though Python finds its
     own `os`, which it imports before the script runs, or a package of its own, as `json`, where the folder holds no
-    `__init__.py`, first."""
+    `__init__.py`, first. A compiled module beside a script named as one of Python's own, as `json.pyc` or an extension
+    module, is read as Python's own. An attribute of a package naming a module below it is read as that module, though
+    Python binds it only once something imports it."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []
