@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import atexit
+import shutil
 import stat
 import subprocess
 import sys
@@ -44,6 +45,7 @@ from fault_check import (
     placed,
     reached_at,
     read_as_absent,
+    restored,
     run_entry,
     run_ids,
     stopped_part_way,
@@ -67,6 +69,7 @@ from fault_table import (
     UNREADABLE,
     Driver,
     Fixture,
+    git_environment,
 )
 
 ENTRIES = {entry.name: entry for entry in exit_tables.entry_points(REPOSITORY)}
@@ -702,6 +705,107 @@ def test_the_shared_checkout_is_removed_at_exit_read_only_git_objects_included(m
     # The exit handler removes the whole copy, though Windows refuses a bare rmtree of a read-only file.
     function(*args)
     assert not root.parent.exists()
+
+
+def test_the_shared_checkout_commits_every_file_it_copies_one_an_ignore_rule_names_included(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A tracked file an ignore rule names is one a commit could hold, and restored removes every file the commit lacks.
+    (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (tmp_path / "kept.log").write_text("tracked\n", encoding="utf-8")
+    monkeypatch.setattr(fault_check, "REPOSITORY", tmp_path)
+    monkeypatch.setattr(fault_check, "repository_files", lambda root: [root / ".gitignore", root / "kept.log"])
+    registered: list[Any] = []
+    monkeypatch.setattr(atexit, "register", lambda function, *args: registered.append((function, args)))
+    root = fault_check.shared_checkout.__wrapped__()
+    listed = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True).stdout
+    [(function, args)] = registered
+    function(*args)
+    assert listed.splitlines() == [".gitignore", "kept.log"]
+
+
+def checkout_copy(tmp_path: Path) -> Fixture:
+    """A fixture whose checkout copy is a repository of its own, one commit on main with an ignore rule."""
+    fixture = fault_check.fixture_for(tmp_path, tmp_path / "checkout")
+    fixture.repository({"README.md": "# Fixture\n", ".gitignore": "*.log\n"}, folder=fixture.checkout)
+    return fixture
+
+
+def copy_state(fixture: Fixture) -> tuple[dict[str, bytes | None], str]:
+    """Everything a later run could read of a checkout copy: every entry but its objects and its index by its bytes,
+    and what the index holds, without the stat of each file it records, which a checkout refreshes."""
+    objects = (fixture.checkout / ".git" / "objects").as_posix()
+    index = (fixture.checkout / ".git" / "index").as_posix()
+    entries = {
+        name: content
+        for name, content in fault_check.tree(fixture.checkout).items()
+        if name != index and name != objects and not name.startswith(f"{objects}/")
+    }
+    staged = subprocess.run(
+        ["git", "ls-files", "--stage"],
+        cwd=fixture.checkout,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=git_environment(fixture),
+    ).stdout
+    return entries, staged
+
+
+def test_restored_puts_back_every_change_a_prepare_or_a_run_makes_in_the_checkout_copy(tmp_path: Path) -> None:
+    fixture = checkout_copy(tmp_path)
+    copy, git_folder = fixture.checkout, fixture.checkout / ".git"
+    before = copy_state(fixture)
+    with restored(fixture, True):
+        fixture.git("tag", "-f", "v0.0.1", folder=copy)
+        fixture.git("config", "fixture.value", "set by a run", folder=copy)
+        fixture.git("checkout", "-q", "-b", "side", folder=copy)
+        (copy / "README.md").write_text("# Changed\n", encoding="utf-8")
+        fixture.git("commit", "-qam", "side", folder=copy)
+        (copy / "README.md").write_text("# Changed again\n", encoding="utf-8")
+        (copy / "run.log").write_text("ignored\n", encoding="utf-8")
+        (copy / "new" / "file.txt").parent.mkdir()
+        (copy / "new" / "file.txt").write_text("untracked\n", encoding="utf-8")
+        (git_folder / "hooks" / "post-checkout").write_text("#!/bin/sh\n", encoding="utf-8")
+        # A file of the git folder put in a folder's place, and a folder in a file's.
+        (git_folder / "description").unlink()
+        (git_folder / "description" / "inner").parent.mkdir()
+        (git_folder / "description" / "inner").write_bytes(b"")
+        shutil.rmtree(git_folder / "info")
+        (git_folder / "info").write_bytes(b"")
+        assert copy_state(fixture) != before
+    assert copy_state(fixture) == before
+
+
+def test_restored_leaves_a_checkout_copy_a_driver_does_not_run_from_as_it_is(tmp_path: Path) -> None:
+    fixture = checkout_copy(tmp_path)
+    with restored(fixture, False):
+        fixture.git("tag", "v0.0.1", folder=fixture.checkout)
+    assert (fixture.checkout / ".git" / "refs" / "tags" / "v0.0.1").is_file()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_restored_removes_a_link_a_run_left_in_the_git_folder_never_writing_through_it(tmp_path: Path) -> None:
+    fixture = checkout_copy(tmp_path)
+    description = fixture.checkout / ".git" / "description"
+    original = description.read_bytes()
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"outside")
+    with restored(fixture, True):
+        description.unlink()
+        description.symlink_to(outside)
+    assert outside.read_bytes() == b"outside"
+    assert not description.is_symlink()
+    assert description.read_bytes() == original
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_restored_refuses_a_git_folder_holding_a_link_before_the_run(tmp_path: Path) -> None:
+    # A link's bytes are another file's, so restored refuses to take them as the copy's own.
+    fixture = checkout_copy(tmp_path)
+    (fixture.checkout / ".git" / "linked").symlink_to(tmp_path / "outside")
+    with pytest.raises(OSError, match="is a link"), restored(fixture, True):
+        pass
 
 
 def test_a_snapshot_refuses_a_path_it_cannot_stat_or_a_folder_it_cannot_list(
