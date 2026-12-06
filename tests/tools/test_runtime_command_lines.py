@@ -33,7 +33,7 @@ from review_hosts import COPILOT_SYNC_SESSION_VERSION
 
 from deployer import discovery, platform_support
 from deployer import tools as deployer_tools
-from tools import captured_samples, plugin_canary, runtime_canary
+from tools import captured_samples, outside_review, plugin_canary, runtime_canary
 from tools import runtime_command_lines as lines
 from tools.runtime_canary import DECLARED_RUNTIME, Completed
 
@@ -180,13 +180,18 @@ class AcceptedTests(RuntimeCommandLinesTestCase):
         self.assertIn("--max-turns", trigger)
         self.assertFalse(any(fact.kind in lines.FAILING for fact in self.facts))
 
-    def test_the_review_host_gets_its_prompt_on_stdin_and_the_others_nothing(self) -> None:
+    def test_the_review_host_and_the_outside_review_get_their_prompt_on_stdin_and_the_others_nothing(self) -> None:
         stub = StubRuntimes()
-        self.check(stub, ("copilot",))
+        self.check(stub, ("codex", "copilot"))
         stdins = {tuple(arguments): stdin for arguments, stdin in stub.started}
         review = next(arguments for arguments in stdins if "--disallow-temp-dir" in arguments)
-        self.assertEqual(lines.REQUEST, stdins[review])
-        self.assertEqual({""}, {stdin for arguments, stdin in stdins.items() if arguments != review})
+        copilot_outside = next(arguments for arguments in stdins if "--allow-tool=shell(rg:*)" in arguments)
+        codex_outside = next(arguments for arguments in stdins if "read-only" in arguments)
+        prompted = {review, copilot_outside, codex_outside}
+        self.assertEqual(3, len(prompted))
+        for arguments in prompted:
+            self.assertEqual(lines.REQUEST, stdins[arguments])
+        self.assertEqual({""}, {stdin for arguments, stdin in stdins.items() if arguments not in prompted})
 
 
 class SearchBoundaryTests(RuntimeCommandLinesTestCase):
@@ -541,6 +546,38 @@ class BuilderTests(RuntimeCommandLinesTestCase):
         for line in after[:2]:
             self.assertIn("--sync-session", line.flags)
             self.assertNotIn("--no-remote", line.flags)
+
+    def test_the_outside_review_lines_are_the_ones_its_builders_return_with_the_prompt_on_stdin(self) -> None:
+        codex_sentinel = ["codex", "exec", "--from-the-builder"]
+        copilot_sentinel = ["copilot", "--from-the-builder"]
+        with (
+            mock.patch.object(outside_review, "codex_command", return_value=codex_sentinel) as codex,
+            mock.patch.object(outside_review, "copilot_command", return_value=copilot_sentinel) as copilot,
+        ):
+            found = [
+                *lines.command_lines("codex", "codex", self.root / "codex", {}, None),
+                *lines.command_lines("copilot", "copilot", self.root / "copilot", {}, (1, 0, 102)),
+            ]
+        built = {(line.runtime, line.name): line for line in found}
+        for runtime, sentinel in (("codex", codex_sentinel), ("copilot", copilot_sentinel)):
+            line = built[runtime, "outside-review"]
+            self.assertEqual(sentinel, line.arguments)
+            self.assertEqual(lines.REQUEST, line.stdin)
+            self.assertEqual(self.root / runtime / "home", line.cwd)
+        codex.assert_called_once_with("codex", self.root / "codex" / "home", self.root / "codex" / "outside-review.md")
+        copilot.assert_called_once_with("copilot", self.root / "copilot" / "home", (1, 0, 102))
+
+    def test_the_copilot_outside_review_line_follows_the_version_the_runtime_prints(self) -> None:
+        for version, kept, gone in (
+            ((1, 0, 102), "--no-remote", "--sync-session"),
+            ((1, 0, 103), "--sync-session", "--no-remote"),
+            (None, "--sync-session", "--no-remote"),
+        ):
+            with self.subTest(version=version):
+                found = lines.command_lines("copilot", "copilot", self.root / str(version), {}, version)
+                line = next(line for line in found if line.name == "outside-review")
+                self.assertIn(kept, line.flags)
+                self.assertNotIn(gone, line.flags)
 
     def test_the_review_host_line_adds_only_the_run_directory_with_the_reviewer_and_isolation_inside_it(self) -> None:
         root = self.root / "review"

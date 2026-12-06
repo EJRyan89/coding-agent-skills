@@ -306,6 +306,13 @@ def test_every_plugin_command_the_canary_starts_is_one_its_builders_return(tmp_p
         str(tmp_path / "p"),
     ]
     assert canary.marketplace_command("claude", tmp_path) == ["claude", "plugin", "marketplace", "add", str(tmp_path)]
+    assert canary.marketplace_command("claude", "owner/repo") == [
+        "claude",
+        "plugin",
+        "marketplace",
+        "add",
+        "owner/repo",
+    ]
     assert canary.list_command("claude") == ["claude", "plugin", "list", "--json"]
     assert canary.details_command("claude", "x@canary") == ["claude", "plugin", "details", "x@canary"]
 
