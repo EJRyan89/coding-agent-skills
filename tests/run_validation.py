@@ -28,10 +28,11 @@ suites for a tool floor. A change it cannot determine runs everything.
 --pre-push, the run the implement-change repository skill's local_checks.py makes before every push, runs the --changed
 selection for a narrow change. For a wide one, a change to the deployer or ejryan89-skill-core, which most suites
 import, or one whose selection holds more than job_selection.PRE_PUSH_WIDE_SHARE of the recorded seconds of every job,
-it runs the policy checks, the static checks of each kind of file changed, and the suites that read a changed file
-directly, on at most job_selection.PRE_PUSH_WORKERS workers; it names each job it runs and says continuous integration
-runs the rest. A change it cannot determine is a usage error naming the base, since running everything instead would be
-the full local run no session makes.
+it runs the policy checks, the static checks of each kind of file changed, the suites that read a changed file
+directly, and for a changed Python file the fault corpus, which runs every entry point as a program, on at most
+job_selection.PRE_PUSH_WORKERS workers; it names each job it runs and says continuous integration runs the rest. A
+change it cannot determine is a usage error naming the base, since running everything instead would be the full local
+run no session makes.
 
 --pr-body names a file holding the pull request's body, whose `## Upgrade note` the upgrade-notes check reads beside
 the notes merged into origin/main since the last tag, and whose `## Forms considered` the forms-considered check holds
@@ -44,7 +45,8 @@ run; CI always passes --shard, so its legs select as they would without them.
 
 --shard 2/4 runs the second of four legs, as CI's runners do: once -k or the documentation path has selected the
 policy checks and suite jobs, tests/validation/job_selection.py deals them across the legs the same way on every leg,
-so the legs together run exactly what one run would, each once.
+so the legs together run exactly what one run would, each once. A leg dealt no policy check and no suite job, as one
+of two legs is when -k selects a single suite, is a usage error rather than a pass that ran nothing.
 
 The one check that reads GitHub, whether each issue the malformed-input known failures name is open, is not run here:
 tests/known_failure_issues.py runs it alone, importing none of this runner's policy modules, and CI runs that in a job
@@ -61,8 +63,8 @@ Exit status:
   0  every selected policy check and suite job passed
   1  a policy check or suite job failed, or a last line FAILED <reason> when the runner itself crashed
   2  a usage error, such as a -k pattern that matches nothing, -k beside --changed or --full, --pre-push when
-     the files changed since the base cannot be determined, an empty
-     selection, a VALIDATION_JOBS that is no worker count, or legs that cannot be dealt; or a missing prerequisite
+     the files changed since the base cannot be determined, an empty selection or a leg dealt nothing, a
+     VALIDATION_JOBS that is no worker count, or legs that cannot be dealt; or a missing prerequisite
 """
 
 from __future__ import annotations
@@ -444,8 +446,8 @@ def pre_push_selection(base: str) -> tuple[list[Job], str, bool]:
         jobs,
         (
             f"{changed}, a wide change: {reason}. Running the policy checks and the {count} static checks and suites "
-            f"that read a changed file directly, on at most {PRE_PUSH_WORKERS} workers; continuous integration runs "
-            "the rest."
+            f"that read a changed file directly or run every entry point, on at most {PRE_PUSH_WORKERS} workers; "
+            "continuous integration runs the rest."
             f"{listed}"
         ),
         True,
@@ -617,6 +619,10 @@ def main(
             print(f"run_validation.py: error: the legs cannot be dealt: {error}", file=errors)
             return 2
         mode = f"{mode} {share}"
+        # A leg dealt nothing, as one of two legs of a single suite job is, would pass having run nothing.
+        if not policies.countTestCases() and not jobs:
+            print(f"Shard {leg} is dealt no policy check and no suite job: {mode}", file=errors)
+            return 2
         print(share, file=out, flush=True)
 
     print(

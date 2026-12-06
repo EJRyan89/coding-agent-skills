@@ -6,6 +6,7 @@ Each policy fails on a violating input and passes on a conforming one.
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import os
 import re
 import subprocess
@@ -757,9 +758,35 @@ class ChangedSelectionFixtures(unittest.TestCase):
             },
             names,
         )
-        # The fault corpus reaches every Python file through CHANGE_REACHES alone, reading none of them directly.
-        self.assertNotIn("tests/malformed_input/test_faults_stat.py", names)
+        # The fault corpus runs every entry point as a program, so it stays though it reads no changed file directly.
+        self.assertIn("tests/malformed_input/test_faults_stat.py", names)
         self.assertIn("tests/malformed_input/test_faults_stat.py", full)
+
+    def test_a_wide_pre_push_run_keeps_the_fault_corpus_for_any_python_change_in_this_repository(self) -> None:
+        # The fault corpus imports none of the entry points it runs, so neither an import nor a name reaches it, and
+        # a wide change to an entry point's refusal would otherwise meet it first in continuous integration.
+        faults = {
+            relative(suite)
+            for suite in regression_suites()
+            if fnmatch.fnmatchcase(relative(suite), "tests/malformed_input/test_faults*.py")
+        }
+        self.assertIn("tests/malformed_input/test_faults_missing.py", faults)
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for paths in (
+            ["skills/ejryan89-skill-core/scripts/console.py"],
+            ["tools/release_notes.py", "skills/ejryan89-skill-core/scripts/flat_text.py"],
+            ["deployer/pipeline.py"],
+            ["tools/new_entry_point.py"],
+        ):
+            with self.subTest(paths=paths):
+                direct = {relative(suite) for suite in pre_push_direct_suites(REPOSITORY_ROOT, paths, suites, files)}
+                self.assertLessEqual(faults, direct)
+        # A change to no Python file runs no entry point differently, so the corpus is left to the other ways in.
+        for paths in (["docs/guide.md"], ["skills/repo-cleanup/SKILL.md"], ["deploy-meta/repo-cleanup.json"]):
+            with self.subTest(paths=paths):
+                direct = {relative(suite) for suite in pre_push_direct_suites(REPOSITORY_ROOT, paths, suites, files)}
+                self.assertFalse(faults & direct)
 
     def test_a_narrow_change_before_a_push_runs_the_whole_changed_selection_in_this_repository(self) -> None:
         paths = ["skills/repo-cleanup/scripts/repo_cleanup.py"]
