@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 
 from fault_table import GIT_EXIT, MISSING, OPENED_ONLY, STAT_RAISES, Driver, Fixture
 
@@ -103,6 +104,12 @@ def probed_repository(fixture: Fixture) -> None:
     folder.mkdir()
     (folder / "CLAUDE.md").write_text("# Rules\n", encoding="utf-8")
     (fixture.work / "terms.txt").write_text("absent-term\n", encoding="utf-8")
+
+
+def private_terms(fixture: Fixture) -> None:
+    """A private-term list naming a term no tracked file of the checkout copy holds, which private_scan scans: one
+    made here, so this source names only its prefix, and the run with no fault ends CLEAN."""
+    (fixture.work / "terms.txt").write_text(f"qzv{uuid.uuid4().hex}\n", encoding="utf-8")
 
 
 def hub(fixture: Fixture) -> None:
@@ -265,6 +272,16 @@ DRIVERS: list[Driver] = [
         prepare=tagged_checkout,
         inputs=("{checkout}/.claude-plugin/marketplace.json",),
         not_run={STAT_RAISES: OPENED_ONLY},
+        git=True,
+        from_checkout=True,
+    ),
+    # The scan reads the list, then runs git grep over the checkout copy it lies in.
+    Driver(
+        "tools/private_scan.py",
+        "",
+        ("--terms", "{work}/terms.txt"),
+        prepare=private_terms,
+        inputs=("{work}/terms.txt",),
         git=True,
         from_checkout=True,
     ),

@@ -388,8 +388,8 @@ def test_a_missing_term_list_stops_the_run_before_any_profile(planted: dict[str,
 
 
 # A byte-order mark is no whitespace to str.strip, so a list of a mark alone would hold one term, U+FEFF, that matches
-# nothing, and a mark before a term would leave that term unmatched, as the release procedure's scan would too. The
-# probe refuses such a list rather than read it as the release scan does not.
+# nothing, and a mark before a term would leave that term unmatched, as `git grep -f` would too. The probe refuses
+# such a list rather than read it, as tools/private_scan.py, the release procedure's scan, does through the same reader.
 @pytest.mark.parametrize(
     "data",
     [b"\xef\xbb\xbf", b"\xef\xbb\xbf\r\n", b"\xef\xbb\xbfpython\nqzvterm\n"],
@@ -404,6 +404,28 @@ def test_a_term_list_that_starts_with_a_byte_order_mark_stops_the_run(planted: d
     expected = (
         f"FAILED the private-term list at {terms} starts with a byte-order mark, which the scan would read as part of"
         " its first term; save it without one\n"
+    )
+    assert (code, stdout, stderr) == (1, expected, "")
+
+
+# A mark at the start of a later line, as a list joined from files that each start with one holds, or inside a term,
+# would be read as part of that line's term and leave it unmatched, so it stops the run as a leading one does.
+@pytest.mark.parametrize(
+    ("data", "line"),
+    [(b"python\n\xef\xbb\xbfqzvterm\n", 2), (b"python\r\nqzv\xef\xbb\xbfterm\r\n", 2), (b"a\rb\r\xef\xbb\xbf", 3)],
+    ids=["later line", "inside a term", "last line"],
+)
+def test_a_term_list_holding_a_byte_order_mark_after_its_start_stops_the_run(
+    planted: dict[str, Path], data: bytes, line: int
+) -> None:
+    planted["terms"].write_bytes(data)
+
+    code, stdout, stderr = preview(planted)
+
+    terms = planted["terms"]
+    expected = (
+        f"FAILED the private-term list at {terms} holds a byte-order mark on line {line}, which the scan would read as"
+        " part of that line's term; save it without one\n"
     )
     assert (code, stdout, stderr) == (1, expected, "")
 
@@ -1072,8 +1094,11 @@ def test_a_flag_store_that_cannot_be_read_is_counted_as_unread(planted: dict[str
 # A list holding no term would let the profile through a scan that matched nothing because it checked nothing, so the
 # scan itself refuses to run without a term, whoever calls it.
 def test_a_scan_with_no_term_stops_the_run_rather_than_passing() -> None:
-    with pytest.raises(context_probe.ProbeError, match="no private term"):
+    with pytest.raises(context_probe.ProbeError) as raised:
         context_probe.private_hits({"languages": {"Python": 1}}, [])
+    assert str(raised.value) == (
+        "no private term to scan the profile against; the profile is never shown without its scan"
+    )
 
 
 def test_a_review_value_outside_its_closed_vocabulary_counts_as_other() -> None:

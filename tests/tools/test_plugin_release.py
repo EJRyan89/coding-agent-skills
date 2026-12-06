@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,7 @@ from presence_denial import denied
 
 from deployer import source_ref
 from deployer.errors import DEBUG_HINT, DeployError
-from tools import plugin_release
+from tools import plugin_canary, plugin_release
 
 REPOSITORY = "https://github.com/owner/fixture-skills"
 
@@ -330,6 +331,31 @@ def test_the_asset_url_is_the_repositorys_release_download() -> None:
     assert plugin_release.asset_url(f"{REPOSITORY}/", "v1.0.0", "suite") == (
         f"{REPOSITORY}/releases/download/v1.0.0/suite.zip"
     )
+
+
+def test_the_procedures_install_from_the_published_marketplace_is_what_the_plugin_canarys_builders_build(
+    tmp_path: Path,
+) -> None:
+    # The plugin the procedure installs is the one whose options the install must give, as the canary's is; each
+    # option's folder is the procedure's placeholder.
+    text = (plugin_release.REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
+    after_tagging = text.split("\n## After tagging\n", 1)[1].split("\n## ", 1)[0]
+    marketplace = tmp_path / "marketplace"
+    built = plugin_canary.build(marketplace, [plugin_release.REPOSITORY_ROOT])
+    configured = next(item for item in built if plugin_canary.option_values(marketplace, item))
+    options = [
+        argument if argument == "--config" else f"{argument.split('=', 1)[0]}=<folder>"
+        for argument in plugin_canary.option_values(marketplace, configured)
+    ]
+    published = json.loads(
+        (plugin_release.REPOSITORY_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
+    )["name"]
+    added = shlex.join(plugin_canary.marketplace_command("claude", "EJRyan89/coding-agent-skills"))
+    installed = shlex.join(plugin_canary.install_command("claude", f"{configured.name}@{published}", options))
+    listed = shlex.join(plugin_canary.list_command("claude"))
+    assert f"`CLAUDE_CONFIG_DIR='<folder>' {added}`" in after_tagging
+    assert f"`{installed}`" in after_tagging
+    assert f"`{listed}`" in after_tagging
 
 
 def test_the_release_procedure_builds_attaches_pins_and_checks_the_archives_after_the_tag() -> None:

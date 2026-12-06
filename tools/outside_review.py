@@ -1,0 +1,82 @@
+"""Build the command lines of docs/releasing.md's "Outside review", the read-only passes Codex and Copilot CLI make
+over a throwaway clone of the repository.
+
+The procedure shows what these functions build, and tests/tools/test_outside_review.py holds the two to each other,
+so the documented lines are never hand copies. tools/runtime_command_lines.py builds them here too and starts them
+signed out on the latest release of each runtime, so a release that drops or renames one of their flags shows on its
+weekly run. The flags the review host and the runtime canary share with them come from those builders: Copilot CLI's
+local-session flags from `copilot_local_session` in ejryan89-code-review-core, which follows the version the runtime
+prints, and Codex's approval policy and Windows sandbox mode from tools/runtime_canary.py.
+
+It starts nothing itself: the maintainer starts each line with the approved prompt on its standard input.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+from skill_roots import sibling_scripts
+
+sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
+from review_hosts import copilot_local_session
+
+from tools import runtime_canary
+
+# The reasoning effort of the Codex pass, set on the command line since the user's configuration is ignored.
+EFFORT = "high"
+# The tools the Copilot CLI pass may use, as --allow-tool takes them: the shell for git, Python under both of its
+# names, since macOS has only python3, and rg.
+COPILOT_ALLOWED_TOOLS = ("shell(git:*)", "shell(python:*)", "shell(python3:*)", "shell(rg:*)")
+# What it may never use: its write tool, fetches, and memory.
+COPILOT_DENIED_TOOLS = ("write", "url", "memory")
+
+
+def codex_command(executable: str, clone: Path, report: Path) -> list[str]:
+    """The Codex pass over `clone`: read-only, with no approvals, the user's configuration and rules ignored, nothing
+    kept after the session, its last message written to `report`, and the prompt read from stdin. On Windows it also
+    passes the Windows sandbox mode the runtime canary passes, which a read-only sandbox needs there."""
+    windows = [
+        item
+        for setting in runtime_canary.supplied("codex", runtime_canary.DEFAULT_CODEX_SANDBOX)
+        for item in ("-c", setting)
+    ]
+    return [
+        executable,
+        "exec",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "-c",
+        runtime_canary.CODEX_APPROVAL_POLICY,
+        *windows,
+        "-c",
+        f"model_reasoning_effort={EFFORT}",
+        "-C",
+        str(clone),
+        "-o",
+        str(report),
+        "-",
+    ]
+
+
+def copilot_command(executable: str, clone: Path, version: tuple[int, ...]) -> list[str]:
+    """The Copilot CLI pass over `clone` on the Copilot CLI `version` names: asking nothing, kept local as the review
+    host keeps its session on that version, with its built-in MCP servers off, its write tool, fetches, and memory
+    denied, and only COPILOT_ALLOWED_TOOLS allowed. The prompt is read from stdin and the report is its stdout."""
+    return [
+        executable,
+        "-C",
+        str(clone),
+        "--no-ask-user",
+        *copilot_local_session(version),
+        "--disable-builtin-mcps",
+        "--stream=off",
+        *(f"--allow-tool={tool}" for tool in COPILOT_ALLOWED_TOOLS),
+        *(f"--deny-tool={tool}" for tool in COPILOT_DENIED_TOOLS),
+    ]

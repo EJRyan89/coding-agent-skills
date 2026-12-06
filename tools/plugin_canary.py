@@ -271,8 +271,10 @@ def validate_command(executable: str, plugin: Path) -> list[str]:
     return [executable, "plugin", "validate", "--strict", str(plugin)]
 
 
-def marketplace_command(executable: str, marketplace: Path) -> list[str]:
-    """`claude plugin marketplace add` of the marketplace folder build writes."""
+def marketplace_command(executable: str, marketplace: Path | str) -> list[str]:
+    """`claude plugin marketplace add` of the marketplace folder build writes, or of a published marketplace named by
+    its GitHub `owner/repo`, kept as text so no platform's path separator replaces its slash, as docs/releasing.md's
+    install from the published marketplace gives it."""
     return [executable, "plugin", "marketplace", "add", str(marketplace)]
 
 
