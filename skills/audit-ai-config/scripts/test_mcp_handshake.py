@@ -295,7 +295,7 @@ def _server_miss(tmp_path: Path) -> str:
 
 def _run_main_failures() -> list[str]:
     """The lines run_main, called as the handshake's __main__ block calls it, ends a run with: for Ctrl+C, and for an
-    exception the script does not expect, named <type> with the message <message>."""
+    exception the script does not expect, named <type>, with the message <message> and with none."""
     with mock.patch.object(console, "run_main") as recorded, mock.patch.object(sys, "path", list(sys.path)):
         runpy.run_path(mcp_handshake.__file__, run_name="__main__")
     (_main,), options = recorded.call_args
@@ -306,8 +306,11 @@ def _run_main_failures() -> list[str]:
     def unexpected() -> int:
         raise type("<type>", (Exception,), {})("<message>")
 
+    def unexpected_without_a_message() -> int:
+        raise type("<type>", (Exception,), {})()
+
     lines = []
-    for stop in (interrupted, unexpected):
+    for stop in (interrupted, unexpected, unexpected_without_a_message):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), pytest.raises(SystemExit):
             console.run_main(stop, **options)
