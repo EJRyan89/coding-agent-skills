@@ -3642,6 +3642,12 @@ RAW_IMPORT = re.compile(rf"(?:^|(?<=[{JS_SPACE}]))@((?:[^{JS_SPACE}\\]|\\ )+)")
 # A line that is a list marker alone, after the blockquote and list item markers that hold it: markdown_sections'
 # walk opens no item at it, where CommonMark and Claude Code's lexer open an empty one (`_unsure_code`).
 BARE_LIST_MARKER = re.compile(rf"{CONTAINER_MARKERS}{LIST_MARKER}[ \t]*")
+# A line that is a list item marker and a space or tab alone, after any blockquote markers: an empty list item, never a
+# setext heading's underline (`_heading_lines`).
+LIST_ITEM_LINE = re.compile(rf"[\s>]*{LIST_MARKER}[ \t]+")
+# A line before which Claude Code's lexer may start a paragraph anew (`_paragraphs`): one whose markers hold a list
+# item marker a space follows, or one that opens, after its markers, as a fence would.
+PARAGRAPH_CUT = re.compile(rf"[\s>]*(?:{LIST_MARKER} |(?:{CONTAINER_MARKERS})?[ ]{{0,3}}(?:```|~~~))")
 # The last list item marker in the markers that open a line (`_tab_item_lines`).
 LAST_LIST_MARKER = re.compile(rf"{LIST_MARKER}(?=[ \t])(?!.*{LIST_MARKER}[ \t])")
 
@@ -3681,7 +3687,10 @@ def read_claude_imports(text: str) -> ClaudeImports:
     comment_text = _blanked(joined, _between(insides, len(joined))).split("\n")
     unsure = _unsure_code(lines, code, ends_open=text[-1:] not in ("\n", "\r"))
     headings = _heading_lines(lines)
-    raw = _raw_lines(lines, code | html | headings, html | headings)
+    starts = line_starts(joined)
+    html_ends = {index for index in html if index + 1 not in html}
+    html_ends |= {line_index(starts, end - 1) for _, end in block_comments}
+    raw = _raw_lines(lines, code | html | headings, html | headings, html_ends)
     # A code span may cross a line break inside its paragraph, so the spans are also read across the lines of each
     # run `_paragraphs` gives, joined by a space, which keeps every column; an import any reading finds is named.
     across: list[dict[int, str]] = []
@@ -3732,16 +3741,23 @@ def _raw_imports(line: str) -> list[str]:
     return [path for match in RAW_IMPORT.finditer(content) if (path := _import_path("", match.group(1)))]
 
 
-def _raw_lines(lines: list[str], read: set[int], stops: set[int]) -> set[int]:
+def _raw_lines(lines: list[str], read: set[int], stops: set[int], html_ends: set[int]) -> set[int]:
     """The lines Claude Code reads raw, outside the lines `read` already places: each a list item holds, as
     markdown_sections' walk places one, each `_tab_item_lines` gives, and each line that is not blank after one of
     those, up to a line of `stops` or a fence's opener, since Claude Code's lexer keeps in a list item a line that
     follows its text with no blank line between, as one after a blockquote's line, where CommonMark ends the item.
     Claude Code reads a list item's text token as its raw text, code spans and markup included, besides its tokens.
     The stated limits, toward reporting: a blockquote's line that a list item holds is read raw too, where Claude Code
-    reads that quote's paragraph by its tokens, and so is each line `_tab_item_lines` takes or the item keeps."""
+    reads that quote's paragraph by its tokens, and so is each line `_tab_item_lines` takes or the item keeps. A line
+    right after one of `html_ends`, the last line of an HTML block or a block-level comment, that a list item marker
+    opens starts an item too, which markdown_sections' walk, reading no HTML, reads as the HTML's paragraph's."""
     holding = document_items(lines).holding
     taken = {index for index in range(len(lines)) if holding[index] is not None} | _tab_item_lines(lines)
+    taken |= {
+        end + 1
+        for end in html_ends
+        if end + 1 < len(lines) and LAST_LIST_MARKER.search(_container_prefix(lines[end + 1]))
+    }
     stops = stops | {fence.opener for fence in find_fences(lines)}
     for index in range(1, len(lines)):
         if index - 1 in taken and index not in stops and not is_blank(lines[index - 1]) and not is_blank(lines[index]):
@@ -3781,20 +3797,27 @@ def _heading_lines(lines: list[str]) -> set[int]:
     blockquote and list item markers that hold it, and a setext heading, its underline (SETEXT_UNDERLINE) and its
     text, the lines above it up to a blank line, another heading's, or the line a blockquote or list item marker
     opens, that line included, when the underline stands at least as far in as that text, so that what holds the
-    text holds it too. A line read as a setext heading's where Claude Code reads text is not read raw, but its tokens
-    are still read."""
+    text holds it too. A list item, a list marker and a space or tab, is never an underline. A line read as a setext
+    heading's where Claude Code reads text is not read raw, but its tokens are still read. Each line is read once, the
+    text's first line carried from the line before it, so the time is linear in the file's length."""
     headings: set[int] = set()
+    # For each line, the line a heading's text holding it would start at: itself when a blockquote or list item marker
+    # opens it, or it starts the file or follows a blank line or a heading, and otherwise the line before it's.
+    top: list[int] = []
     for index, line in enumerate(lines):
+        opens = index == 0 or bool(_container_prefix(line).strip(" \t"))
+        top.append(index if opens or is_blank(lines[index - 1]) or index - 1 in headings else top[index - 1])
         if _is_heading(line):
             headings.add(index)
             continue
-        if index == 0 or not SETEXT_UNDERLINE.fullmatch(line) or is_blank(lines[index - 1]):
+        if (
+            index == 0
+            or not SETEXT_UNDERLINE.fullmatch(line)
+            or LIST_ITEM_LINE.fullmatch(line)
+            or is_blank(lines[index - 1])
+        ):
             continue
-        first = index - 1
-        while not _container_prefix(lines[first]).strip(" \t") and first > 0:
-            if is_blank(lines[first - 1]) or first - 1 in headings:
-                break
-            first -= 1
+        first = top[index - 1]
         if len(_container_prefix(line).expandtabs(TAB_STOP)) >= len(
             _container_prefix(lines[first]).expandtabs(TAB_STOP)
         ):
@@ -3809,12 +3832,14 @@ def _is_heading(line: str) -> bool:
 
 
 def _paragraphs(lines: list[str], read: set[int], headings: set[int], loose: set[int]) -> list[list[tuple[int, int]]]:
-    """Four readings of the runs of lines that may be one paragraph's, each run as its first and last line's index,
+    """Six readings of the runs of lines that may be one paragraph's, each run as its first and last line's index,
     outside the lines `read` places: the lines of each block markdown_sections' walk reads as prose, a paragraph, a
     list item, or a blockquote; each run of lines no `_ends_paragraph` line splits, a heading's ending one, since
     Claude Code's lexer may keep in one paragraph lines the walk splits, as a blockquote's line after a list item's, or
     those on either side of a blank line that holds a tab; those runs again with the lines of `loose` in them, the code
-    lines that lexer may read as text; and each of those without the code lines that open or end it. A run may hold
+    lines that lexer may read as text; each of those without the code lines that open or end it; and the runs of the
+    first two of those readings again without the lines of markers alone, each cut before a line `PARAGRAPH_CUT`
+    matches, where that lexer may start a paragraph the walk continues. A run may hold
     several paragraphs, which only lets a span pair across them, and an import any reading finds is named, so reading
     too long a run reports more, never less."""
     in_blocks: list[tuple[int, int]] = []
@@ -3827,11 +3852,32 @@ def _paragraphs(lines: list[str], read: set[int], headings: set[int], loose: set
         for index, line in enumerate(lines)
         if not _ends_paragraph(line) and not (index in headings and _is_heading(line))
     }
-    alone = [run for run in _runs(text - read) if run[1] > run[0]]
+    alone = _runs(text - read)
     joined = _runs(text - (read - loose))
     # A run's first or last lines may be code for both lexers, which only a line after or before them makes unsure.
     trimmed = [_trimmed(run, read) for run in joined]
-    return [in_blocks, alone, [run for run in joined if run[1] > run[0]], [run for run in trimmed if run[1] > run[0]]]
+    # Claude Code's lexer ends a paragraph at a line of markers alone and before a list item a space follows, and a
+    # list item before a fence-like line, so the runs are read again cut there.
+    markers_alone = {index for index in text if _container_prefix(lines[index]) == lines[index]}
+    cuts = {index for index in text if PARAGRAPH_CUT.match(lines[index])}
+    readings = [alone, joined, trimmed] + [
+        _cut(_runs({index for first, last in runs for index in range(first, last + 1)} - markers_alone), cuts)
+        for runs in (alone, joined)
+    ]
+    return [in_blocks] + [[run for run in runs if run[1] > run[0]] for runs in readings]
+
+
+def _cut(runs: list[tuple[int, int]], cuts: set[int]) -> list[tuple[int, int]]:
+    """The runs, each split before each of its lines that `cuts` holds."""
+    pieces: list[tuple[int, int]] = []
+    for first, last in runs:
+        start = first
+        for index in range(first + 1, last + 1):
+            if index in cuts:
+                pieces.append((start, index - 1))
+                start = index
+        pieces.append((start, last))
+    return pieces
 
 
 def _trimmed(run: tuple[int, int], read: set[int]) -> tuple[int, int]:
@@ -3882,7 +3928,11 @@ def _unsure_code(lines: list[str], code: set[int], *, ends_open: bool) -> set[in
         before = last_text[first] if first not in openers or last_text[first] == first - 1 else -1
         start = stretch_start[before] if before >= 0 else first
         stop = stretch_stop[last + 1] if last + 1 < count and not is_blank(lines[last + 1]) else last + 1
-        if marked[stop] - marked[start] or (ends_open and first == count - 1) or _after_tab_blank(lines, first):
+        if (
+            marked[stop] - marked[start]
+            or (ends_open and first == count - 1)
+            or (first not in openers and _after_tab_blank(lines, first))
+        ):
             unsure.update(range(first, last + 1))
     return unsure
 

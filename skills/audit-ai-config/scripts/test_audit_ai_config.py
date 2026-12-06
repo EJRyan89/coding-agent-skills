@@ -5785,6 +5785,19 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             # A setext heading's text in an item is read by its tokens, as an ATX heading's is.
             "- Use `cat @x.md` here\n  ---\n": [],
             "- Use `cat @x.md` here\n  ===\n": [],
+            # An empty list item is no setext underline.
+            "- Use `cat @x.md` here\n- \n": ["x.md`"],
+            "* Run `npm i @scope/pkg`\n- \n": ["scope/pkg`"],
+            "- Use `cat @x.md` here\n-  \n- b\n": ["x.md`"],
+            # A list item right after an HTML block or a block-level comment, which markdown_sections' walk reads as
+            # the HTML's paragraph continued.
+            "1. Install the tools.\n\n<!-- TODO: verify on Windows -->\n2. Run `cat @docs/setup.md` next.\n": [
+                "docs/setup.md`"
+            ],
+            "<!-- note -->\n2. Run `cat @x.md` now\n": ["x.md`"],
+            "<!--\nnote\n-->\n2. Run `cat @x.md` now\n": ["x.md`"],
+            "<pre>\nx\n</pre>\n2. Run `cat @x.md` now\n": ["x.md`"],
+            "Text <!-- c -->\n2. Run `cat @x.md` now\n": [],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -5817,6 +5830,12 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "-\t> Run `npm\n> test` first, then read @docs/testing.md and `make`.\n": ["docs/testing.md"],
             # A blank line holding a tab, which ends no paragraph for Claude Code's lexer.
             "p `a\n\t\nb` c @tab.md `d`\n": ["tab.md"],
+            # Where Claude Code's lexer starts a paragraph anew that the walk continues: after a blockquote's line of
+            # markers alone, before a list item a space follows, and before a fence-like line, which ends a list item.
+            "> x `a\n>\n> `@b.md\n> `@c.md\n": ["b.md", "c.md"],
+            ">`\n>* `\n`@d.md\n": ["d.md"],
+            "> - x `a\n> - `@b.md\n  `@c.md\n": ["b.md", "c.md"],
+            "Use `a\n```` `@b.md\n-\t`@d.md\n": ["b.md", "d.md"],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -5851,6 +5870,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             # Indented code after a blank line holding a tab, which Claude Code's lexer reads as the paragraph's.
             "Text\n\t\n    @x.md\n": ([], ["x.md"]),
             "Text\n\t\n\n    @x.md\n": ([], []),
+            "Text\n\t\n```\n@x.md\n```\n": ([], []),
             # A fence opening on the last line, with no line break ending the file.
             "quote\n~~~ @x.md": ([], ["x.md"]),
             # Code no such line stands in or beside is code to both.
@@ -5880,16 +5900,20 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         )
 
     def test_a_long_file_of_code_blocks_and_imports_is_read_in_linear_time(self) -> None:
-        # Each code block's neighbours were once read anew for every block, which took seconds at this length.
+        # Each code block's neighbours, and each setext underline's text, were once read anew for every block or
+        # underline, which took seconds at this length.
+        half = 5_000
         shapes = {
-            "fences between text": "```\n@a.md\n```\nt @b.md\n",
-            "indented code after text": "t\n\n    @a.md\nt\n",
-            "quoted fences": "> t\n> ```\n> @a\n> ```\n",
-            "list items": "- `cat @a.md` x\n",
+            "fences between text": "```\n@a.md\n```\nt @b.md\n" * (half // 2),
+            "indented code after text": "t\n\n    @a.md\nt\n" * (half // 2),
+            "quoted fences": "> t\n> ```\n> @a\n> ```\n" * (half // 2),
+            "list items": "- `cat @a.md` x\n" * (2 * half),
+            "underlines after quoted text": "> a\n" + "b\n" * half + "===\n" * half,
+            "underlines after a list item": "- a\n" + "  b\n" * half + "===\n" * half,
+            "dashes after a quote": "> a\n" + "---\n" * (2 * half),
         }
-        for name, shape in shapes.items():
+        for name, text in shapes.items():
             with self.subTest(shape=name):
-                text = shape * (10_000 // shape.count("\n"))
                 started = time.perf_counter()
                 audit.read_claude_imports(text)
                 self.assertLess(time.perf_counter() - started, 3.0)
