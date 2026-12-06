@@ -121,6 +121,9 @@ TEXT_OPENERS = {
     "logging.handlers.RotatingFileHandler": TextOpener(1, "a", 4),
     "logging.handlers.TimedRotatingFileHandler": TextOpener(None, "", 4),
 }
+# The functions that open a file by name with the built-in open's arguments, its mode second; a Path's open() takes the
+# mode first.
+PLAIN_FILE_OPENERS = frozenset(name for name, opener in TEXT_OPENERS.items() if opener.plain_file)
 # The path methods that open, read, or write text, by the class that defines them: pathlib's take the encoding as a
 # parameter of its own, and zipfile.Path's hand their positional arguments after the mode to io.TextIOWrapper, whose
 # first is the encoding, so open takes it a slot earlier there than on a pathlib path.

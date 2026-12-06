@@ -39,6 +39,7 @@ from call_tables import (
     LAST,
     OTHER_OPENS,
     PATH_METHODS,
+    PLAIN_FILE_OPENERS,
     PROCESS_STARTS,
     TEXT_METHODS,
     TEXT_OPENERS,
@@ -2033,8 +2034,9 @@ def _raising_ifs(tree: ast.Module, parents: dict[int, ast.AST]) -> frozenset[int
 
 
 # The calls that stat, list, or read a path, whose OSError a handler may read as nothing there: a path's stat, lstat,
-# listings, and reads, os's, open, and file_presence's own readers, besides the presence predicates. A read fails for a
-# path it cannot stat as a stat does, so a handler that answers its failure with nothing reads that path as empty.
+# listings, and reads, os's, call_tables' plain file openers, and file_presence's own readers, besides the presence
+# predicates. A read fails for a path it cannot stat as a stat does, so a handler that answers its failure with nothing
+# reads that path as empty.
 STATTING_METHODS = frozenset(
     {"stat", "lstat", "iterdir", "scandir", "listdir", "glob", "rglob", "read_text", "read_bytes", "open"}
 )
@@ -2050,10 +2052,9 @@ STATTING_FUNCTIONS = frozenset(
         "os.path.getmtime",
         "os.path.getatime",
         "os.path.getctime",
-        "open",
-        "io.open",
         "os.open",
     }
+    | PLAIN_FILE_OPENERS
 )
 FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching"})
 # The exceptions whose handler takes a failed stat or listing, beyond "not found": OSError, its aliases and the
@@ -5140,8 +5141,9 @@ FILE_WORD = "file"
 OUTPUT_FILE_KEYWORDS = frozenset({"stdout", "stderr"})
 # The reads whose result is what a file holds, on the file object or on its path.
 FILE_READS = frozenset({"read", "read_bytes", "read_text", "readline"})
-# The calls that name a file by their first argument, and the method that opens the file its receiver names.
-FILE_OPENERS = frozenset({"open", "builtins.open", "io.open", "pathlib.Path"})
+# The calls that name a file by their first argument, call_tables' plain file openers and a Path(), and the method that
+# opens the file its receiver names.
+FILE_OPENERS = PLAIN_FILE_OPENERS | {"pathlib.Path"}
 FILE_OPEN_METHOD = "open"
 # bounded_process's streaming start, the type of the handle it gives, and the handle's reads of the program's output.
 STREAMING_START = "bounded_process.streaming"

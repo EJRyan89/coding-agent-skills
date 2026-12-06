@@ -28,10 +28,14 @@ so a test of another module passes. catalogue_tests.refusal says which tests pyt
 other, and this module's suite holds it to what pytest itself collects. Stated limits: a suite under tests/fixtures/,
 which no run collects, is still a tracked suite a reference may name; a test defined under a platform `if` is no
 top-level function or method, so it cannot be named; neither can a test bound by assignment, a method a class
-inherits, or a method of a class whose lineage the suite alone does not settle, though pytest may collect each; and a
+inherits, a method of a `Test` class or a TestCase that binds __test__ to a true value other than True, a method
+included, or a method of a class whose lineage the suite alone does not settle, though pytest may collect each; a class
+Python refuses to define only for where `object` or a TestCase stands among its bases is read as ordered; and a
 test the suite defines and then rebinds or deletes (`test_x = None`, `del TestA`), decorates into something other
-than a function (`@property`, `@pytest.fixture`), or switches off by `__test__`, `__init__`, or `__new__` bound at
-module level, on the function, under an `if`, or by unpacking, is read as collected though pytest skips it.
+than a function (`@property`, `@pytest.fixture`), or switches off by `__test__` bound at module level or on the
+function, or by `__init__` or `__new__` bound at module level, on the function, under an `if`, or by unpacking, is read
+as collected though pytest skips it; and a `__test__` set on a class after its definition (`TestA.__test__ = False`,
+`setattr`), and a base whose name the suite rebinds after defining it, are read from the class's own definition.
 """
 
 from __future__ import annotations
