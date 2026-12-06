@@ -345,6 +345,16 @@ class SelectionOptions(unittest.TestCase):
         self.assertEqual((0, "", [[suite]]), (code, error, started))
         self.assertIn("validation passed", printed)
 
+    def test_no_continuous_integration_leg_is_dealt_nothing_so_none_meets_the_refusal(self) -> None:
+        # CI never passes -k, so each leg loads every policy check and is dealt its share of them. The workflows
+        # policy pins the Windows matrix at six legs, CI's widest; each of the six gets at least one check.
+        loader = run_validation.PolicyLoader(PullRequest())
+        policies = unittest.TestSuite(loader.loadTestsFromModule(module) for module in run_validation.POLICY_MODULES)
+        for index in range(1, 7):
+            with self.subTest(shard=f"{index}/6"):
+                checks, _, _ = run_validation.deal_to_leg(policies, [], (index, 6))
+                self.assertGreater(checks.countTestCases(), 0)
+
     def test_every_pattern_matching_a_policy_check_or_a_suite_runs(self) -> None:
         suite = Job("tests/test_other.py", "tests/test_other.py", 1, lambda: None)
         code, printed, error, started = self.run_main(
