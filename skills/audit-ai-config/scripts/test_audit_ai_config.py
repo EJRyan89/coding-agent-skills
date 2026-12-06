@@ -7,6 +7,7 @@ import ast
 import contextlib
 import dataclasses
 import errno
+import gc
 import hashlib
 import io
 import itertools
@@ -5902,7 +5903,9 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
     def test_a_long_file_of_code_blocks_and_imports_is_read_in_linear_time(self) -> None:
         # Each code block's neighbours, and each setext underline's text, were once read anew for every block or
         # underline, so four times the lines took about sixteen times as long. A ratio, not a bound, since runners
-        # differ in speed; each time is the shorter of two runs, so one pause does not decide it.
+        # differ in speed. The collector is paused while each run is timed, since its pauses grow faster than the
+        # input, and the small and large runs alternate, each the shortest of three, so a busy machine's slow moment
+        # does not decide it.
         shapes: dict[str, Callable[[int], str]] = {
             "fences between text": lambda lines: "```\n@a.md\n```\nt @b.md\n" * (lines // 4),
             "indented code after text": lambda lines: "t\n\n    @a.md\nt\n" * (lines // 4),
@@ -5918,16 +5921,21 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         }
 
         def took(text: str) -> float:
-            times = []
-            for _ in range(2):
+            collecting = gc.isenabled()
+            gc.disable()
+            try:
                 started = time.perf_counter()
                 audit.read_claude_imports(text)
-                times.append(time.perf_counter() - started)
-            return min(times)
+                return time.perf_counter() - started
+            finally:
+                if collecting:
+                    gc.enable()
 
         for name, shape in shapes.items():
             with self.subTest(shape=name):
-                self.assertLess(took(shape(4_000)), 8 * took(shape(1_000)))
+                small, large = shape(1_000), shape(4_000)
+                runs = [(took(small), took(large)) for _ in range(3)]
+                self.assertLess(min(run[1] for run in runs), 8 * min(run[0] for run in runs))
 
     def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
         # The memory page strips a block-level HTML comment before the file reaches the model, and Claude Code reads

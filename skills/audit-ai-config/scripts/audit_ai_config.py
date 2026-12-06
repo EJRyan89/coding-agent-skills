@@ -95,6 +95,7 @@ from hidden_comments import (
 )
 from markdown_literal import markdown_line
 from markdown_sections import (
+    FENCE_RUN,
     LIST_MARKER,
     PROSE_BLOCKS,
     blocks,
@@ -3873,7 +3874,8 @@ def _starts_paragraph(line: str) -> bool:
     quotes = QUOTE_MARKERS.match(line)
     if quotes is not None and SPACED_LIST_MARKER.match(line, quotes.end()):
         return True
-    return line[len(_container_prefix(line)) :].lstrip(" ").startswith(("```", "~~~"))
+    # Claude Code's lexer takes any run of three backticks or tildes as a fence's start there, whatever follows it.
+    return FENCE_RUN.match(line[len(_container_prefix(line)) :].lstrip(" ")) is not None
 
 
 def _last_list_marker(prefix: str) -> re.Match[str] | None:
