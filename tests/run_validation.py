@@ -327,7 +327,7 @@ def parse_arguments(argv: list[str] | None, errors: TextIO | None = None) -> arg
     reach.add_argument(
         "--pre-push",
         action="store_true",
-        help="before a push: --changed's selection of a narrow change, or of a wide one the jobs that read it directly",
+        help="before a push: --changed's selection of a narrow change, or of a wide one the jobs that read or run it",
     )
     parser.add_argument(
         "--pr-body",
