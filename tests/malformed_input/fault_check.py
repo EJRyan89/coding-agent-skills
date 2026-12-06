@@ -72,13 +72,32 @@ NOT_INHERITED = re.compile(
     r"^(?:CLAUDE|CODEX|COPILOT|CODE_REVIEW|GITHUB|GH|GIT|ANTHROPIC|OPENAI)_|^HOME$|^USERPROFILE$"
 )
 Run = tuple[Driver, str, str | None]
+# The faults a mode makes that root passes through: no file mode refuses root a read, and no folder mode a change in
+# the folder. The read-only file fault is judged by its mode bits, which atomic_file reads, so it holds for root too.
+MODE_FAULTS = frozenset({UNREADABLE, READ_ONLY_FOLDER})
 # argparse's usage error, as ArgumentParser.error prints it: the program's name, then `error:` and the message.
 USAGE_ERROR = re.compile(r"^\S+: error: \S")
 
 
 def runs_of(*kinds: str) -> list[Run]:
-    """Every driver's runs of the given faults, each with the input it is placed at, or None for git's and gh's."""
-    return [(driver, fault, path) for driver in faults.DRIVERS for fault, path in driver.runs() if fault in kinds]
+    """Every driver's runs of the given faults that hold for this process, each with the input it is placed at, or
+    None for git's and gh's."""
+    return [
+        (driver, fault, path)
+        for driver in faults.DRIVERS
+        for fault, path in driver.runs()
+        if fault in kinds and holds(fault)
+    ]
+
+
+def holds(fault: str) -> bool:
+    """Whether the user this process runs as leaves the fault anything to refuse. The unreadable fault and the read-only
+    folder fault are a mode, which refuses root neither a read nor a change in a folder on Linux and macOS, so neither
+    holds there for root, as corpus.can_deny_reading reads the user; a run that cannot hold is left out, never run to a
+    verdict the fault did not make. Every other fault holds for every user. A platform where the fault refuses nothing
+    is left out by its platform condition, as test_faults_unchangeable.py leaves out the read-only folder fault on
+    Windows, never here."""
+    return fault not in MODE_FAULTS or corpus.can_deny_reading()
 
 
 def run_ids(runs: list[Run]) -> list[str]:
@@ -116,9 +135,10 @@ def run_ids(runs: list[Run]) -> list[str]:
 @functools.cache
 def shared_checkout() -> Path:
     """A copy of this checkout, every file a commit could hold, committed once in a repository of its own, made once
-    for the suite process and removed when it ends. Resolved, so the copy is named by the path a script resolves, not
-    a Windows short name of the temporary folder. The folder's own cleanup removes it, which clears the read-only flag
-    Windows git sets on a repository's objects, where a bare rmtree is refused."""
+    for the suite process and removed when it ends. Every file copied is committed, one an ignore rule names included,
+    so restored, which removes every file the commit does not hold, never removes one. Resolved, so the copy is named
+    by the path a script resolves, not a Windows short name of the temporary folder. The folder's own cleanup removes
+    it, which clears the read-only flag Windows git sets on a repository's objects, where a bare rmtree is refused."""
     folder = tempfile.TemporaryDirectory(prefix="fault-checkout ")
     atexit.register(folder.cleanup)
     temporary = Path(folder.name).resolve()
@@ -131,7 +151,7 @@ def shared_checkout() -> Path:
     home.mkdir()
     fixture = Fixture(temporary, home, root, root)
     fixture.git("init", "-q", "-b", "main")
-    fixture.git("add", "-A")
+    fixture.git("add", "-A", "--force")
     fixture.git("commit", "-q", "-m", "checkout")
     return root
 
@@ -216,13 +236,72 @@ def read_only(path: Path) -> Iterator[None]:
 def restored(fixture: Fixture, used: bool) -> Iterator[None]:
     """The fixture's checkout copy put back at its commit after the context, when the driver runs from it, whatever
     its prepare or its run changed in it, so the next run of the suite process reads it as it was. A driver that does
-    not run from the copy reads and writes only its own fixture, so the copy needs no putting back."""
+    not run from the copy reads and writes only its own fixture, so the copy needs no putting back.
+
+    Its git folder but its objects is put back byte for byte, so a ref, a tag, HEAD, the index, the configuration, a
+    hook, and a reflog a run made or changed are as they were. Then the work tree is checked out from the index, and
+    every file the index does not hold is removed, an ignored one included, since the copy commits every file it
+    holds. Checking out a changed file refreshes the index's record of the file's stat, and nothing else. A run's new
+    objects are left, since no ref the copy holds names one.
+
+    A git folder that is a link, or that cannot be listed, read, or written, raises, which fails the run: before the
+    context, so the run never starts; after it, once the work tree has still been checked out and cleaned, so only
+    what the git folder holds may stay as the run left it, and the failure names it."""
+    state = git_state(fixture.checkout) if used else {}
     try:
         yield
     finally:
         if used:
-            fixture.git("checkout", "-q", "--", ".", folder=fixture.checkout)
-            fixture.git("clean", "-fdq", folder=fixture.checkout)
+            try:
+                put_back(fixture.checkout, state)
+            finally:
+                fixture.git("checkout", "-q", "--", ".", folder=fixture.checkout)
+                fixture.git("clean", "-ffdxq", folder=fixture.checkout)
+
+
+def git_entries(checkout: Path) -> list[Path]:
+    """Every entry of a repository's git folder but its objects, sorted, links listed and never followed. A git folder
+    that is a link, or no folder, raises, since putting it back would write through it."""
+    folder = checkout / ".git"
+    if not is_folder(folder):
+        raise OSError(f"{folder} is a link or no folder, where the copy's git folder is a folder of its own")
+    return [entry for entry in corpus.entries(folder) if entry.relative_to(folder).parts[0] != "objects"]
+
+
+def is_folder(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink()
+
+
+def git_state(checkout: Path) -> dict[str, bytes | None]:
+    """Every entry of a repository's git folder but its objects, by its path: a file's bytes, or None for a folder.
+    A file it cannot read, a link among them, raises, never read as absent."""
+    return {entry.as_posix(): None if is_folder(entry) else _file_bytes(entry) for entry in git_entries(checkout)}
+
+
+def _file_bytes(path: Path) -> bytes:
+    if path.is_symlink():
+        raise OSError(f"{path} is a link, where the copy's git folder holds none")
+    return path.read_bytes()
+
+
+def put_back(checkout: Path, state: dict[str, bytes | None]) -> None:
+    """A repository's git folder but its objects as git_state found it: each entry it did not hold removed, each folder
+    it held made, and each file it held written where it is not that file with those bytes, a link or a folder in its
+    place removed first, never written through."""
+    for path in reversed(git_entries(checkout)):
+        name = path.as_posix()
+        if name in state and not path.is_symlink() and is_folder(path) == (state[name] is None):
+            continue
+        if is_folder(path):
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    for name, content in sorted(state.items()):
+        path = Path(name)
+        if content is None:
+            path.mkdir(exist_ok=True)
+        elif not path.is_file() or path.read_bytes() != content:
+            path.write_bytes(content)
 
 
 def environment(fixture: Fixture, driver: Driver) -> dict[str, str]:
