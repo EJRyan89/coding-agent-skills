@@ -32,9 +32,14 @@ TREE_DEPTH_LIMIT = 200
 
 def deeper(depth: int, refused: Exception) -> int:
     """The level a recursive parser enters from `depth`, the level it is at, or `refused` raised when that level is
-    past `DEPTH_LIMIT`."""
+    past `DEPTH_LIMIT`. This frame lets go of `refused` as it raises it: the traceback the error carries holds this
+    frame, so a frame that still held the error would tie them into a cycle, which keeps every frame the error passed
+    through, and what each holds, until the cyclic garbage collector runs."""
     if depth >= DEPTH_LIMIT:
-        raise refused
+        try:
+            raise refused
+        finally:
+            del refused
     return depth + 1
 
 

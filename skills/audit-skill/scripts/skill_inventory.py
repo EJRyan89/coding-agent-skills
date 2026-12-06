@@ -229,7 +229,9 @@ it, 1 and 130 with run_main, and 2 with argparse; a code is a literal, negative 
 sign before it or not, which ejryan89-skill-core's exit_constants reads as validation does, an int literal bound at the
 module's top or in a module-level block, annotated or not, or one an import names in a script the scan reads, from the
 script's own folder or ejryan89-skill-core's, or what a function of the script's own returns, as `sys.exit(main())`
-exits. A code no such reading settles, such as a name no constant reading reaches, a local or a parameter, another call,
+exits. A call of a function or a class an import names exits with every code its body may exit with, where a script
+the scan reads holds it, and a call of one from a module the scan cannot place is an unread exit. A code no such
+reading settles, such as a name no constant reading reaches, a local or a parameter, another call,
 arithmetic, a subscript, or an unpacked argument, is an unread exit, never one the script does not take, and so is an
 exit call whose function a value chooses as chosen_callee reads it, an `or`, an if-expression, `:=`, or a subscript of a
 literal, or a getattr of an exit call's module given a name no literal spells, or a subscript of a name bound to a
@@ -3248,10 +3250,13 @@ class NameScopes:
         return found
 
 
-# Where a raise of a class an import names leads, as CallTargets.placement reads it: a SystemExit subclass that keeps
-# SystemExit's arguments, one whose own __init__ chooses its code, a class that is neither, whose attributes, such as a
-# class it holds, are not read, a function or a value that is neither, and a name the scan cannot place, in a module it
-# does not read or bound by a form it does not follow.
+# Where a raise or a call of a name an import gives leads, as CallTargets.placement reads it: a SystemExit subclass that
+# keeps SystemExit's arguments, one whose own __init__ chooses its code, a class that is neither and whose call exits
+# with nothing, whose attributes, such as a class it holds, are not read, a function or a value that is neither, and a
+# name the scan cannot place, in a module it does not read or bound by a form it does not follow, which may be a
+# function or a class that exits with any code. A function or a class whose call may exit, as ExitReading's
+# `unit_exits` reads it, is EXITS, then each code it exits with, then UNREAD_CODE where a code is unread, as
+# `exited_status` writes it.
 PLAIN_EXIT, INITIALIZED_EXIT, OTHER_CLASS, NO_EXIT, UNPLACED = (
     "exit",
     "initialized exit",
@@ -3259,6 +3264,36 @@ PLAIN_EXIT, INITIALIZED_EXIT, OTHER_CLASS, NO_EXIT, UNPLACED = (
     "no exit",
     "unplaced",
 )
+EXITS, UNREAD_CODE = "exits", "unread"
+
+
+def exited_status(codes: Iterable[int | None]) -> str:
+    """The placement of a function or a class whose call exits with `codes`, None for an unread one."""
+    kept = set(codes)
+    numbers = sorted(code for code in kept if code is not None)
+    return " ".join([EXITS, *map(str, numbers), *([UNREAD_CODE] if None in kept else [])])
+
+
+def exited(status: str) -> list[int | None] | None:
+    """The codes a call of a function or a class a placement names exits with, as `exited_status` wrote them, None
+    for an unread one; None for any other placement."""
+    words = status.split()
+    if words[:1] != [EXITS]:
+        return None
+    return [None if word == UNREAD_CODE else int(word) for word in words[1:]]
+
+
+def strongest(placed: Iterable[str]) -> str:
+    """The placement a name with several readings has: UNPLACED, INITIALIZED_EXIT, or PLAIN_EXIT, the first of them
+    any reading is; otherwise EXITS with every code any reading's call exits with; otherwise NO_EXIT."""
+    readings = list(placed)
+    for status in (UNPLACED, INITIALIZED_EXIT, PLAIN_EXIT):
+        if status in readings:
+            return status
+    codes = [code for status in readings for code in exited(status) or ()]
+    return exited_status(codes) if any(exited(status) is not None for status in readings) else NO_EXIT
+
+
 # What each module-level name of a module the scan reads is, as PLAIN_EXIT and the rest name it, by the module's dotted
 # name; None for a module the caller does not find.
 ClassLocate = Callable[[str], dict[str, str] | None]
@@ -3421,8 +3456,9 @@ class CallTargets:
     def base_kinds(self, base: ast.expr) -> set[object]:
         """What a class's base may be: the id of each of the script's own classes its name reads as, the dotted name
         of anything else, SystemExit for a class an import names that keeps SystemExit's arguments, as `placement`
-        reads it, UNPLACED for one the scan cannot place, and INITIALIZED_EXIT for one whose __init__ chooses its code
-        or a base that is a choice, neither of which the reader reads as a base of its own classes."""
+        reads it, UNPLACED for one the scan cannot place or whose call may exit, which a subclass's call may run, and
+        INITIALIZED_EXIT for one whose __init__ chooses its code or a base that is a choice, neither of which the reader
+        reads as a base of its own classes."""
         if self.chooses(base):
             return {INITIALIZED_EXIT}
         kinds: set[object] = set()
@@ -3436,6 +3472,8 @@ class CallTargets:
                 kinds.add(exit_calls.SYSTEM_EXIT)
             elif placed in (UNPLACED, INITIALIZED_EXIT):
                 kinds.add(placed)
+            elif exited(placed) is not None:
+                kinds.add(UNPLACED)  # a class whose call may exit, whose __init__ its subclass may run
             else:
                 kinds.add(self.exit_name(each.callee))
         return kinds
@@ -3478,11 +3516,15 @@ class CallTargets:
         return next((name for name in names if name in exit_calls.EXIT_CALLS), next(iter(names), ""))
 
     def placement(self, function: ast.expr) -> str:
-        """Where raising a callable expression leads, as PLAIN_EXIT and the rest name it: for one of the script's own
-        classes `unplaced_classes` holds, UNPLACED; for a dotted name an import gives, what the module the import
-        names holds by that name, as `classes` reads a module the scan reads, NO_EXIT in a module of Python's own,
-        and UNPLACED anywhere else, through a relative import included; for a name no scope binds, what a star import
-        may bind it to, as `starred` reads it; NO_EXIT for anything else."""
+        """Where raising or calling a callable expression leads, as PLAIN_EXIT and the rest name it: for one of the
+        script's own classes `unplaced_classes` holds, UNPLACED; for a dotted name an import gives, what the module
+        the import names holds by that name, as `classes` reads a module the scan reads, NO_EXIT in a module of
+        Python's own, and UNPLACED anywhere else, through a relative import included; for a name no scope binds, what
+        a star import may bind it to, as `starred` reads it; for a subscript, UNPLACED where what it indexes is
+        anything but NO_EXIT or OTHER_CLASS, since an item of a value that may exit, or hold an exit, may be one;
+        NO_EXIT for anything else. A name with several readings is read as `strongest` reads them."""
+        if isinstance(function, ast.Subscript):
+            return NO_EXIT if self.placement(function.value) in (NO_EXIT, OTHER_CLASS) else UNPLACED
         root = dotted_root(function)
         key = None if root is None else self.key(root)
         if root is None:
@@ -3496,9 +3538,7 @@ class CallTargets:
                 UNPLACED if target is None else self.place(qualified_name(function, {root.id: target}))
                 for target in self.imports[key]
             ]
-            self.placements[(*key, text)] = next(
-                (status for status in (UNPLACED, INITIALIZED_EXIT, PLAIN_EXIT) if status in placed), NO_EXIT
-            )
+            self.placements[(*key, text)] = strongest(placed)
         return self.placements[(*key, text)]
 
     def starred(self, name: str, text: str) -> str:
@@ -3520,9 +3560,7 @@ class CallTargets:
                     placed.append(self.place(f"{module}.{text}"))
                 elif STAR in names:
                     placed.append(UNPLACED)
-            self.placements[(0, STAR, text)] = next(
-                (status for status in (UNPLACED, INITIALIZED_EXIT, PLAIN_EXIT) if status in placed), NO_EXIT
-            )
+            self.placements[(0, STAR, text)] = strongest(placed)
         return self.placements[(0, STAR, text)]
 
     def star_may_bind(self, name: str, standard: bool = True) -> bool:
@@ -3618,14 +3656,18 @@ class CallTargets:
             return True
         return False
 
-    def module_names(self) -> dict[str, str]:
+    def module_names(self, locate: exit_constants.Locate | None = None) -> dict[str, str]:
         """What each name the module's own scope binds is, as `placement` reads a name an import gives: one of
         `exit_classes` PLAIN_EXIT, or INITIALIZED_EXIT where its code comes from an __init__; a class `unplaced_classes`
         or `unread_classes` holds, a relative import, and a name bound by an assignment whose value may be an exit
-        call, or by more than one binding or any other form, or one a star import may bind too, UNPLACED; what an
-        import gives, as `placement` reads it;
-        any other class OTHER_CLASS; and a function or any other assignment's value NO_EXIT. A module that star-imports
-        a module holds STAR, so a name it does not bind may be one the star import binds."""
+        call, or holds a call that may exit or make one, as ExitReading's `value_exits` reads it, such as an instance
+        of a class the scan cannot place, or by more than one binding or any other form, or one a star import may bind
+        too, UNPLACED; what an import gives, as `placement` reads it; any other function or class whose call may exit,
+        as ExitReading's `unit_exits` reads it, with a constant read through `locate`, or none when it is None, EXITS
+        with the codes it exits with; any other class OTHER_CLASS; and a function or any other assignment's value
+        NO_EXIT. A module that star-imports a module holds STAR, so a name it does not bind may be one the star import
+        binds."""
+        reading = ExitReading(self.names.module, locate or no_modules, self)
         found: dict[str, str] = {STAR: UNPLACED} if self.names.stars else {}
         for (scope, name), bindings in self.names.sites.items():
             if scope != id(self.names.module):
@@ -3638,23 +3680,27 @@ class CallTargets:
             elif bindings[0].kind == DEFINITION and id(node) in self.unplaced_classes | self.unread_classes:
                 found[name] = UNPLACED
             elif bindings[0].kind == DEFINITION:
-                found[name] = OTHER_CLASS if isinstance(node, ast.ClassDef) else NO_EXIT
+                exits = reading.unit_exits(node)
+                fallback = OTHER_CLASS if isinstance(node, ast.ClassDef) else NO_EXIT
+                found[name] = exited_status(exits) if exits else fallback
             elif bindings[0].kind == IMPORT:
                 target = import_target(node, name)
                 found[name] = UNPLACED if target is None else self.place(target)
             elif bindings[0].kind == VALUE and isinstance(node, ast.expr):
-                found[name] = UNPLACED if self.may_exit(node) else NO_EXIT
+                found[name] = UNPLACED if self.may_exit(node) or reading.value_exits(node) else NO_EXIT
             else:
                 found[name] = UNPLACED
         return found
 
     def may_exit(self, node: ast.expr) -> bool:
-        """Whether a value may be an exit call or a SystemExit subclass, one the reader reads as none among them,
-        through any form CallTargets reads; a reading followed past the bound may."""
+        """Whether a value may be an exit call or a SystemExit subclass, one the reader reads as none among them, or a
+        function or a class an import gives whose call may exit, through any form CallTargets reads; a reading
+        followed past the bound may."""
         try:
             return any(
                 self.exit_name(each.callee) in exit_calls.EXIT_CALLS
                 or self.placement(each.callee) == UNPLACED
+                or exited(self.placement(each.callee)) is not None
                 or any(id(definition) in self.unread_classes for definition in self.defined(each.callee))
                 for each in self.targets(node)
             )
@@ -3663,15 +3709,23 @@ class CallTargets:
 
     def follows(self, node: ast.expr) -> bool:
         """Whether CallTargets reads more into a reference than its text: one whose first name an assignment binds
-        where it is read, one of `exit_classes`, or a class an import names that `placement` reads as a SystemExit
-        subclass."""
+        where it is read, one of `exit_classes`, a name an import gives that `placement` reads as a SystemExit
+        subclass, or as a function or a class whose call may exit, or one an import gives as an exit call or a print
+        under a name of its own, as `from sys import exit as stop` binds `stop`."""
         root = dotted_root(node)
         key = None if root is None else self.key(root)
         return (
             (key is not None and key in self.bound)
             or self.exit_class(node) is not None
-            or self.placement(node) in (PLAIN_EXIT, INITIALIZED_EXIT)
+            or self.exits_when_called(node)
+            or any(name in exit_calls.EXIT_CALLS or name in PRINT_REFERENCES for name in self.resolved(node))
         )
+
+    def exits_when_called(self, node: ast.expr) -> bool:
+        """Whether a name an import gives is, as `placement` reads it, a SystemExit subclass, or a function or a class
+        whose call may exit."""
+        placed = self.placement(node)
+        return placed in (PLAIN_EXIT, INITIALIZED_EXIT) or exited(placed) is not None
 
     def choice(self, key: tuple[int, str]) -> bool:
         """Whether a name's scope binds it more than once, or binds it by an assignment while a call may read the
@@ -4024,6 +4078,7 @@ class ExitReading:
     by its line and the expression as written."""
 
     def __init__(self, tree: ast.Module, locate: exit_constants.Locate, calls: CallTargets | None = None) -> None:
+        self.tree = tree
         self.calls = calls or CallTargets(tree)
         self.aliases = self.calls.aliases
         self.constants = exit_constants.read(tree, self.aliases)
@@ -4033,6 +4088,16 @@ class ExitReading:
         self.unread: dict[tuple[int, str], None] = {}
         self.returned: dict[int, list[int]] = {}
         self.passing: set[int] = set()  # each run_main whose exit `passed_on` leaves to its callers
+        # As `read_units` reads them: the outermost function, lambda, or class that holds each node, by the node; the
+        # codes each one's own raises and calls exit with, None for an unread one, and each of the others its calls
+        # may run, with whether a value chooses it, each by the unit; and, as `unit_exits` reads it, the codes a call
+        # of each unit exits with.
+        self.units: dict[int, ast.AST] | None = None
+        self.values: dict[int, ast.expr] = {}  # each value a module-level assignment binds, a unit of its own
+        self.owners: dict[int, ast.AST] = {}  # the unit or the module-level value that holds each node
+        self.direct: dict[int, list[int | None]] = {}
+        self.calling: dict[int, list[tuple[ast.AST, bool]]] = {}
+        self.exiting: dict[ast.AST, list[int | None]] = {}
 
     def in_class(self, node: ast.AST) -> bool:
         """Whether a class holds the node, at any depth: a function a class holds is a method, which no bare call of
@@ -4253,9 +4318,11 @@ class ExitReading:
 
     def reached(self, node: ast.Call) -> list[int]:
         """The codes a call exits with through each exit call it reaches by a form CallTargets reads, given the
-        arguments a functools.partial gives ahead of its own; one a value chooses, one a name bound more than once
-        may reach, as CallTargets' `chooses` reads it, and a class an import names whose __init__ chooses its code
-        are unread, by its line and the function as written."""
+        arguments a functools.partial gives ahead of its own, and through each function or class an import gives
+        whose call may exit, as CallTargets' `placement` reads it; one a value chooses, one a name bound more than once
+        may reach, as CallTargets' `chooses` reads it, a class an import names whose __init__ chooses its code, a
+        function or a class whose call exits with a code its reading left unread, and a name the scan cannot place,
+        which may be a function that exits with any code, are unread, by its line and the function as written."""
         codes: list[int] = []
         try:
             targets = self.calls.targets(node.func)
@@ -4266,6 +4333,7 @@ class ExitReading:
         for target in targets:
             function = self.calls.exit_name(target.callee)
             if function not in exit_calls.EXIT_CALLS:
+                codes += self.imported(node, target, chosen)
                 continue
             if target.chosen or chosen or self.calls.placement(target.callee) == INITIALIZED_EXIT:
                 self.unread[(node.lineno, ast.unparse(node.func))] = None
@@ -4278,6 +4346,258 @@ class ExitReading:
             )
             codes += self.call(ast.copy_location(given, node), function)
         return codes
+
+    def imported(self, node: ast.Call, target: CallTarget, chosen: bool) -> list[int]:
+        """The codes a call exits with through one function it may run that is no exit call: what `placement` reads
+        an import as giving, EXITS with its codes, or UNPLACED, which may be a function that exits with any code; each
+        unread, by the call's line and its function as written, where that code is or a value chooses the function."""
+        placed = self.calls.placement(target.callee)
+        codes = [None] if placed == UNPLACED else exited(placed)
+        if not codes:
+            return []
+        if None in codes or chosen or target.chosen:
+            self.unread[(node.lineno, ast.unparse(node.func))] = None
+            if chosen or target.chosen:
+                return []
+        return [code for code in codes if code is not None]
+
+    def node_exits(self, node: ast.Raise | ast.Call) -> list[int | None]:
+        """The codes one raise or one call exits with, as exit_codes reads them, and None where one is unread."""
+        kept, self.unread = self.unread, {}
+        codes: list[int | None] = [*node_codes(self, node)]
+        if self.unread:
+            codes.append(None)
+        self.unread = kept
+        return codes
+
+    def called_units(self, call: ast.Call) -> list[tuple[ast.AST, bool]]:
+        """The units `read_units` reads that a call may run: the outermost function, lambda, or class holding each
+        function or class of the script's own its function may stand for, as CallTargets reads it, with whether which
+        one it runs is a choice, as CallTargets' `chooses` reads it, and each value `read_values` reads that it may
+        stand for where no function or class of the script's own is, as a choice; none for a reading followed past the
+        bound, whose call `node_exits` reads as unread."""
+        units = self.read_units()
+        try:
+            chosen = self.calls.chooses(call.func)
+            forms = self.calls.forms(call.func)
+            found = [each for form in forms for each in self.calls.defined(form)]
+            held = [form for form in forms if id(form) in self.values and not self.calls.defined(form)]
+        except FollowedTooDeep:
+            return []
+        called = [(units.get(id(each), each), chosen) for each in found if isinstance(each, exit_constants.SCOPE_NODES)]
+        return [*called, *((each, True) for each in held)]
+
+    def read_units(self) -> dict[int, ast.AST]:
+        """Read, once, each unit of the script: an outermost function, lambda, or class, whose nodes run only once it is
+        called, but for its decorators and defaults, read with it, and each value the module's own code binds, as
+        `read_values` reads it, which runs as the module is imported and holds what the names it binds stand for. A
+        unit's own exits are each raise and call it holds, at any depth, as `node_exits` reads them, a call of each
+        decorator that is no call included, since the decorator's call makes what the name binds; an exit call or a
+        SystemExit subclass whose reference leaves the reader's sight in it, as escaping_references reads it, as unread;
+        and, for a run_main whose exit `passed_on` leaves to its callers, an unread one. A unit's calls of the script's
+        own functions and classes are each unit `called_units` reads, and each reference it holds to one, or to a
+        module-level value, that leaves the reader's sight, is raised, or is what a value binds a name to, as `flows`
+        reads it, read as `referenced` reads it, is a call of it a value chooses, since what is done with it may call or
+        raise it: a value an attribute's or an item's assignment binds, as `K.f = three`, is one of the unit or the
+        value its first name stands for."""
+        if self.units is not None:
+            return self.units
+        units: dict[int, ast.AST] = {}
+        held: list[tuple[ast.AST, ast.AST]] = []
+        pending: list[tuple[ast.AST, ast.AST | None]] = [(child, None) for child in ast.iter_child_nodes(self.tree)]
+        while pending:
+            node, unit = pending.pop()
+            if unit is None and isinstance(node, exit_constants.SCOPE_NODES):
+                unit = node
+                self.direct[id(unit)], self.calling[id(unit)] = [], []
+            if unit is not None:
+                units[id(node)] = unit
+                held.append((node, unit))
+            pending.extend((child, unit) for child in ast.iter_child_nodes(node))
+        self.units = units
+        self.owners = dict(units)
+        attached = self.read_values(held)
+        for node, unit in held:
+            self.read_node(node, unit)
+        for value, holders in attached:
+            for holder in holders:
+                self.calling[id(holder)].append((value, True))
+        for node, exits, _ in escaping_references(self.tree, self.calls, self.parents):
+            if exits and id(node) in self.owners:
+                self.direct[id(self.owners[id(node)])].append(None)
+        for each in self.passing:  # a module-level run_main, which is a unit of its own
+            self.direct[each].append(None)
+        return units
+
+    def read_values(self, held: list[tuple[ast.AST, ast.AST]]) -> list[tuple[ast.expr, list[ast.AST]]]:
+        """Make each value the module's own code binds, outside its functions and classes, at any depth of its `if`,
+        `try`, `with`, and loop statements, a unit of its own, its nodes but the units it holds added to `held`: the
+        value of an assignment, an annotated or augmented one included, and of an assignment expression, and the call
+        of a method of a name a statement of its own makes, as `TABLE.append(three)`. A unit a value holds, such as a
+        lambda, is a call of it a value chooses, and a value another holds, as an assignment expression's, is a call
+        of it. Give each value an assignment to an attribute or an item binds, an augmented assignment's, and a
+        method's call with each unit or value the first name of its target, or of the method's object, stands for."""
+        roots: dict[int, list[ast.Name]] = {}  # the first names of what each value is added to, by the value
+        pending: list[tuple[ast.AST, ast.expr | None]] = [(each, None) for each in self.tree.body]
+        while pending:
+            node, owner = pending.pop()
+            if isinstance(node, exit_constants.SCOPE_NODES):  # a unit of its own, called where a value holds it
+                if owner is not None:
+                    self.calling[id(owner)].append((node, True))
+                continue
+            for value, added in module_values(node):
+                self.values[id(value)] = value
+                self.direct[id(value)], self.calling[id(value)] = [], []
+                roots[id(value)] = added
+            if id(node) in self.values:
+                if owner is not None:
+                    self.calling[id(owner)].append((node, False))
+                owner = self.values[id(node)]
+            if owner is not None:
+                self.owners[id(node)] = owner
+                held.append((node, owner))
+            pending.extend(
+                (each, owner) for each in ast.iter_child_nodes(node) if not isinstance(each, ast.expr_context)
+            )
+        attached: list[tuple[ast.expr, list[ast.AST]]] = []
+        for key, added in roots.items():
+            holders = [each for root in added for each in self.referenced(root) or []]
+            if holders:
+                attached.append((self.values[key], holders))
+        return attached
+
+    def read_node(self, node: ast.AST, unit: ast.AST) -> None:
+        """Read one node a unit holds into the unit's own exits and the units it may run, as `read_units` says."""
+        calls: list[ast.Raise | ast.Call] = [node] if isinstance(node, ast.Raise | ast.Call) else []
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            calls += [
+                ast.copy_location(ast.Call(func=each, args=[], keywords=[]), each)
+                for each in node.decorator_list
+                if not isinstance(each, ast.Call)
+            ]
+        for call in calls:
+            self.direct[id(unit)] += self.node_exits(call)
+            if isinstance(call, ast.Call):
+                self.calling[id(unit)] += self.called_units(call)
+        kept = id(unit) in self.values and self.flows(node, unit)
+        if (
+            isinstance(node, ast.Name | ast.Attribute)
+            and isinstance(node.ctx, ast.Load)
+            and (kept or self.kept_away(node))
+        ):
+            found = self.referenced(node)
+            if found is None:
+                self.direct[id(unit)].append(None)
+            else:
+                self.calling[id(unit)] += [(each, True) for each in found if each is not unit]
+
+    def kept_away(self, node: ast.Name | ast.Attribute) -> bool:
+        """Whether what is done with a reference may call or raise what it stands for where the reader does not
+        follow it: it leaves the reader's sight, as `escapes` reads it, is raised, or is the object of an attribute
+        or a subscript, whose call or reference runs or passes on what the object holds, as `K.f()` runs what a
+        class K binds to f; never an annotation, which runs nothing, nor a decorator, which `read_node` reads as a
+        call."""
+        if annotates(node, self.parents):
+            return False
+        holder = self.parents.get(id(node))
+        if isinstance(holder, ast.Attribute | ast.Subscript) and holder.value is node:
+            return True
+        if isinstance(holder, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and node in holder.decorator_list:
+            return False
+        return isinstance(holder, ast.Raise) or escapes(node, self.parents, self.calls)
+
+    def flows(self, node: ast.AST, value: ast.AST) -> bool:
+        """Whether a reference is what a module-level value binds a name to, read up through what passes it on: an
+        if-expression's arm, an `or`, a starred item, an assignment expression's value, and a functools.partial's
+        function. The module's reader follows such a name within the module, but a module that imports it does not,
+        so what the name stands for is kept where its reader does not follow it."""
+        held = node
+        while held is not value:
+            parent = self.parents.get(id(held))
+            partial = isinstance(parent, ast.Call) and bool(parent.args) and parent.args[0] is held
+            if (
+                isinstance(parent, ast.BoolOp | ast.Starred)
+                or (isinstance(parent, ast.IfExp) and parent.test is not held)
+                or (isinstance(parent, ast.NamedExpr) and parent.value is held)
+                or (
+                    partial and isinstance(parent, ast.Call) and "functools.partial" in self.calls.resolved(parent.func)
+                )
+            ):
+                held = parent
+            else:
+                return False
+        return True
+
+    def referenced(self, node: ast.expr) -> list[ast.AST] | None:
+        """The units and module-level values a reference may stand for, through any form CallTargets reads: each
+        function or class of the script's own, by the unit that holds it, and each value a module-level assignment
+        binds; None for a reading followed past the bound."""
+        units = self.read_units()
+        try:
+            forms = self.calls.forms(node)
+            found = [each for form in forms for each in self.calls.defined(form)]
+        except FollowedTooDeep:
+            return None
+        held = [units.get(id(each), each) for each in found if isinstance(each, exit_constants.SCOPE_NODES)]
+        return [*held, *(form for form in forms if id(form) in self.values)]
+
+    def unit_exits(self, node: ast.AST) -> list[int | None]:
+        """The codes a call of a function or a class of the script's own exits with, None for an unread one: those of
+        the outermost function, lambda, or class that holds it, itself included, and of each unit its calls may run,
+        at any remove, as `read_units` reads them, each cycle of calls read whole, as `components` finds it, so each
+        unit is read once; a unit a value chooses gives an unread code where it exits at all."""
+        units = self.read_units()
+        start = units.get(id(node), node)
+        if start not in self.exiting:
+            for cycle in components(
+                start, lambda unit: [each for each, _ in self.calling[id(unit)]], lambda unit: unit in self.exiting
+            ):
+                found = dict.fromkeys(code for unit in cycle for code in self.direct[id(unit)])
+                within = False
+                for unit in cycle:
+                    for each, chosen in self.calling[id(unit)]:
+                        if each in cycle:
+                            within = within or chosen
+                            continue
+                        codes = self.exiting[each]
+                        found.update(dict.fromkeys([None] if chosen and codes else codes))
+                if within and found:
+                    found[None] = None
+                for unit in cycle:
+                    self.exiting[unit] = list(found)
+        return self.exiting[start]
+
+    def value_exits(self, node: ast.expr) -> bool:
+        """Whether a value a module-level assignment binds may exit, be an exit, or hold one: whether, as a unit
+        `read_units` reads, its call of a unit, its raise or call, an exit call it keeps, or a function, a class, or
+        another such value whose call may exit that it holds, may exit, as `unit_exits` reads it."""
+        self.read_units()
+        return id(node) in self.values and bool(self.unit_exits(node))
+
+
+def module_values(node: ast.AST) -> list[tuple[ast.expr, list[ast.Name]]]:
+    """Each value a node of a module's own code binds, as ExitReading's `read_values` reads it, with the first names
+    of what it is added to, where it is added to something rather than bound to a name alone: an attribute's, an
+    item's, or an augmented assignment's target's, or the object of a method a statement of its own calls."""
+    if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign) and node.value is not None:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        added = [each for each in targets if isinstance(node, ast.AugAssign) or not isinstance(each, ast.Name)]
+        roots = [item_root(each) for each in added]
+        return [(node.value, [each for each in roots if each is not None])]
+    if isinstance(node, ast.NamedExpr):
+        return [(node.value, [])]
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute):
+        root = item_root(node.value.func.value)
+        return [(node.value, [] if root is None else [root])]
+    return []
+
+
+def item_root(node: ast.expr) -> ast.Name | None:
+    """The name an expression of attributes and items starts at, as `TABLE` for `TABLE['a'].f`, or None for any
+    other."""
+    while isinstance(node, ast.Attribute | ast.Subscript | ast.Starred):
+        node = node.value
+    return node if isinstance(node, ast.Name) else None
 
 
 def dotted_root(node: ast.expr) -> ast.Name | None:
@@ -4314,8 +4634,23 @@ def exit_codes(
     names that the locator cannot place, such as one from a module outside the scan, or one whose own code the reader
     cannot settle, is unread, by its line and the class as written, and so is a raise of a class below one, or of a
     name bound to what one makes, as `err = Usage(3)` before `raise err`; a class from the standard library is no
-    exit. A call of run_main, ejryan89-skill-core's or the script's own, a module-level function, exits with what the
-    function it is given returns. Stated limits: an exit reached through a module object, or through text exec or eval
+    exit. A call of a function or a class an import names, from a module the class locator reads, exits with the codes
+    a call of it exits with there, as ExitReading's `unit_exits` reads them, each unread where the module's reading of
+    it is, as a code its parameter gives, and a raise of such a class exits as its call does; a reference to one kept
+    where the reader does not follow it, as `atexit.register(fail)`, is unread. Within such a module, a function that
+    passes on, returns, raises, or keeps one of the module's own functions or classes whose call exits, or a value a
+    module-level assignment binds that may exit or holds an exit, as `run(three)`, `return three`, `[three]`, or
+    `raise ERR` after `ERR = SystemExit(3)`, may run it, so its call is unread; so is a call of such a value, or an item
+    of one, an import gives. Such a value is any the module's own code binds, at any depth of its `if`, `try`, and
+    `with` statements: a name bound to such a function or class, as `go = three`, `go = three if quiet else ok`, or
+    `F = functools.partial(three)`, and what an item's assignment, an augmented assignment, or a method a statement of
+    its own calls adds to a value, as `TABLE['a'] = three`, `TABLE += [three]`, or `TABLE.append(three)`; an annotation
+    runs nothing, so a name in one is no reference. A call of a name an import gives that the locator cannot place, such
+    as a function from a module outside the scan, which may exit with any code, is unread, by its line and the function
+    as written, and so is the call that makes an instance of a class the locator cannot place, wherever the instance
+    goes, a function's return, an attribute, or a container among them. A call of run_main, ejryan89-skill-core's or the
+    script's own, a module-level function, exits with what the function it is given returns. Stated limits: an exit
+    reached through a module object, or through text exec or eval
     runs, as escaping_references states, is not read; a SystemExit, or a subclass of one, whose code is set after it is
     made, as `e = SystemExit(); e.code = 3; raise e` or `setattr(self, 'code', 3)` in its __init__, is read as the code
     it was made with; a cycle of bindings or choices, which CallTargets' `whole` reads whole, is read one pass round
@@ -4333,7 +4668,12 @@ def exit_codes(
     own `os`, which it imports before the script runs, or a package of its own, as `json`, where the folder holds no
     `__init__.py`, first. A compiled module beside a script named as one of Python's own, as `json.pyc` or an extension
     module, is read as Python's own. An attribute of a package naming a module below it is read as that module, though
-    Python binds it only once something imports it."""
+    Python binds it only once something imports it. A call of a function or a class a module the locator reads holds
+    exits with every code its body may exit with, a nested function's and a method's among them, whether or not the
+    call reaches that exit. A reference to a name an import gives that the locator cannot place, kept where the reader
+    does not follow it, as `run(yaml.safe_load)`, is not read. A name an import gives that one module binds to a
+    SystemExit subclass and another to a function or a class whose call exits, as two star imports may, is read as the
+    subclass, so the function's codes are not read."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []
@@ -4364,6 +4704,9 @@ def node_codes(reading: ExitReading, node: ast.Raise | ast.Call) -> list[int]:
             return []
         if isinstance(node.exc, ast.Call):
             return []  # a raise of a call exits as the call does, which is read as a call
+        if exited(reading.calls.placement(node.exc)) is not None:
+            # A raise of a class makes it, so a class an import gives whose call may exit exits as its call does.
+            return reading.reached(ast.copy_location(ast.Call(func=node.exc, args=[], keywords=[]), node))
         if reading.calls.exit_name(node.exc) != exit_calls.SYSTEM_EXIT:
             return []
         if reading.uncertain(node, node.exc):
@@ -4402,27 +4745,31 @@ def escaping_references(
     """Each reference to an exit call or a print, through any form CallTargets reads, that leaves the reader's
     sight, as `escapes` reads it, with whether it may be an exit call and whether it may be a print: what is done
     with it may run it anywhere, so an exit's code is unread and a print may be any call. A reference to one of the
-    script's own classes that subclass SystemExit, as CallTargets' exit_classes reads them, is one to an exit call.
+    script's own classes that subclass SystemExit, as CallTargets' exit_classes reads them, is one to an exit call, and
+    so is one to a function or a class an import gives whose call may exit, as CallTargets' `placement` reads it.
     Stated limits: a reference the script reaches through a module object rather than a name or an attribute, such
     as `importlib.import_module('sys').exit`, `__import__('sys').exit`, `sys.modules['sys'].exit`,
     `vars(sys)['exit']`, `sys.__dict__['exit']`, `__builtins__.exit`, `operator.attrgetter('exit')(sys)`, or
     `operator.methodcaller('exit', 3)(sys)`, or through text exec or eval runs, is no reference, so it is read as
-    neither. An attribute of one of those classes, such as a classmethod that makes or raises it, leaves the reader's
-    sight wherever it is, since what it makes or raises is read nowhere."""
+    neither. An attribute of one of those classes or functions, such as a classmethod that makes or raises it, leaves
+    the reader's sight wherever it is, since what it makes, raises, or runs is read nowhere."""
     for node in ast.walk(tree):
         if not isinstance(node, ast.Name | ast.Attribute) or not isinstance(node.ctx, ast.Load):
             continue
         holder = parents.get(id(node))
         named = last_name(node) in REFERENCE_NAMES or calls.follows(node)
         if isinstance(holder, ast.Attribute) and holder.value is node:
-            if calls.exit_class(node) is not None or calls.placement(node) in (PLAIN_EXIT, INITIALIZED_EXIT):
-                yield node, True, False  # what its attribute makes or raises is read nowhere
+            if calls.exit_class(node) is not None or calls.exits_when_called(node):
+                yield node, True, False  # what its attribute makes, raises, or runs is read nowhere
             continue
         if not named:
             continue
         try:
-            names = {calls.exit_name(each.callee) for each in calls.targets(node)}
-            exits = any(name in exit_calls.EXIT_CALLS for name in names)
+            targets = calls.targets(node)
+            names = {calls.exit_name(each.callee) for each in targets}
+            exits = any(name in exit_calls.EXIT_CALLS for name in names) or any(
+                exited(calls.placement(each.callee)) is not None for each in targets
+            )
             prints = bool(names & PRINT_REFERENCES)
         except FollowedTooDeep:
             exits = prints = True  # a reference followed past the bound may be either
@@ -4792,9 +5139,9 @@ class ClassReads:
     each module's names, by its path; the nodes each module may import, as `imported_modules` reads them; what
     module_path finds by each folder a script is in and each dotted name; each tree's path below a folder that holds a
     tree, with the dotted name of what it is below that folder, by each leading part of that name; the modules below
-    each dotted name module_path finds from each folder, and those of them `read_modules` has finished; and
-    `packages`, what `status_lines` lists beside each script that is not a file, each a folder a package of its name
-    may be."""
+    each dotted name module_path finds from each folder, and those of them `read_modules` has finished; `packages`,
+    what `status_lines` lists beside each script that is not a file, each a folder a package of its name may be; and
+    `constants`, each module's constants, by its path, through which a module's function's exit code is read."""
 
     found: dict[Path, dict[str, str]] = field(default_factory=dict)
     imports: dict[Path, frozenset[ImportNode]] = field(default_factory=dict)
@@ -4803,6 +5150,7 @@ class ClassReads:
     below: dict[tuple[Path, str], frozenset[Path]] = field(default_factory=dict)
     finished: set[tuple[Path, str]] = field(default_factory=set)
     packages: frozenset[Path] = frozenset()
+    constants: dict[Path, exit_constants.ModuleConstants] = field(default_factory=dict)
 
 
 def located(
@@ -4849,30 +5197,28 @@ def import_edges(
     return reads.below[node] if isinstance(node, tuple) else imported_modules(node, folders, trees, reads)
 
 
-def read_modules(start: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> None:
-    """Read and keep the names of a module and of each module it may import, at any remove, as `imported_modules`
-    reads them, that `reads` does not yet hold. Tarjan's reading of strongly connected components, with a stack of its
-    own, so a chain of imports of any length takes no recursion, finishes each cycle of imports after every module it
-    imports from outside it; each module of a cycle, or a module alone, is then read once, with each module of its
-    cycle, itself included, and each module it was not read as importing as withheld, holding UNPLACED by every name,
-    as `kept_locator` reads it, and every other module it imports, directly or below a name it imports, as kept."""
-    number: dict[ImportNode, int] = {start: 0}
-    low: dict[ImportNode, int] = {start: 0}
-    stack: list[ImportNode] = [start]
-    place: dict[ImportNode, int] = {
-        start: 0
-    }  # each node on the stack, whose cycle is not yet whole, by its place there
-    walk: list[tuple[ImportNode, Iterator[ImportNode]]] = [(start, iter(import_edges(start, folders, trees, reads)))]
+def components[N: Hashable](
+    start: N, edges: Callable[[N], Iterable[N]], done: Callable[[N], bool]
+) -> Iterator[frozenset[N]]:
+    """Each strongly connected component of the graph `edges` gives, reached from `start` through nodes `done` does not
+    hold, each after every component it leads to, by Tarjan's reading with a stack of its own, so a chain of any length
+    takes no recursion. The caller reads each component before the next is found, so a node of one it has read is
+    `done`."""
+    number: dict[N, int] = {start: 0}
+    low: dict[N, int] = {start: 0}
+    stack: list[N] = [start]
+    place: dict[N, int] = {start: 0}  # each node on the stack, whose component is not yet whole, by its place there
+    walk: list[tuple[N, Iterator[N]]] = [(start, iter(edges(start)))]
     while walk:
-        node, edges = walk[-1]
-        for each in edges:
-            if each in reads.finished if isinstance(each, tuple) else each in reads.found:
+        node, following = walk[-1]
+        for each in following:
+            if done(each):
                 continue
             if each not in number:
                 number[each] = low[each] = len(number)
                 place[each] = len(stack)
                 stack.append(each)
-                walk.append((each, iter(import_edges(each, folders, trees, reads))))
+                walk.append((each, iter(edges(each))))
                 break
             if each in place:
                 low[node] = min(low[node], number[each])
@@ -4880,12 +5226,31 @@ def read_modules(start: Path, folders: list[Path], trees: dict[Path, ast.Module]
             walk.pop()
             if walk:
                 low[walk[-1][0]] = min(low[walk[-1][0]], low[node])
-            if low[node] == number[node]:  # the first node of its cycle the walk met: the cycle is whole
+            if low[node] == number[node]:  # the first node of its component the walk met: the component is whole
                 cycle = frozenset(stack[place[node] :])
                 del stack[place[node] :]
                 for member in cycle:
                     del place[member]
-                read_cycle(cycle, folders, trees, reads)
+                yield cycle
+
+
+def read_modules(start: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> None:
+    """Read and keep the names of a module and of each module it may import, at any remove, as `imported_modules`
+    reads them, that `reads` does not yet hold. Each cycle of imports, as `components` finds it, is finished after
+    every module it imports from outside it; each module of a cycle, or a module alone, is then read once, with each
+    module of its cycle, itself included, and each module it was not read as importing as withheld, holding UNPLACED
+    by every name, as `kept_locator` reads it, and every other module it imports, directly or below a name it
+    imports, as kept."""
+
+    def done(each: ImportNode) -> bool:
+        return each in reads.finished if isinstance(each, tuple) else each in reads.found
+
+    def edges(each: ImportNode) -> frozenset[ImportNode]:
+        return import_edges(each, folders, trees, reads)
+
+    first: ImportNode = start
+    for cycle in components(first, edges, done):
+        read_cycle(cycle, folders, trees, reads)
 
 
 def read_cycle(
@@ -4905,7 +5270,8 @@ def read_cycle(
             return found not in cycle and (found in direct or any(found in below for below in through))
 
         locate = kept_locator(member, folders, trees, reads, kept)
-        reads.found[member] = CallTargets(trees[member], locate).module_names()
+        constants = module_locator(member, folders, reads.constants)
+        reads.found[member] = CallTargets(trees[member], locate).module_names(constants)
 
 
 def kept_locator(
@@ -5210,7 +5576,7 @@ def status_lines(folder: Path) -> list[str]:
     texts = {path: script_text(folder, path) for path in dict.fromkeys(reading)}
     trees = python_trees(texts)
     modules = python_constants(trees)
-    classes = ClassReads(packages=frozenset(packages))
+    classes = ClassReads(packages=frozenset(packages), constants=modules)
     for path, text in texts.items():
         found = script_facts(
             path, text, module_locator(path, cores, modules), class_locator(path, cores, trees, classes)

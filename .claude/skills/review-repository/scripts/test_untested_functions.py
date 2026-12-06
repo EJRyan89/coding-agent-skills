@@ -766,6 +766,124 @@ class ConditionTests(unittest.TestCase):
                     self.output.read_bytes().decode("utf-8"),
                 )
 
+    def test_a_copy_is_read_whole_so_a_definition_it_keeps_unchanged_from_its_source_is_listed(self) -> None:
+        # The files-API route writes a copied file as git's copy block, whose patch holds only its changes against its
+        # source. The checkout route gives the same file as an added one, every line added, so the copy is read whole
+        # from the snapshot: a definition its patch leaves unchanged is listed too, with no hunk, since none of its
+        # lines is an added line the reviewer could anchor on, and the definition's own lines in place of a hunk.
+        source = "def run_check(check):\n    return 0\nX = 1\n"
+        copy = "def run_check(check):\n    return 0\nX = 2\n"
+        files = {"tools/a.py": source, "tools/b.py": copy}
+        block = (
+            "diff --git a/tools/a.py b/tools/b.py\ncopy from tools/a.py\ncopy to tools/b.py\n--- a/tools/a.py\n"
+            "+++ b/tools/b.py\n@@ -1,3 +1,3 @@\n def run_check(check):\n     return 0\n-X = 1\n+X = 2\n"
+        )
+        code, out, written = self.run_condition(files, files, extra=block)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertEqual(
+            "UNTESTED tools/b.py:1 function run_check, added lines none in its hunks, hunk none, tests of its file "
+            "none, copied from tools/a.py and read whole, so a line outside its hunks is no added line\n"
+            "def run_check(check):\n    return 0\n",
+            written,
+        )
+
+    def test_a_copy_s_definition_its_patch_changes_keeps_its_added_lines_and_hunk(self) -> None:
+        source = "def run_check(check):\n    return 0\nX = 1\n"
+        copy = "def run_check(check):\n    return 1\nX = 1\n"
+        files = {"tools/a.py": source, "tools/b.py": copy}
+        block = (
+            "diff --git a/tools/a.py b/tools/b.py\ncopy from tools/a.py\ncopy to tools/b.py\n--- a/tools/a.py\n"
+            "+++ b/tools/b.py\n@@ -1,3 +1,3 @@\n def run_check(check):\n-    return 0\n+    return 1\n X = 1\n"
+        )
+        code, out, written = self.run_condition(files, files, extra=block)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertEqual(
+            "UNTESTED tools/b.py:1 function run_check, added lines 2, hunk @@ -1,3 +1,3 @@, tests of its file none, "
+            "copied from tools/a.py and read whole, so a line outside its hunks is no added line\n"
+            "@@ -1,3 +1,3 @@\n def run_check(check):\n-    return 0\n+    return 1\n X = 1\n",
+            written,
+        )
+
+    def test_a_copy_s_definition_a_hunk_only_removes_lines_from_names_that_hunk_with_no_added_line(self) -> None:
+        source = "def run_check(check):\n    x = 1\n    return 0\n"
+        copy = "def run_check(check):\n    return 0\n"
+        files = {"tools/a.py": source, "tools/b.py": copy}
+        block = (
+            "diff --git a/tools/a.py b/tools/b.py\ncopy from tools/a.py\ncopy to tools/b.py\n--- a/tools/a.py\n"
+            "+++ b/tools/b.py\n@@ -1,3 +1,2 @@\n def run_check(check):\n-    x = 1\n     return 0\n"
+        )
+        code, out, written = self.run_condition(files, files, extra=block)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertEqual(
+            "UNTESTED tools/b.py:1 function run_check, added lines none in its hunks, hunk @@ -1,3 +1,2 @@, tests of "
+            "its file none, copied from tools/a.py and read whole, so a line outside its hunks is no added line\n"
+            "@@ -1,3 +1,2 @@\n def run_check(check):\n-    x = 1\n     return 0\n",
+            written,
+        )
+
+    def test_a_copy_github_gives_no_patch_for_is_read_whole_and_a_tested_definition_in_it_is_not_listed(self) -> None:
+        source = "def run_check(check):\n    return 0\n\n\ndef helper():\n    return 1\n"
+        block = (
+            "diff --git a/tools/a.py b/tools/b.py\nsimilarity index 100%\ncopy from tools/a.py\ncopy to tools/b.py\n"
+        )
+        files = {"tools/a.py": source, "tools/b.py": source}
+        code, out, written = self.run_condition(files, files, extra=block)
+        self.assertEqual((0, "UNTESTED 2 given=2\n"), (code, out))
+        self.assertEqual(
+            "UNTESTED tools/b.py:1 function run_check, added lines none in its hunks, hunk none, tests of its file "
+            "none, copied from tools/a.py and read whole, so a line outside its hunks is no added line\n"
+            "def run_check(check):\n    return 0\n\n"
+            "UNTESTED tools/b.py:5 function helper, added lines none in its hunks, hunk none, tests of its file "
+            "none, copied from tools/a.py and read whole, so a line outside its hunks is no added line\n"
+            "def helper():\n    return 1\n",
+            written,
+        )
+        # A definition a test names is not listed, so a copy whose every definition is tested closes the route.
+        tested = {**files, "tests/test_b.py": "from b import helper, run_check\n"}
+        self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition(tested, tested, extra=block))
+
+    def test_a_script_whose_block_holds_no_hunk_and_is_no_copy_is_never_read(self) -> None:
+        # A mode change or a binary modification changes no definition, so its head is never parsed: one ast cannot
+        # read gives no UNPARSED entry.
+        files = {"app/broken.py": "def x(:\n"}
+        blocks = {
+            "mode": "diff --git a/app/broken.py b/app/broken.py\nold mode 100644\nnew mode 100755\n",
+            "binary": "diff --git a/app/broken.py b/app/broken.py\nindex 1111111..2222222 100644\n"
+            "Binary files a/app/broken.py and b/app/broken.py differ\n",
+        }
+        for form, block in blocks.items():
+            with self.subTest(form=form):
+                self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition(files, files, extra=block))
+
+    def test_a_copy_the_snapshot_leaves_out_is_named_as_read_only_in_its_hunks_or_not_at_all(self) -> None:
+        # An excluded copy is never read from the snapshot, so its entry says its hunks hold only its changes against
+        # its source, and a copy GitHub gave no patch for, which no hunk reads, is named rather than passed over.
+        manifest = json.dumps({"excluded_paths": {".claude/tools/b.py": "agent-instruction"}})
+        files = {".claude/tools/a.py": "def run_check(check):\n    return 0\nX = 1\n", "source-snapshot.json": manifest}
+        header = "diff --git a/.claude/tools/a.py b/.claude/tools/b.py\n"
+        moves = "copy from .claude/tools/a.py\ncopy to .claude/tools/b.py\n"
+        patch = (
+            "--- a/.claude/tools/a.py\n+++ b/.claude/tools/b.py\n@@ -1,3 +1,3 @@\n def run_check(check):\n"
+            "     return 0\n-X = 1\n+X = 2\n"
+        )
+        code, out, written = self.run_condition(files, files, extra=header + moves + patch)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertEqual(
+            "EXCLUDED .claude/tools/b.py: the snapshot leaves it out (agent-instruction), so no definition in it was "
+            "read; review its hunks from the diff, hunks @@ -1,3 +1,3 @@, copied from .claude/tools/a.py, so they "
+            "hold only its changes against it and no line it keeps\n"
+            "@@ -1,3 +1,3 @@\n def run_check(check):\n     return 0\n-X = 1\n+X = 2\n",
+            written,
+        )
+        code, out, written = self.run_condition(files, files, extra=header + "similarity index 100%\n" + moves)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertEqual(
+            "EXCLUDED .claude/tools/b.py: the snapshot leaves it out (agent-instruction), so no definition in it was "
+            "read; review its hunks from the diff, hunks none, copied from .claude/tools/a.py with no patch, so no "
+            "line of it is in the diff\n",
+            written,
+        )
+
     def test_a_condition_run_without_its_inputs_fails_the_review(self) -> None:
         self.assertEqual(
             (
