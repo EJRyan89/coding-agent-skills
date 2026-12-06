@@ -7997,7 +7997,9 @@ def test_status_lines_read_a_call_of_a_function_of_a_package_named_as_one_of_pyt
     folder = tmp_path / "skills" / "demo"
     (folder / "scripts" / "json").mkdir(parents=True)
     (folder / "SKILL.md").write_text(IMPORTED_EXIT_SKILL.replace("{code}", "3"), encoding="utf-8")
-    (folder / "scripts" / "json" / "__init__.py").write_text("import sys\ndef loads(x):\n    sys.exit(3)\n")
+    (folder / "scripts" / "json" / "__init__.py").write_text(
+        "import sys\ndef loads(x):\n    sys.exit(3)\n", encoding="utf-8"
+    )
     (folder / "scripts" / "demo.py").write_text("import json\njson.loads('x')\n", encoding="utf-8")
     lines = skill_inventory.status_lines(folder)
     assert [line.split()[0] for line in lines] == ["EXIT_UNREAD"]
