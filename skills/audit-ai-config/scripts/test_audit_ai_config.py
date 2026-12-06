@@ -5948,6 +5948,30 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # of it, so the line is read raw where Claude Code reads a heading.
         self._assert_imports({"\n- a\nUse `cat @x.md` here\n===\n": (["x.md`"], [])})
 
+    def test_a_line_of_equals_or_dashes_underlines_text_only_in_the_text_s_own_blockquotes(self) -> None:
+        # A quoted line of -, =, or --- after a list item's line was read as its setext underline whenever it stood as
+        # far in, so the item's line was never read raw and an import Claude Code loads was named nowhere (#3848).
+        # Claude Code's lexer opens a blockquote there, or ends it, so the underline counts only in the text's quotes.
+        self._assert_imports(
+            {
+                "- Run `cat @x.md` now\n> -\n": (["x.md`"], []),
+                "- Run `cat @x.md` now\n> =\n": (["x.md`"], []),
+                "- Run `cat @x.md` now\n> ---\n": (["x.md`"], []),
+                "- Run `cat @x.md` now\n> ===\n": (["x.md`"], []),
+                "2. Run `cat @x.md` now\n>  -\n": (["x.md`"], []),
+                "Text\n- Run `cat @x.md` now\n> -\n": (["x.md`"], []),
+                "> - Run `cat @x.md` now\n> > -\n": (["x.md`"], []),
+                "> - Run `cat @x.md` now\n>>   =\n": (["x.md`"], []),
+                # An underline outside the quote that holds the item, as far in as its text.
+                "> - Use `cat @x.md` here\n    -\n": (["x.md`"], []),
+                # An underline in the text's own quotes is one, as Claude Code reads it.
+                "> - Use `cat @x.md` here\n>   ---\n": ([], []),
+                "> - Use `cat @x.md` here\n>   ===\n": ([], []),
+                "> > - Use `cat @x.md` here\n> >   ---\n": ([], []),
+                "- > Use `cat @x.md` here\n  > ---\n": ([], []),
+            }
+        )
+
     def test_a_code_span_pairs_across_exactly_the_runs_claude_code_may_read_as_one_paragraph(self) -> None:
         # The spans pair across a run's lines, which a heading, a fence-like line, or a list item ends and a code line
         # Claude Code's lexer may read as text joins; each as Claude Code reads it.

@@ -3797,7 +3797,8 @@ def _heading_lines(lines: list[str]) -> set[int]:
     blockquote and list item markers that hold it, and a setext heading, its underline (SETEXT_UNDERLINE) and its
     text, the lines above it up to a blank line, another heading's, or the line a blockquote or list item marker
     opens, that line included, when the underline stands at least as far in as that text, so that what holds the
-    text holds it too. A list item, a list marker and a space or tab, is never an underline. A line read as a setext
+    text holds it too, and in the same blockquotes as that text, since Claude Code's lexer reads a line in others as
+    no underline of it. A list item, a list marker and a space or tab, is never an underline. A line read as a setext
     heading's where Claude Code reads text is not read raw, but its tokens are still read. Each line is read once, the
     text's first line carried from the line before it, so the time is linear in the file's length."""
     headings: set[int] = set()
@@ -3818,8 +3819,11 @@ def _heading_lines(lines: list[str]) -> set[int]:
         ):
             continue
         first = top[index - 1]
-        if len(_container_prefix(line).expandtabs(TAB_STOP)) >= len(
-            _container_prefix(lines[first]).expandtabs(TAB_STOP)
+        underline, text = _container_prefix(line), _container_prefix(lines[first])
+        # A quote marker the text lacks opens a blockquote, and one it has that the line lacks ends it, so Claude Code's
+        # lexer reads the line as no underline of that text.
+        if underline.count(">") == text.count(">") and len(underline.expandtabs(TAB_STOP)) >= len(
+            text.expandtabs(TAB_STOP)
         ):
             headings.update(range(first, index + 1))
     return headings
