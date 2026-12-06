@@ -7384,6 +7384,15 @@ def classes_of(modules: dict[str, str]) -> skill_inventory.ClassLocate:
             ({0}, []),
             id="a method of a value the module binds",
         ),
+        pytest.param(
+            {
+                "errors": "import pkg\nclass Usage(pkg.sub.Base):\n    pass\n",
+                "pkg.sub": "class Base(SystemExit):\n    pass\n",
+            },
+            "from errors import Usage\nraise Usage(3)\n",
+            ({0, 3}, []),
+            id="below one a module below an import holds",
+        ),
     ],
 )
 def test_a_raise_of_a_class_an_import_names_is_read_through_the_module_the_scan_reads(
@@ -7553,6 +7562,23 @@ def test_a_parameter_named_as_an_exit_call_or_its_module_called_as_one_is_unread
             ({0}, [(2, "Usage")]),
             id="a module's class a star import of its own rebinds",
         ),
+        pytest.param(
+            {"errors": "exit = print\n"},
+            "from errors import *\nexit(3)\n",
+            ({0}, [(2, "exit")]),
+            id="exit a module the scan reads binds",
+        ),
+        pytest.param({}, "from yaml import *\nexit(3)\n", ({0}, [(2, "exit")]), id="exit a module not read may bind"),
+        pytest.param(
+            {}, "from yaml import *\ndef stop():\n    quit(3)\n", ({0}, [(3, "quit")]), id="quit, in a function"
+        ),
+        pytest.param(
+            {}, "from yaml import *\nraise SystemExit(3)\n", ({0}, [(2, "SystemExit")]), id="SystemExit raised"
+        ),
+        pytest.param(
+            {"errors": "VALUE = 1\n"}, "from errors import *\nexit(3)\n", ({0, 3}, []), id="exit no module binds"
+        ),
+        pytest.param({}, "from json import *\nexit(3)\n", ({0, 3}, []), id="exit under a module of Python's own"),
     ],
 )
 def test_a_name_a_star_import_may_bind_is_read_through_its_module_or_is_unread(
@@ -7576,6 +7602,33 @@ def test_a_name_a_star_import_may_bind_is_read_through_its_module_or_is_unread(
             id="placed",
         ),
         pytest.param({}, "err = ValueError(3)\nraise err\n", ({0}, []), id="a builtin's instance"),
+        pytest.param(
+            {},
+            "from yaml import YAMLError as Usage\nraise Usage(3).with_traceback(None)\n",
+            ({0}, [(2, "Usage(3).with_traceback")]),
+            id="a method of one",
+        ),
+        pytest.param(
+            {},
+            "from yaml import YAMLError as Usage\nraise (err := Usage(3))\n",
+            ({0}, [(2, "(err := Usage(3))")]),
+            id="an assignment expression",
+        ),
+        pytest.param(
+            {},
+            "from yaml import YAMLError as Usage\nerr = Usage(3) if quiet else ValueError()\nraise err\n",
+            ({0}, [(3, "err")]),
+            id="one a conditional may make",
+        ),
+        pytest.param(
+            {"errors": "class Usage(SystemExit):\n    pass\n"},
+            "from errors import Usage\nraise Usage(3).with_traceback(None)\n",
+            ({0, 3}, []),
+            id="a method of a placed one",
+        ),
+        pytest.param(
+            {}, "from yaml import YAMLError as Usage\nraise ValueError(Usage(3))\n", ({0}, []), id="an argument"
+        ),
     ],
 )
 def test_a_raise_of_a_name_bound_to_an_instance_of_an_imported_class_reads_the_class(
@@ -7593,22 +7646,65 @@ def test_an_exit_call_a_function_local_partial_is_given_leaves_sight() -> None:
     assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(4, "sys.exit")])
 
 
-def test_a_module_read_inside_a_cycle_of_imports_reads_the_same_whichever_script_asks_first() -> None:
+@pytest.mark.parametrize(
+    ("script", "read"),
+    [
+        pytest.param("from b import B\nraise B(3)\n", ({0}, [(2, "B")]), id="a class below one of its cycle's"),
+        pytest.param("from c import C\nraise C(3)\n", ({0, 3}, []), id="a class below one outside the cycle"),
+    ],
+)
+def test_a_module_read_inside_a_cycle_of_imports_reads_the_same_whichever_script_asks_first(
+    script: str, read: tuple[set[int], list[tuple[int, str]]]
+) -> None:
     # A module read while a cycle of imports was still being read was kept as that cut-down reading, so whether a
-    # raise read as its code depended on which script the scan read first.
+    # raise read as its code depended on which script the scan read first. Python cannot import `b` here at all.
     modules = {
         "a": "from b import B\nclass A(SystemExit):\n    pass\n",
         "b": "from a import A\nclass B(A):\n    pass\n",
+        "c": "from d import D\nclass C(D):\n    pass\nfrom b import B\n",
+        "d": "class D(SystemExit):\n    pass\n",
     }
     trees = {skill_inventory.opened_path(Path(f"/m/{dotted}.py")): ast.parse(text) for dotted, text in modules.items()}
-    script = "from b import B\nraise B(3)\n"
     fresh = skill_inventory.python_facts(script, classes=classes_of(modules))
     reads = skill_inventory.ClassReads()
     skill_inventory.class_locator(Path("/m/other.py"), [], trees, reads)("a")
     after = skill_inventory.python_facts(
         script, classes=skill_inventory.class_locator(Path("/m/script.py"), [], trees, reads)
     )
-    assert (after.codes, after.unread) == (fresh.codes, fresh.unread) == ({0, 3}, [])
+    assert (after.codes, after.unread) == (fresh.codes, fresh.unread) == read
+
+
+def test_a_chain_of_imports_longer_than_python_recurses_is_read() -> None:
+    # Each module was read inside the reading of the one that imports it, so a chain of imports longer than Python's
+    # recursion limit ended the scan in a RecursionError.
+    count = sys.getrecursionlimit() * 2
+    modules = {
+        f"m{index}": f"from m{index + 1} import C{index + 1}\nclass C{index}(C{index + 1}):\n    pass\n"
+        for index in range(count - 1)
+    }
+    modules[f"m{count - 1}"] = f"class C{count - 1}(SystemExit):\n    pass\n"
+    facts = skill_inventory.python_facts("from m0 import C0\nraise C0(3)\n", classes=classes_of(modules))
+    assert (facts.codes, facts.unread) == ({0, 3}, [])
+
+
+def test_each_module_of_a_cycle_of_imports_is_read_once_a_scan() -> None:
+    # No module of a cycle was kept, so each script that asked for one read the whole cycle again: in proportion to
+    # the square of a ring of imports, and to the number of its paths where each module imports several others.
+    def ring(count: int) -> dict[Path, ast.Module]:
+        return {
+            skill_inventory.opened_path(Path(f"/m/m{index}.py")): ast.parse(
+                f"from m{(index + 1) % count} import C{(index + 1) % count}\nclass C{index}(SystemExit):\n    pass\n"
+            )
+            for index in range(count)
+        }
+
+    def read(trees: dict[Path, ast.Module]) -> list[dict[str, str] | None]:
+        locate = skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
+        return [locate(f"m{index}") for index in range(len(trees))]
+
+    # Each module's own class is read, and the one it imports from its cycle is not.
+    assert read(ring(3))[0] == {"C1": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT}
+    assert_time_in_proportion(read, ring(20), ring(160), 8**1.5)
 
 
 def test_distinct_keeps_one_attribute_by_its_name_of_what_a_call_makes() -> None:

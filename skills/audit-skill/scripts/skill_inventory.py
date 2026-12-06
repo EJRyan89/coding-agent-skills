@@ -3523,14 +3523,33 @@ class CallTargets:
             )
         return self.placements[(0, STAR, text)]
 
-    def star_may_bind(self, name: str) -> bool:
+    def star_may_bind(self, name: str, standard: bool = True) -> bool:
         """Whether a star import of the module's scope may bind a name: one of a module the scan cannot place,
-        Python's own included, or a relative one, may bind any; one of a module the scan reads binds what that module
-        binds, and any name where it star-imports a module itself."""
+        Python's own included unless `standard` is false, or a relative one, may bind any; one of a module the scan
+        reads binds what that module binds, and any name where it star-imports a module itself."""
         for module in self.names.stars:
             names = None if module is None else self.classes(module)
+            if names is None and not standard and module is not None and module.split(".")[0] in STANDARD_MODULES:
+                continue
             if names is None or name in names or STAR in names:
                 return True
+        return False
+
+    def star_exit(self, function: ast.expr) -> bool:
+        """Whether a callable expression may be `exit`, `quit`, or SystemExit by its builtin name, read where no scope
+        binds it, that a star import of a module other than Python's own may bind, as `star_may_bind` reads it,
+        through any form CallTargets reads: the star import binds it in the module's scope, which `choice` reads as a
+        choice; a reading followed past the bound may. Python's own modules are read as binding no such name
+        otherwise than as the builtin, as `sys` binds `exit`."""
+        try:
+            for each in self.targets(function):
+                root = dotted_root(each.callee)
+                if root is None or self.key(root) is not None or root.id not in BUILTIN_EXITS:
+                    continue
+                if self.star_may_bind(root.id, standard=False):
+                    return True
+        except FollowedTooDeep:
+            return True
         return False
 
     def place(self, dotted: str) -> str:
@@ -3562,12 +3581,17 @@ class CallTargets:
 
     def raises_unplaced(self, raised: ast.expr) -> bool:
         """Whether a raise of an expression may raise a class the scan cannot place, as `unplaced` reads it, of the
-        expression itself or of the function of each call a name bound to it holds, such as `err = Usage(3)` before
-        `raise err`; a reading followed past the bound may."""
+        expression itself or of the function of each call it holds, or that a form a name bound to it holds, at any
+        depth, such as `err = Usage(3)` before `raise err`, `raise Usage(3).with_traceback(None)`, `raise (err :=
+        Usage(3))`, or `err = Usage(3) if quiet else ValueError()`; a reading followed past the bound may."""
         if self.unplaced(raised):
             return True
         try:
-            return any(isinstance(form, ast.Call) and self.unplaced(form.func) for form in self.forms(raised))
+            return any(
+                isinstance(node, ast.Call) and self.unplaced(node.func)
+                for form in self.forms(raised)
+                for node in ast.walk(form)
+            )
         except FollowedTooDeep:
             return True
 
@@ -4292,8 +4316,11 @@ def exit_codes(
     `node.parent.parent`; console.run_main called through its module, as `console.run_main(main)`, reads what `main`
     returns but not run_main's own 1 and 130, which python_facts adds only for a run_main imported by name; a call of a
     name before its function's own binding of it runs is read through that binding, though Python raises
-    UnboundLocalError there; and a cycle of imports Python cannot finish, as a module importing a name from one that
-    has not yet bound it, is read as though each module finished."""
+    UnboundLocalError there; a star import is read as binding every name its module binds, though Python binds only
+    those `__all__` lists or, without one, those without a leading underscore; a builtin rebound through the builtins
+    module, as `builtins.exit = print`, is read as the builtin; and an exit a module runs when it is imported is read
+    in that module, not in each script that imports it. A module of a cycle of imports reads each module of its cycle
+    as not found, as read_modules reads a cycle, so a class it names from one, and a class below that, is unread."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []
@@ -4317,9 +4344,9 @@ def node_codes(reading: ExitReading, node: ast.Raise | ast.Call) -> list[int]:
         if node.exc is None:
             return []
         raised = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-        if reading.calls.raises_unplaced(raised) or reading.calls.given_exit(raised):
+        if reading.calls.raises_unplaced(raised) or reading.calls.given_exit(raised) or reading.calls.star_exit(raised):
             # A class an import names that the scan cannot place may subclass SystemExit, with any code, and so may
-            # one a parameter is given.
+            # one a parameter is given, or SystemExit's name a star import may bind.
             reading.unread[(node.lineno, ast.unparse(raised))] = None
             return []
         if isinstance(node.exc, ast.Call):
@@ -4334,8 +4361,9 @@ def node_codes(reading: ExitReading, node: ast.Raise | ast.Call) -> list[int]:
         # A function a value chooses may be an exit call, whose code is then unread.
         reading.unread[(node.lineno, ast.unparse(node.func))] = None
         return []
-    if reading.calls.given_exit(node.func):
-        # A parameter or a loop target named as an exit call may be given one, whose code is then unread.
+    if reading.calls.given_exit(node.func) or reading.calls.star_exit(node.func):
+        # A parameter or a loop target named as an exit call may be given one, whose code is then unread, and a star
+        # import may bind an exit call's builtin name to anything.
         reading.unread[(node.lineno, ast.unparse(node.func))] = None
         return []
     if RUN_MAIN in reading.calls.resolved(node.func):
@@ -4742,42 +4770,117 @@ def module_path[T](path: Path, folders: list[Path], modules: dict[Path, T], dott
 
 @dataclass
 class ClassReads:
-    """What class_locator has read, shared by every script of one scan: each module's names, by its path, those
-    being read, innermost last, and those a cycle of imports has led back to while they were being read."""
+    """What class_locator has read, shared by every script of one scan, over the scan's one set of trees: each module's
+    names, by its path; the modules each module may import, as `imported_modules` reads them; and each tree's path by
+    each folder that holds it, at any remove."""
 
     found: dict[Path, dict[str, str]] = field(default_factory=dict)
-    reading: list[Path] = field(default_factory=list)
-    cyclic: set[Path] = field(default_factory=set)
+    imports: dict[Path, frozenset[Path]] = field(default_factory=dict)
+    under: dict[Path, list[Path]] = field(default_factory=dict)
 
 
 def class_locator(path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> ClassLocate:
     """Find what each module-level name of a module a script at `path` imports is, as CallTargets' module_names
-    reads it, among the scripts the audit read, found as module_locator finds a module, and kept in `reads` once
-    for every script. A module read while it is still being read, through a cycle of imports, is not found, and no
-    module of that cycle is kept, so each is read again whenever a script asks for it, from itself, and reads the
-    same whichever script the scan reads first."""
+    reads it, among the scripts the audit read, found as module_locator finds a module, read as `read_modules` reads
+    it and kept in `reads` for every script, so each module is read once a scan and reads the same whichever script
+    the scan reads first."""
+    asked: dict[str, Path | None] = {}
 
     def locate(dotted: str) -> dict[str, str] | None:
-        found = module_path(path, folders, trees, dotted)
+        if dotted not in asked:
+            asked[dotted] = module_path(path, folders, trees, dotted)
+        found = asked[dotted]
         if found is None:
             return None
-        if found in reads.found:
-            return reads.found[found]
-        if found in reads.reading:
-            reads.cyclic.update(reads.reading[reads.reading.index(found) :])
-            return None  # a cycle of imports leads back to a module not yet read, which is not found
-        reads.reading.append(found)
-        try:
-            names = CallTargets(trees[found], class_locator(found, folders, trees, reads)).module_names()
-        finally:
-            reads.reading.pop()
-        if found not in reads.cyclic:
-            reads.found[found] = names
-        if not reads.reading:
-            reads.cyclic.clear()
-        return names
+        if found not in reads.found:
+            read_modules(found, folders, trees, reads)
+        return reads.found[found]
 
     return locate
+
+
+def read_modules(start: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> None:
+    """Read and keep the names of a module and of each module it may import, at any remove, as `imported_modules`
+    reads them, that `reads` does not yet hold. Tarjan's reading of strongly connected components, with a stack of its
+    own, so a chain of imports of any length takes no recursion, finishes each cycle of imports after every module it
+    imports from outside it; each module of a cycle, or a module alone, is then read once, with each module of its
+    cycle, itself included, and each module it was not read as importing as not found, and every other module it
+    imports as kept."""
+    number: dict[Path, int] = {start: 0}
+    low = {start: 0}
+    stack = [start]
+    place = {start: 0}  # each module on the stack, whose cycle is not yet whole, by its place there
+    walk = [(start, iter(imported_modules(start, folders, trees, reads)))]
+    while walk:
+        module, imported = walk[-1]
+        for each in imported:
+            if each in reads.found:
+                continue
+            if each not in number:
+                number[each] = low[each] = len(number)
+                place[each] = len(stack)
+                stack.append(each)
+                walk.append((each, iter(imported_modules(each, folders, trees, reads))))
+                break
+            if each in place:
+                low[module] = min(low[module], number[each])
+        else:
+            walk.pop()
+            if walk:
+                low[walk[-1][0]] = min(low[walk[-1][0]], low[module])
+            if low[module] == number[module]:  # the first module of its cycle the walk met: the cycle is whole
+                cycle = stack[place[module] :]
+                del stack[place[module] :]
+                for member in cycle:
+                    del place[member]
+                for member in cycle:
+                    kept = reads.imports[member].difference(cycle)
+                    locate = kept_locator(member, folders, trees, reads, kept)
+                    reads.found[member] = CallTargets(trees[member], locate).module_names()
+
+
+def kept_locator(
+    path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads, kept: frozenset[Path]
+) -> ClassLocate:
+    """Find, for a module `read_modules` reads, what each module it asks for holds, as class_locator does, among the
+    modules `kept` names alone, which `reads` already holds: any other, one of its own cycle of imports among them,
+    is not found."""
+    asked: dict[str, Path | None] = {}
+
+    def locate(dotted: str) -> dict[str, str] | None:
+        if dotted not in asked:
+            asked[dotted] = module_path(path, folders, trees, dotted)
+        found = asked[dotted]
+        return reads.found[found] if found in kept else None
+
+    return locate
+
+
+def imported_modules(
+    module: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads
+) -> frozenset[Path]:
+    """Each of `trees` that CallTargets reading the module at `module` may ask its class locator for, kept in `reads`:
+    for each dotted name an absolute import names or binds, anywhere in the module, a module a star import names
+    among them, the module each of its leading parts names, as module_path finds it, and every module of the folder
+    the whole name names, at any remove, from the module's own folder or one of `folders`, since an attribute of what
+    an import binds, as `errs.sub.Usage`, may name a module below it."""
+    if module in reads.imports:
+        return reads.imports[module]
+    if not reads.under:
+        for each in trees:
+            for folder in each.parents:
+                reads.under.setdefault(folder, []).append(each)
+    found: set[Path] = set()
+    for statement in module_imports(trees[module]):
+        for dotted in {statement.module, *(target.removesuffix(".*") for _, target in statement.bindings)}:
+            parts = dotted.split(".")
+            for index in range(1, len(parts) + 1):
+                leading = module_path(module, folders, trees, ".".join(parts[:index]))
+                found.update([] if leading is None else [leading])
+            for folder in (module.parent, *folders):
+                found.update(reads.under.get(opened_path(folder.joinpath(*parts)), []))
+    reads.imports[module] = frozenset(found)
+    return reads.imports[module]
 
 
 def module_locator(
