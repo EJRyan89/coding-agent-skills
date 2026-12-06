@@ -210,8 +210,7 @@ def test_a_list_that_cannot_be_read_names_its_path_and_the_class_alone(
 def test_the_default_list_is_the_probes(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert private_scan.DEFAULT_TERMS == context_probe.DEFAULT_TERMS
-    monkeypatch.setattr(private_scan, "DEFAULT_TERMS", write_list(tmp_path, b"gamma\n"))
+    monkeypatch.setattr(context_probe, "DEFAULT_TERMS", write_list(tmp_path, b"gamma\n"))
     assert private_scan.main([], repository, GitClient()) == 1
     assert capsys.readouterr().out.splitlines() == ["HIT f.txt:2 gamma", "MATCHED"]
 
@@ -236,12 +235,12 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
         ),
         (AnsweringClient(GitResult(2, "", "")), "FAILED git grep failed: git grep failed with exit code 2"),
         (
-            AnsweringClient(GitResult(1, "f.txt\x001\x00alpha\n", "")),
-            "FAILED git grep failed: git grep failed with exit code 1",
+            AnsweringClient(GitResult(1, "", "warning: unable to read a pattern\n")),
+            "FAILED git grep failed: warning: unable to read a pattern",
         ),
         (
             AnsweringClient(error=GitError("git did not finish within 30 seconds", kind="timeout")),
-            "FAILED git grep could not run: git did not finish within 30 seconds",
+            "FAILED git grep failed: git did not finish within 30 seconds",
         ),
         (
             AnsweringClient(GitResult(0, "a path\nwith a break\x001\x00alpha\n", "")),
@@ -252,7 +251,7 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
             "FAILED git grep printed a line this cannot read: f.txt one alpha",
         ),
     ],
-    ids=["exit-128", "exit-2-silent", "no-match-with-output", "timeout", "path-with-break", "unread-line-number"],
+    ids=["exit-128", "exit-2-silent", "exit-1-with-stderr", "timeout", "path-with-break", "unread-line-number"],
 )
 def test_a_scan_that_cannot_finish_is_no_answer(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], client: GitClient, line: str

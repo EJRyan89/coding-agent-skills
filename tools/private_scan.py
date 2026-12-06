@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -43,9 +43,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 from console import run_main
 from flat_text import flat_text, single_line
-from git_client import GitClient, GitError, failure_message
+from git_client import GitClient, GitError
 
-from tools.context_probe import DEFAULT_TERMS, ProbeError, read_terms
+from tools import context_probe
+from tools.context_probe import ProbeError, read_terms
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 # What a missing list, or one with no term, stops: the scan, whose clean result would otherwise mean nothing.
@@ -62,7 +63,7 @@ class ScanError(RuntimeError):
 
 def parser() -> argparse.ArgumentParser:
     parse = argparse.ArgumentParser(description="Scan this checkout's tracked files for the private terms.")
-    parse.add_argument("--terms", type=Path, help=f"the private-term list, {DEFAULT_TERMS} unless given")
+    parse.add_argument("--terms", type=Path, help=f"the private-term list, {context_probe.DEFAULT_TERMS} unless given")
     return parse
 
 
@@ -81,34 +82,26 @@ def scan(terms: Sequence[str], repository: Path, client: GitClient) -> list[str]
     """The HIT line of each tracked line of `repository` that holds a term, in git's order, or none."""
     patterns = "".join(f"{term}\n" for term in terms).encode("utf-8")
     try:
-        result = client.run(GREP, directory=repository, input_bytes=patterns)
+        output = client.quiet_output(GREP, directory=repository, input_bytes=patterns)
     except GitError as error:
-        raise ScanError(f"git grep could not run: {flat_text(str(error))}") from None
-    if result.returncode == 1 and not result.stdout:
-        return []
-    if result.returncode != 0:
-        raise ScanError(f"git grep failed: {flat_text(failure_message(GREP, result))}")
-    return [hit_line(record) for record in result.stdout.split("\n") if record]
+        raise ScanError(f"git grep failed: {flat_text(str(error))}") from None
+    return [hit_line(record) for record in (output or "").split("\n") if record]
 
 
-def lines(arguments: argparse.Namespace, repository: Path, client: GitClient) -> Iterator[str]:
+def report(arguments: argparse.Namespace, repository: Path, client: GitClient) -> tuple[list[str], int]:
+    """The lines the scan prints and its exit status."""
     try:
-        terms = read_terms((arguments.terms or DEFAULT_TERMS).expanduser(), TREE_UNSCANNED)
+        terms = read_terms((arguments.terms or context_probe.DEFAULT_TERMS).expanduser(), TREE_UNSCANNED)
         hits = scan(terms, repository, client)
     except (ProbeError, ScanError) as error:
-        yield f"FAILED {flat_text(str(error))}"
-        return
-    yield from hits
-    yield "MATCHED" if hits else "CLEAN"
+        return [f"FAILED {flat_text(str(error))}"], 1
+    return [*hits, "MATCHED" if hits else "CLEAN"], 1 if hits else 0
 
 
 def main(arguments: list[str] | None = None, repository: Path = REPOSITORY, client: GitClient | None = None) -> int:
-    parsed = parser().parse_args(arguments)
-    status = 0
-    for line in lines(parsed, repository, client or GitClient()):
+    output, status = report(parser().parse_args(arguments), repository, client or GitClient())
+    for line in output:
         print(line, flush=True)
-        if line == "MATCHED" or line.startswith("FAILED "):
-            status = 1
     return status
 
 

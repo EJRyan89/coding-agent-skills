@@ -197,6 +197,9 @@ TREE_READERS: dict[str, dict[str, str]] = {
     # commit is recorded only when it holds the probe that ran: the bytes as committed.
     "tools/context_probe.py": {"checkout_commit": COMMITTED},
     "tools/mutation_gate.py": {"tree_files": ENTRIES},
+    # The private-name scan, which asks git grep, with no filter or textconv, which tracked files hold a private term:
+    # the bytes with no attribute applied, as the pre-push statement sweep's.
+    "tools/private_scan.py": {"GREP": COMMITTED},
     "tools/release_notes.py": {"_notes_at": COMMITTED},
 }
 # Each reader whose promise rests on a check, by its module's path and its scope, with the check: a function its module
