@@ -240,6 +240,23 @@ def test_the_skill_names_each_line_the_handshake_prints_as_it_prints_it() -> Non
         assert f"`{line}`" in skill
 
 
+def test_the_handshake_step_names_the_refusal_of_a_root_that_is_not_a_checkout(tmp_path: Path) -> None:
+    # A root that is not a Git repository is refused with a last line FAILED <reason> before any server starts, and the
+    # handshake step, not only the engine's step, tells the agent what to report for it.
+    skill = (Path(mcp_handshake.__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
+    step = skill[skill.index("scripts/mcp_handshake.py") : skill.index("Report the results as additional findings.")]
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        status = mcp_handshake.main(["--root", str(tmp_path)])
+    printed = output.getvalue().splitlines()
+    assert status == 1
+    assert printed[-1].startswith("FAILED ")
+    assert "is not a Git repository" in printed[-1]
+    assert "FAILED <reason>" in (mcp_handshake.__doc__ or "")
+    assert "`FAILED <reason>`" in step
+    assert "not a Git repository" in step
+
+
 def test_a_message_json_cannot_carry_fails_the_server_never_the_audit() -> None:
     # A request is built from the server's own values, such as a tools/list cursor; json_writer refuses what JSON
     # cannot carry, and the refusal is the server's failure, a RuntimeError its caller reports, with nothing written.

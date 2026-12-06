@@ -5757,6 +5757,96 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(expected, audit.claude_imports(text))
 
+    def test_an_import_in_a_list_item_s_code_span_or_markup_is_named_as_claude_code_reads_the_item_raw(self) -> None:
+        # Claude Code reads a list item's text token raw, code spans and markup included, besides its tokens, so an @
+        # after a space inside a span loads the path the closing backtick ends, and one inside emphasis loads both the
+        # path the * ends and the one emphasis closes; a paragraph's span, a heading's, and an @ right after a
+        # backtick load nothing.
+        cases = {
+            "- Use `cat @x.md` here\n": ["x.md`"],
+            "1. one\n   Use `cat @y.md` here\n": ["y.md`"],
+            "- a\nlazy `cat @z.md` here\n": ["z.md`"],
+            "> - Use `cat @q.md` here\n": ["q.md`"],
+            "- Use ``cat @two.md`` here\n": ["two.md``"],
+            "- *see @em.md*\n": ["em.md", "em.md*"],
+            "- `@literal.md`\n": [],
+            "- # head `cat @heading.md`\n": [],
+            "Use `cat @paragraph.md` here\n": [],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(expected, [], []), audit.read_claude_imports(text))
+        self.assertIn(
+            (
+                "WARNING",
+                "claude-memory",
+                "CLAUDE.md",
+                "Import @x.md` names no file, so nothing loads for it; Claude Code reads an import to the next space a "
+                "backslash does not escape, so the '`' it ends with is part of its path",
+            ),
+            claude_code_rows({"CLAUDE.md": "- Use `cat @x.md` here\n", "x.md": "x"}),
+        )
+
+    def test_an_import_after_a_code_span_that_crosses_a_line_break_is_named(self) -> None:
+        # A code span may cross a line break inside its paragraph, so the backticks after it pair on their own line,
+        # and an import between them is text; one inside a span that a line holds alone is still none.
+        cases = {
+            "`a\nb` @after.md `c`\n": ["after.md"],
+            "> `a\n> b` @quoted.md `c`\n": ["quoted.md"],
+            "# H `a\nUse `cat @span.md` here\n": [],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(expected, [], []), audit.read_claude_imports(text))
+
+    def test_an_import_on_a_code_line_claude_code_s_lexer_may_read_as_text_is_set_apart(self) -> None:
+        # Claude Code's lexer reads blockquotes, tabs, list markers alone, and a fence no line break follows its own
+        # way, so a code line in or beside one may be text to it: its import is named as unknown, never passed over.
+        cases = {
+            # A fence on a blockquote's last line, which no line break follows inside the quote.
+            "> quote\n> ~~~ @x.md\n": ([], ["x.md"]),
+            "> quote\n>  ``` @x.md\n": ([], ["x.md"]),
+            # An indented line after a quote a list item holds, or a list item a quote holds.
+            "- > quote\n>      code @x.md\n": ([], ["x.md"]),
+            "> - \n    - Text @y.md\n": ([], ["y.md"]),
+            "> - \n    @x.md\n": ([], ["x.md"]),
+            "- > ===\n>\n\t@x.md\n": ([], ["x.md"]),
+            # A list marker and a tab, which cannot interrupt a paragraph in Claude Code's lexer.
+            "Text\n-\t~~~ @x.md\n": ([], ["x.md"]),
+            # A fence-like line in a list item's continuation.
+            "-\t@a.md\n   ~~~\n2. @x.md\n": (["a.md"], ["x.md"]),
+            # After a list marker alone, which markdown_sections' walk opens no item at.
+            "-\n   ~~~ @a.md\n1. @x.md\n": ([], ["a.md", "x.md"]),
+            # Indented code after a blank line read past to the blockquote before it.
+            "1) ~~~\n- - a\n> - b\n\n       code @x.md\n": ([], ["x.md"]),
+            # A fence opening on the last line, with no line break ending the file.
+            "quote\n~~~ @x.md": ([], ["x.md"]),
+            # Code no such line stands in or beside is code to both.
+            "quote\n~~~ @x.md\n": ([], []),
+            "```\n@x.md\n```\n": ([], []),
+            "- Step:\n  ```bash\n  npm i @scope/pkg\n  ```\n": ([], []),
+            "```make\nall:\n\t@echo hi\n```\n": ([], []),
+            "> q\n\n```\n@x.md\n```\n": ([], []),
+            "Text\n\n    @x.md\n": ([], []),
+        }
+        for text, (loaded, unsure) in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(loaded, [], unsure), audit.read_claude_imports(text))
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Holds @x.md on a line read as code where Claude Code's lexer may read text, as a blockquote, a "
+                    "tab before a line's text, a list marker alone, or a last line no line break ends stands in or "
+                    "beside its code block, so whether each loads is unknown and it was not examined; move it out of "
+                    "the code block to import it",
+                )
+            ],
+            claude_code_rows({"CLAUDE.md": "> quote\n> ~~~ @x.md\n"}),
+        )
+
     def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
         # The memory page strips a block-level HTML comment before the file reaches the model, and Claude Code reads
         # what its line holds after the comment's -->; a <!-- that code holds opens no comment.

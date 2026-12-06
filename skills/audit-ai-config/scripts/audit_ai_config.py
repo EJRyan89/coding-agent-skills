@@ -96,9 +96,14 @@ from hidden_comments import (
 from markdown_literal import markdown_line
 from markdown_sections import (
     LIST_MARKER,
+    PROSE_BLOCKS,
+    blocks,
     code_block_lines,
     document_headings,
+    document_items,
+    find_fences,
     is_blank,
+    starts_heading,
     top_level_sections,
     without_code_spans,
 )
@@ -112,8 +117,9 @@ from typed_fields import FieldError, FieldReader
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
 LANGUAGE_READER_ALLOWED = {
     "read_claude_imports": (
-        "masks the spans of each line code_block_lines read as prose, so an @path inside a span imports "
-        "nothing; prose_code_spans gives a span's text, never the line with its spans masked"
+        "masks the spans of each line code_block_lines read as prose, alone and joined to the other lines of its "
+        "paragraph, so an @path inside a span imports nothing; prose_code_spans gives a span's text, never the line "
+        "with its spans masked"
     ),
 }
 
@@ -3630,13 +3636,23 @@ READING_LIMIT = 8
 IMPORT_TRAILING_PUNCTUATION = re.compile(r"[^\w/-]$")
 
 
+# Claude Code's own scan of a list item's text token, which it reads raw (read_claude_imports): an @ at the start of
+# what it scans or after a JavaScript space, its path running as CLAUDE_IMPORT's does.
+RAW_IMPORT = re.compile(rf"(?:^|(?<=[{JS_SPACE}]))@((?:[^{JS_SPACE}\\]|\\ )+)")
+# A line that is a list marker alone, after the blockquote and list item markers that hold it: markdown_sections'
+# walk opens no item at it, where CommonMark and Claude Code's lexer open an empty one (`_unsure_code`).
+BARE_LIST_MARKER = re.compile(rf"{CONTAINER_MARKERS}{LIST_MARKER}[ \t]*")
+
+
 @dataclass(frozen=True)
 class ClaudeImports:
-    """The @path imports a CLAUDE.md file holds, in order: those that load, and those inside HTML the memory page does
-    not say Claude Code reads an import from, an HTML block other than a comment's or a comment within a line."""
+    """The @path imports a CLAUDE.md file holds, in order: those that load; those inside HTML the memory page does not
+    say Claude Code reads an import from, an HTML block other than a comment's or a comment within a line; and those
+    on a line read as code where Claude Code's lexer may read text (`_unsure_code`)."""
 
     loaded: list[str]
     in_html: list[str]
+    in_unsure_code: list[str] = field(default_factory=list)
 
 
 def claude_imports(text: str) -> list[str]:
@@ -3646,10 +3662,13 @@ def claude_imports(text: str) -> list[str]:
 
 def read_claude_imports(text: str) -> ClaudeImports:
     """The @path imports in a CLAUDE.md file, in order, skipping code blocks, code spans, and block-level HTML comments
-    as Claude Code does, and setting apart those inside other HTML. markdown_sections reads the code blocks, fenced or
-    indented, those a blockquote or list item holds included, and the code spans, as CommonMark reads them;
-    hidden_comments reads the comments, which `_html_comments` sorts into block-level and inline ones; and
-    `_html_block_lines` reads the other HTML blocks, each read before the code blocks (`_html_and_code`)."""
+    as Claude Code does, and setting apart those inside other HTML and those on code lines Claude Code's lexer may read
+    as text (`_unsure_code`). markdown_sections reads the code blocks, fenced or indented, those a blockquote or list
+    item holds included, and the code spans, as CommonMark reads them, each line's and, since a span may cross a line
+    break, each paragraph's (`_paragraphs`), an import either reading finds being named; hidden_comments reads the
+    comments, which `_html_comments` sorts into block-level and inline ones; and `_html_block_lines` reads the other
+    HTML blocks, each read before the code blocks (`_html_and_code`). A line a list item holds is also read raw, as
+    Claude Code reads a list item's text token, its code spans and markup included (`_raw_lines`)."""
     lines = text_lines(text)
     joined = "\n".join(lines)
     comments = hidden_spans(joined)
@@ -3658,19 +3677,138 @@ def read_claude_imports(text: str) -> ClaudeImports:
     uncommented = _blanked(joined, comments).split("\n")
     in_html_text = _blanked(joined, block_comments + delimiters).split("\n")
     comment_text = _blanked(joined, _between(insides, len(joined))).split("\n")
+    unsure = _unsure_code(lines, code, ends_open=text[-1:] not in ("\n", "\r"))
+    raw = _raw_lines(lines, code | html)
+    # A code span may cross a line break inside its paragraph, so the spans are also read across each paragraph's
+    # lines, joined by a space, which keeps every column; an import either reading finds is named.
+    across: dict[int, str] = {}
+    for first, last in _paragraphs(lines, code | html):
+        masked = without_code_spans(" ".join(uncommented[first : last + 1]), " ")
+        position = 0
+        for index in range(first, last + 1):
+            across[index] = masked[position : position + len(uncommented[index])]
+            position += len(uncommented[index]) + 1
     loaded: list[str] = []
     in_html: list[str] = []
+    in_unsure_code: list[str] = []
     for index, line in enumerate(uncommented):
         # An HTML block's lines are its own, so a fence-like line it holds is no fence.
         if index in html:
             in_html.extend(_line_imports(in_html_text[index]))
             continue
-        if index in code:
-            continue
         # A code span is its own token, so the text on either side of it stays apart, as a blank keeps it.
-        loaded.extend(_line_imports(without_code_spans(line, " ")))
+        found = _line_imports(without_code_spans(line, " "))
+        if index in across:
+            found += _added(found, _line_imports(across[index]))
+        if index in raw or index in unsure:
+            found += _added(found, _raw_imports(line))
+        if index in code:
+            if index in unsure:
+                in_unsure_code.extend(found)
+            continue
+        loaded.extend(found)
         in_html.extend(_line_imports(comment_text[index]))
-    return ClaudeImports(loaded, in_html)
+    return ClaudeImports(loaded, in_html, in_unsure_code)
+
+
+def _added(found: list[str], more: list[str]) -> list[str]:
+    """The paths of `more` beyond those `found` holds, each counted as often as it is written."""
+    return list((Counter(more) - Counter(found)).elements())
+
+
+def _raw_imports(line: str) -> list[str]:
+    """The paths Claude Code loads for the imports of a line it reads raw, as a list item's text token, after the
+    blockquote and list item markers that hold the line: its code spans and markup included, so the backtick closing a
+    span, or the * closing emphasis, is part of a path it ends."""
+    markers = re.match(CONTAINER_MARKERS, line)
+    content = line[markers.end() :] if markers else line
+    return [path for match in RAW_IMPORT.finditer(content) if (path := _import_path("", match.group(1)))]
+
+
+def _raw_lines(lines: list[str], read: set[int]) -> set[int]:
+    """The lines Claude Code reads raw: each a list item holds, as markdown_sections' walk places one, outside the
+    lines `read` already places and any heading's. Claude Code reads a list item's text token as its raw text, code
+    spans and markup included, besides its tokens. The stated limit, toward reporting: a blockquote's line that a list
+    item holds is read raw too, where Claude Code reads that quote's paragraph by its tokens."""
+    holding = document_items(lines).holding
+    return {
+        index
+        for index, line in enumerate(lines)
+        if holding[index] is not None and index not in read and not _is_heading(line)
+    }
+
+
+def _is_heading(line: str) -> bool:
+    """Whether a line is an ATX heading once the blockquote and list item markers holding it are read."""
+    markers = re.match(CONTAINER_MARKERS, line)
+    return starts_heading(line[markers.end() :] if markers else line)
+
+
+def _paragraphs(lines: list[str], read: set[int]) -> list[tuple[int, int]]:
+    """Each run of lines that may be one paragraph's, as its first and last line's index: the lines of a block
+    markdown_sections' walk reads as prose, a paragraph, a list item, or a blockquote, outside the lines `read` places.
+    A blockquote's run may hold several paragraphs, which only lets a span pair across them, and an import either
+    reading finds is named, so reading too long a run reports more, never less."""
+    runs: list[tuple[int, int]] = []
+    for block in blocks(lines):
+        if block.kind in PROSE_BLOCKS:
+            kept = {index for index in range(block.start, block.start + len(block.lines)) if index not in read}
+            runs.extend(run for run in _runs(kept) if run[1] > run[0])
+    return runs
+
+
+def _unsure_code(lines: list[str], code: set[int], *, ends_open: bool) -> set[int]:
+    """The code lines Claude Code's lexer may read as text. Its lexer, marked, reads blockquotes, tabs before a line's
+    text, and list items its own way, where markdown_sections reads them as CommonMark does, its walk opening no item
+    at a list marker alone, and its fence interrupts a paragraph only when a line break follows it, which a
+    blockquote's last line or a file's unended last line lacks. So each run of code lines is unsure when a line of it,
+    or of the lines that are not blank right before or after it, is a blockquote's, holds a tab before its text, or is
+    a list marker alone (`_unsure_line`), the body of a fence that opens at its line's start excepted, since no
+    container holds it and its lines are the fence's whatever they hold. A run of indented code reads the lines before
+    it past the blank lines that open it too, since what it continues there is read the two ways. A run is unsure also
+    when it opens on the file's last line and no line break ends the file. The reading is broad, so a code block that
+    both lexers read as code may be set apart, reporting more rather than less."""
+    fences = find_fences(lines)
+    openers = {fence.opener for fence in fences}
+    plain = {index for fence in fences if not _container_prefix(lines[fence.opener]) for index in fence.body()}
+    unsure: set[int] = set()
+    for first, last in _runs(code):
+        start, stop = first, last + 1
+        if first not in openers:
+            while start > 0 and is_blank(lines[start - 1]):
+                start -= 1
+        while start > 0 and not is_blank(lines[start - 1]):
+            start -= 1
+        while stop < len(lines) and not is_blank(lines[stop]):
+            stop += 1
+        if any(_unsure_line(lines[index]) for index in range(start, stop) if index not in plain) or (
+            ends_open and first == len(lines) - 1
+        ):
+            unsure.update(range(first, last + 1))
+    return unsure
+
+
+def _container_prefix(line: str) -> str:
+    """The blockquote and list item markers, with the spaces and tabs around them, that open a line."""
+    markers = re.match(CONTAINER_MARKERS, line)
+    return markers.group() if markers else ""
+
+
+def _unsure_line(line: str) -> bool:
+    """Whether a blockquote marker or a tab stands before a line's text, or the line is a list marker alone."""
+    prefix = _container_prefix(line)
+    return ">" in prefix or "\t" in prefix or BARE_LIST_MARKER.fullmatch(line) is not None
+
+
+def _runs(indexes: set[int]) -> list[tuple[int, int]]:
+    """Each run of consecutive indexes in `indexes`, as its first and last."""
+    runs: list[tuple[int, int]] = []
+    for index in sorted(indexes):
+        if runs and runs[-1][1] == index - 1:
+            runs[-1] = (runs[-1][0], index)
+        else:
+            runs.append((index, index))
+    return runs
 
 
 def _line_imports(prose: str) -> list[str]:
@@ -3924,6 +4062,18 @@ def _claude_memory(root: Path) -> list[Finding]:
                     "block-level comment, where the memory page does not say whether an import loads, so whether "
                     "each loads is unknown and it was not examined; move it out of the HTML to import it, or into a "
                     "code span to keep it literal",
+                )
+            )
+        if read.in_unsure_code:
+            findings.append(
+                Finding(
+                    "INFO",
+                    "claude-memory",
+                    rel,
+                    message=f"Holds {', '.join(_as_written(name) for name in read.in_unsure_code)} on a line read as "
+                    "code where Claude Code's lexer may read text, as a blockquote, a tab before a line's text, a list "
+                    "marker alone, or a last line no line break ends stands in or beside its code block, so whether "
+                    "each loads is unknown and it was not examined; move it out of the code block to import it",
                 )
             )
         if imports:
