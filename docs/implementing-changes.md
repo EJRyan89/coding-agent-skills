@@ -218,7 +218,9 @@ run from one queue that takes one from each module in turn, and each shard is ca
 A run the cap cuts
 short, leaving a mutant not run, or a suite's reach unmeasured on a leg where a mutant it ran survived or went
 unreached, is unfinished: its summary's first line says so, naming each module's mutants not run and how many lie on
-lines that run at import, and the job fails. A suite left unmeasured beside only mutants killed on either leg opens no
+lines that run at import, and the job fails. So is a run with a suite that failed unmutated on such a leg, which ran
+against no mutant there; fix what the log shows it failed on, then rerun the gate. A suite left unmeasured or failed
+beside only mutants killed on either leg opens no
 verdict, since nothing it could do changes a kill, so the run finishes and the summary says so beside the suite's name. An unfinished gate is not
 a verdict, whatever its table shows. Once a leg has measured its reach, before its mutants run, it estimates what they
 need, each at its first suite's unmutated time, and when that is more than its cap left, its log warns, naming the
