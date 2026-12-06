@@ -408,6 +408,28 @@ def test_a_term_list_that_starts_with_a_byte_order_mark_stops_the_run(planted: d
     assert (code, stdout, stderr) == (1, expected, "")
 
 
+# A mark at the start of a later line, as a list joined from files that each start with one holds, or inside a term,
+# would be read as part of that line's term and leave it unmatched, so it stops the run as a leading one does.
+@pytest.mark.parametrize(
+    ("data", "line"),
+    [(b"python\n\xef\xbb\xbfqzvterm\n", 2), (b"python\r\nqzv\xef\xbb\xbfterm\r\n", 2), (b"a\rb\r\xef\xbb\xbf", 3)],
+    ids=["later line", "inside a term", "last line"],
+)
+def test_a_term_list_holding_a_byte_order_mark_after_its_start_stops_the_run(
+    planted: dict[str, Path], data: bytes, line: int
+) -> None:
+    planted["terms"].write_bytes(data)
+
+    code, stdout, stderr = preview(planted)
+
+    terms = planted["terms"]
+    expected = (
+        f"FAILED the private-term list at {terms} holds a byte-order mark on line {line}, which the scan would read as"
+        " part of that line's term; save it without one\n"
+    )
+    assert (code, stdout, stderr) == (1, expected, "")
+
+
 # A list holding no term is a scan that checks nothing, so it stops the run as a missing list does, and the profile is
 # never shown as though it had passed.
 @pytest.mark.parametrize("text", ["", "\n  \n\t\n"], ids=["empty", "blank lines"])
@@ -1072,8 +1094,11 @@ def test_a_flag_store_that_cannot_be_read_is_counted_as_unread(planted: dict[str
 # A list holding no term would let the profile through a scan that matched nothing because it checked nothing, so the
 # scan itself refuses to run without a term, whoever calls it.
 def test_a_scan_with_no_term_stops_the_run_rather_than_passing() -> None:
-    with pytest.raises(context_probe.ProbeError, match="no private term"):
+    with pytest.raises(context_probe.ProbeError) as raised:
         context_probe.private_hits({"languages": {"Python": 1}}, [])
+    assert str(raised.value) == (
+        "no private term to scan the profile against; the profile is never shown without its scan"
+    )
 
 
 def test_a_review_value_outside_its_closed_vocabulary_counts_as_other() -> None:

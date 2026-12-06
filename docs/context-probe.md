@@ -43,7 +43,9 @@ scan`, since a scan that checked nothing would pass the profile as one that matc
 byte-order mark, as Windows PowerShell 5.1's `Set-Content -Encoding UTF8` writes one, stops it with
 `FAILED the private-term list at <file> starts with a byte-order mark, which the scan would read as part of its first
 term; save it without one`: the mark would leave the first term unmatched, or be a term of its own that matches
-nothing. Save the list as UTF-8 without a byte-order mark.
+nothing. A mark anywhere after the start, as a list joined from files that each start with one holds at the start of
+a later line, stops it with `FAILED the private-term list at <file> holds a byte-order mark on line <n>, which the
+scan would read as part of that line's term; save it without one`. Save the list as UTF-8 without a byte-order mark.
 
 ## What a profile holds
 
@@ -113,8 +115,8 @@ written:
    procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word, so a term inside a longer
    word is not matched. A match prints `PRIVATE_TERM <field> key` or `PRIVATE_TERM <field> value`, naming the field by
    the keys above it that matched no term, so no line repeats a term, then `STOPPED private term`, and nothing of the
-   profile is printed or written. A list that is missing, cannot be read, holds no term, or starts with a byte-order
-   mark stops the run: the scan never runs without a term to check, nor with a first term it would not match.
+   profile is printed or written. A list that is missing, cannot be read, holds no term, or holds a byte-order mark
+   stops the run: the scan never runs without a term to check, nor with a term a mark would leave unmatched.
 3. **The preview.** `preview` prints the whole profile, and `write` writes only a profile whose digest you previewed.
 
 ## From profiles to a generic issue

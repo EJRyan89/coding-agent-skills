@@ -381,8 +381,10 @@ def read_terms(path: Path, unscanned: str) -> list[str]:
     first term, or as a term of its own, and match nothing, as `git grep -f` would read it too; and anything but a
     regular file at `path`, such as a folder or a FIFO, whose read would block until a writer came, refused by its kind
     before anything opens it. A missing list's refusal and one with no term's end with `unscanned`, what the caller
-    leaves undone without the scan, such as PROFILE_UNSCANNED. tools/private_scan.py reads the list through it too, so
-    the release procedure's scan and the probe read and refuse a list alike."""
+    leaves undone without the scan, such as PROFILE_UNSCANNED. A mark anywhere else, as one a list joined from files
+    that each start with one holds at the start of a later line, is refused too, since it would be read as part of
+    that line's term. tools/private_scan.py reads the list through it too, so the release procedure's scan and the
+    probe read and refuse a list alike."""
     try:
         if not file_presence.is_present(path):
             raise ProbeError(f"no private-term list at {path}; {unscanned}")
@@ -395,6 +397,12 @@ def read_terms(path: Path, unscanned: str) -> list[str]:
         raise ProbeError(
             f"the private-term list at {path} starts with a byte-order mark, which the scan would read as part of its"
             " first term; save it without one"
+        )
+    marked = next((number for number, line in enumerate(text_lines(text), 1) if BYTE_ORDER_MARK in line), None)
+    if marked is not None:
+        raise ProbeError(
+            f"the private-term list at {path} holds a byte-order mark on line {marked}, which the scan would read as"
+            " part of that line's term; save it without one"
         )
     terms = [term for term in (line.strip() for line in text_lines(text)) if term]
     if not terms:

@@ -33,6 +33,9 @@ UNSCANNED = private_scan.TREE_UNSCANNED
 BYTE_ORDER_MARK = (
     "starts with a byte-order mark, which the scan would read as part of its first term; save it without one"
 )
+LATER_MARK = (
+    "holds a byte-order mark on line {line}, which the scan would read as part of that line's term; save it without one"
+)
 
 
 class RecordingClient(GitClient):
@@ -158,13 +161,28 @@ def test_the_terms_reach_git_on_its_stdin_and_never_its_command_line(
         (MARK + b"alpha\n", BYTE_ORDER_MARK),
         (MARK, BYTE_ORDER_MARK),
         (MARK + b"\r\n", BYTE_ORDER_MARK),
+        (b"nothing\n" + MARK + b"zeta\n", LATER_MARK.format(line=2)),
+        (b"nothing\r\nze" + MARK + b"ta\r\n", LATER_MARK.format(line=2)),
+        (b"alpha\rbeta\r" + MARK, LATER_MARK.format(line=3)),
         (b"", f"holds no term; {UNSCANNED}"),
         (b"\n\n", f"holds no term; {UNSCANNED}"),
         (b" \t\n", f"holds no term; {UNSCANNED}"),
         (b"\r\r", f"holds no term; {UNSCANNED}"),
         (b"\xff\xfe", "cannot be read: UnicodeDecodeError"),
     ],
-    ids=["mark-term", "mark", "mark-crlf", "empty", "blank", "whitespace", "cr-only", "not-utf8"],
+    ids=[
+        "mark-term",
+        "mark",
+        "mark-crlf",
+        "later-mark",
+        "mid-term-mark",
+        "last-mark",
+        "empty",
+        "blank",
+        "whitespace",
+        "cr-only",
+        "not-utf8",
+    ],
 )
 def test_a_list_the_scan_would_not_read_whole_is_refused_before_git_starts(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], content: bytes, reason: str
@@ -216,7 +234,7 @@ def test_the_default_list_is_the_probes(
 
 
 def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscanned(tmp_path: Path) -> None:
-    for content in (MARK + b"alpha\n", b" \n"):
+    for content in (MARK + b"alpha\n", b"nothing\n" + MARK + b"zeta\n", b" \n"):
         listed = write_list(tmp_path, content)
         refusals = []
         for unscanned in (context_probe.PROFILE_UNSCANNED, UNSCANNED):
@@ -235,6 +253,10 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
         ),
         (AnsweringClient(GitResult(2, "", "")), "FAILED git grep failed: git grep failed with exit code 2"),
         (
+            AnsweringClient(GitResult(1, "f.txt\x001\x00alpha\n", "")),
+            "FAILED git grep failed: git grep failed with exit code 1",
+        ),
+        (
             AnsweringClient(GitResult(1, "", "warning: unable to read a pattern\n")),
             "FAILED git grep failed: warning: unable to read a pattern",
         ),
@@ -251,7 +273,15 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
             "FAILED git grep printed a line this cannot read: f.txt one alpha",
         ),
     ],
-    ids=["exit-128", "exit-2-silent", "exit-1-with-stderr", "timeout", "path-with-break", "unread-line-number"],
+    ids=[
+        "exit-128",
+        "exit-2-silent",
+        "no-match-with-output",
+        "exit-1-with-stderr",
+        "timeout",
+        "path-with-break",
+        "unread-line-number",
+    ],
 )
 def test_a_scan_that_cannot_finish_is_no_answer(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], client: GitClient, line: str

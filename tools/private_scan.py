@@ -7,19 +7,14 @@ Usage:
 The list, `~/.coding-agent-skills/private-terms.txt` unless `--terms` names another, holds one term per line. It is
 read as tools/context_probe.py reads it, through its `read_terms`: lines end at LF, CRLF, or CR, each term is taken
 without the whitespace around it, and blank lines are left out. A list that is missing, anything but a regular file,
-unreadable, starts with a byte-order mark, or holds no term stops the run before git starts, with the probe's
-refusal of the same list: `git grep -f` would read a mark as part of the first term, and a list with no term checks
-nothing, so either would pass as a clean scan.
+unreadable, holds a byte-order mark at its start or anywhere after it, or holds no term stops the run before git
+starts, with the probe's refusal of the same list: `git grep -f` would read a mark as part of the term it sits in,
+and a list with no term checks nothing, so either would pass as a clean scan.
 
 Every file tracked in the checkout this script lies in is matched against every term as the probe matches its
 profile: as a fixed string, ignoring case, and as a whole word (`git grep -i -w -F`). The terms reach git on its
 stdin, never its command line, and the user's color and column settings are turned off so git's output keeps the one
 shape this reads.
-
-A limit: git is asked through GitClient's quiet_output, which reads an exit status of 1 with nothing on stderr as git
-finding no match, so the scan prints CLEAN for it even when stdout holds lines. That is the one CLEAN this prints
-that git's output does not back, and it is never met: git grep exits 1 only when no line matches, and then prints
-nothing.
 
 It prints one fact per line:
 
@@ -48,12 +43,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 from console import run_main
 from flat_text import flat_text, single_line
-from git_client import GitClient, GitError
+from git_client import GitClient, GitError, failure_message
 
 from tools import context_probe
 from tools.context_probe import ProbeError, read_terms
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+GIT_STATUS_ALLOWED = {
+    "scan": (
+        "fails closed: only an exit 1 that printed nothing on stdout or stderr reads as no match, which is when git"
+        " grep gives it, and any other failure, an exit 1 that printed included, is a FAILED line naming git's reason"
+    ),
+}
 # What a missing list, or one with no term, stops: the scan, whose clean result would otherwise mean nothing.
 TREE_UNSCANNED = "the tree is never scanned without its terms"
 # git grep's own form of each match: no color or column whatever the user configures, each path and line number
@@ -87,10 +88,14 @@ def scan(terms: Sequence[str], repository: Path, client: GitClient) -> list[str]
     """The HIT line of each tracked line of `repository` that holds a term, in git's order, or none."""
     patterns = "".join(f"{term}\n" for term in terms).encode("utf-8")
     try:
-        output = client.quiet_output(GREP, directory=repository, input_bytes=patterns)
+        result = client.run(GREP, directory=repository, input_bytes=patterns)
     except GitError as error:
         raise ScanError(f"git grep failed: {flat_text(str(error))}") from None
-    return [hit_line(record) for record in (output or "").split("\n") if record]
+    if result.returncode == 1 and not result.stdout and not result.stderr.strip():
+        return []
+    if result.returncode != 0:
+        raise ScanError(f"git grep failed: {flat_text(failure_message(GREP, result))}")
+    return [hit_line(record) for record in result.stdout.split("\n") if record]
 
 
 def report(arguments: argparse.Namespace, repository: Path, client: GitClient) -> tuple[list[str], int]:
