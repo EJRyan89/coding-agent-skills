@@ -3645,11 +3645,12 @@ BARE_LIST_MARKER = re.compile(rf"{CONTAINER_MARKERS}{LIST_MARKER}[ \t]*")
 # A line that is a list item marker and a space or tab alone, after any blockquote markers: an empty list item, never a
 # setext heading's underline (`_heading_lines`).
 LIST_ITEM_LINE = re.compile(rf"[\s>]*{LIST_MARKER}[ \t]+")
-# A line before which Claude Code's lexer may start a paragraph anew (`_paragraphs`): one whose markers hold a list
-# item marker a space follows, or one that opens, after its markers, as a fence would.
-PARAGRAPH_CUT = re.compile(rf"[\s>]*(?:{LIST_MARKER} |(?:{CONTAINER_MARKERS})?[ ]{{0,3}}(?:```|~~~))")
-# The last list item marker in the markers that open a line (`_tab_item_lines`).
-LAST_LIST_MARKER = re.compile(rf"{LIST_MARKER}(?=[ \t])(?!.*{LIST_MARKER}[ \t])")
+# What opens a line before its first list item marker: spaces, tabs, and blockquote markers (`_starts_paragraph`).
+QUOTE_MARKERS = re.compile(r"[\s>]*")
+# A list item marker and the space after it that, first on a line after QUOTE_MARKERS, may start a paragraph anew.
+SPACED_LIST_MARKER = re.compile(rf"{LIST_MARKER} ")
+# A list item marker a space or tab follows (`_last_list_marker`).
+LIST_MARKER_BEFORE_SPACE = re.compile(rf"{LIST_MARKER}(?=[ \t])")
 
 
 @dataclass(frozen=True)
@@ -3754,9 +3755,7 @@ def _raw_lines(lines: list[str], read: set[int], stops: set[int], html_ends: set
     holding = document_items(lines).holding
     taken = {index for index in range(len(lines)) if holding[index] is not None} | _tab_item_lines(lines)
     taken |= {
-        end + 1
-        for end in html_ends
-        if end + 1 < len(lines) and LAST_LIST_MARKER.search(_container_prefix(lines[end + 1]))
+        end + 1 for end in html_ends if end + 1 < len(lines) and _last_list_marker(_container_prefix(lines[end + 1]))
     }
     stops = stops | {fence.opener for fence in find_fences(lines)}
     for index in range(1, len(lines)):
@@ -3775,7 +3774,7 @@ def _tab_item_lines(lines: list[str]) -> set[int]:
     column: int | None = None
     for index, line in enumerate(lines):
         prefix = _container_prefix(line)
-        marker = LAST_LIST_MARKER.search(prefix)
+        marker = _last_list_marker(prefix)
         if marker is not None and "\t" in prefix[marker.start() :]:
             column = len(prefix[: marker.end()].expandtabs(TAB_STOP))
             taken.add(index)
@@ -3838,7 +3837,7 @@ def _paragraphs(lines: list[str], read: set[int], headings: set[int], loose: set
     Claude Code's lexer may keep in one paragraph lines the walk splits, as a blockquote's line after a list item's, or
     those on either side of a blank line that holds a tab; those runs again with the lines of `loose` in them, the code
     lines that lexer may read as text; each of those without the code lines that open or end it; and the runs of the
-    first two of those readings again without the lines of markers alone, each cut before a line `PARAGRAPH_CUT`
+    first two of those readings again without the lines of markers alone, each cut before a line `_starts_paragraph`
     matches, where that lexer may start a paragraph the walk continues. A run may hold
     several paragraphs, which only lets a span pair across them, and an import any reading finds is named, so reading
     too long a run reports more, never less."""
@@ -3859,12 +3858,28 @@ def _paragraphs(lines: list[str], read: set[int], headings: set[int], loose: set
     # Claude Code's lexer ends a paragraph at a line of markers alone and before a list item a space follows, and a
     # list item before a fence-like line, so the runs are read again cut there.
     markers_alone = {index for index in text if _container_prefix(lines[index]) == lines[index]}
-    cuts = {index for index in text if PARAGRAPH_CUT.match(lines[index])}
+    cuts = {index for index in text if _starts_paragraph(lines[index])}
     readings = [alone, joined, trimmed] + [
         _cut(_runs({index for first, last in runs for index in range(first, last + 1)} - markers_alone), cuts)
         for runs in (alone, joined)
     ]
     return [in_blocks] + [[run for run in runs if run[1] > run[0]] for runs in readings]
+
+
+def _starts_paragraph(line: str) -> bool:
+    """Whether Claude Code's lexer may start a paragraph anew at a line: one whose first list item marker, after
+    blockquote markers and spaces alone, a space follows, or one that opens, after its markers, as a fence would. Each
+    part is read once, so the time is linear in the line's length."""
+    quotes = QUOTE_MARKERS.match(line)
+    if quotes is not None and SPACED_LIST_MARKER.match(line, quotes.end()):
+        return True
+    return line[len(_container_prefix(line)) :].lstrip(" ").startswith(("```", "~~~"))
+
+
+def _last_list_marker(prefix: str) -> re.Match[str] | None:
+    """The last list item marker a space or tab follows in a line's markers, found in one pass over them."""
+    markers = list(LIST_MARKER_BEFORE_SPACE.finditer(prefix))
+    return markers[-1] if markers else None
 
 
 def _cut(runs: list[tuple[int, int]], cuts: set[int]) -> list[tuple[int, int]]:

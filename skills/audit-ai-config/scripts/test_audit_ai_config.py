@@ -5911,6 +5911,10 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "underlines after quoted text": lambda lines: "> a\n" + "b\n" * (lines // 2) + "===\n" * (lines // 2),
             "underlines after a list item": lambda lines: "- a\n" + "  b\n" * (lines // 2) + "===\n" * (lines // 2),
             "dashes after a quote": lambda lines: "> a\n" + "---\n" * lines,
+            # One long line of markers, which a search for its last marker, or for where a paragraph may start, once
+            # read again from each marker.
+            "one line of numbered markers": lambda lines: "1. " * (32 * lines) + "x\n",
+            "one line of blockquote markers": lambda lines: "> " * (4 * lines) + "x\n",
         }
 
         def took(text: str) -> float:
