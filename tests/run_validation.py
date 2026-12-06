@@ -28,8 +28,9 @@ suites for a tool floor. A change it cannot determine runs everything.
 --pre-push, the run the implement-change repository skill's local_checks.py makes before every push, runs the --changed
 selection for a narrow change. For a wide one, a change to the deployer or ejryan89-skill-core, which most suites
 import, or one whose selection holds more than job_selection.PRE_PUSH_WIDE_SHARE of the recorded seconds of every job,
-it runs the policy checks, the static checks of each kind of file changed, the suites that read a changed file
-directly, and for a changed Python file the fault corpus, which runs every entry point as a program, on at most
+it runs the policy checks, the static checks of each kind of file changed, and the suites that read or run a changed
+file: those that import or name it, and those job_selection.CHANGE_REACHES adds, such as the fault corpus, which runs
+every entry point as a program, but for the near-full runs job_selection.PRE_PUSH_LEFT_OUT names; on at most
 job_selection.PRE_PUSH_WORKERS workers; it names each job it runs and says continuous integration runs the rest. A
 change it cannot determine is a usage error naming the base, since running everything instead would be the full local
 run no session makes.
@@ -46,7 +47,7 @@ run; CI always passes --shard, so its legs select as they would without them.
 --shard 2/4 runs the second of four legs, as CI's runners do: once -k or the documentation path has selected the
 policy checks and suite jobs, tests/validation/job_selection.py deals them across the legs the same way on every leg,
 so the legs together run exactly what one run would, each once. A leg dealt no policy check and no suite job, as one
-of two legs is when -k selects a single suite, is a usage error rather than a pass that ran nothing.
+of two legs is when -k selects a single suite job, is a usage error rather than a pass that ran nothing.
 
 The one check that reads GitHub, whether each issue the malformed-input known failures name is open, is not run here:
 tests/known_failure_issues.py runs it alone, importing none of this runner's policy modules, and CI runs that in a job
@@ -446,8 +447,8 @@ def pre_push_selection(base: str) -> tuple[list[Job], str, bool]:
         jobs,
         (
             f"{changed}, a wide change: {reason}. Running the policy checks and the {count} static checks and suites "
-            f"that read a changed file directly or run every entry point, on at most {PRE_PUSH_WORKERS} workers; "
-            "continuous integration runs the rest."
+            f"that read or run a changed file, on at most {PRE_PUSH_WORKERS} workers; continuous integration runs "
+            "the rest."
             f"{listed}"
         ),
         True,

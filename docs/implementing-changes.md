@@ -79,13 +79,13 @@ a call of `os.mkfifo`, fails on macOS and Linux too, and prints `READY` only whe
 `deployer/`, `deploy.py`, or ejryan89-skill-core, which most suites import, or when its `--changed` selection holds more
 than `PRE_PUSH_WIDE_SHARE` in `tests/validation/job_selection.py` of the recorded seconds of every job; such a selection
 comes close to a full run, which no session runs locally. For a wide change it runs the policy checks, the static checks
-of each kind of file changed, and the suites that read a changed file directly (a changed suite, one that imports a
-changed module itself or names a changed file, and the whole-tree suites `CHANGE_REACHES` adds for it) or, for a
-changed Python file, run every entry point (the fault corpus, `tests/malformed_input/test_faults*.py`), on at most
-`PRE_PUSH_WORKERS` workers, names each, and leaves the rest to continuous integration. When it cannot tell the files
-changed since the base, it refuses with exit 2 and names the base to fetch, rather than run every suite. The mutation
-gate's reach leaves out the whole-tree suites, which execute no mutated module, so a later change only they read keeps
-its verdict.
+of each kind of file changed, and the suites that read or run a changed file (a changed suite, one that imports a
+changed module itself or names a changed file, and the suites `CHANGE_REACHES` adds for it, such as the fault corpus
+for a Python file, but for the near-full runs `PRE_PUSH_LEFT_OUT` names, the deployer's suites and every Python suite),
+on at most `PRE_PUSH_WORKERS` workers, names each, and leaves the rest to continuous integration. When it cannot tell
+the files changed since the base, it refuses with exit 2 and names the base to fetch, rather than run every suite. The
+mutation gate's reach leaves out the whole-tree suites, which execute no mutated module, so a later change only they
+read keeps its verdict.
 
 Before those runs, `local_checks.py` sweeps the repository's text for each statement the change renames or removes,
 since a document left stating the old one is the drift audits most often find after a merge. It takes the statements

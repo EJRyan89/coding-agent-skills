@@ -55,9 +55,6 @@ SCANNED_CODE = (
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
 # which no mutant changes. Where such a suite imports or names a mutated module, that import or name keeps it there.
 WHOLE_TREE_SUITES = (ROUTING_SUITE, CROSS_SKILL_SUITE, READER_SCAN_SUITE, REFUSAL_SCAN_SUITE, CHANGE_SCAN_SUITE)
-# The fault corpus runs every entry point as a program, importing none of them, so a mutant of a module it runs reaches
-# it and it stays in the mutation gate's reach; neither an import nor a name reaches it either.
-FAULT_SUITES = "tests/malformed_input/test_faults*.py"
 # The review pipeline's modules the cross-skill suite reads by a name it builds, reading their source as one text.
 REVIEW_PIPELINE_MODULES = tuple(
     f"skills/ejryan89-code-review-core/scripts/{name}.py"
@@ -105,7 +102,10 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (("conftest.py", *DEVELOPMENT_DEPENDENCIES), ("*.py",)),
     # The fault corpus runs every entry point as a program, importing none of them.
-    (("*.py",), (FAULT_SUITES,)),
+    (
+        ("*.py",),
+        ("tests/malformed_input/test_faults*.py",),
+    ),
     (("*",), (ROUTING_SUITE,)),
     (
         (
@@ -127,10 +127,15 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 # recorded seconds of every job: a deployer module's selection measured 65% of them, an ejryan89-skill-core module's
 # 53% to 99%, a shipped skill's script 24%, and a documentation change 18%, so the bound falls in the gap between them.
 # A wide change runs only the jobs continuous integration most often failed for a change whose author left them to it,
-# the static checks of each kind of file changed, the suites that read a changed file directly, and the fault corpus
-# for a changed Python file, since it runs every entry point and a changed refusal fails it; on at most
+# the static checks of each kind of file changed and the suites that read or run a changed file, on at most
 # PRE_PUSH_WORKERS workers, so no session's run takes the whole machine; continuous integration runs the rest.
 PRE_PUSH_WIDE_PLACES = ("deployer", "deploy.py", "skills/ejryan89-skill-core")
+# The suite patterns CHANGE_REACHES adds that a wide change leaves to continuous integration, each the near-full run the
+# wide mode exists to avoid: the deployer's suites, which run a deployer change through the harness, a deployer
+# selection measured at 65% of every job's seconds, and every Python suite, which a root conftest.py or a development
+# dependency reaches. Every other pattern CHANGE_REACHES adds is kept, since its suites read the changed file as text
+# or data or run it as a program, which neither an import nor a name shows, so a row added later is kept too.
+PRE_PUSH_LEFT_OUT = ("tests/deployer/*", "*.py")
 PRE_PUSH_WIDE_SHARE = 0.4
 PRE_PUSH_WORKERS = 4
 # The folders skills sit in: a change anywhere in a skill reaches the suites in its scripts/.
@@ -331,17 +336,16 @@ def pre_push_wide_reason(
 
 
 def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], files: list[str]) -> list[Path]:
-    """The suites that read a changed file directly: a changed suite, one that imports a changed module itself, one
-    that names a changed file, by path or by a file name no other file in `files` has, each whole-tree suite
-    CHANGE_REACHES adds for the change, and the fault corpus, FAULT_SUITES, when CHANGE_REACHES adds it, since it runs
-    every entry point as a program and imports none. A suite that reaches a change only through another module,
-    through the skill it shares, or through another wider CHANGE_REACHES row is left out."""
+    """The suites that read or run a changed file: a changed suite, one that imports a changed module itself, one that
+    names a changed file, by path or by a file name no other file in `files` has, and each suite CHANGE_REACHES adds
+    for the change, but for the patterns in PRE_PUSH_LEFT_OUT. A suite that reaches a change only through another
+    module, through the skill it shares, or through a PRE_PUSH_LEFT_OUT pattern is left out."""
     changed = {module_name(path) for path in paths if path.endswith(".py")}
     labels = {suite: suite.relative_to(root).as_posix() for suite in suites}
     imports = python_imports(root, labels.values())
     counts = Counter(name.rsplit("/", 1)[-1] for name in files)
     named = suites_naming(paths, suites, frozenset(name for name, count in counts.items() if count > 1))
-    kept = {*WHOLE_TREE_SUITES, FAULT_SUITES} & reached_suite_patterns(paths)
+    kept = reached_suite_patterns(paths) - set(PRE_PUSH_LEFT_OUT)
     return [
         suite
         for suite in suites

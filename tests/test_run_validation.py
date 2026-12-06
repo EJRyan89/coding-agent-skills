@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 import executable_locator
 import known_failures
+import workflows
 from git_client import MISSING_GIT
 from job_pool import Failure, Job, PoolResult, Retry
 from job_selection import MARKDOWN_SHELL_JOB, PRE_PUSH_WORKERS, flatten
@@ -346,13 +347,33 @@ class SelectionOptions(unittest.TestCase):
         self.assertIn("validation passed", printed)
 
     def test_no_continuous_integration_leg_is_dealt_nothing_so_none_meets_the_refusal(self) -> None:
-        # CI never passes -k, so each leg loads every policy check and is dealt its share of them. The workflows
-        # policy pins the Windows matrix at six legs, CI's widest; each of the six gets at least one check.
+        # CI never passes -k, so each leg loads every policy check and is dealt its share of them. Each leg of every
+        # job in validate.yml whose step runs this runner, read from its matrix, gets at least one check.
+        tree = workflows.read_workflow((REPOSITORY_ROOT / ".github" / "workflows" / "validate.yml").read_text("utf-8"))
+        assert isinstance(tree, dict)
+        jobs = tree["jobs"]
+        assert isinstance(jobs, dict)
+        shards: set[str] = set()
+        for name, job in jobs.items():
+            assert isinstance(job, dict)
+            steps = job.get("steps")
+            if not any(
+                "tests/run_validation.py" in str(step.get("run", "")) for step in steps or [] if isinstance(step, dict)
+            ):
+                continue
+            matrix = job.get("strategy", {}).get("matrix", {}) if isinstance(job.get("strategy"), dict) else {}
+            legs = matrix.get("shard") if isinstance(matrix, dict) else None
+            with self.subTest(job=name):
+                self.assertIsInstance(legs, list)
+            shards.update(str(leg) for leg in legs or [])
+        # The Windows, Linux, and macOS legs, the widest of them six.
+        self.assertIn("6/6", shards)
+        self.assertIn("2/2", shards)
         loader = run_validation.PolicyLoader(PullRequest())
         policies = unittest.TestSuite(loader.loadTestsFromModule(module) for module in run_validation.POLICY_MODULES)
-        for index in range(1, 7):
-            with self.subTest(shard=f"{index}/6"):
-                checks, _, _ = run_validation.deal_to_leg(policies, [], (index, 6))
+        for shard in sorted(shards):
+            with self.subTest(shard=shard):
+                checks, _, _ = run_validation.deal_to_leg(policies, [], shard_option(shard))
                 self.assertGreater(checks.countTestCases(), 0)
 
     def test_every_pattern_matching_a_policy_check_or_a_suite_runs(self) -> None:
@@ -449,8 +470,8 @@ class SelectionOptions(unittest.TestCase):
                 self.assertIn(
                     "Before a push: 1 files changed since origin/main, a wide change: deployer/plan.py is in deployer, "
                     "which most suites reach. Running the policy checks and the 2 static checks and suites that read "
-                    "a changed file directly or run every entry point, on at most "
-                    f"{PRE_PUSH_WORKERS} workers; continuous integration runs the rest.\n"
+                    f"or run a changed file, on at most {PRE_PUSH_WORKERS} workers; continuous integration runs the "
+                    "rest.\n"
                     "  static lint check (ruff check)\n  tests/deployer/test_plan.py\n",
                     printed,
                 )
