@@ -325,6 +325,7 @@ def test_the_readers_that_raise_the_family_are_named() -> None:
         ('"a/x y" "b/x y"', "x y"),
         # Names of different lengths, a quoted name with no end, and a line with no prefix name no one path.
         ("a/tools/a.py b/tools/longer.py", None),
+        ("a/a b/c b/a b/cd", None),
         ('"a/x b/x', None),
         ("tools/x.py tools/x.py", None),
         ("a/x.p", None),

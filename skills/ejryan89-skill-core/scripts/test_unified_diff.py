@@ -102,6 +102,8 @@ class ReadFilesTests(unittest.TestCase):
             "diff --git a/tools/a.py b/tools/a.py\ncopy from tools/a.py\n",
             # A `diff --git` line cut off part way.
             "diff --git a/tools/a.p",
+            # A name holding ` b/`, which splits only where both names are one length (`a b/c` is read above).
+            "diff --git a/a b/c b/a b/cd\nnew file mode 100644\n",
         ):
             with self.subTest(diff=diff), self.assertRaisesRegex(DiffPathError, "without a resolvable path"):
                 unified_diff.read_files(diff, self.root)
