@@ -5901,22 +5901,29 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
 
     def test_a_long_file_of_code_blocks_and_imports_is_read_in_linear_time(self) -> None:
         # Each code block's neighbours, and each setext underline's text, were once read anew for every block or
-        # underline, which took seconds at this length.
-        half = 5_000
-        shapes = {
-            "fences between text": "```\n@a.md\n```\nt @b.md\n" * (half // 2),
-            "indented code after text": "t\n\n    @a.md\nt\n" * (half // 2),
-            "quoted fences": "> t\n> ```\n> @a\n> ```\n" * (half // 2),
-            "list items": "- `cat @a.md` x\n" * (2 * half),
-            "underlines after quoted text": "> a\n" + "b\n" * half + "===\n" * half,
-            "underlines after a list item": "- a\n" + "  b\n" * half + "===\n" * half,
-            "dashes after a quote": "> a\n" + "---\n" * (2 * half),
+        # underline, so four times the lines took about sixteen times as long. A ratio, not a bound, since runners
+        # differ in speed; each time is the shorter of two runs, so one pause does not decide it.
+        shapes: dict[str, Callable[[int], str]] = {
+            "fences between text": lambda lines: "```\n@a.md\n```\nt @b.md\n" * (lines // 4),
+            "indented code after text": lambda lines: "t\n\n    @a.md\nt\n" * (lines // 4),
+            "quoted fences": lambda lines: "> t\n> ```\n> @a\n> ```\n" * (lines // 4),
+            "list items": lambda lines: "- `cat @a.md` x\n" * lines,
+            "underlines after quoted text": lambda lines: "> a\n" + "b\n" * (lines // 2) + "===\n" * (lines // 2),
+            "underlines after a list item": lambda lines: "- a\n" + "  b\n" * (lines // 2) + "===\n" * (lines // 2),
+            "dashes after a quote": lambda lines: "> a\n" + "---\n" * lines,
         }
-        for name, text in shapes.items():
-            with self.subTest(shape=name):
+
+        def took(text: str) -> float:
+            times = []
+            for _ in range(2):
                 started = time.perf_counter()
                 audit.read_claude_imports(text)
-                self.assertLess(time.perf_counter() - started, 3.0)
+                times.append(time.perf_counter() - started)
+            return min(times)
+
+        for name, shape in shapes.items():
+            with self.subTest(shape=name):
+                self.assertLess(took(shape(4_000)), 8 * took(shape(1_000)))
 
     def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
         # The memory page strips a block-level HTML comment before the file reaches the model, and Claude Code reads
