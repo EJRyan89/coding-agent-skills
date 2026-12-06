@@ -6,6 +6,7 @@ Each policy fails on a violating input and passes on a conforming one.
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import os
 import re
 import subprocess
@@ -609,13 +610,29 @@ class ChangedSelectionFixtures(unittest.TestCase):
             found = pre_push_direct_suites(root, paths, suites, list(CHANGED_TREE))
             return [suite.relative_to(root).as_posix() for suite in found]
 
-    def test_a_wide_pre_push_run_keeps_the_suites_that_read_a_changed_file_directly(self) -> None:
-        # test_b.py reaches helper.py only through tool.py, and the rendering suite only through CHANGE_REACHES's
-        # skills/ row, so neither reads helper.py directly; tool.py's suite neighbours are not its readers either.
-        self.assertEqual([], self.direct(["skills/a/scripts/helper.py"]))
-        self.assertEqual(["skills/b/scripts/test_b.py"], self.direct(["skills/a/scripts/tool.py"]))
-        self.assertEqual(["tests/tools/test_names_the_skill_file.py"], self.direct(["skills/a/SKILL.md"]))
+    def test_a_wide_pre_push_run_keeps_the_suites_that_read_or_run_a_changed_file(self) -> None:
+        # test_b.py reaches helper.py only through tool.py, so it does not read helper.py; tool.py's suite neighbours
+        # are not its readers either. The rendering suite renders and runs every file of a shipped skill, and the
+        # rendering and bundles suites read every skill's metadata, which CHANGE_REACHES's rows say for them.
+        rendering = "tests/deployer/test_rendering_locking.py"
+        self.assertEqual([rendering], self.direct(["skills/a/scripts/helper.py"]))
+        self.assertEqual(["skills/b/scripts/test_b.py", rendering], self.direct(["skills/a/scripts/tool.py"]))
+        self.assertEqual([rendering, "tests/tools/test_names_the_skill_file.py"], self.direct(["skills/a/SKILL.md"]))
+        self.assertEqual(
+            ["tests/deployer/test_bundles_dependencies.py", rendering], self.direct(["deploy-meta/a.json"])
+        )
         self.assertEqual(["tests/tools/test_unrelated.py"], self.direct(["tests/tools/test_unrelated.py"]))
+        # The floor suites read the floor a file sets as data.
+        floors = [
+            "tests/deployer/test_check.py",
+            "tests/validation/test_toolchain.py",
+            "tests/validation/test_upgrade_notes.py",
+        ]
+        self.assertEqual(floors, self.direct(["tests/validation/toolchain.py"]))
+        # The deployer's suites, and every Python suite for the root conftest.py, are the near-full run a wide change
+        # leaves to continuous integration, though CHANGE_REACHES adds them.
+        self.assertEqual([], self.direct(["deployer/plan.py"]))
+        self.assertEqual([], self.direct(["conftest.py"]))
 
     def test_a_change_in_a_folder_most_suites_reach_or_over_the_share_is_wide(self) -> None:
         def jobs(*names: str) -> list[Job]:
@@ -693,6 +710,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/malformed_input/test_malformed_input.py",
             "tests/malformed_input/test_write_refusals.py",
             "tests/malformed_input/test_change_places.py",
+            "tests/tools/test_worktrees.py",
+            "tests/tools/test_checkout_trust.py",
+            "tests/test_run_validation.py",
         ]
         self.assertEqual([], change_reach_problems(files, suites))
         self.assertEqual(
@@ -757,9 +777,76 @@ class ChangedSelectionFixtures(unittest.TestCase):
             },
             names,
         )
-        # The fault corpus reaches every Python file through CHANGE_REACHES alone, reading none of them directly.
-        self.assertNotIn("tests/malformed_input/test_faults_stat.py", names)
+        # The fault corpus runs every entry point as a program, so it stays though it reads no changed file directly.
+        self.assertIn("tests/malformed_input/test_faults_stat.py", names)
         self.assertIn("tests/malformed_input/test_faults_stat.py", full)
+
+    def test_a_wide_pre_push_run_keeps_the_fault_corpus_for_any_python_change_in_this_repository(self) -> None:
+        # The fault corpus imports none of the entry points it runs, so neither an import nor a name reaches it, and
+        # a wide change to an entry point's refusal would otherwise meet it first in continuous integration.
+        faults = {
+            relative(suite)
+            for suite in regression_suites()
+            if fnmatch.fnmatchcase(relative(suite), "tests/malformed_input/test_faults*.py")
+        }
+        self.assertIn("tests/malformed_input/test_faults_missing.py", faults)
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for paths in (
+            ["skills/ejryan89-skill-core/scripts/console.py"],
+            ["tools/release_notes.py", "skills/ejryan89-skill-core/scripts/flat_text.py"],
+            ["deployer/pipeline.py"],
+            ["tools/new_entry_point.py"],
+        ):
+            with self.subTest(paths=paths):
+                direct = {relative(suite) for suite in pre_push_direct_suites(REPOSITORY_ROOT, paths, suites, files)}
+                self.assertLessEqual(faults, direct)
+        # A change to no Python file runs no entry point differently, so the corpus is left to the other ways in.
+        for paths in (["docs/guide.md"], ["skills/repo-cleanup/SKILL.md"], ["deploy-meta/repo-cleanup.json"]):
+            with self.subTest(paths=paths):
+                direct = {relative(suite) for suite in pre_push_direct_suites(REPOSITORY_ROOT, paths, suites, files)}
+                self.assertFalse(faults & direct)
+
+    def test_a_wide_pre_push_run_keeps_the_suites_that_read_a_changed_skill_metadata_or_floor_in_this_repository(
+        self,
+    ) -> None:
+        # The rendering suite deploys this repository and runs every shipped entry point as a program, the bundles
+        # suite reads every skill's metadata, and the floor suites read each floor a file sets: none imports or names
+        # the file it reads, so CHANGE_REACHES's rows are their only way in.
+        rendering = "tests/deployer/test_rendering_locking.py"
+        bundles = "tests/deployer/test_bundles_dependencies.py"
+        floors = {
+            "tests/deployer/test_check.py",
+            "tests/validation/test_toolchain.py",
+            "tests/validation/test_upgrade_notes.py",
+        }
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for paths, expected in (
+            (
+                ["skills/ejryan89-skill-core/scripts/flat_text.py", "skills/repo-cleanup/scripts/new_entry.py"],
+                {rendering},
+            ),
+            (["deployer/plan.py", "skills/audit-skill/SKILL.md"], {rendering}),
+            (["skills/ejryan89-skill-core/SKILL.md"], {rendering}),
+            (["deployer/plan.py", "deploy-meta/dotnet-dependencies.json"], {rendering, bundles}),
+            (["skills/ejryan89-skill-core/scripts/pdf_tool.py"], floors),
+            (["tests/validation/toolchain.py"], floors),
+            (["requirements/requirements-dev.in"], floors),
+        ):
+            with self.subTest(paths=paths):
+                direct = {relative(suite) for suite in pre_push_direct_suites(REPOSITORY_ROOT, paths, suites, files)}
+                self.assertLessEqual(expected, direct)
+        # A deployer change reaches the deployer's suites through the harness, and the root conftest.py every Python
+        # suite: both the near-full run a wide change leaves to continuous integration.
+        for paths, left in (
+            (["deployer/plan.py"], "tests/deployer/test_abrupt_termination.py"),
+            (["conftest.py"], "skills/dotnet-dependencies/scripts/test_ask_sdk.py"),
+        ):
+            with self.subTest(paths=paths):
+                self.assertIn(left, {job.name for job in changed_jobs(REPOSITORY_ROOT, paths)})
+                direct = {relative(suite) for suite in pre_push_direct_suites(REPOSITORY_ROOT, paths, suites, files)}
+                self.assertNotIn(left, direct)
 
     def test_a_narrow_change_before_a_push_runs_the_whole_changed_selection_in_this_repository(self) -> None:
         paths = ["skills/repo-cleanup/scripts/repo_cleanup.py"]
@@ -821,6 +908,44 @@ class ChangedSelectionFixtures(unittest.TestCase):
         for path in ("tools/new_mod.py", ".claude/skills/implement-change/scripts/new_mod.py", "skills/a/SKILL.md"):
             with self.subTest(path=path):
                 self.assertNotIn(CHANGE_SCAN_SUITE, reached_suite_patterns([path]))
+
+    def test_a_new_tool_or_policy_module_selects_the_suites_that_read_every_one_in_this_repository(self) -> None:
+        # The worktrees and checkout-trust suites read the syntax tree of each module tools/ holds, and the runner's
+        # suite imports each module beside the policies, finding each by a glob, so a new module is neither imported
+        # nor named by them, yet one that starts git itself or that the runner's list leaves out fails them.
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path, readers in (
+            ("tools/new_tool.py", {"tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py"}),
+            ("tests/validation/new_policy.py", {"tests/test_run_validation.py"}),
+        ):
+            with self.subTest(path=path):
+                self.assertLessEqual(readers, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertLessEqual(readers, {relative(suite) for suite in direct})
+                self.assertFalse(readers & reached_suite_patterns([path], whole_tree=False))
+        for path in ("docs/tools.md", "skills/repo-cleanup/scripts/new_mod.py", "deployer/new_mod.py"):
+            with self.subTest(path=path):
+                self.assertFalse(
+                    {
+                        "tests/tools/test_worktrees.py",
+                        "tests/tools/test_checkout_trust.py",
+                        "tests/test_run_validation.py",
+                    }
+                    & reached_suite_patterns([path])
+                )
+
+    def test_every_module_the_tools_and_policy_list_suites_read_reaches_them(self) -> None:
+        # The rows are held to the suites' own globs, tools/*.py and tests/validation/*.py, read here as they read them.
+        for folder, readers in (
+            ("tools", {"tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py"}),
+            ("tests/validation", {"tests/test_run_validation.py"}),
+        ):
+            modules = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in (REPOSITORY_ROOT / folder).glob("*.py")]
+            self.assertTrue(modules)
+            for module in modules:
+                with self.subTest(module=module):
+                    self.assertLessEqual(readers, reached_suite_patterns([module]))
 
     def test_every_module_the_change_scan_reads_reaches_it(self) -> None:
         # The row is held to change_scan's own walk rather than to a copy of it.

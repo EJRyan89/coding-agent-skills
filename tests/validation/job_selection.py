@@ -37,12 +37,16 @@ LINT_JOB = "static lint check (ruff check)"
 # skill's SKILL.md, agent, skill's metadata, and validation policy, the reader and refusal scans the syntax tree of
 # each module under SCANNED_CODE, which tests/malformed_input/reader_scan.py's code_files walks and the refusal scan
 # shares, and the change-places scan that of each shipped skill's script module under SKILL_SCRIPTS, which
-# tests/malformed_input/change_scan.py's skill_modules walks.
+# tests/malformed_input/change_scan.py's skill_modules walks; the worktrees suite and the checkout-trust suite read the
+# syntax tree of each module tools/ holds, the one for a command a tool starts itself and the other for a deployment
+# into a canary home, and the runner's suite imports each module beside the policies to hold the runner's list of them.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
 CROSS_SKILL_SUITE = "tests/ai-config/test_cross_skill_contracts.py"
 READER_SCAN_SUITE = "tests/malformed_input/test_malformed_input.py"
 REFUSAL_SCAN_SUITE = "tests/malformed_input/test_write_refusals.py"
 CHANGE_SCAN_SUITE = "tests/malformed_input/test_change_places.py"
+TOOLS_SCAN_SUITES = ("tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py")
+POLICY_LIST_SUITE = "tests/test_run_validation.py"
 SKILL_SCRIPTS = "skills/*/scripts/*.py"
 SCANNED_CODE = (
     "tools/*.py",
@@ -54,7 +58,15 @@ SCANNED_CODE = (
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
 # which no mutant changes. Where such a suite imports or names a mutated module, that import or name keeps it there.
-WHOLE_TREE_SUITES = (ROUTING_SUITE, CROSS_SKILL_SUITE, READER_SCAN_SUITE, REFUSAL_SCAN_SUITE, CHANGE_SCAN_SUITE)
+WHOLE_TREE_SUITES = (
+    ROUTING_SUITE,
+    CROSS_SKILL_SUITE,
+    READER_SCAN_SUITE,
+    REFUSAL_SCAN_SUITE,
+    CHANGE_SCAN_SUITE,
+    *TOOLS_SCAN_SUITES,
+    POLICY_LIST_SUITE,
+)
 # The review pipeline's modules the cross-skill suite reads by a name it builds, reading their source as one text.
 REVIEW_PIPELINE_MODULES = tuple(
     f"skills/ejryan89-code-review-core/scripts/{name}.py"
@@ -77,8 +89,9 @@ REVIEW_PIPELINE_MODULES = tuple(
 # that set a tool floor are read by the toolchain, upgrade-note, and check suites; and the root conftest.py sets up
 # every Python suite, whose git it isolates and whose shards it deals, and the development dependencies pin the pytest
 # that runs every Python suite; and a suite that reads the whole tree by a walk or a glob, such as the review routing
-# suite, the cross-skill suite, and the reader, refusal, and change-places scans, reads a changed file it never
-# names. --changed adds them, so no contributor has to remember them.
+# suite, the cross-skill suite, the reader, refusal, and change-places scans, the scans of tools/, and the runner's
+# suite for the policy modules, reads a changed file it never names. --changed adds them, so no contributor has to
+# remember them.
 CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("skills/*",), ("tests/deployer/test_rendering_locking.py",)),
     (
@@ -120,6 +133,8 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (SCANNED_CODE, (READER_SCAN_SUITE, REFUSAL_SCAN_SUITE)),
     ((SKILL_SCRIPTS,), (CHANGE_SCAN_SUITE,)),
+    (("tools/*.py",), TOOLS_SCAN_SUITES),
+    (("tests/validation/*.py",), (POLICY_LIST_SUITE,)),
 )
 # --pre-push, the run the implement-change repository skill's local_checks.py makes before every push, runs the
 # --changed selection when the change is narrow. A change is wide when a changed file sits in one of
@@ -127,9 +142,15 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 # recorded seconds of every job: a deployer module's selection measured 65% of them, an ejryan89-skill-core module's
 # 53% to 99%, a shipped skill's script 24%, and a documentation change 18%, so the bound falls in the gap between them.
 # A wide change runs only the jobs continuous integration most often failed for a change whose author left them to it,
-# the static checks of each kind of file changed and the suites that read a changed file directly, on at most
+# the static checks of each kind of file changed and the suites that read or run a changed file, on at most
 # PRE_PUSH_WORKERS workers, so no session's run takes the whole machine; continuous integration runs the rest.
 PRE_PUSH_WIDE_PLACES = ("deployer", "deploy.py", "skills/ejryan89-skill-core")
+# The suite patterns CHANGE_REACHES adds that a wide change leaves to continuous integration, each the near-full run the
+# wide mode exists to avoid: the deployer's suites, which run a deployer change through the harness, a deployer
+# selection measured at 65% of every job's seconds, and every Python suite, which a root conftest.py or a development
+# dependency reaches. Every other pattern CHANGE_REACHES adds is kept, since its suites read the changed file as text
+# or data or run it as a program, which neither an import nor a name shows, so a row added later is kept too.
+PRE_PUSH_LEFT_OUT = ("tests/deployer/*", "*.py")
 PRE_PUSH_WIDE_SHARE = 0.4
 PRE_PUSH_WORKERS = 4
 # The folders skills sit in: a change anywhere in a skill reaches the suites in its scripts/.
@@ -330,21 +351,21 @@ def pre_push_wide_reason(
 
 
 def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], files: list[str]) -> list[Path]:
-    """The suites that read a changed file directly: a changed suite, one that imports a changed module itself, one
-    that names a changed file, by path or by a file name no other file in `files` has, and each whole-tree suite
-    CHANGE_REACHES adds for the change. A suite that reaches a change only through another module, through the skill
-    it shares, or through a wider CHANGE_REACHES row is left out."""
+    """The suites that read or run a changed file: a changed suite, one that imports a changed module itself, one that
+    names a changed file, by path or by a file name no other file in `files` has, and each suite CHANGE_REACHES adds
+    for the change, but for the patterns in PRE_PUSH_LEFT_OUT. A suite that reaches a change only through another
+    module, through the skill it shares, or through a PRE_PUSH_LEFT_OUT pattern is left out."""
     changed = {module_name(path) for path in paths if path.endswith(".py")}
     labels = {suite: suite.relative_to(root).as_posix() for suite in suites}
     imports = python_imports(root, labels.values())
     counts = Counter(name.rsplit("/", 1)[-1] for name in files)
     named = suites_naming(paths, suites, frozenset(name for name, count in counts.items() if count > 1))
-    whole_tree = set(WHOLE_TREE_SUITES) & reached_suite_patterns(paths)
+    kept = reached_suite_patterns(paths) - set(PRE_PUSH_LEFT_OUT)
     return [
         suite
         for suite in suites
         if labels[suite] in paths
-        or labels[suite] in whole_tree
+        or any(fnmatch.fnmatchcase(labels[suite], pattern) for pattern in kept)
         or suite in named
         or imports.get(labels[suite], set()) & changed
     ]
@@ -352,7 +373,7 @@ def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], fil
 
 def pre_push_jobs(root: Path, paths: list[str]) -> tuple[list[Job], str | None]:
     """What --pre-push runs, and why the change is wide, or None: the --changed selection for a narrow change, and for
-    a wide one the static checks of each kind of file changed and the suites that read a changed file directly."""
+    a wide one the static checks of each kind of file changed and pre_push_direct_suites."""
     selected = changed_jobs(root, paths)
     reason = pre_push_wide_reason(paths, selected, all_jobs(), host_job_seconds())
     if reason is None:
