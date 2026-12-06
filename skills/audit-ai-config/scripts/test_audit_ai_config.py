@@ -5950,7 +5950,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
 
     def test_a_line_of_equals_or_dashes_underlines_text_only_in_the_text_s_own_blockquotes(self) -> None:
         # A quoted line of -, =, or --- after a list item's line was read as its setext underline whenever it stood as
-        # far in, so the item's line was never read raw and an import Claude Code loads was named nowhere (#3848).
+        # far in, so the item's line was never read raw and an import Claude Code loads was named nowhere.
         # Claude Code's lexer opens a blockquote there, or ends it, so the underline counts only in the text's quotes.
         self._assert_imports(
             {
