@@ -35,6 +35,8 @@ FILE_FAULTS = (UNREADABLE, DIRECTORY, MISSING, LINK_TO_NOTHING, STAT_RAISES)
 # written, so a command that checks every file before its first change refuses with all of them as it found them.
 # The read-only folder fault holds on Linux and macOS alone: Windows gives a folder no permission that refuses a change
 # inside it, and its read-only attribute on a folder refuses nothing, so test_faults_unchangeable.py skips it there.
+# It and the unreadable fault are a mode, which stops any user but root, so fault_check.holds leaves their runs out for
+# root.
 CHANGE_FAULTS = (READ_ONLY, READ_ONLY_FOLDER, DIRECTORY)
 GIT_FAULTS = (GIT_EXIT, GIT_TIMEOUT)
 GH_FAULTS = (GH_FAILURE,)

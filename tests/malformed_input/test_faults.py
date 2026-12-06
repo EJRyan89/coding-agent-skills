@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import ast
 import atexit
+import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -38,12 +40,14 @@ from fault_check import (
     changes,
     environment,
     evidence,
+    holds,
     judged,
     named_another_kind,
     nowhere,
     placed,
     reached_at,
     read_as_absent,
+    restored,
     run_entry,
     run_ids,
     stopped_part_way,
@@ -67,6 +71,7 @@ from fault_table import (
     UNREADABLE,
     Driver,
     Fixture,
+    git_environment,
 )
 
 ENTRIES = {entry.name: entry for entry in exit_tables.entry_points(REPOSITORY)}
@@ -280,6 +285,28 @@ def test_a_change_fault_is_placed_once_at_each_file_a_driver_changes_but_the_fir
     assert alone.runs() == [(fault, "{work}/a.json") for fault in CHANGE_FAULTS]
 
 
+def test_a_mode_fault_holds_for_any_user_but_root_outside_windows_and_every_other_fault_for_every_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    assert [fault for fault in FAULTS if not holds(fault)] == [UNREADABLE, READ_ONLY_FOLDER]
+    assert fault_check.runs_of(UNREADABLE, READ_ONLY_FOLDER) == []
+    assert fault_check.runs_of(READ_ONLY)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    assert [fault for fault in FAULTS if not holds(fault)] == []
+    assert {fault for _, fault, _ in fault_check.runs_of(UNREADABLE, READ_ONLY_FOLDER)} == {
+        UNREADABLE,
+        READ_ONLY_FOLDER,
+    }
+    # On Windows no user leaves a mode fault nothing to refuse: a handle that shares nothing denies a read to every
+    # user, and the read-only folder fault, which refuses nothing there, is left out by its platform condition, never
+    # by holds.
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    assert [fault for fault in FAULTS if not holds(fault)] == []
+
+
 def test_the_folder_fault_is_reached_at_its_folder_and_named_by_any_entry_of_it(tmp_path: Path) -> None:
     target = tmp_path / "store" / "b.json"
     target.parent.mkdir()
@@ -292,13 +319,14 @@ def test_the_folder_fault_is_reached_at_its_folder_and_named_by_any_entry_of_it(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows gives a folder no permission that refuses a new file")
-def test_the_folder_fault_refuses_a_new_file_in_the_folder_and_puts_its_mode_back(tmp_path: Path) -> None:
-    # Linux and macOS, where a folder's permission refuses a new file in it.
+@pytest.mark.parametrize("fault", [fault for fault in (READ_ONLY_FOLDER,) if holds(fault)])
+def test_the_folder_fault_refuses_a_new_file_in_the_folder_and_puts_its_mode_back(fault: str, tmp_path: Path) -> None:
+    # Linux and macOS, where a folder's permission refuses a new file in it to any user but root.
     target = tmp_path / "store" / "b.json"
     target.parent.mkdir()
     target.write_bytes(b"{}")
     mode = stat.S_IMODE(target.parent.stat().st_mode)
-    with placed(READ_ONLY_FOLDER, target), pytest.raises(PermissionError):
+    with placed(fault, target), pytest.raises(PermissionError):
         (target.parent / "new").write_bytes(b"")
     assert stat.S_IMODE(target.parent.stat().st_mode) == mode
     assert target.read_bytes() == b"{}"
@@ -402,13 +430,17 @@ def test_the_runner_stops_a_write_in_the_checkout_where_a_folder_the_run_may_wri
 @pytest.mark.parametrize(
     ("body", "fault", "target", "said"),
     [
-        ("GitClient().output(['status'])", GIT_EXIT, None, "bad config"),
-        ("GitClient().output(['status'])", GIT_TIMEOUT, None, "did not finish"),
-        ("GitHubClient().json(['api', 'user'], retry=False)", GH_FAILURE, None, "Validation Failed"),
-        ("Path('input.txt').stat()", STAT_RAISES, "input.txt", "Permission denied"),
-        ("Path('input.txt').read_text()", UNREADABLE, "input.txt", "input.txt"),
-        ("Path('input.txt').read_text()", DIRECTORY, "input.txt", "input.txt"),
-        ("Path('input.txt').read_text()", MISSING, "input.txt", "input.txt"),
+        run
+        for run in [
+            ("GitClient().output(['status'])", GIT_EXIT, None, "bad config"),
+            ("GitClient().output(['status'])", GIT_TIMEOUT, None, "did not finish"),
+            ("GitHubClient().json(['api', 'user'], retry=False)", GH_FAILURE, None, "Validation Failed"),
+            ("Path('input.txt').stat()", STAT_RAISES, "input.txt", "Permission denied"),
+            ("Path('input.txt').read_text()", UNREADABLE, "input.txt", "input.txt"),
+            ("Path('input.txt').read_text()", DIRECTORY, "input.txt", "input.txt"),
+            ("Path('input.txt').read_text()", MISSING, "input.txt", "input.txt"),
+        ]
+        if holds(run[1])
     ],
 )
 def test_the_runner_injects_each_fault_and_notes_that_the_run_reached_it(
@@ -702,6 +734,145 @@ def test_the_shared_checkout_is_removed_at_exit_read_only_git_objects_included(m
     # The exit handler removes the whole copy, though Windows refuses a bare rmtree of a read-only file.
     function(*args)
     assert not root.parent.exists()
+
+
+def test_the_shared_checkout_commits_every_file_it_copies_one_an_ignore_rule_names_included(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A tracked file an ignore rule names is one a commit could hold, and restored removes every file the commit lacks.
+    (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (tmp_path / "kept.log").write_text("tracked\n", encoding="utf-8")
+    monkeypatch.setattr(fault_check, "REPOSITORY", tmp_path)
+    monkeypatch.setattr(fault_check, "repository_files", lambda root: [root / ".gitignore", root / "kept.log"])
+    registered: list[Any] = []
+    monkeypatch.setattr(atexit, "register", lambda function, *args: registered.append((function, args)))
+    root = fault_check.shared_checkout.__wrapped__()
+    listed = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True, encoding="utf-8").stdout
+    [(function, args)] = registered
+    function(*args)
+    assert listed.splitlines() == [".gitignore", "kept.log"]
+
+
+def checkout_copy(tmp_path: Path) -> Fixture:
+    """A fixture whose checkout copy is a repository of its own, one commit on main with an ignore rule."""
+    fixture = fault_check.fixture_for(tmp_path, tmp_path / "checkout")
+    fixture.repository({"README.md": "# Fixture\n", ".gitignore": "*.log\n"}, folder=fixture.checkout)
+    return fixture
+
+
+def copy_state(fixture: Fixture) -> tuple[dict[str, bytes | None], str]:
+    """Everything a later run could read of a checkout copy: every entry but its objects and its index by its bytes,
+    and what the index holds, without the stat of each file it records, which a checkout refreshes."""
+    objects = (fixture.checkout / ".git" / "objects").as_posix()
+    index = (fixture.checkout / ".git" / "index").as_posix()
+    entries = {
+        name: content
+        for name, content in fault_check.tree(fixture.checkout).items()
+        if name != index and name != objects and not name.startswith(f"{objects}/")
+    }
+    staged = subprocess.run(
+        ["git", "ls-files", "--stage"],
+        cwd=fixture.checkout,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        env=git_environment(fixture),
+    ).stdout
+    return entries, staged
+
+
+def test_restored_puts_back_every_change_a_prepare_or_a_run_makes_in_the_checkout_copy(tmp_path: Path) -> None:
+    fixture = checkout_copy(tmp_path)
+    copy, git_folder = fixture.checkout, fixture.checkout / ".git"
+    before = copy_state(fixture)
+    with restored(fixture, True):
+        fixture.git("tag", "-f", "v0.0.1", folder=copy)
+        fixture.git("config", "fixture.value", "set by a run", folder=copy)
+        fixture.git("checkout", "-q", "-b", "side", folder=copy)
+        (copy / "README.md").write_text("# Changed\n", encoding="utf-8")
+        fixture.git("commit", "-qam", "side", folder=copy)
+        (copy / "README.md").write_text("# Changed again\n", encoding="utf-8")
+        (copy / "run.log").write_text("ignored\n", encoding="utf-8")
+        (copy / "new" / "file.txt").parent.mkdir()
+        (copy / "new" / "file.txt").write_text("untracked\n", encoding="utf-8")
+        (git_folder / "hooks" / "post-checkout").write_text("#!/bin/sh\n", encoding="utf-8")
+        # A file of the git folder put in a folder's place, and a folder in a file's.
+        (git_folder / "description").unlink()
+        (git_folder / "description" / "inner").parent.mkdir()
+        (git_folder / "description" / "inner").write_bytes(b"")
+        shutil.rmtree(git_folder / "info")
+        (git_folder / "info").write_bytes(b"")
+        assert copy_state(fixture) != before
+    assert copy_state(fixture) == before
+
+
+def test_restored_leaves_a_checkout_copy_a_driver_does_not_run_from_as_it_is(tmp_path: Path) -> None:
+    fixture = checkout_copy(tmp_path)
+    with restored(fixture, False):
+        fixture.git("tag", "v0.0.1", folder=fixture.checkout)
+    assert (fixture.checkout / ".git" / "refs" / "tags" / "v0.0.1").is_file()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_restored_removes_a_link_a_run_left_in_the_git_folder_never_writing_through_it(tmp_path: Path) -> None:
+    fixture = checkout_copy(tmp_path)
+    description = fixture.checkout / ".git" / "description"
+    original = description.read_bytes()
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"outside")
+    with restored(fixture, True):
+        description.unlink()
+        description.symlink_to(outside)
+    assert outside.read_bytes() == b"outside"
+    assert not description.is_symlink()
+    assert description.read_bytes() == original
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_restored_refuses_a_git_folder_holding_a_link_before_the_run(tmp_path: Path) -> None:
+    # A link's bytes are another file's, so restored refuses to take them as the copy's own.
+    fixture = checkout_copy(tmp_path)
+    (fixture.checkout / ".git" / "linked").symlink_to(tmp_path / "outside")
+    with pytest.raises(OSError, match="is a link"), restored(fixture, True):
+        pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a folder needs a privilege on Windows")
+def test_restored_refuses_a_git_folder_a_run_made_a_link_never_writing_through_it(tmp_path: Path) -> None:
+    fixture = checkout_copy(tmp_path)
+    git_folder = fixture.checkout / ".git"
+    elsewhere = tmp_path / "elsewhere.git"
+
+    def run() -> None:
+        git_folder.rename(elsewhere)
+        git_folder.symlink_to(elsewhere)
+        fixture.git("tag", "v0.0.1", folder=fixture.checkout)
+
+    with pytest.raises(OSError, match="is a link or no folder"), restored(fixture, True):
+        run()
+    assert (elsewhere / "refs" / "tags" / "v0.0.1").is_file()
+
+
+def test_restored_puts_back_the_work_tree_when_the_git_folder_cannot_be_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = checkout_copy(tmp_path)
+    copy = fixture.checkout
+
+    def refused(checkout: Path, state: object) -> None:
+        raise PermissionError(13, "Permission denied", str(checkout / ".git" / "refs" / "tags"))
+
+    monkeypatch.setattr(fault_check, "put_back", refused)
+
+    def run() -> None:
+        (copy / "README.md").write_text("# Changed\n", encoding="utf-8")
+        (copy / "run.log").write_text("ignored\n", encoding="utf-8")
+        (copy / "new.txt").write_text("untracked\n", encoding="utf-8")
+
+    with pytest.raises(PermissionError, match="Permission denied"), restored(fixture, True):
+        run()
+    assert (copy / "README.md").read_text(encoding="utf-8") == "# Fixture\n"
+    assert sorted(entry.name for entry in copy.iterdir()) == [".git", ".gitignore", "README.md"]
 
 
 def test_a_snapshot_refuses_a_path_it_cannot_stat_or_a_folder_it_cannot_list(
