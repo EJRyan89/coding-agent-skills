@@ -11,8 +11,9 @@ validation runner, `tests/run_validation.py`, from the top of the repository:
                    changed (for Python the format, lint, and every type check), and each suite the change reaches
                    whole, the suites `CHANGE_REACHES` in `tests/validation/job_selection.py` adds among them. For a
                    wide one, which the runner names and says why, it is the policy checks, those static checks, and
-                   the suites that read a changed file directly, on capped workers, and continuous integration runs
-                   the rest. With --title-file and --body-file, the title and body checks read those files
+                   the suites that read or run a changed file, the fault corpus among them for a changed Python file,
+                   on capped workers, and continuous integration runs the rest. With
+                   --title-file and --body-file, the title and body checks read those files
     windows-types  the type-check jobs that read a Python file changed since the base, committed, uncommitted, or
                    untracked, named as `pull_request.py type-checks` names them, or every type check for a change that
                    reaches them all, with ejryan89-skill-core's `type_check_roots.PLATFORM_VARIABLE` set to win32, so
