@@ -238,8 +238,8 @@ session model and the judged one. A skill with no row has not been run since its
 | audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.323 | 2026-11-22 |
 | audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.323 | 2026-11-22 |
 | audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.323 | 2026-11-22 |
-| audit-skill | haiku | claude-haiku-5-5 | none | none | 5/9 | 1 | description 5/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-05 |
-| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 8/9 | 1 | description 8/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-05 |
+| audit-skill | haiku | claude-haiku-5-5 | none | none | 6/9 | 1 | description 6/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-05 |
+| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 7/9 | 1 | description 7/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-05 |
 | audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-05 |
 | curate-agent-memory | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
