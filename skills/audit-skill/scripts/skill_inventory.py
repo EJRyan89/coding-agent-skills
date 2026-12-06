@@ -4771,12 +4771,12 @@ def module_path[T](path: Path, folders: list[Path], modules: dict[Path, T], dott
 @dataclass
 class ClassReads:
     """What class_locator has read, shared by every script of one scan, over the scan's one set of trees: each module's
-    names, by its path; the modules each module may import, as `imported_modules` reads them; and each tree's path by
-    each folder that holds it, at any remove."""
+    names, by its path; the modules each module may import, as `imported_modules` reads them; and, by the name of
+    each folder above a tree's path, that path and the dotted name of the module it is below that folder."""
 
     found: dict[Path, dict[str, str]] = field(default_factory=dict)
     imports: dict[Path, frozenset[Path]] = field(default_factory=dict)
-    under: dict[Path, list[Path]] = field(default_factory=dict)
+    under: dict[str, list[tuple[Path, tuple[str, ...]]]] = field(default_factory=dict)
 
 
 def class_locator(path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> ClassLocate:
@@ -4861,24 +4861,24 @@ def imported_modules(
 ) -> frozenset[Path]:
     """Each of `trees` that CallTargets reading the module at `module` may ask its class locator for, kept in `reads`:
     for each dotted name an absolute import names or binds, anywhere in the module, a module a star import names
-    among them, the module each of its leading parts names, as module_path finds it, and every module of the folder
-    the whole name names, at any remove, from the module's own folder or one of `folders`, since an attribute of what
-    an import binds, as `errs.sub.Usage`, may name a module below it."""
+    among them, the module each of its leading parts names, and each module below the whole name, at any remove,
+    each as module_path finds it, since an attribute of what an import binds, as `errs.sub.Usage`, may name a module
+    below it. A module below the name is one of `trees` below a folder named as the name's last part, the dotted name
+    of what it is below that folder added to the name."""
     if module in reads.imports:
         return reads.imports[module]
     if not reads.under:
         for each in trees:
-            for folder in each.parents:
-                reads.under.setdefault(folder, []).append(each)
+            parts = (each.parent if each.name == "__init__.py" else each.with_suffix("")).parts
+            for index in range(len(parts) - 1):
+                reads.under.setdefault(parts[index], []).append((each, parts[index + 1 :]))
     found: set[Path] = set()
     for statement in module_imports(trees[module]):
         for dotted in {statement.module, *(target.removesuffix(".*") for _, target in statement.bindings)}:
             parts = dotted.split(".")
-            for index in range(1, len(parts) + 1):
-                leading = module_path(module, folders, trees, ".".join(parts[:index]))
-                found.update([] if leading is None else [leading])
-            for folder in (module.parent, *folders):
-                found.update(reads.under.get(opened_path(folder.joinpath(*parts)), []))
+            names = [".".join(parts[:index]) for index in range(1, len(parts) + 1)]
+            names += [".".join((*parts, *below)) for _, below in reads.under.get(parts[-1], [])]
+            found.update(each for each in (module_path(module, folders, trees, name) for name in names) if each)
     reads.imports[module] = frozenset(found)
     return reads.imports[module]
 
