@@ -278,6 +278,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
 import errno
 import fnmatch
 import os
@@ -841,6 +842,11 @@ MATCHING_CALLS = frozenset({"isinstance", "issubclass", "raises", "assertRaises"
 RUN_MAIN = f"{run_main.__module__}.{run_main.__name__}"
 # The last names an exit call may be called by, so a chosen object's attribute by any other name is no exit call.
 EXIT_CALL_NAMES = frozenset(name.rpartition(".")[2] for name in exit_calls.EXIT_CALLS)
+# The exit calls a name alone stands for as a builtin: exit, quit, and SystemExit, which a module or a class body
+# reads as the builtin until its own binding of the name runs.
+BUILTIN_EXITS = frozenset(name for name in exit_calls.EXIT_CALLS if "." not in name)
+# Python's builtins by name, which a star import of a module the scan cannot place is read as leaving as they are.
+BUILTIN_NAMES = frozenset(dir(builtins))
 # Each exit call a module holds, by the module and the attribute, as exit_calls' EXIT_CALLS names them: a getattr of
 # such a module given a name no literal spells may be one.
 MODULE_EXIT_CALLS = tuple(
@@ -3114,9 +3120,10 @@ class NameScopes:
     """Where each name a script reads is bound, as Python resolves it: the function, lambda, class, or module whose own
     bindings hold the name, a `global` or a `nonlocal` statement moving a binding to the scope it names, and a class
     body's names seen only in that body, never in the functions or the comprehensions it holds; a name no scope reached
-    binds is a builtin or none. A definition's decorators, defaults, and annotations, a class's bases and keywords, and
-    a comprehension's first iterable run in the scope around it. Stated limit: a type parameter is read as a name of the
-    definition's own scope, never of the annotation scope Python gives it, so a class's methods do not see it."""
+    binds is a builtin or none, or one a star import of the module's own scope may bind. A definition's decorators,
+    defaults, and annotations, a class's bases and keywords, and a comprehension's first iterable run in the scope
+    around it. Stated limit: a type parameter is read as a name of the definition's own scope, never of the annotation
+    scope Python gives it, so a class's methods do not see it."""
 
     def __init__(self, tree: ast.Module) -> None:
         self.module = tree
@@ -3124,6 +3131,9 @@ class NameScopes:
         self.outer: dict[int, ast.AST | None] = {id(tree): None}  # the scope around each scope
         self.scopes: dict[int, ast.AST] = {id(tree): tree}  # each scope, by its id
         self.declared: dict[tuple[int, str], str] = {}  # "global" or "nonlocal", by the scope and the name
+        # The module each star import of the module's own scope names, None for a relative one; Python allows one
+        # nowhere else.
+        self.stars: list[str | None] = []
         found: list[tuple[ast.AST, str, Binding]] = []
         valued: set[int] = set()  # each name an assignment of a value binds, which is no other binding
         pending: deque[tuple[ast.AST, ast.AST]] = deque([(tree, tree)])
@@ -3171,6 +3181,8 @@ class NameScopes:
                 found += [(node, each.arg, Binding(OTHER, each)) for each in parameters]
             return found
         if isinstance(node, ast.Import | ast.ImportFrom):
+            if isinstance(node, ast.ImportFrom) and scope is self.module and any(a.name == "*" for a in node.names):
+                self.stars.append(None if node.level else node.module)
             return [(scope, name, Binding(IMPORT, node)) for name in imported_names(node)]
         if isinstance(node, ast.Global | ast.Nonlocal):
             kind = "global" if isinstance(node, ast.Global) else "nonlocal"
@@ -3251,6 +3263,10 @@ PLAIN_EXIT, INITIALIZED_EXIT, OTHER_CLASS, NO_EXIT, UNPLACED = (
 # What each module-level name of a module the scan reads is, as PLAIN_EXIT and the rest name it, by the module's dotted
 # name; None for a module the caller does not find.
 ClassLocate = Callable[[str], dict[str, str] | None]
+# The key of a module's names that says it star-imports a module, so a name it does not bind itself may be one the
+# star import binds, which the reader does not place; no name a statement binds is spelled so.
+STAR = "*"
+
 # The modules an import may name that hold no SystemExit subclass: Python's own, which no scan reads.
 STANDARD_MODULES = frozenset({*sys.stdlib_module_names, "builtins"})
 
@@ -3433,16 +3449,21 @@ class CallTargets:
 
     def resolved(self, node: ast.expr) -> list[str]:
         """Each dotted name an expression may stand for through the imports its first name reads, as python_names'
-        qualified_name gives it: as written for a builtin, through each import of the scope that binds it, and none
-        for a name the script binds otherwise or an expression that is no dotted name."""
+        qualified_name gives it: as written for a builtin, and then through each module a star import names; through
+        each import of the scope that binds it, and as written too for an exit call a module or a class binds by its
+        builtin name, which a call there may read before the binding runs; and none for a name the script binds
+        otherwise or an expression that is no dotted name."""
         root = dotted_root(node)
         if root is None:
             return []
         key = self.key(root)
+        text = qualified_name(node, {})
         if key is None:
-            return [qualified_name(node, {})]
-        found = self.imports[key]
-        return list(dict.fromkeys(qualified_name(node, {root.id: target}) for target in found if target))
+            return [text, *(f"{module}.{text}" for module in self.names.stars if module)]
+        found = [qualified_name(node, {root.id: target}) for target in self.imports[key] if target]
+        if text in BUILTIN_EXITS and self.builtin_first(key):
+            found.append(text)  # read as the builtin until the binding runs
+        return list(dict.fromkeys(found))
 
     def dotted(self, node: ast.expr) -> str:
         """The first dotted name `resolved` gives, or "" for none."""
@@ -3461,12 +3482,15 @@ class CallTargets:
         """Where raising a callable expression leads, as PLAIN_EXIT and the rest name it: for one of the script's own
         classes `unplaced_classes` holds, UNPLACED; for a dotted name an import gives, what the module the import
         names holds by that name, as `classes` reads a module the scan reads, NO_EXIT in a module of Python's own,
-        and UNPLACED anywhere else, through a relative import included; NO_EXIT for anything else."""
+        and UNPLACED anywhere else, through a relative import included; for a name no scope binds, what a star import
+        may bind it to, as `starred` reads it; NO_EXIT for anything else."""
         root = dotted_root(function)
         key = None if root is None else self.key(root)
-        if root is None or key is None:
+        if root is None:
             return NO_EXIT
         text = qualified_name(function, {})
+        if key is None:
+            return self.starred(root.id, text)
         if (*key, text) not in self.placements:
             placed = [UNPLACED for each in self.defined(function) if id(each) in self.unplaced_classes]
             placed += [
@@ -3477,6 +3501,40 @@ class CallTargets:
                 (status for status in (UNPLACED, INITIALIZED_EXIT, PLAIN_EXIT) if status in placed), NO_EXIT
             )
         return self.placements[(*key, text)]
+
+    def starred(self, name: str, text: str) -> str:
+        """What a dotted name whose first name no scope binds is, through each star import of the module's scope:
+        what a module the scan reads binds by that name, nothing where it binds none and star-imports nothing, UNPLACED
+        where it star-imports a module itself, NO_EXIT through a module of Python's own, and UNPLACED through any
+        other, a relative one included. A builtin's name is read as the builtin: a star import may rebind it, a stated
+        limit in exit_codes' docstring."""
+        if not self.names.stars or name in BUILTIN_NAMES:
+            return NO_EXIT
+        if (0, STAR, text) not in self.placements:
+            placed: list[str] = []
+            for module in self.names.stars:
+                names = None if module is None else self.classes(module)
+                if module is None or names is None:
+                    standard = module is not None and module.split(".")[0] in STANDARD_MODULES
+                    placed.append(NO_EXIT if standard else UNPLACED)
+                elif name in names:
+                    placed.append(self.place(f"{module}.{text}"))
+                elif STAR in names:
+                    placed.append(UNPLACED)
+            self.placements[(0, STAR, text)] = next(
+                (status for status in (UNPLACED, INITIALIZED_EXIT, PLAIN_EXIT) if status in placed), NO_EXIT
+            )
+        return self.placements[(0, STAR, text)]
+
+    def star_may_bind(self, name: str) -> bool:
+        """Whether a star import of the module's scope may bind a name: one of a module the scan cannot place,
+        Python's own included, or a relative one, may bind any; one of a module the scan reads binds what that module
+        binds, and any name where it star-imports a module itself."""
+        for module in self.names.stars:
+            names = None if module is None else self.classes(module)
+            if names is None or name in names or STAR in names:
+                return True
+        return False
 
     def place(self, dotted: str) -> str:
         """What a dotted name an import gives is, as `placement` reads it, read once a name: the longest leading
@@ -3505,18 +3563,47 @@ class CallTargets:
         except FollowedTooDeep:
             return True
 
+    def raises_unplaced(self, raised: ast.expr) -> bool:
+        """Whether a raise of an expression may raise a class the scan cannot place, as `unplaced` reads it, of the
+        expression itself or of the function of each call a name bound to it holds, such as `err = Usage(3)` before
+        `raise err`; a reading followed past the bound may."""
+        if self.unplaced(raised):
+            return True
+        try:
+            return any(isinstance(form, ast.Call) and self.unplaced(form.func) for form in self.forms(raised))
+        except FollowedTooDeep:
+            return True
+
+    def given_exit(self, function: ast.expr) -> bool:
+        """Whether a callable expression may be an exit call a name was given by a binding the reader does not
+        follow, such as a parameter or a loop target named as an exit call or its module, as `def stop(exit)` or
+        `def stop(sys)` calling `sys.exit(3)`, through any form CallTargets reads; a reading followed past the bound
+        may."""
+        try:
+            for each in self.targets(function):
+                root = dotted_root(each.callee)
+                key = None if root is None else self.key(root)
+                given = key is not None and OTHER in self.kinds[key]
+                if given and qualified_name(each.callee, {}) in exit_calls.EXIT_CALLS:
+                    return True
+        except FollowedTooDeep:
+            return True
+        return False
+
     def module_names(self) -> dict[str, str]:
         """What each name the module's own scope binds is, as `placement` reads a name an import gives: one of
         `exit_classes` PLAIN_EXIT, or INITIALIZED_EXIT where its code comes from an __init__; a class `unplaced_classes`
         or `unread_classes` holds, a relative import, and a name bound by an assignment whose value may be an exit
-        call, or by more than one binding or any other form, UNPLACED; what an import gives, as `placement` reads it;
-        any other class OTHER_CLASS; and a function or any other assignment's value NO_EXIT."""
-        found: dict[str, str] = {}
+        call, or by more than one binding or any other form, or one a star import may bind too, UNPLACED; what an
+        import gives, as `placement` reads it;
+        any other class OTHER_CLASS; and a function or any other assignment's value NO_EXIT. A module that star-imports
+        a module holds STAR, so a name it does not bind may be one the star import binds."""
+        found: dict[str, str] = {STAR: UNPLACED} if self.names.stars else {}
         for (scope, name), bindings in self.names.sites.items():
             if scope != id(self.names.module):
                 continue
             node = bindings[0].node
-            if len(bindings) != 1:
+            if len(bindings) != 1 or self.star_may_bind(name):
                 found[name] = UNPLACED
             elif bindings[0].kind == DEFINITION and id(node) in self.exit_classes:
                 found[name] = INITIALIZED_EXIT if self.exit_inits[id(node)] is not None else PLAIN_EXIT
@@ -3560,12 +3647,19 @@ class CallTargets:
 
     def choice(self, key: tuple[int, str]) -> bool:
         """Whether a name's scope binds it more than once, or binds it by an assignment while a call may read the
-        builtin of its name before the assignment runs, as `kept` reads it: which binding a call reads is then a
-        matter of order."""
+        builtin of its name before the assignment runs, as `kept` reads it, or binds an exit call's builtin name by any
+        form but an import of an exit call, which exits as the builtin does, or a module binds a name a star import of
+        its own may bind too, as `star_may_bind` reads it: which binding a call reads is then a matter of order."""
         bindings = self.names.sites[key]
-        if len(bindings) > 1:
+        if len(bindings) > 1 or (key[0] == id(self.names.module) and self.star_may_bind(key[1])):
             return True
-        return key in self.bound and self.builtin_first(key)
+        if not self.builtin_first(key):
+            return False
+        if key in self.bound:
+            return True
+        binding, name = bindings[0], key[1]
+        agrees = binding.kind == IMPORT and import_target(binding.node, name) in exit_calls.EXIT_CALLS
+        return name in BUILTIN_EXITS and not agrees
 
     def builtin_first(self, key: tuple[int, str]) -> bool:
         """Whether a name an assignment binds may read as the exit call or the print it is named as before the
@@ -4182,19 +4276,28 @@ def exit_codes(
     not, or by a form CallTargets reads, such as a name bound to it, a getattr, or a functools.partial; a call whose
     function a value chooses, as python_names' chosen_callee reads it, may be one, so it is unread, by its line and
     the function as written, and so is one CallTargets reads as choosing an exit call, such as a name its scope binds
-    more than once. A class of the script's own that only subclasses SystemExit, as CallTargets' exit_classes reads it,
-    is SystemExit, and so is one an import names from a module the CallTargets' class locator reads that only
-    subclasses SystemExit there; a raise of a class an import names that the locator cannot place, such as one from a
-    module outside the scan, or one whose own code the reader cannot settle, is unread, by its line and the class as
-    written, and so is a raise of a class below one; a class from the standard library is no exit. A call of run_main,
-    ejryan89-skill-core's or the script's own, a module-level function, exits with what the function it is given
-    returns. Stated limits: an exit reached through a module object, or through text exec or eval runs, as
-    escaping_references states, is not read; a SystemExit, or a subclass of one, whose code is set after it is made, as
-    `e = SystemExit(); e.code = 3; raise e` or `setattr(self, 'code', 3)` in its __init__, is read as the code it was
-    made with; a cycle of bindings or choices, which CallTargets' `whole` reads whole, is read one pass round where it
-    runs through an attribute or a functools.partial, as `node = node.parent` holds `node.parent` but not
-    `node.parent.parent`; and console.run_main called through its module, as `console.run_main(main)`, reads what `main`
-    returns but not run_main's own 1 and 130, which python_facts adds only for a run_main imported by name."""
+    more than once, `exit`, `quit`, or SystemExit a module or a class body binds by anything but an import of an exit
+    call, which a call there may read as the builtin before the binding runs, or a name a star import may bind too.
+    A call of a name a parameter or another binding the reader does not follow gives, named as an exit call or its
+    module, as `def stop(exit)` calling `exit(3)` or `def stop(sys)` calling `sys.exit(3)`, may be one, so it is
+    unread, and a call of any other parameter is no exit. A class of the script's own that only subclasses SystemExit,
+    as CallTargets' exit_classes reads it, is SystemExit, and so is one an import names, a star import included, from a
+    module the CallTargets' class locator reads that only subclasses SystemExit there; a raise of a class an import
+    names that the locator cannot place, such as one from a module outside the scan, or one whose own code the reader
+    cannot settle, is unread, by its line and the class as written, and so is a raise of a class below one, or of a
+    name bound to what one makes, as `err = Usage(3)` before `raise err`; a class from the standard library is no
+    exit. A call of run_main, ejryan89-skill-core's or the script's own, a module-level function, exits with what the
+    function it is given returns. Stated limits: an exit reached through a module object, or through text exec or eval
+    runs, as escaping_references states, is not read; a SystemExit, or a subclass of one, whose code is set after it is
+    made, as `e = SystemExit(); e.code = 3; raise e` or `setattr(self, 'code', 3)` in its __init__, is read as the code
+    it was made with; a cycle of bindings or choices, which CallTargets' `whole` reads whole, is read one pass round
+    where it runs through an attribute or a functools.partial, as `node = node.parent` holds `node.parent` but not
+    `node.parent.parent`; console.run_main called through its module, as `console.run_main(main)`, reads what `main`
+    returns but not run_main's own 1 and 130, which python_facts adds only for a run_main imported by name; a call of a
+    name before its function's own binding of it runs is read through that binding, though Python raises
+    UnboundLocalError there; a builtin's name, such as ValueError, a star import of a module the scan cannot place may
+    rebind is read as the builtin; and a cycle of imports Python cannot finish, as a module importing a name from one
+    that has not yet bound it, is read as though each module finished."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []
@@ -4218,8 +4321,9 @@ def node_codes(reading: ExitReading, node: ast.Raise | ast.Call) -> list[int]:
         if node.exc is None:
             return []
         raised = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-        if reading.calls.unplaced(raised):
-            # A class an import names that the scan cannot place may subclass SystemExit, with any code.
+        if reading.calls.raises_unplaced(raised) or reading.calls.given_exit(raised):
+            # A class an import names that the scan cannot place may subclass SystemExit, with any code, and so may
+            # one a parameter is given.
             reading.unread[(node.lineno, ast.unparse(raised))] = None
             return []
         if isinstance(node.exc, ast.Call):
@@ -4232,6 +4336,10 @@ def node_codes(reading: ExitReading, node: ast.Raise | ast.Call) -> list[int]:
         return [exit_calls.NO_CODE] if made is None else made
     if chosen_callee(node.func) and may_name_exit(node.func):
         # A function a value chooses may be an exit call, whose code is then unread.
+        reading.unread[(node.lineno, ast.unparse(node.func))] = None
+        return []
+    if reading.calls.given_exit(node.func):
+        # A parameter or a loop target named as an exit call may be given one, whose code is then unread.
         reading.unread[(node.lineno, ast.unparse(node.func))] = None
         return []
     if RUN_MAIN in reading.calls.resolved(node.func):
@@ -4306,7 +4414,7 @@ def escapes(node: ast.expr, parents: dict[int, ast.AST], calls: CallTargets) -> 
         if isinstance(parent, ast.Call):
             if parent.func is held:
                 return False
-            partial = qualified_name(parent.func, calls.aliases) == "functools.partial"
+            partial = "functools.partial" in calls.resolved(parent.func)
             if partial and parent.args and parent.args[0] is held:
                 held = parent
                 continue
@@ -4636,21 +4744,42 @@ def module_path[T](path: Path, folders: list[Path], modules: dict[Path, T], dott
     return None
 
 
-def class_locator(
-    path: Path, folders: list[Path], trees: dict[Path, ast.Module], read: dict[Path, dict[str, str] | None]
-) -> ClassLocate:
+@dataclass
+class ClassReads:
+    """What class_locator has read, shared by every script of one scan: each module's names, by its path, those
+    being read, innermost last, and those a cycle of imports has led back to while they were being read."""
+
+    found: dict[Path, dict[str, str]] = field(default_factory=dict)
+    reading: list[Path] = field(default_factory=list)
+    cyclic: set[Path] = field(default_factory=set)
+
+
+def class_locator(path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> ClassLocate:
     """Find what each module-level name of a module a script at `path` imports is, as CallTargets' module_names
-    reads it, among the scripts the audit read, found as module_locator finds a module, and kept in `read` once
-    for every script: a module read while it is still being read, through a cycle of imports, is not found."""
+    reads it, among the scripts the audit read, found as module_locator finds a module, and kept in `reads` once
+    for every script. A module read while it is still being read, through a cycle of imports, is not found, and no
+    module of that cycle is kept, so each is read again whenever a script asks for it, from itself, and reads the
+    same whichever script the scan reads first."""
 
     def locate(dotted: str) -> dict[str, str] | None:
         found = module_path(path, folders, trees, dotted)
         if found is None:
             return None
-        if found not in read:
-            read[found] = None  # a cycle of imports leads back to a module not yet read, which is not found
-            read[found] = CallTargets(trees[found], class_locator(found, folders, trees, read)).module_names()
-        return read[found]
+        if found in reads.found:
+            return reads.found[found]
+        if found in reads.reading:
+            reads.cyclic.update(reads.reading[reads.reading.index(found) :])
+            return None  # a cycle of imports leads back to a module not yet read, which is not found
+        reads.reading.append(found)
+        try:
+            names = CallTargets(trees[found], class_locator(found, folders, trees, reads)).module_names()
+        finally:
+            reads.reading.pop()
+        if found not in reads.cyclic:
+            reads.found[found] = names
+        if not reads.reading:
+            reads.cyclic.clear()
+        return names
 
     return locate
 
@@ -4882,7 +5011,7 @@ def status_lines(folder: Path) -> list[str]:
     texts = {path: script_text(folder, path) for path in dict.fromkeys(reading)}
     trees = python_trees(texts)
     modules = python_constants(trees)
-    classes: dict[Path, dict[str, str] | None] = {}
+    classes = ClassReads()
     for path, text in texts.items():
         found = script_facts(
             path, text, module_locator(path, cores, modules), class_locator(path, cores, trees, classes)
