@@ -54,9 +54,9 @@ never to one value. Every string is a word the probe defines or a closed vocabul
 - `files`: the files the walk found. The walk skips version control, dependency, and build output folders as
   `folder_walk` does, follows no link, and does not enter another checkout.
 - `languages`: files by language, from a table of file-name suffixes; a suffix in no entry counts as `other`.
-- `build_systems`: the build, package, and continuous integration files present, by a fixed set of names (such as
-  `pyproject.toml` or `package.json`), by suffix (`*.csproj` and the other project and solution files), and
-  `github-workflows`.
+- `build_systems`: the build, package, and continuous integration files present, by a fixed set of names spelled as
+  written (such as `pyproject.toml` or `package.json`), by suffix (`*.csproj` and the other project and solution
+  files), and `github-workflows`.
 - `walk`: the folders and entries the walk did not search, by kind: `linked`, `loop`, `nested-checkout`, `unlistable`,
   `unexamined`, and `bounded`.
 - `rule_sources`: for each kind of instruction an agent runtime reads (`CLAUDE.md` and `AGENTS.md` at any depth,
