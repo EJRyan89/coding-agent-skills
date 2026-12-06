@@ -1263,7 +1263,7 @@ DIRECT_TREE_READS = (
     PRESENCE_FUNCTIONS
     | GLOB_FUNCTIONS
     | MODULE_WALKS - {"ast.walk"}
-    | PLAIN_FILE_OPENERS
+    | {name for name, opener in TEXT_OPENERS.items() if opener.plain_file}
     | {"os.open", "io.FileIO"}
     | {name for name in OTHER_OPENS if name != "webbrowser.open"}
     | {name for name in TEXT_OPENERS if name.split(".")[0] in {"gzip", "bz2", "lzma"}}
