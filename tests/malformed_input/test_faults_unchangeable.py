@@ -1,8 +1,8 @@
 """The fault corpus's runs of a file a command changes made read-only: every driver that lists the files its command
 changes, judged by fault_check.check; the same file in a folder made read-only, on Linux and macOS, where a folder's
-permission refuses a change inside it and a file's does not refuse a delete, for any user but root, whom no folder's mode
-stops, so fault_check.runs_of leaves those runs out for root; and each such command shown changing every file it lists
-when nothing stops it.
+permission refuses a change inside it and a file's does not refuse a delete, for any user but root, whom no folder's
+mode stops, so fault_check.runs_of leaves those runs out for root; and each such command shown changing every file it
+lists when nothing stops it.
 
 A shipped skill's command that deletes, renames, or rewrites several files, or one in place, lists them in its
 driver's `changes`, and the read-only fault is placed at each of them but the first, one at a time, so a command that

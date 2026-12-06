@@ -745,7 +745,7 @@ def test_the_shared_checkout_commits_every_file_it_copies_one_an_ignore_rule_nam
     registered: list[Any] = []
     monkeypatch.setattr(atexit, "register", lambda function, *args: registered.append((function, args)))
     root = fault_check.shared_checkout.__wrapped__()
-    listed = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True).stdout
+    listed = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True, encoding="utf-8").stdout
     [(function, args)] = registered
     function(*args)
     assert listed.splitlines() == [".gitignore", "kept.log"]
@@ -773,7 +773,7 @@ def copy_state(fixture: Fixture) -> tuple[dict[str, bytes | None], str]:
         cwd=fixture.checkout,
         check=True,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=git_environment(fixture),
     ).stdout
     return entries, staged
