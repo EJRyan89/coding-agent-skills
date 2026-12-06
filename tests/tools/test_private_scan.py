@@ -303,7 +303,7 @@ def test_the_entry_point_scans_its_own_checkout(tmp_path: Path) -> None:
         [sys.executable, "-B", str(REPOSITORY_ROOT / "tools" / "private_scan.py"), "--terms", str(listed)],
         timeout=120,
     )
-    assert (result.returncode, result.output) == (0, "CLEAN\n")
+    assert (result.returncode, result.output.splitlines()) == (0, ["CLEAN"])
 
 
 def test_the_release_procedure_runs_the_scan_as_one_command_line() -> None:
