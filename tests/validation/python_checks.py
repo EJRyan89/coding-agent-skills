@@ -2034,8 +2034,9 @@ def _raising_ifs(tree: ast.Module, parents: dict[int, ast.AST]) -> frozenset[int
 
 
 # The calls that stat, list, or read a path, whose OSError a handler may read as nothing there: a path's stat, lstat,
-# listings, and reads, os's, open, and file_presence's own readers, besides the presence predicates. A read fails for a
-# path it cannot stat as a stat does, so a handler that answers its failure with nothing reads that path as empty.
+# listings, and reads, os's, call_tables' plain file openers, and file_presence's own readers, besides the presence
+# predicates. A read fails for a path it cannot stat as a stat does, so a handler that answers its failure with nothing
+# reads that path as empty.
 STATTING_METHODS = frozenset(
     {"stat", "lstat", "iterdir", "scandir", "listdir", "glob", "rglob", "read_text", "read_bytes", "open"}
 )
@@ -2051,10 +2052,9 @@ STATTING_FUNCTIONS = frozenset(
         "os.path.getmtime",
         "os.path.getatime",
         "os.path.getctime",
-        "open",
-        "io.open",
         "os.open",
     }
+    | PLAIN_FILE_OPENERS
 )
 FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching"})
 # The exceptions whose handler takes a failed stat or listing, beyond "not found": OSError, its aliases and the

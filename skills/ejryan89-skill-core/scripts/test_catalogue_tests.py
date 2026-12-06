@@ -385,6 +385,68 @@ class TestTruthy:
         pass
 
 
+class TestAnnotatedOnly:
+    __test__: bool
+
+    def test_guard(self):
+        pass
+
+
+class ChecksAnnotatedOnly:
+    __test__: bool
+
+    def test_guard(self):
+        pass
+
+
+class ChecksMethodFlag:
+    def __test__(self):
+        pass
+
+    def test_guard(self):
+        pass
+
+
+class TestMethodFlag:
+    def __test__(self):
+        pass
+
+    def test_guard(self):
+        pass
+
+
+class TestScoped:
+    values = [__test__ for __test__ in (False,)]
+    pick = staticmethod(lambda: (__test__ := False))
+
+    class Inner:
+        __test__ = False
+
+    def helper(self):
+        __test__ = False
+        return __test__
+
+    def test_guard(self):
+        pass
+
+
+class OddBase:
+    for __test__ in (False,):
+        pass
+
+
+class TestOnOdd(OddBase):
+    def test_guard(self):
+        pass
+
+
+class TestPlainOverOdd(OddBase):
+    __test__ = True
+
+    def test_guard(self):
+        pass
+
+
 test_assigned = test_function
 """
 
@@ -425,6 +487,11 @@ DECIDED: list[tuple[str, str | None]] = [
     ("ChecksOnThenOff.test_guard", None),
     ("ChecksDiamond.test_guard", None),
     ("CaseOn.test_guard", None),
+    # An annotation with no value binds nothing, and a binding in a nested scope, a method's body, a nested class, or a
+    # comprehension's target, binds nothing on the class.
+    ("TestAnnotatedOnly.test_guard", None),
+    ("TestScoped.test_guard", None),
+    ("TestPlainOverOdd.test_guard", None),
     ("Catalogue", NO_TEST),
     ("test_nested", NO_TEST),
     ("test_function.test_nested", NO_TEST),
@@ -455,11 +522,16 @@ DECIDED: list[tuple[str, str | None]] = [
     ("ChecksOffThenOn.test_guard", UNCOLLECTED),
     ("ChecksOnInit.test_guard", UNCOLLECTED),
     ("ChecksTruthy.test_guard", UNCOLLECTED),
+    # A class of another name with no __test__ of True: an annotation with no value, and a method named __test__.
+    ("ChecksAnnotatedOnly.test_guard", UNCOLLECTED),
+    ("ChecksMethodFlag.test_guard", UNCOLLECTED),
+    # A base that binds __test__ by a loop, nearest to a class that binds none.
+    ("TestOnOdd.test_guard", catalogue_tests.UNSETTLED),
 ]
 # The tests pytest collects from SUITE that refusal refuses, which a reference cannot name, each with why: one bound
 # by assignment, and a method a class inherits, since the method is read in the class's own body alone; and a method of
-# a `Test` class that binds __test__ to a true value other than True, which pytest reads as no __test__ of True and
-# collects by its name.
+# a `Test` class that binds __test__ to a true value other than True, a method included, which pytest reads as no
+# __test__ of True and collects by its name.
 STRICTER_REFUSALS = {
     "test_assigned": NO_TEST,
     "Mixed.test_method": NO_TEST,
@@ -467,6 +539,7 @@ STRICTER_REFUSALS = {
     "TestGrandchild.test_based": NO_TEST,
     "TestGrandchild.test_plain": NO_TEST,
     "TestTruthy.test_guard": UNCOLLECTED,
+    "TestMethodFlag.test_guard": UNCOLLECTED,
 }
 STRICTER = list(STRICTER_REFUSALS)
 
@@ -538,6 +611,138 @@ class CaseThenElsewhere(unittest.TestCase, SupportCase):
 class TestSelf(TestSelf):
     def test_guard(self):
         pass
+
+
+class TestAugmented:
+    __test__ = True
+    __test__ &= False
+
+    def test_guard(self):
+        pass
+
+
+class TestDeleted:
+    __test__ = True
+    del __test__
+
+    def test_guard(self):
+        pass
+
+
+class TestWalrus:
+    (__test__ := False)
+
+    def test_guard(self):
+        pass
+
+
+class TestLooped:
+    for __test__ in (False,):
+        pass
+
+    def test_guard(self):
+        pass
+
+
+class TestWith:
+    with contextlib.nullcontext(False) as __test__:
+        pass
+
+    def test_guard(self):
+        pass
+
+
+class TestTried:
+    try:
+        __test__ = False
+    except ValueError:
+        pass
+
+    def test_guard(self):
+        pass
+
+
+class TestCaught:
+    try:
+        pass
+    except ValueError as __test__:
+        pass
+
+    def test_guard(self):
+        pass
+
+
+class TestBranched:
+    if True:
+        __test__ = False
+
+    def test_guard(self):
+        pass
+
+
+class TestMatched:
+    match False:
+        case __test__:
+            pass
+
+    def test_guard(self):
+        pass
+
+
+class TestImported:
+    import os as __test__
+
+    def test_guard(self):
+        pass
+
+
+class TestNestedFlag:
+    class __test__:
+        pass
+
+    def test_guard(self):
+        pass
+
+
+class TestUnpacked:
+    __test__, other = False, 1
+
+    def test_guard(self):
+        pass
+
+
+class TestPlainThenOdd:
+    __test__ = True
+    if True:
+        __test__ = False
+
+    def test_guard(self):
+        pass
+
+
+class TestDeclaredGlobal:
+    global __test__
+
+    def test_guard(self):
+        pass
+
+
+class TestStarred:
+    match [False]:
+        case [*__test__]:
+            pass
+
+    def test_guard(self):
+        pass
+
+
+class TestMappingRest:
+    match {}:
+        case {**__test__}:
+            pass
+
+    def test_guard(self):
+        pass
 """
 UNSETTLED = [
     "Elsewhere.test_guard",
@@ -553,6 +758,24 @@ UNSETTLED = [
     "TestOnAttribute.test_guard",
     "CaseThenElsewhere.test_guard",
     "TestSelf.test_guard",
+    # A class whose body binds __test__ in a form other than a plain assignment, an annotated one with a value, or a
+    # method at the top of its body, whatever value the form gives it, beside a plain binding or alone.
+    "TestAugmented.test_guard",
+    "TestDeleted.test_guard",
+    "TestWalrus.test_guard",
+    "TestLooped.test_guard",
+    "TestWith.test_guard",
+    "TestTried.test_guard",
+    "TestCaught.test_guard",
+    "TestBranched.test_guard",
+    "TestMatched.test_guard",
+    "TestImported.test_guard",
+    "TestNestedFlag.test_guard",
+    "TestUnpacked.test_guard",
+    "TestPlainThenOdd.test_guard",
+    "TestDeclaredGlobal.test_guard",
+    "TestStarred.test_guard",
+    "TestMappingRest.test_guard",
 ]
 # Classes whose bases Python can put in no order, so it refuses to define them and pytest collects nothing from the
 # suite: a base listed before its own subclass, and a class whose base is such a class. pytest cannot read this suite,
@@ -613,5 +836,7 @@ def test_each_refusal_names_its_cause() -> None:
     )
     assert catalogue_tests.UNSETTLED == (
         "defines it in a class whose collection the suite alone does not settle, through a base imported from another "
-        "module or defined later in the suite, a metaclass or another class keyword, or a decorator"
+        "module or defined later in the suite, a metaclass or another class keyword, a decorator, or a binding of "
+        "__test__ other than a plain assignment, an annotated one with a value, or a method at the top of the class's "
+        "body"
     )

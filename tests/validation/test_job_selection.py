@@ -22,12 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "malformed_input"))
 
+import change_scan
 import executable_locator
 import job_selection
 import reader_scan
 from git_client import MISSING_GIT, GitError, GitResult
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from job_selection import (
+    CHANGE_SCAN_SUITE,
     CROSS_SKILL_SUITE,
     FORMAT_JOB,
     JOB_SECONDS,
@@ -690,6 +692,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/ai-config/test_cross_skill_contracts.py",
             "tests/malformed_input/test_malformed_input.py",
             "tests/malformed_input/test_write_refusals.py",
+            "tests/malformed_input/test_change_places.py",
         ]
         self.assertEqual([], change_reach_problems(files, suites))
         self.assertEqual(
@@ -806,9 +809,38 @@ class ChangedSelectionFixtures(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertLessEqual(scans, reached_suite_patterns([module]))
 
+    def test_a_new_skill_script_selects_the_suite_that_scans_it_for_file_changes_in_this_repository(self) -> None:
+        # The change-places scan finds each shipped skill's script module by a glob and reads its syntax tree, so a
+        # new module that changes a file fails it, though the suite neither imports nor names the module.
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        path = "skills/repo-cleanup/scripts/new_mod.py"
+        self.assertIn(CHANGE_SCAN_SUITE, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+        direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+        self.assertIn(CHANGE_SCAN_SUITE, {relative(suite) for suite in direct})
+        for path in ("tools/new_mod.py", ".claude/skills/implement-change/scripts/new_mod.py", "skills/a/SKILL.md"):
+            with self.subTest(path=path):
+                self.assertNotIn(CHANGE_SCAN_SUITE, reached_suite_patterns([path]))
+
+    def test_every_module_the_change_scan_reads_reaches_it(self) -> None:
+        # The row is held to change_scan's own walk rather than to a copy of it.
+        modules = [
+            path.relative_to(REPOSITORY_ROOT).as_posix() for _, path in change_scan.skill_modules(REPOSITORY_ROOT)
+        ]
+        self.assertTrue(modules)
+        for module in modules:
+            with self.subTest(module=module):
+                self.assertIn(CHANGE_SCAN_SUITE, reached_suite_patterns([module]))
+
     def test_the_mutation_gate_s_reach_leaves_out_the_whole_tree_rows(self) -> None:
         # A suite that reads the tree as text executes no mutant, so only --changed's reach adds it for any change.
-        for path in ("docs/guide.md", "skills/a/SKILL.md", "tests/validation/policy.py", "tools/new_reader.py"):
+        for path in (
+            "docs/guide.md",
+            "skills/a/SKILL.md",
+            "tests/validation/policy.py",
+            "tools/new_reader.py",
+            "skills/repo-cleanup/scripts/new_mod.py",
+        ):
             with self.subTest(path=path):
                 self.assertTrue(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path]))
                 self.assertFalse(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path], whole_tree=False))

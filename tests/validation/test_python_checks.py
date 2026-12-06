@@ -7216,6 +7216,14 @@ PRESENCE_HANDLED = {
         for call, expression in PRESENCE_STAT_CALLS.items()
         for handler, clause in PRESENCE_HANDLERS.items()
     },
+    # An opener named by its own name rather than as a method, as `from codecs import open as copen` binds it.
+    **{
+        f"an OSError handler around {module}.open imported as {alias}": (
+            f"from {module} import open as {alias}\n\n\ndef f(p):\n    try:\n        x = {alias}(p, 'rb').read()\n"
+            "    except OSError:\n        return []\n    return x\n"
+        )
+        for module, alias in (("codecs", "copen"), ("builtins", "bopen"), ("io", "iopen"))
+    },
     "an OSError handler that logs and continues": (
         "import os\n\n\ndef f(ps):\n    for p in ps:\n        try:\n            os.stat(p)\n"
         "        except OSError:\n            print('skipped', p)\n            continue\n        print(p)\n"
