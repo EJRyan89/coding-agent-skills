@@ -261,6 +261,27 @@ class ManifestTests(unittest.TestCase):
         )
         self.assertEqual([], rs.design_files({}, diff))
 
+    def test_a_copied_file_is_an_added_one_to_the_design_pass_with_or_without_its_patch(self) -> None:
+        # GitHub's files API lists a copy, which files_diff writes as git's copy block; the checkout's git diff and the
+        # diff endpoint detect no copy and give the same file as added, so the design pass selects it either way.
+        text = (
+            "diff --git a/docs/d.cs b/docs/New_design.cs\ncopy from docs/d.cs\ncopy to docs/New_design.cs\n"
+            "diff --git a/src/a.cs b/src/B.cs\ncopy from src/a.cs\ncopy to src/B.cs\n--- a/src/a.cs\n+++ b/src/B.cs\n"
+            "@@ -1 +1 @@\n-a\n+b\n"
+            "diff --git a/src/Was.cs b/src/Now.cs\nrename from src/Was.cs\nrename to src/Now.cs\n"
+        )
+        diff = rs.parse_unified_diff(text)
+        selecting = {"design_pass": {"include": [r"\.cs$"], "exclude": []}}
+        self.assertEqual(["docs/New_design.cs", "src/B.cs"], rs.design_files(selecting, diff))
+        self.assertEqual([True, True, False], [rs.adds_file(entry["block"]) for entry in diff.values()])
+        self.assertEqual([True, True, False], [rs.copies_file(entry["block"]) for entry in diff.values()])
+        # The copy's source is still its old side, so routing matches it by both paths.
+        self.assertEqual(("src/a.cs", "src/B.cs"), rs.diff_block_sides(diff["src/B.cs"]["block"]))
+        self.assertEqual(
+            {"docs/New_design.cs": ["docs/d.cs"], "src/B.cs": ["src/a.cs"], "src/Now.cs": ["src/Was.cs"]},
+            rs.renamed_from(diff),
+        )
+
     def test_an_entrypoint_manifest_has_no_design_pass(self) -> None:
         # An entrypoint reviewer has no generic reviewer to give the design files to, so the key is unknown there.
         entrypoint = {
@@ -453,6 +474,55 @@ class ManifestTests(unittest.TestCase):
             ("high", None),
             judged({"added_lines": 1, "new_file_lines": 150, "effort": "high"}, {"src/Huge.cs": None}),
         )
+
+    def test_a_copy_is_a_new_file_whose_count_is_unknown_so_its_size_effort_applies_with_a_note(self) -> None:
+        # A copy's hunks are its changes against its source, so the lines it adds are not the lines it holds, which
+        # the checkout's diff, detecting no copy, counts as an added file's: neither threshold can be judged by them.
+        diff = rs.parse_unified_diff(
+            "diff --git a/src/a.cs b/src/Copied_name.cs\ncopy from src/a.cs\ncopy to src/Copied_name.cs\n"
+            "diff --git a/src/b.cs b/src/Patched.cs\ncopy from src/b.cs\ncopy to src/Patched.cs\n"
+            "--- a/src/b.cs\n+++ b/src/Patched.cs\n@@ -1 +1,2 @@\n x\n+y\n"
+            "diff --git a/src/Old.cs b/src/Old.cs\n--- a/src/Old.cs\n+++ b/src/Old.cs\n@@ -1,0 +1,2 @@\n+one\n+two\n"
+            "diff --git a/src/Huge.cs b/src/Huge.cs\nnew file mode 100644\n"
+        )
+
+        def judged(size: dict[str, Any], files: list[str], omitted: Mapping[str, int | None] | None = None) -> Any:
+            return rs.size_effort({"id": "csharp-review", "size_effort": size}, files, diff, omitted)
+
+        def note(reasons: str) -> str:
+            return (
+                f"csharp-review's size effort could not be judged: {reasons}, so its size effort, high, applies as if "
+                "its threshold were passed"
+            )
+
+        one = 'the diff gives "src/Copied_name.cs" as a copy, counting the lines a copy adds against its source'
+        self.assertEqual(
+            ("high", note(f"{one} rather than the lines the file holds")),
+            judged({"new_file_lines": 150, "effort": "high"}, ["src/Copied_name.cs"]),
+        )
+        both = (
+            'the diff gives "src/Copied_name.cs", "src/Patched.cs" as copies, counting the lines a copy adds against '
+            "its source rather than the lines the file holds"
+        )
+        self.assertEqual(
+            ("high", note(both)),
+            judged({"added_lines": 150, "effort": "high"}, ["src/Copied_name.cs", "src/Patched.cs", "src/Old.cs"]),
+        )
+        self.assertEqual(
+            (
+                "high",
+                note(
+                    'GitHub\'s files API gives neither the patch nor a count of the added lines of "src/Huge.cs"; and '
+                    f"{one} rather than the lines the file holds"
+                ),
+            ),
+            judged(
+                {"new_file_lines": 150, "effort": "high"}, ["src/Huge.cs", "src/Copied_name.cs"], {"src/Huge.cs": None}
+            ),
+        )
+        # A threshold the counted lines already pass is judged, and a role without the copy is judged without it.
+        self.assertEqual(("high", None), judged({"added_lines": 1, "effort": "high"}, ["src/Old.cs", "src/Patched.cs"]))
+        self.assertEqual((None, None), judged({"new_file_lines": 1, "effort": "high"}, ["src/Old.cs"]))
 
     def test_a_size_effort_raises_a_named_effort_and_is_left_out_where_none_is_named(self) -> None:
         # A size effort only raises: it never lowers a base, and with no base, the session's effort, which no setting

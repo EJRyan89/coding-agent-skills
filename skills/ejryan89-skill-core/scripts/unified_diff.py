@@ -11,18 +11,19 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from diff_paths import header_path, snapshot_path, unquote
+from diff_paths import COPY_HEADERS, DiffPathError, git_line_path, header_path, snapshot_path, unquote
 
 
 @dataclass(frozen=True)
 class FileDiff:
-    """One file's part of a unified diff: the paths its headers name, where the head's lands in the snapshot, and
-    its hunks."""
+    """One file's part of a unified diff: the paths its headers name, where the head's lands in the snapshot, its
+    hunks, and, for a copy, its source."""
 
-    old: str | None  # the path before the change: None for an added file
+    old: str | None  # the path before the change: None for an added file, a copy's target included
     new: str | None  # the path at the head: None for a deleted file
     head: Path | None  # where `new` lands in the snapshot, the one place a condition reads the file from
-    lines: tuple[str, ...]  # its lines from its first hunk header on
+    lines: tuple[str, ...]  # its lines from its first hunk header on, a copy's against its source
+    copied_from: str | None = None  # a copy's source, which the change keeps; None for every other file
 
     @property
     def path(self) -> str:
@@ -35,36 +36,62 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
 
     A file's paths come from its `---`, `+++`, `rename from`, `rename to`, `copy from`, and `copy to` lines before its
     first hunk, decoded through diff_paths; inside a hunk, an added line that begins `++ ` or a removed one that begins
-    `-- ` is content.
+    `-- ` is content. A file none of those lines names, as git writes an empty or a binary file added or deleted and a
+    mode change, takes its path from its `diff --git` line, through diff_paths' `git_line_path`, for both sides, or
+    for the new side alone after a `new file mode` line and the old side alone after a `deleted file mode` one.
+    A copy, named by its `copy from` or `copy to` lines, is a file the change adds at its target: its `old` is None,
+    and `copied_from` names its source, which stays.
     A file any of whose paths `snapshot_path` refuses, as one that could land outside the snapshot at `root`, is left
     out whole and its path refused, so no condition reads it or names it.
 
     It reads any text: text with no `diff --git` line, an empty one included, changes no file, and text before the
     first such line is no file's own, so a byte-order mark there leaves that file's `---` and `+++` lines naming it. A
     diff cut off part way is read as the files and lines it holds, and anything after a hunk's last line, a NUL byte
-    included, is that hunk's content."""
+    included, is that hunk's content.
+
+    Raises DiffPathError for a path git's quoting cannot undo, and for a file no line places: one whose `diff --git`
+    line gives no path and no header line names one, as a line cut off part way, or a copy no line names the target
+    of; so a file is read or refused, never passed over."""
     files: list[FileDiff] = []
     refused: list[str] = []
-    for section in re.split(r"^diff --git .*$", text.replace("\r\n", "\n"), flags=re.MULTILINE):
+    # Split on each `diff --git` line, kept as the text after `diff --git `, so a block alternates with its line.
+    parts = re.split(r"^diff --git (.*)$", text.replace("\r\n", "\n"), flags=re.MULTILINE)
+    for named, section in zip(parts[1::2], parts[2::2], strict=True):
         lines = section.split("\n")
         first = next((index for index, line in enumerate(lines) if line.startswith("@@")), len(lines))
-        old = new = None
-        for line in lines[:first]:
-            if line.startswith("--- "):
-                old = header_path(line[4:])
-            elif line.startswith("+++ "):
-                new = header_path(line[4:])
-            elif line.startswith(("rename from ", "copy from ")):
-                old = unquote(line.split(" from ", 1)[1])
-            elif line.startswith(("rename to ", "copy to ")):
-                new = unquote(line.split(" to ", 1)[1])
-        if old is None and new is None:
-            continue
-        landed = {path: snapshot_path(root, path) for path in (new, old) if path is not None}
+        old, new, copied_from = _file_paths(named, lines[:first])
+        landed = {path: snapshot_path(root, path) for path in (new, old, copied_from) if path is not None}
         unsafe = next((path for path, place in landed.items() if place is None), None)
         if unsafe is not None:
             if unsafe not in refused:
                 refused.append(unsafe)
             continue
-        files.append(FileDiff(old, new, None if new is None else landed[new], tuple(lines[first:])))
+        files.append(FileDiff(old, new, None if new is None else landed[new], tuple(lines[first:]), copied_from))
     return files, refused
+
+
+def _file_paths(named: str, header: list[str]) -> tuple[str | None, str | None, str | None]:
+    """A file's old and new paths and a copy's source, from its header lines before its first hunk, or else from
+    `named`, its `diff --git` line after `diff --git `."""
+    old = new = None
+    for line in header:
+        if line.startswith("--- "):
+            old = header_path(line[4:])
+        elif line.startswith("+++ "):
+            new = header_path(line[4:])
+        elif line.startswith(("rename from ", "copy from ")):
+            old = unquote(line.split(" from ", 1)[1])
+        elif line.startswith(("rename to ", "copy to ")):
+            new = unquote(line.split(" to ", 1)[1])
+    if any(line.startswith(COPY_HEADERS) for line in header):
+        if new is None:
+            raise DiffPathError(f"Diff block without a resolvable path: a copy naming no target, diff --git {named!r}")
+        return None, new, old
+    if old is None and new is None:
+        path = git_line_path(named)
+        if path is None:
+            raise DiffPathError(f"Diff block without a resolvable path: diff --git {named!r}")
+        added = any(line.startswith("new file mode ") for line in header)
+        deleted = any(line.startswith("deleted file mode ") for line in header)
+        return None if added else path, None if deleted else path, None
+    return old, new, None

@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, NamedTuple
@@ -29,7 +29,7 @@ import file_presence
 import json_writer
 import private_folder
 from bounded_process import non_interactive_environment, run_bounded
-from diff_paths import HUNK_HEADER, DiffPathError, header_path, unquote
+from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, header_path, unquote
 from flat_text import LINE_UNSAFE
 from job_tree import TreeNotEnded, process_tree
 from review_analyzers import inventory, tool_names
@@ -162,16 +162,12 @@ def _strip_prefix(value: str) -> str | None:
 
 
 def _header_path(rest: str) -> str | None:
-    if rest.startswith('"'):
-        closing = rest.find('" ', 1)
-        while closing != -1 and rest[closing - 1] == "\\":
-            closing = rest.find('" ', closing + 1)
-        return None if closing == -1 else _strip_prefix(rest[closing + 2 :])
-    if (len(rest) - 5) % 2 == 0 and rest.startswith("a/"):
-        size = (len(rest) - 5) // 2
-        if rest[2 + size : 5 + size] == " b/":
-            return rest[5 + size :]
-    return None
+    """The path a `diff --git` line names after `diff --git `, when it names one, as diff_paths' `git_line_path`
+    reads it."""
+    try:
+        return git_line_path(rest)
+    except DiffPathError as error:
+        raise SpecialistError(str(error)) from error
 
 
 def reviewable_path(value: str) -> str | None:
@@ -241,10 +237,31 @@ def split_unified_diff(text: str) -> tuple[dict[str, dict[str, Any]], list[str]]
 
 def diff_block_sides(block: str) -> tuple[str | None, str | None]:
     """The old and the new path one file's diff block names before its first hunk, None for the side an added or a
-    deleted file has no file on."""
+    deleted file has no file on. A copy's old side is its source."""
+    old, new, _ = _block_header(block)
+    return old, new
+
+
+def adds_file(block: str) -> bool:
+    """Whether one file's diff block adds the file at its path: it names no old file, or it is a copy, whose source
+    the change keeps. The checkout's `git diff --find-renames` and GitHub's diff endpoint detect no copy, so they give
+    a copied file as an added one, and a reader of an added file reads a copy alike whichever served the diff."""
+    old, _, copied = _block_header(block)
+    return old is None or copied
+
+
+def copies_file(block: str) -> bool:
+    """Whether one file's diff block is a copy's, named by a `copy from` or a `copy to` line before its first hunk,
+    whose hunks, when it has any, are its changes against its source rather than the lines it holds."""
+    return _block_header(block)[2]
+
+
+def _block_header(block: str) -> tuple[str | None, str | None, bool]:
+    """The old and the new path one file's diff block names before its first hunk, as `diff_block_sides` gives them,
+    and whether a copy's lines name them."""
     lines = block.split("\n")
     current = _new_diff_block(lines[0])
-    added = deleted = False
+    added = deleted = copied = False
     for raw in lines[1:]:
         line = raw.removesuffix("\r")
         if HUNK_HEADER.match(line) or line.startswith("diff --git "):
@@ -252,8 +269,9 @@ def diff_block_sides(block: str) -> tuple[str | None, str | None]:
         _read_diff_header(current, line)
         added = added or line.startswith("new file mode ")
         deleted = deleted or line.startswith("deleted file mode ")
+        copied = copied or line.startswith(COPY_HEADERS)
     old, new = current["old"] or current["header"], current["new"] or current["header"]
-    return (None if added else old, None if deleted else new)
+    return (None if added else old, None if deleted else new, copied)
 
 
 def _new_diff_block(line: str) -> dict[str, Any]:
@@ -522,12 +540,13 @@ def _matched(
 
 def design_files(manifest: dict[str, Any], diff: Mapping[str, dict[str, Any]]) -> list[str]:
     """The changed files a manifest's `design_pass` gives the generic reviewer, in diff order: each the pull request
-    adds, its diff block naming no old file, whose path the pass's include patterns match and its exclude patterns do
-    not. None without a design pass. A modified or renamed file is never one."""
+    adds, its diff block naming no old file or being a copy's, as `adds_file` reads it, whose path the pass's include
+    patterns match and its exclude patterns do not. None without a design pass. A modified or renamed file is never
+    one."""
     design = manifest.get("design_pass")
     if design is None:
         return []
-    return _matched(design, [path for path, entry in diff.items() if diff_block_sides(entry["block"])[0] is None])
+    return _matched(design, [path for path, entry in diff.items() if adds_file(entry["block"])])
 
 
 def uncovered(
@@ -653,13 +672,17 @@ def size_effort(
     A file in `omitted`, whose patch GitHub's files API left out, so that `diff` holds its header alone, counts the
     lines GitHub counts it adding instead. Where GitHub gives no count, None, a threshold the file could pass cannot be
     judged, so the size effort applies, failing closed rather than counting the file as adding no line, unless the
-    counted lines already pass a threshold; the note names the files."""
+    counted lines already pass a threshold; the note names the files. A copy is a new file, as `adds_file` reads it,
+    whose added lines its diff counts against its source rather than the lines the file holds, so its count is unknown
+    in the same way, and the note names it as a copy."""
     size = specialist.get("size_effort")
     if size is None:
         return None, None
     omitted = omitted or {}
     counts = {path: omitted[path] if path in omitted else len(diff[path]["added"]) for path in files if path in diff}
-    new = {path for path in counts if diff_block_sides(diff[path]["block"])[0] is None}
+    copies = {path for path in counts if copies_file(diff[path]["block"])}
+    counts.update(dict.fromkeys(copies, None))
+    new = {path for path in counts if adds_file(diff[path]["block"])}
     known = {path: count for path, count in counts.items() if count is not None}
     effort = str(size["effort"])
     if "added_lines" in size and sum(known.values()) > size["added_lines"]:
@@ -669,11 +692,28 @@ def size_effort(
     unjudged = [path for path, count in counts.items() if count is None and ("added_lines" in size or path in new)]
     if not unjudged:
         return None, None
+    return effort, _unjudged_note(specialist["id"], effort, unjudged, copies)
+
+
+def _unjudged_note(identity: str, effort: str, unjudged: Sequence[str], copies: Collection[str]) -> str:
+    """The note that a specialist's size effort could not be judged for these files, naming why for each: GitHub
+    gives no count of a left-out file's added lines, and a copy's diff counts them against its source."""
     # Escaped, because each note is a line the orchestrator reads, and a raw path could add a line of its own.
-    named = ", ".join(json_writer.dumps(path) for path in unjudged)
-    return effort, (
-        f"{specialist['id']}'s size effort could not be judged: GitHub's files API gives neither the patch nor a count "
-        f"of the added lines of {named}, so its size effort, {effort}, applies as if its threshold were passed"
+    uncounted = [json_writer.dumps(path) for path in unjudged if path not in copies]
+    copied = [json_writer.dumps(path) for path in unjudged if path in copies]
+    reasons = []
+    if uncounted:
+        reasons.append(
+            f"GitHub's files API gives neither the patch nor a count of the added lines of {', '.join(uncounted)}"
+        )
+    if copied:
+        reasons.append(
+            f"the diff gives {', '.join(copied)} as {'a copy' if len(copied) == 1 else 'copies'}, counting the lines "
+            "a copy adds against its source rather than the lines the file holds"
+        )
+    return (
+        f"{identity}'s size effort could not be judged: {'; and '.join(reasons)}, so its size effort, {effort}, "
+        "applies as if its threshold were passed"
     )
 
 

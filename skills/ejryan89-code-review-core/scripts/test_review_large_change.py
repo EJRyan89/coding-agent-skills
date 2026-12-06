@@ -25,8 +25,9 @@ import review_snapshot
 from github_client import CommandResult
 from review_archive import pull_directory
 from review_github import GitHubClient, PullFiles
-from review_specialists import LeftOut, build_plan, parse_unified_diff, patch_fingerprints
+from review_specialists import LeftOut, build_plan, design_files, parse_unified_diff, patch_fingerprints
 from snapshot_manifest import SNAPSHOT_EXTRACTED
+from test_review_documents import paragraph, word_document
 from test_review_pipeline import checked_run_list
 from test_review_pipeline_prepare import (
     DIFF,
@@ -350,6 +351,96 @@ class FilesApiTests(LargeChangeFixture):
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(900, result["patches"]["app/copied_and_large.py"]["lines"])
+
+    def test_a_renamed_or_copied_document_github_gives_no_patch_for_is_extracted_or_its_base_named(self) -> None:
+        # GitHub lists a binary rename or copy with no patch and no changed line, whether or not its bytes changed.
+        # A document's block takes git's binary line, so its text is given: a rename's base, which the listing names
+        # no blob for, is named as not extracted, as a modified document's is; a copy is an added document, as the
+        # checkout's diff, detecting no copy, gives it. A renamed binary of a type the review does not read is still
+        # named unreviewed, which the snapshot finds by its bytes, not by the diff's binary line.
+        moved = {"changes": 0, "additions": 0, "sha": "8" * 40}
+        self.over.pages = [
+            [
+                *FILES[0],
+                {**moved, "filename": "docs/design.docx", "previous_filename": "docs/d.docx", "status": "renamed"},
+                {**moved, "filename": "docs/new_design.docx", "previous_filename": "docs/d.docx", "status": "copied"},
+                {**moved, "filename": "assets/logo2.png", "previous_filename": "assets/logo.png", "status": "renamed"},
+            ],
+            FILES[1],
+        ]
+        self.over.changed = 6
+        self.tarball.members = [
+            *MEMBERS,
+            ("docs/design.docx", word_document(paragraph("Renamed text.")), "file"),
+            ("docs/new_design.docx", word_document(paragraph("Copied text.")), "file"),
+            ("assets/logo2.png", b"\x89PNG\0data", "file"),
+        ]
+        result, printed = self.prepare()
+        self.assertEqual("", printed)
+        diff = (self.run_dir / "diff.patch").read_text(encoding="utf-8")
+        parsed = parse_unified_diff(diff)
+        self.assertEqual(
+            {"docs/design.docx": {1: "[P1] Renamed text."}, "docs/new_design.docx": {1: "[P1] Copied text."}},
+            {path: parsed[path]["added"] for path in ("docs/design.docx", "docs/new_design.docx")},
+        )
+        self.assertIn("--- a/docs/d.docx\n+++ b/docs/design.docx\n", diff)
+        self.assertIn("[-deleted-]\n--- /dev/null\n+++ b/docs/new_design.docx\n", diff)
+        self.assertIn(
+            "diff --git a/assets/logo.png b/assets/logo2.png\nrename from assets/logo.png\nrename to assets/logo2.png\n"
+            "diff --git",
+            diff,
+        )
+        self.assertIn(
+            'The base version of document "docs/design.docx" could not be extracted (its diff names no base blob).',
+            result["notes"],
+        )
+        self.assertNotIn('new_design.docx" could not be extracted', "\n".join(result["notes"]))
+        self.assertEqual(
+            {"unavailable_sources": [], "unreviewed_files": {"assets/logo2.png": ".png"}},
+            self.json_file("request.json")["coverage"],
+        )
+
+    def test_the_files_api_s_binary_line_is_written_for_a_renamed_or_copied_document_alone(self) -> None:
+        # The issue's reproduction: a modified document's block names it binary, and so now does a renamed or a
+        # copied one's, while a renamed file that is no document, which may be text unchanged, takes none.
+        def block(status: str, path: str) -> str:
+            entry = {
+                "filename": path,
+                "previous_filename": None if status == "modified" else "docs/d" + path[path.rindex(".") :],
+                "status": status,
+                "patch": None,
+                "changes": 0,
+                "additions": 0,
+                "sha": "1" * 40,
+            }
+            text, _ = review_snapshot.files_diff([entry])
+            return str(parse_unified_diff(text)[path]["block"])
+
+        for status in ("modified", "renamed", "copied"):
+            for path in ("docs/new_design.docx", "docs/new_design.pdf"):
+                with self.subTest(status=status, path=path):
+                    form = review_snapshot.document_format(path)
+                    self.assertIsNotNone(form)
+                    self.assertIsNotNone(review_snapshot._document_block(block(status, path), str(form)))
+        self.assertNotIn("Binary files", block("renamed", "docs/new_name.md"))
+        self.assertNotIn("Binary files", block("copied", "docs/new_name.md"))
+
+    def test_a_copied_file_the_files_api_lists_is_a_new_file_to_the_design_pass_as_an_added_one_is(self) -> None:
+        # The checkout's diff detects no copy, so it gives the same file as added, which the design pass selects.
+        selecting = {"design_pass": {"include": [r"\.docx$"], "exclude": []}}
+        for status in ("added", "copied"):
+            entry = {
+                "filename": "docs/new_design.docx",
+                "previous_filename": "docs/d.docx" if status == "copied" else None,
+                "status": status,
+                "patch": None,
+                "changes": 0,
+                "additions": 0,
+                "sha": "1" * 40,
+            }
+            with self.subTest(status=status):
+                diff = parse_unified_diff(review_snapshot.files_diff([entry])[0])
+                self.assertEqual(["docs/new_design.docx"], design_files(selecting, diff))
 
     def left_out_service(self, blob: str | None) -> None:
         """List app/service.py as GitHub lists a change too large to show: no patch, 900 changed lines, 600 of them
