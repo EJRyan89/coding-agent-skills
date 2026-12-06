@@ -357,15 +357,16 @@ class SelectionOptions(unittest.TestCase):
         for name, job in jobs.items():
             assert isinstance(job, dict)
             steps = job.get("steps")
-            if not any(
-                "tests/run_validation.py" in str(step.get("run", "")) for step in steps or [] if isinstance(step, dict)
-            ):
+            runs = isinstance(steps, list) and any(
+                isinstance(step, dict) and "tests/run_validation.py" in str(step.get("run", "")) for step in steps
+            )
+            if not runs:
                 continue
-            matrix = job.get("strategy", {}).get("matrix", {}) if isinstance(job.get("strategy"), dict) else {}
+            strategy = job.get("strategy")
+            matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
             legs = matrix.get("shard") if isinstance(matrix, dict) else None
-            with self.subTest(job=name):
-                self.assertIsInstance(legs, list)
-            shards.update(str(leg) for leg in legs or [])
+            assert isinstance(legs, list), f"the {name} job runs the validation without a shard matrix"
+            shards.update(str(leg) for leg in legs)
         # The Windows, Linux, and macOS legs, the widest of them six.
         self.assertIn("6/6", shards)
         self.assertIn("2/2", shards)
