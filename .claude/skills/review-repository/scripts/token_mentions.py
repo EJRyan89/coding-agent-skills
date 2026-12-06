@@ -26,6 +26,14 @@ its own or forges a `MENTION` line, and a control, format, or bidirectional char
 right-to-left override, shows escaped for the reviewer to see. It writes at most MAX_MENTIONS of them, in diff
 order, while the file stays within MAX_FILE_BYTES, with an `OMITTED <n>` line for the rest.
 
+A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy
+block, holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch, where the
+checkout's diff gives every line of it as added. Reading the diff alone, it reads only those hunks, so it writes, before
+the mentions, `COPY <file> copied from <source>: its hunks hold only its changes against the source, so the lines it
+keeps were not read`, or `...: the diff gives no patch for it, so no line of it was read`, both paths JSON strings. A
+COPY line opens the route as a mention does, counts toward MAX_FILE_BYTES and the OMITTED line, and the run prints
+`COPIES <found> given=<n>` before its MENTIONS line when there is one.
+
 A hunk header whose line number is not a whole number whole_number reads ends it with `FAILED ValueError: ...`.
 
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot is
@@ -34,8 +42,8 @@ not read, and gets a `REFUSED <path>: ...` line on stdout instead.
 Prints `MENTIONS <found> given=<n>`.
 
 Exit status:
-  0  it wrote at least one mention, which opens the route
-  1  no added line mentions the token, which closes the route
+  0  it wrote at least one mention or COPY line, which opens the route
+  1  no added line mentions the token and the diff copies no file, which closes the route
   2  a usage error or a last line FAILED <reason>, which fails the review
 """
 
@@ -194,21 +202,45 @@ def excerpt(mention: Mention) -> str:
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
-def render(found: list[Mention]) -> tuple[str, int]:
-    """The condition file and how many mentions it gives: each mention's line and its quoted text, in turn, while
-    MAX_MENTIONS and MAX_FILE_BYTES allow, then an OMITTED line for the rest."""
-    blocks: list[str] = []
-    size = 0
+def copies(files: list[FileDiff]) -> list[str]:
+    """A COPY line for each file the diff copies, in diff order. A copy's hunks hold only its changes against its
+    source, where the checkout route gives every line of it as added, so the lines it keeps are not read here, and a
+    copy with no patch is not read at all; each says which, so a route never closes over lines no one read."""
+    found: list[str] = []
+    for file in files:
+        if file.copied_from is None:
+            continue
+        kept = (
+            "its hunks hold only its changes against the source, so the lines it keeps were not read"
+            if file.lines
+            else "the diff gives no patch for it, so no line of it was read"
+        )
+        found.append(f"COPY {dumps(file.path)} copied from {dumps(file.copied_from)}: {kept}\n")
+    return found
+
+
+def render(found: list[Mention], copied: list[str] | None = None) -> tuple[str, int, int]:
+    """The condition file, how many mentions it gives, and how many COPY lines: each COPY line of `copied` first, then
+    each mention's line and its quoted text, in turn, while MAX_MENTIONS and MAX_FILE_BYTES allow, then an OMITTED
+    line counting the copies and mentions left out."""
+    entries = list(copied or [])
     for mention in found[:MAX_MENTIONS]:
         run = f"(added lines {mention.first}-{mention.last})"
-        block = f"MENTION {dumps(mention.path)}:{mention.line} {mention.what} {run}\nTEXT {dumps(excerpt(mention))}\n"
+        entries.append(
+            f"MENTION {dumps(mention.path)}:{mention.line} {mention.what} {run}\nTEXT {dumps(excerpt(mention))}\n"
+        )
+    blocks: list[str] = []
+    size = 0
+    for block in entries:
         if size + len(block.encode("utf-8")) > MAX_FILE_BYTES:
             break
         blocks.append(block)
         size += len(block.encode("utf-8"))
-    if len(found) > len(blocks):
-        blocks.append(f"OMITTED {len(found) - len(blocks)}\n")
-    return "".join(blocks), sum(block.startswith("MENTION ") for block in blocks)
+    left_out = len(found) + len(copied or []) - len(blocks)
+    if left_out:
+        blocks.append(f"OMITTED {left_out}\n")
+    given = sum(block.startswith("MENTION ") for block in blocks)
+    return "".join(blocks), given, sum(block.startswith("COPY ") for block in blocks)
 
 
 def _run() -> int:
@@ -223,11 +255,13 @@ def _run() -> int:
     files, refused = read_files(diff, arguments.source_root)
     for path in refused:
         print(refusal_line(path))
-    found = mentions(files)
-    if not found:
+    found, copied = mentions(files), copies(files)
+    if not found and not copied:
         print("MENTIONS 0 given=0")
         return 1
-    written, given = render(found)
+    written, given, copies_given = render(found, copied)
+    if copied:
+        print(f"COPIES {len(copied)} given={copies_given}")
     print(f"MENTIONS {len(found)} given={given}")
     Path(os.environ[OUTPUT_VARIABLE]).write_bytes(written.encode("utf-8"))
     return 0

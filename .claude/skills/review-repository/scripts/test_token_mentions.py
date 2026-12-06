@@ -211,6 +211,56 @@ class TokenMentionsTests(unittest.TestCase):
             written,
         )
 
+    def test_a_copy_is_named_as_read_only_in_its_hunks_before_the_mentions_and_opens_the_route(self) -> None:
+        # The files-API route writes a copied file as git's copy block, whose patch holds only its changes against its
+        # source, where the checkout route gives every line of it as added. The condition reads the diff alone, so it
+        # names each copy as read only in part, and one GitHub gave no patch for as not read, rather than closing.
+        moves = "copy from tools/a.py\ncopy to tools/b.py\n"
+        patched = (
+            "diff --git a/tools/a.py b/tools/b.py\n"
+            + moves
+            + "--- a/tools/a.py\n+++ b/tools/b.py\n@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3\n"
+        )
+        status, stdout, written = self.run_condition(patched)
+        self.assertEqual((0, "COPIES 1 given=1\nMENTIONS 0 given=0\n"), (status, stdout))
+        self.assertEqual(
+            'COPY "tools/b.py" copied from "tools/a.py": its hunks hold only its changes against the source, so the '
+            "lines it keeps were not read\n",
+            written,
+        )
+        unpatched = "diff --git a/tools/a.py b/tools/b.py\nsimilarity index 100%\n" + moves
+        mentioned = changed("docs/ci.md", 3, ["+Set GH_TOKEN in the job."])
+        status, stdout, written = self.run_condition(mentioned + unpatched)
+        self.assertEqual((0, "COPIES 1 given=1\nMENTIONS 1 given=1\n"), (status, stdout))
+        self.assertEqual(
+            'COPY "tools/b.py" copied from "tools/a.py": the diff gives no patch for it, so no line of it was read\n'
+            'MENTION "docs/ci.md":3 names GH_TOKEN (added lines 3-3)\nTEXT "Set GH_TOKEN in the job."\n',
+            written,
+        )
+
+    def test_a_copy_s_added_lines_are_still_read_for_mentions(self) -> None:
+        diff = (
+            "diff --git a/docs/a.md b/docs/b.md\ncopy from docs/a.md\ncopy to docs/b.md\n--- a/docs/a.md\n"
+            "+++ b/docs/b.md\n@@ -1,1 +1,1 @@\n-Old.\n+Set GH_TOKEN in the job.\n"
+        )
+        self.assertEqual([("docs/b.md", 1, "names GH_TOKEN", 1, 1)], self.found(diff))
+
+    def test_copies_past_the_file_bound_are_counted_in_the_omitted_line(self) -> None:
+        name = "x" * 200
+        diff = "".join(
+            f"diff --git a/docs/{name}.md b/docs/{name}{index}.md\nsimilarity index 100%\ncopy from docs/{name}.md\n"
+            f"copy to docs/{name}{index}.md\n"
+            for index in range(token_mentions.MAX_FILE_BYTES // 400 + 5)
+        )
+        status, stdout, written = self.run_condition(diff)
+        self.assertEqual(0, status)
+        given = written.count("COPY ")
+        total = token_mentions.MAX_FILE_BYTES // 400 + 5
+        self.assertLess(given, total)
+        self.assertLessEqual(len(written.encode("utf-8")), token_mentions.MAX_FILE_BYTES + len("OMITTED 99\n"))
+        self.assertEqual(f"COPIES {total} given={given}\nMENTIONS 0 given=0\n", stdout)
+        self.assertTrue(written.endswith(f"OMITTED {total - given}\n"), written[-200:])
+
     def test_a_diff_that_mentions_no_token_closes_the_route_and_writes_nothing(self) -> None:
         status, stdout, written = self.run_condition(changed("tools/a.py", 1, ["+x = 1"]))
         self.assertEqual((1, "MENTIONS 0 given=0\n", ""), (status, stdout, written))
