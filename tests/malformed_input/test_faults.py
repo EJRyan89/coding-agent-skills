@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import atexit
+import os
 import shutil
 import stat
 import subprocess
@@ -39,6 +40,7 @@ from fault_check import (
     changes,
     environment,
     evidence,
+    holds,
     judged,
     named_another_kind,
     nowhere,
@@ -283,6 +285,26 @@ def test_a_change_fault_is_placed_once_at_each_file_a_driver_changes_but_the_fir
     assert alone.runs() == [(fault, "{work}/a.json") for fault in CHANGE_FAULTS]
 
 
+def test_a_mode_fault_holds_for_any_user_but_root_outside_windows_and_every_other_fault_for_every_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    assert [fault for fault in FAULTS if not holds(fault)] == [UNREADABLE, READ_ONLY_FOLDER]
+    assert fault_check.runs_of(UNREADABLE, READ_ONLY_FOLDER) == []
+    assert fault_check.runs_of(READ_ONLY)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    assert [fault for fault in FAULTS if not holds(fault)] == []
+    assert {fault for _, fault, _ in fault_check.runs_of(UNREADABLE, READ_ONLY_FOLDER)} == {
+        UNREADABLE,
+        READ_ONLY_FOLDER,
+    }
+    # Windows denies a read through a handle that shares nothing, which holds for every user.
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    assert [fault for fault in FAULTS if not holds(fault)] == []
+
+
 def test_the_folder_fault_is_reached_at_its_folder_and_named_by_any_entry_of_it(tmp_path: Path) -> None:
     target = tmp_path / "store" / "b.json"
     target.parent.mkdir()
@@ -295,13 +317,14 @@ def test_the_folder_fault_is_reached_at_its_folder_and_named_by_any_entry_of_it(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows gives a folder no permission that refuses a new file")
-def test_the_folder_fault_refuses_a_new_file_in_the_folder_and_puts_its_mode_back(tmp_path: Path) -> None:
-    # Linux and macOS, where a folder's permission refuses a new file in it.
+@pytest.mark.parametrize("fault", [fault for fault in (READ_ONLY_FOLDER,) if holds(fault)])
+def test_the_folder_fault_refuses_a_new_file_in_the_folder_and_puts_its_mode_back(fault: str, tmp_path: Path) -> None:
+    # Linux and macOS, where a folder's permission refuses a new file in it to any user but root.
     target = tmp_path / "store" / "b.json"
     target.parent.mkdir()
     target.write_bytes(b"{}")
     mode = stat.S_IMODE(target.parent.stat().st_mode)
-    with placed(READ_ONLY_FOLDER, target), pytest.raises(PermissionError):
+    with placed(fault, target), pytest.raises(PermissionError):
         (target.parent / "new").write_bytes(b"")
     assert stat.S_IMODE(target.parent.stat().st_mode) == mode
     assert target.read_bytes() == b"{}"
@@ -405,13 +428,17 @@ def test_the_runner_stops_a_write_in_the_checkout_where_a_folder_the_run_may_wri
 @pytest.mark.parametrize(
     ("body", "fault", "target", "said"),
     [
-        ("GitClient().output(['status'])", GIT_EXIT, None, "bad config"),
-        ("GitClient().output(['status'])", GIT_TIMEOUT, None, "did not finish"),
-        ("GitHubClient().json(['api', 'user'], retry=False)", GH_FAILURE, None, "Validation Failed"),
-        ("Path('input.txt').stat()", STAT_RAISES, "input.txt", "Permission denied"),
-        ("Path('input.txt').read_text()", UNREADABLE, "input.txt", "input.txt"),
-        ("Path('input.txt').read_text()", DIRECTORY, "input.txt", "input.txt"),
-        ("Path('input.txt').read_text()", MISSING, "input.txt", "input.txt"),
+        run
+        for run in [
+            ("GitClient().output(['status'])", GIT_EXIT, None, "bad config"),
+            ("GitClient().output(['status'])", GIT_TIMEOUT, None, "did not finish"),
+            ("GitHubClient().json(['api', 'user'], retry=False)", GH_FAILURE, None, "Validation Failed"),
+            ("Path('input.txt').stat()", STAT_RAISES, "input.txt", "Permission denied"),
+            ("Path('input.txt').read_text()", UNREADABLE, "input.txt", "input.txt"),
+            ("Path('input.txt').read_text()", DIRECTORY, "input.txt", "input.txt"),
+            ("Path('input.txt').read_text()", MISSING, "input.txt", "input.txt"),
+        ]
+        if holds(run[1])
     ],
 )
 def test_the_runner_injects_each_fault_and_notes_that_the_run_reached_it(

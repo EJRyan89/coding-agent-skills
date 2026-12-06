@@ -68,7 +68,8 @@ def _common(valid: bytes) -> list[Case]:
 
 def can_deny_reading() -> bool:
     """Whether a file can be made unreadable to this process: always on Windows, where a handle that shares nothing
-    holds it, and elsewhere for any user but root, whom no file mode stops."""
+    holds it, and elsewhere for any user but root, whom no file mode stops, nor a folder's: fault_check.holds reads it
+    for the read-only folder fault too."""
     return sys.platform == "win32" or os.geteuid() != 0
 
 

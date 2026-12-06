@@ -72,13 +72,30 @@ NOT_INHERITED = re.compile(
     r"^(?:CLAUDE|CODEX|COPILOT|CODE_REVIEW|GITHUB|GH|GIT|ANTHROPIC|OPENAI)_|^HOME$|^USERPROFILE$"
 )
 Run = tuple[Driver, str, str | None]
+# The faults a mode makes that root passes through: no file mode refuses root a read, and no folder mode a change in
+# the folder. The read-only file fault is judged by its mode bits, which atomic_file reads, so it holds for root too.
+MODE_FAULTS = frozenset({UNREADABLE, READ_ONLY_FOLDER})
 # argparse's usage error, as ArgumentParser.error prints it: the program's name, then `error:` and the message.
 USAGE_ERROR = re.compile(r"^\S+: error: \S")
 
 
 def runs_of(*kinds: str) -> list[Run]:
-    """Every driver's runs of the given faults, each with the input it is placed at, or None for git's and gh's."""
-    return [(driver, fault, path) for driver in faults.DRIVERS for fault, path in driver.runs() if fault in kinds]
+    """Every driver's runs of the given faults that hold for this process, each with the input it is placed at, or
+    None for git's and gh's."""
+    return [
+        (driver, fault, path)
+        for driver in faults.DRIVERS
+        for fault, path in driver.runs()
+        if fault in kinds and holds(fault)
+    ]
+
+
+def holds(fault: str) -> bool:
+    """Whether the fault can refuse this process anything. The unreadable fault and the read-only folder fault are a
+    mode, which refuses root neither a read nor a change in a folder on Linux and macOS, so neither holds there for
+    root, as corpus.can_deny_reading reads the platform and the user; a run that cannot hold is left out, never run to
+    a verdict the fault did not make. Every other fault holds for every user."""
+    return fault not in MODE_FAULTS or corpus.can_deny_reading()
 
 
 def run_ids(runs: list[Run]) -> list[str]:

@@ -1,5 +1,6 @@
 """The fault corpus's runs of a file a command reads, there but not readable: every driver's, judged by
-fault_check.check.
+fault_check.check. No file mode stops root on Linux and macOS, so fault_check.runs_of leaves these runs out for root
+there.
 
 fault_check.py describes a run and how it is judged; test_faults.py holds the coverage and the harness's own tests.
 """
