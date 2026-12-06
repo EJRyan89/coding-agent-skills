@@ -20,9 +20,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "malformed_input"))
 
 import executable_locator
 import job_selection
+import reader_scan
 from git_client import MISSING_GIT, GitError, GitResult
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from job_selection import (
@@ -32,6 +34,8 @@ from job_selection import (
     LINT_JOB,
     MARKDOWN_SHELL_JOB,
     POWERSHELL_JOB,
+    READER_SCAN_SUITE,
+    REFUSAL_SCAN_SUITE,
     REVIEW_PIPELINE_MODULES,
     SHELL_JOB,
     WHOLE_TREE_SUITES,
@@ -670,6 +674,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "agents/c.md",
             "tests/validation/policy.py",
             *REVIEW_PIPELINE_MODULES,
+            "tools/tool.py",
+            ".claude/skills/b/scripts/b.py",
             "requirements/requirements-dev.in",
             "requirements/requirements-dev.txt",
         ]
@@ -682,6 +688,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/malformed_input/test_faults.py",
             ".claude/skills/review-repository/scripts/test_review_repository.py",
             "tests/ai-config/test_cross_skill_contracts.py",
+            "tests/malformed_input/test_malformed_input.py",
+            "tests/malformed_input/test_write_refusals.py",
         ]
         self.assertEqual([], change_reach_problems(files, suites))
         self.assertEqual(
@@ -766,9 +774,41 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(CROSS_SKILL_SUITE, {relative(suite) for suite in direct})
 
+    def test_a_new_module_selects_the_suites_that_scan_the_code_for_readers_and_refusals_in_this_repository(
+        self,
+    ) -> None:
+        # The reader and refusal scans find their modules by a glob and read each one's syntax tree, so a new module
+        # is neither imported nor named by them, yet a reader it calls or a refusal it catches fails them.
+        scans = {READER_SCAN_SUITE, REFUSAL_SCAN_SUITE}
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path in (
+            "tools/new_reader.py",
+            "deployer/new_reader.py",
+            "skills/repo-cleanup/scripts/new_reader.py",
+            ".claude/skills/implement-change/scripts/new_reader.py",
+            "tests/validation/new_policy.py",
+        ):
+            with self.subTest(path=path):
+                self.assertLessEqual(scans, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertLessEqual(scans, {relative(suite) for suite in direct})
+        for path in ("docs/guide.md", "skills/repo-cleanup/SKILL.md", "tools/sub/README.md"):
+            with self.subTest(path=path):
+                self.assertFalse(scans & reached_suite_patterns([path]))
+
+    def test_every_module_the_scans_read_reaches_them(self) -> None:
+        # The row is held to reader_scan's own walk, which the refusal scan shares, rather than to a copy of it.
+        scans = {READER_SCAN_SUITE, REFUSAL_SCAN_SUITE}
+        modules = [path.relative_to(REPOSITORY_ROOT).as_posix() for _, path in reader_scan.code_files(REPOSITORY_ROOT)]
+        self.assertTrue(modules)
+        for module in modules:
+            with self.subTest(module=module):
+                self.assertLessEqual(scans, reached_suite_patterns([module]))
+
     def test_the_mutation_gate_s_reach_leaves_out_the_whole_tree_rows(self) -> None:
         # A suite that reads the tree as text executes no mutant, so only --changed's reach adds it for any change.
-        for path in ("docs/guide.md", "skills/a/SKILL.md", "tests/validation/policy.py"):
+        for path in ("docs/guide.md", "skills/a/SKILL.md", "tests/validation/policy.py", "tools/new_reader.py"):
             with self.subTest(path=path):
                 self.assertTrue(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path]))
                 self.assertFalse(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path], whole_tree=False))

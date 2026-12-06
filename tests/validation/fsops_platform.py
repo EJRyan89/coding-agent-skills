@@ -15,7 +15,7 @@ from pathlib import Path
 
 import file_presence
 import python_reader
-from call_tables import OTHER_OPENS, TEXT_METHODS, TEXT_OPENERS
+from call_tables import OTHER_OPENS, PLAIN_FILE_OPENERS, TEXT_METHODS, TEXT_OPENERS
 from module_assignments import assigned_names, sole_assignment
 from python_checks import (
     GLOB_FUNCTIONS,
@@ -545,9 +545,6 @@ WRITE_MODE_CHARACTERS = "wax+"
 # Path.copy and Path.move, whose names a dict's or a list's copy() and a module's own move function share, so
 # _path_copies tells them apart by their target argument and their receiver instead.
 PATH_COPIES = frozenset({"copy", "move"})
-# The functions that open a file by name with its mode second, as call_tables' TEXT_OPENERS names them; a Path's open()
-# takes the mode first.
-OPEN_FUNCTIONS = frozenset(name for name, opener in TEXT_OPENERS.items() if opener.plain_file)
 
 
 def _mode_writes(mode: str) -> bool:
@@ -734,7 +731,7 @@ def _call_writes(call: ast.Call, resolver: CallableResolver, bindings: dict[str,
         return target if _rewrites_in_place(call) else None
     if target == "os.open":
         return target if _os_open_writes(call, resolver) else None
-    if target in OPEN_FUNCTIONS:
+    if target in PLAIN_FILE_OPENERS:
         return "open" if _writes_with_mode(_mode_argument(call, 1), bindings) else None
     if opener := MODE_OPENERS.get(target):
         mode = _mode_argument(call, opener.position, opener.keyword)
@@ -763,7 +760,7 @@ WRITE_CALLABLES = FILESYSTEM_WRITES["qualified"] | MODE_OPENERS.keys() | IN_PLAC
 # reads on any receiver.
 WRITING_MODULES = frozenset(
     prefix
-    for name in WRITE_CALLABLES | OPEN_FUNCTIONS
+    for name in WRITE_CALLABLES | PLAIN_FILE_OPENERS
     for prefix in (".".join(name.split(".")[:end]) for end in range(1, name.count(".") + 1))
     if prefix.islower()
 )
@@ -789,7 +786,7 @@ def _reference_writes(node: ast.expr, resolver: CallableResolver) -> str | None:
     map(Path.write_text, ...) or a callback=shutil.rmtree, or None when it names no write. Whoever calls it chooses
     its arguments, so a callable that writes with some mode or flag counts, and so does a module that holds one."""
     target = resolver.name(node)
-    if target in OPEN_FUNCTIONS:
+    if target in PLAIN_FILE_OPENERS:
         return "open"
     if target in WRITE_CALLABLES | METHOD_NAMERS | WRITING_MODULES:
         return target
@@ -1107,7 +1104,7 @@ TWO_PATH_METHODS = frozenset({"rename", "replace", "symlink_to", "hardlink_to"})
 # filename.
 NAMED_DESTINATIONS: dict[str, tuple[int | None, frozenset[str]]] = {
     "os.open": (0, frozenset({"path", "dir_fd"})),
-    **{name: (0, frozenset({"file"})) for name in OPEN_FUNCTIONS},
+    **{name: (0, frozenset({"file"})) for name in PLAIN_FILE_OPENERS},
     **{name: (0, opener.files) for name, opener in MODE_OPENERS.items()},
     "shutil.unpack_archive": (1, frozenset({"extract_dir"})),
     "shutil.make_archive": (0, frozenset({"base_name"})),
@@ -1266,7 +1263,7 @@ DIRECT_TREE_READS = (
     PRESENCE_FUNCTIONS
     | GLOB_FUNCTIONS
     | MODULE_WALKS - {"ast.walk"}
-    | {name for name, opener in TEXT_OPENERS.items() if opener.plain_file}
+    | PLAIN_FILE_OPENERS
     | {"os.open", "io.FileIO"}
     | {name for name in OTHER_OPENS if name != "webbrowser.open"}
     | {name for name in TEXT_OPENERS if name.split(".")[0] in {"gzip", "bz2", "lzma"}}

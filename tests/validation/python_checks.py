@@ -39,6 +39,7 @@ from call_tables import (
     LAST,
     OTHER_OPENS,
     PATH_METHODS,
+    PLAIN_FILE_OPENERS,
     PROCESS_STARTS,
     TEXT_METHODS,
     TEXT_OPENERS,
@@ -5140,8 +5141,9 @@ FILE_WORD = "file"
 OUTPUT_FILE_KEYWORDS = frozenset({"stdout", "stderr"})
 # The reads whose result is what a file holds, on the file object or on its path.
 FILE_READS = frozenset({"read", "read_bytes", "read_text", "readline"})
-# The calls that name a file by their first argument, and the method that opens the file its receiver names.
-FILE_OPENERS = frozenset({"open", "builtins.open", "io.open", "pathlib.Path"})
+# The calls that name a file by their first argument, call_tables' plain file openers and a Path(), and the method that
+# opens the file its receiver names.
+FILE_OPENERS = PLAIN_FILE_OPENERS | {"pathlib.Path"}
 FILE_OPEN_METHOD = "open"
 # bounded_process's streaming start, the type of the handle it gives, and the handle's reads of the program's output.
 STREAMING_START = "bounded_process.streaming"

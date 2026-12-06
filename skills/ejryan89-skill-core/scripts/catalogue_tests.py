@@ -40,8 +40,9 @@ TEST_CASES = frozenset(
 TEST_CLASS_PREFIX = "Test"
 # The methods whose definition in a class or its lineage keeps pytest from collecting a class that is no TestCase.
 CONSTRUCTORS = frozenset({"__init__", "__new__"})
-# The attribute a class binds to tell pytest whether to collect it.
-COLLECT_FLAG = frozenset({"__test__"})
+# The attribute a class binds to tell pytest whether to collect it: pytest collects a class of any name that binds it
+# to True, and none that binds it to anything else it reads as false. A binding to another value is read as false.
+COLLECT_FLAG = "__test__"
 # The base every class has, which adds nothing to what pytest decides.
 OBJECT = frozenset({"object", "builtins.object"})
 # A test's qualified name: a function's name, or a class's and its method's.
@@ -90,8 +91,9 @@ def reference(value: str) -> tuple[str, str] | None:
 # whose collection the suite alone does not settle.
 NO_TEST = "defines no test of that name"
 UNCOLLECTED = (
-    "defines it in a class pytest does not collect, which is no unittest TestCase and either has a name not starting "
-    "with `Test` or a lineage that defines __init__ or __new__, or binds __test__"
+    "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, "
+    "or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a "
+    "lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 )
 UNSETTLED = (
     "defines it in a class whose collection the suite alone does not settle, through a base imported from another "
@@ -106,11 +108,15 @@ def refusal(tree: ast.Module, name: str) -> str | None:
     an assignment.
 
     pytest collects a class that is a unittest TestCase, through any import of one or through the suite's own subclass
-    of one, and any other class whose name starts with `Test` and whose lineage defines no __init__ or __new__; it
-    collects neither when the lineage binds __test__. A class whose lineage the suite alone does not settle is refused
-    though pytest may collect it: one with a base imported from another module or defined only later in the suite, a
-    metaclass or another class keyword, or a decorator. The method is read in the class's own body alone, so one it
-    inherits is refused too."""
+    of one, and any other class whose name starts with `Test` or whose __test__ is True, and whose lineage defines no
+    __init__ or __new__; it collects neither when its __test__ is false. Its __test__ is what the nearest class in the
+    order Python looks an attribute up in that binds it, by an assignment or an annotated one in its own body, binds it
+    to last: True only as the literal True, and false as any other value, so a `Test` class that binds it to another
+    true value is refused though pytest collects it. A class whose bases Python can put in no order is refused, since
+    Python refuses to define it. A class whose lineage the suite alone does not settle is refused though pytest may
+    collect it: one with a base imported from another module or defined only later in the suite, a metaclass or another
+    class keyword, or a decorator. The method is read in the class's own body alone, so one it inherits is refused
+    too."""
     owner, _, method = name.rpartition(".")
     if not method.startswith(TEST_PREFIX):
         return NO_TEST
@@ -126,10 +132,16 @@ def refusal(tree: ast.Module, name: str) -> str | None:
     lineage = _lineage(classes, python_names.import_aliases(tree), index, node)
     if lineage is None:
         return UNSETTLED
-    members, test_case = lineage
-    collected = not any(_binds(member, COLLECT_FLAG) for member in members) and (
+    order, test_case = lineage
+    if order is None:
+        return UNCOLLECTED
+    flag = next((bound for member in order if (bound := _collect_flag(member)) is not None), None)
+    collected = flag is not False and (
         test_case
-        or (node.name.startswith(TEST_CLASS_PREFIX) and not any(_binds(member, CONSTRUCTORS) for member in members))
+        or (
+            (flag or node.name.startswith(TEST_CLASS_PREFIX))
+            and not any(_binds(member, CONSTRUCTORS) for member in order)
+        )
     )
     return None if collected else UNCOLLECTED
 
@@ -140,13 +152,15 @@ Classes = dict[str, tuple[int, ast.ClassDef]]
 
 def _lineage(
     classes: Classes, aliases: dict[str, str], index: int, node: ast.ClassDef
-) -> tuple[list[ast.ClassDef], bool] | None:
-    """The suite's own classes in a class's lineage, itself first, and whether a unittest TestCase is among its bases;
-    None when a class in it has a decorator or a keyword, or a base that is neither object, a TestCase, nor a top-level
-    class the suite defines before it. Each base comes earlier in the body than the class it bases, so the walk ends."""
+) -> tuple[list[ast.ClassDef] | None, bool] | None:
+    """The suite's own classes in a class's lineage, in the order Python looks an attribute up in them, itself first,
+    or None when Python can put them in no order, and whether a unittest TestCase is among its bases; None when a class
+    in it has a decorator or a keyword, or a base that is neither object, a TestCase, nor a top-level class the suite
+    defines before it. Each base comes earlier in the body than the class it bases, so the walk ends."""
     if node.decorator_list or node.keywords:
         return None
-    members = [node]
+    bases: list[ast.ClassDef] = []
+    orders: list[list[ast.ClassDef] | None] = []
     test_case = False
     for base in node.bases:
         qualified = python_names.qualified_name(base, aliases)
@@ -161,23 +175,58 @@ def _lineage(
         inherited = _lineage(classes, aliases, *found)
         if inherited is None:
             return None
-        members += inherited[0]
+        bases.append(found[1])
+        orders.append(inherited[0])
         test_case = test_case or inherited[1]
-    return members, test_case
+    return _merged(node, bases, orders), test_case
+
+
+def _merged(
+    node: ast.ClassDef, bases: list[ast.ClassDef], orders: list[list[ast.ClassDef] | None]
+) -> list[ast.ClassDef] | None:
+    """The order Python looks an attribute up in a class's own lineage in, its C3 linearization: the class, then the
+    merge of each base's order and of the bases themselves, each step taking the first head no list holds past its
+    head; None when a base has no order or no head is free, where Python refuses to define the class. object and the
+    TestCase bases are left out of every list, since they bind no __test__, so a class Python refuses to define only
+    for where a TestCase stands among its bases is read as ordered; pytest collects nothing from such a suite."""
+    if any(order is None for order in orders):
+        return None
+    sequences = [list(order) for order in orders if order is not None] + [bases]
+    merged = [node]
+    while sequences := [sequence for sequence in sequences if sequence]:
+        head = next(
+            (sequence[0] for sequence in sequences if not any(sequence[0] in other[1:] for other in sequences)),
+            None,
+        )
+        if head is None:
+            return None
+        merged.append(head)
+        sequences = [sequence[1:] if sequence[0] is head else sequence for sequence in sequences]
+    return merged
+
+
+def _collect_flag(node: ast.ClassDef) -> bool | None:
+    """What a class's own body binds __test__ to last, by an assignment or an annotated one: True for the literal
+    True, False for any other value, a method, or an annotation with no value; None when its body binds none."""
+    flag = None
+    for child in node.body:
+        if COLLECT_FLAG in _bound(child):
+            value = child.value if isinstance(child, ast.Assign | ast.AnnAssign) else None
+            flag = isinstance(value, ast.Constant) and value.value is True
+    return flag
 
 
 def _binds(node: ast.ClassDef, names: frozenset[str]) -> bool:
     """Whether a class's own body binds any of names, by a method or an assignment."""
-    for child in node.body:
-        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef) and child.name in names:
-            return True
-        targets = (
-            child.targets
-            if isinstance(child, ast.Assign)
-            else [child.target]
-            if isinstance(child, ast.AnnAssign)
-            else []
-        )
-        if any(isinstance(target, ast.Name) and target.id in names for target in targets):
-            return True
-    return False
+    return any(_bound(child) & names for child in node.body)
+
+
+def _bound(child: ast.stmt) -> set[str]:
+    """The names a statement of a class's body binds, by a method or an assignment: a method's name, and each plain
+    name an assignment or an annotated one targets."""
+    if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+        return {child.name}
+    targets = (
+        child.targets if isinstance(child, ast.Assign) else [child.target] if isinstance(child, ast.AnnAssign) else []
+    )
+    return {target.id for target in targets if isinstance(target, ast.Name)}
