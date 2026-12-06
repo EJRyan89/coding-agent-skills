@@ -323,6 +323,38 @@ class SelectionOptions(unittest.TestCase):
         )
         self.assertEqual([], started)
 
+    def test_a_leg_dealt_no_policy_check_and_no_suite_job_is_a_usage_error_never_a_pass(self) -> None:
+        # One suite job and no policy check across two legs leaves one leg with nothing, which would pass empty.
+        suite = Job("suite x.py", "suite x.py", 1, print)
+        outcomes = {
+            shard: self.run_main(["-k", "suite x.py", "--shard", shard], all_jobs=mock.Mock(return_value=[suite]))
+            for shard in ("1/2", "2/2")
+        }
+        refused = [shard for shard, (code, *_) in outcomes.items() if code == 2]
+        self.assertEqual(1, len(refused))
+        code, printed, error, started = outcomes[refused[0]]
+        self.assertEqual([], started)
+        self.assertNotIn("validation passed", printed)
+        self.assertEqual(
+            f"Shard {refused[0]} is dealt no policy check and no suite job: Selected by -k suite x.py. "
+            f"Shard {refused[0]}: 0 of 0 policy checks and 0 of 1 suite jobs.\n",
+            error,
+        )
+        (other,) = set(outcomes) - set(refused)
+        code, printed, error, started = outcomes[other]
+        self.assertEqual((0, "", [[suite]]), (code, error, started))
+        self.assertIn("validation passed", printed)
+
+    def test_no_continuous_integration_leg_is_dealt_nothing_so_none_meets_the_refusal(self) -> None:
+        # CI never passes -k, so each leg loads every policy check and is dealt its share of them. The workflows
+        # policy pins the Windows matrix at six legs, CI's widest; each of the six gets at least one check.
+        loader = run_validation.PolicyLoader(PullRequest())
+        policies = unittest.TestSuite(loader.loadTestsFromModule(module) for module in run_validation.POLICY_MODULES)
+        for index in range(1, 7):
+            with self.subTest(shard=f"{index}/6"):
+                checks, _, _ = run_validation.deal_to_leg(policies, [], (index, 6))
+                self.assertGreater(checks.countTestCases(), 0)
+
     def test_every_pattern_matching_a_policy_check_or_a_suite_runs(self) -> None:
         suite = Job("tests/test_other.py", "tests/test_other.py", 1, lambda: None)
         code, printed, error, started = self.run_main(
@@ -417,8 +449,9 @@ class SelectionOptions(unittest.TestCase):
                 self.assertIn(
                     "Before a push: 1 files changed since origin/main, a wide change: deployer/plan.py is in deployer, "
                     "which most suites reach. Running the policy checks and the 2 static checks and suites that read "
-                    f"a changed file directly, on at most {PRE_PUSH_WORKERS} workers; continuous integration runs the "
-                    "rest.\n  static lint check (ruff check)\n  tests/deployer/test_plan.py\n",
+                    "a changed file directly or run every entry point, on at most "
+                    f"{PRE_PUSH_WORKERS} workers; continuous integration runs the rest.\n"
+                    "  static lint check (ruff check)\n  tests/deployer/test_plan.py\n",
                     printed,
                 )
 
