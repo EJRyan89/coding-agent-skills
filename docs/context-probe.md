@@ -37,7 +37,13 @@ The exit statuses are in the tool's docstring.
 `preview` and `write` take `--terms <file>`, the private-term list, which defaults to `~/.coding-agent-skills/private-terms.txt`.
 Something there that is not a regular file, such as a folder, a FIFO, or a link to one, stops the run with
 `FAILED the private-term list at <file> is not a file` before the probe opens it; a missing list or a link to nothing
-stops it as missing, and one that cannot be examined as unreadable.
+stops it as missing, and one that cannot be examined as unreadable. A list holding no term, empty or blank lines
+only, stops it with `FAILED the private-term list at <file> holds no term; the profile is never shown without its
+scan`, since a scan that checked nothing would pass the profile as one that matched nothing. A list that starts with a
+byte-order mark, as Windows PowerShell 5.1's `Set-Content -Encoding UTF8` writes one, stops it with
+`FAILED the private-term list at <file> starts with a byte-order mark, which the scan would read as part of its first
+term; save it without one`: the mark would leave the first term unmatched, or be a term of its own that matches
+nothing. Save the list as UTF-8 without a byte-order mark.
 
 ## What a profile holds
 
@@ -52,19 +58,25 @@ never to one value. Every string is a word the probe defines or a closed vocabul
 - `files`: the files the walk found. The walk skips version control, dependency, and build output folders as
   `folder_walk` does, follows no link, and does not enter another checkout.
 - `languages`: files by language, from a table of file-name suffixes; a suffix in no entry counts as `other`.
-- `build_systems`: the build, package, and continuous integration files present, by a fixed set of names (such as
-  `pyproject.toml` or `package.json`), by suffix (`*.csproj` and the other project and solution files), and
-  `github-workflows`.
+- `build_systems`: the build, package, and continuous integration files present, by a fixed set of names spelled as
+  written (such as `pyproject.toml` or `package.json`), by suffix (`*.csproj` and the other project and solution
+  files), and `github-workflows`.
 - `walk`: the folders and entries the walk did not search, by kind: `linked`, `loop`, `nested-checkout`, `unlistable`,
   `unexamined`, and `bounded`.
 - `rule_sources`: for each kind of instruction an agent runtime reads (`CLAUDE.md` and `AGENTS.md` at any depth,
   Copilot's repository and path instructions, Claude Code's rules, commands, agents, skills, and settings, the
   `.agents` and `.github` skills and agents, and `.mcp.json`), its `files`, `bytes`, `lines`, and, for Markdown,
-  `headings` and `fences`; `unread` counts a file that was a link or could not be read.
+  `headings` and `fences`; `unread` counts a file that was a link or could not be read. Each fixed name a runtime
+  opens, a file's or a folder's on the way to it, is matched as the runtime's open finds it: a spelling in another
+  case, such as `skill.md` or `.Claude`, counts where its folder folds case, as APFS and NTFS do by default, and not
+  where it keeps case. A suffix, such as `.md` or `.instructions.md`, is matched as written.
 - `hooks`: from `.claude/settings.json`, the number of hook `events` and `handlers`, and `hook_events` by name where
   the name is an event Claude Code documents, as audit-ai-config lists them, else `other`; `unread` when the file or its
-  `.claude` folder is a link, wherever it leads, cannot be read, is no JSON object, or holds a `hooks` that is no
-  object.
+  `.claude` folder is a link, wherever it leads; when the `.claude` folder is another checkout, holding a `.git` file
+  or folder as a submodule or a clone does, or cannot be listed; and when the file cannot be read, is no JSON object,
+  or holds a `hooks` that is no object. A `.claude` that is another checkout is the walk's `nested-checkout`, which it
+  does not enter, so its settings are no rule source either, and `hooks` gives the walk's answer rather than count
+  another repository's settings as this one's.
 - `reviews`: from the code-review archive and flag store the code-review configuration names, for the configured
   repository whose checkout holds the one probed. `totals` counts records, unreadable records, pull requests,
   findings, distinct finding categories, reviewer runs, their retries, and those that judged dispositions only
@@ -101,8 +113,8 @@ written:
    procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word, so a term inside a longer
    word is not matched. A match prints `PRIVATE_TERM <field> key` or `PRIVATE_TERM <field> value`, naming the field by
    the keys above it that matched no term, so no line repeats a term, then `STOPPED private term`, and nothing of the
-   profile is printed or written. A list that is missing or cannot be read stops the run: the scan never runs without
-   one.
+   profile is printed or written. A list that is missing, cannot be read, holds no term, or starts with a byte-order
+   mark stops the run: the scan never runs without a term to check, nor with a first term it would not match.
 3. **The preview.** `preview` prints the whole profile, and `write` writes only a profile whose digest you previewed.
 
 ## From profiles to a generic issue
@@ -124,8 +136,9 @@ the same private-term scan the release procedure runs over the tree, against its
 - The review counts follow the configuration's `checkout_path`: a repository reviewed but not configured with the
   checkout probed has `reviews_absent` `not_configured`.
 - The whole-word scan, like the release scan, does not match a term written inside a longer word.
-- Each place on the way to `.claude/settings.json` is checked for a link before the file is read, in separate steps,
-  so a `.claude` folder or settings file replaced by a link between the check and the read is read through it.
+- Each place on the way to `.claude/settings.json` is checked for a link, and the `.claude` folder for a `.git`
+  entry, before the file is read, in separate steps, so a `.claude` folder or settings file replaced by a link, or a
+  `.git` entry added, between the check and the read is read through it.
 - Run the probe from its own clone, outside the repository it examines. A copy installed inside that repository, or
   one missing a skill its scripts import, may print the probe's own location when it cannot start, before any of its
   checks run; and a repository that holds an unmodified copy of the probe at its own top in its commit, committed

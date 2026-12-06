@@ -387,6 +387,47 @@ def test_a_missing_term_list_stops_the_run_before_any_profile(planted: dict[str,
     assert "{" not in stdout
 
 
+# A byte-order mark is no whitespace to str.strip, so a list of a mark alone would hold one term, U+FEFF, that matches
+# nothing, and a mark before a term would leave that term unmatched, as the release procedure's scan would too. The
+# probe refuses such a list rather than read it as the release scan does not.
+@pytest.mark.parametrize(
+    "data",
+    [b"\xef\xbb\xbf", b"\xef\xbb\xbf\r\n", b"\xef\xbb\xbfpython\nqzvterm\n"],
+    ids=["mark alone", "mark and CRLF", "mark before a term"],
+)
+def test_a_term_list_that_starts_with_a_byte_order_mark_stops_the_run(planted: dict[str, Path], data: bytes) -> None:
+    planted["terms"].write_bytes(data)
+
+    code, stdout, stderr = preview(planted)
+
+    terms = planted["terms"]
+    expected = (
+        f"FAILED the private-term list at {terms} starts with a byte-order mark, which the scan would read as part of"
+        " its first term; save it without one\n"
+    )
+    assert (code, stdout, stderr) == (1, expected, "")
+
+
+# A list holding no term is a scan that checks nothing, so it stops the run as a missing list does, and the profile is
+# never shown as though it had passed.
+@pytest.mark.parametrize("text", ["", "\n  \n\t\n"], ids=["empty", "blank lines"])
+def test_a_term_list_holding_no_term_stops_the_run_before_any_profile(planted: dict[str, Path], text: str) -> None:
+    planted["terms"].write_text(text, encoding="utf-8")
+    out = planted["root"] / "profile.json"
+
+    code, stdout, stderr = preview(planted)
+    write_code, written, _ = run(
+        ["write", str(planted["checkout"]), "--digest", "0" * 64, "--out", str(out), "--terms", str(planted["terms"])],
+        services(planted),
+    )
+
+    terms = planted["terms"]
+    expected = f"FAILED the private-term list at {terms} holds no term; the profile is never shown without its scan\n"
+    assert (code, stdout, stderr) == (1, expected, "")
+    assert (write_code, written) == (1, expected)
+    assert not out.exists()
+
+
 def test_a_term_list_that_is_a_folder_stops_the_run_as_not_a_file(planted: dict[str, Path]) -> None:
     planted["terms"].unlink()
     planted["terms"].mkdir()
@@ -826,6 +867,49 @@ def test_settings_in_a_linked_claude_folder_are_unread_and_not_a_rule_source(tmp
     assert "claude-settings" not in context_probe.walk_shape(repository).rule_sources
 
 
+# A .claude folder holding a .git entry, a submodule's file or a clone's folder, is another checkout, which the walk
+# reports as nested-checkout and leaves out of rule_sources, so its settings are unread as a linked folder's are, and
+# never counted as this repository's own hooks.
+@pytest.mark.parametrize("marker", ["file", "folder"])
+def test_settings_in_a_claude_folder_that_is_a_nested_checkout_are_unread_and_not_a_rule_source(
+    tmp_path: Path, marker: str
+) -> None:
+    folder = tmp_path / ".claude"
+    folder.mkdir()
+    if marker == "file":
+        (folder / ".git").write_text("gitdir: ../.git/modules/qzvsubmodule\n", encoding="utf-8")
+    else:
+        (folder / ".git").mkdir()
+    (folder / "settings.json").write_text(
+        json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "qzvhook"}]}]}}),
+        encoding="utf-8",
+    )
+
+    shape = context_probe.walk_shape(tmp_path)
+
+    assert context_probe.hook_counts(tmp_path) == {"unread": 1}
+    assert shape.walk == {"nested-checkout": 1}
+    assert "claude-settings" not in shape.rule_sources
+
+
+def test_a_claude_folder_that_cannot_be_listed_is_unread_never_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / ".claude"
+    folder.mkdir()
+    (folder / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": []}}), encoding="utf-8")
+    real = Path.iterdir
+
+    def listing(path: Path) -> Iterator[Path]:
+        if path == folder:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(Path, "iterdir", listing)
+
+    assert context_probe.hook_counts(tmp_path) == {"unread": 1}
+
+
 def test_a_claude_folder_whose_metadata_cannot_be_read_is_unread_never_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -985,9 +1069,11 @@ def test_a_flag_store_that_cannot_be_read_is_counted_as_unread(planted: dict[str
     assert printed_profile(stdout)["reviews"]["flags"] == {"unread": 1}
 
 
-def test_an_empty_term_list_has_no_pattern_and_no_hits() -> None:
-    assert context_probe._term_pattern([]) is None
-    assert context_probe.private_hits({"languages": {"Python": 1}}, []) == []
+# A list holding no term would let the profile through a scan that matched nothing because it checked nothing, so the
+# scan itself refuses to run without a term, whoever calls it.
+def test_a_scan_with_no_term_stops_the_run_rather_than_passing() -> None:
+    with pytest.raises(context_probe.ProbeError, match="no private term"):
+        context_probe.private_hits({"languages": {"Python": 1}}, [])
 
 
 def test_a_review_value_outside_its_closed_vocabulary_counts_as_other() -> None:
@@ -1016,3 +1102,68 @@ def test_flags_are_counted_for_the_probed_repository_alone(tmp_path: Path) -> No
         )
 
     assert context_probe.flag_counts(flags, REPOSITORY) == {"open": 2}
+
+
+def folds_case(folder: Path) -> bool:
+    """Whether `folder`'s file system finds an entry under a name spelled in another case, as APFS and NTFS do by
+    default and Linux's file systems do not."""
+    (folder / "Probe").write_bytes(b"")
+    try:
+        return (folder / "PROBE").exists()
+    finally:
+        (folder / "Probe").unlink()
+
+
+# A runtime opens each rule source by its fixed name, so a folder that folds case gives it a file spelled in another
+# case, which is then the rule source it opens; where the folder keeps case, the runtime finds no file under that name,
+# so the other spelling is no rule source. The probe asks the folder, as the runtime's open does.
+@pytest.mark.parametrize(
+    ("spelled", "source"),
+    [
+        ("claude.md", "CLAUDE.md"),
+        ("qzvpackage/Claude.Local.md", "CLAUDE.md"),
+        ("agents.md", "AGENTS.md"),
+        ("qzvpackage/Agents.Override.MD", "AGENTS.md"),
+        (".claude/skills/qzvskill/skill.md", "claude-skills"),
+        (".Claude/Skills/qzvskill/SKILL.md", "claude-skills"),
+        (".agents/skills/qzvshim/Skill.md", "agents-skills"),
+        (".GitHub/skills/qzvgithubskill/SKILL.md", "github-skills"),
+        (".CLAUDE/Settings.json", "claude-settings"),
+        (".MCP.json", "mcp"),
+        (".github/Copilot-Instructions.md", "copilot-instructions"),
+        (".github/Instructions/qzvpathrule.instructions.md", "copilot-path-instructions"),
+        (".claude/Rules/qzvrule.md", "claude-rules"),
+        (".Github/Agents/qzvgithubagent.agent.md", "github-agents"),
+    ],
+)
+def test_a_rule_source_spelled_in_another_case_counts_only_where_its_folder_folds_case(
+    tmp_path: Path, spelled: str, source: str
+) -> None:
+    folds = folds_case(tmp_path)
+    path = tmp_path.joinpath(*spelled.split("/"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# qzvheading\n", encoding="utf-8")
+
+    sources = context_probe.walk_shape(tmp_path).rule_sources
+
+    assert {name: counts["files"] for name, counts in sources.items()} == ({source: 1} if folds else {})
+
+
+# Only a spelling that is the fixed name in some case is asked about; a name that differs in more than case is no rule
+# source on any file system.
+@pytest.mark.parametrize(
+    "spelled",
+    [
+        "CLAUDE.mdx",
+        "qzvAGENTS.md",
+        ".claude/skills/qzvskill/SKILLS.md",
+        ".claude/settings.jsonc",
+        ".claudes/rules/x.md",
+    ],
+)
+def test_a_name_that_is_no_rule_source_in_any_case_is_never_one(tmp_path: Path, spelled: str) -> None:
+    path = tmp_path.joinpath(*spelled.split("/"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# qzvheading\n", encoding="utf-8")
+
+    assert context_probe.walk_shape(tmp_path).rule_sources == {}
