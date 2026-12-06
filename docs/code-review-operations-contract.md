@@ -254,7 +254,7 @@ A repository reviewer's manifest, validated by `validate_adapter_manifest` in `r
 
 #### Design pass (`specialists-manifest.design_pass`)
 
-A design file is a changed file whose diff block adds it, naming no old file, so a modified or renamed file never is one, and whose path `include` matches and `exclude` does not, both searched as a specialist's are. The generic reviewer's prompt names the run's `<role>.design-files.txt` as `DESIGN_FILES_LIST` and adds one fixed paragraph asking for a design and ownership review of those files, in no words the author wrote. `validate-reviewer` prints `DESIGN files=<n>` for how many the pull adds.
+A design file is a changed file whose diff block adds it, naming no old file or copying it from another, which the change keeps, as git's diff without copy detection gives a copied file as an added one, so a modified or renamed file never is one, and whose path `include` matches and `exclude` does not, both searched as a specialist's are. The generic reviewer's prompt names the run's `<role>.design-files.txt` as `DESIGN_FILES_LIST` and adds one fixed paragraph asking for a design and ownership review of those files, in no words the author wrote. `validate-reviewer` prints `DESIGN files=<n>` for how many the pull adds.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -285,7 +285,9 @@ At least one of `added_lines` and `new_file_lines` is given. The files counted a
 change, and on a re-review those changed since the last review. A file whose patch GitHub's files API leaves out
 counts the `additions` the listing gives for it. Where the listing gives none, a threshold the file could pass
 (`added_lines` for any file, `new_file_lines` for a new one) cannot be judged. Unless the counted lines already pass a
-threshold, the size effort then applies, failing closed, and `prepare` prints a `NOTE` naming the files.
+threshold, the size effort then applies, failing closed, and `prepare` prints a `NOTE` naming the files. A copied
+file, which GitHub's files API lists, is a new file whose diff counts the lines it adds against its source rather than
+the lines it holds, so neither threshold can be judged by it either, and the `NOTE` names it as a copy.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |

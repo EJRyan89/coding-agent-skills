@@ -96,7 +96,7 @@ DIFF_ACCEPTS = {
     "empty": "text with no `diff --git` line changes no file",
     "truncated": "a diff cut off part way is read as the files and lines it holds",
     "long_line": "text with no `diff --git` line changes no file",
-    "bom": "a byte-order mark before the first `diff --git` line leaves that file's `---` and `+++` lines naming it",
+    "bom": "one byte-order mark at the start is left off, so the `diff --git` line after it opens its file",
     "nul_bytes": "a NUL byte after a hunk's last line is that hunk's content",
 }
 
