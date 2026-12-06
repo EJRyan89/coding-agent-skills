@@ -8340,6 +8340,18 @@ JOB = "class Job:\n    class Config:\n        pass\n    def __init__(self):\n   
             ({0}, [(2, "errs.go")]),
             id="an item an augmented assignment adds",
         ),
+        pytest.param(
+            THREE + "class K:\n    pass\nK.f = three()\n",
+            "import errs\nerrs.K()\n",
+            ({0}, [(2, "errs.K")]),
+            id="a value an attribute's assignment gives a class, which a call of the class does not run",
+        ),
+        pytest.param(
+            THREE + "def go():\n    three()\n    print(ok)\n    three()\n",
+            "import errs\nerrs.go()\n",
+            ({0, 3}, []),
+            id="a function that calls its own exit and keeps one that exits with nothing",
+        ),
         pytest.param(THREE + "go = ok\n", "from errs import go\ngo()\n", ({0}, []), id="an alias of no exit"),
         pytest.param(
             THREE + "if sys.argv:\n    TABLE = {'a': ok}\n",
