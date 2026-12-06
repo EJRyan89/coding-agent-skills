@@ -1311,7 +1311,8 @@ GIT_OUTPUT_SOURCES = (
 # The output split check's forms beyond a run result: a file a process writes its output to, a streaming handle, a
 # result type's field, a regular expression's transform, and a declared log, each module splitting with `SPLIT`.
 OUTPUT_FORM_IMPORTS = (
-    "import io\nimport pathlib\nimport re\nimport subprocess\nimport tempfile\nfrom dataclasses import dataclass\n"
+    "import codecs\nimport io\nimport pathlib\nimport re\nimport subprocess\nimport tempfile\n"
+    "from dataclasses import dataclass\n"
     "from pathlib import Path\n\n"
     "from bounded_process import Streaming, run_bounded, streaming\nfrom text_lines import program_lines, text_lines\n"
     "\nANSI = re.compile('\\x1b\\\\[[0-9;]*m')\n\n\n"
@@ -1420,6 +1421,11 @@ OUTPUT_FORMS = (
     (
         "a file io.open() opens for a process, read back through the name it was opened by",
         "def f(command, name):\n    with io.open(name, 'wb') as output:\n"
+        "        subprocess.run(command, stdout=output)\n    return SPLIT(Path(name).read_text(encoding='utf-8'))\n",
+    ),
+    (
+        "a file codecs.open() opens for a process, read back through the name it was opened by",
+        "def f(command, name):\n    with codecs.open(name, 'wb') as output:\n"
         "        subprocess.run(command, stdout=output)\n    return SPLIT(Path(name).read_text(encoding='utf-8'))\n",
     ),
 )
@@ -7209,6 +7215,14 @@ PRESENCE_HANDLED = {
         )
         for call, expression in PRESENCE_STAT_CALLS.items()
         for handler, clause in PRESENCE_HANDLERS.items()
+    },
+    # An opener named by its own name rather than as a method, as `from codecs import open as copen` binds it.
+    **{
+        f"an OSError handler around {module}.open imported as {alias}": (
+            f"from {module} import open as {alias}\n\n\ndef f(p):\n    try:\n        x = {alias}(p, 'rb').read()\n"
+            "    except OSError:\n        return []\n    return x\n"
+        )
+        for module, alias in (("codecs", "copen"), ("builtins", "bopen"), ("io", "iopen"))
     },
     "an OSError handler that logs and continues": (
         "import os\n\n\ndef f(ps):\n    for p in ps:\n        try:\n            os.stat(p)\n"
