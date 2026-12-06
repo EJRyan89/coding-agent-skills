@@ -203,7 +203,10 @@ INT_PARSE_ALLOWED = {
 def split_unified_diff(text: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """The parsed diff of every safe path, as `parse_unified_diff` returns it, and each path `reviewable_path` rejects,
     once, in diff order. A rejected path's block is left out whole: no reviewer prompt, work file, or link may
-    carry its name, so no reviewer is given the file."""
+    carry its name, so no reviewer is given the file.
+
+    It reads the diff gh and git write, which opens on a `diff --git` line: text before the first such line, a
+    byte-order mark included, is no file's."""
     files: dict[str, dict[str, Any]] = {}
     unsafe: list[str] = []
     current: dict[str, Any] | None = None

@@ -158,6 +158,28 @@ class ReadFilesTests(unittest.TestCase):
         self.assertEqual(["kept.py"], [file.path for file in files])
         self.assertEqual(("@@ -1 +1 @@", "-a", "+b", ""), files[0].lines)
 
+    def test_a_byte_order_mark_at_the_start_is_left_off_so_the_first_file_is_read(self) -> None:
+        for diff, expected in (
+            ("\ufeffdiff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n", ("x.py", "x.py")),
+            # With no `---` or `+++` line, only the `diff --git` line the mark stood before names the file.
+            ("\ufeffdiff --git a/y.py b/y.py\nnew file mode 100644\n", (None, "y.py")),
+        ):
+            with self.subTest(diff=diff):
+                files, refused = unified_diff.read_files(diff, self.root)
+                self.assertEqual(([], [expected]), (refused, [(file.old, file.new) for file in files]))
+
+    def test_text_before_the_first_diff_git_line_is_a_file_only_where_a_header_line_names_one(self) -> None:
+        files, refused = unified_diff.read_files(
+            "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/y.py b/y.py\nnew file mode 100644\n",
+            self.root,
+        )
+        self.assertEqual([], refused)
+        self.assertEqual([("x.py", "x.py"), (None, "y.py")], [(file.old, file.new) for file in files])
+        self.assertEqual(("@@ -1 +1 @@", "-a", "+b", ""), files[0].lines)
+        # A copy there that names no target is refused, as in any block.
+        with self.assertRaisesRegex(DiffPathError, "a copy naming no target"):
+            unified_diff.read_files("copy from tools/a.py\ndiff --git a/y.py b/y.py\nnew file mode 100644\n", self.root)
+
     def test_a_crlf_diff_reads_as_an_lf_one_and_text_before_any_file_is_no_file(self) -> None:
         diff = "preamble\r\ndiff --git a/k.py b/k.py\r\n--- a/k.py\r\n+++ b/k.py\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n"
         files, refused = unified_diff.read_files(diff, self.root)

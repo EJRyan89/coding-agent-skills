@@ -1265,6 +1265,12 @@ PARSE_ERRORS: list[tuple[str, str, str]] = [
         "Malformed quoted diff path: '\"yy'",
     ),
     (
+        # Its diff --git line is the only one naming it, and git_line_path's DiffPathError becomes this error.
+        "a malformed quoted diff --git name",
+        'diff --git "a/x" "b/x\\q"\nnew file mode 100644',
+        "Malformed quoted diff path: '\"b/x\\\\q\"'",
+    ),
+    (
         "a later block with no path",
         "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\ndiff --git a/x b/yy\nold mode 100644",
         "Diff block without a resolvable path",

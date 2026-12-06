@@ -13,6 +13,9 @@ from pathlib import Path
 
 from diff_paths import COPY_HEADERS, DiffPathError, git_line_path, header_path, snapshot_path, unquote
 
+# The mark an editor may write at a text's start, before what would be its first `diff --git` line.
+BYTE_ORDER_MARK = "\ufeff"
+
 
 @dataclass(frozen=True)
 class FileDiff:
@@ -44,22 +47,28 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
     A file any of whose paths `snapshot_path` refuses, as one that could land outside the snapshot at `root`, is left
     out whole and its path refused, so no condition reads it or names it.
 
-    It reads any text: text with no `diff --git` line, an empty one included, changes no file, and text before the
-    first such line is no file's own, so a byte-order mark there leaves that file's `---` and `+++` lines naming it. A
-    diff cut off part way is read as the files and lines it holds, and anything after a hunk's last line, a NUL byte
-    included, is that hunk's content.
+    It reads any text: text with no `diff --git` line, an empty one included, changes no file, and one byte-order mark
+    at its start is left off, so the `diff --git` line after it opens its file. Other text before the first such line
+    is no file's own unless a `---`, `+++`, rename, or copy line there names one: then it is that file's block, with
+    no `diff --git` line to fall back on. A diff cut off part way is read as the files and lines it holds, and
+    anything after a hunk's last line, a NUL byte included, is that hunk's content.
 
     Raises DiffPathError for a path git's quoting cannot undo, and for a file no line places: one whose `diff --git`
     line gives no path and no header line names one, as a line cut off part way, or a copy no line names the target
     of; so a file is read or refused, never passed over."""
     files: list[FileDiff] = []
     refused: list[str] = []
-    # Split on each `diff --git` line, kept as the text after `diff --git `, so a block alternates with its line.
-    parts = re.split(r"^diff --git (.*)$", text.replace("\r\n", "\n"), flags=re.MULTILINE)
-    for named, section in zip(parts[1::2], parts[2::2], strict=True):
+    # Split on each `diff --git` line, kept as the text after `diff --git `, so a block alternates with its line; the
+    # text before the first is a block with no such line.
+    parts = re.split(r"^diff --git (.*)$", text.replace("\r\n", "\n").removeprefix(BYTE_ORDER_MARK), flags=re.MULTILINE)
+    blocks: list[tuple[str | None, str]] = [(None, parts[0]), *zip(parts[1::2], parts[2::2], strict=True)]
+    for named, section in blocks:
         lines = section.split("\n")
         first = next((index for index, line in enumerate(lines) if line.startswith("@@")), len(lines))
-        old, new, copied_from = _file_paths(named, lines[:first])
+        paths = _file_paths(named, lines[:first])
+        if paths is None:
+            continue
+        old, new, copied_from = paths
         landed = {path: snapshot_path(root, path) for path in (new, old, copied_from) if path is not None}
         unsafe = next((path for path, place in landed.items() if place is None), None)
         if unsafe is not None:
@@ -70,9 +79,10 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
     return files, refused
 
 
-def _file_paths(named: str, header: list[str]) -> tuple[str | None, str | None, str | None]:
+def _file_paths(named: str | None, header: list[str]) -> tuple[str | None, str | None, str | None] | None:
     """A file's old and new paths and a copy's source, from its header lines before its first hunk, or else from
-    `named`, its `diff --git` line after `diff --git `."""
+    `named`, its `diff --git` line after `diff --git `; None for text before the first such line, `named` None, when
+    no header line there names a path."""
     old = new = None
     for line in header:
         if line.startswith("--- "):
@@ -88,6 +98,8 @@ def _file_paths(named: str, header: list[str]) -> tuple[str | None, str | None, 
             raise DiffPathError(f"Diff block without a resolvable path: a copy naming no target, diff --git {named!r}")
         return None, new, old
     if old is None and new is None:
+        if named is None:
+            return None
         path = git_line_path(named)
         if path is None:
             raise DiffPathError(f"Diff block without a resolvable path: diff --git {named!r}")
