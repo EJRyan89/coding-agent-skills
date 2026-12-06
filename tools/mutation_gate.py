@@ -101,8 +101,9 @@ starts as soon as the first. A mutant the cap leaves untested is counted as not 
 left unmeasured, one the reach pass's share left no time to start or whose unmutated run reached the time it left, is
 named; a suite that failed is named with its reason however late it ended. A mutant not run leaves the run
 unfinished, which is no verdict, and so do a leg's unmeasured suites, and its suites that failed unmutated, while a
-mutant that leg ran survived or went unreached, since one of them might have killed it, on a CI leg as in a local run;
-a mutant killed
+mutant that leg ran survived or went unreached, since one of them might have killed it, on a CI leg as in a local run.
+Once a local run completed the leg, its own such suites hold open only the mutants it ran, since a survivor the CI leg
+judged with every suite and the local run never ran keeps the CI leg's verdict. A mutant killed
 on either leg keeps its verdict, so such suites beside only killed mutants leave the run finished, and the summary
 says so beside their names. An unfinished run's summary says so on its first line, naming each module's mutants not
 run and how many of them lie on lines that run at import, in a sentence for each cause, with its own advice: a leg step
@@ -1073,14 +1074,16 @@ def mutant_texts(source: str, tree: Any, mutations: Sequence[Any], node_type: ty
     Rebuilding and rendering the whole module for each mutation takes time in the module's length times its mutations,
     which a large change to a long module made outlast the select job's limit.
     libcst renders a top-level statement alone as it renders it in its module, since no enclosing block indents it,
-    so the texts are the same; a module whose header, statements, and footer do not render back to its text exactly
-    makes every mutant whole, and so does a mutation of a node no statement holds, or one that leaves its statement
-    something other than a node, such as the sentinel for a statement removed."""
+    so the texts are the same where the module renders whole back to its text and so do its header, statements, and
+    footer, each alone. A module where either does not, such as one whose last line ends in a lone CR, which libcst
+    renders whole without it, makes every mutant whole, as mutmut would; and so does a mutation of a node no statement
+    holds, or one that leaves its statement something other than a node, such as the sentinel for a statement
+    removed."""
     statements = list(tree.body)
     pieces = [tree.code_for_node(statement) for statement in statements]
     head = "".join(tree.code_for_node(line) for line in tree.header)
     foot = "".join(tree.code_for_node(line) for line in tree.footer)
-    spliced = head + "".join(pieces) + foot == source
+    spliced = head + "".join(pieces) + foot == source and tree.code == source
     owners = {id(node): index for index, statement in enumerate(statements) for node in descendants(statement)}
     starts = list(itertools.accumulate(map(len, pieces), initial=len(head)))
     texts = []
@@ -2038,12 +2041,18 @@ def stopped_steps(legs: Iterable[LegRun]) -> list[str]:
 def left_open(report: Report, leg: LegRun) -> int:
     """How many mutants a leg ran whose verdict a suite whose reach it left unmeasured, or one that failed unmutated on
     it, could still change: each that survived or that no suite reached, over every leg. A mutant killed or timed out
-    on any leg keeps that verdict whatever another suite would do, and one not run is counted as such."""
+    on any leg keeps that verdict whatever another suite would do, and one not run is counted as such.
+
+    Once a local run completed the leg, the suites that leave mutants open are its own, as open_suites and failed_open
+    give them, and they ran against only the places it ran: a survivor the CI leg judged with every suite, which the
+    local run never ran, keeps the CI leg's verdict, so it is not counted."""
+    local = leg.local
     return sum(
         outcome.status in (SURVIVED, NOT_REACHED)
         for module in report.modules
         if leg.name in module.legs
-        for outcome in module.outcomes
+        for place, outcome in enumerate(module.outcomes)
+        if local is None or place in local.mutants.get(module.module, ())
     )
 
 
