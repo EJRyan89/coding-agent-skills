@@ -22,6 +22,7 @@ from diff_paths import (
     CONTENT_ERRORS,
     HUNK_HEADER,
     DiffPathError,
+    git_line_path,
     header_path,
     header_text,
     quote,
@@ -103,6 +104,23 @@ class RealDiffTests(unittest.TestCase):
         headers = self.headers(("rename from ", "rename to "))
         self.assertEqual(["rename from tools/report age.py", 'rename to "tools/r\\303\\251sum\\303\\251.py"'], headers)
         self.assertEqual([SPACED, ACCENTED], [unquote(line.split(" ", 2)[2]) for line in headers])
+
+    def test_a_file_git_names_only_on_its_diff_git_line_is_named_there(self) -> None:
+        # An empty file added, and a mode change, take no `---` or `+++` line; a name with a space or one git quotes
+        # is named on the `diff --git` line all the same.
+        self.commit({"run.sh": "echo\n"})
+        # The index's mode, which git records the same on every platform, committed without adding the file again.
+        self.git.output(["update-index", "--chmod=+x", "run.sh"], directory=self.checkout)
+        for name in ("empty one.txt", "résumé.txt"):
+            (self.checkout / name).write_bytes(b"")
+        self.git.output(["add", "--", "empty one.txt", "résumé.txt"], directory=self.checkout)
+        self.git.output(["commit", "--quiet", "--message", "change"], directory=self.checkout)
+        diff = self.git.output(["diff", "HEAD~1", "HEAD"], directory=self.checkout)
+        named = [
+            git_line_path(line[len("diff --git ") :]) for line in diff.split("\n") if line.startswith("diff --git ")
+        ]
+        self.assertEqual(sorted(["empty one.txt", "résumé.txt", "run.sh"]), sorted(name or "" for name in named))
+        self.assertNotIn("--- ", diff)
 
 
 class DecoderTests(unittest.TestCase):
@@ -292,7 +310,34 @@ def test_the_family_is_the_path_error_and_covers_a_quoted_header_path_git_does_n
 
 
 def test_the_readers_that_raise_the_family_are_named() -> None:
-    assert diff_paths.CONTENT_READERS == ("unquote", "header_path")
+    assert diff_paths.CONTENT_READERS == ("unquote", "header_path", "git_line_path")
+
+
+@pytest.mark.parametrize(
+    ("rest", "path"),
+    [
+        ("a/tools/x.py b/tools/x.py", "tools/x.py"),
+        # A name holding ` b/` splits where git wrote it, since both names are one length.
+        ("a/a b/c b/a b/c", "a b/c"),
+        ('"a/r\\303\\251sum\\303\\251.py" "b/r\\303\\251sum\\303\\251.py"', "résumé.py"),
+        # An escaped quote in the first name does not end it.
+        ('"a/x\\"y" "b/x\\"y"', 'x"y'),
+        ('"a/x y" "b/x y"', "x y"),
+        # Names of different lengths, a quoted name with no end, and a line with no prefix name no one path.
+        ("a/tools/a.py b/tools/longer.py", None),
+        ("a/a b/c b/a b/cd", None),
+        ('"a/x b/x', None),
+        ("tools/x.py tools/x.py", None),
+        ("a/x.p", None),
+    ],
+)
+def test_a_diff_git_line_names_its_path_only_when_one_reading_gives_it(rest: str, path: str | None) -> None:
+    assert path == git_line_path(rest)
+
+
+def test_a_diff_git_line_whose_quoted_second_name_git_does_not_write_is_refused() -> None:
+    with pytest.raises(DiffPathError, match=r"^Malformed quoted diff path: "):
+        git_line_path('"a/x" "b/x\\q"')
 
 
 UNSAFE_SNAPSHOT_NAMES = [
