@@ -21,8 +21,8 @@ The private-term list, `~/.coding-agent-skills/private-terms.txt` unless `--term
 line, kept outside every repository. Each field's key and value is matched against every term as the release
 procedure's scan matches the tree: as a fixed string, ignoring case, and as a whole word. A list that is missing,
 cannot be read, or holds no term stops the run, since the scan never runs without a term to check, and so do one that
-starts with a byte-order mark, which would leave its first term unmatched, and anything but a regular file there, such
-as a folder or a FIFO, refused by its kind before anything opens it. A match
+holds a byte-order mark at its start or anywhere after it, which would leave the term it sits in unmatched, and
+anything but a regular file there, such as a folder or a FIFO, refused by its kind before anything opens it. A match
 prints `PRIVATE_TERM <field> key` or `PRIVATE_TERM <field> value`, naming the field by the keys above it that matched
 no term, never the term, then `STOPPED private term`, and nothing of the profile is printed or written.
 

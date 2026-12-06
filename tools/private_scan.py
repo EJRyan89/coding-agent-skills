@@ -16,6 +16,10 @@ profile: as a fixed string, ignoring case, and as a whole word (`git grep -i -w 
 stdin, never its command line, and the user's color and column settings are turned off so git's output keeps the one
 shape this reads.
 
+Limits, two inputs no code in this repository writes. A tracked UTF-16 file holds its terms as wide characters,
+which a byte-for-byte fixed-string match never finds. A term holding an invisible format character other than the
+byte-order mark, such as U+200B or U+2060, is read as written and matches nothing.
+
 It prints one fact per line:
 
   HIT <path>:<line> <text>       a tracked line that holds a term, with its text on one line; a hit is a prompt to
