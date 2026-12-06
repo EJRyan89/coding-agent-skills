@@ -49,6 +49,7 @@ from review_runtime import (
 from review_specialists import (
     LeftOut,
     SpecialistError,
+    adds_file,
     condition_reads,
     diff_block_sides,
     load_materialized_manifest,
@@ -229,7 +230,10 @@ def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | No
 
     The listing names no file mode, so an added or a deleted file's block names 100644, and no base blob, so a
     block names none. A file with no patch and no changed line is binary, an empty file, a rename, or a mode change:
-    its block is git's header alone, with git's binary line for an added, deleted, or modified file that is not empty.
+    its block is git's header alone, with git's binary line for an added, deleted, or modified file that is not empty,
+    and for a renamed or a copied document the review extracts, so its text is given or it is named unavailable. The
+    listing does not tell a rename or a copy whose bytes changed from one whose bytes did not, which git gives no
+    binary line, so a document's is written for both, and an unchanged one is extracted too.
     """
     blocks: list[str] = []
     omitted: dict[str, int | None] = {}
@@ -250,7 +254,10 @@ def files_diff(files: Sequence[dict[str, Any]]) -> tuple[str, dict[str, int | No
             )
         elif entry["changes"]:
             omitted[new] = entry["additions"]
-        elif status in ("added", "removed", "modified") and entry["sha"] not in EMPTY_BLOBS:
+        elif entry["sha"] not in EMPTY_BLOBS and (
+            status in ("added", "removed", "modified")
+            or (status in ("renamed", "copied") and document_format(new) is not None)
+        ):
             lines.append(f"Binary files {_binary_side(before)} and {_binary_side(after)} differ")
         blocks.append("\n".join(lines) + "\n")
     return "".join(blocks), omitted
@@ -605,6 +612,8 @@ def _document_diffs(
         if form is None or binary is None:
             continue
         old, new = diff_block_sides(entry["block"])
+        # A copy adds a document, as git's diff without copy detection gives it, so it has no base to extract.
+        old = None if adds_file(entry["block"]) else old
         held = held_path(path, form)
         if path in extracted:
             head = source.joinpath(*Path(held).parts).read_text(encoding="utf-8")

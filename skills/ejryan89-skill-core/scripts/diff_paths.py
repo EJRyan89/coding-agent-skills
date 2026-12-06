@@ -31,6 +31,8 @@ UNSAFE_CHARACTERS = re.compile(r'[\\:<>"|?*\x00-\x1f\x7f\udc80-\udcff]')
 # The longest segment, in UTF-16 code units, any Windows file system holds: NTFS, ReFS, exFAT, and FAT32 all stop there.
 MAX_SEGMENT_UNITS = 255
 DRIVE = re.compile(r"^[A-Za-z]:")
+# The header lines that name a copy's source and target, which mark a file's block as a copy's.
+COPY_HEADERS = ("copy from ", "copy to ")
 # A unified diff's hunk header, with the first line of its new side as the first group.
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
@@ -39,10 +41,10 @@ class DiffPathError(ValueError):
     """A quoted path git does not write."""
 
 
-# What `unquote` and `header_path` raise on a path git does not write.
+# What `unquote`, `header_path`, and `git_line_path` raise on a path git does not write.
 CONTENT_ERRORS: tuple[type[Exception], ...] = (DiffPathError,)
 # The functions that raise CONTENT_ERRORS on content.
-CONTENT_READERS = ("unquote", "header_path")
+CONTENT_READERS = ("unquote", "header_path", "git_line_path")
 
 
 def unquote(value: str) -> str:
@@ -112,6 +114,26 @@ def header_path(value: str) -> str | None:
     if path == "/dev/null":
         return None
     return path[2:] if path.startswith(("a/", "b/")) else path
+
+
+def git_line_path(rest: str) -> str | None:
+    """The path a `diff --git` line names, given the line after `diff --git `, when it names one: the second name when
+    the first is quoted, read as `header_path` reads a `+++` line's, or, when neither is, the second half of the line
+    split into `a/<name> b/<name>` with both names of one length, so a name holding ` b/` splits where git wrote it;
+    None when neither form gives a name, as for a rename or a copy whose names differ in length, which its header
+    lines name instead.
+
+    Raises DiffPathError for a quoted second name git does not write."""
+    if rest.startswith('"'):
+        closing = rest.find('" ', 1)
+        while closing != -1 and rest[closing - 1] == "\\":
+            closing = rest.find('" ', closing + 1)
+        return None if closing == -1 else header_path(rest[closing + 2 :])
+    if (len(rest) - 5) % 2 == 0 and rest.startswith("a/"):
+        size = (len(rest) - 5) // 2
+        if rest[2 + size : 5 + size] == " b/":
+            return rest[5 + size :]
+    return None
 
 
 def unsafe_snapshot_name(path: str) -> bool:

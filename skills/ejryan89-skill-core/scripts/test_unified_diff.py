@@ -11,6 +11,7 @@ from typing import override
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import unified_diff
+from diff_paths import DiffPathError
 
 
 class ReadFilesTests(unittest.TestCase):
@@ -38,7 +39,9 @@ class ReadFilesTests(unittest.TestCase):
             ("@@ -1,2 +1,3 @@", " x = 1", '--- "gone', '+++ "oops', "+++ b/tools/elsewhere.py", ""), files[0].lines
         )
 
-    def test_a_rename_names_its_old_path_and_its_new_and_an_added_or_deleted_file_one_side(self) -> None:
+    def test_a_rename_names_its_old_path_and_its_new_an_added_or_deleted_file_one_side_and_a_mode_change_both(
+        self,
+    ) -> None:
         diff = (
             "diff --git a/a/old.py b/a/new.py\nsimilarity index 100%\nrename from a/old.py\nrename to a/new.py\n"
             "diff --git a/b.py b/b.py\nnew file mode 100644\n--- /dev/null\n+++ b/b.py\n@@ -0,0 +1 @@\n+x\n"
@@ -48,30 +51,85 @@ class ReadFilesTests(unittest.TestCase):
         files, refused = unified_diff.read_files(diff, self.root)
         self.assertEqual([], refused)
         self.assertEqual(
-            [("a/old.py", "a/new.py", "a/new.py"), (None, "b.py", "b.py"), ("c.py", None, "c.py")],
+            [
+                ("a/old.py", "a/new.py", "a/new.py"),
+                (None, "b.py", "b.py"),
+                ("c.py", None, "c.py"),
+                ("d.py", "d.py", "d.py"),
+            ],
             [(file.old, file.new, file.path) for file in files],
         )
         self.assertIsNone(files[2].head)
+        self.assertEqual([None] * 4, [file.copied_from for file in files])
 
-    def test_a_copy_with_no_patch_names_its_source_and_its_target(self) -> None:
-        # As code-review-core's files_diff writes a copy GitHub's files API gives no patch for: only the copy lines name
-        # it, whether or not its names are the same length.
+    def test_a_block_only_its_diff_git_line_names_is_read_by_that_line_s_path(self) -> None:
+        # An empty or a binary file added or deleted, as git writes it with no `---` or `+++` line, and an added or a
+        # removed entry GitHub's files API lists with no patch, as code-review-core's files_diff writes it.
         diff = (
-            "diff --git a/app/a.py b/app/longer_name.py\ncopy from app/a.py\ncopy to app/longer_name.py\n"
-            'diff --git a/x.py "b/r\\303\\251sum\\303\\251.py"\ncopy from x.py\ncopy to "r\\303\\251sum\\303\\251.py"\n'
-            "diff --git a/y.py b/z.py\ncopy from y.py\ncopy to z.py\n"
+            "diff --git a/tools/empty.py b/tools/empty.py\ndeleted file mode 100644\nindex e69de29..0000000\n"
+            "diff --git a/tools/big.py b/tools/big.py\nnew file mode 100644\n"
+            "diff --git a/tools/gone.py b/tools/gone.py\ndeleted file mode 100644\n"
+            "diff --git a/img/logo.png b/img/logo.png\nnew file mode 100644\nindex 0000000..1234567\n"
+            "Binary files /dev/null and b/img/logo.png differ\n"
+            'diff --git "a/docs/r\\303\\251sum\\303\\251.md" "b/docs/r\\303\\251sum\\303\\251.md"\n'
+            "new file mode 100644\n"
+            "diff --git a/a b/c b/a b/c\nnew file mode 100644\n"
         )
         files, refused = unified_diff.read_files(diff, self.root)
         self.assertEqual([], refused)
         self.assertEqual(
             [
-                ("app/a.py", "app/longer_name.py", self.root.resolve() / "app" / "longer_name.py"),
-                ("x.py", "résumé.py", self.root.resolve() / "résumé.py"),
-                ("y.py", "z.py", self.root.resolve() / "z.py"),
+                ("tools/empty.py", None, None),
+                (None, "tools/big.py", self.root.resolve() / "tools" / "big.py"),
+                ("tools/gone.py", None, None),
+                (None, "img/logo.png", self.root.resolve() / "img" / "logo.png"),
+                (None, "docs/résumé.md", self.root.resolve() / "docs" / "résumé.md"),
+                (None, "a b/c", self.root.resolve() / "a b" / "c"),
             ],
             [(file.old, file.new, file.head) for file in files],
         )
-        self.assertEqual([(), (), ()], [file.lines for file in files])
+        self.assertEqual([()] * 6, [file.lines for file in files])
+
+    def test_a_path_only_a_diff_git_line_names_that_could_land_outside_the_root_is_left_out_and_refused(self) -> None:
+        diff = "diff --git a/../outside.py b/../outside.py\nnew file mode 100644\n"
+        self.assertEqual(([], ["../outside.py"]), unified_diff.read_files(diff, self.root))
+
+    def test_a_block_no_line_places_is_refused_rather_than_passed_over(self) -> None:
+        for diff in (
+            # Names of different lengths, with no header naming either: git writes no such block.
+            "diff --git a/tools/a.py b/tools/longer.py\nindex 1111111..2222222 100644\n",
+            # A copy whose target no line names.
+            "diff --git a/tools/a.py b/tools/a.py\ncopy from tools/a.py\n",
+            # A `diff --git` line cut off part way.
+            "diff --git a/tools/a.p",
+            # A name holding ` b/`, which splits only where both names are one length (`a b/c` is read above).
+            "diff --git a/a b/c b/a b/cd\nnew file mode 100644\n",
+        ):
+            with self.subTest(diff=diff), self.assertRaisesRegex(DiffPathError, "without a resolvable path"):
+                unified_diff.read_files(diff, self.root)
+
+    def test_a_copy_is_an_added_file_at_its_target_that_names_its_source(self) -> None:
+        # As code-review-core's files_diff writes a copy GitHub's files API lists, with no patch, when only the copy
+        # lines name it, whether or not its names are the same length, and with one, where its `---` line names the
+        # source too. The source stays, so the copy removes and renames nothing.
+        diff = (
+            "diff --git a/app/a.py b/app/longer_name.py\ncopy from app/a.py\ncopy to app/longer_name.py\n"
+            'diff --git a/x.py "b/r\\303\\251sum\\303\\251.py"\ncopy from x.py\ncopy to "r\\303\\251sum\\303\\251.py"\n'
+            "diff --git a/y.py b/z.py\ncopy from y.py\ncopy to z.py\n"
+            "diff --git a/s.py b/t.py\ncopy from s.py\ncopy to t.py\n--- a/s.py\n+++ b/t.py\n@@ -1 +1 @@\n-a\n+b\n"
+        )
+        files, refused = unified_diff.read_files(diff, self.root)
+        self.assertEqual([], refused)
+        self.assertEqual(
+            [
+                (None, "app/a.py", "app/longer_name.py", self.root.resolve() / "app" / "longer_name.py"),
+                (None, "x.py", "résumé.py", self.root.resolve() / "résumé.py"),
+                (None, "y.py", "z.py", self.root.resolve() / "z.py"),
+                (None, "s.py", "t.py", self.root.resolve() / "t.py"),
+            ],
+            [(file.old, file.copied_from, file.new, file.head) for file in files],
+        )
+        self.assertEqual([(), (), (), ("@@ -1 +1 @@", "-a", "+b", "")], [file.lines for file in files])
 
     def test_a_copy_whose_source_could_land_outside_the_root_is_left_out_and_refused(self) -> None:
         diff = (
@@ -99,6 +157,28 @@ class ReadFilesTests(unittest.TestCase):
         self.assertEqual(["../outside.py"], refused)
         self.assertEqual(["kept.py"], [file.path for file in files])
         self.assertEqual(("@@ -1 +1 @@", "-a", "+b", ""), files[0].lines)
+
+    def test_a_byte_order_mark_at_the_start_is_left_off_so_the_first_file_is_read(self) -> None:
+        for diff, expected in (
+            ("\ufeffdiff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n", ("x.py", "x.py")),
+            # With no `---` or `+++` line, only the `diff --git` line the mark stood before names the file.
+            ("\ufeffdiff --git a/y.py b/y.py\nnew file mode 100644\n", (None, "y.py")),
+        ):
+            with self.subTest(diff=diff):
+                files, refused = unified_diff.read_files(diff, self.root)
+                self.assertEqual(([], [expected]), (refused, [(file.old, file.new) for file in files]))
+
+    def test_text_before_the_first_diff_git_line_is_a_file_only_where_a_header_line_names_one(self) -> None:
+        files, refused = unified_diff.read_files(
+            "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/y.py b/y.py\nnew file mode 100644\n",
+            self.root,
+        )
+        self.assertEqual([], refused)
+        self.assertEqual([("x.py", "x.py"), (None, "y.py")], [(file.old, file.new) for file in files])
+        self.assertEqual(("@@ -1 +1 @@", "-a", "+b", ""), files[0].lines)
+        # A copy there that names no target is refused, as in any block.
+        with self.assertRaisesRegex(DiffPathError, "a copy naming no target"):
+            unified_diff.read_files("copy from tools/a.py\ndiff --git a/y.py b/y.py\nnew file mode 100644\n", self.root)
 
     def test_a_crlf_diff_reads_as_an_lf_one_and_text_before_any_file_is_no_file(self) -> None:
         diff = "preamble\r\ndiff --git a/k.py b/k.py\r\n--- a/k.py\r\n+++ b/k.py\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n"
