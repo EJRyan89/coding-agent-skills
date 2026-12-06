@@ -37,12 +37,16 @@ LINT_JOB = "static lint check (ruff check)"
 # skill's SKILL.md, agent, skill's metadata, and validation policy, the reader and refusal scans the syntax tree of
 # each module under SCANNED_CODE, which tests/malformed_input/reader_scan.py's code_files walks and the refusal scan
 # shares, and the change-places scan that of each shipped skill's script module under SKILL_SCRIPTS, which
-# tests/malformed_input/change_scan.py's skill_modules walks.
+# tests/malformed_input/change_scan.py's skill_modules walks; the worktrees suite and the checkout-trust suite read the
+# syntax tree of each module tools/ holds, the one for a command a tool starts itself and the other for a deployment
+# into a canary home, and the runner's suite imports each module beside the policies to hold the runner's list of them.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
 CROSS_SKILL_SUITE = "tests/ai-config/test_cross_skill_contracts.py"
 READER_SCAN_SUITE = "tests/malformed_input/test_malformed_input.py"
 REFUSAL_SCAN_SUITE = "tests/malformed_input/test_write_refusals.py"
 CHANGE_SCAN_SUITE = "tests/malformed_input/test_change_places.py"
+TOOLS_SCAN_SUITES = ("tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py")
+POLICY_LIST_SUITE = "tests/test_run_validation.py"
 SKILL_SCRIPTS = "skills/*/scripts/*.py"
 SCANNED_CODE = (
     "tools/*.py",
@@ -54,7 +58,15 @@ SCANNED_CODE = (
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
 # which no mutant changes. Where such a suite imports or names a mutated module, that import or name keeps it there.
-WHOLE_TREE_SUITES = (ROUTING_SUITE, CROSS_SKILL_SUITE, READER_SCAN_SUITE, REFUSAL_SCAN_SUITE, CHANGE_SCAN_SUITE)
+WHOLE_TREE_SUITES = (
+    ROUTING_SUITE,
+    CROSS_SKILL_SUITE,
+    READER_SCAN_SUITE,
+    REFUSAL_SCAN_SUITE,
+    CHANGE_SCAN_SUITE,
+    *TOOLS_SCAN_SUITES,
+    POLICY_LIST_SUITE,
+)
 # The review pipeline's modules the cross-skill suite reads by a name it builds, reading their source as one text.
 REVIEW_PIPELINE_MODULES = tuple(
     f"skills/ejryan89-code-review-core/scripts/{name}.py"
@@ -77,8 +89,9 @@ REVIEW_PIPELINE_MODULES = tuple(
 # that set a tool floor are read by the toolchain, upgrade-note, and check suites; and the root conftest.py sets up
 # every Python suite, whose git it isolates and whose shards it deals, and the development dependencies pin the pytest
 # that runs every Python suite; and a suite that reads the whole tree by a walk or a glob, such as the review routing
-# suite, the cross-skill suite, and the reader, refusal, and change-places scans, reads a changed file it never
-# names. --changed adds them, so no contributor has to remember them.
+# suite, the cross-skill suite, the reader, refusal, and change-places scans, the scans of tools/, and the runner's
+# suite for the policy modules, reads a changed file it never names. --changed adds them, so no contributor has to
+# remember them.
 CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("skills/*",), ("tests/deployer/test_rendering_locking.py",)),
     (
@@ -120,6 +133,8 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ),
     (SCANNED_CODE, (READER_SCAN_SUITE, REFUSAL_SCAN_SUITE)),
     ((SKILL_SCRIPTS,), (CHANGE_SCAN_SUITE,)),
+    (("tools/*.py",), TOOLS_SCAN_SUITES),
+    (("tests/validation/*.py",), (POLICY_LIST_SUITE,)),
 )
 # --pre-push, the run the implement-change repository skill's local_checks.py makes before every push, runs the
 # --changed selection when the change is narrow. A change is wide when a changed file sits in one of

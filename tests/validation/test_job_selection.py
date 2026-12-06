@@ -710,6 +710,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/malformed_input/test_malformed_input.py",
             "tests/malformed_input/test_write_refusals.py",
             "tests/malformed_input/test_change_places.py",
+            "tests/tools/test_worktrees.py",
+            "tests/tools/test_checkout_trust.py",
+            "tests/test_run_validation.py",
         ]
         self.assertEqual([], change_reach_problems(files, suites))
         self.assertEqual(
@@ -905,6 +908,44 @@ class ChangedSelectionFixtures(unittest.TestCase):
         for path in ("tools/new_mod.py", ".claude/skills/implement-change/scripts/new_mod.py", "skills/a/SKILL.md"):
             with self.subTest(path=path):
                 self.assertNotIn(CHANGE_SCAN_SUITE, reached_suite_patterns([path]))
+
+    def test_a_new_tool_or_policy_module_selects_the_suites_that_read_every_one_in_this_repository(self) -> None:
+        # The worktrees and checkout-trust suites read the syntax tree of each module tools/ holds, and the runner's
+        # suite imports each module beside the policies, finding each by a glob, so a new module is neither imported
+        # nor named by them, yet one that starts git itself or that the runner's list leaves out fails them.
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path, readers in (
+            ("tools/new_tool.py", {"tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py"}),
+            ("tests/validation/new_policy.py", {"tests/test_run_validation.py"}),
+        ):
+            with self.subTest(path=path):
+                self.assertLessEqual(readers, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertLessEqual(readers, {relative(suite) for suite in direct})
+                self.assertFalse(readers & reached_suite_patterns([path], whole_tree=False))
+        for path in ("docs/tools.md", "skills/repo-cleanup/scripts/new_mod.py", "deployer/new_mod.py"):
+            with self.subTest(path=path):
+                self.assertFalse(
+                    {
+                        "tests/tools/test_worktrees.py",
+                        "tests/tools/test_checkout_trust.py",
+                        "tests/test_run_validation.py",
+                    }
+                    & reached_suite_patterns([path])
+                )
+
+    def test_every_module_the_tools_and_policy_list_suites_read_reaches_them(self) -> None:
+        # The rows are held to the suites' own globs, tools/*.py and tests/validation/*.py, read here as they read them.
+        for folder, readers in (
+            ("tools", {"tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py"}),
+            ("tests/validation", {"tests/test_run_validation.py"}),
+        ):
+            modules = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in (REPOSITORY_ROOT / folder).glob("*.py")]
+            self.assertTrue(modules)
+            for module in modules:
+                with self.subTest(module=module):
+                    self.assertLessEqual(readers, reached_suite_patterns([module]))
 
     def test_every_module_the_change_scan_reads_reaches_it(self) -> None:
         # The row is held to change_scan's own walk rather than to a copy of it.
