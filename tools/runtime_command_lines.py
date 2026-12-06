@@ -8,12 +8,14 @@ review host's `copilot_command` in ejryan89-code-review-core, `run_command` in t
 `claude_command` and `trigger_command` in tools/skill_evals_runs.py, the plugin canary's sessions and its
 `claude plugin` validate, marketplace add, install, list, and details commands in tools/plugin_canary.py, the last
 started in its order on this checkout's plugins assembled as it assembles them, the skill listings and the Codex
-catalog in deployer/discovery.py, and the Codex sandbox probe in deployer/tools.py. A builder that reads the
+catalog in deployer/discovery.py, the Codex sandbox probe in deployer/tools.py, and the Codex and Copilot CLI passes of
+docs/releasing.md's "Outside review" in tools/outside_review.py. A builder that reads the
 runtime's version is given the version the installed runtime's `--version` prints, so the line checked is the one a
 real run would start there.
 
 Each command line is checked twice. Each flag it passes is looked for in its runtime's help for the subcommand it
-starts, such as `codex exec --help`. Then it is started with no stdin, signed out, in a throwaway home that is a git
+starts, such as `codex exec --help`. Then it is started signed out, with a prompt on its stdin for the review host and
+the outside review, which read theirs there, and nothing for the rest, in a throwaway home that is a git
 repository of its own, as the real runs make the folder they start in, or in the review host's own workspace: its
 environment keeps only the variables a program needs to start, every home and configuration folder is inside the
 throwaway home, every request goes to a proxy nothing listens on, and Copilot CLI's auto-update is off. So no runtime
@@ -93,7 +95,7 @@ from review_hosts import (
 
 from deployer import discovery, platform_support
 from deployer import tools as deployer_tools
-from tools import captured_samples, plugin_canary, runtime_canary, skill_evals_runs
+from tools import captured_samples, outside_review, plugin_canary, runtime_canary, skill_evals_runs
 from tools.runtime_canary import DECLARED_RUNTIME, RUNTIMES, Completed, quote
 
 DEFAULT_TIMEOUT = 30.0
@@ -284,7 +286,8 @@ def claude_lines(executable: str, root: Path, environment: dict[str, str]) -> li
 
 
 def codex_lines(executable: str, root: Path, environment: dict[str, str]) -> list[CommandLine]:
-    """The canary's Codex exec session, the deployer's skill listing and catalog, and `check`'s sandbox probe."""
+    """The canary's Codex exec session, the deployer's skill listing and catalog, `check`'s sandbox probe, and the
+    outside review's pass, which reads its prompt from stdin."""
     home = root / "home"
     built = {
         "runtime-canary": runtime_canary.run_command("codex", executable, runtime_canary.FIXTURE_SKILL, home),
@@ -292,14 +295,25 @@ def codex_lines(executable: str, root: Path, environment: dict[str, str]) -> lis
         "skill-catalog": discovery.catalog_command(executable),
         "sandbox-probe": deployer_tools.codex_sandbox_command(executable),
     }
-    return [CommandLine("codex", name, arguments, home, environment) for name, arguments in built.items()]
+    return [
+        *(CommandLine("codex", name, arguments, home, environment) for name, arguments in built.items()),
+        CommandLine(
+            "codex",
+            "outside-review",
+            outside_review.codex_command(executable, home, root / "outside-review.md"),
+            home,
+            environment,
+            REQUEST,
+        ),
+    ]
 
 
 def copilot_lines(
     executable: str, root: Path, environment: dict[str, str], version: tuple[int, ...] | None
 ) -> list[CommandLine]:
-    """The review host's Copilot CLI review, in the isolation it builds, the canary's session, and the skill
-    listing. A version that cannot be read is taken to be the latest, as the canary takes it."""
+    """The review host's Copilot CLI review, in the isolation it builds, the canary's session, the skill listing,
+    and the outside review's pass, which reads its prompt from stdin. A version that cannot be read is taken to be the
+    latest, as the canary takes it."""
     home = root / "home"
     version = version or COPILOT_SYNC_SESSION_VERSION
     # The reviewer below the run directory and the isolation in it, as a run lays them out.
@@ -328,6 +342,14 @@ def copilot_lines(
             environment,
         ),
         CommandLine("copilot", "skill-listing", discovery.listing_command("copilot", executable), home, environment),
+        CommandLine(
+            "copilot",
+            "outside-review",
+            outside_review.copilot_command(executable, home, version),
+            home,
+            environment,
+            REQUEST,
+        ),
     ]
 
 

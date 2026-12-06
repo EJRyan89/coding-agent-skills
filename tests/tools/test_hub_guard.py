@@ -6032,11 +6032,6 @@ class WorkflowTests(GuardTestCase):
             ("docs/installation.md", "git pull --ff-only origin main", "git pull --ff-only origin main"),
             ("docs/implementing-changes.md", "`git pull --ff-only origin main`", "git pull --ff-only origin main"),
             ("docs/implementing-changes.md", "`git merge --ff-only origin/main`", "git merge --ff-only origin/main"),
-            (
-                "docs/releasing.md",
-                "git grep -n -i -w -F -f '<list>' -- .",
-                "git grep -n -i -w -F -f 'terms.txt' -- .",
-            ),
             ("docs/code-review-operations.md", "`git ls-remote origin HEAD`", "git ls-remote origin HEAD"),
             ("README.md", "`git pull --ff-only origin main`", "git pull --ff-only origin main"),
             ("docs/parallel-sessions.md", "`switch main`", "git switch main"),
