@@ -299,7 +299,9 @@ def test_a_mode_fault_holds_for_any_user_but_root_outside_windows_and_every_othe
         UNREADABLE,
         READ_ONLY_FOLDER,
     }
-    # Windows denies a read through a handle that shares nothing, which holds for every user.
+    # On Windows no user leaves a mode fault nothing to refuse: a handle that shares nothing denies a read to every
+    # user, and the read-only folder fault, which refuses nothing there, is left out by its platform condition, never
+    # by holds.
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
     assert [fault for fault in FAULTS if not holds(fault)] == []
@@ -833,6 +835,44 @@ def test_restored_refuses_a_git_folder_holding_a_link_before_the_run(tmp_path: P
     (fixture.checkout / ".git" / "linked").symlink_to(tmp_path / "outside")
     with pytest.raises(OSError, match="is a link"), restored(fixture, True):
         pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a folder needs a privilege on Windows")
+def test_restored_refuses_a_git_folder_a_run_made_a_link_never_writing_through_it(tmp_path: Path) -> None:
+    fixture = checkout_copy(tmp_path)
+    git_folder = fixture.checkout / ".git"
+    elsewhere = tmp_path / "elsewhere.git"
+
+    def run() -> None:
+        git_folder.rename(elsewhere)
+        git_folder.symlink_to(elsewhere)
+        fixture.git("tag", "v0.0.1", folder=fixture.checkout)
+
+    with pytest.raises(OSError, match="is a link or no folder"), restored(fixture, True):
+        run()
+    assert (elsewhere / "refs" / "tags" / "v0.0.1").is_file()
+
+
+def test_restored_puts_back_the_work_tree_when_the_git_folder_cannot_be_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = checkout_copy(tmp_path)
+    copy = fixture.checkout
+
+    def refused(checkout: Path, state: object) -> None:
+        raise PermissionError(13, "Permission denied", str(checkout / ".git" / "refs" / "tags"))
+
+    monkeypatch.setattr(fault_check, "put_back", refused)
+
+    def run() -> None:
+        (copy / "README.md").write_text("# Changed\n", encoding="utf-8")
+        (copy / "run.log").write_text("ignored\n", encoding="utf-8")
+        (copy / "new.txt").write_text("untracked\n", encoding="utf-8")
+
+    with pytest.raises(PermissionError, match="Permission denied"), restored(fixture, True):
+        run()
+    assert (copy / "README.md").read_text(encoding="utf-8") == "# Fixture\n"
+    assert sorted(entry.name for entry in copy.iterdir()) == [".git", ".gitignore", "README.md"]
 
 
 def test_a_snapshot_refuses_a_path_it_cannot_stat_or_a_folder_it_cannot_list(

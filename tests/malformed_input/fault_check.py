@@ -91,10 +91,12 @@ def runs_of(*kinds: str) -> list[Run]:
 
 
 def holds(fault: str) -> bool:
-    """Whether the fault can refuse this process anything. The unreadable fault and the read-only folder fault are a
-    mode, which refuses root neither a read nor a change in a folder on Linux and macOS, so neither holds there for
-    root, as corpus.can_deny_reading reads the platform and the user; a run that cannot hold is left out, never run to
-    a verdict the fault did not make. Every other fault holds for every user."""
+    """Whether the user this process runs as leaves the fault anything to refuse. The unreadable fault and the read-only
+    folder fault are a mode, which refuses root neither a read nor a change in a folder on Linux and macOS, so neither
+    holds there for root, as corpus.can_deny_reading reads the user; a run that cannot hold is left out, never run to a
+    verdict the fault did not make. Every other fault holds for every user. A platform where the fault refuses nothing
+    is left out by its platform condition, as test_faults_unchangeable.py leaves out the read-only folder fault on
+    Windows, never here."""
     return fault not in MODE_FAULTS or corpus.can_deny_reading()
 
 
@@ -240,21 +242,29 @@ def restored(fixture: Fixture, used: bool) -> Iterator[None]:
     hook, and a reflog a run made or changed are as they were. Then the work tree is checked out from the index, and
     every file the index does not hold is removed, an ignored one included, since the copy commits every file it
     holds. Checking out a changed file refreshes the index's record of the file's stat, and nothing else. A run's new
-    objects are left, since no ref the copy holds names one. A git folder that cannot be listed or read raises, which
-    fails the run, never leaving the copy as the run left it."""
+    objects are left, since no ref the copy holds names one.
+
+    A git folder that is a link, or that cannot be listed, read, or written, raises, which fails the run: before the
+    context, so the run never starts; after it, once the work tree has still been checked out and cleaned, so only
+    what the git folder holds may stay as the run left it, and the failure names it."""
     state = git_state(fixture.checkout) if used else {}
     try:
         yield
     finally:
         if used:
-            put_back(fixture.checkout, state)
-            fixture.git("checkout", "-q", "--", ".", folder=fixture.checkout)
-            fixture.git("clean", "-ffdxq", folder=fixture.checkout)
+            try:
+                put_back(fixture.checkout, state)
+            finally:
+                fixture.git("checkout", "-q", "--", ".", folder=fixture.checkout)
+                fixture.git("clean", "-ffdxq", folder=fixture.checkout)
 
 
 def git_entries(checkout: Path) -> list[Path]:
-    """Every entry of a repository's git folder but its objects, sorted, links listed and never followed."""
+    """Every entry of a repository's git folder but its objects, sorted, links listed and never followed. A git folder
+    that is a link, or no folder, raises, since putting it back would write through it."""
     folder = checkout / ".git"
+    if not is_folder(folder):
+        raise OSError(f"{folder} is a link or no folder, where the copy's git folder is a folder of its own")
     return [entry for entry in corpus.entries(folder) if entry.relative_to(folder).parts[0] != "objects"]
 
 
