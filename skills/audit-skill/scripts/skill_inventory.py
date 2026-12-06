@@ -4373,28 +4373,33 @@ class ExitReading:
     def called_units(self, call: ast.Call) -> list[tuple[ast.AST, bool]]:
         """The units `read_units` reads that a call may run: the outermost function, lambda, or class holding each
         function or class of the script's own its function may stand for, as CallTargets reads it, with whether which
-        one it runs is a choice, as CallTargets' `chooses` reads it; none for a reading followed past the bound, whose
-        call `node_exits` reads as unread."""
+        one it runs is a choice, as CallTargets' `chooses` reads it, and each value `read_values` reads that it may
+        stand for where no function or class of the script's own is, as a choice; none for a reading followed past the
+        bound, whose call `node_exits` reads as unread."""
         units = self.read_units()
         try:
             chosen = self.calls.chooses(call.func)
-            found = [each for form in self.calls.forms(call.func) for each in self.calls.defined(form)]
+            forms = self.calls.forms(call.func)
+            found = [each for form in forms for each in self.calls.defined(form)]
+            held = [form for form in forms if id(form) in self.values and not self.calls.defined(form)]
         except FollowedTooDeep:
             return []
-        return [(units.get(id(each), each), chosen) for each in found if isinstance(each, exit_constants.SCOPE_NODES)]
+        called = [(units.get(id(each), each), chosen) for each in found if isinstance(each, exit_constants.SCOPE_NODES)]
+        return [*called, *((each, True) for each in held)]
 
     def read_units(self) -> dict[int, ast.AST]:
-        """Read, once, each unit of the script: an outermost function, lambda, or class, whose nodes run only once it
-        is called, but for its decorators and defaults, read with it, and each value a module-level statement assigns,
-        which runs as the module is imported and holds what the names it binds stand for. A unit's own exits are each
-        raise and call it holds, at any depth, as `node_exits` reads them, a call of each decorator that is no call
-        included, since the decorator's call makes what the name binds; an exit call or a SystemExit subclass whose
-        reference leaves the reader's sight in it, as escaping_references reads it, as unread; and, for a run_main
-        whose exit `passed_on` leaves to its callers, an unread one. A unit's calls of the script's own functions and
-        classes are each unit `called_units` reads, and each reference it holds to one, or to a module-level value,
-        that leaves the reader's sight or is raised, as `referenced` reads it, is a call of it a value chooses, since
-        what is done with it may call or raise it: a value an attribute's assignment binds, as `K.f = three`, is one
-        of the unit or the value its first name stands for."""
+        """Read, once, each unit of the script: an outermost function, lambda, or class, whose nodes run only once it is
+        called, but for its decorators and defaults, read with it, and each value the module's own code binds, as
+        `read_values` reads it, which runs as the module is imported and holds what the names it binds stand for. A
+        unit's own exits are each raise and call it holds, at any depth, as `node_exits` reads them, a call of each
+        decorator that is no call included, since the decorator's call makes what the name binds; an exit call or a
+        SystemExit subclass whose reference leaves the reader's sight in it, as escaping_references reads it, as unread;
+        and, for a run_main whose exit `passed_on` leaves to its callers, an unread one. A unit's calls of the script's
+        own functions and classes are each unit `called_units` reads, and each reference it holds to one, or to a
+        module-level value, that leaves the reader's sight, is raised, or is what a value binds a name to, as `flows`
+        reads it, read as `referenced` reads it, is a call of it a value chooses, since what is done with it may call or
+        raise it: a value an attribute's or an item's assignment binds, as `K.f = three`, is one of the unit or the
+        value its first name stands for."""
         if self.units is not None:
             return self.units
         units: dict[int, ast.AST] = {}
@@ -4425,30 +4430,40 @@ class ExitReading:
         return units
 
     def read_values(self, held: list[tuple[ast.AST, ast.AST]]) -> list[tuple[ast.expr, list[ast.AST]]]:
-        """Make each value a module-level assignment binds a unit of its own, its nodes but the units it holds added
-        to `held`, and a unit it holds, such as a lambda, a call of it a value chooses; give each value an attribute's
-        or a subscript's assignment binds with each unit or value its target's first name stands for."""
-        attached: list[tuple[ast.expr, list[ast.AST]]] = []
-        for statement in self.tree.body:
-            if not isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign) or statement.value is None:
+        """Make each value the module's own code binds, outside its functions and classes, at any depth of its `if`,
+        `try`, `with`, and loop statements, a unit of its own, its nodes but the units it holds added to `held`: the
+        value of an assignment, an annotated or augmented one included, and of an assignment expression, and the call
+        of a method of a name a statement of its own makes, as `TABLE.append(three)`. A unit a value holds, such as a
+        lambda, is a call of it a value chooses, and a value another holds, as an assignment expression's, is a call
+        of it. Give each value an assignment to an attribute or an item binds, an augmented assignment's, and a
+        method's call with each unit or value the first name of its target, or of the method's object, stands for."""
+        roots: dict[int, list[ast.Name]] = {}  # the first names of what each value is added to, by the value
+        pending: list[tuple[ast.AST, ast.expr | None]] = [(each, None) for each in self.tree.body]
+        while pending:
+            node, owner = pending.pop()
+            if isinstance(node, exit_constants.SCOPE_NODES):  # a unit of its own, called where a value holds it
+                if owner is not None:
+                    self.calling[id(owner)].append((node, True))
                 continue
-            value = statement.value
-            self.values[id(value)] = value
-            self.direct[id(value)], self.calling[id(value)] = [], []
-            pending: list[ast.AST] = [value]
-            while pending:
-                node = pending.pop()
-                if isinstance(node, exit_constants.SCOPE_NODES):  # a lambda, a unit of its own
-                    self.calling[id(value)].append((node, True))
-                    continue
-                self.owners[id(node)] = value
-                held.append((node, value))
-                pending.extend(each for each in ast.iter_child_nodes(node) if not isinstance(each, ast.expr_context))
-            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-            roots = [dotted_root(each) for each in targets if not isinstance(each, ast.Name)]
-            holders = [each for root in roots if root is not None for each in self.referenced(root) or []]
+            for value, added in module_values(node):
+                self.values[id(value)] = value
+                self.direct[id(value)], self.calling[id(value)] = [], []
+                roots[id(value)] = added
+            if id(node) in self.values:
+                if owner is not None:
+                    self.calling[id(owner)].append((node, False))
+                owner = self.values[id(node)]
+            if owner is not None:
+                self.owners[id(node)] = owner
+                held.append((node, owner))
+            pending.extend(
+                (each, owner) for each in ast.iter_child_nodes(node) if not isinstance(each, ast.expr_context)
+            )
+        attached: list[tuple[ast.expr, list[ast.AST]]] = []
+        for key, added in roots.items():
+            holders = [each for root in added for each in self.referenced(root) or []]
             if holders:
-                attached.append((value, holders))
+                attached.append((self.values[key], holders))
         return attached
 
     def read_node(self, node: ast.AST, unit: ast.AST) -> None:
@@ -4464,7 +4479,12 @@ class ExitReading:
             self.direct[id(unit)] += self.node_exits(call)
             if isinstance(call, ast.Call):
                 self.calling[id(unit)] += self.called_units(call)
-        if isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Load) and self.kept_away(node):
+        kept = id(unit) in self.values and self.flows(node, unit)
+        if (
+            isinstance(node, ast.Name | ast.Attribute)
+            and isinstance(node.ctx, ast.Load)
+            and (kept or self.kept_away(node))
+        ):
             found = self.referenced(node)
             if found is None:
                 self.direct[id(unit)].append(None)
@@ -4475,13 +4495,38 @@ class ExitReading:
         """Whether what is done with a reference may call or raise what it stands for where the reader does not
         follow it: it leaves the reader's sight, as `escapes` reads it, is raised, or is the object of an attribute
         or a subscript, whose call or reference runs or passes on what the object holds, as `K.f()` runs what a
-        class K binds to f; never a decorator, which `read_node` reads as a call."""
+        class K binds to f; never an annotation, which runs nothing, nor a decorator, which `read_node` reads as a
+        call."""
+        if annotates(node, self.parents):
+            return False
         holder = self.parents.get(id(node))
         if isinstance(holder, ast.Attribute | ast.Subscript) and holder.value is node:
             return True
         if isinstance(holder, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and node in holder.decorator_list:
             return False
         return isinstance(holder, ast.Raise) or escapes(node, self.parents, self.calls)
+
+    def flows(self, node: ast.AST, value: ast.AST) -> bool:
+        """Whether a reference is what a module-level value binds a name to, read up through what passes it on: an
+        if-expression's arm, an `or`, a starred item, an assignment expression's value, and a functools.partial's
+        function. The module's reader follows such a name within the module, but a module that imports it does not,
+        so what the name stands for is kept where its reader does not follow it."""
+        held = node
+        while held is not value:
+            parent = self.parents.get(id(held))
+            partial = isinstance(parent, ast.Call) and bool(parent.args) and parent.args[0] is held
+            if (
+                isinstance(parent, ast.BoolOp | ast.Starred)
+                or (isinstance(parent, ast.IfExp) and parent.test is not held)
+                or (isinstance(parent, ast.NamedExpr) and parent.value is held)
+                or (
+                    partial and isinstance(parent, ast.Call) and "functools.partial" in self.calls.resolved(parent.func)
+                )
+            ):
+                held = parent
+            else:
+                return False
+        return True
 
     def referenced(self, node: ast.expr) -> list[ast.AST] | None:
         """The units and module-level values a reference may stand for, through any form CallTargets reads: each
@@ -4530,6 +4575,31 @@ class ExitReading:
         return id(node) in self.values and bool(self.unit_exits(node))
 
 
+def module_values(node: ast.AST) -> list[tuple[ast.expr, list[ast.Name]]]:
+    """Each value a node of a module's own code binds, as ExitReading's `read_values` reads it, with the first names
+    of what it is added to, where it is added to something rather than bound to a name alone: an attribute's, an
+    item's, or an augmented assignment's target's, or the object of a method a statement of its own calls."""
+    if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign) and node.value is not None:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        added = [each for each in targets if isinstance(node, ast.AugAssign) or not isinstance(each, ast.Name)]
+        roots = [item_root(each) for each in added]
+        return [(node.value, [each for each in roots if each is not None])]
+    if isinstance(node, ast.NamedExpr):
+        return [(node.value, [])]
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute):
+        root = item_root(node.value.func.value)
+        return [(node.value, [] if root is None else [root])]
+    return []
+
+
+def item_root(node: ast.expr) -> ast.Name | None:
+    """The name an expression of attributes and items starts at, as `TABLE` for `TABLE['a'].f`, or None for any
+    other."""
+    while isinstance(node, ast.Attribute | ast.Subscript | ast.Starred):
+        node = node.value
+    return node if isinstance(node, ast.Name) else None
+
+
 def dotted_root(node: ast.expr) -> ast.Name | None:
     """The name a dotted name starts at, or None for any other expression: only a dotted name names a constant."""
     while isinstance(node, ast.Attribute):
@@ -4570,13 +4640,17 @@ def exit_codes(
     where the reader does not follow it, as `atexit.register(fail)`, is unread. Within such a module, a function that
     passes on, returns, raises, or keeps one of the module's own functions or classes whose call exits, or a value a
     module-level assignment binds that may exit or holds an exit, as `run(three)`, `return three`, `[three]`, or
-    `raise ERR` after `ERR = SystemExit(3)`, may run it, so its call is unread; so is a call of such a value, or an
-    item of one, an import gives. A call of a name an import gives that
-    the locator cannot place, such as a function from a module outside the scan, which may exit with any code, is
-    unread, by its line and the function as written, and so is the call that makes an instance of a class the locator
-    cannot place, wherever the instance goes, a function's return, an attribute, or a container among them. A call of
-    run_main, ejryan89-skill-core's or the script's own, a module-level function, exits with what the function it is
-    given returns. Stated limits: an exit reached through a module object, or through text exec or eval
+    `raise ERR` after `ERR = SystemExit(3)`, may run it, so its call is unread; so is a call of such a value, or an item
+    of one, an import gives. Such a value is any the module's own code binds, at any depth of its `if`, `try`, and
+    `with` statements: a name bound to such a function or class, as `go = three`, `go = three if quiet else ok`, or
+    `F = functools.partial(three)`, and what an item's assignment, an augmented assignment, or a method a statement of
+    its own calls adds to a value, as `TABLE['a'] = three`, `TABLE += [three]`, or `TABLE.append(three)`; an annotation
+    runs nothing, so a name in one is no reference. A call of a name an import gives that the locator cannot place, such
+    as a function from a module outside the scan, which may exit with any code, is unread, by its line and the function
+    as written, and so is the call that makes an instance of a class the locator cannot place, wherever the instance
+    goes, a function's return, an attribute, or a container among them. A call of run_main, ejryan89-skill-core's or the
+    script's own, a module-level function, exits with what the function it is given returns. Stated limits: an exit
+    reached through a module object, or through text exec or eval
     runs, as escaping_references states, is not read; a SystemExit, or a subclass of one, whose code is set after it is
     made, as `e = SystemExit(); e.code = 3; raise e` or `setattr(self, 'code', 3)` in its __init__, is read as the code
     it was made with; a cycle of bindings or choices, which CallTargets' `whole` reads whole, is read one pass round

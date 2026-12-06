@@ -8255,6 +8255,122 @@ def test_an_imported_module_s_own_exit_kept_where_its_reader_does_not_follow_it_
     assert (facts.codes, facts.unread) == read
 
 
+JOB = "class Job:\n    class Config:\n        pass\n    def __init__(self):\n        sys.exit(4)\n"
+
+
+@pytest.mark.parametrize(
+    ("errs", "script", "read"),
+    [
+        pytest.param(THREE + "go = three\n", "from errs import go\ngo()\n", ({0}, [(2, "go")]), id="an alias"),
+        pytest.param(
+            THREE + "go = three\n", "import errs\nerrs.go()\n", ({0}, [(2, "errs.go")]), id="an alias, as an attribute"
+        ),
+        pytest.param(
+            THREE + "handler = three\n",
+            "from errs import handler\nhandler()\n",
+            ({0}, [(2, "handler")]),
+            id="an alias its own module calls",
+        ),
+        pytest.param(
+            "from collections.abc import Callable\n" + THREE + "go: Callable[[], None] = three\n",
+            "from errs import go\ngo()\n",
+            ({0}, [(2, "go")]),
+            id="an annotated alias",
+        ),
+        pytest.param(
+            THREE + "go = three if sys.argv else ok\n",
+            "from errs import go\ngo()\n",
+            ({0}, [(2, "go")]),
+            id="an alias an if-expression chooses",
+        ),
+        pytest.param(
+            "import sys\n" + JOB + "go = Job\n",
+            "from errs import go\ngo()\n",
+            ({0}, [(2, "go")]),
+            id="an alias of a class whose __init__ exits",
+        ),
+        pytest.param(
+            "import functools\n" + THREE + "F = functools.partial(three)\ndef go():\n    F()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a partial, called by a function",
+        ),
+        pytest.param(
+            THREE + "(go := three)\n", "from errs import go\ngo()\n", ({0}, [(2, "go")]), id="an assignment expression"
+        ),
+        pytest.param(
+            "from yaml import Usage\ntry:\n    ERR = Usage(3)\nexcept Exception:\n    pass\n",
+            "from errs import ERR\nraise ERR\n",
+            ({0}, [(2, "ERR")]),
+            id="a value a try binds",
+        ),
+        pytest.param(
+            "import sys\nif sys.argv:\n    ERR = SystemExit(3)\n",
+            "from errs import ERR\nraise ERR\n",
+            ({0}, [(2, "ERR")]),
+            id="a SystemExit an if binds",
+        ),
+        pytest.param(
+            "import contextlib\nclass E(SystemExit):\n    pass\nwith contextlib.suppress(Exception):\n    ERR = E(3)\n",
+            "from errs import ERR\nraise ERR\n",
+            ({0}, [(2, "ERR")]),
+            id="an instance of its own subclass a with binds",
+        ),
+        pytest.param(
+            THREE + "if sys.argv:\n    TABLE = {'a': three}\n",
+            "from errs import TABLE\nTABLE['a']()\n",
+            ({0}, [(2, "TABLE['a']")]),
+            id="a display an if binds",
+        ),
+        pytest.param(
+            THREE + "TABLE = {}\nTABLE['a'] = three\ndef go():\n    TABLE['a']()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="an item a subscript's assignment binds",
+        ),
+        pytest.param(
+            THREE + "TABLE = []\nTABLE.append(three)\ndef go():\n    TABLE[0]()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="an item a method adds",
+        ),
+        pytest.param(
+            THREE + "TABLE = []\nTABLE += [three]\ndef go():\n    TABLE[0]()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="an item an augmented assignment adds",
+        ),
+        pytest.param(THREE + "go = ok\n", "from errs import go\ngo()\n", ({0}, []), id="an alias of no exit"),
+        pytest.param(
+            THREE + "if sys.argv:\n    TABLE = {'a': ok}\n",
+            "from errs import TABLE\nTABLE['a']()\n",
+            ({0}, []),
+            id="a display of no exit an if binds",
+        ),
+        pytest.param(
+            THREE + "TABLE = {}\nTABLE['a'] = ok\ndef go():\n    TABLE['a']()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, []),
+            id="an item of no exit a subscript's assignment binds",
+        ),
+        pytest.param(
+            "import sys\n" + JOB + "def go(x: Job.Config = None):\n    return x\n",
+            "import errs\nerrs.go()\n",
+            ({0}, []),
+            id="an annotation naming an attribute of a class that exits",
+        ),
+    ],
+)
+def test_a_module_level_value_its_module_binds_to_an_exit_is_unread_through_an_import(
+    errs: str, script: str, read: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # A module-level alias of a module's own function or class whose call exits, a value an if, a try, or a with
+    # binds, and an item an assignment or a method adds to a module-level value read as no exit; an annotation, which
+    # runs nothing, read as a call of what it names.
+    facts = skill_inventory.python_facts(script, classes=classes_of({"errs": errs}))
+    assert (facts.codes, facts.unread) == read
+
+
 def module_names_of(text: str) -> dict[str, str] | None:
     """What each name a module binds is, read as the class locator reads a module the scan reads."""
     trees = {skill_inventory.opened_path(Path("/m/m.py")): ast.parse(text)}
