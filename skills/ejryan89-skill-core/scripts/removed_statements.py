@@ -8,11 +8,12 @@ one is for its reader to judge: the old statement may be history, or another thi
 
 The extraction is conservative: a statement it misses is left to review and the audits, but one it gives wrongly would
 make a sweep nobody reads. It reads only the removed lines of a changed file that is not a suite, by suite_names'
-rule, and gives the following; a caller leaves out the files whose statements are no one's to keep, such as
-another repository's tree a test reads:
+rule, or a copy, whose removed lines its source keeps, and gives the following; a caller leaves out the files whose
+statements are no one's to keep, such as another repository's tree a test reads:
 
-    path        a deleted or renamed file's old path, whole, when the diff names it on a `---` or `rename from`
-                line
+    path        a deleted or renamed file's old path, whole, as unified_diff reads it: from a `---` or
+                `rename from` line, or, for a file neither names, such as a deleted binary or empty file, its
+                `diff --git` line; a copy's source, which the change keeps, is none
     identifier  a top-level `def` or `class` a removed Python line opens, of a public name in more than one part (an
                 inner `_` or an inner capital, as `run_check` or `FileDiff`), so a removed `render` does not match
                 every sentence that says render, and only when no added line of the diff defines the name again at
@@ -33,9 +34,8 @@ name anywhere, and an exit code only where it says `exit <code>`, `exits <code>`
 (`review_config.py` does not name `config.py`). A changed file whose new text cannot be read gives no option
 and no word.
 
-Stated limits, each a form the sweep does not see: a deleted binary or empty file, for which git prints no `---`
-line, so unified_diff reads no path for it; a path unified_diff refuses, which its caller names instead; and a
-file name that is not UTF-8, which no text's line matches.
+Stated limits, each a form the sweep does not see: a path unified_diff refuses, which its caller names instead, and
+a file name that is not UTF-8, which no text's line matches.
 """
 
 from __future__ import annotations
@@ -184,7 +184,8 @@ def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | N
         if file.old is not None and file.old != file.new:
             add(PATH, file.old, file.path)
         name = file.path.rsplit("/", 1)[-1]
-        if is_suite_name(name) or not name.endswith(tuple(SUITE_EXTENSIONS)):
+        # A copy's removed lines are its source's, which the change keeps.
+        if file.copied_from is not None or is_suite_name(name) or not name.endswith(tuple(SUITE_EXTENSIONS)):
             continue
         python = file.path.endswith(".py")
         if python:

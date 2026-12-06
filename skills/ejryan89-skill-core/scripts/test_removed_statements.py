@@ -131,6 +131,27 @@ class ExtractionTests(unittest.TestCase):
             found(diff),
         )
 
+    def test_a_deleted_binary_or_empty_file_s_path_is_a_statement_though_git_writes_no_dash_line_for_it(self) -> None:
+        diff = (
+            "diff --git a/tools/empty.py b/tools/empty.py\ndeleted file mode 100644\nindex e69de29..0000000\n"
+            "diff --git a/docs/logo.png b/docs/logo.png\ndeleted file mode 100644\nindex 1234567..0000000\n"
+            "Binary files a/docs/logo.png and /dev/null differ\n"
+        )
+        self.assertEqual(
+            [("path", "tools/empty.py", "tools/empty.py"), ("path", "docs/logo.png", "docs/logo.png")], found(diff)
+        )
+
+    def test_a_copy_removes_nothing_its_source_keeps(self) -> None:
+        # The source stays, so neither its path nor a line the copy drops from it is gone from the repository.
+        diff = (
+            "diff --git a/tools/old_name.py b/tools/new_name.py\ncopy from tools/old_name.py\n"
+            "copy to tools/new_name.py\n"
+            "diff --git a/tools/sweep.py b/tools/sweep_copy.py\ncopy from tools/sweep.py\ncopy to tools/sweep_copy.py\n"
+            "--- a/tools/sweep.py\n+++ b/tools/sweep_copy.py\n@@ -1,4 +1,1 @@\n-def run_check(check):\n"
+            '-    parser.add_argument("--title-file")\n-    print("NOT_READY")\n+x = 1\n'
+        )
+        self.assertEqual([], found(diff))
+
     def test_a_suite_s_contents_are_left_out(self) -> None:
         diff = changed("tools/test_sweep.py", ['-    run("--dry-run")', "-def check_output_lines():"])
         self.assertEqual([], found(diff))
