@@ -1,0 +1,291 @@
+"""Regression suite for tools/private_scan.py, the release procedure's private-name scan.
+
+Each scan runs real git in a throwaway repository against fixture term lists only; no real private-term list is read.
+A recording client shows git never starts for a list the scan refuses, and a stub client gives git's failures.
+"""
+
+from __future__ import annotations
+
+import sys
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+from typing import override
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+from git_client import GitClient, GitError, GitResult
+from markdown_sections import find_fences
+
+from deployer import platform_support
+from tools import context_probe, private_scan
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+RELEASING = REPOSITORY_ROOT / "docs" / "releasing.md"
+MARK = b"\xef\xbb\xbf"
+# Fixture terms only: the tracked files hold the first and the third, and no list here is a real one.
+TRACKED = {"f.txt": "alpha beta\ngamma\n", "dir name/g.txt": "nothing here\n-dash term\n"}
+ALPHA = "HIT f.txt:1 alpha beta"
+UNSCANNED = private_scan.TREE_UNSCANNED
+BYTE_ORDER_MARK = (
+    "starts with a byte-order mark, which the scan would read as part of its first term; save it without one"
+)
+
+
+class RecordingClient(GitClient):
+    """A client that records each git command it runs, with its stdin, and runs it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[tuple[list[str], bytes | None]] = []
+
+    @override
+    def run(
+        self,
+        arguments: Sequence[str],
+        *,
+        directory: str | Path | None = None,
+        timeout: float | None = None,
+        input_bytes: bytes | None = None,
+        pattern: str | None = None,
+    ) -> GitResult:
+        self.calls.append((list(arguments), input_bytes))
+        return super().run(arguments, directory=directory, timeout=timeout, input_bytes=input_bytes, pattern=pattern)
+
+
+class AnsweringClient(GitClient):
+    """A client whose git answers every command with `result`, or raises `error`."""
+
+    def __init__(self, result: GitResult | None = None, error: GitError | None = None) -> None:
+        super().__init__()
+        self.result = result
+        self.error = error
+
+    @override
+    def run(
+        self,
+        arguments: Sequence[str],
+        *,
+        directory: str | Path | None = None,
+        timeout: float | None = None,
+        input_bytes: bytes | None = None,
+        pattern: str | None = None,
+    ) -> GitResult:
+        if self.error is not None:
+            raise self.error
+        assert self.result is not None
+        return self.result
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    folder = tmp_path / "repository"
+    folder.mkdir()
+    for name, text in TRACKED.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(text.encode("utf-8"))
+    client = GitClient()
+    client.output(["init", "-q", "."], directory=folder)
+    client.output(["add", "--", "."], directory=folder)
+    return folder
+
+
+def write_list(folder: Path, content: bytes) -> Path:
+    listed = folder / "terms.txt"
+    listed.write_bytes(content)
+    return listed
+
+
+def run(
+    listed: Path, repository: Path, capsys: pytest.CaptureFixture[str], client: GitClient | None = None
+) -> tuple[int, list[str]]:
+    code = private_scan.main(["--terms", str(listed)], repository, client or GitClient())
+    return code, capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"alpha\n", b"alpha\r\n", b"alpha\r", b"\nalpha\n\n", b"alpha", b"alpha \n", b"  alpha\n", b"\talpha\t\r\n"],
+    ids=["lf", "crlf", "cr", "blank-lines", "no-newline", "trailing-space", "leading-spaces", "tabs"],
+)
+def test_a_list_read_whole_finds_its_term(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], content: bytes
+) -> None:
+    assert run(write_list(tmp_path, content), repository, capsys) == (1, [ALPHA, "MATCHED"])
+
+
+def test_a_cr_only_list_reads_each_term(tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, found = run(write_list(tmp_path, b"alpha\rgamma\r"), repository, capsys)
+    assert (code, found) == (1, [ALPHA, "HIT f.txt:2 gamma", "MATCHED"])
+
+
+def test_a_term_is_matched_as_a_whole_word_ignoring_case_in_every_tracked_file(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, found = run(write_list(tmp_path, b"ALPH\nALPHA\n-dash\n"), repository, capsys)
+    assert (code, sorted(found)) == (1, sorted([ALPHA, "HIT dir name/g.txt:2 -dash term", "MATCHED"]))
+
+
+def test_a_term_in_a_tracked_binary_file_is_a_hit(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "image.bin").write_bytes(b"\x00\x01private-word\x00")
+    GitClient().output(["add", "--", "image.bin"], directory=repository)
+    assert run(write_list(tmp_path, b"private-word\n"), repository, capsys) == (1, ["HIT image.bin binary", "MATCHED"])
+
+
+def test_an_untracked_file_is_not_scanned(tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repository / "untracked.txt").write_text("delta\n", encoding="utf-8")
+    assert run(write_list(tmp_path, b"delta\n"), repository, capsys) == (0, ["CLEAN"])
+
+
+def test_the_terms_reach_git_on_its_stdin_and_never_its_command_line(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = RecordingClient()
+    assert run(write_list(tmp_path, b" alpha \r\nzeta\n"), repository, capsys, client)[0] == 1
+    [(arguments, stdin)] = client.calls
+    assert arguments == private_scan.GREP
+    assert stdin == b"alpha\nzeta\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (MARK + b"alpha\n", BYTE_ORDER_MARK),
+        (MARK, BYTE_ORDER_MARK),
+        (MARK + b"\r\n", BYTE_ORDER_MARK),
+        (b"", f"holds no term; {UNSCANNED}"),
+        (b"\n\n", f"holds no term; {UNSCANNED}"),
+        (b" \t\n", f"holds no term; {UNSCANNED}"),
+        (b"\r\r", f"holds no term; {UNSCANNED}"),
+        (b"\xff\xfe", "cannot be read: UnicodeDecodeError"),
+    ],
+    ids=["mark-term", "mark", "mark-crlf", "empty", "blank", "whitespace", "cr-only", "not-utf8"],
+)
+def test_a_list_the_scan_would_not_read_whole_is_refused_before_git_starts(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], content: bytes, reason: str
+) -> None:
+    listed = write_list(tmp_path, content)
+    client = RecordingClient()
+    assert run(listed, repository, capsys, client) == (1, [f"FAILED the private-term list at {listed} {reason}"])
+    assert client.calls == []
+
+
+def test_a_missing_list_is_refused_before_git_starts(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listed = tmp_path / "missing.txt"
+    client = RecordingClient()
+    assert run(listed, repository, capsys, client) == (1, [f"FAILED no private-term list at {listed}; {UNSCANNED}"])
+    assert client.calls == []
+
+
+def test_a_folder_in_the_lists_place_is_refused_before_git_starts(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listed = tmp_path / "folder"
+    listed.mkdir()
+    client = RecordingClient()
+    assert run(listed, repository, capsys, client) == (1, [f"FAILED the private-term list at {listed} is not a file"])
+    assert client.calls == []
+
+
+def test_a_list_that_cannot_be_read_names_its_path_and_the_class_alone(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed = write_list(tmp_path, b"alpha\n")
+
+    def failing(self: Path, *_arguments: object, **_options: object) -> str:
+        raise PermissionError(13, "Permission denied", "/qzvprivate/qzvlock")
+
+    monkeypatch.setattr(Path, "read_text", failing)
+    code, found = run(listed, repository, capsys)
+    assert (code, found) == (1, [f"FAILED the private-term list at {listed} cannot be read: PermissionError"])
+
+
+def test_the_default_list_is_the_probes(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert private_scan.DEFAULT_TERMS == context_probe.DEFAULT_TERMS
+    monkeypatch.setattr(private_scan, "DEFAULT_TERMS", write_list(tmp_path, b"gamma\n"))
+    assert private_scan.main([], repository, GitClient()) == 1
+    assert capsys.readouterr().out.splitlines() == ["HIT f.txt:2 gamma", "MATCHED"]
+
+
+def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscanned(tmp_path: Path) -> None:
+    for content in (MARK + b"alpha\n", b" \n"):
+        listed = write_list(tmp_path, content)
+        refusals = []
+        for unscanned in (context_probe.PROFILE_UNSCANNED, UNSCANNED):
+            with pytest.raises(context_probe.ProbeError) as raised:
+                context_probe.read_terms(listed, unscanned)
+            refusals.append(str(raised.value).removesuffix(unscanned))
+        assert refusals[0] == refusals[1]
+
+
+@pytest.mark.parametrize(
+    ("client", "line"),
+    [
+        (
+            AnsweringClient(GitResult(128, "", "fatal: not a git repository\n")),
+            "FAILED git grep failed: fatal: not a git repository",
+        ),
+        (AnsweringClient(GitResult(2, "", "")), "FAILED git grep failed: git grep failed with exit code 2"),
+        (
+            AnsweringClient(GitResult(1, "f.txt\x001\x00alpha\n", "")),
+            "FAILED git grep failed: git grep failed with exit code 1",
+        ),
+        (
+            AnsweringClient(error=GitError("git did not finish within 30 seconds", kind="timeout")),
+            "FAILED git grep could not run: git did not finish within 30 seconds",
+        ),
+        (
+            AnsweringClient(GitResult(0, "a path\nwith a break\x001\x00alpha\n", "")),
+            "FAILED git grep printed a line this cannot read: a path",
+        ),
+        (
+            AnsweringClient(GitResult(0, "f.txt\x00one\x00alpha\n", "")),
+            "FAILED git grep printed a line this cannot read: f.txt one alpha",
+        ),
+    ],
+    ids=["exit-128", "exit-2-silent", "no-match-with-output", "timeout", "path-with-break", "unread-line-number"],
+)
+def test_a_scan_that_cannot_finish_is_no_answer(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], client: GitClient, line: str
+) -> None:
+    assert run(write_list(tmp_path, b"alpha\n"), repository, capsys, client) == (1, [line])
+
+
+def test_a_usage_error_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        private_scan.main(["--unknown"])
+    assert raised.value.code == 2
+
+
+def test_the_entry_point_scans_its_own_checkout(tmp_path: Path) -> None:
+    # A term made here, so no tracked file holds it: this test's source names only its prefix.
+    term = f"qzv{uuid.uuid4().hex}"
+    listed = write_list(tmp_path, f"{term}\n".encode())
+    result = platform_support.run_tool(
+        [sys.executable, "-B", str(REPOSITORY_ROOT / "tools" / "private_scan.py"), "--terms", str(listed)],
+        timeout=120,
+    )
+    assert (result.returncode, result.output) == (0, "CLEAN\n")
+
+
+def test_the_release_procedure_runs_the_scan_as_one_command_line() -> None:
+    text = RELEASING.read_text(encoding="utf-8")
+    before_tagging = text.split("\n## Before tagging\n", 1)[1].split("\n## ", 1)[0]
+    step = before_tagging[before_tagging.index("**Private-name scan.**") :].split("\n4. ", 1)[0]
+    lines = step.splitlines()
+    fence = find_fences(lines)[0]
+    assert fence.closer is not None
+    assert [line.strip() for line in lines[fence.opener + 1 : fence.closer]] == [
+        "python -B tools/private_scan.py --terms '<list>'"
+    ]
+    for word in ("`CLEAN`", "`HIT`", "`MATCHED`", "`FAILED`", "context_probe.py"):
+        assert word in step

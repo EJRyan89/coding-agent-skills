@@ -103,9 +103,8 @@ def test_the_procedure_names_the_flags_the_builders_add_on_windows_and_on_an_old
     with mock.patch.object(runtime_canary, "CODEX_HAS_WINDOWS_SANDBOX", True):
         windows = runtime_canary.supplied("codex", runtime_canary.DEFAULT_CODEX_SANDBOX)
     assert f"`-c {windows[0]}`" in section
-    version = ".".join(map(str, COPILOT_SYNC_SESSION_VERSION))
     older = " ".join(copilot_local_session(BEFORE_SYNC_SESSION))
-    newer = " ".join(copilot_local_session(COPILOT_SYNC_SESSION_VERSION))
-    assert f"below {version}" in section
-    assert f"`{older}` in place of `{newer}`" in section
+    newer = copilot_local_session(COPILOT_SYNC_SESSION_VERSION)
+    flag = newer[0].split("=", 1)[0]
+    assert f"a Copilot CLI that does not yet know `{flag}`, pass `{older}` in place of `{' '.join(newer)}`" in section
     assert "tools/outside_review.py" in section

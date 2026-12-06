@@ -106,6 +106,8 @@ SCHEMA = 1
 DEFAULT_TERMS = Path("~/.coding-agent-skills/private-terms.txt")
 # The byte-order mark an editor may write at the start of a UTF-8 file, as the text decoded from it begins.
 BYTE_ORDER_MARK = "\ufeff"
+# What a missing list, or one with no term, stops: the probe's profile, which is never shown unscanned.
+PROFILE_UNSCANNED = "the profile is never shown without its scan"
 # The most folders the walk lists, so a vast tree still ends; past it the walk reports the folder it stopped at.
 WALK_LIMIT = 50_000
 # The most bytes of one rule source read for its lines, headings, and fences; its size is counted whole.
@@ -372,16 +374,18 @@ def allowlisted(profile: Mapping[str, Any]) -> None:
         raise ProbeError(f"the profile holds a value no allowlist names, at {', '.join(stray)}")
 
 
-def read_terms(path: Path) -> list[str]:
-    """The private terms, one a line, blank lines aside. A list that is missing or unreadable stops the run, and so
-    do a list holding no term, whose scan would check nothing; one that starts with a byte-order mark, which
-    `str.strip` keeps, so the mark would be read as part of the first term, or as a term of its own, and match
-    nothing, as the release procedure's scan would not match that term either; and anything but a regular file at
-    `path`, such as a folder or a FIFO, whose read would block until a writer came, refused by its kind before anything
-    opens it."""
+def read_terms(path: Path, unscanned: str) -> list[str]:
+    """The private terms, one a line at LF, CRLF, or CR, each without the whitespace around it, blank lines aside.
+    A list that is missing or unreadable stops the run, and so do a list holding no term, whose scan would check
+    nothing; one that starts with a byte-order mark, which `str.strip` keeps, so the mark would be read as part of the
+    first term, or as a term of its own, and match nothing, as `git grep -f` would read it too; and anything but a
+    regular file at `path`, such as a folder or a FIFO, whose read would block until a writer came, refused by its kind
+    before anything opens it. A missing list's refusal and one with no term's end with `unscanned`, what the caller
+    leaves undone without the scan, such as PROFILE_UNSCANNED. tools/private_scan.py reads the list through it too, so
+    the release procedure's scan and the probe read and refuse a list alike."""
     try:
         if not file_presence.is_present(path):
-            raise ProbeError(f"no private-term list at {path}; the profile is never shown without its scan")
+            raise ProbeError(f"no private-term list at {path}; {unscanned}")
         text = path.read_text(encoding="utf-8")
     except file_presence.NotAFile:
         raise ProbeError(f"the private-term list at {path} is not a file") from None
@@ -394,7 +398,7 @@ def read_terms(path: Path) -> list[str]:
         )
     terms = [term for term in (line.strip() for line in text_lines(text)) if term]
     if not terms:
-        raise ProbeError(f"the private-term list at {path} holds no term; the profile is never shown without its scan")
+        raise ProbeError(f"the private-term list at {path} holds no term; {unscanned}")
     return terms
 
 
@@ -402,7 +406,7 @@ def _term_pattern(terms: Sequence[str]) -> re.Pattern[str]:
     """One pattern matching any term as a whole word, ignoring case, as `git grep -i -w -F` does. No term stops the
     run: a scan that checked nothing would pass every profile as one that matched nothing."""
     if not terms:
-        raise ProbeError("no private term to scan the profile against; the profile is never shown without its scan")
+        raise ProbeError(f"no private term to scan the profile against; {PROFILE_UNSCANNED}")
     alternatives = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
     return re.compile(rf"(?<![0-9A-Za-z_])(?:{alternatives})(?![0-9A-Za-z_])", re.IGNORECASE)
 
@@ -870,7 +874,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def lines(arguments: argparse.Namespace, services: ProbeServices) -> Iterator[str]:
-    terms = read_terms((arguments.terms or DEFAULT_TERMS).expanduser())
+    terms = read_terms((arguments.terms or DEFAULT_TERMS).expanduser(), PROFILE_UNSCANNED)
     profile, hits = checked_profile(arguments.repository, terms, services)
     if hits:
         yield from (f"PRIVATE_TERM {hit}" for hit in hits)

@@ -105,6 +105,11 @@ def probed_repository(fixture: Fixture) -> None:
     (fixture.work / "terms.txt").write_text("absent-term\n", encoding="utf-8")
 
 
+def private_terms(fixture: Fixture) -> None:
+    """A private-term list naming a term no tracked file of the checkout copy holds, which private_scan scans."""
+    (fixture.work / "terms.txt").write_text("absent-term\n", encoding="utf-8")
+
+
 def hub(fixture: Fixture) -> None:
     """The work folder as a hub checkout of its own, which ignores the worktrees folder as this repository does."""
     fixture.repository({".gitignore": ".claude/worktrees/\n"})
@@ -265,6 +270,16 @@ DRIVERS: list[Driver] = [
         prepare=tagged_checkout,
         inputs=("{checkout}/.claude-plugin/marketplace.json",),
         not_run={STAT_RAISES: OPENED_ONLY},
+        git=True,
+        from_checkout=True,
+    ),
+    # The scan reads the list, then runs git grep over the checkout copy it lies in.
+    Driver(
+        "tools/private_scan.py",
+        "",
+        ("--terms", "{work}/terms.txt"),
+        prepare=private_terms,
+        inputs=("{work}/terms.txt",),
         git=True,
         from_checkout=True,
     ),

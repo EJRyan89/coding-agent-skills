@@ -388,8 +388,8 @@ def test_a_missing_term_list_stops_the_run_before_any_profile(planted: dict[str,
 
 
 # A byte-order mark is no whitespace to str.strip, so a list of a mark alone would hold one term, U+FEFF, that matches
-# nothing, and a mark before a term would leave that term unmatched, as the release procedure's scan would too. The
-# probe refuses such a list rather than read it as the release scan does not.
+# nothing, and a mark before a term would leave that term unmatched, as `git grep -f` would too. The probe refuses
+# such a list rather than read it, as tools/private_scan.py, the release procedure's scan, does through the same reader.
 @pytest.mark.parametrize(
     "data",
     [b"\xef\xbb\xbf", b"\xef\xbb\xbf\r\n", b"\xef\xbb\xbfpython\nqzvterm\n"],

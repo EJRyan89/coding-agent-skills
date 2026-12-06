@@ -14,7 +14,8 @@ runtime's version is given the version the installed runtime's `--version` print
 real run would start there.
 
 Each command line is checked twice. Each flag it passes is looked for in its runtime's help for the subcommand it
-starts, such as `codex exec --help`. Then it is started with no stdin, signed out, in a throwaway home that is a git
+starts, such as `codex exec --help`. Then it is started signed out, with a prompt on its stdin for the review host and
+the outside review, which read theirs there, and nothing for the rest, in a throwaway home that is a git
 repository of its own, as the real runs make the folder they start in, or in the review host's own workspace: its
 environment keeps only the variables a program needs to start, every home and configuration folder is inside the
 throwaway home, every request goes to a proxy nothing listens on, and Copilot CLI's auto-update is off. So no runtime
