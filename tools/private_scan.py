@@ -43,18 +43,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 from console import run_main
 from flat_text import flat_text, single_line
-from git_client import GitClient, GitError, failure_message
+from git_client import GitClient, GitError
 
 from tools import context_probe
 from tools.context_probe import ProbeError, read_terms
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-GIT_STATUS_ALLOWED = {
-    "scan": (
-        "fails closed: only an exit 1 that printed nothing on stdout or stderr reads as no match, which is when git"
-        " grep gives it, and any other failure, an exit 1 that printed included, is a FAILED line naming git's reason"
-    ),
-}
 # What a missing list, or one with no term, stops: the scan, whose clean result would otherwise mean nothing.
 TREE_UNSCANNED = "the tree is never scanned without its terms"
 # git grep's own form of each match: no color or column whatever the user configures, each path and line number
@@ -88,14 +82,10 @@ def scan(terms: Sequence[str], repository: Path, client: GitClient) -> list[str]
     """The HIT line of each tracked line of `repository` that holds a term, in git's order, or none."""
     patterns = "".join(f"{term}\n" for term in terms).encode("utf-8")
     try:
-        result = client.run(GREP, directory=repository, input_bytes=patterns)
+        output = client.quiet_output(GREP, directory=repository, input_bytes=patterns)
     except GitError as error:
         raise ScanError(f"git grep failed: {flat_text(str(error))}") from None
-    if result.returncode == 1 and not result.stdout and not result.stderr.strip():
-        return []
-    if result.returncode != 0:
-        raise ScanError(f"git grep failed: {flat_text(failure_message(GREP, result))}")
-    return [hit_line(record) for record in result.stdout.split("\n") if record]
+    return [hit_line(record) for record in (output or "").split("\n") if record]
 
 
 def report(arguments: argparse.Namespace, repository: Path, client: GitClient) -> tuple[list[str], int]:

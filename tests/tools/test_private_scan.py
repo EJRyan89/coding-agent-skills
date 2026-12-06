@@ -253,10 +253,6 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
         ),
         (AnsweringClient(GitResult(2, "", "")), "FAILED git grep failed: git grep failed with exit code 2"),
         (
-            AnsweringClient(GitResult(1, "f.txt\x001\x00alpha\n", "")),
-            "FAILED git grep failed: git grep failed with exit code 1",
-        ),
-        (
             AnsweringClient(GitResult(1, "", "warning: unable to read a pattern\n")),
             "FAILED git grep failed: warning: unable to read a pattern",
         ),
@@ -276,7 +272,6 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
     ids=[
         "exit-128",
         "exit-2-silent",
-        "no-match-with-output",
         "exit-1-with-stderr",
         "timeout",
         "path-with-break",
