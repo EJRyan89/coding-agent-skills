@@ -4869,9 +4869,9 @@ def imported_modules(
         return reads.imports[module]
     if not reads.under:
         for each in trees:
-            parts = (each.parent if each.name == "__init__.py" else each.with_suffix("")).parts
-            for index in range(len(parts) - 1):
-                reads.under.setdefault(parts[index], []).append((each, parts[index + 1 :]))
+            steps = (each.parent if each.name == "__init__.py" else each.with_suffix("")).parts
+            for index in range(len(steps) - 1):
+                reads.under.setdefault(steps[index], []).append((each, steps[index + 1 :]))
     found: set[Path] = set()
     for statement in module_imports(trees[module]):
         for dotted in {statement.module, *(target.removesuffix(".*") for _, target in statement.bindings)}:
