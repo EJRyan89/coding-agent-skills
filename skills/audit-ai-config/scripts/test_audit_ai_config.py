@@ -6025,7 +6025,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # Each code block's neighbours, and each setext underline's text, were once read anew for every block or
         # underline, so four times the lines took about sixteen times as long. A ratio, not a bound, since runners
         # differ in speed. The collector is paused while each run is timed, since its pauses grow faster than the
-        # input, and the small and large runs alternate, each the shortest of three, so a busy machine's slow moment
+        # input, and the small and large runs alternate, each the shortest of five, so a busy machine's slow stretch
         # does not decide it.
         shapes: dict[str, Callable[[int], str]] = {
             "fences between text": lambda lines: "```\n@a.md\n```\nt @b.md\n" * (lines // 4),
@@ -6055,7 +6055,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         for name, shape in shapes.items():
             with self.subTest(shape=name):
                 small, large = shape(1_000), shape(4_000)
-                runs = [(took(small), took(large)) for _ in range(3)]
+                runs = [(took(small), took(large)) for _ in range(5)]
                 self.assertLess(min(run[1] for run in runs), 8 * min(run[0] for run in runs))
 
     def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
