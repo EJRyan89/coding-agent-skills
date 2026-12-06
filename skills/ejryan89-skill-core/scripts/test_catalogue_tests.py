@@ -806,7 +806,7 @@ def test_a_method_of_a_class_python_can_put_in_no_order_is_refused(name: str) ->
 
 
 def test_a_class_python_can_put_in_no_order_is_refused_by_python_itself() -> None:
-    with pytest.raises(TypeError, match="method resolution order"):
+    with pytest.raises(TypeError, match=r"\(MRO\)"):
         exec(UNORDERED_SUITE, {})  # noqa: S102 - the fixture's own source, to show Python refuses its classes
 
 
