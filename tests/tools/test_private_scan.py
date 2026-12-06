@@ -29,7 +29,8 @@ MARK = b"\xef\xbb\xbf"
 # Fixture terms only: the tracked files hold the first and the third, and no list here is a real one.
 TRACKED = {"f.txt": "alpha beta\ngamma\n", "dir name/g.txt": "nothing here\n-dash term\n"}
 ALPHA = "HIT f.txt:1 alpha beta"
-UNSCANNED = private_scan.TREE_UNSCANNED
+# What a refusal says the scan leaves undone, written out rather than read from the module, so its wording is pinned.
+UNSCANNED = "the tree is never scanned without its terms"
 BYTE_ORDER_MARK = (
     "starts with a byte-order mark, which the scan would read as part of its first term; save it without one"
 )
@@ -268,6 +269,18 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
             AnsweringClient(GitResult(0, "f.txt\x00one\x00alpha\n", "")),
             "FAILED git grep printed a line this cannot read: f.txt one alpha",
         ),
+        (
+            AnsweringClient(GitResult(0, "a record that matches\n", "")),
+            "FAILED git grep printed a line this cannot read: a record that matches",
+        ),
+        (
+            AnsweringClient(GitResult(0, "Binary file f.bin matched\n", "")),
+            "FAILED git grep printed a line this cannot read: Binary file f.bin matched",
+        ),
+        (
+            AnsweringClient(GitResult(0, "x" * 300 + "\n", "")),
+            "FAILED git grep printed a line this cannot read: " + "x" * 200,
+        ),
     ],
     ids=[
         "exit-128",
@@ -276,12 +289,19 @@ def test_each_refusal_is_the_probes_for_the_same_list_but_what_it_leaves_unscann
         "timeout",
         "path-with-break",
         "unread-line-number",
+        "matches-without-binary-file",
+        "binary-file-without-matches",
+        "long-record-cut",
     ],
 )
 def test_a_scan_that_cannot_finish_is_no_answer(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], client: GitClient, line: str
 ) -> None:
     assert run(write_list(tmp_path, b"alpha\n"), repository, capsys, client) == (1, [line])
+
+
+def test_the_scan_reads_the_checkout_it_lies_in_unless_told_otherwise() -> None:
+    assert private_scan.REPOSITORY == REPOSITORY_ROOT
 
 
 def test_a_usage_error_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
