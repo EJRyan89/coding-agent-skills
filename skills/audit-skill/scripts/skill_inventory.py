@@ -278,7 +278,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import builtins
 import errno
 import fnmatch
 import os
@@ -845,8 +844,6 @@ EXIT_CALL_NAMES = frozenset(name.rpartition(".")[2] for name in exit_calls.EXIT_
 # The exit calls a name alone stands for as a builtin: exit, quit, and SystemExit, which a module or a class body
 # reads as the builtin until its own binding of the name runs.
 BUILTIN_EXITS = frozenset(name for name in exit_calls.EXIT_CALLS if "." not in name)
-# Python's builtins by name, which a star import of a module the scan cannot place is read as leaving as they are.
-BUILTIN_NAMES = frozenset(dir(builtins))
 # Each exit call a module holds, by the module and the attribute, as exit_calls' EXIT_CALLS names them: a getattr of
 # such a module given a name no literal spells may be one.
 MODULE_EXIT_CALLS = tuple(
@@ -3506,9 +3503,9 @@ class CallTargets:
         """What a dotted name whose first name no scope binds is, through each star import of the module's scope:
         what a module the scan reads binds by that name, nothing where it binds none and star-imports nothing, UNPLACED
         where it star-imports a module itself, NO_EXIT through a module of Python's own, and UNPLACED through any
-        other, a relative one included. A builtin's name is read as the builtin: a star import may rebind it, a stated
-        limit in exit_codes' docstring."""
-        if not self.names.stars or name in BUILTIN_NAMES:
+        other, a relative one included, which may rebind any name, a builtin exception's such as ValueError
+        included."""
+        if not self.names.stars:
             return NO_EXIT
         if (0, STAR, text) not in self.placements:
             placed: list[str] = []
@@ -4295,9 +4292,8 @@ def exit_codes(
     `node.parent.parent`; console.run_main called through its module, as `console.run_main(main)`, reads what `main`
     returns but not run_main's own 1 and 130, which python_facts adds only for a run_main imported by name; a call of a
     name before its function's own binding of it runs is read through that binding, though Python raises
-    UnboundLocalError there; a builtin's name, such as ValueError, a star import of a module the scan cannot place may
-    rebind is read as the builtin; and a cycle of imports Python cannot finish, as a module importing a name from one
-    that has not yet bound it, is read as though each module finished."""
+    UnboundLocalError there; and a cycle of imports Python cannot finish, as a module importing a name from one that
+    has not yet bound it, is read as though each module finished."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []

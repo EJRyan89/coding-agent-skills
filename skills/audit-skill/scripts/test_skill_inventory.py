@@ -7252,8 +7252,12 @@ def test_a_raise_of_a_class_an_import_names_from_a_module_the_scan_cannot_place_
 
 
 def classes_of(modules: dict[str, str]) -> skill_inventory.ClassLocate:
-    """A class locator over modules given by their dotted names and texts, each read as status_lines reads one."""
-    trees = {Path(f"/m/{dotted.replace('.', '/')}.py"): ast.parse(text) for dotted, text in modules.items()}
+    """A class locator over modules given by their dotted names and texts, each read as status_lines reads one, by
+    the path the runtime opens it at, as python_trees keys it, which on Windows takes the drive."""
+    trees = {
+        skill_inventory.opened_path(Path(f"/m/{dotted.replace('.', '/')}.py")): ast.parse(text)
+        for dotted, text in modules.items()
+    }
     return skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
 
 
@@ -7522,7 +7526,10 @@ def test_a_parameter_named_as_an_exit_call_or_its_module_called_as_one_is_unread
             id="a builtin exception",
         ),
         pytest.param(
-            {}, "from yaml import *\nraise ValueError('x')\n", ({0}, []), id="a builtin past a module not read"
+            {},
+            "from yaml import *\nraise ValueError('x')\n",
+            ({0}, [(2, "ValueError")]),
+            id="a builtin exception a module not read may rebind",
         ),
         pytest.param({}, "from json import *\nraise Usage(3)\n", ({0}, []), id="a module of Python's own"),
         pytest.param(
@@ -7593,7 +7600,7 @@ def test_a_module_read_inside_a_cycle_of_imports_reads_the_same_whichever_script
         "a": "from b import B\nclass A(SystemExit):\n    pass\n",
         "b": "from a import A\nclass B(A):\n    pass\n",
     }
-    trees = {Path(f"/m/{dotted}.py"): ast.parse(text) for dotted, text in modules.items()}
+    trees = {skill_inventory.opened_path(Path(f"/m/{dotted}.py")): ast.parse(text) for dotted, text in modules.items()}
     script = "from b import B\nraise B(3)\n"
     fresh = skill_inventory.python_facts(script, classes=classes_of(modules))
     reads = skill_inventory.ClassReads()
