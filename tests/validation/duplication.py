@@ -16,6 +16,7 @@ from pathlib import Path, PurePath
 
 import file_presence
 import whole_number
+from call_tables import PLAIN_FILE_OPENERS, TEXT_OPENERS
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within
 from python_checks import PATH_CONTAINMENT, claim_files, formatted_modules, sanctioned_problems
@@ -493,16 +494,18 @@ def _derives_name_grammar(
 
 
 def _reads_title_or_body(
-    node: ast.AST, members: frozenset[str], _imports_owner: bool, _name: str, _resolver: CallableResolver
+    node: ast.AST, members: frozenset[str], _imports_owner: bool, _name: str, resolver: CallableResolver
 ) -> bool:
-    """A pull request title or body file read with a codec of its own: read_text or open given an encoding other than
-    the owner's, on a path whose expression names a title or a body."""
+    """A pull request title or body file read with a codec of its own: read_text, or a call that opens a plain file by
+    name (the built-in open, io.open, or codecs.open, however imported), given an encoding other than the owner's, on a
+    path whose expression names a title or a body."""
     if not isinstance(node, ast.Call):
         return False
+    opener = resolver.name(node.func)
     if isinstance(node.func, ast.Attribute) and node.func.attr == "read_text":
         path, encoding = node.func.value, call_argument(node, 0, "encoding")
-    elif isinstance(node.func, ast.Name) and node.func.id == "open" and node.args:
-        path, encoding = node.args[0], call_argument(node, 2, "encoding")
+    elif opener in PLAIN_FILE_OPENERS and node.args and (position := TEXT_OPENERS[opener].encoding) is not None:
+        path, encoding = node.args[0], call_argument(node, position, "encoding")
     else:
         return False
     named = any(word in ast.unparse(path).casefold() for word in ("title", "body"))

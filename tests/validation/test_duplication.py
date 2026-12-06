@@ -891,6 +891,10 @@ class SharedFactPolicy(unittest.TestCase):
             'body = Path(body_file).read_text("utf-8")\n',
             'handle = open(title_path, "r", encoding="utf-8")\n',
             'handle = open(self.body, encoding="UTF-8-SIG")\n',
+            # Every opener of a plain file by name, however imported, with its encoding where that opener takes it.
+            'import codecs; handle = codecs.open(self.body, "r", "latin-1")\n',
+            'from io import open as iopen; handle = iopen(title_path, encoding="utf-8")\n',
+            'handle = open(self.body, "r", 1, "latin-1")\n',
         )
         for read in reads:
             with self.subTest(read=read):
@@ -902,6 +906,9 @@ class SharedFactPolicy(unittest.TestCase):
             'body = self.body.read_text(encoding="utf-8-sig")\n'
             'notes = notes_file.read_text(encoding="utf-8")\n'
             "raw = self.body.read_text()\n"
+            # The built-in open's third argument is its buffering, not its encoding.
+            'buffered = open(self.body, "r", 1, "utf-8-sig")\n'
+            'import codecs\ndecoded = codecs.open(self.body, "r", "utf-8-sig")\n'
         )
         self.assertEqual([], self.problems({support: typed}))
 

@@ -32,8 +32,10 @@ inherits, a method of a `Test` class or a TestCase that binds __test__ to a true
 included, or a method of a class whose lineage the suite alone does not settle, though pytest may collect each; a class
 Python refuses to define only for where `object` or a TestCase stands among its bases is read as ordered; and a
 test the suite defines and then rebinds or deletes (`test_x = None`, `del TestA`), decorates into something other
-than a function (`@property`, `@pytest.fixture`), or switches off by `__test__`, `__init__`, or `__new__` bound at
-module level, on the function, under an `if`, or by unpacking, is read as collected though pytest skips it.
+than a function (`@property`, `@pytest.fixture`), or switches off by `__test__` bound at module level or on the
+function, or by `__init__` or `__new__` bound at module level, on the function, under an `if`, or by unpacking, is read
+as collected though pytest skips it; and a `__test__` set on a class after its definition (`TestA.__test__ = False`,
+`setattr`), and a base whose name the suite rebinds after defining it, are read from the class's own definition.
 """
 
 from __future__ import annotations
