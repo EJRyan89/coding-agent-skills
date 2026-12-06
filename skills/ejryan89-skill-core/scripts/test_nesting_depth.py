@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import gc
 import sys
 import unittest
+import weakref
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,6 +47,23 @@ class DeeperTests(unittest.TestCase):
                 with self.assertRaises(Refused) as raised:
                     nesting_depth.deeper(depth, error)
                 self.assertIs(error, raised.exception)
+
+    def test_the_error_it_raises_is_freed_once_its_caller_lets_go_of_it_without_the_cyclic_collector(self) -> None:
+        # The check's frame held the error it raised, and the error's traceback held that frame, so each refusal kept
+        # every frame it passed through until the cyclic collector ran: a reader that refuses thousands of times
+        # while that collector is off, as a scaling test times it, held gigabytes.
+        collecting = gc.isenabled()
+        gc.disable()
+        try:
+            error = Refused("nested past the limit")
+            held = weakref.ref(error)
+            with contextlib.suppress(Refused):
+                nesting_depth.deeper(nesting_depth.DEPTH_LIMIT, error)
+            del error
+            self.assertIsNone(held())
+        finally:
+            if collecting:
+                gc.enable()
 
 
 class NestsPastTests(unittest.TestCase):
