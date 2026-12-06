@@ -842,6 +842,19 @@ class ConditionTests(unittest.TestCase):
         tested = {**files, "tests/test_b.py": "from b import helper, run_check\n"}
         self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition(tested, tested, extra=block))
 
+    def test_a_script_whose_block_holds_no_hunk_and_is_no_copy_is_never_read(self) -> None:
+        # A mode change or a binary modification changes no definition, so its head is never parsed: one ast cannot
+        # read gives no UNPARSED entry.
+        files = {"app/broken.py": "def x(:\n"}
+        blocks = {
+            "mode": "diff --git a/app/broken.py b/app/broken.py\nold mode 100644\nnew mode 100755\n",
+            "binary": "diff --git a/app/broken.py b/app/broken.py\nindex 1111111..2222222 100644\n"
+            "Binary files a/app/broken.py and b/app/broken.py differ\n",
+        }
+        for form, block in blocks.items():
+            with self.subTest(form=form):
+                self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition(files, files, extra=block))
+
     def test_a_copy_the_snapshot_leaves_out_is_named_as_read_only_in_its_hunks_or_not_at_all(self) -> None:
         # An excluded copy is never read from the snapshot, so its entry says its hunks hold only its changes against
         # its source, and a copy GitHub gave no patch for, which no hunk reads, is named rather than passed over.

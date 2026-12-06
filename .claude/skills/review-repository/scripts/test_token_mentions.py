@@ -296,6 +296,14 @@ class TokenMentionsTests(unittest.TestCase):
         self.assertEqual(f"COPIES {total} given={given}\nMENTIONS 0 given=0\n", stdout)
         self.assertTrue(written.endswith(f"OMITTED {total - given}\n"), written[-200:])
 
+    def test_entries_that_fill_the_file_bound_exactly_are_all_given(self) -> None:
+        first = "COPY " + "a" * 99 + "\n"
+        last = "COPY " + "b" * (token_mentions.MAX_FILE_BYTES - len(first) - len("COPY \n")) + "\n"
+        self.assertEqual((first + last, 0, 2), token_mentions.render([], [first, last]))
+        # One byte past the bound leaves the last entry out and counts it.
+        longer = last[:-1] + "b\n"
+        self.assertEqual((first + "OMITTED 1\n", 0, 1), token_mentions.render([], [first, longer]))
+
     def test_a_diff_that_mentions_no_token_closes_the_route_and_writes_nothing(self) -> None:
         status, stdout, written = self.run_condition(changed("tools/a.py", 1, ["+x = 1"]))
         self.assertEqual((1, "MENTIONS 0 given=0\n", ""), (status, stdout, written))
