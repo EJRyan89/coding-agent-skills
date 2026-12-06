@@ -8153,6 +8153,108 @@ def test_status_lines_read_a_call_of_a_function_of_a_package_named_as_one_of_pyt
     assert [line.split()[0] for line in lines] == ["EXIT_UNREAD"]
 
 
+THREE = "import sys\ndef three():\n    sys.exit(3)\ndef ok():\n    return 1\n"
+
+
+@pytest.mark.parametrize(
+    ("errs", "script", "read"),
+    [
+        pytest.param(
+            THREE + "def run(f):\n    f()\ndef go():\n    run(three)\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="passed to a function of its own",
+        ),
+        pytest.param(
+            THREE + "def get():\n    return three\n",
+            "import errs\nerrs.get()()\n",
+            ({0}, [(2, "errs.get")]),
+            id="returned",
+        ),
+        pytest.param(
+            THREE + "def go():\n    fs = [three]\n    fs[0]()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="kept in a display a function binds",
+        ),
+        pytest.param(
+            THREE + "class K:\n    f = staticmethod(three)\ndef go():\n    getattr(K, 'f')()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a class body's attribute, reached through getattr",
+        ),
+        pytest.param(
+            THREE + "class K:\n    pass\nK.f = staticmethod(three)\ndef go():\n    K.f()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="an attribute a module-level assignment binds",
+        ),
+        pytest.param(
+            THREE + "TABLE = {'a': three}\ndef go():\n    TABLE['a']()\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a module-level display, from a function",
+        ),
+        pytest.param(
+            THREE + "TABLE = {'a': three}\n",
+            "from errs import TABLE\nTABLE['a']()\n",
+            ({0}, [(2, "TABLE['a']")]),
+            id="a module-level display, imported",
+        ),
+        pytest.param(
+            "import sys\nTABLE = [sys.exit]\n",
+            "import errs\nerrs.TABLE[0](3)\n",
+            ({0}, [(2, "errs.TABLE[0]")]),
+            id="an exit call a module-level display holds",
+        ),
+        pytest.param(
+            "ERR = SystemExit(3)\ndef go():\n    raise ERR\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a module-level SystemExit raised",
+        ),
+        pytest.param(
+            "class E(SystemExit):\n    pass\nERR = E(3)\ndef go():\n    raise ERR\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a module-level instance of its own subclass raised",
+        ),
+        pytest.param(
+            THREE + "handler = three\ndef go():\n    handler()\n",
+            "import errs\nerrs.go()\n",
+            ({0, 3}, []),
+            id="a name bound to it and called, which the reader follows",
+        ),
+        pytest.param(
+            THREE + "def run(f):\n    f()\ndef go():\n    run(ok)\n",
+            "import errs\nerrs.go()\n",
+            ({0}, []),
+            id="a function that exits with nothing, passed on",
+        ),
+        pytest.param(
+            THREE + "TABLE = {'a': ok}\n",
+            "from errs import TABLE\nTABLE['a']()\n",
+            ({0}, []),
+            id="a module-level display of a function that exits with nothing",
+        ),
+        pytest.param(
+            THREE + "def go(f=three):\n    pass\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a default, which the function may call",
+        ),
+    ],
+)
+def test_an_imported_module_s_own_exit_kept_where_its_reader_does_not_follow_it_is_unread(
+    errs: str, script: str, read: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # A function of a module the scan reads that passes on, returns, or keeps one of its module's own functions or
+    # classes whose call exits, or raises or calls through a module-level value holding an exit, read as no exit,
+    # where the same code in the script itself reads its code.
+    facts = skill_inventory.python_facts(script, classes=classes_of({"errs": errs}))
+    assert (facts.codes, facts.unread) == read
+
+
 def module_names_of(text: str) -> dict[str, str] | None:
     """What each name a module binds is, read as the class locator reads a module the scan reads."""
     trees = {skill_inventory.opened_path(Path("/m/m.py")): ast.parse(text)}
@@ -8206,7 +8308,9 @@ def chained_modules(count: int) -> dict[Path, ast.Module]:
         trees[skill_inventory.opened_path(Path(f"/m/m{index}.py"))] = ast.parse(
             f"from m{index + 1} import f{index + 1}\ndef f{index}():\n    f{index + 1}()\n"
         )
-    trees[skill_inventory.opened_path(Path(f"/m/m{count}.py"))] = ast.parse("import sys\ndef f():\n    sys.exit(3)\n")
+    trees[skill_inventory.opened_path(Path(f"/m/m{count}.py"))] = ast.parse(
+        f"import sys\ndef f{count}():\n    sys.exit(3)\n"
+    )
     return trees
 
 
@@ -8215,6 +8319,9 @@ def test_the_exits_of_functions_a_chain_of_modules_holds_are_read_in_proportion_
         locate = skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
         return [locate(f"m{index}") for index in range(len(trees) - 1)]
 
+    first = read(chained_modules(40))[0]
+    assert first is not None
+    assert first["f0"] == skill_inventory.exited_status([3])
     assert_time_in_proportion(read, chained_modules(40), chained_modules(320), 8**1.5)
 
 

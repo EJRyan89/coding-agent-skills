@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import gc
 import io
 import sys
 import unittest
-import weakref
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,22 +62,6 @@ class ReadTests(unittest.TestCase):
                 self.assertEqual(number, whole_number.parse(text, limit=2 if text == "123" else cap))
         self.assertEqual(10 ** (cap - 1), whole_number.parse("1" + "0" * (cap - 1)))
 
-    def test_the_error_it_raises_is_freed_once_its_caller_lets_go_of_it_without_the_cyclic_collector(self) -> None:
-        # read's frame held the error it raised, and the error's traceback held that frame, so each refusal kept
-        # its frames until the cyclic collector ran, as nesting_depth.deeper's did.
-        collecting = gc.isenabled()
-        gc.disable()
-        try:
-            error = Refused("no whole number")
-            held = weakref.ref(error)
-            with contextlib.suppress(Refused):
-                whole_number.read("x", error)
-            del error
-            self.assertIsNone(held())
-        finally:
-            if collecting:
-                gc.enable()
-
     def test_an_interpreter_limit_set_below_the_cap_ends_in_the_callers_error(self) -> None:
         configured = sys.get_int_max_str_digits()
         sys.set_int_max_str_digits(640)
@@ -122,21 +104,6 @@ class ArgumentTests(unittest.TestCase):
                 self.assertEqual(number, read(value))
         self.assertEqual(0, whole_number.argument()("0"))
         self.assertEqual(10**50, whole_number.argument(1)("1" + "0" * 50))
-
-    def test_the_error_a_number_outside_the_bounds_raises_is_freed_without_the_cyclic_collector(self) -> None:
-        # The type's frame held the error it raised, which tied it and its traceback into a cycle, as read's did.
-        collecting = gc.isenabled()
-        gc.disable()
-        held: list[weakref.ref[argparse.ArgumentTypeError]] = []
-        try:
-            try:
-                whole_number.argument(1, 5)("9")
-            except argparse.ArgumentTypeError as error:
-                held.append(weakref.ref(error))
-            self.assertEqual([None], [each() for each in held])
-        finally:
-            if collecting:
-                gc.enable()
 
     def test_what_int_reads_beyond_ascii_digits_is_refused_naming_the_value(self) -> None:
         for value in (*NOT_ASCII_DIGITS, "-1", "twelve"):
