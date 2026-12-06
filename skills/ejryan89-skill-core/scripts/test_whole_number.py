@@ -127,12 +127,13 @@ class ArgumentTests(unittest.TestCase):
         # The type's frame held the error it raised, which tied it and its traceback into a cycle, as read's did.
         collecting = gc.isenabled()
         gc.disable()
+        held: list[weakref.ref[argparse.ArgumentTypeError]] = []
         try:
             try:
                 whole_number.argument(1, 5)("9")
             except argparse.ArgumentTypeError as error:
-                held = weakref.ref(error)
-            self.assertIsNone(held())
+                held.append(weakref.ref(error))
+            self.assertEqual([None], [each() for each in held])
         finally:
             if collecting:
                 gc.enable()
