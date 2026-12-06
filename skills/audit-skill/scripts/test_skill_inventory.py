@@ -7469,6 +7469,34 @@ def test_status_lines_read_a_raise_of_a_class_a_script_beside_it_defines(
 
 
 @pytest.mark.parametrize(
+    ("beside", "expected"),
+    [
+        pytest.param("scripts", ["EXIT_UNREAD"], id="a package beside the script"),
+        pytest.param("ejryan89-skill-core/scripts", ["EXIT_UNREAD"], id="a package beside ejryan89-skill-core's"),
+        pytest.param(None, ["EXIT_MISMATCH"], id="Python's own module"),
+    ],
+)
+def test_status_lines_read_a_raise_of_a_class_of_a_package_named_as_one_of_python_s_own_as_unread(
+    tmp_path: Path, beside: str | None, expected: list[str]
+) -> None:
+    # A package the scan does not read, in a folder Python searches before its own modules, was read as Python's own
+    # module, so a raise of a SystemExit subclass it holds read as no exit.
+    folder = tmp_path / "skills" / "demo"
+    (folder / "scripts").mkdir(parents=True)
+    core = tmp_path / "skills" / "ejryan89-skill-core" / "scripts"
+    core.mkdir(parents=True)
+    (core / "console.py").write_text("print('READY')\n", encoding="utf-8")
+    (folder / "SKILL.md").write_text(IMPORTED_EXIT_SKILL.replace("{code}", "3"), encoding="utf-8")
+    if beside is not None:
+        package = (folder.parent if beside.startswith("ejryan89") else folder) / beside / "json"
+        package.mkdir()
+        (package / "__init__.py").write_text("class Usage(SystemExit):\n    pass\n", encoding="utf-8")
+    (folder / "scripts" / "demo.py").write_text("from json import Usage\nraise Usage(3)\n", encoding="utf-8")
+    lines = skill_inventory.status_lines(folder)
+    assert [line.split()[0] for line in lines] == expected
+
+
+@pytest.mark.parametrize(
     ("script", "read"),
     [
         pytest.param(
@@ -7733,6 +7761,54 @@ def test_modules_that_import_the_name_of_the_folder_above_them_are_read_in_propo
 
     assert read(modules(2))[0] == {"Thing": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT}
     assert_time_in_proportion(read, modules(40), modules(320), 8**1.5)
+
+
+def package_importers(count: int) -> dict[Path, ast.Module]:
+    """Modules of a package that each import the package by its name, beside a script."""
+    trees = {skill_inventory.opened_path(Path("/m/script.py")): ast.parse("")}
+    for index in range(count):
+        trees[skill_inventory.opened_path(Path(f"/m/d0/m{index}.py"))] = ast.parse(
+            f"import d0\nfrom d0 import Thing\nclass C{index}(SystemExit):\n    pass\n"
+        )
+    return trees
+
+
+def importers_of_a_package(count: int) -> dict[Path, ast.Module]:
+    """Modules that each import a package of as many modules, and subclass a class one of them holds."""
+    trees: dict[Path, ast.Module] = {}
+    for index in range(count):
+        trees[skill_inventory.opened_path(Path(f"/m/pkg/s{index}.py"))] = ast.parse(
+            f"class S{index}(SystemExit):\n    pass\n"
+        )
+        trees[skill_inventory.opened_path(Path(f"/m/m{index}.py"))] = ast.parse(
+            f"import pkg\nclass C{index}(pkg.s{index}.S{index}):\n    pass\n"
+        )
+    return trees
+
+
+@pytest.mark.parametrize(
+    ("modules", "named", "first"),
+    [
+        pytest.param(
+            package_importers,
+            "d0.m",
+            {"Thing": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT},
+            id="a package's own modules",
+        ),
+        pytest.param(importers_of_a_package, "m", {"C0": skill_inventory.PLAIN_EXIT}, id="modules beside the package"),
+    ],
+)
+def test_modules_that_import_a_package_are_read_in_proportion_to_them(
+    modules: Callable[[int], dict[Path, ast.Module]], named: str, first: dict[str, str]
+) -> None:
+    # Each module importing a package read every module below it as one it imports, so modules that each import a
+    # package of as many modules were read in proportion to the square of the modules.
+    def read(trees: dict[Path, ast.Module]) -> list[dict[str, str] | None]:
+        locate = skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
+        return [locate(f"{named}{index}") for index in range(sum(1 for each in trees if each.stem.startswith("m")))]
+
+    assert {name: status for name, status in (read(modules(2))[0] or {}).items() if name in first} == first
+    assert_time_in_proportion(read, modules(100), modules(800), 8**1.5)
 
 
 def test_each_module_of_a_cycle_of_imports_is_read_once_a_scan() -> None:

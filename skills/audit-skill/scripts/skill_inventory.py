@@ -3559,9 +3559,10 @@ class CallTargets:
         part of it `classes` finds is the module, and the name after it what the module holds; an attribute of
         that, such as a method, is NO_EXIT when the name it is an attribute of is a function or a value that is no
         exit, and UNPLACED when it is a class, whose attribute may be a class it holds, or may be anything else. A
-        name no leading part of which `classes` finds is NO_EXIT in a module of Python's own, unless the scan finds a
-        module of the scripts by its first part, which Python finds first, and UNPLACED anywhere else, a module the
-        scan finds named alone, as `import code` gives, among them, since an attribute of it may be a class."""
+        name no leading part of which `classes` finds is NO_EXIT in a module of Python's own, unless `classes` finds
+        something by its first part, a module of the scripts or a package beside them the scan does not read, which
+        Python finds first, and UNPLACED anywhere else, a module the scan finds named alone, as `import code` gives,
+        among them, since an attribute of it may be a class."""
         if dotted in self.placed:
             return self.placed[dotted]
         parts = dotted.split(".")
@@ -4327,7 +4328,10 @@ def exit_codes(
     module, as `builtins.exit = print`, is read as the builtin; and an exit a module runs when it is imported is read
     in that module, not in each script that imports it. A module of a cycle of imports reads each module of its cycle
     as withheld, holding UNPLACED by every name, as read_modules reads a cycle, so a class it names from one, and a
-    class below that, is unread, a module named as one of Python's own among them."""
+    class below that, is unread, a module named as one of Python's own among them. A module below a folder named as one
+    of Python's own, as `os/path.py`, or a module so named, as `os.py`, is read as the scan's, though Python finds its
+    own `os`, which it imports before the script runs, or a package of its own, as `json`, where the folder holds no
+    `__init__.py`, first."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []
@@ -4775,17 +4779,28 @@ def module_path[T](path: Path, folders: list[Path], modules: dict[Path, T], dott
     return None
 
 
+# A module the class locator reads, or the modules below a dotted name as module_path finds them from a folder, as one
+# node of the import graph, so the modules that each import one package join its modules through it once.
+type ImportNode = Path | tuple[Path, str]
+
+
 @dataclass
 class ClassReads:
     """What class_locator has read, shared by every script of one scan, over the scan's one set of trees and folders:
-    each module's names, by its path; the modules each module may import, as `imported_modules` reads them; what
-    module_path finds by each folder a script is in and each dotted name; and each tree's path below a folder that
-    holds a tree, with the dotted name of what it is below that folder, by each leading part of that name."""
+    each module's names, by its path; the nodes each module may import, as `imported_modules` reads them; what
+    module_path finds by each folder a script is in and each dotted name; each tree's path below a folder that holds a
+    tree, with the dotted name of what it is below that folder, by each leading part of that name; the modules below
+    each dotted name module_path finds from each folder, and those of them `read_modules` has finished; and
+    `packages`, what `status_lines` lists beside each script that is not a file, each a folder a package of its name
+    may be."""
 
     found: dict[Path, dict[str, str]] = field(default_factory=dict)
-    imports: dict[Path, frozenset[Path]] = field(default_factory=dict)
+    imports: dict[Path, frozenset[ImportNode]] = field(default_factory=dict)
     paths: dict[tuple[Path, str], Path | None] = field(default_factory=dict)
     under: dict[str, list[tuple[Path, tuple[str, ...]]]] | None = None
+    below: dict[tuple[Path, str], frozenset[Path]] = field(default_factory=dict)
+    finished: set[tuple[Path, str]] = field(default_factory=set)
+    packages: frozenset[Path] = frozenset()
 
 
 def located(
@@ -4798,21 +4813,38 @@ def located(
     return reads.paths[key]
 
 
+def unfound(path: Path, folders: list[Path], reads: ClassReads, dotted: str) -> dict[str, str] | None:
+    """What a module module_path does not find holds: UNPLACED by every name when its first part is named as one of
+    Python's own and a folder module_path searches holds something of that name the scan does not read, such as a
+    package, which Python finds before its own module; otherwise nothing, read as not found."""
+    first = dotted.partition(".")[0]
+    if first in STANDARD_MODULES and any(folder / first in reads.packages for folder in (path.parent, *folders)):
+        return {STAR: UNPLACED}
+    return None
+
+
 def class_locator(path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> ClassLocate:
     """Find what each module-level name of a module a script at `path` imports is, as CallTargets' module_names
     reads it, among the scripts the audit read, found as module_locator finds a module, read as `read_modules` reads
     it and kept in `reads` for every script, so each module is read once a scan and reads the same whichever script
-    the scan reads first."""
+    the scan reads first; one it does not find is read as `unfound` reads it."""
 
     def locate(dotted: str) -> dict[str, str] | None:
         found = located(path, folders, trees, reads, dotted)
         if found is None:
-            return None
+            return unfound(path, folders, reads, dotted)
         if found not in reads.found:
             read_modules(found, folders, trees, reads)
         return reads.found[found]
 
     return locate
+
+
+def import_edges(
+    node: ImportNode, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads
+) -> frozenset[ImportNode]:
+    """The nodes the import graph leads to from one: what a module may import, or the modules below a dotted name."""
+    return reads.below[node] if isinstance(node, tuple) else imported_modules(node, folders, trees, reads)
 
 
 def read_modules(start: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads) -> None:
@@ -4821,67 +4853,87 @@ def read_modules(start: Path, folders: list[Path], trees: dict[Path, ast.Module]
     own, so a chain of imports of any length takes no recursion, finishes each cycle of imports after every module it
     imports from outside it; each module of a cycle, or a module alone, is then read once, with each module of its
     cycle, itself included, and each module it was not read as importing as withheld, holding UNPLACED by every name,
-    as `kept_locator` reads it, and every other module it imports as kept."""
-    number: dict[Path, int] = {start: 0}
-    low = {start: 0}
-    stack = [start]
-    place = {start: 0}  # each module on the stack, whose cycle is not yet whole, by its place there
-    walk = [(start, iter(imported_modules(start, folders, trees, reads)))]
+    as `kept_locator` reads it, and every other module it imports, directly or below a name it imports, as kept."""
+    number: dict[ImportNode, int] = {start: 0}
+    low: dict[ImportNode, int] = {start: 0}
+    stack: list[ImportNode] = [start]
+    place: dict[ImportNode, int] = {
+        start: 0
+    }  # each node on the stack, whose cycle is not yet whole, by its place there
+    walk: list[tuple[ImportNode, Iterator[ImportNode]]] = [(start, iter(import_edges(start, folders, trees, reads)))]
     while walk:
-        module, imported = walk[-1]
-        for each in imported:
-            if each in reads.found:
+        node, edges = walk[-1]
+        for each in edges:
+            if each in reads.finished if isinstance(each, tuple) else each in reads.found:
                 continue
             if each not in number:
                 number[each] = low[each] = len(number)
                 place[each] = len(stack)
                 stack.append(each)
-                walk.append((each, iter(imported_modules(each, folders, trees, reads))))
+                walk.append((each, iter(import_edges(each, folders, trees, reads))))
                 break
             if each in place:
-                low[module] = min(low[module], number[each])
+                low[node] = min(low[node], number[each])
         else:
             walk.pop()
             if walk:
-                low[walk[-1][0]] = min(low[walk[-1][0]], low[module])
-            if low[module] == number[module]:  # the first module of its cycle the walk met: the cycle is whole
-                cycle = stack[place[module] :]
-                del stack[place[module] :]
+                low[walk[-1][0]] = min(low[walk[-1][0]], low[node])
+            if low[node] == number[node]:  # the first node of its cycle the walk met: the cycle is whole
+                cycle = frozenset(stack[place[node] :])
+                del stack[place[node] :]
                 for member in cycle:
                     del place[member]
-                for member in cycle:
-                    kept = reads.imports[member].difference(cycle)
-                    locate = kept_locator(member, folders, trees, reads, kept)
-                    reads.found[member] = CallTargets(trees[member], locate).module_names()
+                read_cycle(cycle, folders, trees, reads)
+
+
+def read_cycle(
+    cycle: frozenset[ImportNode], folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads
+) -> None:
+    """Read and keep each module of a whole cycle of the import graph, each module it imports from outside the cycle,
+    directly or below a name, kept already, and mark each name's modules of the cycle finished."""
+    for member in cycle:
+        if isinstance(member, tuple):
+            reads.finished.add(member)
+            continue
+        imports = reads.imports[member]
+        direct = frozenset(each for each in imports if not isinstance(each, tuple))
+        through = [reads.below[each] for each in imports if isinstance(each, tuple)]
+
+        def kept(found: Path, direct: frozenset[ImportNode] = direct, through: list[frozenset[Path]] = through) -> bool:
+            return found not in cycle and (found in direct or any(found in below for below in through))
+
+        locate = kept_locator(member, folders, trees, reads, kept)
+        reads.found[member] = CallTargets(trees[member], locate).module_names()
 
 
 def kept_locator(
-    path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads, kept: frozenset[Path]
+    path: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads, kept: Callable[[Path], bool]
 ) -> ClassLocate:
     """Find, for a module `read_modules` reads, what each module it asks for holds, as class_locator does, among the
-    modules `kept` names alone, which `reads` already holds: any other module the scan finds, one of its own cycle of
-    imports among them, holds UNPLACED by every name and through a star import, and one it does not find is not
-    found."""
+    modules `kept` keeps alone, which `reads` already holds: any other module the scan finds, one of its own cycle of
+    imports among them, holds UNPLACED by every name and through a star import, and one it does not find is read as
+    `unfound` reads it."""
 
     def locate(dotted: str) -> dict[str, str] | None:
         found = located(path, folders, trees, reads, dotted)
         if found is None:
-            return None
-        return reads.found[found] if found in kept else {STAR: UNPLACED}
+            return unfound(path, folders, reads, dotted)
+        return reads.found[found] if kept(found) else {STAR: UNPLACED}
 
     return locate
 
 
 def imported_modules(
     module: Path, folders: list[Path], trees: dict[Path, ast.Module], reads: ClassReads
-) -> frozenset[Path]:
-    """Each of `trees` that CallTargets reading the module at `module` may ask its class locator for, kept in `reads`:
-    for each dotted name an absolute import names or binds, anywhere in the module, a module a star import names
-    among them, the module each of its leading parts names, and each module below the whole name, at any remove,
-    each as module_path finds it, since an attribute of what an import binds, as `errs.sub.Usage`, may name a module
-    below it. A module below the name is one of `trees` below a folder that holds one of `trees`, as the folders
-    module_path searches each hold the module it is asked from or one of ejryan89-skill-core's, whose dotted name
-    below that folder starts with the whole name."""
+) -> frozenset[ImportNode]:
+    """Each node of the import graph CallTargets reading the module at `module` may ask its class locator for, kept in
+    `reads`: for each dotted name an absolute import names or binds, anywhere in the module, a module a star import
+    names among them, the module each of its leading parts names, as module_path finds it, and the modules below the
+    whole name, at any remove, as one node of the folder the module is in and that name, since an attribute of what an
+    import binds, as `errs.sub.Usage`, may name a module below it. A module below the name is one of `trees` below a
+    folder that holds one of `trees`, as the folders module_path searches each hold the module it is asked from or one
+    of ejryan89-skill-core's, whose dotted name below that folder starts with the whole name, as module_path finds it
+    from the module's folder, read once a folder and name a scan."""
     if module in reads.imports:
         return reads.imports[module]
     if reads.under is None:
@@ -4894,13 +4946,22 @@ def imported_modules(
                     below = steps[index + 1 :]
                     for cut in range(1, len(below)):
                         reads.under.setdefault(".".join(below[:cut]), []).append((each, below[cut:]))
-    found: set[Path] = set()
+    found: set[ImportNode] = set()
     for statement in module_imports(trees[module]):
         for dotted in {statement.module, *(target.removesuffix(".*") for _, target in statement.bindings)}:
             parts = dotted.split(".")
-            names = [".".join(parts[:index]) for index in range(1, len(parts) + 1)]
-            names += [".".join((dotted, *below)) for _, below in reads.under.get(dotted, [])]
-            found.update(each for each in (located(module, folders, trees, reads, name) for name in names) if each)
+            leading = (
+                located(module, folders, trees, reads, ".".join(parts[:index])) for index in range(1, len(parts) + 1)
+            )
+            found.update(each for each in leading if each)
+            key = (module.parent, dotted)
+            if key not in reads.below:
+                names = (".".join((dotted, *below)) for _, below in reads.under.get(dotted, []))
+                reads.below[key] = frozenset(
+                    each for each in (located(module, folders, trees, reads, name) for name in names) if each
+                )
+            if reads.below[key]:
+                found.add(key)
     reads.imports[module] = frozenset(found)
     return reads.imports[module]
 
@@ -4933,23 +4994,35 @@ def is_script_name(path: Path) -> bool:
     return path.suffix.casefold() in STATUS_SCRIPT_SUFFIXES and not is_suite_name(path.name)
 
 
-def skill_scripts(skill: Path, folder: Path) -> list[Path]:
+def skill_scripts(skill: Path, folder: Path, packages: set[Path] | None = None) -> list[Path]:
     """The scripts of `folder`, a folder of the skill folder `skill` as it names it, resolved, through a reader bound to
-    the skill folder: a folder, or a script, that is a link leading out of it is passed over, as the walk passes one."""
+    the skill folder: a folder, or a script, that is a link leading out of it is passed over, as the walk passes one.
+    Each other entry the reader does not read as a file is added to `packages`, when given, by its name in the folder
+    resolved, as a package of its name may be."""
     reader = TreeReader(skill)
     if leads_out(reader, folder) or not reader.folder(folder):
         return []
-    return [
-        opened_path(path) for path in reader.listing(folder) if is_script_name(path) and is_listed_file(reader, path)
-    ]
+    scripts = []
+    for path in reader.listing(folder):
+        if is_script_name(path) and is_listed_file(reader, path):
+            scripts.append(opened_path(path))
+        elif packages is not None and not is_listed_file(reader, path):
+            packages.add(opened_path(folder) / path.name)
+    return scripts
 
 
-def outside_scripts(folder: Path) -> list[Path]:
+def outside_scripts(folder: Path, packages: set[Path] | None = None) -> list[Path]:
     """`skill_scripts` of a folder outside the examined skill, which the status lines read by design, as
-    TREE_READ_ALLOWED states, following its links."""
+    TREE_READ_ALLOWED states, following its links, adding each entry that is not a file to `packages` as it does."""
     if not is_directory(folder):
         return []
-    return [opened_path(path) for path in listed(folder) if is_script_name(path) and is_outside_file(path)]
+    scripts = []
+    for path in listed(folder):
+        if is_script_name(path) and is_outside_file(path):
+            scripts.append(opened_path(path))
+        elif packages is not None and not is_outside_file(path):
+            packages.add(opened_path(folder) / path.name)
+    return scripts
 
 
 def passed_over(skill: Path, script: Path) -> bool:
@@ -4971,12 +5044,13 @@ def in_skill(skill: Path, path: Path) -> Path | None:
     return skill.joinpath(*path.parts[len(root.parts) :]) if within(path, root) else None
 
 
-def scripts_beside(skill: Path, folder: Path) -> list[Path]:
+def scripts_beside(skill: Path, folder: Path, packages: set[Path] | None = None) -> list[Path]:
     """The scripts of `folder`, resolved: those of a folder of the skill through its reader (`skill_scripts`), and
     those of one outside it, beside a script a command runs from the repository root or another skill, or
-    ejryan89-skill-core's, as the outside read it is by design (`outside_scripts`)."""
+    ejryan89-skill-core's, as the outside read it is by design (`outside_scripts`), adding each entry that is not a
+    file to `packages` as they do."""
     inside = in_skill(skill, opened_path(folder))
-    return skill_scripts(skill, inside) if inside is not None else outside_scripts(folder)
+    return skill_scripts(skill, inside, packages) if inside is not None else outside_scripts(folder, packages)
 
 
 def named_bytes(skill: Path, path: Path) -> bytes:
@@ -5111,15 +5185,17 @@ def status_lines(folder: Path) -> list[str]:
     root = repository_root(folder)
     bodies = [lines[body_start(lines) :] for _, lines in markdown]
     commands, missing = command_scripts(folder, root, markdown)
-    own = skill_scripts(folder, folder / "scripts")
+    packages: set[Path] = set()  # what each folder of the scripts holds that is not a file, as a package may be
+    own = skill_scripts(folder, folder / "scripts", packages)
     if not own and not commands:
         return missing
     cores = [
         folder.parent / "ejryan89-skill-core" / "scripts",
         *([root / "skills" / "ejryan89-skill-core" / "scripts"] if root else []),
     ]
-    reading = [*own, *commands, *(path for command in commands for path in scripts_beside(folder, command.parent))]
-    reading += [path for core in cores for path in scripts_beside(folder, core)]
+    reading = [*own, *commands]
+    reading += [path for command in commands for path in scripts_beside(folder, command.parent, packages)]
+    reading += [path for core in cores for path in scripts_beside(folder, core, packages)]
     skills_roots = {opened_path(folder).parent, *((root / "skills", root / ".claude" / "skills") if root else ())}
     runs = [
         path
@@ -5132,7 +5208,7 @@ def status_lines(folder: Path) -> list[str]:
     texts = {path: script_text(folder, path) for path in dict.fromkeys(reading)}
     trees = python_trees(texts)
     modules = python_constants(trees)
-    classes = ClassReads()
+    classes = ClassReads(packages=frozenset(packages))
     for path, text in texts.items():
         found = script_facts(
             path, text, module_locator(path, cores, modules), class_locator(path, cores, trees, classes)
