@@ -7538,8 +7538,8 @@ def test_a_parameter_named_as_an_exit_call_or_its_module_called_as_one_is_unread
         pytest.param(
             {},
             "class E(SystemExit):\n    pass\nfrom yaml import *\nraise E(3)\n",
-            ({0}, [(4, "E")]),
-            id="a class of the script's own a star import may rebind",
+            ({0}, [(4, "E"), (1, "SystemExit")]),
+            id="a class of the script's own a star import may rebind, and its base",
         ),
         pytest.param(
             {"errors": "class Usage(SystemExit):\n    pass\nfrom inner import *\n", "inner": "VALUE = 1\n"},
