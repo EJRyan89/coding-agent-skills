@@ -389,10 +389,13 @@ class ConditionTests(unittest.TestCase):
         # The source stays, so a document naming it has not drifted: no statement names it, and no passage calls the
         # copy a rename, whether or not GitHub gives the copy a patch.
         self.document("docs/guide.md", "Run `python -B tools/old_name.py` first.\n")
+        copy = (
+            "diff --git a/tools/old_name.py b/tools/new_name.py\n"
+            "copy from tools/old_name.py\ncopy to tools/new_name.py\n"
+        )
         for diff in (
-            "diff --git a/tools/old_name.py b/tools/new_name.py\ncopy from tools/old_name.py\ncopy to tools/new_name.py\n",
-            "diff --git a/tools/old_name.py b/tools/new_name.py\ncopy from tools/old_name.py\ncopy to tools/new_name.py\n"
-            "--- a/tools/old_name.py\n+++ b/tools/new_name.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+            copy,
+            copy + "--- a/tools/old_name.py\n+++ b/tools/new_name.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n",
         ):
             with self.subTest(diff=diff):
                 self.assertEqual(
