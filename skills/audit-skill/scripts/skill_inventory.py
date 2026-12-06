@@ -3706,12 +3706,16 @@ class CallTargets:
 
     def follows(self, node: ast.expr) -> bool:
         """Whether CallTargets reads more into a reference than its text: one whose first name an assignment binds
-        where it is read, one of `exit_classes`, or a name an import gives that `placement` reads as a SystemExit
-        subclass, or as a function or a class whose call may exit."""
+        where it is read, one of `exit_classes`, a name an import gives that `placement` reads as a SystemExit
+        subclass, or as a function or a class whose call may exit, or one an import gives as an exit call or a print
+        under a name of its own, as `from sys import exit as stop` binds `stop`."""
         root = dotted_root(node)
         key = None if root is None else self.key(root)
         return (
-            (key is not None and key in self.bound) or self.exit_class(node) is not None or self.exits_when_called(node)
+            (key is not None and key in self.bound)
+            or self.exit_class(node) is not None
+            or self.exits_when_called(node)
+            or any(name in exit_calls.EXIT_CALLS or name in PRINT_REFERENCES for name in self.resolved(node))
         )
 
     def exits_when_called(self, node: ast.expr) -> bool:
