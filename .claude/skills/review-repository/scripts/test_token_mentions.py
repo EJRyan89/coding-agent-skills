@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -237,6 +238,40 @@ class TokenMentionsTests(unittest.TestCase):
             'MENTION "docs/ci.md":3 names GH_TOKEN (added lines 3-3)\nTEXT "Set GH_TOKEN in the job."\n',
             written,
         )
+
+    def test_a_copy_the_snapshot_leaves_out_is_named_as_one_no_line_of_which_can_be_read(self) -> None:
+        # The reviewer is sent to read a copy under SOURCE_ROOT, which holds no file the snapshot leaves out, such as
+        # every path under .claude/, so the COPY line names the exclusion and its reason instead.
+        excluded = {".claude/docs/b.md": "agent-instruction", "docs/big.md": "file-size-limit"}
+        (self.root / "source-snapshot.json").write_text(json.dumps({"excluded_paths": excluded}), encoding="utf-8")
+        unpatched = (
+            "diff --git a/.claude/docs/a.md b/.claude/docs/b.md\nsimilarity index 100%\n"
+            "copy from .claude/docs/a.md\ncopy to .claude/docs/b.md\n"
+        )
+        patched = (
+            "diff --git a/docs/a.md b/docs/big.md\ncopy from docs/a.md\ncopy to docs/big.md\n--- a/docs/a.md\n"
+            "+++ b/docs/big.md\n@@ -1,1 +1,1 @@\n-Old.\n+New.\n"
+        )
+        status, stdout, written = self.run_condition(unpatched + patched)
+        self.assertEqual((0, "COPIES 2 given=2\nMENTIONS 0 given=0\n"), (status, stdout))
+        self.assertEqual(
+            'COPY ".claude/docs/b.md" copied from ".claude/docs/a.md": the diff gives no patch for it, and the '
+            "snapshot leaves it out (agent-instruction), so no line of it can be read\n"
+            'COPY "docs/big.md" copied from "docs/a.md": its hunks hold only its changes against the source, and the '
+            "snapshot leaves it out (file-size-limit), so no line it keeps can be read\n",
+            written,
+        )
+
+    def test_a_copy_with_a_snapshot_manifest_that_cannot_be_read_fails_the_review(self) -> None:
+        # An exclusion is never assumed: a copy whose snapshot records its exclusions unreadably fails the review
+        # rather than sending the reviewer to a file that may not be there.
+        (self.root / "source-snapshot.json").write_text("{not json", encoding="utf-8")
+        copy = "diff --git a/docs/a.md b/docs/b.md\nsimilarity index 100%\ncopy from docs/a.md\ncopy to docs/b.md\n"
+        status, stdout, written = self.run_condition(copy)
+        self.assertEqual((2, ""), (status, written))
+        self.assertTrue(stdout.startswith("FAILED MissingEvidence: the snapshot's source-snapshot.json "), stdout)
+        # A diff with no copy reads nothing of the snapshot, so the same manifest closes the route as before.
+        self.assertEqual((1, "MENTIONS 0 given=0\n", ""), self.run_condition(changed("tools/a.py", 1, ["+x = 1"])))
 
     def test_a_copy_s_added_lines_are_still_read_for_mentions(self) -> None:
         diff = (

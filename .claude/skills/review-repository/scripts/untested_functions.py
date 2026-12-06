@@ -54,14 +54,15 @@ each one.
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot
 is neither read nor listed, and gets a `REFUSED <path>: ...` line on stdout instead.
 
-A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy
-block, holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch; the checkout's
-diff gives the same file as an added one. So a copy is read whole from the snapshot, every definition in it changed,
-and each entry for it adds `, copied from <source> and read whole, so a line outside its hunks is no added line` after
-its tests; a definition no hunk changes gives `added lines none in its hunks, hunk none` and its own lines in place of
-a hunk. A copy the snapshot leaves out is never read, so its `EXCLUDED` entry adds `, copied from <source>, so they
-hold only its changes against it and no line it keeps`, or, with no hunk, `hunks none, copied from <source> with no
-patch, so no line of it is in the diff`, and no hunk after it.
+A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy block,
+holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch; the checkout's diff gives
+the same file as an added one. So a copy is read whole from the snapshot, every definition in it changed, and each entry
+for it adds `, copied from <source> and read whole, so a line outside its hunks is no added line` after its tests; a
+definition no hunk changes gives `added lines none in its hunks, hunk none` and its own lines in place of a hunk, and
+one a hunk only removes lines from gives `added lines none in its hunks` and that hunk. A copy the snapshot leaves out
+is never read, so its `EXCLUDED` entry adds `, copied from <source>, so they hold only its changes against it and no
+line it keeps`, or, with no hunk, `hunks none, copied from <source> with no patch, so no line of it is in the diff`, and
+no hunk after it.
 
 A changed script the snapshot leaves out by an exclusion its manifest records, as it leaves out every path under
 `.claude/` as `agent-instruction`, is never read, even where a file answers at its path, as the kept spelling of a

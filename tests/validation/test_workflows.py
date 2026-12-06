@@ -3233,7 +3233,8 @@ WORKFLOW_TOKEN_MANIFEST = (
 def test_each_file_a_retired_token_claim_was_made_in_reaches_the_token_reviewer_on_a_mention() -> None:
     # The patterns read the retired sentences and their closest respellings; the reviewer judges any other sentence
     # about the token against the design document's row, wherever a pull request adds one, beside the file's other
-    # reviewers, and only when the token-mentions condition finds a line that mentions the token.
+    # reviewers, and only when the token-mentions condition finds a line that mentions the token or a copy whose kept
+    # lines it cannot search.
     manifest = json.loads(WORKFLOW_TOKEN_MANIFEST.read_text(encoding="utf-8"))
     required = [problem.split(" read no ")[1].split(", where ")[0] for problem in token_claim_read_problems({})]
     files = sorted([*required, "docs/design.md", "tests/validation/workflows.py", "README.md", "tools/new_skill.py"])

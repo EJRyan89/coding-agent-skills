@@ -804,6 +804,23 @@ class ConditionTests(unittest.TestCase):
             written,
         )
 
+    def test_a_copy_s_definition_a_hunk_only_removes_lines_from_names_that_hunk_with_no_added_line(self) -> None:
+        source = "def run_check(check):\n    x = 1\n    return 0\n"
+        copy = "def run_check(check):\n    return 0\n"
+        files = {"tools/a.py": source, "tools/b.py": copy}
+        block = (
+            "diff --git a/tools/a.py b/tools/b.py\ncopy from tools/a.py\ncopy to tools/b.py\n--- a/tools/a.py\n"
+            "+++ b/tools/b.py\n@@ -1,3 +1,2 @@\n def run_check(check):\n-    x = 1\n     return 0\n"
+        )
+        code, out, written = self.run_condition(files, files, extra=block)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertEqual(
+            "UNTESTED tools/b.py:1 function run_check, added lines none in its hunks, hunk @@ -1,3 +1,2 @@, tests of "
+            "its file none, copied from tools/a.py and read whole, so a line outside its hunks is no added line\n"
+            "@@ -1,3 +1,2 @@\n def run_check(check):\n-    x = 1\n     return 0\n",
+            written,
+        )
+
     def test_a_copy_github_gives_no_patch_for_is_read_whole_and_a_tested_definition_in_it_is_not_listed(self) -> None:
         source = "def run_check(check):\n    return 0\n\n\ndef helper():\n    return 1\n"
         block = (

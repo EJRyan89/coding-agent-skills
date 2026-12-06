@@ -374,6 +374,28 @@ class ConditionTests(unittest.TestCase):
             self.run_condition(diff),
         )
 
+    def test_a_modified_script_with_no_hunk_gives_a_no_hunk_passage_with_no_rename(self) -> None:
+        # documentation-drift.md lists each form that gives `(no hunk)`, besides a rename: among them a modified
+        # script whose patch GitHub's files API left out, a block holding only its diff --git line, and a modified
+        # binary script, which git writes on the checkout route.
+        self.document("docs/guide.md", "Run `python -B tools/big.py` first.\n")
+        omitted = "diff --git a/tools/big.py b/tools/big.py\n"
+        binary = (
+            "diff --git a/tools/big.py b/tools/big.py\nindex 1111111..2222222 100644\n"
+            "Binary files a/tools/big.py and b/tools/big.py differ\n"
+        )
+        for diff in (omitted, binary):
+            with self.subTest(diff=diff):
+                self.assertEqual(
+                    (
+                        0,
+                        "PASSAGES 1 given=1 excluded=0\n",
+                        "PASSAGE docs/guide.md:1 names big.py (script in tools/big.py), hunk (no hunk) at new lines "
+                        "0-0\nRun `python -B tools/big.py` first.\n",
+                    ),
+                    self.run_condition(diff),
+                )
+
     def test_a_copy_with_no_patch_looks_for_the_new_names(self) -> None:
         # As code-review-core's files_diff writes a copy GitHub's files API gives no patch for: only its copy lines
         # name it, so a reader of the rename lines alone passed over it.
