@@ -24,6 +24,7 @@ import review_runtime
 import review_snapshot
 from github_client import CommandResult
 from review_archive import pull_directory
+from review_documents import document_format
 from review_github import GitHubClient, PullFiles
 from review_specialists import LeftOut, build_plan, design_files, parse_unified_diff, patch_fingerprints
 from snapshot_manifest import SNAPSHOT_EXTRACTED
@@ -419,7 +420,7 @@ class FilesApiTests(LargeChangeFixture):
         for status in ("modified", "renamed", "copied"):
             for path in ("docs/new_design.docx", "docs/new_design.pdf"):
                 with self.subTest(status=status, path=path):
-                    form = review_snapshot.document_format(path)
+                    form = document_format(path)
                     self.assertIsNotNone(form)
                     self.assertIsNotNone(review_snapshot._document_block(block(status, path), str(form)))
         self.assertNotIn("Binary files", block("renamed", "docs/new_name.md"))
