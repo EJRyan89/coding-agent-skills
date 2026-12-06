@@ -1757,8 +1757,8 @@ or removed fails validation until its pattern follows it.
   `pull_request:type_checks` prints them with the runner's command that runs them, and `local_checks:local_checks`
   runs, before every push, the runner's pre-push selection, `tests.validation.job_selection:pre_push_jobs`, and those jobs again as on
   Windows, through `type_check_roots:PLATFORM_VARIABLE`, since a type error only Windows' legs find is otherwise first
-  seen in CI. A wide change's pre-push selection keeps the jobs that read it directly, so no session runs a near-full
-  validation locally.
+  seen in CI. A wide change's pre-push selection keeps the jobs that read or run it, but for the near-full runs
+  `tests.validation.job_selection:PRE_PUSH_LEFT_OUT` names, so no session runs a near-full validation locally.
 - **Guard:** `.claude/skills/implement-change/scripts/test_local_checks.py::LocalChecksTests`,
   `tests/validation/test_python_checks.py::PythonChecksFixtures::test_a_check_for_windows_names_an_error_only_windows_reports_on_any_platform`,
   `.claude/skills/implement-change/scripts/test_pull_request.py::TypeChecksCommandTests`,
