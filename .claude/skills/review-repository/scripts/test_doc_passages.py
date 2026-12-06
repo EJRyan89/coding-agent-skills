@@ -385,6 +385,21 @@ class ConditionTests(unittest.TestCase):
         self.assertIn(("longer_name.py", "script", "tools/longer_name.py"), found)
         self.assertIn(("longer_name", "module", "tools/longer_name.py"), found)
 
+    def test_a_copy_s_source_is_neither_removed_nor_renamed(self) -> None:
+        # The source stays, so a document naming it has not drifted: no statement names it, and no passage calls the
+        # copy a rename, whether or not GitHub gives the copy a patch.
+        self.document("docs/guide.md", "Run `python -B tools/old_name.py` first.\n")
+        for diff in (
+            "diff --git a/tools/old_name.py b/tools/new_name.py\ncopy from tools/old_name.py\ncopy to tools/new_name.py\n",
+            "diff --git a/tools/old_name.py b/tools/new_name.py\ncopy from tools/old_name.py\ncopy to tools/new_name.py\n"
+            "--- a/tools/old_name.py\n+++ b/tools/new_name.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+        ):
+            with self.subTest(diff=diff):
+                self.assertEqual(
+                    [None, None], [name.renamed_from for name in self.names(diff) if name.kind != "function"]
+                )
+                self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
+
     def test_a_rename_with_an_edit_looks_for_the_old_names_with_the_edit_s_hunk(self) -> None:
         self.document("docs/guide.md", "The `old_name.report` call writes it.\n")
         diff = (
