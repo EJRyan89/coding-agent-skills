@@ -31,10 +31,12 @@ tests/validation/, whose fixture suite, tests/validation/test_<module>.py, reach
 in each validation program directly under tests/, such as tests/run_validation.py, beside its own suite, leaving out
 suites, conftest.py, the suites' own fixtures elsewhere under tests/, and deleted files. mutmut's operators make the
 mutants, string literals included, each one mutation of the whole module, and mutmut's own line filter (the
-`covered_lines` of its `create_mutations`) makes them only of a node that starts on a changed line. The gate keeps a
-mutant only when the first line it changes is a changed line too, so a mutation anchored on an expression that starts on
-an unchanged line, such as removing an argument from a call that opens above the change, is left out. A changed module
-whose changed lines yield no mutant is named in the summary, never left out of it.
+`covered_lines` of its `create_mutations`) makes them only of a node that starts on a changed line. Each mutant's text
+renders only the top-level statement holding its node, between the module's text before and after it, as mutant_texts
+makes it, so making a long module's many mutants takes time in their count rather than their count times its length.
+The gate keeps a mutant only when the first line it changes is a changed line too, so a mutation anchored on an
+expression that starts on an unchanged line, such as removing an argument from a call that opens above the change, is
+left out. A changed module whose changed lines yield no mutant is named in the summary, never left out of it.
 
 mutmut's own runner is not used: it records which tests reach a function only inside its pytest process and finds a
 mutant by a module name it derives from the file's path, while the suites here reach most modules through the
@@ -98,14 +100,17 @@ one queue that takes one mutant from each module in turn, each module's in line 
 starts as soon as the first. A mutant the cap leaves untested is counted as not run, and a suite whose reach the cap
 left unmeasured, one the reach pass's share left no time to start or whose unmutated run reached the time it left, is
 named; a suite that failed is named with its reason however late it ended. A mutant not run leaves the run
-unfinished, which is no verdict, and so do a leg's unmeasured suites while a mutant that leg ran survived or went
-unreached, since one of them might have killed it; a mutant killed
-on either leg keeps its verdict, so unmeasured suites beside only such mutants leave the run finished, and the summary
+unfinished, which is no verdict, and so do a leg's unmeasured suites, and its suites that failed unmutated, while a
+mutant that leg ran survived or went unreached, since one of them might have killed it, on a CI leg as in a local run.
+Once a local run completed the leg, its own such suites hold open only the mutants it ran, since a survivor the CI leg
+judged with every suite and the local run never ran keeps the CI leg's verdict. A mutant killed
+on either leg keeps its verdict, so such suites beside only killed mutants leave the run finished, and the summary
 says so beside their names. An unfinished run's summary says so on its first line, naming each module's mutants not
 run and how many of them lie on lines that run at import, in a sentence for each cause, with its own advice: a leg step
 that stopped before its end, as LegRun.stopped records it, a local run that stopped before its end, or a cap, which
 alone leaves mutants not run where a step reached its end, its sentence also naming each such leg's count of
-unmeasured suites and of the mutants they leave open; then each module's mutants a CI leg timed out on with no local
+unmeasured suites and of the mutants they leave open; then each leg's suites that failed unmutated and the mutants
+they leave open; then each module's mutants a CI leg timed out on with no local
 run to confirm it, which leave the run unfinished too, and each module's line names the cause of its own mutants not
 run. The summary's table counts confirmed and unconfirmed timeouts apart, and each module's kill
 ratio is its killed and confirmed timed-out mutants over every mutant it judged.
@@ -151,12 +156,13 @@ missing or unreadable verdict carries nothing, and the log says why the mutants 
 mutants.json and every needed leg's or shard's outcomes, as the run's artifacts hold them, in FOLDER or in a folder
 directly inside it, as `gh run download` puts each artifact in one of its own: it runs again, in worktrees of HEAD,
 each mutant no leg killed or confirmed timing out that the leg left not run, errored, or timed out, and, while suites
-of the leg's reach went unmeasured, each it left surviving or unreached. HEAD must be the commit the select step's
-checkout held, as the selection records it, since that commit's suites judged the leg's other mutants, and each module
-it runs must be the text the mutants were made from, as the selection's SHA-256 of it records, or it stops. The leg's
-own outcomes stay as it wrote them; the local run's record, written to local-<platform>.json in FOLDER, holds its
-places, its own failed and unmeasured suites, and its outcome of each mutant it ran, which the report reads in place
-of the leg's at those places and no other, so a mutant it leaves untested is still not run. The step replaces that
+of the leg's reach went unmeasured or failed unmutated, each it left surviving or unreached. HEAD must be the commit
+the select step's checkout held, as the selection records it, since that commit's suites judged the leg's other
+mutants, and each module it runs must be the text the mutants were made from, as the selection's SHA-256 of it
+records, or it stops. The leg's own outcomes stay as it wrote them; the local run's record, written to
+local-<platform>.json in FOLDER, holds its places, its own failed and unmeasured suites, and its outcome of each mutant
+it ran, which the report reads in place of the leg's at those places and no other, so a mutant it leaves untested is
+still not run. The step replaces that
 record whole before its reach pass, after it, and after each mutant, each mutant not yet reached written as not run and
 the record marked as not ended until its last write, so a run stopped partway, by Ctrl-C or by the machine, keeps the
 outcomes it reached, which the join reads, naming the local run as stopped before its end; a record that names no end
@@ -490,8 +496,8 @@ COMMANDS_ALLOWED = {
     "suite_tests": "starts pytest as the runner does, through suite_discovery.pytest_command",
 }
 INDIRECTION_ALLOWED = {
-    "mutmut_mutants": "imports mutmut's mutation module, which only the Mutation workflow installs, at the call, so "
-    "the type check and every other run of this module import nothing of mutmut",
+    "mutmut_mutants": "imports mutmut's mutation module and libcst, which only the Mutation workflow installs, at the "
+    "call, so the type check and every other run of this module import nothing of mutmut or libcst",
 }
 
 
@@ -652,6 +658,14 @@ class LegRun:
         """The suites whose reach went unmeasured where the leg's open mutants last ran: the local run's when one
         completed the leg, since it ran again every mutant those of the CI run could have killed."""
         return self.local.unmeasured_suites if self.local else self.unmeasured_suites
+
+    @property
+    def failed_open(self) -> dict[str, str]:
+        """The suites that failed unmutated where the leg's open mutants last ran, each with why: the local run's when
+        one completed the leg, since it ran again every mutant those of the CI run could have killed. Such a suite ran
+        against no mutant, so it might have killed one that survived or that no suite reached, as an unmeasured suite
+        might."""
+        return self.local.failed_suites if self.local else self.failed_suites
 
 
 def judged_outcomes(leg: LegRun) -> dict[str, list[Outcome]]:
@@ -1039,7 +1053,50 @@ def mutmut_mutants(module: str, source: str, lines: frozenset[int]) -> list[str]
     file_mutation = importlib.import_module("mutmut.mutation.file_mutation")
     with contextlib.chdir(REPOSITORY_ROOT):
         tree, mutations, _, _ = file_mutation.create_mutations(module, source, covered_lines=set(lines))
-    return [tree.deep_replace(mutation.original_node, mutation.mutated_node).code for mutation in mutations]
+    if not mutations:
+        return []
+    return mutant_texts(source, tree, mutations, importlib.import_module("libcst").CSTNode)
+
+
+def descendants(node: Any) -> Iterator[Any]:
+    """A libcst node and every node under it."""
+    pending = [node]
+    while pending:
+        found = pending.pop()
+        yield found
+        pending.extend(found.children)
+
+
+def mutant_texts(source: str, tree: Any, mutations: Sequence[Any], node_type: type) -> list[str]:
+    """Each mutation of a module's libcst tree as the module's whole text: the top-level statement holding the node it
+    replaces rendered alone with the replacement, between the module's text before and after that statement.
+
+    Rebuilding and rendering the whole module for each mutation takes time in the module's length times its mutations,
+    which a large change to a long module made outlast the select job's limit.
+    libcst renders a top-level statement alone as it renders it in its module, since no enclosing block indents it,
+    so the texts are the same where the module renders whole back to its text and so do its header, statements, and
+    footer, each alone. A module where either does not, such as one whose last line ends in a lone CR, which libcst
+    renders whole without it, makes every mutant whole, as mutmut would; and so does a mutation of a node no statement
+    holds, or one that leaves its statement something other than a node, such as the sentinel for a statement
+    removed."""
+    statements = list(tree.body)
+    pieces = [tree.code_for_node(statement) for statement in statements]
+    head = "".join(tree.code_for_node(line) for line in tree.header)
+    foot = "".join(tree.code_for_node(line) for line in tree.footer)
+    spliced = head + "".join(pieces) + foot == source and tree.code == source
+    owners = {id(node): index for index, statement in enumerate(statements) for node in descendants(statement)}
+    starts = list(itertools.accumulate(map(len, pieces), initial=len(head)))
+    texts = []
+    for mutation in mutations:
+        index = owners.get(id(mutation.original_node)) if spliced else None
+        replaced = (
+            None if index is None else statements[index].deep_replace(mutation.original_node, mutation.mutated_node)
+        )
+        if index is None or not isinstance(replaced, node_type):
+            texts.append(tree.deep_replace(mutation.original_node, mutation.mutated_node).code)
+        else:
+            texts.append(source[: starts[index]] + tree.code_for_node(replaced) + source[starts[index + 1] :])
+    return texts
 
 
 def generator_problem(generate: Generator) -> str | None:
@@ -1940,6 +1997,13 @@ def unfinished_line(report: Report) -> str | None:
                     + legs_leaving(module, found, status)
                 )
     sentences = not_run_sentences(report)
+    failed = failed_open_parts(report)
+    if failed:
+        sentences.append(
+            "A suite that failed unmutated ran against no mutant, so it might have killed one that survived or that "
+            f"no suite reached: {'; '.join(failed)}. Fix what the log shows each suite failed on, then rerun the gate, "
+            "or run the gate's `unrun` step on each such leg's platform."
+        )
     if errored:
         sentences.append(
             f"A suite ended with neither a pass nor a test failure, so it judged nothing: {'; '.join(errored)}. Rerun "
@@ -1953,20 +2017,42 @@ def unfinished_line(report: Report) -> str | None:
     return f"**Unfinished, so not a verdict:** {' '.join(sentences)}" if sentences else None
 
 
+def failed_open_parts(report: Report) -> list[str]:
+    """For each leg whose suites that failed unmutated, where its open mutants last ran, leave a mutant open, as
+    left_open counts them, those suites and that count."""
+    parts = []
+    for leg in report.legs:
+        opened = left_open(report, leg)
+        if leg.failed_open and opened:
+            names = ", ".join(f"`{suite}`" for suite in leg.failed_open)
+            where = f"in the local run on {leg.name}" if leg.local else f"on {leg.name}"
+            parts.append(
+                f"{names} {where} {'leaves' if len(leg.failed_open) == 1 else 'leave'} {opened} "
+                f"{'mutant' if opened == 1 else 'mutants'} that survived or no suite reached open"
+            )
+    return parts
+
+
 def stopped_steps(legs: Iterable[LegRun]) -> list[str]:
     """Each leg step that stopped before its end, by name, as step_name names it."""
     return [step_name(leg.name, shard) for leg in legs for shard in sorted(leg.stopped)]
 
 
 def left_open(report: Report, leg: LegRun) -> int:
-    """How many mutants a leg ran whose verdict a suite whose reach it left unmeasured could still change: each that
-    survived or that no suite reached, over every leg. A mutant killed or timed out on any leg keeps that verdict
-    whatever another suite would do, and one not run is counted as such."""
+    """How many mutants a leg ran whose verdict a suite whose reach it left unmeasured, or one that failed unmutated on
+    it, could still change: each that survived or that no suite reached, over every leg. A mutant killed or timed out
+    on any leg keeps that verdict whatever another suite would do, and one not run is counted as such.
+
+    Once a local run completed the leg, the suites that leave mutants open are its own, as open_suites and failed_open
+    give them, and they ran against only the places it ran: a survivor the CI leg judged with every suite, which the
+    local run never ran, keeps the CI leg's verdict, so it is not counted."""
+    local = leg.local
     return sum(
         outcome.status in (SURVIVED, NOT_REACHED)
         for module in report.modules
         if leg.name in module.legs
-        for outcome in module.outcomes
+        for place, outcome in enumerate(module.outcomes)
+        if local is None or place in local.mutants.get(module.module, ())
     )
 
 
@@ -2029,10 +2115,15 @@ def suite_lines(report: Report, leg: LegRun) -> list[str]:
             f"The cap left these suites' reach unmeasured on {where}, so no mutant ran against them there: "
             f"{names}.{closed}",
         ]
+    # A suite that failed where the leg's open mutants last ran leaves them open, as left_open counts them.
+    closed = (
+        "" if left_open(report, leg) else " No mutant it ran survived or went unreached, so it leaves no verdict open."
+    )
     for suite, reason in leg.failed_suites.items():
-        lines += ["", f"`{suite}` {reason} on {leg.name}, so no mutant ran against it there."]
+        note = "" if leg.local else closed
+        lines += ["", f"`{suite}` {reason} on {leg.name}, so no mutant ran against it there.{note}"]
     for suite, reason in leg.local.failed_suites.items() if leg.local else ():
-        lines += ["", f"`{suite}` {reason} in the local run on {leg.name}, so no mutant ran against it there."]
+        lines += ["", f"`{suite}` {reason} in the local run on {leg.name}, so no mutant ran against it there.{closed}"]
     return lines
 
 
@@ -2644,8 +2735,10 @@ def refuse_unjudged_suites(
 
 def left_without_verdict(leg: LegRun) -> frozenset[str]:
     """The statuses of a CI leg's outcomes a local run may run again: not run, errored, or timed out, and, while a
-    suite's reach went unmeasured on the leg, survived or not reached, which that suite might have killed."""
-    return frozenset({NOT_RUN, ERRORED, TIMED_OUT, *((SURVIVED, NOT_REACHED) if leg.unmeasured_suites else ())})
+    suite's reach went unmeasured on the leg or a suite failed unmutated there, survived or not reached, which that
+    suite might have killed, as resumable_places reads a local run's."""
+    judged_without = leg.unmeasured_suites or leg.failed_suites
+    return frozenset({NOT_RUN, ERRORED, TIMED_OUT, *((SURVIVED, NOT_REACHED) if judged_without else ())})
 
 
 def read_failed(value: object, where: str) -> dict[str, str]:

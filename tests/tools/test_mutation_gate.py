@@ -23,7 +23,7 @@ import threading
 import time
 import types
 import unittest
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, override
@@ -337,6 +337,75 @@ def context_tree(root: Path) -> None:
     (root / CONTEXT_SUITE_PATH).write_text(CONTEXT_SUITE, encoding="utf-8")
 
 
+REMOVED = object()
+
+
+class FakeNode:
+    """A stand-in for a libcst node: its own text, then its children's, in order."""
+
+    def __init__(self, text: str = "", children: Sequence[object] = ()) -> None:
+        self.text = text
+        self.children = [child for child in children if isinstance(child, FakeNode)]
+
+    def render(self) -> str:
+        return self.text + "".join(child.render() for child in self.children)
+
+    def deep_replace(self, old: object, new: object) -> object:
+        if self is old:
+            return new
+        return FakeNode(self.text, [child.deep_replace(old, new) for child in self.children])
+
+
+class SplicedModule:
+    """A stand-in for libcst's Module of a header line, two statements, `a = 1` and `b = 2`, and a footer line, which
+    records each node a mutant made of the whole module replaces. With `lone_cr`, it is libcst's Module of
+    "a = 1 + 1\nb = 2 + 2\r", whose last statement renders alone with its CR while the whole module, which libcst
+    reads as having no trailing newline, renders without it. With `edges`, the header and the footer each hold a second
+    line, `#`."""
+
+    def __init__(self, lone_cr: bool = False, edges: bool = False) -> None:
+        self.lone_cr = lone_cr
+        self.header = [] if lone_cr else [FakeNode("# head\n"), *([FakeNode("#\n")] if edges else [])]
+        self.body = (
+            [
+                FakeNode(children=[FakeNode("a = "), FakeNode("1"), FakeNode(" + 1\n")]),
+                FakeNode(children=[FakeNode("b"), FakeNode(" = 2 + 2\r")]),
+            ]
+            if lone_cr
+            else [
+                FakeNode(children=[FakeNode("a = "), FakeNode("1"), FakeNode("\n")]),
+                FakeNode(children=[FakeNode("b"), FakeNode(" = 2\n")]),
+            ]
+        )
+        self.footer = [] if lone_cr else [FakeNode("# foot\n"), *([FakeNode("#\n")] if edges else [])]
+        self.whole: list[object] = []
+
+    def rendered(self, parts: Sequence[object]) -> str:
+        text = "".join(part.render() for part in parts if isinstance(part, FakeNode))
+        return text.removesuffix("\r") if self.lone_cr else text
+
+    @property
+    def source(self) -> str:
+        return "".join(part.render() for part in [*self.header, *self.body, *self.footer])
+
+    @property
+    def code(self) -> str:
+        return self.rendered([*self.header, *self.body, *self.footer])
+
+    def code_for_node(self, node: FakeNode) -> str:
+        return node.render()
+
+    def deep_replace(self, old: object, new: object) -> types.SimpleNamespace:
+        self.whole.append(old)
+        return types.SimpleNamespace(
+            code=self.rendered([part.deep_replace(old, new) for part in [*self.header, *self.body, *self.footer]])
+        )
+
+    def mutation(self, statement: int, before: str, after: str) -> types.SimpleNamespace:
+        node = next(child for child in self.body[statement].children if child.text == before)
+        return types.SimpleNamespace(original_node=node, mutated_node=FakeNode(after))
+
+
 class MutantFixtures(unittest.TestCase):
     def test_a_zero_context_diff_names_each_added_or_changed_line(self) -> None:
         diff = "@@ -3 +3 @@\n-a\n+b\n@@ -10,0 +11,2 @@\n+c\n+d\n@@ -20,2 +23,0 @@\n-e\n-f\n"
@@ -378,6 +447,69 @@ class MutantFixtures(unittest.TestCase):
             self.assertEqual([], mutation_gate.mutmut_mutants("tools/calc.py", "a = 1\n", frozenset({6})))
         found.assert_called_once_with("mutmut.mutation.file_mutation")
         create.assert_called_once_with("tools/calc.py", "a = 1\n", covered_lines={6})
+
+    def test_mutmuts_mutations_are_rendered_by_statement_with_libcsts_node_class(self) -> None:
+        module = SplicedModule()
+        mutation = module.mutation(1, "b", "c")
+        create = mock.Mock(return_value=(module, [mutation], set(), set()))
+        imported = {
+            "mutmut.mutation.file_mutation": types.SimpleNamespace(create_mutations=create),
+            "libcst": types.SimpleNamespace(CSTNode=FakeNode),
+        }
+        with mock.patch.object(importlib, "import_module", side_effect=imported.__getitem__):
+            made = mutation_gate.mutmut_mutants("tools/calc.py", module.source, frozenset({3}))
+        self.assertEqual(["# head\na = 1\nc = 2\n# foot\n"], made)
+        self.assertEqual([], module.whole)
+
+    def test_each_mutant_renders_only_the_statement_holding_it_between_the_modules_text_around_it(self) -> None:
+        module = SplicedModule()
+        mutations = [module.mutation(1, "b", "c"), module.mutation(0, "1", "9")]
+        self.assertEqual(
+            ["# head\na = 1\nc = 2\n# foot\n", "# head\na = 9\nb = 2\n# foot\n"],
+            mutation_gate.mutant_texts(module.source, module, mutations, FakeNode),
+        )
+        # The module is never rebuilt or rendered whole, which a long module's many mutants make quadratic.
+        self.assertEqual([], module.whole)
+
+    def test_a_module_whose_header_and_footer_hold_several_lines_still_renders_each_mutant_by_statement(self) -> None:
+        module = SplicedModule(edges=True)
+        mutations = [module.mutation(1, "b", "c"), module.mutation(0, "1", "9")]
+        self.assertEqual(
+            ["# head\n#\na = 1\nc = 2\n# foot\n#\n", "# head\n#\na = 9\nb = 2\n# foot\n#\n"],
+            mutation_gate.mutant_texts(module.source, module, mutations, FakeNode),
+        )
+        self.assertEqual([], module.whole)
+
+    def test_a_module_whose_statements_do_not_render_back_to_its_text_makes_every_mutant_whole(self) -> None:
+        module = SplicedModule()
+        mutations = [module.mutation(1, "b", "c"), module.mutation(0, "1", "9")]
+        source = module.source.replace("# foot\n", "# foot")
+        self.assertEqual(
+            ["# head\na = 1\nc = 2\n# foot\n", "# head\na = 9\nb = 2\n# foot\n"],
+            mutation_gate.mutant_texts(source, module, mutations, FakeNode),
+        )
+        self.assertEqual(2, len(module.whole))
+
+    def test_a_module_whose_whole_render_is_not_its_text_makes_every_mutant_whole_as_mutmut_would(self) -> None:
+        # Its statements alone render back to "a = 1 + 1\nb = 2 + 2\r", but the whole module renders without the last
+        # CR, which every mutant mutmut makes of it leaves out too.
+        module = SplicedModule(lone_cr=True)
+        mutations = [module.mutation(1, "b", "c"), module.mutation(0, "1", "9")]
+        self.assertEqual("a = 1 + 1\nb = 2 + 2\r", module.source)
+        self.assertEqual(
+            ["a = 1 + 1\nc = 2 + 2", "a = 9 + 1\nb = 2 + 2"],
+            mutation_gate.mutant_texts(module.source, module, mutations, FakeNode),
+        )
+        self.assertEqual(2, len(module.whole))
+
+    def test_a_mutant_no_statement_holds_or_whose_statement_is_removed_is_made_whole(self) -> None:
+        module = SplicedModule()
+        outside = types.SimpleNamespace(original_node=module.header[0], mutated_node=FakeNode("# other\n"))
+        # libcst gives a sentinel, not a node, for a statement a mutation removes whole.
+        removed = types.SimpleNamespace(original_node=module.body[1], mutated_node=REMOVED)
+        texts = mutation_gate.mutant_texts(module.source, module, [outside, removed], FakeNode)
+        self.assertEqual(["# other\na = 1\nb = 2\n# foot\n", "# head\na = 1\n# foot\n"], texts)
+        self.assertEqual([outside.original_node, removed.original_node], module.whole)
 
     def test_a_generator_that_no_longer_makes_the_canary_mutant_or_ignores_the_lines_is_refused(self) -> None:
         self.assertIsNone(generator_problem(lambda module, text, lines: [text.replace("+", "-")] if 2 in lines else []))
@@ -2289,6 +2421,7 @@ class SummaryFixtures(unittest.TestCase):
             with self.subTest(status=status):
                 report = self.report([Outcome(mutant(1), KILLED, ("t",)), Outcome(mutant(2), status)])
                 report.legs[0].unmeasured_suites.append("tests/later.py")
+                report.legs[0].failed_suites.clear()
                 self.assertEqual(
                     "**Unfinished, so not a verdict:** a leg's cap cut the run short: the reach of 2 suites was not "
                     "measured on Linux, which leaves 1 mutant that survived or no suite reached open there. Split the "
@@ -2309,6 +2442,51 @@ class SummaryFixtures(unittest.TestCase):
             "`tests/late.py`, `tests/later.py`. No mutant it ran survived or went unreached, so they leave no verdict "
             "open.\n",
             text,
+        )
+
+    def test_a_suite_that_failed_unmutated_leaves_the_run_unfinished_while_a_mutant_it_ran_is_open(self) -> None:
+        for status in (SURVIVED, NOT_REACHED):
+            with self.subTest(status=status):
+                report = self.report([Outcome(mutant(1), KILLED, ("t",)), Outcome(mutant(2), status)])
+                report.legs[0].unmeasured_suites.clear()
+                self.assertEqual(
+                    "**Unfinished, so not a verdict:** A suite that failed unmutated ran against no mutant, so it "
+                    "might have killed one that survived or that no suite reached: `tests/broken.py` on Linux leaves "
+                    "1 mutant that survived or no suite reached open. Fix what the log shows each suite failed on, "
+                    "then rerun the gate, or run the gate's `unrun` step on each such leg's platform.",
+                    unfinished_line(report),
+                )
+                self.assertIn(
+                    "\n\n`tests/broken.py` failed unmutated with exit code 1 on Linux, so no mutant ran against it "
+                    "there.\n",
+                    summary(report),
+                )
+
+    def test_each_legs_suites_that_failed_unmutated_are_named_with_the_mutants_they_leave_open(self) -> None:
+        report = two_legs([Outcome(TEXTUAL, SURVIVED, ("t",))], [Outcome(TEXTUAL, SURVIVED, ("t",))])
+        legs = {leg.name: leg for leg in report.legs}
+        legs[WINDOWS_LEG].failed_suites.update(dict.fromkeys(["tests/a.py", "tests/b.py"], "failed unmutated"))
+        legs[LINUX_LEG].failed_suites["tests/c.py"] = "failed unmutated"
+        parts = {
+            WINDOWS_LEG: "`tests/a.py`, `tests/b.py` on Windows leave 1 mutant that survived or no suite reached open",
+            LINUX_LEG: "`tests/c.py` on Linux leaves 1 mutant that survived or no suite reached open",
+        }
+        self.assertEqual(
+            "**Unfinished, so not a verdict:** A suite that failed unmutated ran against no mutant, so it might have "
+            f"killed one that survived or that no suite reached: {'; '.join(parts[leg.name] for leg in report.legs)}. "
+            "Fix what the log shows each suite failed on, then rerun the gate, or run the gate's `unrun` step on each "
+            "such leg's platform.",
+            unfinished_line(report),
+        )
+
+    def test_a_suite_that_failed_unmutated_beside_only_killed_mutants_leaves_the_run_finished(self) -> None:
+        report = self.report([Outcome(mutant(1), KILLED, ("t",)), Outcome(mutant(2), KILLED, ("t",))])
+        report.legs[0].unmeasured_suites.clear()
+        self.assertIsNone(unfinished_line(report))
+        self.assertIn(
+            "\n\n`tests/broken.py` failed unmutated with exit code 1 on Linux, so no mutant ran against it there. No "
+            "mutant it ran survived or went unreached, so it leaves no verdict open.\n",
+            summary(report),
         )
 
     def test_a_widely_imported_modules_windows_reach_cut_short_after_both_legs_killed_it_is_a_verdict(self) -> None:
@@ -2398,7 +2576,9 @@ class SummaryFixtures(unittest.TestCase):
 
     def test_a_finished_run_opens_on_its_heading_with_no_unfinished_line(self) -> None:
         report = self.report([Outcome(mutant(1), KILLED, ("t",)), Outcome(mutant(2), NOT_REACHED)])
+        # A suite unmeasured or failed unmutated beside the unreached mutant would hold it open.
         report.legs[0].unmeasured_suites.clear()
+        report.legs[0].failed_suites.clear()
         self.assertIsNone(unfinished_line(report))
         self.assertEqual("## Mutation gate", summary(report).splitlines()[0])
 
@@ -4143,11 +4323,21 @@ def test_an_unfinished_runs_summary_gives_the_advice_under_its_first_line_and_a_
 LEG_STATUSES = (KILLED, TIMED_OUT, SURVIVED, NOT_REACHED, NOT_RUN, ERRORED)
 
 
-def unjudged_report(status: str, other: str | None, open_suites: bool) -> tuple[Report, LegRun]:
+JUDGED_WITHOUT = (None, "unmeasured_suites", "failed_suites")
+
+
+def judged_without(listed: str | None) -> tuple[dict[str, str], list[str]]:
+    """A leg's failed and unmeasured suites, with one suite in the list `listed` names, the suite a mutant then ran
+    against none of: one whose reach went unmeasured, or one that failed unmutated."""
+    failed = {"f": "failed unmutated with exit code 1"} if listed == "failed_suites" else {}
+    return failed, ["u"] if listed == "unmeasured_suites" else []
+
+
+def unjudged_report(status: str, other: str | None, listed: str | None) -> tuple[Report, LegRun]:
     """A run whose Linux leg left the one mutant `status`, the Windows leg `other` when it ran the module too, and the
-    Linux leg's reach of a suite unmeasured when `open_suites`."""
+    Linux leg's suite judged nothing with in the list `listed` names, as judged_without lists it."""
     selected = Selected("origin/main", "3.8.0", (SelectedModule(PATH_MODULE, 1, (TEXTUAL,), (), other is not None),))
-    linux = LegRun(LINUX_LEG, 40, 1.0, 1, {PATH_MODULE: [Outcome(TEXTUAL, status)]}, {}, ["u"] if open_suites else [])
+    linux = LegRun(LINUX_LEG, 40, 1.0, 1, {PATH_MODULE: [Outcome(TEXTUAL, status)]}, *judged_without(listed))
     legs = [linux]
     if other is not None:
         legs.append(LegRun(WINDOWS_LEG, 40, 1.0, 1, {PATH_MODULE: [Outcome(TEXTUAL, other)]}, {}, []))
@@ -4155,16 +4345,17 @@ def unjudged_report(status: str, other: str | None, open_suites: bool) -> tuple[
 
 
 @pytest.mark.parametrize(
-    ("status", "other", "open_suites"),
-    list(itertools.product(LEG_STATUSES, (*LEG_STATUSES, None), (False, True))),
+    ("status", "other", "listed"),
+    list(itertools.product(LEG_STATUSES, (*LEG_STATUSES, None), JUDGED_WITHOUT)),
 )
 def test_a_local_run_runs_again_only_what_the_leg_left_without_a_verdict(
-    status: str, other: str | None, open_suites: bool
+    status: str, other: str | None, listed: str | None
 ) -> None:
-    report, linux = unjudged_report(status, other, open_suites)
+    report, linux = unjudged_report(status, other, listed)
     # A CI timeout is run again like a mutant not run, and only a kill on the other leg settles the mutant, since that
-    # leg's CI timeout is unconfirmed too.
-    left = status in (NOT_RUN, ERRORED, TIMED_OUT) or (open_suites and status in (SURVIVED, NOT_REACHED))
+    # leg's CI timeout is unconfirmed too. A suite that failed unmutated might have killed a survivor or an unreached
+    # mutant as surely as one whose reach went unmeasured, as a resumed local run reads it too.
+    left = status in (NOT_RUN, ERRORED, TIMED_OUT) or (listed is not None and status in (SURVIVED, NOT_REACHED))
     expected = {PATH_MODULE: [0]} if left and other != KILLED else {}
     assert unjudged(report, linux) == expected
 
@@ -4189,13 +4380,19 @@ def test_a_local_run_of_one_leg_passes_over_a_module_only_the_other_leg_runs() -
 
 
 def ci_run(
-    root: Path, folder: Path, outcomes: Callable[[tuple[Mutant, ...]], list[Outcome]], unmeasured: Sequence[str] = ()
+    root: Path,
+    folder: Path,
+    outcomes: Callable[[tuple[Mutant, ...]], list[Outcome]],
+    unmeasured: Sequence[str] = (),
+    failed: Mapping[str, str] | None = None,
 ) -> None:
     """The select step of a CI run over the fixture repository, and its Linux leg's record holding `outcomes` of the
-    module's mutants, with the reach of `unmeasured` left unmeasured."""
+    module's mutants, with the reach of `unmeasured` left unmeasured and the suites `failed` names failed unmutated."""
     mutation_gate.select_step(Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach), folder, {})
     (chosen,) = read_selection(folder / "mutants.json").modules
-    record = LegRun(LINUX_LEG, 40, 2400.0, 4, {"tools/calc.py": outcomes(chosen.mutants)}, {}, list(unmeasured))
+    record = LegRun(
+        LINUX_LEG, 40, 2400.0, 4, {"tools/calc.py": outcomes(chosen.mutants)}, dict(failed or {}), list(unmeasured)
+    )
     (folder / "outcomes-linux.json").write_text(json.dumps(leg_record(record)), encoding="utf-8")
     # A run's artifacts downloaded afresh hold no local run.
     (folder / "local-linux.json").unlink(missing_ok=True)
@@ -4327,6 +4524,50 @@ class UnrunFixtures(unittest.TestCase):
         self.assertEqual([], completed.open_suites)
         self.assertTrue(result.finished)
         self.assertNotIn("unmeasured", result.text)
+
+    def test_a_suite_that_failed_unmutated_on_the_leg_runs_its_survivors_again_and_closes_once_it_passes_here(
+        self,
+    ) -> None:
+        ci_run(
+            self.root,
+            self.folder,
+            lambda mutants: [
+                Outcome(mutants[0], KILLED, ("tests/tools/test_calc.py",)),
+                Outcome(mutants[1], SURVIVED, ("tests/tools/test_calc.py",)),
+            ],
+            failed={"tests/tools/test_other.py": "failed unmutated with exit code 1"},
+        )
+        held = mutation_gate.join(self.folder)
+        self.assertFalse(held.finished)
+        self.assertIn("`tests/tools/test_other.py` on Linux leaves 1 mutant that survived", held.text)
+        completed = self.unrun()
+        result = mutation_gate.join(self.folder)
+        # The kill stands; only the survivor the failed suite might have killed runs again.
+        self.assertEqual(["return a * 3"], self.seen)
+        self.assertEqual({}, completed.failed_open)
+        self.assertTrue(result.finished)
+        self.assertIn("`tests/tools/test_other.py` failed unmutated with exit code 1 on Linux", result.text)
+
+    def test_a_suite_that_failed_unmutated_in_the_local_run_leaves_its_survivors_open(self) -> None:
+        ci_run(
+            self.root,
+            self.folder,
+            lambda mutants: [Outcome(mutant, SURVIVED, ("tests/tools/test_calc.py",)) for mutant in mutants],
+            failed={"tests/tools/test_other.py": "failed unmutated with exit code 1"},
+        )
+
+        def reach(tree: Path, suite: str, modules: Sequence[str], timeout: float) -> Reach | str:
+            if suite.endswith("test_calc.py"):
+                return "failed unmutated with exit code 2"
+            return stub_reach(tree, suite, modules, timeout)
+
+        gate = Gate(self.root, "main", 5, 2, GitClient(), stub_generator, reach, self.run_suite, measure=measured)
+        completed = self.unrun(gate)
+        # The leg's failed suite held both survivors open; here the one reaching suite failed too, so none ran.
+        self.assertEqual({"tests/tools/test_calc.py": "failed unmutated with exit code 2"}, completed.failed_open)
+        result = mutation_gate.join(self.folder)
+        self.assertFalse(result.finished)
+        self.assertIn("`tests/tools/test_calc.py` in the local run on Linux leaves 2 mutants", result.text)
 
     def test_a_leg_with_nothing_left_runs_nothing_and_is_written_back_as_it_was(self) -> None:
         ci_run(
@@ -4712,9 +4953,82 @@ class UnrunFixtures(unittest.TestCase):
         )
         self.assertIn(
             "\n\n`tests/tools/test_other.py` failed unmutated with exit code 2 in the local run on Linux, so no mutant "
-            "ran against it there.\n",
+            "ran against it there. No mutant it ran survived or went unreached, so it leaves no verdict open.\n",
             written,
         )
+
+
+LOCAL_SUITE_LINES = {
+    "failed_suites": "\n\n`tests/g.py` failed unmutated with exit code 1 in the local run on Linux, so no mutant ran "
+    "against it there. No mutant it ran survived or went unreached, so it leaves no verdict open.\n",
+    "unmeasured_suites": "\n\nThe cap left these suites' reach unmeasured on the local run on Linux, so no mutant ran "
+    "against them there: `tests/g.py`. No mutant it ran survived or went unreached, so they leave no verdict open.\n",
+}
+
+
+@pytest.mark.parametrize("listed", ["failed_suites", "unmeasured_suites"])
+def test_a_local_runs_unjudged_suite_holds_open_only_the_mutants_it_ran(listed: str) -> None:
+    # The CI leg's cap left the first mutant not run, and every suite judged the second, which survived. The local run
+    # ran the first alone, and killed it, while tests/g.py failed unmutated or went unmeasured there.
+    first, second = mutant(1), mutant(2)
+    selected = Selected("origin/main", "3.8.0", (SelectedModule("tools/calc.py", 2, (first, second), (), False),))
+    judged = Outcome(second, SURVIVED, ("tests/g.py", "tests/h.py"))
+    ci = LegRun(LINUX_LEG, 40, 2400.0, 4, {"tools/calc.py": [Outcome(first, NOT_RUN), judged]}, {}, [])
+    assert unjudged(joined(selected, [ci]), ci) == {"tools/calc.py": [0]}
+    killed = Outcome(first, KILLED, ("tests/h.py",))
+    local = mutation_gate.LocalRun(40, 60.0, 4, {"tools/calc.py": [0]}, {}, [], {"tools/calc.py": [killed]})
+    if listed == "failed_suites":
+        local.failed_suites["tests/g.py"] = "failed unmutated with exit code 1"
+    else:
+        local.unmeasured_suites.append("tests/g.py")
+    report = joined(selected, [replace(ci, local=local)])
+    # The survivor stands as the CI leg judged it: the local run never ran it, so its suite could not have changed it.
+    assert unfinished_line(report) is None
+    assert LOCAL_SUITE_LINES[listed] in summary(report)
+    # A survivor the local run ran beside that suite, which a CI leg's own unjudged suite sent it to run, stays open.
+    reran = replace(
+        local,
+        mutants={"tools/calc.py": [0, 1]},
+        outcomes={"tools/calc.py": [killed, Outcome(second, SURVIVED, ("tests/h.py",))]},
+    )
+    held = joined(selected, [replace(ci, unmeasured_suites=["tests/u.py"], local=reran)])
+    assert "1 mutant that survived or no suite reached open" in str(unfinished_line(held))
+
+
+def test_a_local_run_that_ran_none_of_a_modules_mutants_leaves_that_modules_survivors_as_the_ci_leg_judged() -> None:
+    # The CI leg's cap left tools/a.py's mutant not run, and every suite judged tools/b.py's, which survived. The local
+    # run ran tools/a.py's alone, and killed it, while tests/g.py failed unmutated there; it holds nothing of
+    # tools/b.py.
+    first, second = mutant(1, "tools/a.py"), mutant(1, "tools/b.py")
+    selected = Selected(
+        "origin/main",
+        "3.8.0",
+        (
+            SelectedModule("tools/a.py", 1, (first,), (), False),
+            SelectedModule("tools/b.py", 1, (second,), (), False),
+        ),
+    )
+    ci = LegRun(
+        LINUX_LEG,
+        40,
+        2400.0,
+        4,
+        {"tools/a.py": [Outcome(first, NOT_RUN)], "tools/b.py": [Outcome(second, SURVIVED, ("tests/g.py",))]},
+        {},
+        [],
+    )
+    local = mutation_gate.LocalRun(
+        40,
+        60.0,
+        4,
+        {"tools/a.py": [0]},
+        {"tests/g.py": "failed unmutated with exit code 1"},
+        [],
+        {"tools/a.py": [Outcome(first, KILLED, ("tests/h.py",))]},
+    )
+    report = joined(selected, [replace(ci, local=local)])
+    assert mutation_gate.left_open(report, report.legs[0]) == 0
+    assert unfinished_line(report) is None
 
 
 def test_a_suite_that_failed_on_the_leg_and_one_that_failed_in_its_local_run_are_each_named() -> None:
@@ -4729,9 +5043,11 @@ def test_a_suite_that_failed_on_the_leg_and_one_that_failed_in_its_local_run_are
         LINUX_LEG, 40, 1.0, 1, {"tools/a.py": [outcome]}, {"tests/ci.py": "timed out unmutated"}, [], local=local
     )
     text = summary(joined(selected, [leg]))
+    # The local run ran again what the leg's failed suite held open, so only its own failed suite says it holds none.
     assert "\n\n`tests/ci.py` timed out unmutated on Linux, so no mutant ran against it there.\n" in text
     assert (
-        "\n\n`tests/local.py` timed out unmutated in the local run on Linux, so no mutant ran against it there.\n"
+        "\n\n`tests/local.py` timed out unmutated in the local run on Linux, so no mutant ran against it there. No "
+        "mutant it ran survived or went unreached, so it leaves no verdict open.\n"
     ) in text
 
 
@@ -4965,10 +5281,10 @@ def test_a_local_run_naming_two_judged_places_names_each_ci_outcome() -> None:
     )
 
 
-@pytest.mark.parametrize(("status", "unmeasured"), list(itertools.product(LEG_STATUSES, (False, True))))
-def test_a_local_outcome_stands_only_where_the_ci_leg_left_no_verdict(status: str, unmeasured: bool) -> None:
-    ci = LegRun(WINDOWS_LEG, 40, 1.5, 2, {PATH_MODULE: [ci_outcome(status)]}, {}, ["u"] if unmeasured else [])
-    left = status in (NOT_RUN, ERRORED, TIMED_OUT) or (unmeasured and status in (SURVIVED, NOT_REACHED))
+@pytest.mark.parametrize(("status", "listed"), list(itertools.product(LEG_STATUSES, JUDGED_WITHOUT)))
+def test_a_local_outcome_stands_only_where_the_ci_leg_left_no_verdict(status: str, listed: str | None) -> None:
+    ci = LegRun(WINDOWS_LEG, 40, 1.5, 2, {PATH_MODULE: [ci_outcome(status)]}, *judged_without(listed))
+    left = status in (NOT_RUN, ERRORED, TIMED_OUT) or (listed is not None and status in (SURVIVED, NOT_REACHED))
     if left:
         assert read_local_file(LOCAL_RECORD, ci).local is not None
         return
