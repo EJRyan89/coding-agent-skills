@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import itertools
 import pkgutil
 import subprocess
 import sys
@@ -668,18 +669,45 @@ REFUSALS: tuple[Row, ...] = (
 )
 
 
+def refusing(refusal: Exception, once: bool) -> Callable[..., object]:
+    """A patched step's side effect: the refusal raised on every call, or, once, on the first call alone, after which
+    mock.DEFAULT has the mock call the step it wraps, however many times the place calls it again."""
+    calls = itertools.count()
+
+    def effect(*_: object, **__: object) -> object:
+        if not once or next(calls) == 0:
+            raise refusal
+        return mock.DEFAULT
+
+    return effect
+
+
 def _id(row: Row) -> str:
     return f"{row.place} {row.label}".strip()
 
 
 @pytest.mark.parametrize("row", REFUSALS, ids=_id)
 def test_each_place_ends_a_refused_write_as_its_contract_says(row: Row, tmp_path: Path) -> None:
-    refusal = JsonWriteRefused(REASON)
-    effect: object = [refusal, mock.DEFAULT] if row.once else refusal
+    effect = refusing(JsonWriteRefused(REASON), row.once)
     with mock.patch(row.step, side_effect=effect, wraps=pkgutil.resolve_name(row.step)) as step:
         outcome = row.drive(tmp_path)
     assert step.called, f"{row.place} never reached {row.step}"
     assert outcome == row.outcome
+
+
+def test_a_once_step_refuses_its_first_call_and_runs_the_step_it_wraps_on_every_later_call() -> None:
+    step = mock.Mock(side_effect=refusing(JsonWriteRefused(REASON), True), wraps=lambda value: value * 2)
+    with pytest.raises(JsonWriteRefused):
+        step(1)
+    assert [step(value) for value in range(2, 5)] == [4, 6, 8]
+
+
+def test_any_other_step_refuses_every_call() -> None:
+    step = mock.Mock(side_effect=refusing(JsonWriteRefused(REASON), False), wraps=lambda value: value * 2)
+    for value in range(1, 4):
+        with pytest.raises(JsonWriteRefused):
+            step(value)
+    assert step.call_count == 3
 
 
 def test_every_place_that_catches_the_refusal_has_a_row_and_every_row_a_place() -> None:
