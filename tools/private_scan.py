@@ -16,6 +16,11 @@ profile: as a fixed string, ignoring case, and as a whole word (`git grep -i -w 
 stdin, never its command line, and the user's color and column settings are turned off so git's output keeps the one
 shape this reads.
 
+A limit: git is asked through GitClient's quiet_output, which reads an exit status of 1 with nothing on stderr as git
+finding no match, so the scan prints CLEAN for it even when stdout holds lines. That is the one CLEAN this prints
+that git's output does not back, and it is never met: git grep exits 1 only when no line matches, and then prints
+nothing.
+
 It prints one fact per line:
 
   HIT <path>:<line> <text>       a tracked line that holds a term, with its text on one line; a hit is a prompt to
