@@ -81,9 +81,11 @@ class FakeGitHub:
         pending: list[dict[str, Any]] | None = None,
         pull: str = PULL,
         failing_writes: bool = False,
+        failing_reads: bool = False,
         edited: dict[str, Any] | None = None,
     ) -> None:
         self.number = pull
+        self.failing_reads = failing_reads
         self.edited = edited
         self.failing_writes = failing_writes
         self.heads = list(heads)
@@ -118,6 +120,8 @@ class FakeGitHub:
                 return answer({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": node}}}})
             return answer(self.review)
         if arguments[:2] == ["api", "graphql"]:
+            if self.failing_reads:
+                return answer({"data": {"repository": None}})
             connection = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": self.pending}
             return answer({"data": {"repository": {"pullRequest": {"reviews": connection}}}})
         raise AssertionError(f"unexpected gh command: {command}")
@@ -146,6 +150,27 @@ def answer(value: Any) -> CommandResult:
 
 def comment(node: str = NODE, path: str = "src/lock.py", line: int | None = 14) -> dict[str, Any]:
     return {"id": node, "path": path, "line": line, "originalLine": 14}
+
+
+# The bodies review v3's findings F001 and F002 are posted with.
+F001_BODY = "Lock leaks on the timeout path\n\nThe timeout branch returns before releasing the lock."
+F002_BODY = "Name the retry limit\n\nName the retry limit so its purpose is clear."
+
+
+def posted(*comments: dict[str, Any], review: int = 77, more: bool = False, mine: bool = True) -> list[dict[str, Any]]:
+    """The viewer's pending reviews as GitHub answers them after a post: review `review` holding `comments`."""
+    return [
+        {
+            "viewerDidAuthor": mine,
+            "databaseId": review,
+            "comments": {"pageInfo": {"hasNextPage": more}, "nodes": list(comments)},
+        }
+    ]
+
+
+def held(node: str, path: str, line: int | None, body: str) -> dict[str, Any]:
+    """A comment of a pending review as GitHub holds it: its node ID, path, line, and body."""
+    return {"id": node, "path": path, "line": line, "originalLine": line, "body": body}
 
 
 def payload_path(line: str, pull: str = PULL) -> Path:
@@ -327,8 +352,8 @@ class PostTests(PostFixture):
         github = FakeGitHub()
         code, lines = self.review(github, "--version", "3", "--post", digest, "F001", "F002")
         self.assertEqual(0, code, lines)
-        self.assertEqual(draft[1:], lines[1:-1])
-        self.assertEqual(f"PENDING 77 {REVIEW_ANSWER['html_url']}", lines[-1])
+        self.assertEqual(draft[1:], lines[1:-2])
+        self.assertEqual(f"PENDING 77 {REVIEW_ANSWER['html_url']}", lines[-2])
         posts = github.writes()
         self.assertEqual(1, len(posts), posts)
         request = payload_path(lines[0])
@@ -342,6 +367,96 @@ class PostTests(PostFixture):
         self.assertEqual(request.read_text(encoding="utf-8"), github.sent[0])
         destination = f"repos/{REPOSITORY}/pulls/{PULL}/reviews\n"
         self.assertEqual(digest, hashlib.sha256((destination + github.sent[0]).encode("utf-8")).hexdigest())
+
+    def test_a_post_prints_each_comments_node_id_beside_the_finding_it_came_from(self) -> None:
+        github = FakeGitHub(
+            pending=posted(
+                held("PRRC_two", "src/retry.py", 5, F002_BODY), held("PRRC_one", "src/lock.py", 14, F001_BODY)
+            )
+        )
+        code, lines = self.review(github, "--version", "3", "--post", self.digest("F001", "v3 F002"), "F001", "v3 F002")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(
+            [
+                f"PENDING 77 {REVIEW_ANSWER['html_url']}",
+                "POSTED F001 src/lock.py:14 PRRC_one",
+                "POSTED v3 F002 src/retry.py:5 PRRC_two",
+            ],
+            lines[-3:],
+        )
+        self.assertEqual(1, len(github.writes()), github.calls)
+
+    def test_a_read_that_fails_after_the_post_still_prints_pending_and_names_the_failure(self) -> None:
+        github = FakeGitHub(failing_reads=True)
+        code, lines = self.review(github, "--version", "3", "--post", self.digest("F001"), "F001")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(f"PENDING 77 {REVIEW_ANSWER['html_url']}", lines[-2])
+        self.assertTrue(lines[-1].startswith("UNLISTED the pending review was created, but "), lines)
+        self.assertIn("was not found", lines[-1])
+        self.assertEqual(1, len(github.writes()), github.calls)
+
+    def test_a_comment_held_with_another_body_is_unlisted_rather_than_guessed(self) -> None:
+        crlf = F001_BODY.replace("\n", "\r\n")
+        github = FakeGitHub(
+            pending=posted(held("PRRC_one", "src/lock.py", 14, crlf), held("PRRC_two", "src/retry.py", 5, F002_BODY))
+        )
+        code, lines = self.review(github, "--version", "3", "--post", self.digest("F001", "F002"), "F001", "F002")
+        self.assertEqual(0, code, lines)
+        self.assertEqual("POSTED F002 src/retry.py:5 PRRC_two", lines[-2])
+        self.assertEqual(
+            "UNLISTED F001 matches no comment of pending review 77 by path, line, and body; give edit its node ID",
+            lines[-1],
+        )
+        self.assertNotIn("PRRC_one", "\n".join(lines))
+
+    def test_findings_on_one_line_are_told_apart_by_body_and_identical_ones_in_order(self) -> None:
+        path = self.findings_file(
+            [
+                self.audit_finding("A001", "src/lock.py", 13, "First."),
+                self.audit_finding("A002", "src/lock.py", 13, "Second."),
+                self.audit_finding("A003", "src/lock.py", 13, "First."),
+            ]
+        )
+        github = FakeGitHub(
+            pending=posted(
+                held("PRRC_b", "src/lock.py", 13, "Second."),
+                held("PRRC_a", "src/lock.py", 13, "First."),
+                held("PRRC_c", "src/lock.py", 13, "First."),
+            )
+        )
+        _, draft = self.review(FakeGitHub(), "--findings-file", str(path), "A001", "A002", "A003")
+        code, lines = self.review(github, "--findings-file", str(path), "--post", draft[-1][7:], "A001", "A002", "A003")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(
+            [
+                "POSTED A001 src/lock.py:13 PRRC_a",
+                "POSTED A002 src/lock.py:13 PRRC_b",
+                "POSTED A003 src/lock.py:13 PRRC_c",
+            ],
+            lines[-3:],
+        )
+
+    def test_a_review_not_found_or_read_only_in_part_is_unlisted(self) -> None:
+        one = held("PRRC_one", "src/lock.py", 14, F001_BODY)
+        for name, pending, reason in (
+            ("another review", posted(one, review=78), "no pending review 77 of yours"),
+            ("another author's", posted(one, mine=False), "no pending review 77 of yours"),
+            ("more than a hundred comments", posted(one, more=True), "more than 100 comments"),
+        ):
+            with self.subTest(name):
+                code, lines = self.review(
+                    FakeGitHub(pending=pending), "--version", "3", "--post", self.digest("F001"), "F001"
+                )
+                self.assertEqual(0, code, lines)
+                self.assertEqual(f"PENDING 77 {REVIEW_ANSWER['html_url']}", lines[-2])
+                self.assertTrue(lines[-1].startswith("UNLISTED the pending review was created, but "), lines)
+                self.assertIn(reason, lines[-1])
+                self.assertNotIn("POSTED", "\n".join(lines))
+
+    def digest(self, *findings: str) -> str:
+        """The digest a draft of review v3's `findings` prints."""
+        _, draft = self.review(FakeGitHub(), "--version", "3", *findings)
+        return draft[-1].removeprefix("DIGEST ")
 
     def test_post_with_another_digest_sends_nothing(self) -> None:
         github = FakeGitHub()
@@ -458,13 +573,14 @@ class PostTests(PostFixture):
 
     def test_a_findings_file_with_the_audit_placeholder_is_taken_for_the_named_pull_request(self) -> None:
         path = self.findings_file([self.audit_finding("A001", "src/retry.py", 5, "Name it.\n\nRecommendation: do.")])
-        github = FakeGitHub()
+        github = FakeGitHub(pending=posted(held("PRRC_a", "src/retry.py", 5, "Name it.\n\nRecommendation: do.")))
         code, lines = self.review(github, "--findings-file", str(path), "A001")
         self.assertEqual(0, code, lines)
         self.assertEqual("COMMENT A001 src/retry.py:5 Name it. Recommendation: do.", lines[1])
-        _, posted = self.review(github, "--findings-file", str(path), "--post", lines[-1][7:], "A001")
+        _, after = self.review(github, "--findings-file", str(path), "--post", lines[-1][7:], "A001")
         self.assertEqual("Name it.\n\nRecommendation: do.", self.sent_payload(github)["comments"][0]["body"])
-        self.assertTrue(posted[-1].startswith("PENDING 77 "), posted)
+        self.assertTrue(after[-2].startswith("PENDING 77 "), after)
+        self.assertEqual("POSTED A001 src/retry.py:5 PRRC_a", after[-1])
 
     def test_a_findings_file_naming_the_same_pull_request_is_taken(self) -> None:
         finding = self.audit_finding("A001", "src/retry.py", 5, "Body.")

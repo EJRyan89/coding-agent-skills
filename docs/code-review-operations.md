@@ -97,8 +97,13 @@ new `code-review-post-*` folder under the temporary directory, and prints `PAYLO
 post. `--post <digest>` builds the request again from the same arguments, checks everything again against GitHub's
 state now, and sends it only when the SHA-256 of its destination and its text is the digest you approved, so a
 digest drafted for one pull request posts to no other; it then prints `PENDING <review id> <address>` or
-`EDITED <node id>`. With `--post`, the configuration is the one `CODE_REVIEW_CONFIG` names, or the default path,
-and `--config` is a usage error. A review's request holds the head commit and, per comment, its path, its line, the side the
+`EDITED <node id>`. After `PENDING`, `review` reads the new pending review back from GitHub and prints
+`POSTED <finding> <path>:<line> <node id>` for each finding, the node ID `edit` takes. It matches a finding to a
+comment only by its path, line, and body exactly, so comments alike in all three pair in order and nothing is
+guessed. A finding no comment matches, such as one whose body GitHub holds with its line breaks rewritten, or a read
+that fails after the post, prints a last line `UNLISTED <reason>` instead, and the command still exits 0, since the
+review was created; `edit` then needs that comment's node ID from you. With `--post`, the configuration is the
+one `CODE_REVIEW_CONFIG` names, or the default path, and `--config` is a usage error. A review's request holds the head commit and, per comment, its path, its line, the side the
 pull request adds, and its body: the finding's title, a blank line, and its body, each without one leading severity
 label (`MUST_FIX:`, `**MUST FIX**`, `[SUGGESTIONS]`, and the like, in capitals as the record and report write them),
 and never a finding ID. The program writes the request as JSON and gh sends the file with `--input`, never as

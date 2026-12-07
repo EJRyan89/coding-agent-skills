@@ -249,7 +249,8 @@ UPDATE_COMMENT_MUTATION = (
 )
 # A GraphQL node ID as GitHub writes one, such as PRRC_kwDOABCD1234: letters, digits, `_`, `-`, and `=`.
 NODE_ID = re.compile(r"[A-Za-z0-9_=-]{1,200}")
-# The viewer's pending reviews of a pull request, which GitHub shows to their author alone, with each one's comments.
+# The viewer's pending reviews of a pull request, which GitHub shows to their author alone, with each one's ID and
+# comments.
 PENDING_REVIEWS_QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -258,7 +259,8 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
         pageInfo { hasNextPage endCursor }
         nodes {
           viewerDidAuthor
-          comments(first: 100) { pageInfo { hasNextPage } nodes { id path line originalLine } }
+          databaseId
+          comments(first: 100) { pageInfo { hasNextPage } nodes { id path line originalLine body } }
         }
       }
     }
@@ -774,6 +776,48 @@ class GitHubClient:
         raise GitHubError(
             f"{node_id} is not a comment of your pending review of {repository}#{number}{more}", kind="input"
         )
+
+    def posted_review_comments(self, repository: str, number: int, review: int) -> list[dict[str, Any]]:
+        """Each comment of pending review `review`, which the viewer authored on the pull request, as GitHub holds it
+        now: its `node_id`, `path`, `line` (None for a comment whose line is gone), and `body`. A GitHubError when no
+        pending review of the viewer's has that ID, or when its comments run past the first hundred, which are not
+        paged."""
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.integer(number, "pull number", minimum=1)
+        ARGUMENTS.integer(review, "review", minimum=1)
+        owner, name = repository.split("/", 1)
+        reviews = self.graphql_nodes(
+            PENDING_REVIEWS_QUERY,
+            {"owner": owner, "name": name, "number": number},
+            ("repository", "pullRequest", "reviews"),
+        )
+        for index, node in enumerate(reviews):
+            path = f"pending reviews[{index}]"
+            if not READ.boolean(node.get("viewerDidAuthor"), f"{path}.viewerDidAuthor"):
+                continue
+            if READ.integer(node.get("databaseId"), f"{path}.databaseId", minimum=1) != review:
+                continue
+            comments = READ.json_object(node.get("comments"), f"{path}.comments")
+            info = READ.json_object(comments.get("pageInfo"), f"{path}.comments.pageInfo")
+            if READ.boolean(info.get("hasNextPage"), f"{path}.comments.pageInfo.hasNextPage"):
+                raise GitHubError(
+                    f"pending review {review} has more than 100 comments, which are not read past the first",
+                    kind="malformed",
+                )
+            held = []
+            for place, comment in enumerate(READ.array(comments.get("nodes"), f"{path}.comments.nodes")):
+                where = f"{path}.comments.nodes[{place}]"
+                item = READ.json_object(comment, where)
+                held.append(
+                    {
+                        "node_id": READ.string(item.get("id"), f"{where}.id"),
+                        "path": READ.string(item.get("path"), f"{where}.path"),
+                        "line": READ.optional(READ.integer, item.get("line"), f"{where}.line", minimum=1),
+                        "body": READ.string(item.get("body"), f"{where}.body", empty=True),
+                    }
+                )
+            return held
+        raise GitHubError(f"no pending review {review} of yours is on {repository}#{number}", kind="not_found")
 
     def update_pending_comment(self, comment: PendingComment, body: str, folder: Path) -> Path:
         """Set the body of `comment` through GraphQL's `updatePullRequestReviewComment`, the one mutation this client
