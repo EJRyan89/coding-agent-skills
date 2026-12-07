@@ -943,6 +943,34 @@ class PostedCommentReadTests(unittest.TestCase):
             [(comment["node_id"], comment["body"]) for comment in held_comments],
         )
 
+    def test_a_comment_on_line_one_of_review_one_is_read(self) -> None:
+        pending = posted(held("PRRC_one", "src/lock.py", 1, F001_BODY), review=1)
+        held_comments = GitHubClient(FakeGitHub(pending=pending)).posted_review_comments(REPOSITORY, 12, 1)
+        self.assertEqual([("PRRC_one", 1)], [(comment["node_id"], comment["line"]) for comment in held_comments])
+
+    def test_a_malformed_field_of_a_pending_review_is_refused_by_its_path(self) -> None:
+        one = held("PRRC_one", "src/lock.py", 14, F001_BODY)
+        (review,) = posted(one)
+        comments = review["comments"]
+        for name, pending, reason in (
+            ("comments", [{**review, "comments": []}], "pending reviews[0].comments must be"),
+            ("page info", [{**review, "comments": {**comments, "pageInfo": []}}], "comments.pageInfo must be"),
+            (
+                "has next page",
+                [{**review, "comments": {**comments, "pageInfo": {"hasNextPage": "no"}}}],
+                "pending reviews[0].comments.pageInfo.hasNextPage must be",
+            ),
+            ("nodes", [{**review, "comments": {**comments, "nodes": {}}}], "pending reviews[0].comments.nodes must be"),
+            ("a comment", [{**review, "comments": {**comments, "nodes": ["x"]}}], "comments.nodes[0] must be"),
+            ("a path", posted({**one, "path": 5}), "pending reviews[0].comments.nodes[0].path must be"),
+            ("line zero", posted({**one, "line": 0}), "pending reviews[0].comments.nodes[0].line must be"),
+            ("a body", posted({**one, "body": None}), "pending reviews[0].comments.nodes[0].body must be"),
+        ):
+            with self.subTest(name), self.assertRaises(GitHubError) as raised:
+                GitHubClient(FakeGitHub(pending=pending)).posted_review_comments(REPOSITORY, 12, 77)
+            self.assertEqual("malformed", raised.exception.kind)
+            self.assertIn(reason, str(raised.exception))
+
     def test_a_read_fails_by_the_kind_its_answer_shows(self) -> None:
         one = held("PRRC_one", "src/lock.py", 14, F001_BODY)
         two = held("PRRC_two", "src/retry.py", 5, F002_BODY)
