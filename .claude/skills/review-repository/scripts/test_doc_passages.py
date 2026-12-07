@@ -542,6 +542,48 @@ class ConditionTests(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
 
+    def test_a_copy_s_script_and_module_names_say_it_is_a_copy(self) -> None:
+        # documentation-drift.md reads `, copied from` on a script or module name as marking the copy alone, whether or
+        # not its definitions were read.
+        self.document("docs/guide.md", "Run `tools/b.sh` first.\n\nThen call `new_name.report`.\n")
+        self.document("tools/new_name.py", "x = 1\n")
+        diff = (
+            "diff --git a/tools/a.sh b/tools/b.sh\ncopy from tools/a.sh\ncopy to tools/b.sh\n"
+            "diff --git a/tools/old_name.py b/tools/new_name.py\ncopy from tools/old_name.py\n"
+            "copy to tools/new_name.py\n"
+        )
+        self.assertEqual(
+            (
+                0,
+                "PASSAGES 2 given=2 excluded=0\n",
+                "PASSAGE docs/guide.md:1 names b.sh (script in tools/b.sh, copied from tools/a.sh), hunk (no hunk) at "
+                "new lines 0-0\nRun `tools/b.sh` first.\n\n"
+                "PASSAGE docs/guide.md:3 names new_name (module in tools/new_name.py, copied from tools/old_name.py), "
+                "hunk (no hunk) at new lines 0-0\nThen call `new_name.report`.\n",
+            ),
+            self.run_condition(diff),
+        )
+
+    def test_a_copy_the_snapshot_leaves_out_still_names_what_its_hunks_define_beside_its_copy_line(self) -> None:
+        # documentation-drift.md has the reviewer judge such a passage by the diff, since the copy line says the copy
+        # was read only in its hunks.
+        self.document("docs/guide.md", "Call `run_check` to check.\n")
+        self.exclude({".claude/skills/demo/scripts/b.py": "agent-instruction"})
+        diff = (
+            "diff --git a/.claude/skills/demo/scripts/a.py b/.claude/skills/demo/scripts/b.py\n"
+            "copy from .claude/skills/demo/scripts/a.py\ncopy to .claude/skills/demo/scripts/b.py\n"
+            "--- a/.claude/skills/demo/scripts/a.py\n+++ b/.claude/skills/demo/scripts/b.py\n"
+            "@@ -1 +1,2 @@\n X = 1\n+def run_check():\n"
+        )
+        code, out, written = self.run_condition(diff)
+        self.assertEqual((0, "PASSAGES 1 given=1 excluded=0\nCOPIES 1\n"), (code, out))
+        self.assertTrue(written.startswith("COPY .claude/skills/demo/scripts/b.py copied from "), written)
+        self.assertIn(
+            "\n\nPASSAGE docs/guide.md:1 names run_check (function in .claude/skills/demo/scripts/b.py, copied from "
+            ".claude/skills/demo/scripts/a.py), hunk @@ -1 +1,2 @@ at new lines 1-2\nCall `run_check` to check.\n",
+            written,
+        )
+
     def test_a_rename_with_an_edit_looks_for_the_old_names_with_the_edit_s_hunk(self) -> None:
         self.document("docs/guide.md", "The `old_name.report` call writes it.\n")
         diff = (
