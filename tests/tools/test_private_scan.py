@@ -324,7 +324,7 @@ def test_the_name_match_reads_a_word_as_git_grep_does(
     grep = [*private_scan.GREP[:-2], "--", "corpus.txt"]
     output = GitClient().quiet_output(grep, directory=repository, input_bytes=patterns)
     by_git = {int(record.split("\0")[1]) for record in (output or "").split("\n") if record}
-    pattern = private_scan.matcher(MATCHED_TERMS)
+    pattern = context_probe.term_pattern(MATCHED_TERMS)
     by_name = {number for number, line in enumerate(lines, start=1) if pattern.search(line)}
     assert by_git
     assert by_name == by_git

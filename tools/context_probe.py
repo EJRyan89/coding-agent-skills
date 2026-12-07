@@ -374,6 +374,10 @@ def allowlisted(profile: Mapping[str, Any]) -> None:
         raise ProbeError(f"the profile holds a value no allowlist names, at {', '.join(stray)}")
 
 
+# The characters git grep -w reads as part of a word: ASCII letters, digits, and the underscore.
+WORD_CHARACTER = "[0-9A-Za-z_]"
+
+
 def read_terms(path: Path, unscanned: str) -> list[str]:
     """The private terms, one a line at LF, CRLF, or CR, each without the whitespace around it, blank lines aside.
     A list that is missing or unreadable stops the run, and so do a list holding no term, whose scan would check
@@ -410,13 +414,24 @@ def read_terms(path: Path, unscanned: str) -> list[str]:
     return terms
 
 
+def term_pattern(terms: Sequence[str]) -> re.Pattern[str]:
+    """One pattern that finds any of `terms` as `git grep -i -w -F` finds it, or wider, which the probe's profile
+    scan and tools/private_scan.py's scan of tracked paths and link targets both match with: the term's own
+    characters, ignoring case as Python's Unicode matching does, which takes every case git folds and more, with no
+    ASCII letter, digit, or underscore beside it, the characters git reads as a word's. The characters beside a term
+    are read with case kept, since a class of ASCII letters ignoring case also takes the letters that fold to one, as
+    U+017F, U+212A, and U+0131 do, which git reads as no word's, so a term beside one would be missed. Its caller
+    gives it at least one term: with none it would match everything."""
+    alternatives = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
+    return re.compile(rf"(?<!(?-i:{WORD_CHARACTER}))(?:{alternatives})(?!(?-i:{WORD_CHARACTER}))", re.IGNORECASE)
+
+
 def _term_pattern(terms: Sequence[str]) -> re.Pattern[str]:
-    """One pattern matching any term as a whole word, ignoring case, as `git grep -i -w -F` does. No term stops the
-    run: a scan that checked nothing would pass every profile as one that matched nothing."""
+    """`term_pattern` over `terms`. No term stops the run: a scan that checked nothing would pass every profile as
+    one that matched nothing."""
     if not terms:
         raise ProbeError(f"no private term to scan the profile against; {PROFILE_UNSCANNED}")
-    alternatives = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
-    return re.compile(rf"(?<![0-9A-Za-z_])(?:{alternatives})(?![0-9A-Za-z_])", re.IGNORECASE)
+    return term_pattern(terms)
 
 
 def private_hits(profile: Mapping[str, Any], terms: Sequence[str]) -> list[str]:

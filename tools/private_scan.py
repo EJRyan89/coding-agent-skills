@@ -19,14 +19,17 @@ shape this reads.
 git grep reads only a tracked file's contents, so the scan also reads every entry of the index (`git ls-files -s`):
 each tracked path, a symbolic link's and a submodule's included, and each tracked symbolic link's target, the blob
 the index holds for it (`git cat-file blob`), which git grep never reads and a checkout without symbolic links writes
-as a file. Each is matched as a fixed string and a whole word, with no ASCII letter, digit, or underscore beside it,
-as git grep -w reads a word, ignoring case as Python's Unicode matching does, which takes every case git folds and
-more, so the match is never narrower than git grep's.
+as a file. Each is matched with tools/context_probe.py's `term_pattern`, the probe's own match: as a fixed string
+and a whole word, with no ASCII letter, digit, or underscore beside it, as git grep -w reads a word, ignoring case as
+Python's Unicode matching does, which takes every case git folds and more, so the match is never narrower than git
+grep's.
 
 It reads the checkout as it stands, as git grep does: the index's entries, and each tracked file's contents in the
 working tree. A path staged or changed but not committed is read as it stands, so run the scan on a clean checkout of
 the commit to be tagged. History is out of its reach: commit messages, a path renamed or deleted in an earlier
-commit, and tag names are never read.
+commit, and tag names are never read. A symbolic link's target is read from the index, so a link retargeted in the
+working tree but not staged, or added with intent to add (`git add -N`, whose index blob is empty), is read as
+staged, not as it stands.
 
 Limits, two inputs no code in this repository writes. A tracked UTF-16 file holds its terms as wide characters,
 which a byte-for-byte fixed-string match never finds. A term holding an invisible format character other than the
@@ -69,7 +72,7 @@ from flat_text import flat_text, single_line
 from git_client import GitClient, GitError
 
 from tools import context_probe
-from tools.context_probe import ProbeError, read_terms
+from tools.context_probe import ProbeError, read_terms, term_pattern
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 # What a missing list, or one with no term, stops: the scan, whose clean result would otherwise mean nothing.
@@ -85,8 +88,6 @@ LS_FILES = ["ls-files", "-z", "-s"]
 # hold any byte but NUL, a newline among them.
 ENTRY = re.compile(r"(?P<mode>[0-7]{6}) (?P<name>[0-9a-f]{40}|[0-9a-f]{64}) [0-3]\t(?P<path>.+)", re.DOTALL)
 LINK_MODE = "120000"
-# The characters git grep -w reads as part of a word: ASCII letters, digits, and the underscore.
-WORD = "A-Za-z0-9_"
 
 
 class ScanError(RuntimeError):
@@ -129,16 +130,6 @@ def content_hits(terms: Sequence[str], repository: Path, client: GitClient) -> l
     return [hit_line(record) for record in (output or "").split("\n") if record]
 
 
-def matcher(terms: Sequence[str]) -> re.Pattern[str]:
-    """One pattern that finds any term as git grep -i -w -F finds it, or wider: the term's own characters, ignoring
-    case as Python's Unicode matching does, which takes every case git folds and more, with no letter, digit, or
-    underscore of ASCII next to it, the characters git reads as a word's. The characters beside a term are read with
-    case kept, since a class of ASCII letters ignoring case also takes the letters that fold to one, as U+017F and
-    U+212A do, which git reads as no word's, so a term beside one would be missed."""
-    alternatives = (rf"(?<!(?-i:[{WORD}])){re.escape(term)}(?!(?-i:[{WORD}]))" for term in terms)
-    return re.compile("|".join(alternatives), re.IGNORECASE)
-
-
 def entry(record: str) -> Entry:
     """The entry one record of `git ls-files -z -s` names, or a ScanError for one this cannot read."""
     found = ENTRY.fullmatch(record)
@@ -168,7 +159,7 @@ def link_target(repository: Path, client: GitClient, link: Entry) -> str:
 def entry_hits(terms: Sequence[str], repository: Path, client: GitClient) -> list[str]:
     """The HIT line of each tracked path that holds a term, then of each tracked symbolic link whose target holds one,
     each in the index's order, or none."""
-    pattern = matcher(terms)
+    pattern = term_pattern(terms)
     listed = entries(repository, client)
     paths = dict.fromkeys(each.path for each in listed)
     links = dict.fromkeys(each for each in listed if each.mode == LINK_MODE)
