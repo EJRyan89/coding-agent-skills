@@ -128,7 +128,7 @@ source kind no skill reads. It files each mechanism gap as an enhancement from t
 `.github/ISSUE_TEMPLATE/`, worded generically: it names the profile fields that show the gap, such as
 `reviews.diff_fallbacks`, and never a repository, a team, or the machine. Before the issue is filed, its body file is
 matched against the private-term list as the release procedure's scan matches the tree, which `tools/private_scan.py`
-runs over tracked files only.
+runs over the tracked tree only: its files' contents, its paths, and its symbolic links' targets.
 
 ## Limits
 
