@@ -8556,6 +8556,70 @@ def test_an_imported_module_s_own_exit_its_state_may_keep_is_unread(
     assert (facts.codes, facts.unread) == read
 
 
+STORED = THREE + REGISTER + "register('a', three)\n"
+
+
+@pytest.mark.parametrize(
+    ("modules", "script", "read"),
+    [
+        pytest.param(
+            {
+                "json": "import sys\ndef register(k):\n    if k is None:\n        sys.exit(4)\n"
+                "    return lambda f: f\n",
+                "errs": "import json, sys\nREG = {}\n@json.register(1)\ndef three():\n    sys.exit(3)\n" + GO_REG,
+            },
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a decorator a module named as one of Python's own gives, whose call may exit",
+        ),
+        pytest.param(
+            {
+                "errs": "import sys\nfrom .tools import register\nREG = {}\n@register(1)\n"
+                "def three():\n    sys.exit(3)\n" + GO_REG
+            },
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a decorator a relative import gives",
+        ),
+        pytest.param(
+            {"errs": THREE + REGISTER + "if __name__ != '__main__':\n    register('a', three)\n" + GO_REG},
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a block an import runs, its test no equality",
+        ),
+        pytest.param(
+            {"errs": THREE + REGISTER + "if __name__ == 'errs':\n    register('a', three)\n" + GO_REG},
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="a block an import runs, its test naming no program",
+        ),
+        pytest.param(
+            {"errs": THREE + REGISTER + "if '__main__' == __name__:\n    register('a', three)\n" + GO_REG},
+            "import errs\nerrs.go()\n",
+            ({0}, []),
+            id="a program's block, its test written the other way round",
+        ),
+        pytest.param(
+            {"errs": STORED + "F = f'{1}'\n"}, "from errs import F\nF()\n", ({0}, []), id="a formatted string"
+        ),
+        pytest.param({"errs": STORED + "N = -1\n"}, "from errs import N\nN()\n", ({0}, []), id="a negative number"),
+        pytest.param({"errs": STORED + "L = lambda: 0\n"}, "from errs import L\nL()\n", ({0}, []), id="a lambda"),
+        pytest.param(
+            {"errs": STORED + "import os\nA = os.getcwd\n"}, "from errs import A\nA()\n", ({0}, []), id="an attribute"
+        ),
+        pytest.param({"errs": STORED + "T = []\n"}, "from errs import T\nT()\n", ({0}, [(2, "T")]), id="a list"),
+    ],
+)
+def test_a_module_s_state_is_read_through_the_decorators_blocks_and_values_it_knows(
+    modules: dict[str, str], script: str, read: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # Only a decorator of Python's own, which keeps nothing, a module's `if __name__ == "__main__":` block, which an
+    # import does not run, and a value that holds no function, such as a constant, keep a store from a call; any other
+    # decorator, block, or value may keep or reach what the module's state holds.
+    facts = skill_inventory.python_facts(script, classes=classes_of(modules))
+    assert (facts.codes, facts.unread) == read
+
+
 def test_a_module_s_state_and_what_it_may_keep_are_read_in_time_in_proportion_to_them() -> None:
     # Each module-level value may hold what each store keeps, so reading each pair of them would take time in
     # proportion to their product.

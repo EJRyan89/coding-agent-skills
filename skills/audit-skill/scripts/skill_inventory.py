@@ -4806,20 +4806,21 @@ def exit_codes(
     exit a module runs when it is imported is read in that module, not in each script that imports it; an attribute a
     store sets on a module-level function, as `setattr(go, 'f', three)`, is not read, as a store keeps only a
     module-level class or value, or a unit an attribute decorator's first name stands for, as `handle` in
-    `@handle.register`; and a module's own function stored through the module's namespace, as `globals()['f'] = three`,
-    `vars()['f'] = three`, or `sys.modules[__name__].f = three`, then called by that name, is not read. A module of a
-    cycle of
-    imports reads each module of its cycle as withheld, holding UNPLACED by every name, as read_modules reads a cycle,
-    so a class it names from one, and a class below that, is unread, a module named as one of Python's own among them. A
-    module below a folder named as one of Python's own, as `os/path.py`, or a module so named, as `os.py`, is read as
-    the scan's, though Python finds its own `os`, which it imports before the script runs, or a package of its own, as
-    `json`, where the folder holds no `__init__.py`, first. A compiled module beside a script named as one of Python's
-    own, as `json.pyc` or an extension module, is read as Python's own. An attribute of a package naming a module below
-    it is read as that module, though Python binds it only once something imports it. A call of a function or a class a
-    module the locator reads holds exits with every code its body may exit with, a nested function's and a method's
-    among them, whether or not the call reaches that exit. A name an import gives that one module binds to a
-    SystemExit subclass and another to a function or a class whose call exits, as two star imports may, is read as the
-    subclass, so the function's codes are not read."""
+    `@handle.register`, so what a method call that is no decorator stores in such a function, as
+    `handle.register(int)(three)` or `handle.register(int, three)` in a function's body, and a decorator whose object an
+    item gives, as `@REGS[0].register`, are not read either; and a module's own function stored through the module's
+    namespace, as `globals()['f'] = three`, `vars()['f'] = three`, or `sys.modules[__name__].f = three`, then called by
+    that name, is not read. A module of a cycle of imports reads each module of its cycle as withheld, holding UNPLACED
+    by every name, as read_modules reads a cycle, so a class it names from one, and a class below that, is unread, a
+    module named as one of Python's own among them. A module below a folder named as one of Python's own, as
+    `os/path.py`, or a module so named, as `os.py`, is read as the scan's, though Python finds its own `os`, which it
+    imports before the script runs, or a package of its own, as `json`, where the folder holds no `__init__.py`, first.
+    A compiled module beside a script named as one of Python's own, as `json.pyc` or an extension module, is read as
+    Python's own. An attribute of a package naming a module below it is read as that module, though Python binds it only
+    once something imports it. A call of a function or a class a module the locator reads holds exits with every code
+    its body may exit with, a nested function's and a method's among them, whether or not the call reaches that exit. A
+    name an import gives that one module binds to a SystemExit subclass and another to a function or a class whose call
+    exits, as two star imports may, is read as the subclass, so the function's codes are not read."""
     reading = ExitReading(tree, locate, calls)
     codes: set[int] = set()
     runners: list[ast.Call] = []
