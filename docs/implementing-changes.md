@@ -237,8 +237,9 @@ there, where the step reads it. Check out the commit the run tested, which the s
 of a pull request's run, fetched with `git fetch origin '<head>'`), since its suites judged every other mutant, and run
 `python -B tools/mutation_gate.py --minutes <cap> unrun '<folder>'` on the platform of each leg that left mutants
 without a verdict, on a machine with nothing else heavy running, since a timeout it records is taken as confirmed. It
-runs those mutants alone, keeps every outcome CI gave the others, refuses any other HEAD and a module whose text is not
-the one the mutants were made from, writes its outcomes to `local-<leg>.json` beside the leg's as it goes, and prints
+runs those mutants alone, keeps every outcome CI gave the others, refuses any other HEAD, a module whose text is not
+the one the mutants were made from, and a run whose gate recorded each mutant as its module's whole text, as an earlier
+release did, which only a new run of the gate replaces, writes its outcomes to `local-<leg>.json` beside the leg's as it goes, and prints
 the join's summary, naming the
 local run beside the leg, which the pull request's "Mutation survivors" comment then rules on as it would a CI run's.
 Stopped partway, by Ctrl-C or by the machine, it keeps the outcomes it reached: its suites start in process groups of
