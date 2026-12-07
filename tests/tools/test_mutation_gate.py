@@ -465,14 +465,15 @@ class MutantFixtures(unittest.TestCase):
         self.assertEqual([frozenset({2, 3})], asked)
         self.assertEqual([(2, "b = 2", "b = 9")], [(item.line, item.before, item.after) for item in found])
 
-    def test_a_crlf_modules_changes_index_its_own_bytes_which_every_step_that_runs_them_checks_and_rebuilds(
+    def test_a_crlf_utf_8_modules_changes_index_its_own_text_which_every_step_that_runs_them_checks_and_rebuilds(
         self,
     ) -> None:
-        source = "a = 1\r\nb = 2\r\n"
-        made = ["a = 1\r\nb = 9\r\n", "a = 1\r\nb = 2\r\nc = 3\r\n"]
-        found = module_mutants("tools/calc.py", source, frozenset({2, 3}), lambda module, text, lines: made)
-        # Each offset counts the CR of every line before it, as the module's own bytes decode.
-        self.assertEqual([Change(11, 12, "9"), Change(14, 14, "c = 3\r\n")], [item.change for item in found])
+        # A line no locale's code page but UTF-8 encodes, so the module is written as UTF-8 on every platform.
+        source = "s = '\u00e9\u2192'\r\na = 1\r\nb = 2\r\n"
+        made = [source.replace("b = 2", "b = 9"), source + "c = 3\r\n"]
+        found = module_mutants("tools/calc.py", source, frozenset({3, 4}), lambda module, text, lines: made)
+        # Each offset counts the characters the module's own bytes decode to, the CR of every line before it included.
+        self.assertEqual([Change(21, 22, "9"), Change(24, 24, "c = 3\r\n")], [item.change for item in found])
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary)
             (tree / "tools").mkdir()
@@ -488,7 +489,7 @@ class MutantFixtures(unittest.TestCase):
                 written.append((tree / "tools" / "calc.py").read_bytes())
                 return PASSED
 
-            reach = {"tests/calc.py": Reach(1.0, {"tools/calc.py": frozenset({2, 3})})}
+            reach = {"tests/calc.py": Reach(1.0, {"tools/calc.py": frozenset({3, 4})})}
             for item in found:
                 try_mutant(tree, item, reach, 100.0, run, lambda: 0.0)
             self.assertEqual(source.encode(), (tree / "tools" / "calc.py").read_bytes())
