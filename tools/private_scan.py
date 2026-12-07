@@ -25,7 +25,8 @@ more, so the match is never narrower than git grep's.
 
 It reads the checkout as it stands, as git grep does: the index's entries, and each tracked file's contents in the
 working tree. A path staged or changed but not committed is read as it stands, so run the scan on a clean checkout of
-the commit to be tagged.
+the commit to be tagged. History is out of its reach: commit messages, a path renamed or deleted in an earlier
+commit, and tag names are never read.
 
 Limits, two inputs no code in this repository writes. A tracked UTF-16 file holds its terms as wide characters,
 which a byte-for-byte fixed-string match never finds. A term holding an invisible format character other than the
