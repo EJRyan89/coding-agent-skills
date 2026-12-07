@@ -93,7 +93,16 @@ TRIGGER_RECORD = json.dumps(
 
 
 # A selection of one module that both legs run, and the Windows leg's run of its mutant.
-MUTATION_MUTANT = {"line": 4, "before": "a", "after": "b", "source": "b\n", "at_import": False, "readers": [5]}
+MUTATION_MUTANT = {
+    "line": 4,
+    "before": "a",
+    "after": "b",
+    "start": 0,
+    "end": 1,
+    "replacement": "b",
+    "at_import": False,
+    "readers": [5],
+}
 MUTATION_SELECTION = {
     "base": "origin/main",
     "mutmut": "3.8.0",
