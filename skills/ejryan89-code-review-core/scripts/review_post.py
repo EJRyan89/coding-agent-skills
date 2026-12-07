@@ -19,11 +19,12 @@ Claude Code asks before running it.
           that pull request itself. A comment's body is the finding's title, a blank line, and its body, or its body
           alone for a finding with no title, each with one leading severity label removed.
           Prints PAYLOAD <owner/repo#number> <path>, then COMMENT <finding> <path>:<line> <body> for each comment,
-          the body on one line, then DIGEST <sha256>; with --post, then PENDING <review id> <address>.
+          the body on one line, each format character of it, such as U+202E, shown as its escape, such as \\u202e,
+          then DIGEST <sha256>; with --post, then PENDING <review id> <address>. The request holds the body as it is.
   edit    The body of comment --comment, a GraphQL node ID, of the user's pending review of the pull request, set to
           the text of --body-file (UTF-8), with one leading severity label removed.
-          Prints PAYLOAD <owner/repo#number> <path>, EDIT <node id> <path>:<line>, BODY <body on one line>, then
-          DIGEST <sha256>; with --post, then EDITED <node id>.
+          Prints PAYLOAD <owner/repo#number> <path>, EDIT <node id> <path>:<line>, BODY <body on one line, as COMMENT
+          shows one>, then DIGEST <sha256>; with --post, then EDITED <node id>.
 
 Before anything is written to GitHub, each command refuses a repository the code-review configuration does not name
 and a pull request that is not open. review also refuses a finding the record or the file does not hold, a record or

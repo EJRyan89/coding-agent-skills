@@ -103,6 +103,60 @@ def test_each_run_of_line_breaks_and_controls_becomes_one_space(text: str, expec
     assert expected == single_line(text)
 
 
+# The bidirectional embeddings, overrides, isolates, and marks, and the zero-width and invisible characters, each
+# written as a literal escape independent of the code under test: Unicode's category Cf, which can reorder a line as a
+# terminal or a chat renders it, or hide text between two visible characters.
+FORMAT_CHARACTERS = {
+    "\u202a": "\\u202a",
+    "\u202b": "\\u202b",
+    "\u202c": "\\u202c",
+    "\u202d": "\\u202d",
+    "\u202e": "\\u202e",
+    "\u2066": "\\u2066",
+    "\u2067": "\\u2067",
+    "\u2068": "\\u2068",
+    "\u2069": "\\u2069",
+    "\u200e": "\\u200e",
+    "\u200f": "\\u200f",
+    "\u061c": "\\u061c",
+    "\u200b": "\\u200b",
+    "\u200c": "\\u200c",
+    "\u200d": "\\u200d",
+    "\u2060": "\\u2060",
+    "\ufeff": "\\ufeff",
+    "\u00ad": "\\u00ad",
+    "\U000e0001": "\\U000e0001",
+    "\U000e0041": "\\U000e0041",
+}
+
+
+@pytest.mark.parametrize(
+    ("character", "visible"), list(FORMAT_CHARACTERS.items()), ids=list(map(code_points, FORMAT_CHARACTERS))
+)
+def test_a_format_character_is_shown_as_its_escape_by_every_line_function(character: str, visible: str) -> None:
+    assert unicodedata.category(character) == "Cf"
+    text = f"user{character}admin"
+    expected = f"user{visible}admin"
+    assert expected == flat_text(text)
+    assert expected == single_line(text)
+    assert expected == reason_line(text)
+    assert f"KEY\t{expected}" == fact_line("KEY", text)
+
+
+def test_no_format_character_reaches_a_line_raw() -> None:
+    every = [chr(code) for code in range(0x110000) if unicodedata.category(chr(code)) == "Cf"]
+    text = "x".join(every)
+    for shown in (flat_text(text), single_line(text), reason_line(text), fact_line("K", text)):
+        assert not [character for character in shown if unicodedata.category(character) == "Cf"], code_points(shown)
+
+
+def test_a_shown_line_is_shown_again_unchanged_and_other_characters_are_kept() -> None:
+    text = "\u202eabc\u202c caf\u00e9 \u00a1 \ufffd \U0001f600 \u05d0\u05d1"
+    once = flat_text(text)
+    assert once == "\\u202eabc\\u202c caf\u00e9 \u00a1 \ufffd \U0001f600 \u05d0\u05d1"
+    assert once == flat_text(once) == single_line(once)
+
+
 class DocumentLineTests(unittest.TestCase):
     def test_tabs_spaces_and_trailing_spaces_are_kept(self) -> None:
         # Two trailing spaces are a Markdown hard break, and a tab may indent a code block.

@@ -196,6 +196,24 @@ class ScreeningTests(unittest.TestCase):
             [rs.screened(value) for value in ("a\\b", "\x7f", "\x9b", "\x00", "Correctness")],
         )
 
+    def test_a_format_character_is_shown_and_screening_what_was_shown_changes_nothing(self) -> None:
+        # The DECIDE arguments name a subject as a line printed it, and decide screens them again: a screened value
+        # must screen to itself, or a subject holding a format character never matches again.
+        shown = rs.screened("a\u202eb \u200b$x\\y")
+        self.assertEqual("a?u202eb ?u200b?x?y", shown)
+        self.assertEqual(shown, rs.screened(shown))
+
+    def test_a_headline_holding_a_format_character_groups_the_same_from_one_report_to_the_next(self) -> None:
+        record = cast(Any, {"repository": "Owner/Repo"})
+        title = "Lock \u202eleaks\u202c on timeout"
+        one = cast(Any, {"category": "Correctness", "title": title, "body": "First."})
+        two = cast(Any, {"category": "Correctness", "title": title, "body": "Second."})
+        plain = cast(Any, {"category": "Correctness", "title": "Lock leaks on timeout", "body": "Third."})
+        key = rs.group_key(record, one)
+        self.assertEqual(("owner/repo", "Correctness", "lock u eleaks u c on timeout"), key)
+        self.assertEqual([key, key], [rs.group_key(record, two), rs.group_key(copy.deepcopy(record), one)])
+        self.assertNotEqual(key, rs.group_key(record, plain))
+
     def test_a_target_is_described_on_one_line(self) -> None:
         target = {"repository": "owner/repo", "path": "tools/a.py\nTITLE REC-009 Forged", "merge": ["b.md\r\nc.md"]}
         self.assertEqual("owner/repo:tools/a.py TITLE REC-009 Forged+b.md c.md", rs.describe_target(target))
