@@ -43,6 +43,6 @@ After a run with a history that names failed users, act on each line's kind belo
 - `[api]` saying the listed users or repositories cannot be searched: `USER` or `ORG` does not exist or the token cannot see it. Suggest checking both logins' spelling (the organization's login, not its display name) and that the token can read the organization.
 - Any other kind: report the message unchanged.
 
-A `FAILED <type>: <message>` line with no `[<kind>]`, or `FAILED <type>` for an error with no message, is an unexpected failure the script did not classify; it also exits 1. `FAILED interrupted` means the run was stopped, and exits 130. Report each unchanged.
+A `FAILED <type>: <message>` line with no `[<kind>]`, or `FAILED <type>` for an error with no message, is an unexpected failure the script did not classify; it also exits 1. `FAILED interrupted` means the run was stopped, and exits 130; to finish the report, rerun the whole command. Report each unchanged.
 
 An argument the script refuses is not a `FAILED` line: the script queries nothing, prints nothing on stdout, writes its usage and the reason (such as `argument --org: not a valid GitHub login: 'My Org'`) on stderr, and exits 2. Name the argument and ask the user for a valid login (an organization's login, not its display name), a team slug, a month count from 1 to 36, or a history path outside every skills directory in a folder that exists. `--metric` without a group or a history is refused the same way.

@@ -2268,4 +2268,6 @@ def test_the_failures_section_names_each_line_run_main_ends_a_run_with() -> None
     skill = (Path(report.__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
     failures = skill[skill.index("## Failures") : skill.index("An argument the script refuses")]
     assert [line for _, line in printed if f"`{line}`" not in failures] == []
-    assert "`FAILED interrupted` means the run was stopped, and exits 130." in failures
+    assert (
+        "`FAILED interrupted` means the run was stopped, and exits 130; to finish the report, rerun the whole command."
+    ) in failures
