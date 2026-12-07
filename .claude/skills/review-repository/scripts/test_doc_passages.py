@@ -431,8 +431,8 @@ class ConditionTests(unittest.TestCase):
                 self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
 
     def test_a_copy_s_definitions_are_read_whole_so_one_it_keeps_from_its_source_is_named(self) -> None:
-        # #3856: the files-API route writes a copy as git's copy block, whose hunk holds only its changes against its
-        # source; the checkout route gives the same file as an added one, every line added, and names run_check.
+        # The files-API route writes a copy as git's copy block, whose hunk holds only its changes against its source;
+        # the checkout route gives the same file as an added one, every line added, and names run_check.
         self.document("docs/guide.md", "Call `run_check` to check.\n")
         self.document("tools/b.py", "def run_check(check):\n    return 0\nX = 2\n")
         diff = COPY + (
