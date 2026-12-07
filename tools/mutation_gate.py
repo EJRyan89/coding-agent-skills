@@ -34,6 +34,11 @@ mutants, string literals included, each one mutation of the whole module, and mu
 `covered_lines` of its `create_mutations`) makes them only of a node that starts on a changed line. Each mutant's text
 renders only the top-level statement holding its node, between the module's text before and after it, as mutant_texts
 makes it, so making a long module's many mutants takes time in their count rather than their count times its length.
+mutants.json records each mutant as its change, the span of the module's text it replaces and the text it puts there, as
+change_of finds it, so the record too grows with the mutants' count rather than with it times the module's length. A
+step that runs mutants rebuilds each from its module's text in its worktrees, which must be the text the selection's
+SHA-256 of it records, or it stops before any suite runs; a selection that records a mutant as the module's whole text,
+as an earlier release of the gate wrote it, stops a step that reads it, which names the rerun that makes one it reads.
 The gate keeps a mutant only when the first line it changes is a changed line too, so a mutation anchored on an
 expression that starts on an unchanged line, such as removing an argument from a call that opens above the change, is
 left out. A changed module whose changed lines yield no mutant is named in the summary, never left out of it.
@@ -189,13 +194,13 @@ first line, which names each leg step that stopped before its end. A step cannot
 a run file twice, a leg's whole record beside its shards', a shard the selection does not deal, or a record
 that is not as its step writes it, such as a leg's or a shard's naming another leg or shard, another deal, or leaving
 out a module it had mutants for, or a local run's naming another leg, a leg that ran no mutant, a place outside a
-module's mutants, a module the leg does not run, or a place whose leg outcome was a verdict, the leg step is given a
-shard the selection does not deal, `unrun` finds no leg of this platform, a completed one, a
-HEAD that is not the commit the run tested, or a module whose text is not the selection's,
-mutmut no longer makes the mutant its
-canary expects on the canary's line alone, the reach run no longer measures its canary suite's own process and the
-process the suite's test starts, each line named with that test, which a missing coverage.py .pth file would cause, a
-changed sanction table is one no policy reads, or a git command fails.
+module's mutants, a module the leg does not run, or a place whose leg outcome was a verdict, or a selection's mutant
+recorded as its module's whole text, the leg step is given a shard the selection does not deal, the leg step or `unrun`
+finds a module whose text is not the selection's, `unrun` finds no leg of this platform, a completed one, or a HEAD
+that is not the commit the run tested, mutmut no longer makes the mutant its canary expects on the canary's line
+alone, the reach run no longer measures its canary suite's own process and the process the suite's test starts, each
+line named with that test, which a missing coverage.py .pth file would cause, a changed sanction table is one no
+policy reads, or a git command fails.
 
 Exit status:
   0  the gate ran to its end, whatever survived, or select or leg wrote its file
@@ -513,12 +518,27 @@ READ = FieldReader(RecordFieldError)
 
 
 @dataclass(frozen=True)
+class Change:
+    """What a mutant changes in its module's text: the characters from `start` up to `end` replaced by `text`, so its
+    record grows with the mutation rather than with the module's length."""
+
+    start: int
+    end: int
+    text: str
+
+    def applied(self, source: str) -> str:
+        """The module's text with the change made in it."""
+        return source[: self.start] + self.text + source[self.end :]
+
+
+@dataclass(frozen=True)
 class Mutant:
     module: str
     line: int
     before: str
     after: str
-    source: str
+    # The mutant as its change to the text the selection's digest names, which a leg rebuilds it from.
+    change: Change
     # Whether the mutant's line runs when the module is imported, outside every function's body.
     at_import: bool = False
     # For a mutant of a module-level assignment whose names only the module's functions read, the lines that read
@@ -563,7 +583,7 @@ class Outcome:
 class SelectedModule:
     """A changed module: how many lines the pull request adds or changes in it, the mutants of those lines, each
     sanction table holding one with the policy that reads it, whether the Windows leg runs its mutants too, and the
-    SHA-256 of the text the mutants were made from, by which a local run checks it runs them against the same module."""
+    SHA-256 of the text the mutants were made from, by which a step that runs them checks it rebuilds them from it."""
 
     module: str
     lines: int
@@ -840,6 +860,29 @@ def describe(original: str, mutated: str) -> tuple[int, str, str]:
     raise ValueError("the mutant is the module unchanged")
 
 
+def change_of(source: str, mutated: str) -> Change:
+    """The shortest change that turns a module's text into a mutant's: what lies between the longest text they start
+    with and the longest they end with, which do not overlap. Each is found by halving its length, comparing whole
+    slices rather than a character at a time, so a long module's many mutants take time in their count."""
+    shortest = min(len(source), len(mutated))
+    low, high = 0, shortest
+    while low < high:
+        middle = (low + high + 1) // 2
+        if source[:middle] == mutated[:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    start = low
+    low, high = 0, shortest - start
+    while low < high:
+        middle = (low + high + 1) // 2
+        if source[len(source) - middle :] == mutated[len(mutated) - middle :]:
+            low = middle
+        else:
+            high = middle - 1
+    return Change(start, len(source) - low, mutated[start : len(mutated) - low])
+
+
 def function_body_lines(tree: ast.Module) -> frozenset[int]:
     """The lines of every function's body, which run when the function is called rather than at import."""
     lines: set[int] = set()
@@ -1040,7 +1083,7 @@ def module_mutants(
             if statement and statement.lineno not in readers:
                 readers[statement.lineno] = name_readers(tree, source, statement, mentioned_elsewhere)
             found = readers[statement.lineno] if statement else None
-            mutants.append(Mutant(module, line, before, after, text, line not in bodies, found))
+            mutants.append(Mutant(module, line, before, after, change_of(source, text), line not in bodies, found))
     return sorted(mutants, key=lambda mutant: mutant.line)
 
 
@@ -1605,7 +1648,7 @@ def try_mutant(
         return Outcome(mutant, NOT_REACHED)
     path = tree / mutant.module
     original = path.read_bytes()
-    path.write_text(mutant.source, encoding="utf-8", newline="")
+    path.write_text(mutant.change.applied(original.decode("utf-8")), encoding="utf-8", newline="")
     ran: list[str] = []
     tests: list[int] = []
     errored = False
@@ -1624,6 +1667,24 @@ def try_mutant(
         return Outcome(mutant, ERRORED if errored else SURVIVED, tuple(ran), tuple(tests))
     finally:
         path.write_bytes(original)
+
+
+def module_problem(tree: Path, chosen: SelectedModule) -> str | None:
+    """Why a module's mutants cannot be rebuilt from its text in a worktree, or None when they can: they are rebuilt
+    from the text they were made from, as the selection's SHA-256 of it records, which must lie in the worktree, and
+    the select step records no change past that text's end."""
+    if not chosen.digest:
+        return f"{MUTANTS_FILE} records no digest of {chosen.module}, so it cannot be checked"
+    text = (tree / chosen.module).read_bytes()
+    if hashlib.sha256(text).hexdigest() != chosen.digest:
+        return (
+            f"{chosen.module} at HEAD is not the text the run made its mutants from: check out the commit the run "
+            "tested"
+        )
+    length = len(text.decode("utf-8"))
+    if any(mutant.change.end > length for mutant in chosen.mutants):
+        return f"{MUTANTS_FILE} records a change of {chosen.module} past the end of the text it was made from"
+    return None
 
 
 def queue_order(selected: Iterable[Sequence[Mutant]]) -> list[Mutant]:
@@ -2355,7 +2416,9 @@ def mutant_record(mutant: Mutant) -> dict[str, Any]:
         "line": mutant.line,
         "before": mutant.before,
         "after": mutant.after,
-        "source": mutant.source,
+        "start": mutant.change.start,
+        "end": mutant.change.end,
+        "replacement": mutant.change.text,
         "at_import": mutant.at_import,
         "readers": readers,
     }
@@ -2412,14 +2475,28 @@ def at_least(minimum: int) -> Callable[[object, str], int]:
 
 
 def read_mutant(module: str, value: object, where: str) -> Mutant:
-    found = READ.json_object(value, where, required=("line", "before", "after", "source", "at_import", "readers"))
+    """A mutant as mutant_record writes it. One recorded as its module's whole mutated text, as the gate wrote each
+    before it recorded a mutant's change, stops the read, naming the step that makes a selection this gate reads."""
+    if isinstance(value, dict) and "source" in value:
+        raise RecordError(
+            f"{where} records the mutant as its module's whole text, as an earlier release of the gate wrote it, "
+            "not as its change: run the Mutation workflow again to make mutants this gate reads"
+        )
+    found = READ.json_object(
+        value, where, required=("line", "before", "after", "start", "end", "replacement", "at_import", "readers")
+    )
     readers = READ.optional(READ.array, found["readers"], f"{where}.readers", at_least(1))
+    start = READ.integer(found["start"], f"{where}.start", minimum=0)
     return Mutant(
         module,
         READ.integer(found["line"], f"{where}.line", minimum=1),
         READ.string(found["before"], f"{where}.before", empty=True),
         READ.string(found["after"], f"{where}.after", empty=True),
-        READ.string(found["source"], f"{where}.source", empty=True),
+        Change(
+            start,
+            READ.integer(found["end"], f"{where}.end", minimum=start),
+            READ.string(found["replacement"], f"{where}.replacement", empty=True),
+        ),
         READ.boolean(found["at_import"], f"{where}.at_import"),
         None if readers is None else frozenset(readers),
     )
@@ -2920,6 +2997,11 @@ class Gate:
         deadline = run_deadline(started, self.minutes)
         workers = Workers(trees, self.clock)
         mutated = [chosen.module for chosen in modules if chosen.mutants]
+        # Each mutant is rebuilt from its module's text in the worktrees, so a text that is not the one the mutants
+        # were made from stops the leg before any suite runs, and before it leaves a record.
+        problem = next(filter(None, (module_problem(trees[0], chosen) for chosen in modules if chosen.mutants)), None)
+        if problem:
+            raise RuntimeError(problem)
         order = queue_order(chosen.mutants for chosen in modules)
         reach: dict[str, Reach] = {}
         failed: dict[str, str] = {}
@@ -3104,8 +3186,6 @@ class Gate:
         for chosen in leg_modules(name, selected):
             if chosen.module not in places:
                 continue
-            if not chosen.digest:
-                raise RuntimeError(f"{MUTANTS_FILE} records no digest of {chosen.module}, so it cannot be checked")
             mutants = tuple(chosen.mutants[place] for place in places[chosen.module])
             modules.append(
                 SelectedModule(chosen.module, chosen.lines, mutants, chosen.tables, chosen.windows, chosen.digest)
@@ -3126,12 +3206,6 @@ class Gate:
             tempfile.TemporaryDirectory(prefix="mutation-gate-", dir=private_folder.temporary_directory()) as temporary,
             worktrees(self.root, self.workers, Path(temporary), self.git) as trees,
         ):
-            for chosen in modules:
-                if hashlib.sha256((trees[0] / chosen.module).read_bytes()).hexdigest() != chosen.digest:
-                    raise RuntimeError(
-                        f"{chosen.module} at HEAD is not the text the run made its mutants from: check out the commit "
-                        "the run tested"
-                    )
             ran = self.run_leg(
                 name,
                 trees,

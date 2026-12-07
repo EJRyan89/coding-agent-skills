@@ -8,6 +8,7 @@ import ast
 import contextlib
 import errno
 import functools
+import hashlib
 import importlib
 import importlib.util
 import inspect
@@ -61,6 +62,7 @@ from tools.mutation_gate import (
     TIMED_OUT,
     UNCONFIRMED,
     WINDOWS_LEG,
+    Change,
     Gate,
     LegRun,
     ModuleReport,
@@ -76,6 +78,7 @@ from tools.mutation_gate import (
     SelectedModule,
     SuiteRunner,
     Workers,
+    change_of,
     changed_lines,
     changed_modules,
     changed_tables,
@@ -182,7 +185,7 @@ def test_the_gate_reads_a_changed_module_whose_path_holds_a_non_ascii_character_
 
 
 def mutant(line: int, module: str = "tools/calc.py") -> Mutant:
-    return Mutant(module, line, f"line {line}", f"mutated {line}", f"source {line}")
+    return Mutant(module, line, f"line {line}", f"mutated {line}", Change(0, 0, f"source {line}"))
 
 
 def line_generator(module: str, source: str, lines: frozenset[int]) -> list[str]:
@@ -416,6 +419,34 @@ class MutantFixtures(unittest.TestCase):
         self.assertEqual((2, "return a + 1", "return a - 1"), describe(original, "def add(a):\n    return a - 1\n"))
         with self.assertRaises(ValueError):
             describe(original, original)
+
+    def test_a_mutants_change_is_the_shortest_that_rebuilds_its_text_for_every_pair_of_short_texts(self) -> None:
+        texts = ["".join(letters) for size in range(5) for letters in itertools.product("ab", repeat=size)]
+        for source, mutated in itertools.product(texts, repeat=2):
+            change = change_of(source, mutated)
+            # The longest shared start, then the longest shared end of what the shorter text has left after it.
+            shorter = min(len(source), len(mutated))
+            start = next(size for size in range(shorter, -1, -1) if source[:size] == mutated[:size])
+            end = next(
+                size
+                for size in range(shorter - start, -1, -1)
+                if source[len(source) - size :] == mutated[len(mutated) - size :]
+            )
+            self.assertEqual(
+                (mutated, Change(start, len(source) - end, mutated[start : len(mutated) - end])),
+                (change.applied(source), change),
+                (source, mutated),
+            )
+
+    def test_each_kept_mutant_records_the_change_that_rebuilds_the_text_the_generator_made(self) -> None:
+        source = "a = 1\nb = 2\nc = 3\n"
+        made = ["a = 1\nb = 29\nc = 3\n", "a = 1\nb = 2\nc = 3\nd = 4\n", "a = 1\nc = 3\n"]
+        found = module_mutants("tools/calc.py", source, frozenset({2, 3, 4}), lambda module, text, lines: made)
+        # In line order: the second line's change and its removal, then the line added after the last.
+        self.assertEqual([made[0], made[2], made[1]], [item.change.applied(source) for item in found])
+        self.assertEqual(
+            [Change(11, 11, "9"), Change(6, 12, ""), Change(18, 18, "d = 4\n")], [item.change for item in found]
+        )
 
     def test_only_mutants_on_changed_lines_are_kept_in_line_order_and_duplicates_and_the_module_are_dropped(
         self,
@@ -1818,18 +1849,19 @@ class TryMutantFixtures(unittest.TestCase):
         (self.tree / "tools").mkdir(parents=True)
         self.original = b"def add(a, b):\r\n    return a + b\r\n"
         (self.tree / "tools" / "calc.py").write_bytes(self.original)
-        self.mutant = Mutant("tools/calc.py", 2, "return a + b", "return a - b", "def add(a, b):\n    return a - b\n")
+        # The change of the module's `+` to `-`, which a leg rebuilds the mutant from in the worktree's own text.
+        self.mutant = Mutant("tools/calc.py", 2, "return a + b", "return a - b", Change(29, 30, "-"))
         self.reach = {
             "tests/slow.py": Reach(30.0, {"tools/calc.py": frozenset({1, 2})}),
             "tests/fast.py": Reach(2.0, {"tools/calc.py": frozenset({2})}),
             "tests/other.py": Reach(1.0, {"tools/calc.py": frozenset({1})}),
         }
-        self.calls: list[tuple[str, float, str]] = []
+        self.calls: list[tuple[str, float, bytes]] = []
         self.tests: list[tuple[str, ...]] = []
 
     def runner(self, results: dict[str, str]) -> SuiteRunner:
         def run(tree: Path, suite: str, timeout: float, tests: Sequence[str]) -> str:
-            self.calls.append((suite, timeout, (tree / "tools" / "calc.py").read_text(encoding="utf-8")))
+            self.calls.append((suite, timeout, (tree / "tools" / "calc.py").read_bytes()))
             self.tests.append(tuple(tests))
             return results.get(suite, PASSED)
 
@@ -1841,9 +1873,9 @@ class TryMutantFixtures(unittest.TestCase):
         )
         self.assertEqual(Outcome(self.mutant, KILLED, ("tests/fast.py", "tests/slow.py"), (0, 0)), outcome)
         # Each suite ran against the mutant, with three times its unmutated seconds and never under the floor.
-        self.assertEqual(
-            [("tests/fast.py", 60.0, self.mutant.source), ("tests/slow.py", 90.0, self.mutant.source)], self.calls
-        )
+        # Each suite ran against the mutant rebuilt from the module's text, its line endings kept.
+        mutated = b"def add(a, b):\r\n    return a - b\r\n"
+        self.assertEqual([("tests/fast.py", 60.0, mutated), ("tests/slow.py", 90.0, mutated)], self.calls)
         self.assertEqual(self.original, (self.tree / "tools" / "calc.py").read_bytes())
 
     def test_a_mutant_every_reaching_suite_passes_survived_and_a_timeout_counts_as_killed(self) -> None:
@@ -1894,7 +1926,7 @@ class TryMutantFixtures(unittest.TestCase):
     def test_a_table_mutant_runs_only_the_tests_that_read_the_table_and_skips_a_suite_that_only_imported_it(
         self,
     ) -> None:
-        table = Mutant("tools/calc.py", 1, "x", "y", "TABLE = 9\n", True, frozenset({2}))
+        table = Mutant("tools/calc.py", 1, "x", "y", Change(0, 0, "TABLE = 9\n"), True, frozenset({2}))
         reach = {
             "tests/imports.py": Reach(1.0, {"tools/calc.py": frozenset({1})}),
             "tests/reads.py": Reach(
@@ -1906,7 +1938,7 @@ class TryMutantFixtures(unittest.TestCase):
         self.assertEqual([("r",)], self.tests)
 
     def test_a_mutant_no_suite_executed_is_not_reached_and_runs_nothing(self) -> None:
-        unreached = Mutant("tools/calc.py", 7, "x", "y", "z")
+        unreached = Mutant("tools/calc.py", 7, "x", "y", Change(0, 0, "z"))
         self.assertEqual(
             Outcome(unreached, NOT_REACHED),
             try_mutant(self.tree, unreached, self.reach, 100.0, self.runner({}), lambda: 0.0),
@@ -1914,8 +1946,8 @@ class TryMutantFixtures(unittest.TestCase):
         self.assertEqual([], self.calls)
 
     def test_the_log_names_each_mutant_a_suite_ran_against_and_each_no_suite_reached(self) -> None:
-        unreached = Mutant("tools/calc.py", 7, "x = 1", "x = 2", "z")
-        left = Mutant("tools/calc.py", 9, "y = 1", "y = 2", "w")
+        unreached = Mutant("tools/calc.py", 7, "x = 1", "x = 2", Change(0, 0, "z"))
+        left = Mutant("tools/calc.py", 9, "y = 1", "y = 2", Change(0, 0, "w"))
         output = FlushRecorder()
         with contextlib.redirect_stdout(output):
             outcomes = try_mutants(
@@ -2108,7 +2140,7 @@ class ImportTimeFixtures(unittest.TestCase):
     def test_a_mutant_with_readers_runs_the_tests_that_read_the_name_and_leaves_out_a_suite_that_read_none(
         self,
     ) -> None:
-        table = Mutant("tools/table.py", 5, "x", "y", "z", True, frozenset({12, 13}))
+        table = Mutant("tools/table.py", 5, "x", "y", Change(0, 0, "z"), True, frozenset({12, 13}))
         reads = Reach(
             30.0,
             {"tools/table.py": frozenset({5, 12, 13})},
@@ -2123,7 +2155,7 @@ class ImportTimeFixtures(unittest.TestCase):
         )
 
     def test_a_reader_run_outside_a_test_function_or_no_reader_run_at_all_runs_every_suite_whole(self) -> None:
-        table = Mutant("tools/table.py", 5, "x", "y", "z", True, frozenset({12, 13}))
+        table = Mutant("tools/table.py", 5, "x", "y", Change(0, 0, "z"), True, frozenset({12, 13}))
         in_a_process = Reach(
             30.0, {"tools/table.py": frozenset({5, 12, 13})}, {"tools/table.py": {12: frozenset({"t::a"})}}
         )
@@ -2134,7 +2166,7 @@ class ImportTimeFixtures(unittest.TestCase):
             suite_plan(table, {"tests/slow.py": Reach(9.0, imports.lines), "tests/fast.py": imports}),
         )
         # A mutant without readers keeps the selection by its own line.
-        plain = Mutant("tools/table.py", 12, "x", "y", "z")
+        plain = Mutant("tools/table.py", 12, "x", "y", Change(0, 0, "z"))
         self.assertEqual(["t::a"], suite_selection(plain, in_a_process))
         self.assertEqual([], suite_selection(plain, imports))
 
@@ -2316,7 +2348,7 @@ class SummaryFixtures(unittest.TestCase):
         outcomes = [
             Outcome(mutant(1), KILLED, ("t",)),
             Outcome(mutant(3), SURVIVED, ("t",)),
-            Outcome(Mutant("tools/calc.py", 5, "`a`", "b", "s"), NOT_REACHED),
+            Outcome(Mutant("tools/calc.py", 5, "`a`", "b", Change(0, 0, "s")), NOT_REACHED),
             Outcome(mutant(9), NOT_REACHED),
         ]
         report = self.report(outcomes)
@@ -2400,7 +2432,7 @@ class SummaryFixtures(unittest.TestCase):
         self.assertIn("\n\nThe cap cut `tools/calc.py` short on Linux: 1 mutants did not run.\n", text)
 
     def test_a_run_the_cap_cut_short_says_so_on_its_first_line_naming_each_module_and_its_counts(self) -> None:
-        table = Mutant("tools/calc.py", 3, "a", "b", "c", True)
+        table = Mutant("tools/calc.py", 3, "a", "b", Change(0, 0, "c"), True)
         outcomes = [Outcome(mutant(1), KILLED, ("t",)), Outcome(mutant(2), NOT_RUN), Outcome(table, NOT_RUN)]
         report = self.report(outcomes)
         report.modules.append(linux_module("tools/other.py", [Outcome(mutant(4, "tools/other.py"), NOT_RUN)], 1))
@@ -2583,7 +2615,7 @@ class SummaryFixtures(unittest.TestCase):
         self.assertEqual("## Mutation gate", summary(report).splitlines()[0])
 
     def test_a_survivor_with_readers_names_the_tests_that_ran_its_line_or_read_what_it_binds(self) -> None:
-        table = Mutant("tools/calc.py", 4, "line 4", "mutated 4", "s", True, frozenset({9}))
+        table = Mutant("tools/calc.py", 4, "line 4", "mutated 4", Change(0, 0, "s"), True, frozenset({9}))
         text = summary(self.report([Outcome(table, SURVIVED, ("tests/fast.py",), (2,))]))
         self.assertIn("passed `tests/fast.py` (2 tests that ran the line or read a name it binds)", text)
 
@@ -2596,7 +2628,9 @@ class SummaryFixtures(unittest.TestCase):
 PATH_MODULE = "tools/paths.py"
 # A mutant like those only Windows tells apart: a path compared by its text, where Windows' own parsing drops a name's
 # trailing dots and spaces.
-TEXTUAL = Mutant(PATH_MODULE, 4, "path_key(name, textual=True)", "path_key(name, textual=False)", "source")
+TEXTUAL = Mutant(
+    PATH_MODULE, 4, "path_key(name, textual=True)", "path_key(name, textual=False)", Change(0, 0, "source")
+)
 
 
 def two_legs(linux: list[Outcome], windows: list[Outcome], lines: int = 5) -> Report:
@@ -2857,7 +2891,7 @@ class LegFixtures(unittest.TestCase):
         )
 
     def test_each_mutant_one_leg_alone_killed_is_counted_and_listed(self) -> None:
-        other = Mutant(PATH_MODULE, 6, "a", "b", "source")
+        other = Mutant(PATH_MODULE, 6, "a", "b", Change(0, 0, "source"))
         text = summary(
             two_legs(
                 [Outcome(TEXTUAL, SURVIVED, ("t",)), Outcome(other, KILLED, ("t",))],
@@ -2890,7 +2924,7 @@ class LegFixtures(unittest.TestCase):
         self.assertNotIn("- On ", text)
 
     def test_a_mutant_no_linux_suite_reached_that_windows_kills_reads_as_killed(self) -> None:
-        folded = Mutant(PATH_MODULE, 7, "name_key(name, folder)", "name_key(name, None)", "source")
+        folded = Mutant(PATH_MODULE, 7, "name_key(name, folder)", "name_key(name, None)", Change(0, 0, "source"))
         text = summary(
             two_legs([Outcome(folded, NOT_REACHED)], [Outcome(folded, KILLED, ("tests/a.py", "tests/b.py"))])
         )
@@ -2899,7 +2933,7 @@ class LegFixtures(unittest.TestCase):
         self.assertNotIn("mutant not reached", text)
 
     def test_a_mutant_one_leg_killed_names_the_other_legs_unconfirmed_timeout(self) -> None:
-        folded = Mutant(PATH_MODULE, 7, "name_key(name, folder)", "name_key(name, None)", "source")
+        folded = Mutant(PATH_MODULE, 7, "name_key(name, folder)", "name_key(name, None)", Change(0, 0, "source"))
         text = summary(two_legs([Outcome(folded, KILLED, ("tests/a.py",))], [Outcome(folded, TIMED_OUT, ("t",))]))
         self.assertIn("killed on Linux by `tests/a.py`, timed out unconfirmed on Windows\n", text)
 
@@ -2917,7 +2951,7 @@ class LegFixtures(unittest.TestCase):
         )
 
     def test_a_ci_timeout_judges_nothing_until_a_local_run_times_out_on_the_mutant_too(self) -> None:
-        folded = Mutant(PATH_MODULE, 7, "name_key(name, folder)", "name_key(name, None)", "source")
+        folded = Mutant(PATH_MODULE, 7, "name_key(name, folder)", "name_key(name, None)", Change(0, 0, "source"))
         timed_out = Outcome(folded, TIMED_OUT, ("tests/a.py",))
         text = summary(two_legs([Outcome(folded, NOT_REACHED)], [timed_out]))
         # A CI timeout alone is neither killed nor timed out: it leaves the run unfinished and is listed as such.
@@ -2946,7 +2980,7 @@ class LegFixtures(unittest.TestCase):
         self.assertIn("timed out on Windows by `tests/a.py`, not reached on Linux\n", confirmed)
 
     def test_a_survivor_of_both_legs_names_each_legs_suites_and_a_mutant_both_killed_is_not_listed(self) -> None:
-        both = Mutant(PATH_MODULE, 2, "a", "b", "source")
+        both = Mutant(PATH_MODULE, 2, "a", "b", Change(0, 0, "source"))
         text = summary(
             two_legs(
                 [Outcome(both, SURVIVED, ("tests/a.py",), (2,)), Outcome(TEXTUAL, KILLED, ("tests/a.py",))],
@@ -2991,7 +3025,7 @@ class LegFixtures(unittest.TestCase):
         )
 
     def test_a_selection_and_a_legs_run_read_back_as_they_were_written(self) -> None:
-        table = Mutant(PATH_MODULE, 9, "T = 1", "T = 2", "T = 2\n", True, frozenset({12, 14}))
+        table = Mutant(PATH_MODULE, 9, "T = 1", "T = 2", Change(0, 0, "T = 2\n"), True, frozenset({12, 14}))
         chosen = SelectedModule(PATH_MODULE, 3, (TEXTUAL, table), (("X_ALLOWED", "tests/validation/x.py"),), True)
         selected = Selected("origin/main", "3.8.0", (chosen, SelectedModule("tools/none.py", 0, (), (), False)))
         leg = LegRun(
@@ -3095,7 +3129,7 @@ class LegFixtures(unittest.TestCase):
 
 
 # A selection of one module with one mutant that both legs run, and the Windows leg's run of it, as the steps write.
-READ_MUTANT = Mutant(PATH_MODULE, 4, "a", "b", "b\n", False, frozenset({5}))
+READ_MUTANT = Mutant(PATH_MODULE, 4, "a", "b", Change(2, 3, "b"), False, frozenset({5}))
 READ_SELECTED = Selected(
     "origin/main", "3.8.0", (SelectedModule(PATH_MODULE, 1, (READ_MUTANT,), (("X_ALLOWED", "tests/x.py"),), True),)
 )
@@ -3112,6 +3146,23 @@ def set_field(record: dict[str, Any], path: Sequence[str | int], value: object) 
 
 
 MUTANT_AT = ("modules", 0, "mutants", 0)
+# How a selection names a mutant recorded as its module's whole text, as an earlier release of the gate wrote it.
+WHOLE_TEXT = (
+    "{where} records the mutant as its module's whole text, as an earlier release of the gate wrote it, not as its "
+    "change: run the Mutation workflow again to make mutants this gate reads"
+)
+
+
+def as_whole_texts(selection: dict[str, Any]) -> dict[str, Any]:
+    """A selection's record with each mutant recorded as its module's whole text, as an earlier release of the gate
+    wrote it, in place of its change."""
+    for chosen in selection["modules"]:
+        for found in chosen["mutants"]:
+            del found["start"], found["end"], found["replacement"]
+            found["source"] = "the module's whole mutated text\n"
+    return selection
+
+
 CARRIED_RECORD = {"run": "r", "head": "ab" * 20, "summary": "s"}
 OUTCOME_AT = ("outcomes", PATH_MODULE, 0)
 
@@ -3178,7 +3229,21 @@ OUTCOME_AT = ("outcomes", PATH_MODULE, 0)
         ),
         ((*MUTANT_AT, "before"), 1, "record.json.modules[0].mutants[0].before must be a string, found integer 1"),
         ((*MUTANT_AT, "after"), 1, "record.json.modules[0].mutants[0].after must be a string, found integer 1"),
-        ((*MUTANT_AT, "source"), 1, "record.json.modules[0].mutants[0].source must be a string, found integer 1"),
+        (
+            (*MUTANT_AT, "start"),
+            -1,
+            "record.json.modules[0].mutants[0].start must be an integer of at least 0, found integer -1",
+        ),
+        (
+            (*MUTANT_AT, "end"),
+            1,
+            "record.json.modules[0].mutants[0].end must be an integer of at least 2, found integer 1",
+        ),
+        (
+            (*MUTANT_AT, "replacement"),
+            1,
+            "record.json.modules[0].mutants[0].replacement must be a string, found integer 1",
+        ),
         (
             (*MUTANT_AT, "at_import"),
             1,
@@ -3231,7 +3296,7 @@ def test_a_leg_field_of_another_kind_is_refused_by_its_path(
 def test_each_records_least_values_read_back() -> None:
     # An empty mutation text, a module of no changed line, a first reader line, a leg with no worker under a one-minute
     # cap, and a suite of which no test is counted are each a value the steps can write.
-    mutant = Mutant(PATH_MODULE, 1, "", "", "", True, frozenset({1}))
+    mutant = Mutant(PATH_MODULE, 1, "", "", Change(0, 0, ""), True, frozenset({1}))
     selected = Selected("origin/main", "3.8.0", (SelectedModule(PATH_MODULE, 0, (mutant,), (), True),))
     leg = LegRun(WINDOWS_LEG, 1, 0.0, 0, {PATH_MODULE: [Outcome(mutant, KILLED, ("t",), (0,))]}, {}, [])
     with tempfile.TemporaryDirectory() as temporary:
@@ -3240,6 +3305,30 @@ def test_each_records_least_values_read_back() -> None:
         outcomes.write_text(json.dumps(leg_record(leg)), encoding="utf-8")
         assert read_selection(mutants) == selected
         assert read_leg(outcomes, selected, WINDOWS_LEG) == leg
+
+
+def test_a_selections_record_grows_with_its_mutants_not_with_its_modules_length() -> None:
+    def record(source: str) -> str:
+        made = [source.replace("b = 2", "b = 3"), source.replace("b = 2", "b = 2 + 1")]
+        mutants = module_mutants(PATH_MODULE, source, frozenset({source.count("\n")}), lambda *_: made)
+        assert len(mutants) == len(made)
+        chosen = SelectedModule(PATH_MODULE, 1, tuple(mutants), (), False, "ab" * 32)
+        return json.dumps(selection_record(Selected("origin/main", "3.8.0", (chosen,), "ab" * 20)))
+
+    short = "a = 1\nb = 2\n"
+    long = "# a line of a long module\n" * 20000 + short
+    # Each of the long module's offsets is a longer number, and nothing else is longer.
+    assert len(record(long)) - len(record(short)) <= 4 * len("520000")
+
+
+def test_a_selection_recording_a_mutant_as_its_modules_whole_text_is_refused_with_the_rerun() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        record = Path(temporary) / "mutants.json"
+        record.write_text(json.dumps(as_whole_texts(selection_record(READ_SELECTED))), encoding="utf-8")
+        with pytest.raises(RecordError) as refused:
+            read_selection(record)
+    assert type(refused.value) is RecordError
+    assert str(refused.value) == WHOLE_TEXT.format(where="mutants.json.modules[0].mutants[0]")
 
 
 @pytest.mark.parametrize(
@@ -3810,6 +3899,58 @@ class SplitRunFixtures(unittest.TestCase):
                 ),
             ):
                 gate.leg(replace(selected, head=""))
+
+    def test_a_leg_whose_module_is_not_the_text_its_mutants_were_made_from_stops_before_any_suite(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            mutation_gate.select_step(Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach), folder, {})
+            selected = read_selection(folder / "mutants.json")
+            (chosen,) = selected.modules
+            ran: list[str] = []
+
+            def run(tree: Path, suite: str, timeout: float, tests: Sequence[str]) -> str:
+                ran.append(suite)
+                return PASSED
+
+            def measure(reach: ReachRunner) -> str | None:
+                ran.append("the measurement canary")
+                return None
+
+            gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, stub_reach, run, measure=measure)
+            length = len((root / chosen.module).read_text(encoding="utf-8"))
+            past = replace(chosen.mutants[0], change=Change(length - 1, length + 1, "x"))
+            for changed, message in (
+                (
+                    replace(chosen, digest="ab" * 32),
+                    r"^tools/calc.py at HEAD is not the text the run made its mutants from: check out the commit the "
+                    r"run tested$",
+                ),
+                (
+                    replace(chosen, digest=""),
+                    r"^mutants.json records no digest of tools/calc.py, so it cannot be checked$",
+                ),
+                (
+                    replace(chosen, mutants=(chosen.mutants[0], past)),
+                    r"^mutants.json records a change of tools/calc.py past the end of the text it was made from$",
+                ),
+            ):
+                written: list[LegRun] = []
+                with (
+                    mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                    self.assertRaisesRegex(RuntimeError, message),
+                ):
+                    gate.leg(replace(selected, modules=(changed,)), record=written.append)
+                self.assertEqual(([], []), (ran, written))
+            # A change that ends at the text's end is one the select step can record.
+            at_end = replace(chosen.mutants[0], change=Change(length, length, "\n"))
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                gate.leg(replace(selected, modules=(replace(chosen, mutants=(at_end,)),)))
+            self.assertIn("the measurement canary", ran)
 
     def test_the_select_step_selects_nothing_without_a_module_and_stops_on_a_failed_generator_canary(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -4614,6 +4755,16 @@ class UnrunFixtures(unittest.TestCase):
             self.unrun()
         self.assertEqual([], self.seen)
 
+    def test_an_older_runs_artifacts_recording_each_mutant_as_its_modules_whole_text_stop_the_run(self) -> None:
+        ci_run(self.root, self.folder, lambda mutants: [Outcome(mutant, NOT_RUN) for mutant in mutants])
+        record = json.loads((self.folder / "mutants.json").read_text(encoding="utf-8"))
+        (self.folder / "mutants.json").write_text(json.dumps(as_whole_texts(record)), encoding="utf-8")
+        with self.assertRaises(RecordError) as refused:
+            self.unrun()
+        self.assertEqual(WHOLE_TEXT.format(where="mutants.json.modules[0].mutants[0]"), str(refused.exception))
+        self.assertEqual([], self.seen)
+        self.assertFalse((self.folder / "local-linux.json").exists())
+
     def test_a_completed_leg_another_platforms_leg_or_a_selection_without_digests_stops_the_run(self) -> None:
         ci_run(self.root, self.folder, lambda mutants: [Outcome(mutant, NOT_RUN) for mutant in mutants])
         self.unrun()
@@ -5391,7 +5542,7 @@ def test_kept_places_exempt_only_their_own_modules_outcomes_from_the_unjudged_su
 
 
 def resume_mutant(line: int) -> Mutant:
-    return Mutant(PATH_MODULE, line, "a", "b", "b\n", False)
+    return Mutant(PATH_MODULE, line, "a", "b", Change(0, 0, "b\n"), False)
 
 
 def test_a_resumed_run_runs_again_what_the_stopped_one_left_without_a_verdict_and_open_beside_an_unjudged_suite() -> (
@@ -5825,7 +5976,16 @@ class LegStopFixtures(unittest.TestCase):
     SELECTED = Selected(
         "origin/main",
         "3.8.0",
-        (SelectedModule("tools/calc.py", 5, tuple(mutant(line) for line in range(1, 6)), (), False),),
+        (
+            SelectedModule(
+                "tools/calc.py",
+                5,
+                tuple(mutant(line) for line in range(1, 6)),
+                (),
+                False,
+                hashlib.sha256(CALC.encode()).hexdigest(),
+            ),
+        ),
         "ef" * 20,
     )
 
@@ -6250,6 +6410,19 @@ class CarryFixtures(unittest.TestCase):
         path.write_text("not JSON", encoding="utf-8")
         _, printed, _ = self.select()
         self.assertIn("The earlier verdict cannot be read, so the mutants run: verdict.json cannot be read", printed)
+
+    def test_a_verdict_recording_each_mutant_as_its_modules_whole_text_carries_nothing_and_says_why(self) -> None:
+        self.judge()
+        path = self.folder / "verdict" / "verdict.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["selection"] = as_whole_texts(record["selection"])
+        path.write_text(json.dumps(record), encoding="utf-8")
+        selected, printed, _ = self.select()
+        self.assertIsNone(selected.carried)
+        where = "verdict.json.selection.modules[0].mutants[0]"
+        self.assertIn(
+            f"The earlier verdict cannot be read, so the mutants run: {WHOLE_TEXT.format(where=where)}\n", printed
+        )
 
     def test_a_selection_with_no_mutant_looks_for_no_verdict(self) -> None:
         git(self.root, "switch", "--quiet", "-c", "documentation", "main")
