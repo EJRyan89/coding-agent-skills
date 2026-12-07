@@ -32,6 +32,18 @@ line for the rest.
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot
 gives no name, and gets a `REFUSED <path>: ...` line on stdout instead.
 
+A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy block,
+holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch, where the checkout's
+diff gives every line of it as added. So a Python copy's top-level functions and classes, but a suite's, are read
+whole from the snapshot, after those its hunks give, and each name a copy gives adds `, copied from <source>` after
+its changed file; a definition no hunk of the copy holds gives `hunk none at new lines <line>-<line>`, its own line,
+which is no added line. A copy the snapshot leaves out cannot be read whole, so it gets a `COPY <file> copied from
+<source>: the snapshot leaves it out (<reason>), so only the functions and classes its hunks add, remove, or change
+were looked for, not those it keeps; judge from the diff whether a document may name one` line, or `..., and the diff
+gives no patch for it, so no function or class in it was looked for; ...` when it has none, after the EXCLUDED lines,
+which opens the route as a passage does, and the run prints `COPIES <n>` after its other lines when there is one. A
+copy the snapshot neither holds nor records leaving out fails the review, as a missing changed script does.
+
 It also gives the reviewer each line of the documents it searches that may still state what the change renames or
 removes, as ejryan89-skill-core's `removed_statements.py` takes those statements from the diff: a deleted or renamed
 file's old path, a removed identifier, a long option a script declares, a printed word, and an `Exit status:` code, each
@@ -40,9 +52,9 @@ which this route gives a subset: the hits in the documents it searches, up to MA
 adds is left out, and so is an option or a word of a changed file the snapshot records leaving out, such as a repository
 skill's script; a changed file it neither holds nor records leaving out fails the review, as a missing snapshot does.
 Each is written as `STATEMENT <document>:<line> states <kind> <text> (removed from <changed file>)`, then the line,
-after the EXCLUDED lines and before the passages, at most MAX_STATEMENTS of them in document order, with an `OMITTED <n>
-more statements` line for the rest. A STATEMENT opens the route as a passage does, and the run prints `STATEMENTS
-<found> given=<n>` when there is one.
+after the EXCLUDED and COPY lines and before the passages, at most MAX_STATEMENTS of them in document order, with an
+`OMITTED <n> more statements` line for the rest. A STATEMENT opens the route as a passage does, and the run prints
+`STATEMENTS <found> given=<n>` when there is one.
 
 A snapshot it cannot read its evidence from, one that is not a directory or, when the diff gives a name, holds none of
 the documents it searches, or whose manifest cannot be read, ends it with `FAILED MissingEvidence: <what is missing>`,
@@ -51,9 +63,9 @@ so an absent snapshot never reads as a change no document names.
 Prints `PASSAGES <found> given=<n> excluded=<n>`.
 
 Exit status:
-  0  it wrote passages, statements, or excluded documents, which opens the route
-  1  every document it searches was read and none names what changed or states what it removed, which closes the
-     route
+  0  it wrote passages, statements, excluded documents, or COPY lines, which opens the route
+  1  every document it searches was read and none names what changed or states what it removed, and every Python
+     copy was read whole, which closes the route
   2  a usage error or a last line FAILED <reason>, which fails the review
 """
 
@@ -164,6 +176,7 @@ class Name:
     kind: str  # "script", "module", "function", or "class"
     hunk: Hunk
     renamed_from: str | None = None  # the old path of the renamed file the hunk changes, when the name is that path's
+    copied_from: str | None = None  # a copy's source, when the name is the copy's: its hunks hold only its changes
 
     def pattern(self) -> re.Pattern[str]:
         word = re.escape(self.text)
@@ -232,21 +245,58 @@ def _counts(text: str) -> bool:
     return len(text) >= MIN_NAME_LENGTH and text not in IGNORED_NAMES and not text.startswith("__")
 
 
-def names_to_find(files: list[FileDiff]) -> list[Name]:
+def _defines(path: str) -> bool:
+    """Whether a changed file's functions and classes are names to look for: a Python file that is no suite."""
+    return path.endswith(".py") and not is_suite(path)
+
+
+def _read_whole(file: FileDiff) -> bool:
+    """Whether the file is a copy whose definitions are read whole from its head rather than from its hunks."""
+    return file.copied_from is not None and file.new is not None and _defines(file.new)
+
+
+def copy_definitions(file: FileDiff, text: str, hunks: list[Hunk]) -> list[tuple[str, str, Hunk]]:
+    """Each top-level definition a copy holds, read from `text`, its head, line by line as read_diff reads an added
+    line, since the checkout route's diff gives every line of a copy as added; each with the first of `hunks`, the
+    copy's, whose new lines hold its line, or, as no hunk does, a hunk `none` at that line alone."""
+    found: list[tuple[str, str, Hunk]] = []
+    for number, line in enumerate(LINE_BREAK.split(text), start=1):
+        if definition := DEFINITION.match(line):
+            hunk = next(
+                (hunk for hunk in hunks if hunk.path == file.path and hunk.first <= number <= hunk.last),
+                Hunk(file.path, "none", number, number),
+            )
+            found.append((definition.group(1), definition.group(2), hunk))
+    return found
+
+
+def names_to_find(files: list[FileDiff], head_text: Callable[[FileDiff], str | None]) -> list[Name]:
     """Each name a document may use for what the diff changes, once, with the hunk it relates to, in the order a
     passage is matched: the functions and classes, then the script file names, so a path names its file, then the
     modules. A renamed script's old names count as well as its new ones, since a document left naming the old file is
     the drift a rename leaves. A test file's names are left out: a document names a test as what holds a rule, which
     validation checks.
+
+    A copy's hunks hold only its changes against its source, or there are none when GitHub gives no patch, where the
+    checkout route's diff gives every line of it as added; so a Python copy's functions and classes are read whole
+    from its head, which `head_text` gives as head_texts does, after those its hunks add, remove, or change. A copy
+    the snapshot leaves out, for which `head_text` gives None, is read from its hunks alone, as unread_copies says.
     """
     paths, hunks, definitions = read_diff(files)
+    for file in files:
+        if _read_whole(file):
+            text = head_text(file)
+            if text is not None:
+                definitions.extend(copy_definitions(file, text, hunks))
+    copied = {file.path: file.copied_from for file in files if file.copied_from is not None}
     first_hunk: dict[str, Hunk] = {}
     for hunk in hunks:
         first_hunk.setdefault(hunk.path, hunk)
     names: dict[str, Name] = {}
     for keyword, text, hunk in definitions:
-        if hunk.path.endswith(".py") and not is_suite(hunk.path) and _counts(text):
-            names.setdefault(text, Name(text, "class" if keyword == "class" else "function", hunk))
+        if _defines(hunk.path) and _counts(text):
+            kind = "class" if keyword == "class" else "function"
+            names.setdefault(text, Name(text, kind, hunk, copied_from=copied.get(hunk.path)))
     scripts = [(named, path) for named, path in paths if named.endswith(SCRIPT_SUFFIXES) and not is_suite(named)]
     for kind in ("script", "module"):
         for named, path in scripts:
@@ -254,8 +304,29 @@ def names_to_find(files: list[FileDiff]) -> list[Name]:
             text = base if kind == "script" else base[:-3]
             if kind == "script" or (named.endswith(".py") and _counts(text)):
                 hunk = first_hunk.get(path, Hunk(path, "(no hunk)", 0, 0))
-                names.setdefault(text, Name(text, kind, hunk, None if named == path else named))
+                names.setdefault(text, Name(text, kind, hunk, None if named == path else named, copied.get(path)))
     return list(names.values())
+
+
+def unread_copies(files: list[FileDiff], excluded: dict[str, str]) -> list[str]:
+    """A COPY line for each Python copy the snapshot leaves out, `excluded` its recorded exclusions, in diff order:
+    its definitions cannot be read whole, so only those its hunks add, remove, or change were looked for, or none when
+    it has no patch, and the line says so, so a route never closes over definitions no one looked for."""
+    found: list[str] = []
+    for file in files:
+        if not _read_whole(file) or file.path not in excluded:
+            continue
+        if file.lines:
+            looked = (
+                "so only the functions and classes its hunks add, remove, or change were looked for, not those it keeps"
+            )
+        else:
+            looked = "and the diff gives no patch for it, so no function or class in it was looked for"
+        found.append(
+            f"COPY {file.path} copied from {file.copied_from}: the snapshot leaves it out ({excluded[file.path]}), "
+            f"{looked}; judge from the diff whether a document may name one\n"
+        )
+    return found
 
 
 def _matching_files(root: Path, pattern: str) -> list[Path]:
@@ -340,12 +411,12 @@ class StatedLine:
     statement: Statement
 
 
-def head_texts(root: Path) -> Callable[[FileDiff], str | None]:
-    """A changed file's text after the change, as `statements` reads it: "" for a deleted file, and None for one the
-    snapshot records leaving out, such as a repository skill's script. A head the snapshot neither holds nor records
-    leaving out raises MissingEvidence, as an untested-functions read does, so a missing file never reads as one that
-    no longer states anything."""
-    excluded = snapshot_exclusions(root)
+def head_texts(excluded: dict[str, str]) -> Callable[[FileDiff], str | None]:
+    """A changed file's text after the change, read from where the diff's file lands in the snapshot, as `statements`
+    and names_to_find read it: "" for a deleted file, and None for one `excluded`, the snapshot's recorded exclusions,
+    names, such as a repository skill's script. A head the snapshot neither holds nor records leaving out raises
+    MissingEvidence, as an untested-functions read does, so a missing file never reads as one that no longer states
+    anything or defines nothing."""
 
     def head_text(file: FileDiff) -> str | None:
         if file.new is None or file.head is None:
@@ -391,10 +462,15 @@ def excerpt(passage: Passage) -> str:
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
-def render(found: list[Passage], excluded: list[tuple[str, str]], hits: list[StatedLine] | None = None) -> str:
+def render(
+    found: list[Passage],
+    excluded: list[tuple[str, str]],
+    hits: list[StatedLine] | None = None,
+    copies: list[str] | None = None,
+) -> str:
     """The file the route's reviewer reads: each document the snapshot leaves out, first so no bound cuts one, then
-    each stated line given and how many past its bound were not, then each passage given and how many past its bound
-    were not."""
+    each copy the snapshot leaves out, unbounded for the same reason, then each stated line given and how many past
+    its bound were not, then each passage given and how many past its bound were not."""
     hits = hits or []
     blocks = []
     if excluded:
@@ -405,6 +481,8 @@ def render(found: list[Passage], excluded: list[tuple[str, str]], hits: list[Sta
                 for document, reason in excluded
             )
         )
+    if copies:
+        blocks.append("".join(copies))
     for hit in hits[:MAX_STATEMENTS]:
         statement = hit.statement
         blocks.append(
@@ -416,6 +494,7 @@ def render(found: list[Passage], excluded: list[tuple[str, str]], hits: list[Sta
     for passage in found[:MAX_PASSAGES]:
         name, hunk = passage.name, passage.name.hunk
         renamed = f", renamed from {name.renamed_from}" if name.renamed_from else ""
+        renamed += f", copied from {name.copied_from}" if name.copied_from else ""
         blocks.append(
             f"PASSAGE {passage.document}:{passage.unit.line} names {name.text} ({name.kind} in {hunk.path}{renamed}), "
             f"hunk {hunk.header} at new lines {hunk.first}-{hunk.last}\n{excerpt(passage)}\n"
@@ -438,22 +517,27 @@ def _run() -> int:
     files, refused = read_files(diff, arguments.source_root)
     for path in refused:
         print(refusal_line(path))
-    names = names_to_find(files)
+    recorded = snapshot_exclusions(arguments.source_root)
+    head_text = head_texts(recorded)
+    names = names_to_find(files, head_text)
     removed = statements(
         [file for file in files if not file.path.startswith(FIXTURES) and not (file.old or "").startswith(FIXTURES)],
-        head_texts(arguments.source_root),
+        head_text,
     )
     if (names or removed) and not documents(arguments.source_root):
         raise MissingEvidence("the snapshot holds none of the documents the route searches")
     excluded = unsearched(arguments.source_root) if names or removed else []
+    copies = unread_copies(files, recorded)
     found = passages(arguments.source_root, names)
     hits = stated_lines(arguments.source_root, files, removed)
     print(f"PASSAGES {len(found)} given={min(len(found), MAX_PASSAGES)} excluded={len(excluded)}")
     if hits:
         print(f"STATEMENTS {len(hits)} given={min(len(hits), MAX_STATEMENTS)}")
-    if not found and not excluded and not hits:
+    if copies:
+        print(f"COPIES {len(copies)}")
+    if not found and not excluded and not hits and not copies:
         return 1
-    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, excluded, hits).encode("utf-8"))
+    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, excluded, hits, copies).encode("utf-8"))
     return 0
 
 
