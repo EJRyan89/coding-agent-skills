@@ -846,16 +846,6 @@ EXIT_CALL_NAMES = frozenset(name.rpartition(".")[2] for name in exit_calls.EXIT_
 # The exit calls a name alone stands for as a builtin: exit, quit, and SystemExit, which a module or a class body
 # reads as the builtin until its own binding of the name runs.
 BUILTIN_EXITS = frozenset(name for name in exit_calls.EXIT_CALLS if "." not in name)
-# SystemExit as the builtins module holds it, which is SystemExit itself, as builtins.exit is exit.
-BUILTINS_SYSTEM_EXIT = f"builtins.{exit_calls.SYSTEM_EXIT}"
-
-
-def builtin_spelling(dotted: str) -> str:
-    """A dotted name as the exit readers compare it: builtins.SystemExit as SystemExit, which it is, and any other as
-    it is."""
-    return exit_calls.SYSTEM_EXIT if dotted == BUILTINS_SYSTEM_EXIT else dotted
-
-
 # Each exit call a module holds, by the module and the attribute, as exit_calls' EXIT_CALLS names them: a getattr of
 # such a module given a name no literal spells may be one.
 MODULE_EXIT_CALLS = tuple(
@@ -3123,6 +3113,12 @@ def import_target(statement: ast.AST, name: str) -> str | None:
             if bound == name:
                 return target
     return None
+
+
+def builtin_spelling(dotted: str) -> str:
+    """A dotted name as the exit readers compare it with exit_calls' EXIT_CALLS: `builtins.SystemExit` as SystemExit,
+    which it is, as `builtins.exit` is exit, and any other as it is."""
+    return exit_calls.SYSTEM_EXIT if dotted == f"builtins.{exit_calls.SYSTEM_EXIT}" else dotted
 
 
 class NameScopes:
