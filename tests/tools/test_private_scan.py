@@ -311,8 +311,25 @@ def test_an_untracked_name_is_not_scanned(tmp_path: Path, repository: Path, caps
 
 # Each spelling of a term, with each text around it, which the name match must read exactly as git grep -i -w -F
 # reads it in a file, so a path or a link target is matched as a tracked line is.
-# U+017F, U+212A, and U+0131 fold to an ASCII letter, which git reads as no word's character all the same.
-SURROUNDS = ["", " ", "a", "Z", "0", "_", "-", "/", ".", "\u00e9", "\u00c9", "\t", "\u017f", "\u212a", "\u0131"]
+# U+017F, U+212A, U+0131, and U+0130 fold to an ASCII letter, which git reads as no word's character all the same.
+SURROUNDS = [
+    "",
+    " ",
+    "a",
+    "Z",
+    "0",
+    "_",
+    "-",
+    "/",
+    ".",
+    "\u00e9",
+    "\u00c9",
+    "\t",
+    "\u017f",
+    "\u212a",
+    "\u0131",
+    "\u0130",
+]
 SPELLINGS = ["qzvterm", "QZVTERM", "QzvTerm", "-dash", "-DASH", "a.b", "A.B", "a+b", "axb", "\u00e9t\u00e9"]
 MATCHED_TERMS = ["qzvterm", "-dash", "a.b", "a+b", "\u00e9t\u00e9"]
 

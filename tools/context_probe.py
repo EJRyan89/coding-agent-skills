@@ -420,8 +420,11 @@ def term_pattern(terms: Sequence[str]) -> re.Pattern[str]:
     characters, ignoring case as Python's Unicode matching does, which takes every case git folds and more, with no
     ASCII letter, digit, or underscore beside it, the characters git reads as a word's. The characters beside a term
     are read with case kept, since a class of ASCII letters ignoring case also takes the letters that fold to one, as
-    U+017F, U+212A, and U+0131 do, which git reads as no word's, so a term beside one would be missed. Its caller
-    gives it at least one term: with none it would match everything."""
+    U+017F, U+212A, and U+0131 do, which git reads as no word's, so a term beside one would be missed. An empty list
+    raises ValueError: its pattern would be an empty alternative between the boundaries, which finds no term, so a
+    scan with it would pass everything it read as clean."""
+    if not terms:
+        raise ValueError("no term to match; a pattern of none would find nothing and pass every scan as clean")
     alternatives = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
     return re.compile(rf"(?<!(?-i:{WORD_CHARACTER}))(?:{alternatives})(?!(?-i:{WORD_CHARACTER}))", re.IGNORECASE)
 

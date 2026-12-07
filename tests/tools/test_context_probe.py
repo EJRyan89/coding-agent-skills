@@ -377,11 +377,20 @@ def test_a_term_inside_a_longer_word_does_not_match() -> None:
     assert context_probe.private_hits({"walk": {"nested-checkout": 1}}, ["nested"]) == ["profile.walk key"]
 
 
-@pytest.mark.parametrize("beside", ["\u017f", "\u212a", "\u0131"], ids=["long-s", "kelvin-sign", "dotless-i"])
+@pytest.mark.parametrize(
+    "beside",
+    ["\u017f", "\u212a", "\u0131", "\u0130"],
+    ids=["long-s", "kelvin-sign", "dotless-i", "dotted-capital-i"],
+)
 def test_a_term_beside_a_letter_that_folds_to_ascii_is_a_whole_word(beside: str) -> None:
     # git grep -w reads these as no word's character, though each folds to an ASCII letter when case is ignored.
     for text in (f"{beside}qzvterm", f"qzvterm{beside}"):
         assert context_probe.private_hits({"repo": {"name": text}}, ["qzvterm"]) == ["profile.repo.name value"]
+
+
+def test_a_pattern_of_no_term_is_refused() -> None:
+    with pytest.raises(ValueError, match="no term to match"):
+        context_probe.term_pattern([])
 
 
 def test_a_missing_term_list_stops_the_run_before_any_profile(planted: dict[str, Path]) -> None:
