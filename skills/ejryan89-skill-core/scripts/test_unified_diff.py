@@ -94,6 +94,12 @@ class ReadFilesTests(unittest.TestCase):
         diff = "diff --git a/../outside.py b/../outside.py\nnew file mode 100644\n"
         self.assertEqual(([], ["../outside.py"]), unified_diff.read_files(diff, self.root))
 
+    def test_a_quoted_diff_git_name_that_ends_in_a_backslash_is_placed_and_its_path_judged(self) -> None:
+        # Git writes the name's backslash as two before its closing quote, so that quote ends the name; the path is
+        # then placed and refused as one no snapshot holds, rather than the block refused as one no line places.
+        diff = 'diff --git "a/back\\\\" "b/back\\\\"\nnew file mode 100644\n'
+        self.assertEqual(([], ["back\\"]), unified_diff.read_files(diff, self.root))
+
     def test_a_block_no_line_places_is_refused_rather_than_passed_over(self) -> None:
         for diff in (
             # Names of different lengths, with no header naming either: git writes no such block.
