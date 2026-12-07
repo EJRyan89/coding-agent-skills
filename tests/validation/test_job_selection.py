@@ -88,6 +88,16 @@ def fixture_job(label: str, weight: float) -> Job:
 MEASURED = {"skills/a/scripts/test_a.sh": 40.0, "tests/test_big.py": 6.0, "tests/test_one.py": 3.5}
 
 
+# A path under each fixture folder a suite lists by a glob, with that suite, named here apart from the rows that add it.
+FIXTURE_SAMPLES = (
+    ("tests/fixtures/captured-output/codex/new-sample.json", "tests/tools/test_captured_samples.py"),
+    (
+        "tests/fixtures/audit-skill/deterministic-prose/new-skill/after.md",
+        "tests/audit-skill/test_audit_skill_corpus.py",
+    ),
+)
+
+
 class LegFixtures(unittest.TestCase):
     JOBS = (
         fixture_job("static shell checks", UNSPLIT_SUITE_WEIGHT),
@@ -695,6 +705,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             *REVIEW_PIPELINE_MODULES,
             "tools/tool.py",
             ".claude/skills/b/scripts/b.py",
+            "tests/fixtures/captured-output/codex/sample.json",
+            "tests/fixtures/audit-skill/family/case/after.md",
             "requirements/requirements-dev.in",
             "requirements/requirements-dev.txt",
         ]
@@ -712,7 +724,12 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/malformed_input/test_change_places.py",
             "tests/tools/test_worktrees.py",
             "tests/tools/test_checkout_trust.py",
+            "tests/tools/test_checkout.py",
             "tests/test_run_validation.py",
+            "tests/audit-skill/test_audit_skill_runtime_needs.py",
+            "tests/tools/test_captured_samples.py",
+            "tests/audit-skill/test_audit_skill_corpus.py",
+            "tests/tools/test_mutation_gate_sanctions.py",
         ]
         self.assertEqual([], change_reach_problems(files, suites))
         self.assertEqual(
@@ -910,13 +927,17 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 self.assertNotIn(CHANGE_SCAN_SUITE, reached_suite_patterns([path]))
 
     def test_a_new_tool_or_policy_module_selects_the_suites_that_read_every_one_in_this_repository(self) -> None:
-        # The worktrees and checkout-trust suites read the syntax tree of each module tools/ holds, and the runner's
-        # suite imports each module beside the policies, finding each by a glob, so a new module is neither imported
-        # nor named by them, yet one that starts git itself or that the runner's list leaves out fails them.
+        # The worktrees, checkout-trust, and checkout suites read the syntax tree of each module tools/ holds, and the
+        # runner's suite imports each module beside the policies, finding each by a glob, so a new module is neither
+        # imported nor named by them, yet one that starts git itself, takes a root argument of its own type, or that
+        # the runner's list leaves out fails them.
         files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
         suites = regression_suites()
         for path, readers in (
-            ("tools/new_tool.py", {"tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py"}),
+            (
+                "tools/new_tool.py",
+                {"tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py", "tests/tools/test_checkout.py"},
+            ),
             ("tests/validation/new_policy.py", {"tests/test_run_validation.py"}),
         ):
             with self.subTest(path=path):
@@ -930,6 +951,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
                     {
                         "tests/tools/test_worktrees.py",
                         "tests/tools/test_checkout_trust.py",
+                        "tests/tools/test_checkout.py",
                         "tests/test_run_validation.py",
                     }
                     & reached_suite_patterns([path])
@@ -938,7 +960,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
     def test_every_module_the_tools_and_policy_list_suites_read_reaches_them(self) -> None:
         # The rows are held to the suites' own globs, tools/*.py and tests/validation/*.py, read here as they read them.
         for folder, readers in (
-            ("tools", {"tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py"}),
+            (
+                "tools",
+                {"tests/tools/test_worktrees.py", "tests/tools/test_checkout_trust.py", "tests/tools/test_checkout.py"},
+            ),
             ("tests/validation", {"tests/test_run_validation.py"}),
         ):
             modules = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in (REPOSITORY_ROOT / folder).glob("*.py")]
@@ -957,6 +982,106 @@ class ChangedSelectionFixtures(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertIn(CHANGE_SCAN_SUITE, reached_suite_patterns([module]))
 
+    def test_a_skill_file_its_metadata_or_an_agent_selects_the_runtime_needs_suite_in_this_repository(self) -> None:
+        # The runtime-needs suite runs audit-skill on every shipped skill a glob finds and derives each one's needs from
+        # its SKILL.md, scripts, metadata, and the agents it names, so it neither imports nor names a changed one.
+        suite = "tests/audit-skill/test_audit_skill_runtime_needs.py"
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path in (
+            "skills/repo-cleanup/SKILL.md",
+            "skills/repo-cleanup/scripts/new_script.sh",
+            "skills/repo-cleanup/scripts/new_mod.py",
+            "deploy-meta/repo-cleanup.json",
+            "agents/new-agent.md",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertIn(suite, {relative(found) for found in direct})
+                self.assertNotIn(suite, reached_suite_patterns([path], whole_tree=False))
+        for path in ("docs/guide.md", ".claude/skills/implement-change/SKILL.md", "tools/new_tool.py"):
+            with self.subTest(path=path):
+                self.assertNotIn(suite, reached_suite_patterns([path]))
+
+    def test_every_file_the_runtime_needs_suite_reads_reaches_it(self) -> None:
+        # The row is held to the suite's globs and the files own_needs reads beside them, read here as they read them.
+        suite = "tests/audit-skill/test_audit_skill_runtime_needs.py"
+        read = [
+            *(REPOSITORY_ROOT / "skills").glob("*/SKILL.md"),
+            *(path for path in (REPOSITORY_ROOT / "skills").glob("*/scripts/*") if path.is_file()),
+            *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
+            *(REPOSITORY_ROOT / "agents").glob("*.md"),
+        ]
+        self.assertTrue(read)
+        for path in read:
+            with self.subTest(path=relative(path)):
+                self.assertIn(suite, reached_suite_patterns([relative(path)]))
+
+    def test_a_module_the_gate_mutates_or_a_policy_selects_the_sanction_table_suite_in_this_repository(self) -> None:
+        # The sanction-table suite walks every module the mutation gate mutates for a *_ALLOWED table and reads the
+        # policies' names for them, so a new module or policy is neither imported nor named by it.
+        suite = "tests/tools/test_mutation_gate_sanctions.py"
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path in (
+            "tools/new_tool.py",
+            "deployer/new_mod.py",
+            "skills/repo-cleanup/scripts/new_mod.py",
+            ".claude/skills/implement-change/scripts/new_mod.py",
+            "tests/validation/new_policy.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertIn(suite, {relative(found) for found in direct})
+                self.assertNotIn(suite, reached_suite_patterns([path], whole_tree=False))
+        for path in ("docs/guide.md", "skills/repo-cleanup/SKILL.md", "tests/tools/new_helper.py"):
+            with self.subTest(path=path):
+                self.assertNotIn(suite, reached_suite_patterns([path]))
+        # The gate's whole suite, which its row does not add, is left to what imports or names a change.
+        self.assertNotIn("tests/tools/test_mutation_gate.py", reached_suite_patterns(["skills/a/scripts/new_mod.py"]))
+
+    def test_every_module_the_sanction_table_suite_reads_reaches_it(self) -> None:
+        # The row is held to the suite's own walk of its four folders, and the policies' folder, read here as they are.
+        suite = "tests/tools/test_mutation_gate_sanctions.py"
+        modules = [
+            *(
+                path
+                for folder in ("deployer", "tools", "skills", ".claude/skills")
+                for path in (REPOSITORY_ROOT / folder).rglob("*.py")
+            ),
+            *(REPOSITORY_ROOT / "tests" / "validation").glob("*.py"),
+        ]
+        self.assertTrue(modules)
+        for module in modules:
+            with self.subTest(module=relative(module)):
+                self.assertIn(suite, reached_suite_patterns([relative(module)]))
+
+    def test_a_fixture_change_selects_the_suite_that_lists_its_folder_in_this_repository(self) -> None:
+        # Each suite lists its fixture folder by a glob, so a new or changed fixture is neither imported nor named.
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path, suite in FIXTURE_SAMPLES:
+            with self.subTest(path=path):
+                self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertIn(suite, {relative(found) for found in direct})
+        listing = {suite for _, suite in FIXTURE_SAMPLES}
+        for path in ("tests/fixtures/runtime-canary/skills/a/SKILL.md", "docs/guide.md", "tools/new_tool.py"):
+            with self.subTest(path=path):
+                self.assertFalse(listing & reached_suite_patterns([path]))
+
+    def test_every_fixture_a_listing_suite_reads_reaches_it(self) -> None:
+        # The rows are held to each suite's own walk of its folder, read here as they read it.
+        for path, suite in FIXTURE_SAMPLES:
+            folder = REPOSITORY_ROOT.joinpath(*path.split("/")[:3])
+            fixtures = [found for found in folder.rglob("*") if found.is_file()]
+            self.assertTrue(fixtures, folder)
+            for fixture in fixtures:
+                with self.subTest(path=relative(fixture)):
+                    self.assertIn(suite, reached_suite_patterns([relative(fixture)]))
+
     def test_the_mutation_gate_s_reach_leaves_out_the_whole_tree_rows(self) -> None:
         # A suite that reads the tree as text executes no mutant, so only --changed's reach adds it for any change.
         for path in (
@@ -965,6 +1090,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/validation/policy.py",
             "tools/new_reader.py",
             "skills/repo-cleanup/scripts/new_mod.py",
+            "deploy-meta/a.json",
+            "agents/a.md",
+            "tests/fixtures/captured-output/codex/sample.json",
         ):
             with self.subTest(path=path):
                 self.assertTrue(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path]))

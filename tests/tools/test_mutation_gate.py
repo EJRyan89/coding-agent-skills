@@ -2213,20 +2213,6 @@ class SanctionTableFixtures(unittest.TestCase):
         self.assertEqual("tests/validation/duplication.py", found["DUPLICATION_ALLOWED"])
         self.assertEqual("tests/validation/kinds_table.py", found["KINDS_ALLOWED"])
 
-    def test_every_sanction_table_of_a_module_the_gate_mutates_has_a_policy_that_reads_it(self) -> None:
-        policies = policy_tables(REPOSITORY)
-        unread = []
-        for folder in ("deployer", "tools", "skills", ".claude/skills"):
-            for path in sorted((REPOSITORY / folder).rglob("*.py")):
-                module = path.relative_to(REPOSITORY).as_posix()
-                if not is_gate_module(module):
-                    continue
-                for statement in ast.parse(path.read_bytes().decode("utf-8")).body:
-                    name = sanction_table(statement)
-                    if name and name not in policies:
-                        unread.append(f"{module}: {name}")
-        self.assertEqual([], unread)
-
     def test_selection_names_each_changed_table_with_its_policy_and_refuses_one_no_policy_reads(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary)

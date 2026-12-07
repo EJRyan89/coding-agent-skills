@@ -1714,6 +1714,7 @@ or removed fails validation until its pattern follows it.
 - **Use:** `tools.mutation_gate:sanction_table`, `tools.mutation_gate:policy_tables`, which find a module-level
   sanction table and the validation policy that reads it.
 - **Guard:** `tests/tools/test_mutation_gate.py::SanctionTableFixtures`,
+  `tests/tools/test_mutation_gate_sanctions.py::SanctionTableFixtures`,
   `tests/tools/test_mutation_gate.py::test_every_validation_policy_is_mutated_and_its_fixture_suite_reaches_it`,
   `tests/tools/test_mutation_gate.py::test_every_validation_program_is_mutated_and_its_own_suite_reaches_it`
 - **Search for:** a mutant of a module-level `*_ALLOWED` table in the `Mutation gate` step summary; a gate or audit
