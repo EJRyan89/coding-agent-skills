@@ -100,8 +100,10 @@ digest drafted for one pull request posts to no other; it then prints `PENDING <
 `EDITED <node id>`. After `PENDING`, `review` reads the new pending review back from GitHub and prints
 `POSTED <finding> <path>:<line> <node id>` for each finding, the node ID `edit` takes. It matches a finding to a
 comment only by its path, line, and body exactly, so comments alike in all three pair in order and nothing is
-guessed. A finding no comment matches, such as one whose body GitHub holds with its line breaks rewritten, or a read
-that fails after the post, prints a last line `UNLISTED <reason>` instead, and the command still exits 0, since the
+guessed. The read takes only an answer whose every comment ID is a node ID, as GitHub writes one, listed once, so each
+`POSTED` line's node ID is that finding's comment's alone. A finding no comment matches, such as one whose body GitHub
+holds with its line breaks rewritten, or a read that fails after the post, an answer listing an ID that is no node ID
+or one ID twice included, prints a last line `UNLISTED <reason>` instead, and the command still exits 0, since the
 review was created; `edit` then needs that comment's node ID from you. With `--post`, the configuration is the
 one `CODE_REVIEW_CONFIG` names, or the default path, and `--config` is a usage error. A review's request holds the head commit and, per comment, its path, its line, the side the
 pull request adds, and its body: the finding's title, a blank line, and its body, each without one leading severity
@@ -116,7 +118,8 @@ code-review configuration does not name, a pull request that is not open, and a 
 `review` also refuses a finding the record or file does not hold or one named twice, a findings file naming another
 pull request, a review or findings file whose head is not the pull request's head now, a head that moved while its
 diff was read, and a finding on a line the pull request does not add or change at its head (naming each); `edit`
-refuses a comment that is not one of your pending review of the pull request. After a push, the review no longer covers the head: re-review the pull request and post from the new
+refuses a comment that is not one of your pending review of the pull request, and an answer listing, among your
+pending reviews' comments, an ID that is no node ID or one ID twice. After a push, the review no longer covers the head: re-review the pull request and post from the new
 review.
 
 `edit` changes only the comment the pending-review check found. ejryan89-code-review-core's `GitHubClient` records

@@ -468,6 +468,32 @@ class PostTests(PostFixture):
                 self.assertIn(reason, lines[-1])
                 self.assertNotIn("POSTED", "\n".join(lines))
 
+    def test_an_answer_repeating_a_node_id_or_listing_no_node_id_prints_no_posted_line(self) -> None:
+        path = self.findings_file(
+            [
+                self.audit_finding("A001", "src/lock.py", 13, "First."),
+                self.audit_finding("A002", "src/lock.py", 13, "Second."),
+            ]
+        )
+        _, draft = self.review(FakeGitHub(), "--findings-file", str(path), "A001", "A002")
+        for name, first, reason in (
+            ("one node ID twice", "PRRC_a", "PRRC_a is listed twice"),
+            ("an ID that is no node ID", "PRRC a", "must be a GraphQL node ID"),
+        ):
+            with self.subTest(name):
+                github = FakeGitHub(
+                    pending=posted(
+                        held(first, "src/lock.py", 13, "First."), held("PRRC_a", "src/lock.py", 13, "Second.")
+                    )
+                )
+                code, lines = self.review(github, "--findings-file", str(path), "--post", draft[-1][7:], "A001", "A002")
+                self.assertEqual(0, code, lines)
+                self.assertEqual(f"PENDING 77 {REVIEW_ANSWER['html_url']}", lines[-2])
+                self.assertTrue(lines[-1].startswith("UNLISTED the pending review was created, but "), lines)
+                self.assertIn(reason, lines[-1])
+                self.assertNotIn("POSTED", "\n".join(lines))
+                self.assertEqual(1, len(github.writes()), github.calls)
+
     def digest(self, *findings: str) -> str:
         """The digest a draft of review v3's `findings` prints."""
         _, draft = self.review(FakeGitHub(), "--version", "3", *findings)
@@ -776,6 +802,21 @@ class PostTests(PostFixture):
                 github = FakeGitHub(pending=pending)
                 self.assert_refused(github, self.edit(github, b"Text."), NODE, reason)
 
+    def test_an_edit_is_refused_when_the_pending_reviews_repeat_a_node_id_or_list_no_node_id(self) -> None:
+        def mine(*nodes: dict[str, Any]) -> dict[str, Any]:
+            return {"viewerDidAuthor": True, "comments": {"pageInfo": {"hasNextPage": False}, "nodes": list(nodes)}}
+
+        for name, pending, reason in (
+            ("twice in one review", [mine(comment(), comment(line=20))], f"nodes[1].id {NODE} is listed twice"),
+            ("in two reviews", [mine(comment()), mine(comment(line=20))], f"nodes[0].id {NODE} is listed twice"),
+            ("another ID twice", [mine(comment("OTHER"), comment(), comment("OTHER"))], "OTHER is listed twice"),
+            ("an ID with a space", [mine(comment("PRRC a"), comment())], "must be a GraphQL node ID"),
+            ("an ID after the one found", [mine(comment(), comment("PRRC a"))], "must be a GraphQL node ID"),
+        ):
+            with self.subTest(name):
+                github = FakeGitHub(pending=pending)
+                self.assert_refused(github, self.edit(github, b"Text.", "--post", "0" * 64), reason)
+
     def test_an_edit_is_refused_for_an_unconfigured_repository_a_closed_pull_request_and_a_body_that_is_not_text(
         self,
     ) -> None:
@@ -869,12 +910,51 @@ class PostedCommentReadTests(unittest.TestCase):
         self.assertEqual(["owner=example", "name=one", "number=12"], variables[1:])
         self.assertEqual(["-F", "number=12"], read[read.index("number=12") - 1 : read.index("number=12") + 1])
 
+    def test_a_read_passes_over_another_authors_review_listed_first(self) -> None:
+        one = held("PRRC_one", "src/lock.py", 14, F001_BODY)
+        pending = [*posted(held("PRRC_theirs", "src/lock.py", 14, F001_BODY), review=76, mine=False), *posted(one)]
+        held_comments = GitHubClient(FakeGitHub(pending=pending)).posted_review_comments(REPOSITORY, 12, 77)
+        self.assertEqual(["PRRC_one"], [comment["node_id"] for comment in held_comments])
+
+    def test_a_comment_with_an_empty_body_is_read_beside_the_others(self) -> None:
+        pending = posted(held("PRRC_one", "src/lock.py", 14, F001_BODY), held("PRRC_empty", "src/lock.py", 20, ""))
+        held_comments = GitHubClient(FakeGitHub(pending=pending)).posted_review_comments(REPOSITORY, 12, 77)
+        self.assertEqual(
+            [("PRRC_one", F001_BODY), ("PRRC_empty", "")],
+            [(comment["node_id"], comment["body"]) for comment in held_comments],
+        )
+
     def test_a_read_fails_by_the_kind_its_answer_shows(self) -> None:
         one = held("PRRC_one", "src/lock.py", 14, F001_BODY)
+        two = held("PRRC_two", "src/retry.py", 5, F002_BODY)
         for name, pending, kind, reason in (
             ("no pending review of that ID", posted(one, review=78), "not_found", "no pending review 77 of yours"),
             ("more than a hundred comments", posted(one, more=True), "malformed", "more than 100 comments"),
             ("a review ID below one", posted(one, review=0), "malformed", "pending reviews[0].databaseId"),
+            (
+                "one node ID twice",
+                posted(one, two, held("PRRC_one", "src/retry.py", 5, F002_BODY)),
+                "malformed",
+                "pending reviews[0].comments.nodes[2].id PRRC_one is listed twice",
+            ),
+            (
+                "an ID with a space",
+                posted(one, held("PRRC two", "src/retry.py", 5, F002_BODY)),
+                "malformed",
+                "pending reviews[0].comments.nodes[1].id must be a GraphQL node ID, found 'PRRC two'",
+            ),
+            (
+                "an ID ending in a line break",
+                posted(held("PRRC_one\n", "src/lock.py", 14, F001_BODY)),
+                "malformed",
+                "must be a GraphQL node ID",
+            ),
+            (
+                "an ID that is no string",
+                posted({**one, "id": 7}),
+                "malformed",
+                "pending reviews[0].comments.nodes[0].id",
+            ),
         ):
             with self.subTest(name):
                 with self.assertRaises(GitHubError) as raised:
