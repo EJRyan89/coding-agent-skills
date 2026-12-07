@@ -457,6 +457,16 @@ class PostTests(PostFixture):
             ("another review", posted(one, review=78), "no pending review 77 of yours"),
             ("another author's", posted(one, mine=False), "no pending review 77 of yours"),
             ("more than a hundred comments", posted(one, more=True), "more than 100 comments"),
+            (
+                "a node ID another review of yours lists",
+                [*posted(held("PRRC_one", "src/retry.py", 5, F002_BODY), review=76), *posted(one)],
+                "PRRC_one is listed twice",
+            ),
+            (
+                "two reviews of yours with that ID",
+                [*posted(one), *posted(held("PRRC_two", "src/lock.py", 14, F001_BODY))],
+                "databaseId 77 is listed for more than one pending review of yours",
+            ),
         ):
             with self.subTest(name):
                 code, lines = self.review(
@@ -817,6 +827,15 @@ class PostTests(PostFixture):
                 github = FakeGitHub(pending=pending)
                 self.assert_refused(github, self.edit(github, b"Text.", "--post", "0" * 64), reason)
 
+    def test_an_edit_finds_its_comment_past_the_first_in_the_viewers_second_review(self) -> None:
+        pending = [
+            *posted(comment("PRRC_first"), review=76),
+            *posted(comment("PRRC_second"), comment(path="src/retry.py", line=5)),
+        ]
+        code, draft = self.edit(FakeGitHub(pending=pending), b"Text.")
+        self.assertEqual(0, code, draft)
+        self.assertEqual(f"EDIT {NODE} src/retry.py:5", draft[1])
+
     def test_an_edit_is_refused_for_an_unconfigured_repository_a_closed_pull_request_and_a_body_that_is_not_text(
         self,
     ) -> None:
@@ -942,6 +961,36 @@ class PostedCommentReadTests(unittest.TestCase):
                 posted(one, held("PRRC two", "src/retry.py", 5, F002_BODY)),
                 "malformed",
                 "pending reviews[0].comments.nodes[1].id must be a GraphQL node ID, found 'PRRC two'",
+            ),
+            (
+                "a node ID an earlier review of yours lists",
+                [*posted(held("PRRC_one", "src/retry.py", 5, F002_BODY), review=76), *posted(one)],
+                "malformed",
+                "pending reviews[1].comments.nodes[0].id PRRC_one is listed twice",
+            ),
+            (
+                "a node ID a later review of yours lists",
+                [*posted(one), *posted(held("PRRC_one", "src/retry.py", 5, F002_BODY), review=78)],
+                "malformed",
+                "pending reviews[1].comments.nodes[0].id PRRC_one is listed twice",
+            ),
+            (
+                "an ID that is no node ID in another review of yours",
+                [*posted(held("PRRC two", "src/retry.py", 5, F002_BODY), review=76), *posted(one)],
+                "malformed",
+                "pending reviews[0].comments.nodes[0].id must be a GraphQL node ID",
+            ),
+            (
+                "more than a hundred comments in another review of yours",
+                [*posted(two, review=76, more=True), *posted(one)],
+                "malformed",
+                "pending review 76 has more than 100 comments",
+            ),
+            (
+                "two reviews of yours with that ID",
+                [*posted(one), *posted(two)],
+                "malformed",
+                "pending reviews[1].databaseId 77 is listed for more than one pending review of yours",
             ),
             (
                 "an ID ending in a line break",

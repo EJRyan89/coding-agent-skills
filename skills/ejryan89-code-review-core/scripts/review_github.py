@@ -784,9 +784,10 @@ class GitHubClient:
     def posted_review_comments(self, repository: str, number: int, review: int) -> list[dict[str, Any]]:
         """Each comment of pending review `review`, which the viewer authored on the pull request, as GitHub holds it
         now: its `node_id`, `path`, `line` (None for a comment whose line is gone), and `body`. A GitHubError when no
-        pending review of the viewer's has that ID, when its comments run past the first hundred, which are not
-        paged, or, as `malformed`, when it lists a comment ID that is no node ID, or one ID twice, so each node ID
-        returned is that comment's alone."""
+        pending review of the viewer's has that ID, or, as `malformed`, when more than one does, when the comments of
+        any pending review of the viewer's run past the first hundred, which are not paged, or when the comments of
+        the viewer's pending reviews list an ID that is no node ID, or one ID twice, so each node ID returned is that
+        comment's alone."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.integer(number, "pull number", minimum=1)
         ARGUMENTS.integer(review, "review", minimum=1)
@@ -796,34 +797,23 @@ class GitHubClient:
             {"owner": owner, "name": name, "number": number},
             ("repository", "pullRequest", "reviews"),
         )
+        listed_ids: set[str] = set()
+        held: list[dict[str, Any]] | None = None
         for index, node in enumerate(reviews):
             path = f"pending reviews[{index}]"
             if not READ.boolean(node.get("viewerDidAuthor"), f"{path}.viewerDidAuthor"):
                 continue
-            if READ.integer(node.get("databaseId"), f"{path}.databaseId", minimum=1) != review:
-                continue
-            comments = READ.json_object(node.get("comments"), f"{path}.comments")
-            info = READ.json_object(comments.get("pageInfo"), f"{path}.comments.pageInfo")
-            if READ.boolean(info.get("hasNextPage"), f"{path}.comments.pageInfo.hasNextPage"):
+            identifier = READ.integer(node.get("databaseId"), f"{path}.databaseId", minimum=1)
+            if identifier == review and held is not None:
                 raise GitHubError(
-                    f"pending review {review} has more than 100 comments, which are not read past the first",
-                    kind="malformed",
+                    f"{path}.databaseId {review} is listed for more than one pending review of yours", kind="malformed"
                 )
-            held = []
-            listed_ids: set[str] = set()
-            for place, comment in enumerate(READ.array(comments.get("nodes"), f"{path}.comments.nodes")):
-                where = f"{path}.comments.nodes[{place}]"
-                item = READ.json_object(comment, where)
-                held.append(
-                    {
-                        "node_id": _listed_node_id(item, where, listed_ids),
-                        "path": READ.string(item.get("path"), f"{where}.path"),
-                        "line": READ.optional(READ.integer, item.get("line"), f"{where}.line", minimum=1),
-                        "body": READ.string(item.get("body"), f"{where}.body", empty=True),
-                    }
-                )
-            return held
-        raise GitHubError(f"no pending review {review} of yours is on {repository}#{number}", kind="not_found")
+            comments = _whole_review_comments(node, path, identifier, listed_ids)
+            if identifier == review:
+                held = comments
+        if held is None:
+            raise GitHubError(f"no pending review {review} of yours is on {repository}#{number}", kind="not_found")
+        return held
 
     def update_pending_comment(self, comment: PendingComment, body: str, folder: Path) -> Path:
         """Set the body of `comment` through GraphQL's `updatePullRequestReviewComment`, the one mutation this client
@@ -870,6 +860,31 @@ class GitHubClient:
             "up again and edit what it returns",
             kind="input",
         )
+
+
+def _whole_review_comments(node: dict[str, Any], path: str, review: int, listed: set[str]) -> list[dict[str, Any]]:
+    """Each comment of pending review `review`, the `node` at `path` of a pending reviews answer: its `node_id`, read
+    by `_listed_node_id` with `listed`, `path`, `line` (None for a comment whose line is gone), and `body`. A
+    `malformed` GitHubError when its comments run past the first hundred, which are not paged."""
+    comments = READ.json_object(node.get("comments"), f"{path}.comments")
+    info = READ.json_object(comments.get("pageInfo"), f"{path}.comments.pageInfo")
+    if READ.boolean(info.get("hasNextPage"), f"{path}.comments.pageInfo.hasNextPage"):
+        raise GitHubError(
+            f"pending review {review} has more than 100 comments, which are not read past the first", kind="malformed"
+        )
+    held = []
+    for place, comment in enumerate(READ.array(comments.get("nodes"), f"{path}.comments.nodes")):
+        where = f"{path}.comments.nodes[{place}]"
+        item = READ.json_object(comment, where)
+        held.append(
+            {
+                "node_id": _listed_node_id(item, where, listed),
+                "path": READ.string(item.get("path"), f"{where}.path"),
+                "line": READ.optional(READ.integer, item.get("line"), f"{where}.line", minimum=1),
+                "body": READ.string(item.get("body"), f"{where}.body", empty=True),
+            }
+        )
+    return held
 
 
 def _listed_node_id(item: dict[str, Any], where: str, listed: set[str]) -> str:

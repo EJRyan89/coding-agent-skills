@@ -100,8 +100,9 @@ digest drafted for one pull request posts to no other; it then prints `PENDING <
 `EDITED <node id>`. After `PENDING`, `review` reads the new pending review back from GitHub and prints
 `POSTED <finding> <path>:<line> <node id>` for each finding, the node ID `edit` takes. It matches a finding to a
 comment only by its path, line, and body exactly, so comments alike in all three pair in order and nothing is
-guessed. The read takes only an answer whose every comment ID is a node ID, as GitHub writes one, listed once, so each
-`POSTED` line's node ID is that finding's comment's alone. A finding no comment matches, such as one whose body GitHub
+guessed. The read takes only an answer that lists one pending review of yours with the new review's ID, and in which
+every comment ID of your pending reviews is a node ID, as GitHub writes one, listed once, so each `POSTED` line's node
+ID is that finding's comment's alone. A finding no comment matches, such as one whose body GitHub
 holds with its line breaks rewritten, or a read that fails after the post, an answer listing an ID that is no node ID
 or one ID twice included, prints a last line `UNLISTED <reason>` instead, and the command still exits 0, since the
 review was created; `edit` then needs that comment's node ID from you. With `--post`, the configuration is the
