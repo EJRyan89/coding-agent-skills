@@ -1878,7 +1878,7 @@ class AnalyzerRuleTests(unittest.TestCase):
         self.assertIn(", or leave analyzer out", self.error("known", "x", "SA1515", tools=(), rules=["SA1515"]))
         self.assertIn("provides it (none)", self.error("known", "x", "SA1515", tools=(), rules=["SA1515"]))
 
-    def test_a_configured_rule_refuses_only_a_finding_on_a_file_the_dotnet_compiler_reads(self) -> None:
+    def test_a_configured_rule_refuses_only_a_finding_on_a_file_of_the_dotnet_build(self) -> None:
         # EditorConfig's dotnet_diagnostic keys configure the .NET compiler's analyzers alone, so a Sonar S1118 there
         # says nothing about a bandit S101 in a Python file of the same repository.
         for file in ("src/A.cs", "src/B.VB", "views/Index.cshtml", "pages/Home.razor", "scripts/build.csx"):
@@ -1897,6 +1897,8 @@ class AnalyzerRuleTests(unittest.TestCase):
             "src/.EditorConfig",
             "build/team.globalconfig",
             ".globalconfig",
+            "build/StyleCop.ruleset",
+            "Directory.Build.rsp",
         ):
             with self.subTest(file=file):
                 self.assertIn(

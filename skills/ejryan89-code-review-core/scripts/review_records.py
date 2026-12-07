@@ -522,7 +522,9 @@ class RecordFieldError(FieldError, RecordError):
 READ = FieldReader(RecordFieldError)
 
 
-ANALYZER_NAME_KIND = "a name of at most 100 characters without whitespace, backticks, pipes, or angle brackets"
+ANALYZER_NAME_KIND = (
+    f"a name of at most {ANALYZER_NAME_LENGTH} characters without whitespace, backticks, pipes, or angle brackets"
+)
 
 
 CUSTOM_RULE_KIND = f"a lowercase kebab-case pattern name of at most {CUSTOM_RULE_MAXIMUM_LENGTH} characters"

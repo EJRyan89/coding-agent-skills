@@ -94,9 +94,10 @@ CONFIGURED_RULE = re.compile(rf"[A-Za-z][A-Za-z0-9_]{{0,{ANALYZER_NAME_LENGTH - 
 # these analyzers itself, so a rule of one belongs to the listed one whatever tool name a reviewer gives it.
 RULE_FAMILIES = {"ide": frozenset(CODE_STYLE_ANALYZERS.values()), "ca": frozenset({SDK_ANALYZERS})}
 # The suffixes of the files the .NET compiler reads, the only ones a `dotnet_diagnostic` setting reaches, and of
-# the C# and Visual Basic build's own files, where its rules are configured, as by NoWarn.
+# the C# and Visual Basic build's own files, where its rules are configured: as by NoWarn in a project, a
+# `.props` or `.targets` file, or the response file MSBuild reads itself (Directory.Build.rsp), and by a rule set.
 DOTNET_BUILD_SUFFIXES = frozenset(
-    {".cs", ".csx", ".vb", ".razor", ".cshtml", ".csproj", ".vbproj", ".props", ".targets"}
+    {".cs", ".csx", ".vb", ".razor", ".cshtml", ".csproj", ".vbproj", ".props", ".targets", ".rsp", ".ruleset"}
 )
 GLOBAL_KEYS = frozenset({"is_global", "global_level"})
 TOP_SECTION = "\x00top"
@@ -464,8 +465,8 @@ def platform_families(tool: str) -> list[str]:
 def in_dotnet_build(path: str) -> bool:
     """Whether a repository file is one the .NET compiler reads, whose analyzers `dotnet_diagnostic` keys configure
     (C# and Visual Basic source and script, and Razor pages, which compile to C#), or one of the build's own files
-    that configure them (projects, `.props` and `.targets`, `.editorconfig`, and global AnalyzerConfig files), by
-    name in any case."""
+    that configure them (projects, `.props` and `.targets`, MSBuild response files, rule sets, `.editorconfig`, and
+    global AnalyzerConfig files), by name in any case."""
     posix = PurePosixPath(path)
     name = posix.name.casefold()
     return posix.suffix.casefold() in DOTNET_BUILD_SUFFIXES or name == ".editorconfig" or name.endswith(".globalconfig")
