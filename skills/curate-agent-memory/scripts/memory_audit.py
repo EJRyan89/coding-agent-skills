@@ -39,17 +39,17 @@ repository or the store, by its text or by its device and file number, as macOS'
 link to where the repository lives reaches it, hands the rest of the path to that tree's reader, so a link inside it is
 never followed; one that reaches neither is looked up where it names, its links followed. One that cannot be placed is
 reported unreadable, never looked up: a name or a link outside both that cannot be read, more than LINK_LIMIT links on
-its way, a folder on the device of a tree whose file system gives no file numbers, or a `..` that Linux and macOS,
-taking it after the links before it, and Windows, taking it as text, lead into different trees, or one into a tree and
-one into neither. A folder of the repository or the
-store that a mount or a hard link shows elsewhere is not known there, so a path through it is looked up where it
-names: a stated limit. A --memory-dir or --repo holding `..`
-is taken by its text, each `..` dropping the name before it, before git, a reader, or a lookup below it is given it, by
-every command that takes one, and the lines that name it print it made absolute. An absolute one is read as written,
-as a shell's cd reads it. A relative one is first joined to the process's working directory, which can differ from a
-shell's cd when the shell reached its directory through a link: there the operating system's working directory has
-followed the link, so `../x` names the `x` beside where the link leads, not the `x` beside the link that cd reaches. A
-stated limit; give an absolute path there.
+its way, a folder on the device of a tree whose file system gives no file numbers, or a `..`, its own or in a link's
+text, that Linux and macOS, taking it after the links before it, and Windows, taking it as text, lead into different
+trees, or one into a tree and one into neither. One that reaches a tree has the reader of the deepest tree it names,
+the store's where the store lies inside the repository. A folder of the repository or the store that a mount or a hard
+link shows elsewhere is not known there, so a path through it is looked up where it names: a stated limit. A
+--memory-dir or --repo holding `..` is taken by its text, each `..` dropping the name before it, before git, a reader,
+or a lookup below it is given it, by every command that takes one, and the lines that name it print it made absolute.
+An absolute one is read as written, as a shell's cd reads it. A relative one is first joined to the process's working
+directory, which can differ from a shell's cd when the shell reached its directory through a link: there the operating
+system's working directory has followed the link, so `../x` names the `x` beside where the link leads, not the `x`
+beside the link that cd reaches. A stated limit; give an absolute path there.
 
 resolve and audit are read-only. They never decide what to keep or delete; the calling agent verifies
 every candidate. resolve locates the memory directory for --repo, else for the current directory, and
@@ -714,34 +714,48 @@ def cited_places(cited: Path, bases: list[Path]) -> list[Path]:
 
 def cited_place(place: Path, bases: list[Path]) -> tuple[TreeReader | None, Path]:
     """`place` with the reader of the base it names, the deepest when several do, so a link on its way that leads out
-    of that base, or a `..` that climbs out after one, is refused rather than followed; for one that names no base, the
-    base it reaches through links outside every base, the place spelled from it (`linked_into`), or None, and it is
-    looked up where it names. A place names a base when its form with every `..` taken as text lies in it,
+    of that base, or a `..` that climbs out after one, is refused rather than followed. One that names no base is
+    placed by `linked_into`, which reads the names and the links outside every base on its way: spelled from the base it
+    reaches, it has the reader of the deepest base it then names; reaching none, it has None and is looked up where it
+    names. A place names a base when its form with every `..` taken as text lies in it,
     whatever base it was written from, when a link on its way, its own `..` taken after it, leads out of the base
     (`folder_walk.followed_inside`), or when the first link it meets, its `..` taken as text until then, lies inside
     the base (`link_on_way`), however its own `..` climbs out and back in; each name is judged from its own metadata
-    and each link from its text, so nothing outside a base is looked at to decide."""
-    owners = [
+    and each link from its text, so nothing outside a base is looked at to decide whether it names one."""
+    owners = named_bases(place, bases)
+    if not owners:
+        entered = linked_into(place, bases)
+        if entered is None:
+            return None, place
+        base, place = entered
+        owners = [base, *named_bases(place, bases)]
+    return TreeReader(max(owners, key=lambda base: len(lexical_absolute(base).parts))), place
+
+
+def named_bases(place: Path, bases: list[Path]) -> list[Path]:
+    """The bases `place` names, as `cited_place` states: by its text with every `..` taken as text, by a link on its way
+    that leads out of the base, or by the first link it meets inside the base."""
+    return [
         base
         for base in bases
         if within(lexical_absolute(place), lexical_absolute(base))
         or followed_inside(place.absolute(), lexical_absolute(base))[1] is not None
         or link_on_way(place, base)
     ]
-    if owners:
-        return TreeReader(max(owners, key=lambda base: len(lexical_absolute(base).parts))), place
-    entered = linked_into(place, bases)
-    return (None, place) if entered is None else (TreeReader(entered[0]), entered[1])
 
 
 def linked_into(place: Path, bases: list[Path]) -> tuple[Path, Path] | None:
     """The base a place whose text names none reaches through links outside every base, with the place spelled from
     that base so its reader judges it, or None for one that reaches none. The place is walked as Linux and macOS open
-    it, each `..` taken after the links before it are followed, and as Windows does, normalized as text first
-    (`walked_into`); when one reading reaches a base and the other another or none, which one the system opens cannot be
-    told from here, so the place is unplaced: `TreeRefused` with UNPLACED, never looked up."""
+    it, each `..`, its own and a followed link's, taken after the links before it are followed, and as Windows does,
+    each normalized as text first (`walked_into`); when one reading reaches a base and the other another or none, which
+    one the system opens cannot be told from here, so the place is unplaced: `TreeRefused` with UNPLACED, never looked
+    up."""
     trees = [(TreeReader(base), tree_identity(base)) for base in bases]
-    entered = [walked_into(reading, trees) for reading in dict.fromkeys((place.absolute(), lexical_absolute(place)))]
+    entered = [
+        walked_into(place.absolute(), trees, textual=False),
+        walked_into(lexical_absolute(place), trees, textual=True),
+    ]
     if len({None if found is None else found[0] for found in entered}) > 1:
         raise TreeRefused(
             place, f"{UNPLACED}: read as Linux and macOS open it and as Windows does, it leads to two places"
@@ -760,9 +774,12 @@ def tree_identity(base: Path) -> tuple[int, int]:
 Inside = tuple[TreeReader, Path, int]
 
 
-def walked_into(path: Path, trees: list[tuple[TreeReader, tuple[int, int]]]) -> tuple[Path, Path] | None:
-    """The base `path`, absolute, reaches as Linux and macOS open it, with the place spelled from that base, or None
-    when it ends in none. Its names are taken in order from its root, each `..` stepping back from where the names
+def walked_into(
+    path: Path, trees: list[tuple[TreeReader, tuple[int, int]]], *, textual: bool
+) -> tuple[Path, Path] | None:
+    """The base `path`, absolute, reaches as Linux and macOS open it, or with `textual` as Windows does, a followed
+    link's text joined to the folder holding the link and normalized as text, with the place spelled from that base, or
+    None when it ends in none. Its names are taken in order from its root, each `..` stepping back from where the names
     before it led. Outside every base, each name is judged from its own metadata: a link is followed by its text, and a
     folder that a base's text names, or whose device and file number are a base's, is where the path enters that base
     (`entered_base`). Inside a base, each name is judged through the base's reader, never followed (`inside_link`): the
@@ -803,6 +820,7 @@ def walked_into(path: Path, trees: list[tuple[TreeReader, tuple[int, int]]]) -> 
         if links > LINK_LIMIT:
             raise TreeRefused(path, f"{UNPLACED}: more than {LINK_LIMIT} links lie on the way to it")
         joined = current / without_extended_prefix(candidate.readlink())
+        joined = lexical_absolute(joined) if textual else joined
         pending, current = [*joined.parts[1:], *pending], Path(joined.anchor)
     return None if inside is None else (inside[0].tree, inside[1])
 
