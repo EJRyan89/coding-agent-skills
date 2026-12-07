@@ -389,6 +389,12 @@ def test_a_term_beside_a_letter_that_folds_to_ascii_is_a_whole_word(beside: str)
         assert context_probe.private_hits({"repo": {"name": text}}, ["qzvterm"]) == ["profile.repo.name value"]
 
 
+@pytest.mark.parametrize("text", ["Xqzvterm", "qzvtermX", "XQZVTERM", "QzvTermX"])
+def test_a_term_beside_an_upper_case_letter_is_no_whole_word(text: str) -> None:
+    # The boundary is read with case kept, so it must name the upper-case letters itself, as git grep -w counts them.
+    assert context_probe.private_hits({"repo": {"name": text}}, ["qzvterm"]) == []
+
+
 def test_a_pattern_of_no_term_is_refused() -> None:
     refusal = "no term to match; a pattern of none would find nothing and pass every scan as clean"
     with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
