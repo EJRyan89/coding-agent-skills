@@ -48,10 +48,11 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
     out whole and its path refused, so no condition reads it or names it.
 
     It reads any text: text with no `diff --git` line and no `---`, `+++`, rename, or copy line, an empty one included,
-    changes no file, and one byte-order mark at its start is left off, so the `diff --git` line after it opens its file. Other text before the first such line
-    is no file's own unless a `---`, `+++`, rename, or copy line there names one: then it is that file's block, with
-    no `diff --git` line to fall back on. A diff cut off part way is read as the files and lines it holds, and
-    anything after a hunk's last line, a NUL byte included, is that hunk's content.
+    changes no file, and one byte-order mark at its start is left off, so the `diff --git` line after it opens its
+    file. Other text before the first such line is no file's own unless a `---`, `+++`, rename, or copy line there
+    names one: then it is that file's block, with no `diff --git` line to fall back on. A diff cut off part way is
+    read as the files and lines it holds, and anything after a hunk's last line, a NUL byte included, is that hunk's
+    content.
 
     Raises DiffPathError for a path git's quoting cannot undo, and for a file no line places: one whose `diff --git`
     line gives no path and no header line names one, as a line cut off part way, or a copy no line names the target

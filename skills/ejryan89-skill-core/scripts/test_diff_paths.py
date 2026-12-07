@@ -322,7 +322,7 @@ def test_the_readers_that_raise_the_family_are_named() -> None:
         ('"a/r\\303\\251sum\\303\\251.py" "b/r\\303\\251sum\\303\\251.py"', "résumé.py"),
         # An escaped quote in the first name does not end it.
         ('"a/x\\"y" "b/x\\"y"', 'x"y'),
-        # A quote after an even run of backslashes, each pair one backslash, ends a name; after an odd run it is escaped.
+        # A quote after an even run of backslashes, each pair one backslash, ends a name; after an odd one, it does not.
         ('"a/back\\\\" "b/back\\\\"', "back\\"),
         ('"a/x\\\\\\\\" "b/x\\\\\\\\"', "x\\\\"),
         ('"a/x\\\\\\" y" "b/x\\\\\\" y"', 'x\\" y'),
