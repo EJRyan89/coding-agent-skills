@@ -1,5 +1,5 @@
 """The mutation gate's hold on this repository's sanction tables: every module-level `*_ALLOWED` table of a module the
-gate mutates is one a validation policy reads.
+gate mutates under deployer/, tools/, skills/, or .claude/skills/ is one a validation policy reads.
 
 It reads every such module of the tree by a walk, so job_selection's CHANGE_REACHES adds it for a change to one; it
 sits apart from tests/tools/test_mutation_gate.py so that reach adds this walk alone, not the gate's whole suite.

@@ -1715,8 +1715,8 @@ or removed fails validation until its pattern follows it.
   sanction table and the validation policy that reads it.
 - **Guard:** `tests/tools/test_mutation_gate.py::SanctionTableFixtures`,
   `tests/tools/test_mutation_gate_sanctions.py::SanctionTableFixtures`,
-  `tests/tools/test_mutation_gate.py::test_every_validation_policy_is_mutated_and_its_fixture_suite_reaches_it`,
-  `tests/tools/test_mutation_gate.py::test_every_validation_program_is_mutated_and_its_own_suite_reaches_it`
+  `tests/tools/test_mutation_gate_validation_modules.py::test_every_validation_policy_is_mutated_and_its_fixture_suite_reaches_it`,
+  `tests/tools/test_mutation_gate_validation_modules.py::test_every_validation_program_is_mutated_and_its_own_suite_reaches_it`
 - **Search for:** a mutant of a module-level `*_ALLOWED` table in the `Mutation gate` step summary; a gate or audit
   that runs a module's suites on what only a policy under `tests/validation/` reads; a new `*_ALLOWED` name with no
   `*_ALLOWANCE` constant naming it in a policy; a folder of checked code, such as the policies under

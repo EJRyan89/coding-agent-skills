@@ -42,8 +42,10 @@ LINT_JOB = "static lint check (ruff check)"
 # into a canary home, and the third for a tool's root argument, and the runner's suite imports each module beside the
 # policies to hold the runner's list of them; the runtime-needs suite runs audit-skill on every shipped skill and
 # derives each one's needs from its SKILL.md, scripts, and metadata and the agents it names; the sanction-table suite
-# reads each module the mutation gate mutates for a *_ALLOWED table and the policies for the tables they read; and the
-# captured-sample and audit-skill corpus suites each list a fixture folder by a walk or a glob.
+# reads each module the mutation gate mutates under its four folders for a *_ALLOWED table and the policies for the
+# tables they read, and the validation-module suite lists the programs directly under tests/ and the modules beside the
+# policies; the captured-sample suite lists its fixture folder, and every suite and reader table under tests/ for the
+# samples each names; and the audit-skill corpus suite lists its fixture folder.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
 CROSS_SKILL_SUITE = "tests/ai-config/test_cross_skill_contracts.py"
 READER_SCAN_SUITE = "tests/malformed_input/test_malformed_input.py"
@@ -57,11 +59,9 @@ TOOLS_SCAN_SUITES = (
 POLICY_LIST_SUITE = "tests/test_run_validation.py"
 RUNTIME_NEEDS_SUITE = "tests/audit-skill/test_audit_skill_runtime_needs.py"
 SANCTION_TABLE_SUITE = "tests/tools/test_mutation_gate_sanctions.py"
-# Each fixture folder a suite lists, with that suite.
-FIXTURE_LISTINGS = (
-    ("tests/fixtures/captured-output/*", "tests/tools/test_captured_samples.py"),
-    ("tests/fixtures/audit-skill/*", "tests/audit-skill/test_audit_skill_corpus.py"),
-)
+VALIDATION_MODULE_SUITE = "tests/tools/test_mutation_gate_validation_modules.py"
+CAPTURED_SAMPLE_SUITE = "tests/tools/test_captured_samples.py"
+CORPUS_SUITE = "tests/audit-skill/test_audit_skill_corpus.py"
 SKILL_SCRIPTS = "skills/*/scripts/*.py"
 SCANNED_CODE = (
     "tools/*.py",
@@ -73,9 +73,9 @@ SCANNED_CODE = (
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
 # which no mutant changes. Where such a suite imports or names a mutated module, that import or name keeps it there.
-# Limit: a fixture the listing suites read, or a skill's file the runtime-needs suite derives needs from, is data a
-# suite runs its module on, so a change to it can change which of that module's mutants die, yet keeps the verdict,
-# as it did before these rows.
+# Limit: a fixture the captured-sample or corpus suite reads, or a skill's file the runtime-needs suite derives needs
+# from, is data a suite runs its module on, so a change to it can change which of that module's mutants die, yet keeps
+# the verdict, as it did before these rows.
 WHOLE_TREE_SUITES = (
     ROUTING_SUITE,
     CROSS_SKILL_SUITE,
@@ -86,7 +86,9 @@ WHOLE_TREE_SUITES = (
     POLICY_LIST_SUITE,
     RUNTIME_NEEDS_SUITE,
     SANCTION_TABLE_SUITE,
-    *(suite for _, suite in FIXTURE_LISTINGS),
+    VALIDATION_MODULE_SUITE,
+    CAPTURED_SAMPLE_SUITE,
+    CORPUS_SUITE,
 )
 # The review pipeline's modules the cross-skill suite reads by a name it builds, reading their source as one text.
 REVIEW_PIPELINE_MODULES = tuple(
@@ -111,8 +113,8 @@ REVIEW_PIPELINE_MODULES = tuple(
 # every Python suite, whose git it isolates and whose shards it deals, and the development dependencies pin the pytest
 # that runs every Python suite; and a suite that reads the whole tree by a walk or a glob, such as the review routing
 # suite, the cross-skill suite, the reader, refusal, and change-places scans, the scans of tools/, the runner's suite
-# for the policy modules, the runtime-needs and sanction-table suites, and the suites that list a fixture folder, reads
-# a changed file it never names. --changed adds them, so no contributor has to remember them.
+# for the policy modules, the runtime-needs, sanction-table, and validation-module suites, and the captured-sample and
+# corpus suites, reads a changed file it never names. --changed adds them, so no contributor has to remember them.
 CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("skills/*",), ("tests/deployer/test_rendering_locking.py",)),
     (
@@ -161,7 +163,10 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/validation/*.py"),
         (SANCTION_TABLE_SUITE,),
     ),
-    *(((folder,), (suite,)) for folder, suite in FIXTURE_LISTINGS),
+    (("tests/*.py",), (VALIDATION_MODULE_SUITE,)),
+    # The captured-sample suite reads every suite and reader table under tests/, whose globs tests/*.py holds.
+    (("tests/fixtures/captured-output/*", "tests/*.py"), (CAPTURED_SAMPLE_SUITE,)),
+    (("tests/fixtures/audit-skill/*",), (CORPUS_SUITE,)),
 )
 # --pre-push, the run the implement-change repository skill's local_checks.py makes before every push, runs the
 # --changed selection when the change is narrow. A change is wide when a changed file sits in one of
