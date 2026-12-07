@@ -4540,7 +4540,11 @@ class ExitReading:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and not all(
             map(self.standard_decorator, node.decorator_list)
         ):
-            self.store([self.read_units().get(id(node), node)])  # a decorator is given the definition, to keep
+            definition = self.read_units().get(id(node), node)
+            self.store([definition])  # a decorator is given the definition, to keep
+            for holder in self.decorated_holders(node):
+                if holder is not definition:
+                    self.calling[id(holder)].append((definition, True))
         if not isinstance(node, ast.Name | ast.Attribute) or not isinstance(node.ctx, ast.Load):
             return
         leaves = self.leaves(node)
@@ -4552,6 +4556,23 @@ class ExitReading:
                 self.calling[id(unit)] += [(each, True) for each in found if each is not unit]
             if leaves:
                 self.store(found)
+
+    def decorated_holders(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> list[ast.AST]:
+        """The units and module-level values an attribute decorator `standard_decorator` does not read may keep a
+        definition in, as `handle` in `@handle.register` or `@handle.register(int)` after `@functools.singledispatch`
+        binds it, where a call of the object runs what it keeps: what the first name of the decorator's dotted name
+        stands for, as `referenced` reads it. A value already holds the state `keep_stores` reads, but a function, as
+        here, does not, so its call is read as one of the definition, a value choosing it. A first name followed past
+        the bound may stand for anything, so the module's state is read as keeping an exit."""
+        found: list[ast.AST] = []
+        for decorator in node.decorator_list:
+            function = decorator.func if isinstance(decorator, ast.Call) else decorator
+            root = dotted_root(function)
+            if isinstance(function, ast.Attribute) and root is not None and not self.standard_decorator(decorator):
+                held = self.referenced(root)
+                self.stores_exit = self.stores_exit or held is None
+                found += held or []
+        return found
 
     def leaves(self, node: ast.Name | ast.Attribute) -> bool:
         """Whether a reference leaves the reader's sight, as `escapes` reads it, so what it stands for may be kept
@@ -4761,29 +4782,33 @@ def exit_codes(
     anywhere in such a module that leaves the reader's sight, a function's body, a decorator of anything but a builtin
     or a name Python's own modules give, as `@register`, a module-level call, as `register('a', three)` or `setattr(K,
     'f', three)`, and a loop's iterable among them, may keep what it stands for in the module's state, so a call of each
-    module-level class, and of each module-level value that may hold a function, as `REG = {}`, may run it, and is
-    unread where it may exit, or where such a reference may be an exit call or a name the scan cannot place; a
-    module-level `if __name__ == "__main__":` block runs only when the module is the program, so a reference in it keeps
-    nothing an importer reads. A call of a name an import gives that the locator cannot place, such as a function from a
-    module outside the scan, which may exit with any code, is unread, by its line and the function as written, and so is
-    the call that makes an instance of a class the locator cannot place, wherever the instance goes, a function's
-    return, an attribute, or a container among them; a reference to such a name kept where the reader does not follow
-    it, as `run(yaml.safe_load)`, `s.err = yaml.ERR`, or `return yaml.ERR`, is unread too, but an exit call's code,
-    which the exit reader reads, and a class's base, whose class is read as unplaced. A call of run_main,
-    ejryan89-skill-core's or the script's own, a module-level function, exits with what the function it is given
-    returns. Stated limits: an exit reached through a module object, or through text exec or eval runs, as
-    escaping_references states, is not read; a SystemExit, or a subclass of one, whose code is set after it is made, as
-    `e = SystemExit(); e.code = 3; raise e` or `setattr(self, 'code', 3)` in its __init__, is read as the code it was
-    made with; a cycle of bindings or choices, which CallTargets' `whole` reads whole, is read one pass round where it
-    runs through an attribute or a functools.partial, as `node = node.parent` holds `node.parent` but not
-    `node.parent.parent`; console.run_main called through its module, as `console.run_main(main)`, reads what `main`
-    returns but not run_main's own 1 and 130, which python_facts adds only for a run_main imported by name; a call of a
-    name before its function's own binding of it runs is read through that binding, though Python raises
-    UnboundLocalError there; a star import is read as binding every name its module binds, though Python binds only
-    those `__all__` lists or, without one, those without a leading underscore; a builtin rebound through the builtins
-    module, as `builtins.exit = print`, is read as the builtin; an exit a module runs when it is imported is read in
-    that module, not in each script that imports it; and an attribute a store sets on a module-level function, as
-    `setattr(go, 'f', three)`, is not read, as a store keeps only a module-level class or value. A module of a cycle of
+    module-level class, of each module-level value that may hold a function, as `REG = {}`, and of the function an
+    attribute decorator's first name stands for, as `handle` in `@handle.register`, may run it, and is unread where it
+    may exit, or where such a reference may be an exit call or a name the scan cannot place; a module-level `if __name__
+    == "__main__":` block runs only when the module is the program, so a reference in it keeps nothing an importer
+    reads. A call of a name an import gives that the locator cannot place, such as a function from a module outside the
+    scan, which may exit with any code, is unread, by its line and the function as written, and so is the call that
+    makes an instance of a class the locator cannot place, wherever the instance goes, a function's return, an
+    attribute, or a container among them; a reference to such a name kept where the reader does not follow it, as
+    `run(yaml.safe_load)`, `s.err = yaml.ERR`, or `return yaml.ERR`, is unread too, but an exit call's code, which the
+    exit reader reads, and a class's base, whose class is read as unplaced. A call of run_main, ejryan89-skill-core's or
+    the script's own, a module-level function, exits with what the function it is given returns. Stated limits: an exit
+    reached through a module object, or through text exec or eval runs, as escaping_references states, is not read; a
+    SystemExit, or a subclass of one, whose code is set after it is made, as `e = SystemExit(); e.code = 3; raise e` or
+    `setattr(self, 'code', 3)` in its __init__, is read as the code it was made with; a cycle of bindings or choices,
+    which CallTargets' `whole` reads whole, is read one pass round where it runs through an attribute or a
+    functools.partial, as `node = node.parent` holds `node.parent` but not `node.parent.parent`; console.run_main called
+    through its module, as `console.run_main(main)`, reads what `main` returns but not run_main's own 1 and 130, which
+    python_facts adds only for a run_main imported by name; a call of a name before its function's own binding of it
+    runs is read through that binding, though Python raises UnboundLocalError there; a star import is read as binding
+    every name its module binds, though Python binds only those `__all__` lists or, without one, those without a leading
+    underscore; a builtin rebound through the builtins module, as `builtins.exit = print`, is read as the builtin; an
+    exit a module runs when it is imported is read in that module, not in each script that imports it; an attribute a
+    store sets on a module-level function, as `setattr(go, 'f', three)`, is not read, as a store keeps only a
+    module-level class or value, or a unit an attribute decorator's first name stands for, as `handle` in
+    `@handle.register`; and a module's own function stored through the module's namespace, as `globals()['f'] = three`,
+    `vars()['f'] = three`, or `sys.modules[__name__].f = three`, then called by that name, is not read. A module of a
+    cycle of
     imports reads each module of its cycle as withheld, holding UNPLACED by every name, as read_modules reads a cycle,
     so a class it names from one, and a class below that, is unread, a module named as one of Python's own among them. A
     module below a folder named as one of Python's own, as `os/path.py`, or a module so named, as `os.py`, is read as

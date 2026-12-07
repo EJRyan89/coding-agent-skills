@@ -8352,6 +8352,10 @@ def test_an_imported_module_s_own_exit_kept_where_its_reader_does_not_follow_it_
 
 REGISTER = "REG = {}\ndef register(k, f):\n    REG[k] = f\n"
 GO_REG = "def go():\n    REG['a']()\n"
+SINGLE_DISPATCH = (
+    "import functools, sys\n@functools.singledispatch\ndef handle(x):\n    return 0\n{register}\ndef _(x: int):\n"
+    "    {body}\n"
+)
 
 
 @pytest.mark.parametrize(
@@ -8486,6 +8490,60 @@ GO_REG = "def go():\n    REG['a']()\n"
             "import errs\nerrs.go()\n",
             ({0}, []),
             id="a function that does not exit",
+        ),
+        pytest.param(
+            SINGLE_DISPATCH.format(register="@handle.register", body="sys.exit(3)") + "def go():\n    handle(1)\n",
+            "import errs\nerrs.go()\n",
+            ({0, 3}, [(2, "errs.go")]),
+            id="a function a decorator's object names, as singledispatch's register",
+        ),
+        pytest.param(
+            SINGLE_DISPATCH.format(register="@handle.register", body="sys.exit(3)"),
+            "from errs import handle\nhandle(1)\n",
+            ({0, 3}, [(2, "handle")]),
+            id="that function imported by name",
+        ),
+        pytest.param(
+            SINGLE_DISPATCH.format(register="@handle.register(int)", body="sys.exit(3)"),
+            "from errs import handle\nhandle(1)\n",
+            ({0, 3}, [(2, "handle")]),
+            id="that function, a decorator's call naming it",
+        ),
+        pytest.param(
+            SINGLE_DISPATCH.format(register="@handle.register", body="return 1"),
+            "from errs import handle\nhandle(1)\n",
+            ({0}, []),
+            id="that function keeping one that does not exit",
+        ),
+        pytest.param(
+            "import sys, yaml\nREG = {}\n" + GO_REG + "def fail():\n    sys.exit(yaml.CODE)\n",
+            "import errs\nerrs.go()\n",
+            ({0}, []),
+            id="an exit call's code the scan cannot place, which the exit reader reads",
+        ),
+        pytest.param(
+            "import yaml\nREG = {}\n" + GO_REG + "def fail():\n    exit(code=yaml.CODE)\n",
+            "import errs\nerrs.go()\n",
+            ({0}, []),
+            id="an exit call's code by keyword the scan cannot place",
+        ),
+        pytest.param(
+            "import yaml\nREG = {}\n" + GO_REG + "class E(yaml.Error):\n    pass\n",
+            "import errs\nerrs.go()\n",
+            ({0}, []),
+            id="a class's base the scan cannot place, which is read as the class",
+        ),
+        pytest.param(
+            "import sys\nREG = {}\n" + GO_REG + "run(sys.exit)\n",
+            "import errs\nerrs.go()\n",
+            ({0}, [(2, "errs.go")]),
+            id="an exit call passed on, which the state may keep",
+        ),
+        pytest.param(
+            "import sys\nREG = {}\n" + GO_REG + "if __name__ == '__main__':\n    run(sys.exit)\n",
+            "import errs\nerrs.go()\n",
+            ({0}, []),
+            id="an exit call passed on in a program's block, which an import does not run",
         ),
     ],
 )
