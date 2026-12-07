@@ -70,7 +70,9 @@ def single_line(text: str) -> str:
 
 def document_line(text: str) -> str:
     """`text` with each control character and line separator but the tab made one space, one for one, and nothing
-    trimmed, so a document's line prints as one line, keeping its tabs, its trailing spaces, and its length."""
+    trimmed, so a document's line prints as one line, keeping its tabs, its trailing spaces, and its length. It keeps
+    format characters as they are, unlike `flat_text` and `single_line`: its contract is a document's line one for
+    one, length included, and its callers print this repository's own documents, never text another party wrote."""
     return DOCUMENT_UNSAFE.sub(" ", text)
 
 

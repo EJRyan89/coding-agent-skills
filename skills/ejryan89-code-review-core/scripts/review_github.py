@@ -736,11 +736,14 @@ class GitHubClient:
 
     def pending_review_comment(self, repository: str, number: int, node_id: str) -> PendingComment:
         """Comment `node_id` of a pending review the viewer authored on the pull request, with its path and line, or
-        an `input` GitHubError when no such review holds it. A node ID of any other form is refused before anything is
-        asked. A pending review whose comments run past the first hundred, without this one among them, is refused
-        rather than paged."""
+        an `input` GitHubError when no such review holds it. A node ID that is not a `str` itself, or of any other
+        form, is refused before anything is asked, and the comment returned holds the node ID GitHub listed, never the
+        caller's value. A pending review whose comments run past the first hundred, without this one among them, is
+        refused rather than paged."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.integer(number, "pull number", minimum=1)
+        if type(node_id) is not str:
+            raise GitHubError(f"a node ID is a str, not a {type(node_id).__name__}", kind="input")
         if not NODE_ID.fullmatch(node_id):
             raise GitHubError(f"{node_id!r} is not a GraphQL node ID", kind="input")
         owner, name = repository.split("/", 1)
@@ -759,11 +762,12 @@ class GitHubClient:
             cut = cut or READ.boolean(info.get("hasNextPage"), f"{path}.comments.pageInfo.hasNextPage")
             for place, comment in enumerate(READ.array(comments.get("nodes"), f"{path}.comments.nodes")):
                 item = READ.json_object(comment, f"{path}.comments.nodes[{place}]")
-                if READ.string(item.get("id"), f"{path}.comments.nodes[{place}].id") == node_id:
+                listed = READ.string(item.get("id"), f"{path}.comments.nodes[{place}].id")
+                if listed == node_id:
                     line = item.get("line") if item.get("line") is not None else item.get("originalLine")
                     found = READ.optional(READ.integer, line, f"{path}.comments.nodes[{place}].line", minimum=1)
                     where = READ.string(item.get("path"), f"{path}.comments.nodes[{place}].path")
-                    pending = PendingComment(repository, number, node_id, where, found)
+                    pending = PendingComment(repository, number, listed, where, found)
                     self._found_comments.append((pending, _fields(pending)))
                     return pending
         more = "; your pending review has more than 100 comments, which are not read past the first" if cut else ""

@@ -713,6 +713,18 @@ class PostTests(PostFixture):
         self.assert_refused(github, self.review(github, "--findings-file", str(path), "A001"), "more than the 65536")
 
 
+class AlwaysEqual(str):
+    """A node ID equal to every value, as a caller's value or a field set past `frozen` could hold."""
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    @override
+    def __hash__(self) -> int:
+        return 0
+
+
 class ClientWriteTests(unittest.TestCase):
     """The client's two writes take one endpoint each, built from their arguments, and nothing but a pending review's
     payload or the one mutation."""
@@ -811,18 +823,28 @@ class ClientWriteTests(unittest.TestCase):
         request = client.update_pending_comment(found, "Body.", self.folder)
         self.assertEqual([["gh", "api", "graphql", "--input", str(request)]], github.writes())
 
+    def test_a_lookup_takes_only_a_str_node_id_and_returns_the_one_github_listed(self) -> None:
+        class Named(str):
+            """A str subclass that compares as a str does."""
+
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        for name, node_id in (
+            ("a node ID equal to everything", AlwaysEqual("PRRC_kwDOother")),
+            ("a str subclass naming the listed comment", Named(NODE)),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(GitHubError) as raised:
+                    client.pending_review_comment(REPOSITORY, 12, node_id)
+                self.assertEqual("input", raised.exception.kind)
+        self.assertEqual([], github.calls)
+        found = self.found(client)
+        self.assertIs(str, type(found.node_id))
+        self.assertEqual(NODE, found.node_id)
+        client.update_pending_comment(found, "Body.", self.folder)
+        self.assertEqual(NODE, json.loads(github.sent[0])["variables"]["id"])
+
     def test_an_edit_refuses_a_found_comment_changed_since_it_was_found(self) -> None:
-        class AlwaysEqual(str):
-            """A node ID equal to every value, as a field set past `frozen` could hold."""
-
-            @override
-            def __eq__(self, other: object) -> bool:
-                return True
-
-            @override
-            def __hash__(self) -> int:
-                return 0
-
         class Flipping(PendingComment):
             """A class put in place of a found comment's own, whose node ID differs on each read."""
 

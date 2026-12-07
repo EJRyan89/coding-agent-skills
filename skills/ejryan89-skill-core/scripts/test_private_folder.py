@@ -437,7 +437,14 @@ class TemporaryDirectoryCommandTests(unittest.TestCase):
             )
 
     def test_a_folder_one_line_cannot_hold_as_it_is_is_refused(self) -> None:
-        for name in ("line\nbreak", "zero\u200dwidth joiner", "zero\u200cwidth non-joiner", "right\u202eto left"):
+        for name in (
+            "line\nbreak",
+            "zero\u200dwidth joiner",
+            "zero\u200cwidth non-joiner",
+            "right\u202eto left",
+            "trailing space ",
+            "trailing tab\t",
+        ):
             with self.subTest(name=name.encode("unicode_escape").decode("ascii")):
                 broken = self.root / name
                 broken.mkdir()
@@ -445,7 +452,8 @@ class TemporaryDirectoryCommandTests(unittest.TestCase):
                 self.assertEqual(1, code)
                 self.assertEqual(
                     f"FAILED the temporary directory {flat_text(repr(str(broken)))} holds a character a line shows "
-                    "only as a space or an escape, so the path it printed would name another folder\n",
+                    "only as a space or an escape, or ends in whitespace a line drops, so the path it printed would "
+                    "name another folder\n",
                     printed,
                 )
 

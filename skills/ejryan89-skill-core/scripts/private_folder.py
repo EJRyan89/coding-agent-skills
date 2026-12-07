@@ -50,7 +50,7 @@ It prints `TEMPORARY_DIRECTORY <path>`, the folder `temporary_directory` hands b
 temporary directory, for every temporary file the script makes to lie in, or `FAILED <reason>` when it refuses the
 folder, cannot examine it, as when it does not exist, or hands back a path that one line cannot hold as it is: one
 holding a line break or another control character, which a line shows as a space, or a Unicode format character, such
-as a zero-width joiner, which a line shows as its escape. A Bash
+as a zero-width joiner, which a line shows as its escape, or one ending in whitespace, which a line drops. A Bash
 script names the folder its `mktemp` template uses, since Python passes over a `TMPDIR` that does not exist.
 
 Exit status:
@@ -271,7 +271,7 @@ def main(argv: list[str]) -> int:
     if single_line(str(temporary)) != str(temporary):
         reason = (
             f"the temporary directory {str(temporary)!r} holds a character a line shows only as a space or an escape, "
-            "so the path it printed would name another folder"
+            "or ends in whitespace a line drops, so the path it printed would name another folder"
         )
         print(f"FAILED {flat_text(reason)}")
         return 1
