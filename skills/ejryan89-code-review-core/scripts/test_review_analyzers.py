@@ -788,6 +788,12 @@ class InventoryTests(unittest.TestCase):
             "as an ASCII identifier of at most 100 characters is no rule; and a file left unread configures none",
         )
 
+    def test_a_rule_key_is_read_in_any_case_as_the_compiler_reads_it(self) -> None:
+        key = "DOTNET_DIAGNOSTIC.CT2021.SEVERITY"
+        self.assertNotIn("dotnet_diagnostic.", key, "the key is not spelled as the pattern spells it")
+        configured = inventory_with_rules(self.root, self.write({".editorconfig": f"[*.cs]\n{key} = warning\n"}))[1]
+        self.assertEqual(ConfiguredRules(["CT2021"], truncated=False), configured)
+
     def test_configured_rules_are_not_capped_with_the_settings(self) -> None:
         lines = "".join(f"dotnet_diagnostic.CA{index:04d}.severity = none\n" for index in range(MAX_SETTINGS + 5))
         result, configured = inventory_with_rules(
@@ -832,6 +838,12 @@ class RuleOwnerTests(unittest.TestCase):
             ["Microsoft.CodeAnalysis.CSharp.CodeStyle", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"],
             rule_owners("IDE0005", both),
         )
+
+    def test_owners_are_in_the_order_their_names_sort_without_regard_to_case(self) -> None:
+        listed = ["Microsoft.CodeAnalysis.VisualBasic.CodeStyle", "microsoft.codeanalysis.csharp.codestyle"]
+        expected = ["microsoft.codeanalysis.csharp.codestyle", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
+        self.assertNotEqual(expected, sorted(listed), "byte order puts the capitalized name first")
+        self.assertEqual(expected, rule_owners("IDE0005", listed))
 
     def test_a_rule_of_no_family_or_of_an_unlisted_owner_belongs_to_none(self) -> None:
         for rule in ("CT2020", "CAS1000", "IDE", "IDE0005x", "0005", "E501", "arrange-act-assert"):

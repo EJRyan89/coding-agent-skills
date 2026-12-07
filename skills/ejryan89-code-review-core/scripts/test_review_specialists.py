@@ -1857,6 +1857,15 @@ class AnalyzerRuleTests(unittest.TestCase):
                     self.error("known", tool, rule),
                 )
 
+    def test_an_unlisted_tool_is_refused_against_the_listed_ones_in_any_case_order_or_none(self) -> None:
+        tools = ("Ruff", "bandit")
+        self.assertEqual(["Ruff", "bandit"], sorted(tools), "byte order puts the capitalized name first")
+        prefix = "names pylint, which ANALYZERS_FILE does not list; an available tool is one it lists"
+        self.assertEqual(
+            f"{prefix} (bandit, Ruff), otherwise use known", self.error("available", "pylint", "C0114", tools)
+        )
+        self.assertEqual(f"{prefix} (none), otherwise use known", self.error("available", "pylint", "C0114", ()))
+
     def test_a_rule_two_listed_analyzers_may_own_names_both(self) -> None:
         tools = [*self.TOOLS, "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
         owners = "Microsoft.CodeAnalysis.CSharp.CodeStyle or Microsoft.CodeAnalysis.VisualBasic.CodeStyle"

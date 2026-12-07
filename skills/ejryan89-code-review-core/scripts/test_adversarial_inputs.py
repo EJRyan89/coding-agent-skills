@@ -1735,6 +1735,20 @@ class LazySnapshotTests(AdversarialFixture):
         self.assertEqual(["app/kept.py", "app/service.py", review_runtime.SOURCE_SNAPSHOT_MANIFEST], written)
         self.assertEqual("APPROVED", self.recorded_verdict(ready))
 
+    def test_a_tool_an_unchanged_file_names_is_listed_though_the_lazy_snapshot_only_can_fetch_it(self) -> None:
+        settings = files({"mypy.ini": b"[mypy]\nstrict = True\n"})
+        self.pull_request(
+            {**settings, **files({"app/service.py": b"def total(items):\n    return 0\n"})}, {**BASE, **settings}
+        )
+        ready = self.prepare()
+        manifest = json.loads(
+            (ready["run"] / "source" / review_runtime.SOURCE_SNAPSHOT_MANIFEST).read_text(encoding="utf-8")
+        )
+        self.assertIn("mypy.ini", manifest["fetchable"], "only the fetchable paths name the file")
+        self.assertNotIn("mypy.ini", manifest["source_hashes"])
+        plan = json.loads((ready["run"] / "work" / "plan.json").read_text(encoding="utf-8"))
+        self.assertEqual(["mypy"], plan["analyzer_tools"])
+
 
 class ReviewCommentTests(AdversarialFixture):
     def test_a_review_comment_reaches_its_reviewer_as_a_bounded_json_string_and_the_report_as_escaped_text(
