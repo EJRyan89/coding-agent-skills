@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import io
+import itertools
 import json
 import os
 import re
@@ -966,9 +967,85 @@ class MemoryAuditTests(unittest.TestCase):
         (self.root / "o").mkdir()
         directory_link(self.root / "o" / "L", self.repo / "a")
         directory_link(self.root / "o" / "M", self.repo / "b")
-        [entry] = self.cited_entries([f"{self.root.as_posix()}/o/L/../M/x.md"]).values()
+        # `N` is a plain folder in the repository, so Linux and macOS open `L/../N` as the repository's `N` with no link
+        # inside it, and Windows the outside `N`, a link to the repository's `c`: two places again, each reached past
+        # the last name of the path.
+        write(self.repo / "N" / "x.md", "Here.\n")
+        directory_link(self.root / "o" / "N", self.repo / "c")
+        cited = [f"{self.root.as_posix()}/o/L/../M/x.md", f"{self.root.as_posix()}/o/L/../N/x.md"]
+        entries = self.cited_entries(cited)
+        for path in cited:
+            with self.subTest(path=path):
+                self.assertIsNone(entries[path]["exists"])
+                self.assertIn(memory_audit.UNPLACED, entries[path]["unreadable"])
+
+    def test_a_cited_path_through_a_link_above_a_tree_keeps_its_place_inside_and_leaves_by_its_own_dotdot(self) -> None:
+        # A junction on Windows, a symbolic link on Linux and macOS: through `above`, a `..` that climbs back out of the
+        # repository leaves it, so the path is looked up where it names; a link inside the repository, `inlink` to its
+        # own `docs`, hands the whole rest of the path, names after the link included, to the repository's reader.
+        write(self.root / "else" / "x.md", "Here.\n")
+        write(self.repo / "docs" / "kept.md", "Kept.\n")
+        directory_link(self.repo / "inlink", self.repo / "docs")
+        directory_link(self.root / "above", self.root)
+        root = self.root.as_posix()
+        cited = [
+            f"{root}/above/repo/docs/../../else/x.md",
+            f"{root}/above/repo/inlink/kept.md",
+            f"{root}/above/repo/inlink/gone.md",
+        ]
+        entries = self.cited_entries(cited)
+        self.assertEqual(
+            {cited[0]: (True, None), cited[1]: (True, None), cited[2]: (False, None)},
+            {path: (entry["exists"], entry["unreadable"]) for path, entry in entries.items()},
+        )
+
+    def test_a_name_inside_a_tree_whose_metadata_cannot_be_read_ends_the_walk_there(self) -> None:
+        # A junction on Windows, a symbolic link on Linux and macOS: the repository's `locked/sub`, reached through
+        # `above`, cannot be told to be a link or not, so Linux and macOS's reading of `sub/..` ends there, while
+        # Windows takes the `..` as text first and reaches `locked/x.md`: the path cannot be placed.
+        write(self.repo / "locked" / "x.md", "Here.\n")
+        (self.repo / "locked" / "sub").mkdir()
+        directory_link(self.root / "above", self.root)
+        real_is_link = tree_reader.TreeReader.is_link
+
+        def is_link(reader: tree_reader.TreeReader, path: Path) -> bool:
+            if path.name == "sub":
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return real_is_link(reader, path)
+
+        with mock.patch.object(tree_reader.TreeReader, "is_link", autospec=True, side_effect=is_link):
+            [entry] = self.cited_entries([f"{self.root.as_posix()}/above/repo/locked/sub/../x.md"]).values()
         self.assertIsNone(entry["exists"])
         self.assertIn(memory_audit.UNPLACED, entry["unreadable"])
+
+    def test_a_cited_path_through_as_many_links_as_the_limit_outside_the_trees_is_placed_and_one_more_is_not(
+        self,
+    ) -> None:
+        # Junctions on Windows, symbolic links on Linux and macOS: `c1` leads to `c2` and so on, the last to the
+        # repository, so a path through `c1` meets LINK_LIMIT links on its way and is judged by the repository's reader;
+        # through `c0`, one more, it is not placed.
+        write(self.repo / "docs" / "kept.md", "Kept.\n")
+        chain = [self.root / f"c{index}" for index in range(folder_walk.LINK_LIMIT + 1)]
+        directory_link(chain[-1], self.repo)
+        for link, target in reversed(list(itertools.pairwise(chain))):
+            directory_link(link, target)
+        root = self.root.as_posix()
+        entries = self.cited_entries([f"{root}/c1/docs/kept.md", f"{root}/c0/docs/kept.md"])
+        within, beyond = entries[f"{root}/c1/docs/kept.md"], entries[f"{root}/c0/docs/kept.md"]
+        self.assertEqual((True, None), (within["exists"], within["unreadable"]))
+        self.assertIsNone(beyond["exists"])
+        self.assertIn(f"more than {folder_walk.LINK_LIMIT} links", beyond["unreadable"])
+
+    def test_a_place_two_trees_side_by_side_name_has_the_deeper_trees_reader(self) -> None:
+        # A junction on Windows, a symbolic link on Linux and macOS: the repository's `l` is a link on the way, so the
+        # place names the repository, and its text names the store beside it, deeper below the shared folder: the
+        # store's reader judges it, whatever the order of their names.
+        store = self.root / "a" / "mem"
+        store.mkdir(parents=True)
+        directory_link(self.repo / "l", self.root)
+        place = self.repo / "l" / ".." / ".." / "a" / "mem" / "x.md"
+        reader, placed = memory_audit.cited_place(place, [self.repo, store])
+        self.assertEqual((store, place), (reader.tree if reader else None, placed))
 
     def test_a_cited_path_climbing_out_of_a_store_inside_the_repository_stays_with_the_repositorys_reader(self) -> None:
         # A junction on Windows, a symbolic link on Linux and macOS: `S`, outside both trees, leads into the store,
@@ -1066,7 +1143,11 @@ class MemoryAuditTests(unittest.TestCase):
         with mock.patch.object(tree_reader.TreeReader, "status", autospec=True, side_effect=status):
             entries = self.cited_entries([f"{self.root.as_posix()}/else/x.md", "docs/kept.md"])
         self.assertIsNone(entries[f"{self.root.as_posix()}/else/x.md"]["exists"])
-        self.assertIn(memory_audit.UNPLACED, entries[f"{self.root.as_posix()}/else/x.md"]["unreadable"])
+        self.assertEqual(
+            "it cannot be placed inside or outside the repository and the memory store: the file system gives "
+            f"{self.repo} no file number to compare",
+            entries[f"{self.root.as_posix()}/else/x.md"]["unreadable"],
+        )
         self.assertEqual((True, None), (entries["docs/kept.md"]["exists"], entries["docs/kept.md"]["unreadable"]))
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
