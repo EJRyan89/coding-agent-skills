@@ -6576,6 +6576,10 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "*a* _b_ @c.md*\n": ([], ["c.md", "c.md*"]),
             "a.@c.md*\n": ([], ["c.md", "c.md*"]),
             "\\*@c.md*\n": ([], ["c.md", "c.md*"]),
+            # A list item's text, read raw too, names c.md* as loading, while its * emphasis is not placed.
+            "* **a* @c.md*\n": (["c.md*"], ["c.md", "c.md*"]),
+            # A stated limit: _ emphasis is read by its count of runs, so this names c.md_ where Claude Code loads c.md.
+            "_a _@c.md_\n": (["c.md_"], []),
         }
         for text, (loaded, unsure) in cases.items():
             with self.subTest(text=text):
@@ -6594,6 +6598,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ],
             claude_code_rows({"CLAUDE.md": "**a* @c.md*\n"}),
         )
+        # An import Claude Code does not start, right after a * run that closes nothing, draws no missing-file WARNING.
+        self.assertEqual(["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": "x*@c.md*\n"})])
         # Inside HTML, where whether any loads is unknown anyway, each such path is named with the others.
         self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("x <!-- **a* @c.md* -->\n").in_html)
 
