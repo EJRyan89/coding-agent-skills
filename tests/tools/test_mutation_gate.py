@@ -465,6 +465,35 @@ class MutantFixtures(unittest.TestCase):
         self.assertEqual([frozenset({2, 3})], asked)
         self.assertEqual([(2, "b = 2", "b = 9")], [(item.line, item.before, item.after) for item in found])
 
+    def test_a_crlf_modules_changes_index_its_own_bytes_which_every_step_that_runs_them_checks_and_rebuilds(
+        self,
+    ) -> None:
+        source = "a = 1\r\nb = 2\r\n"
+        made = ["a = 1\r\nb = 9\r\n", "a = 1\r\nb = 2\r\nc = 3\r\n"]
+        found = module_mutants("tools/calc.py", source, frozenset({2, 3}), lambda module, text, lines: made)
+        # Each offset counts the CR of every line before it, as the module's own bytes decode.
+        self.assertEqual([Change(11, 12, "9"), Change(14, 14, "c = 3\r\n")], [item.change for item in found])
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary)
+            (tree / "tools").mkdir()
+            (tree / "tools" / "calc.py").write_bytes(source.encode())
+            chosen = SelectedModule(
+                "tools/calc.py", 2, tuple(found), (), False, hashlib.sha256(source.encode()).hexdigest()
+            )
+            # A change that ends at the end of the CRLF text lies within it.
+            self.assertIsNone(mutation_gate.module_problem(tree, chosen))
+            written: list[bytes] = []
+
+            def run(tree: Path, suite: str, timeout: float, tests: Sequence[str]) -> str:
+                written.append((tree / "tools" / "calc.py").read_bytes())
+                return PASSED
+
+            reach = {"tests/calc.py": Reach(1.0, {"tools/calc.py": frozenset({2, 3})})}
+            for item in found:
+                try_mutant(tree, item, reach, 100.0, run, lambda: 0.0)
+            self.assertEqual(source.encode(), (tree / "tools" / "calc.py").read_bytes())
+        self.assertEqual([text.encode() for text in made], written)
+
     def test_a_module_with_no_changed_line_makes_no_mutant_and_asks_the_generator_for_none(self) -> None:
         def refuse(module: str, text: str, lines: frozenset[int]) -> list[str]:
             raise AssertionError("no mutant is made of a module with no changed line")
@@ -3919,7 +3948,7 @@ class SplitRunFixtures(unittest.TestCase):
                 return None
 
             gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, stub_reach, run, measure=measure)
-            length = len((root / chosen.module).read_text(encoding="utf-8"))
+            length = len((root / chosen.module).read_bytes().decode("utf-8"))
             past = replace(chosen.mutants[0], change=Change(length - 1, length + 1, "x"))
             for changed, message in (
                 (
@@ -6009,7 +6038,8 @@ class LegStopFixtures(unittest.TestCase):
             folder, tree = Path(temporary) / "handed on", Path(temporary) / "tree"
             folder.mkdir()
             (tree / "tools").mkdir(parents=True)
-            (tree / "tools" / "calc.py").write_text(CALC, encoding="utf-8")
+            # The bytes the selection's digest names, never with the platform's line endings.
+            (tree / "tools" / "calc.py").write_bytes(CALC.encode())
             (folder / "mutants.json").write_text(json.dumps(selection_record(self.SELECTED)), encoding="utf-8")
             self.stopped_leg(folder, tree, reach, run, shard)
             name = f"outcomes-linux-{shard}.json" if shard else "outcomes-linux.json"
