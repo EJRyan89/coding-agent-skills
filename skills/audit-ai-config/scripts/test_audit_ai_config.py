@@ -6541,9 +6541,10 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(expected, audit.claude_imports(text))
-        # Inside a comment within a line, emphasis is read as on the line: a * with a space on each side is no run.
-        self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- * *@c.md* -->\n").in_html)
-        self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- *@c.md* -->\n").in_html)
+        # Inside a comment within a line, where whether any loads is unknown, no * emphasis is placed, so the path is
+        # named with its * run and without it, as inside other HTML.
+        self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("* x <!-- * *@c.md* -->\n").in_html)
+        self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("* x <!-- *@c.md* -->\n").in_html)
 
     def test_a_path_holding_a_star_is_placed_only_after_a_lone_opener_and_named_as_unknown_elsewhere(self) -> None:
         # Each is checked against Claude Code's own lexer. A path holding no * is placed. One holding a * is placed only
@@ -6619,6 +6620,39 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         self.assertEqual(["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": "x*@c.md*\n"})])
         # Inside HTML, where whether any loads is unknown anyway, each such path is named with the others.
         self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("x <!-- **a* @c.md* -->\n").in_html)
+
+    def test_a_path_holding_a_star_is_not_placed_after_a_block_level_comment(self) -> None:
+        # Each is checked against Claude Code's own lexer. Claude Code reads the text after a block-level comment's -->
+        # as the HTML block's raw text, its markup kept, so a placed form there loads its path with the * run: it is
+        # named as unknown, both paths named. A list item's raw reading names the path read on, as before.
+        after_comment = {
+            "* <!-- c --> **Always read @c.md**\n": ["c.md**"],
+            "* <!-- c --> *a @c.md*\n": ["c.md*"],
+            "> * <!-- c --> ***a @c.md***\n": ["c.md***"],
+            "*\t<!-- c --> *a @c.md* b\n": ["c.md*"],
+        }
+        for text, loaded in after_comment.items():
+            with self.subTest(text=text):
+                unsure = [loaded[0].rstrip("*"), loaded[0]]
+                self.assertEqual(audit.ClaudeImports(loaded, [], [], unsure), audit.read_claude_imports(text))
+        self.assertEqual(
+            audit.ClaudeImports([], [], [], ["c.md", "c.md**"]),
+            audit.read_claude_imports("<!-- c --> **Always read @c.md**\n"),
+        )
+
+    def test_a_path_holding_a_star_inside_html_is_named_with_and_without_its_star_run(self) -> None:
+        # Each is checked against Claude Code's own lexer. Inside HTML other than a comment's, a processing
+        # instruction's, a declaration's, or CDATA's among them, Claude Code loads the path with the * run and without
+        # it, so both are named.
+        in_html = {
+            "* <?x?> **Always read @c.md**\n": ["c.md", "c.md**"],
+            "> * <?x?> *a @c.md*\n": ["c.md", "c.md*"],
+            "*\t<![CDATA[x]]> ***a @c.md***\n": ["c.md", "c.md***"],
+            "* <!X> *a @c.md* b\n": ["c.md", "c.md*"],
+        }
+        for text, named in in_html.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports([], named), audit.read_claude_imports(text))
 
     def test_a_code_span_keeps_the_text_on_either_side_of_it_apart(self) -> None:
         # A code span is a token of its own, so an import right after it, or text right after an import, is read as

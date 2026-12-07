@@ -3704,7 +3704,10 @@ def read_claude_imports(text: str) -> ClaudeImports:
     headings = _heading_lines(lines)
     starts = line_starts(joined)
     html_ends = {index for index in html if index + 1 not in html}
-    html_ends |= {line_index(starts, end - 1) for _, end in block_comments}
+    # Claude Code reads the text after a block-level comment's --> as the HTML block's raw text, its markup kept, so no
+    # * emphasis is placed there (`_import_paths`).
+    comment_ends = {line_index(starts, end - 1) for _, end in block_comments}
+    html_ends |= comment_ends
     raw = _raw_lines(lines, code | html | headings, html | headings, html_ends)
     # A code span may cross a line break inside its paragraph, so the spans are also read across the lines of each
     # run `_paragraphs` gives, joined by a space, which keeps every column; an import any reading finds is named.
@@ -3731,10 +3734,13 @@ def read_claude_imports(text: str) -> ClaudeImports:
             in_html.extend(_all_imports(in_html_text[index], held))
             continue
         # A code span is its own token, so the text on either side of it stays apart, as a blank keeps it.
-        readings = _line_imports(without_code_spans(line, " "), held, without_code_spans(flagged[index], SPAN_MARK))
+        star = index not in comment_ends
+        readings = _line_imports(
+            without_code_spans(line, " "), held, without_code_spans(flagged[index], SPAN_MARK), place_star=star
+        )
         for reading in across:
             if index in reading:
-                readings += _line_imports(reading[index][0], held, reading[index][1])
+                readings += _line_imports(reading[index][0], held, reading[index][1], place_star=star)
         found, unplaced = _merged_imports(readings)
         if index in raw or index in unsure:
             found += _added(found, _raw_imports(line))
@@ -4015,16 +4021,20 @@ def _runs(indexes: set[int]) -> list[tuple[int, int]]:
     return runs
 
 
-def _line_imports(prose: str, held: int, marked: str | None = None) -> list[tuple[int, list[str], bool]]:
+def _line_imports(
+    prose: str, held: int, marked: str | None = None, *, place_star: bool = True
+) -> list[tuple[int, list[str], bool]]:
     """Each import a line's prose holds, in order, as the column of its @, the paths Claude Code may load for it, and
-    whether this reading places the one it loads (`_import_paths`). The line's first `held` characters are the
-    blockquote and list item markers that hold it (`_container_prefix`). `marked` is the prose with each code span and
-    comment blanked with SPAN_MARK rather than a space, which * emphasis is read on, as `prose` when it blanks none."""
+    whether this reading places the one it loads (`_import_paths`, which places no path holding a * unless
+    `place_star`). The line's first `held` characters are the blockquote and list item markers that hold it
+    (`_container_prefix`). `marked` is the prose with each code span and comment blanked with SPAN_MARK rather than a
+    space, which * emphasis is read on, as `prose` when it blanks none."""
     imports: list[tuple[int, list[str], bool]] = []
     for match in CLAUDE_IMPORT.finditer(prose):
         flanks = (prose if marked is None else marked)[held : match.start()]
         after = prose[match.end() : match.end() + 1]
-        imports.append((match.start(), *_import_paths(prose[: match.start()], held, match.group(1), flanks, after)))
+        found = _import_paths(prose[: match.start()], held, match.group(1), flanks, after, place_star=place_star)
+        imports.append((match.start(), *found))
     return imports
 
 
@@ -4046,8 +4056,9 @@ def _merged_imports(readings: list[tuple[int, list[str], bool]]) -> tuple[list[s
 
 def _all_imports(prose: str, held: int) -> list[str]:
     """The paths of the imports a line's prose holds inside HTML, where whether any loads is unknown anyway, each path
-    an import this reading does not place may load as included, in order (`_line_imports`)."""
-    placed, unplaced = _merged_imports(_line_imports(prose, held))
+    an import may load as included, in order (`_line_imports`): HTML other than a comment's may be read as raw text,
+    its markup kept, so no * emphasis is placed there."""
+    placed, unplaced = _merged_imports(_line_imports(prose, held, place_star=False))
     return placed + _added(placed, unplaced)
 
 
@@ -4222,23 +4233,30 @@ def _between(spans: list[tuple[int, int]], length: int) -> list[tuple[int, int]]
     return list(zip(bounds[::2], bounds[1::2], strict=True))
 
 
-def _import_paths(before: str, held: int, written: str, flanks: str, after: str) -> tuple[list[str], bool]:
+def _import_paths(
+    before: str, held: int, written: str, flanks: str, after: str, *, place_star: bool = True
+) -> tuple[list[str], bool]:
     """The paths Claude Code may load for the import written after @, given the line's text before the @, how many of
     its first characters are the markers that hold the line, `flanks`, the text before the @ past those markers with
     each code span and comment marked SPAN_MARK, and `after`, the character after what is written, empty at the line's
     end; and whether this reading places the one it loads. The path ends at the first closer of markup other than *
     emphasis the line opened before it and left open (`_markup_closers`); markup closes nothing it has not opened, so
     the path's first character, such as the ~ of ~/, never closes it. A path holding no * is placed. One holding a *
-    is placed only where a lone * run opens emphasis before the @ (`_star_opens_before`) that the path's one * run
-    closes (`_star_closes_path`), and ends there. Elsewhere only Claude Code's matching of delimiters places where its
-    text token ends, around the import or inside its path, so the list holds the path ended at each * run in it and the
-    path read on past them all."""
+    is placed only where `place_star` holds and a lone * run opens emphasis before the @ (`_star_opens_before`) that
+    the path's one * run closes (`_star_closes_path`), and ends there. Elsewhere only Claude Code's matching of
+    delimiters places where its text token ends, around the import or inside its path, so the list holds the path
+    ended at each * run in it and the path read on past them all."""
     cut = _closed_at(written, _markup_closers(before[held:]))
     runs = list(MARKUP_RUNS["*"][1].finditer(cut.split("#", 1)[0], 1))
     if not runs:
         return [path for path in [_import_path(cut)] if path], True
     follows = written[len(cut) : len(cut) + 1] or after
-    if len(runs) == 1 and _star_closes_path(cut, runs[0], follows) and _star_opens_before(flanks, len(runs[0].group())):
+    if (
+        place_star
+        and len(runs) == 1
+        and _star_closes_path(cut, runs[0], follows)
+        and _star_opens_before(flanks, len(runs[0].group()))
+    ):
         return [path for path in [_import_path(cut[: runs[0].start()])] if path], True
     paths = [_import_path(cut[: run.start()]) for run in runs] + [_import_path(cut)]
     return list(dict.fromkeys(path for path in paths if path)), False
