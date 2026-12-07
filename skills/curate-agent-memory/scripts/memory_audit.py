@@ -41,15 +41,19 @@ never followed; one that reaches neither is looked up where it names, its links 
 reported unreadable, never looked up: a name or a link outside both that cannot be read, more than LINK_LIMIT links on
 its way, a folder on the device of a tree whose file system gives no file numbers, or a `..`, its own or in a link's
 text, that Linux and macOS, taking it after the links before it, and Windows, taking it as text, lead into different
-trees, or one into a tree and one into neither. One that reaches a tree has the reader of the deepest tree it names,
-the store's where the store lies inside the repository. A folder of the repository or the store that a mount or a hard
-link shows elsewhere is not known there, so a path through it is looked up where it names: a stated limit. A
---memory-dir or --repo holding `..` is taken by its text, each `..` dropping the name before it, before git, a reader,
-or a lookup below it is given it, by every command that takes one, and the lines that name it print it made absolute.
-An absolute one is read as written, as a shell's cd reads it. A relative one is first joined to the process's working
-directory, which can differ from a shell's cd when the shell reached its directory through a link: there the operating
-system's working directory has followed the link, so `../x` names the `x` beside where the link leads, not the `x`
-beside the link that cd reaches. A stated limit; give an absolute path there.
+trees, one into a tree and one into neither, or into one tree at two places; or a reparse point outside both whose text
+Windows does not read as a link's, such as an app execution alias. One that reaches a tree has the reader of the deepest
+tree it names, the store's where the store lies inside the repository. Stated limits: a folder of the repository or the
+store that a mount or a hard link shows elsewhere is not known there, so a path through it is looked up where it names;
+a folder outside both that shares a tree's device and file number, as a cloned disk or virtual disk with the same volume
+serial, an overlay file system that does not keep file numbers apart, or a server that reuses them can give, is taken
+for that tree; and a bind mount of a tree that leaves out the mounts inside it is read as the tree, those mounts
+included. A --memory-dir or --repo holding `..` is taken by its text, each `..` dropping the name before it, before git,
+a reader, or a lookup below it is given it, by every command that takes one, and the lines that name it print it made
+absolute. An absolute one is read as written, as a shell's cd reads it. A relative one is first joined to the process's
+working directory, which can differ from a shell's cd when the shell reached its directory through a link: there the
+operating system's working directory has followed the link, so `../x` names the `x` beside where the link leads, not the
+`x` beside the link that cd reaches. A stated limit; give an absolute path there.
 
 resolve and audit are read-only. They never decide what to keep or delete; the calling agent verifies
 every candidate. resolve locates the memory directory for --repo, else for the current directory, and
@@ -342,10 +346,12 @@ TREE_READ_ALLOWED = {
         ("place_present",),
     ),
     "walked_into": (
-        "the metadata of each name on the way of a path a memory cites that names no place in the repository or the "
-        "store by its text, and the text of each link outside both, so a link above a tree, such as a ~/code link to "
-        "where the repository lives, is followed to the tree it reaches, whose reader then judges the rest: the names "
-        "outside_present would stat, never one inside a tree or past a link inside one",
+        "the metadata of each name, and the text of each link, outside the repository and the store that either "
+        "reading of a path a memory cites reaches, Linux and macOS's, each `..` taken after the links before it, or "
+        "Windows's, each taken as text, when the path names neither tree by its text, so a link above a tree, such as "
+        "a ~/code link to where the repository lives, is followed to the tree it reaches, whose reader then judges the "
+        "rest; either reading may reach outside names the platform's own lookup never does, but never one inside a "
+        "tree, which only its reader reads, or past a link inside one",
         ("linked_into",),
     ),
     "named_text": (
@@ -748,15 +754,15 @@ def linked_into(place: Path, bases: list[Path]) -> tuple[Path, Path] | None:
     """The base a place whose text names none reaches through links outside every base, with the place spelled from
     that base so its reader judges it, or None for one that reaches none. The place is walked as Linux and macOS open
     it, each `..`, its own and a followed link's, taken after the links before it are followed, and as Windows does,
-    each normalized as text first (`walked_into`); when one reading reaches a base and the other another or none, which
-    one the system opens cannot be told from here, so the place is unplaced: `TreeRefused` with UNPLACED, never looked
-    up."""
+    each normalized as text first (`walked_into`); when one reading reaches a base and the other another, none, or
+    another place in the same base, which one the system opens cannot be told from here, so the place is unplaced:
+    `TreeRefused` with UNPLACED, never looked up."""
     trees = [(TreeReader(base), tree_identity(base)) for base in bases]
     entered = [
         walked_into(place.absolute(), trees, textual=False),
         walked_into(lexical_absolute(place), trees, textual=True),
     ]
-    if len({None if found is None else found[0] for found in entered}) > 1:
+    if entered[0] != entered[1]:
         raise TreeRefused(
             place, f"{UNPLACED}: read as Linux and macOS open it and as Windows does, it leads to two places"
         )
@@ -786,7 +792,8 @@ def walked_into(
     first link there hands the place, the rest of the path spelled from it, to that reader, and a `..` that climbs above
     the base leaves it. A name that is not there, or not in a folder, ends the walk with None, since the system opens
     nothing past it; a name outside every base whose metadata, or a link whose text, cannot be read raises its
-    `OSError`, and more than LINK_LIMIT links raise `TreeRefused`, so a path this cannot place is never looked up."""
+    `OSError`, and a reparse point whose text Windows does not read as a link's, as an app execution alias, or more
+    than LINK_LIMIT links raise `TreeRefused`, so a path this cannot place is never looked up."""
     pending = list(path.parts[1:])
     current = Path(path.anchor)
     inside: Inside | None = None
@@ -819,7 +826,15 @@ def walked_into(
         links += 1
         if links > LINK_LIMIT:
             raise TreeRefused(path, f"{UNPLACED}: more than {LINK_LIMIT} links lie on the way to it")
-        joined = current / without_extended_prefix(candidate.readlink())
+        try:
+            written = candidate.readlink()
+        except ValueError as error:
+            # Windows's os.readlink reads only a symbolic link or a mount point; another reparse point, such as an app
+            # execution alias or a WSL link, raises ValueError, and where it leads cannot be told.
+            raise TreeRefused(
+                path, f"{UNPLACED}: {candidate} is a link whose target cannot be read: {error}"
+            ) from error
+        joined = current / without_extended_prefix(written)
         joined = lexical_absolute(joined) if textual else joined
         pending, current = [*joined.parts[1:], *pending], Path(joined.anchor)
     return None if inside is None else (inside[0].tree, inside[1])

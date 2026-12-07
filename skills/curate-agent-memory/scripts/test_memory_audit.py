@@ -955,6 +955,72 @@ class MemoryAuditTests(unittest.TestCase):
                 self.assertIsNone(entry["exists"])
                 self.assertIn("outside the examined tree", entry["unreadable"])
 
+    def test_a_cited_path_whose_two_readings_reach_one_tree_at_two_places_is_unplaced(self) -> None:
+        # A junction on Windows, a symbolic link on Linux and macOS: `L` leads to the repository's `a` and `M`, beside
+        # it outside, to its `b`. Linux and macOS open `L/../M` as the repository's own `M`, a link to `c`, while
+        # Windows takes the `..` as text and opens the outside `M`, so the path names two places in the repository.
+        (self.repo / "a").mkdir()
+        write(self.repo / "b" / "x.md", "Here.\n")
+        (self.repo / "c").mkdir()
+        directory_link(self.repo / "M", self.repo / "c")
+        (self.root / "o").mkdir()
+        directory_link(self.root / "o" / "L", self.repo / "a")
+        directory_link(self.root / "o" / "M", self.repo / "b")
+        [entry] = self.cited_entries([f"{self.root.as_posix()}/o/L/../M/x.md"]).values()
+        self.assertIsNone(entry["exists"])
+        self.assertIn(memory_audit.UNPLACED, entry["unreadable"])
+
+    def test_a_cited_path_climbing_out_of_a_store_inside_the_repository_stays_with_the_repositorys_reader(self) -> None:
+        # A junction on Windows, a symbolic link on Linux and macOS: `S`, outside both trees, leads into the store,
+        # which lies inside the repository; a walk to it passes the repository's own folder first, so a `..` out of the
+        # store is still inside the repository, whose reader refuses its `shared`, a link out, with nothing past that
+        # link looked at.
+        outside = self.elsewhere()
+        write(outside / "rule.md", "Rule.\n")
+        link = directory_link(self.repo / "shared", outside)
+        store = self.repo / "store"
+        write(store / "MEMORY.md", "")
+        (self.root / "o").mkdir()
+        directory_link(self.root / "o" / "S", store)
+        cited = f"{self.root.as_posix()}/o/S/../shared/rule.md"
+        write(store / "paths.md", memory("paths", f"Read `{cited}`."))
+        with looks_past([link], outside) as looked:
+            [entry] = self.by_file(memory_audit.audit(store, self.repo))["paths.md"]["cited_paths"]
+        self.assertEqual([], looked)
+        self.assertIsNone(entry["exists"])
+        self.assertTrue(entry["unreadable"])
+        if sys.platform != "win32":
+            # A relative link needs a symbolic link, which needs a privilege on Windows; its `..` is in its own text,
+            # so both readings agree and the repository's reader judges the path.
+            (self.root / "o" / "T").symlink_to("../repo/store/..", target_is_directory=True)
+            cited = f"{self.root.as_posix()}/o/T/shared/rule.md"
+            write(store / "paths.md", memory("paths", f"Read `{cited}`."))
+            with looks_past([link], outside) as looked:
+                [entry] = self.by_file(memory_audit.audit(store, self.repo))["paths.md"]["cited_paths"]
+            self.assertEqual([], looked)
+            self.assertIsNone(entry["exists"])
+            self.assertIn("outside the examined tree", entry["unreadable"])
+
+    def test_a_reparse_point_outside_the_trees_whose_text_windows_does_not_read_leaves_a_cited_path_unplaced(
+        self,
+    ) -> None:
+        # Windows's os.readlink reads only a symbolic link or a mount point and raises ValueError for any other reparse
+        # point, such as an app execution alias or a WSL link: where it leads cannot be told, so the path is not
+        # looked up, and the audit goes on.
+        directory_link(self.root / "alias", self.root)
+        real_readlink = Path.readlink
+
+        def readlink(path: Path) -> Path:
+            if path == self.root / "alias":
+                raise ValueError("not a symbolic link")
+            return real_readlink(path)
+
+        with mock.patch.object(Path, "readlink", autospec=True, side_effect=readlink):
+            [entry] = self.cited_entries([f"{self.root.as_posix()}/alias/x.md"]).values()
+        self.assertIsNone(entry["exists"])
+        self.assertIn(memory_audit.UNPLACED, entry["unreadable"])
+        self.assertIn("not a symbolic link", entry["unreadable"])
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to itself needs a privilege on Windows")
     def test_a_cited_path_through_a_loop_of_links_outside_the_trees_is_unplaced(self) -> None:
         (self.root / "loop").symlink_to("loop")
