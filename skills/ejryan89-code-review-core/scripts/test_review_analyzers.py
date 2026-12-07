@@ -12,8 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_analyzers import (
     MAX_SETTINGS,
     UNREAD,
+    ConfiguredRules,
     inventory,
     inventory_with_rules,
+    platform_families,
     rule_family,
     rule_owners,
     tool_names,
@@ -750,26 +752,44 @@ class InventoryTests(unittest.TestCase):
                 "dotnet_diagnostic.severity = none\n"
                 "dotnet_analyzer_diagnostic.category-Style.severity = error\n"
                 "dotnet_diagnostic.CA1001.severityx = none\n"
+                "dotnet_diagnostic.Not.a.rule.severity = none\n"
+                "dotnet_diagnostic.CA2000\u00ff.severity = none\n"
                 "# dotnet_diagnostic.CA0001.severity = none\n",
                 "config/team.globalconfig": "is_global = true\ndotnet_diagnostic.MSTEST0001.severity = error\n",
                 "broken/.editorconfig": "[*.cs]\ndotnet_diagnostic.SA1000.severity = error\nbroken\n",
             }
         )
-        result, rules = inventory_with_rules(self.root, paths)
+        result, configured = inventory_with_rules(self.root, paths)
         self.assertEqual(inventory(self.root, paths), result, "the inventory itself is unchanged")
         self.assertEqual(
-            ["CT2021", "IDE0005", "MSTEST0001"],
-            rules,
-            "a key in another case is one rule under its last spelling, a category or a comment is no rule, and a "
-            "file left unread configures none",
+            ConfiguredRules(["CT2021", "IDE0005", "MSTEST0001"], truncated=False),
+            configured,
+            "a key in another case is one rule under its last spelling; a category, a comment, or an ID not shaped "
+            "as ASCII letters then digits is no rule; and a file left unread configures none",
         )
 
     def test_configured_rules_are_not_capped_with_the_settings(self) -> None:
         lines = "".join(f"dotnet_diagnostic.CA{index:04d}.severity = none\n" for index in range(MAX_SETTINGS + 5))
-        result, rules = inventory_with_rules(self.root, self.write({".globalconfig": "is_global = true\n" + lines}))
+        result, configured = inventory_with_rules(
+            self.root, self.write({".globalconfig": "is_global = true\n" + lines})
+        )
         self.assertTrue(result["settings_truncated"])
-        self.assertEqual(MAX_SETTINGS + 5, len(rules))
-        self.assertEqual(f"CA{MAX_SETTINGS + 4:04d}", rules[-1])
+        self.assertEqual(MAX_SETTINGS + 5, len(configured.rules))
+        self.assertEqual(f"CA{MAX_SETTINGS + 4:04d}", configured.rules[-1])
+        self.assertFalse(configured.truncated)
+
+    def test_configured_rules_stop_at_five_thousand_and_say_so_only_past_it(self) -> None:
+        for count, truncated in ((5_000, False), (5_001, True)):
+            with self.subTest(count=count):
+                lines = "".join(f"dotnet_diagnostic.CA{index:05d}.severity = none\n" for index in range(count))
+                # A key repeated in another case once the cap is reached is the same rule, never one past it.
+                again = "dotnet_diagnostic.ca00000.severity = error\n"
+                paths = self.write({f"n{count}/.globalconfig": "is_global = true\n" + lines + again})
+                configured = inventory_with_rules(self.root, paths)[1]
+                self.assertEqual(5_000, len(configured.rules))
+                self.assertEqual("ca00000", configured.rules[0])
+                self.assertEqual("CA04999", configured.rules[-1])
+                self.assertEqual(truncated, configured.truncated)
 
 
 class RuleOwnerTests(unittest.TestCase):
@@ -798,6 +818,15 @@ class RuleOwnerTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertEqual([], rule_owners(rule, self.LISTED))
         self.assertEqual([], rule_owners("IDE0005", ["Microsoft.CodeAnalysis.NetAnalyzers"]))
+
+    def test_an_analyzer_the_platform_fixes_provides_its_own_families_alone(self) -> None:
+        self.assertEqual(["ca"], platform_families("Microsoft.CodeAnalysis.NetAnalyzers"))
+        self.assertEqual(["ca"], platform_families("MICROSOFT.CODEANALYSIS.NETANALYZERS"), "named in any case")
+        self.assertEqual(["ide"], platform_families("Microsoft.CodeAnalysis.CSharp.CodeStyle"))
+        self.assertEqual(["ide"], platform_families("Microsoft.CodeAnalysis.VisualBasic.CodeStyle"))
+        for tool in ("StyleCop.Analyzers", "Roslyn", "Microsoft.CodeAnalysis.CSharp", "ruff", ""):
+            with self.subTest(tool=tool):
+                self.assertEqual([], platform_families(tool))
 
     def test_a_rule_family_is_the_letters_before_its_number(self) -> None:
         self.assertEqual("ct", rule_family("CT2020"))

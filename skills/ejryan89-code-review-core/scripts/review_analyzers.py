@@ -15,8 +15,9 @@ value or a header starting a comment, and keys the compiler reads as the same, i
 no continuation lines, while setup.cfg and tox.ini keep configparser's, which are real there.
 
 Beside the inventory, `inventory_with_rules` gives the rule IDs those files' `dotnet_diagnostic.<ID>.severity` keys
-configure, uncapped, and `rule_owners` the listed analyzer a rule belongs to by a family the platform fixes, so the
-coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
+configure, shaped as rule IDs and at most MAX_RULES of them, saying when there were more; `rule_owners` gives the
+listed analyzer a rule belongs to by a family the platform fixes; and `compiled_by_roslyn` whether a file is one those
+keys reach. So the coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ import sys
 import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -43,6 +44,8 @@ from xml_reader import read_xml
 
 INVENTORY_SCHEMA_VERSION = 1
 MAX_SETTINGS = 400
+# The configured rule IDs the coverage check keeps: past it, a head's settings could make a plan too large to read back.
+MAX_RULES = 5000
 MAX_FILES_PER_TOOL = 10
 UNREAD = "(present, but could not be parsed; read the file for its settings)"
 # What a parser here raises on content it cannot read: what json_reader and tomllib raise, `XmlRefused` among the
@@ -85,6 +88,8 @@ RULE_ID = re.compile(r"([A-Za-z]+)[0-9]+")
 # Rule families whose analyzer the platform fixes, by their letters as the compiler lowers them: the inventory adds
 # these analyzers itself, so a rule of one belongs to the listed one whatever tool name a reviewer gives it.
 RULE_FAMILIES = {"ide": frozenset(CODE_STYLE_ANALYZERS.values()), "ca": frozenset({SDK_ANALYZERS})}
+# The suffixes of the files the .NET compiler reads, the only ones a `dotnet_diagnostic` setting reaches.
+ROSLYN_SOURCES = frozenset({".cs", ".csx", ".vb", ".razor", ".cshtml"})
 GLOBAL_KEYS = frozenset({"is_global", "global_level"})
 TOP_SECTION = "\x00top"
 RULE_SELECTIONS = ("select", "extend-select", "ignore", "extend-ignore")
@@ -152,12 +157,24 @@ class _Inventory:
         self.tools: dict[str, tuple[str, set[str]]] = {}  # casefolded name -> (name as first seen, files)
         self.settings: list[dict[str, str]] = []
         self.truncated = False
-        # The rule IDs the settings configure, as the compiler lowers them -> as last spelled; never capped, since a
-        # rule left out would be one the coverage check takes for a rule the repository does not have.
+        # The rule IDs the settings configure, as the compiler lowers them -> as last spelled, up to MAX_RULES; past it
+        # `rules_truncated` says so, and the coverage check refuses what a rule left out might have refused.
         self.rules: dict[str, str] = {}
+        self.rules_truncated = False
 
     def tool(self, name: str, path: str) -> None:
         self.tools.setdefault(name.casefold(), (name, set()))[1].add(path)
+
+    def rule(self, rule: str) -> None:
+        """A rule ID a settings file configures, kept only when it is shaped as one (ASCII letters, then ASCII
+        digits): a key the compiler reads may hold any other text, which no analyzer's rule is named by."""
+        if RULE_ID.fullmatch(rule) is None:
+            return
+        key = roslyn_lower(rule)
+        if key not in self.rules and len(self.rules) >= MAX_RULES:
+            self.rules_truncated = True
+            return
+        self.rules[key] = rule
 
     def setting(self, path: str, text: str) -> None:
         if len(self.settings) >= MAX_SETTINGS:
@@ -252,7 +269,7 @@ def _editorconfig(found: _Inventory, path: str, text: str) -> None:
                 prefix = "" if section == TOP_SECTION else f"[{section}] "
                 found.setting(path, f"{prefix}{key} = {value}")
             if rule := RULE_KEY.fullmatch(key):
-                found.rules[roslyn_lower(rule[1])] = rule[1]
+                found.rule(rule[1])
 
 
 def _selections(found: _Inventory, path: str, table: Any, prefix: str, keys: Iterable[str]) -> None:
@@ -332,10 +349,17 @@ def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
     return inventory_with_rules(root, paths)[0]
 
 
-def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, Any], list[str]]:
+class ConfiguredRules(NamedTuple):
+    """The rule IDs a snapshot's settings configure, and whether there were more than MAX_RULES of them."""
+
+    rules: list[str]
+    truncated: bool
+
+
+def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, Any], ConfiguredRules]:
     """The inventory, and the rule IDs its EditorConfig and global AnalyzerConfig files configure with a
-    `dotnet_diagnostic.<ID>.severity` key, each once, in the compiler's case, under its last spelling, uncapped. A
-    file left unread configures none."""
+    `dotnet_diagnostic.<ID>.severity` key: each shaped as a rule ID, once, in the compiler's case, under its last
+    spelling, the first MAX_RULES in path order. A file left unread configures none."""
     found = _Inventory()
     for path in sorted(paths, key=str.casefold):
         posix = PurePosixPath(path)
@@ -356,7 +380,7 @@ def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, An
             if name in NAMED_BY_FILE:
                 found.tool(NAMED_BY_FILE[name], path)
             found.unread(path)
-    return found.result(), [found.rules[key] for key in sorted(found.rules)]
+    return found.result(), ConfiguredRules([found.rules[key] for key in sorted(found.rules)], found.rules_truncated)
 
 
 def _parsed(handler: Callable[[_Inventory, str, str], None], found: _Inventory, path: str, text: str) -> bool:
@@ -420,3 +444,16 @@ def rule_owners(rule: str, listed: Iterable[str]) -> list[str]:
     inventory merges them."""
     owners = {name.casefold() for name in RULE_FAMILIES.get(rule_family(rule) or "", ())}
     return sorted((name for name in listed if name.casefold() in owners), key=str.casefold)
+
+
+def platform_families(tool: str) -> list[str]:
+    """The rule families an analyzer the platform fixes provides, which are the only ones it provides; empty for any
+    other tool. The name is matched without regard to case, as the inventory merges names."""
+    key = tool.casefold()
+    return sorted(family for family, tools in RULE_FAMILIES.items() if key in {name.casefold() for name in tools})
+
+
+def compiled_by_roslyn(path: str) -> bool:
+    """Whether a repository file is one the .NET compiler reads, whose analyzers `dotnet_diagnostic` keys configure:
+    C# and Visual Basic source and script, and Razor pages, which compile to C#, by their suffix in any case."""
+    return PurePosixPath(path).suffix.casefold() in ROSLYN_SOURCES
