@@ -277,8 +277,11 @@ def test_a_term_in_a_tracked_submodules_path_is_a_hit(
 def test_a_path_holding_a_newline_is_read_whole_and_printed_on_one_line(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    track(repository, "100644", EMPTY_BLOB, "first\nqzvfixture")
-    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
+    # git for Windows refuses to stage such a path, so its index entry is given as git lists it elsewhere.
+    answers: dict[str, GitResult | GitError] = {
+        "ls-files": GitResult(0, f"100644 {EMPTY_BLOB} 0\tfirst\nqzvfixture\0", "")
+    }
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys, StageClient(answers))
     assert found == (1, ["HIT first qzvfixture name", "MATCHED"])
 
 
