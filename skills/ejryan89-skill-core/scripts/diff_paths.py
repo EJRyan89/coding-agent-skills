@@ -116,9 +116,19 @@ def header_path(value: str) -> str | None:
     return path[2:] if path.startswith(("a/", "b/")) else path
 
 
+def _escaped(text: str, index: int) -> bool:
+    """Whether the character at `index` of a quoted name is escaped: whether an odd run of backslashes stands before
+    it, since git writes a backslash of the name as two."""
+    start = index
+    while start > 0 and text[start - 1] == "\\":
+        start -= 1
+    return (index - start) % 2 == 1
+
+
 def git_line_path(rest: str) -> str | None:
     """The path a `diff --git` line names, given the line after `diff --git `, when it names one: the second name when
-    the first is quoted, read as `header_path` reads a `+++` line's, or, when neither is, the second half of the line
+    the first is quoted, after the first quote and space that no odd run of backslashes escapes, read as `header_path`
+    reads a `+++` line's, or, when neither is, the second half of the line
     split into `a/<name> b/<name>` with both names of one length, so a name holding ` b/` splits where git wrote it;
     None when neither form gives a name, as for a rename or a copy whose names differ in length, which its header
     lines name instead.
@@ -126,7 +136,7 @@ def git_line_path(rest: str) -> str | None:
     Raises DiffPathError for a quoted second name git does not write."""
     if rest.startswith('"'):
         closing = rest.find('" ', 1)
-        while closing != -1 and rest[closing - 1] == "\\":
+        while closing != -1 and _escaped(rest, closing):
             closing = rest.find('" ', closing + 1)
         return None if closing == -1 else header_path(rest[closing + 2 :])
     if (len(rest) - 5) % 2 == 0 and rest.startswith("a/"):
