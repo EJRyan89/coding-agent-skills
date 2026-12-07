@@ -436,6 +436,21 @@ class PostTests(PostFixture):
             lines[-3:],
         )
 
+    def test_findings_no_comment_matches_are_named_together_on_one_unlisted_line(self) -> None:
+        crlf = {name: body.replace("\n", "\r\n") for name, body in (("F001", F001_BODY), ("F002", F002_BODY))}
+        github = FakeGitHub(
+            pending=posted(
+                held("PRRC_one", "src/lock.py", 14, crlf["F001"]), held("PRRC_two", "src/retry.py", 5, crlf["F002"])
+            )
+        )
+        code, lines = self.review(github, "--version", "3", "--post", self.digest("F001", "F002"), "F001", "F002")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(f"PENDING 77 {REVIEW_ANSWER['html_url']}", lines[-2])
+        self.assertEqual(
+            "UNLISTED F001, F002 match no comment of pending review 77 by path, line, and body; give edit its node ID",
+            lines[-1],
+        )
+
     def test_a_review_not_found_or_read_only_in_part_is_unlisted(self) -> None:
         one = held("PRRC_one", "src/lock.py", 14, F001_BODY)
         for name, pending, reason in (
@@ -839,6 +854,33 @@ class AlwaysEqual(str):
     @override
     def __hash__(self) -> int:
         return 0
+
+
+class PostedCommentReadTests(unittest.TestCase):
+    """The read of a pending review just created asks for the pull request it names and fails by the kind its
+    answer shows."""
+
+    def test_the_read_asks_for_the_pull_requests_pending_reviews_by_owner_name_and_number(self) -> None:
+        github = FakeGitHub(pending=posted(held("PRRC_one", "src/lock.py", 14, F001_BODY)))
+        held_comments = GitHubClient(github).posted_review_comments(REPOSITORY, 12, 77)
+        self.assertEqual([{"node_id": "PRRC_one", "path": "src/lock.py", "line": 14, "body": F001_BODY}], held_comments)
+        (read,) = [call for call in github.calls if call[1:3] == ["api", "graphql"]]
+        variables = [read[index + 1] for index, argument in enumerate(read) if argument in {"-f", "-F"}]
+        self.assertEqual(["owner=example", "name=one", "number=12"], variables[1:])
+        self.assertEqual(["-F", "number=12"], read[read.index("number=12") - 1 : read.index("number=12") + 1])
+
+    def test_a_read_fails_by_the_kind_its_answer_shows(self) -> None:
+        one = held("PRRC_one", "src/lock.py", 14, F001_BODY)
+        for name, pending, kind, reason in (
+            ("no pending review of that ID", posted(one, review=78), "not_found", "no pending review 77 of yours"),
+            ("more than a hundred comments", posted(one, more=True), "malformed", "more than 100 comments"),
+            ("a review ID below one", posted(one, review=0), "malformed", "pending reviews[0].databaseId"),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(GitHubError) as raised:
+                    GitHubClient(FakeGitHub(pending=pending)).posted_review_comments(REPOSITORY, 12, 77)
+                self.assertEqual(kind, raised.exception.kind)
+                self.assertIn(reason, str(raised.exception))
 
 
 class ClientWriteTests(unittest.TestCase):
