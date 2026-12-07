@@ -6544,9 +6544,58 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(expected, audit.claude_imports(text))
-        # Inside a comment within a line, a * after the markers that hold the line is the comment's, not a marker.
-        self.assertEqual(["c.md*"], audit.read_claude_imports("* x <!-- * *@c.md* -->\n").in_html)
+        # Inside a comment within a line, emphasis is read as on the line: a * with a space on each side is no run.
+        self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- * *@c.md* -->\n").in_html)
         self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- *@c.md* -->\n").in_html)
+
+    def test_star_emphasis_ends_an_import_where_its_flanking_places_it_and_is_unknown_elsewhere(self) -> None:
+        # Each is checked against Claude Code's own lexer. A * run opens or closes emphasis by CommonMark's flanking,
+        # an escaped * and a code span read as that lexer reads them, and the import's path ends at its * only where
+        # the emphasis is open; where this reading cannot place it, the import is named as unknown, both as its path
+        # ended at the * and read on past it, so the path Claude Code loads is named either way.
+        cases = {
+            "*a @c.md\n": (["c.md"], []),
+            "*a *@c.md*\n": (["c.md"], []),
+            "*a **@c.md**\n": (["c.md"], []),
+            "*a* @c.md*\n": (["c.md*"], []),
+            "*a* *b* @c.md*\n": (["c.md*"], []),
+            "*_a @c.md*\n": (["c.md"], []),
+            "\\**@c.md*\n": (["c.md"], []),
+            "`x`@c.md*\n": (["c.md*"], []),
+            "`x` *@c.md*\n": (["c.md"], []),
+            "*`x`* @c.md*\n": (["c.md*"], []),
+            "*a `x`*@c.md*\n": (["c.md*"], []),
+            "*a\n*@c.md*\n": (["c.md"], []),
+            "**a\n* @c.md*\n": (["c.md*"], []),
+            # Runs of unequal length, a run closing none right before the @, a _ run after a * run, and a path
+            # holding a * right after other text: only Claude Code's matching of delimiters places these.
+            "**a* @c.md*\n": ([], ["c.md", "c.md*"]),
+            "**a **b** @c.md*\n": ([], ["c.md", "c.md*"]),
+            "x*@c.md*\n": ([], ["c.md", "c.md*"]),
+            "a **@c.md*\n": ([], ["c.md", "c.md*"]),
+            "*a* _b_ @c.md*\n": ([], ["c.md", "c.md*"]),
+            "a.@c.md*\n": ([], ["c.md", "c.md*"]),
+            "\\*@c.md*\n": ([], ["c.md", "c.md*"]),
+        }
+        for text, (loaded, unsure) in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(loaded, [], [], unsure), audit.read_claude_imports(text))
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Holds @c.md, @c.md* where the audit does not place * emphasis, as after runs of unequal length "
+                    "in **a* @x.md*, or for a path holding a * right after other text, as in x*@x.md*, so whether "
+                    "each loads, and as which path, is unknown and it was not examined; close each * before the "
+                    "import and put a space before its @ to import it",
+                )
+            ],
+            claude_code_rows({"CLAUDE.md": "**a* @c.md*\n"}),
+        )
+        # Inside HTML, where whether any loads is unknown anyway, each such path is named with the others.
+        self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("x <!-- **a* @c.md* -->\n").in_html)
 
     def test_a_code_span_keeps_the_text_on_either_side_of_it_apart(self) -> None:
         # A code span is a token of its own, so an import right after it, or text right after an import, is read as
