@@ -47,13 +47,16 @@ tree it names, the store's where the store lies inside the repository. Stated li
 store that a mount or a hard link shows elsewhere is not known there, so a path through it is looked up where it names;
 a folder outside both that shares a tree's device and file number, as a cloned disk or virtual disk with the same volume
 serial, an overlay file system that does not keep file numbers apart, or a server that reuses them can give, is taken
-for that tree; and a bind mount of a tree that leaves out the mounts inside it is read as the tree, those mounts
-included. A --memory-dir or --repo holding `..` is taken by its text, each `..` dropping the name before it, before git,
-a reader, or a lookup below it is given it, by every command that takes one, and the lines that name it print it made
-absolute. An absolute one is read as written, as a shell's cd reads it. A relative one is first joined to the process's
-working directory, which can differ from a shell's cd when the shell reached its directory through a link: there the
-operating system's working directory has followed the link, so `../x` names the `x` beside where the link leads, not the
-`x` beside the link that cd reaches. A stated limit; give an absolute path there.
+for that tree; a bind mount of a tree that leaves out the mounts inside it is read as the tree, those mounts included;
+and a tree that is a drive, share, or file system root, as a --repo of `D:\\` that a junction on C: reaches, is where
+a walk starts and is never judged by its metadata, so the first folder below it is taken for the tree itself and a path
+through it is looked up with that folder's name left out. A --memory-dir or --repo holding `..` is taken by its text,
+each `..` dropping the name before it, before git, a reader, or a lookup below it is given it, by every command that
+takes one, and the lines that name it print it made absolute. An absolute one is read as written, as a shell's cd reads
+it. A relative one is first joined to the process's working directory, which can differ from a shell's cd when the
+shell reached its directory through a link: there the operating system's working directory has followed the link, so
+`../x` names the `x` beside where the link leads, not the `x` beside the link that cd reaches. A stated limit; give an
+absolute path there.
 
 resolve and audit are read-only. They never decide what to keep or delete; the calling agent verifies
 every candidate. resolve locates the memory directory for --repo, else for the current directory, and
