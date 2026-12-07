@@ -268,30 +268,22 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 """.strip()
 
 
-# `GitHubClient.pending_review_comment` passes this, so no other code in the repository builds a `PendingComment`.
-_FOUND_IN_PENDING_REVIEW = object()
-
-
 @dataclass(frozen=True)
 class PendingComment:
     """A comment of a pending review the viewer authored on pull request `number` of `repository`, as
     `GitHubClient.pending_review_comment` found it on GitHub: its node ID, path, and line, or None for a comment whose
-    line is gone. No other code in the repository builds one, so `update_pending_comment`, which takes nothing else, is
-    reached only through that check. It is a convention, not a guard: a caller can still copy one with
-    `dataclasses.replace` or pass the private sentinel."""
+    line is gone.
+
+    A value alone proves nothing: the client that found it records the object itself and its fields, and
+    `update_pending_comment` edits only that object, unchanged. A copy, made with `dataclasses.replace`, `copy`, or a
+    pickle round trip, one built by hand, one another client found, and one whose fields were changed since are each
+    refused before anything is written or sent."""
 
     repository: str
     number: int
     node_id: str
     path: str
     line: int | None
-    _found: object = dataclasses.field(repr=False, compare=False)
-
-    def __post_init__(self) -> None:
-        if self._found is not _FOUND_IN_PENDING_REVIEW:
-            raise GitHubError(
-                "a pending comment is one pending_review_comment found in the viewer's pending review", kind="input"
-            )
 
 
 def pending_review_endpoint(repository: str, number: int) -> str:
@@ -454,6 +446,9 @@ class GitHubClient:
         self, runner: Runner = subprocess_runner, *, sleeper: Sleeper | None = None, clock: Clock | None = None
     ) -> None:
         self.github = github_client.GitHubClient(runner, sleeper=sleeper, clock=clock)
+        # Each comment pending_review_comment returned, the object itself and its fields as found: the only comments
+        # update_pending_comment edits.
+        self._found_comments: list[tuple[PendingComment, tuple[Any, ...]]] = []
 
     @property
     def call_count(self) -> int:
@@ -769,21 +764,35 @@ class GitHubClient:
                     line = item.get("line") if item.get("line") is not None else item.get("originalLine")
                     found = READ.optional(READ.integer, line, f"{path}.comments.nodes[{place}].line", minimum=1)
                     where = READ.string(item.get("path"), f"{path}.comments.nodes[{place}].path")
-                    return PendingComment(repository, number, node_id, where, found, _FOUND_IN_PENDING_REVIEW)
+                    pending = PendingComment(repository, number, node_id, where, found)
+                    self._found_comments.append((pending, dataclasses.astuple(pending)))
+                    return pending
         more = "; your pending review has more than 100 comments, which are not read past the first" if cut else ""
         raise GitHubError(
             f"{node_id} is not a comment of your pending review of {repository}#{number}{more}", kind="input"
         )
 
     def update_pending_comment(self, comment: PendingComment, body: str, folder: Path) -> Path:
-        """Set the body of `comment`, which `pending_review_comment` found in the viewer's pending review, through
-        GraphQL's `updatePullRequestReviewComment`, the one mutation this client sends, and return the request file
-        written in `folder`. It takes nothing but a `PendingComment`, which no other code in the repository builds. The
-        request is written as `request_text` gives `comment_update_request`, sent with `--input`, once and never
-        retried, and an answer that names another comment, or cannot be read, fails saying what GitHub answered or that
-        the request was sent."""
+        """Set the body of `comment` through GraphQL's `updatePullRequestReviewComment`, the one mutation this client
+        sends, and return the request file written in `folder`.
+
+        It edits only a comment this client's `pending_review_comment` found in the viewer's pending review: the very
+        object it returned, with the fields it had when found. Anything else, a node ID, a copy, a value built by hand
+        or found by another client, or the found object changed since, is refused as `input` before the request file
+        is written or anything is sent. Code that rewrites the client's private record, or runs gh itself, is outside
+        what this guards. The request is written as `request_text` gives `comment_update_request`, sent with
+        `--input`, once and never retried, and an answer that names another comment, or cannot be read, fails saying
+        what GitHub answered or that the request was sent."""
         if not isinstance(comment, PendingComment):
             raise GitHubError("an edit takes a comment pending_review_comment found, not a node ID", kind="input")
+        if not any(
+            comment is found and dataclasses.astuple(comment) == fields for found, fields in self._found_comments
+        ):
+            raise GitHubError(
+                "an edit takes only the comment this client's pending_review_comment found, unchanged; look the "
+                "comment up again and edit what it returns",
+                kind="input",
+            )
         node_id = comment.node_id
         ARGUMENTS.string(body, "body")
         request = write_request(folder, "edit.json", comment_update_request(node_id, body))
