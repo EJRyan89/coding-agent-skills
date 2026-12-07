@@ -1349,6 +1349,13 @@ class UnsafeDiffPathTests(unittest.TestCase):
         )
         self.assertEqual((["src/A.cs"], ["../evil.py", "a\\b.py", "x\ny"]), _keys(rs.split_unified_diff(text)))
 
+    def test_a_quoted_diff_git_name_that_ends_in_a_backslash_is_placed_and_excluded(self) -> None:
+        # Git writes the name's backslash as two before its closing quote, so that quote ends the name, which its
+        # `diff --git` line alone names; the path is then excluded by name rather than the diff refused.
+        text = SAFE_FILE + 'diff --git "a/back\\\\" "b/back\\\\"\nnew file mode 100644\n'
+        self.assertEqual((["src/A.cs"], ["back\\"]), _keys(rs.split_unified_diff(text)))
+        self.assertEqual(["src/A.cs"], list(rs.parse_unified_diff(text)))
+
     def test_reviewable_path_rejects_each_control_and_line_breaking_character(self) -> None:
         # Literal: every C0 control, DEL, every C1 control, and the two Unicode line separators.
         rejected = [chr(code) for code in (*range(0x20), *range(0x7F, 0xA0))] + ["\u2028", "\u2029"]
