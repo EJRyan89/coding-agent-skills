@@ -47,8 +47,8 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
     A file any of whose paths `snapshot_path` refuses, as one that could land outside the snapshot at `root`, is left
     out whole and its path refused, so no condition reads it or names it.
 
-    It reads any text: text with no `diff --git` line, an empty one included, changes no file, and one byte-order mark
-    at its start is left off, so the `diff --git` line after it opens its file. Other text before the first such line
+    It reads any text: text with no `diff --git` line and no `---`, `+++`, rename, or copy line, an empty one included,
+    changes no file, and one byte-order mark at its start is left off, so the `diff --git` line after it opens its file. Other text before the first such line
     is no file's own unless a `---`, `+++`, rename, or copy line there names one: then it is that file's block, with
     no `diff --git` line to fall back on. A diff cut off part way is read as the files and lines it holds, and
     anything after a hunk's last line, a NUL byte included, is that hunk's content.
