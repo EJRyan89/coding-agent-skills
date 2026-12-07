@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, cast
 from unittest import mock
@@ -1817,6 +1817,58 @@ class SymbolicLinkPromptTests(unittest.TestCase):
                 self.assertNotIn("SOURCE_ROOT lacks", complete)
 
 
+class AnalyzerRuleTests(unittest.TestCase):
+    """A finding's analyzer coverage judged by its rule as well as its tool, whatever tool name the reviewer gives."""
+
+    TOOLS = (
+        "Microsoft.CodeAnalysis.CSharp.CodeStyle",
+        "Microsoft.CodeAnalysis.NetAnalyzers",
+        "Contoso.CodeAnalysis.MaintainabilityAnalyzers",
+    )
+
+    def error(
+        self, coverage: str, tool: str, rule: str, tools: Sequence[str] = TOOLS, rules: Sequence[str] = ()
+    ) -> str:
+        listing = rs._analyzer_listing(tools, rules)
+        return rs._analyzer_error({"coverage": coverage, "tool": tool, "rule": rule}, listing, "p") or ""
+
+    def test_a_listed_analyzer_s_rule_under_another_tool_name_is_never_accepted_as_known(self) -> None:
+        # The issue's reproduction: each of these was accepted as known.
+        listed = ", ".join(sorted(self.TOOLS, key=str.casefold))
+        self.assertEqual(
+            "names rule CT2020, and ANALYZERS_FILE's settings configure CT2021 of its family, so the repository has "
+            f"its analyzer; use available with the listed analyzer that provides it ({listed}), or leave analyzer out "
+            "if none does",
+            self.error("known", "Contoso.Analyzers", "CT2020", rules=["CT2021", "CA2000"]),
+        )
+        for tool, rule in (("Roslyn", "IDE0072"), ("Microsoft.CodeAnalysis.CSharp", "IDE0005")):
+            with self.subTest(tool=tool):
+                self.assertEqual(
+                    f"names rule {rule}, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                    "ANALYZERS_FILE lists; use available with that tool",
+                    self.error("known", tool, rule),
+                )
+
+    def test_a_rule_two_listed_analyzers_may_own_names_both(self) -> None:
+        tools = [*self.TOOLS, "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
+        owners = "Microsoft.CodeAnalysis.CSharp.CodeStyle or Microsoft.CodeAnalysis.VisualBasic.CodeStyle"
+        self.assertEqual(
+            f"names rule IDE0005, which belongs to {owners}, an analyzer ANALYZERS_FILE lists; use available with that "
+            "tool",
+            self.error("known", "Roslyn", "IDE0005", tools),
+        )
+        self.assertEqual("", self.error("available", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle", "IDE0005", tools))
+
+    def test_a_configured_rule_is_matched_as_the_compiler_lowers_its_id_and_an_exact_one_is_named_first(self) -> None:
+        self.assertIn("configure SA1515 of its family", self.error("known", "x", "sa1515", rules=["SA1000", "SA1515"]))
+        self.assertIn("configure SA1000 of its family", self.error("known", "x", "SA1999", rules=["SA1515", "SA1000"]))
+        self.assertIn("configure a.b of its family", self.error("known", "x", "A.B", rules=["a.b"]))
+        self.assertEqual("", self.error("known", "x", "SAX1000", rules=["SA1515"]), "another family")
+        self.assertEqual("", self.error("known", "x", "SA1515", rules=[]), "nothing configured")
+        self.assertIn(", or leave analyzer out", self.error("known", "x", "SA1515", tools=(), rules=["SA1515"]))
+        self.assertIn("provides it (none)", self.error("known", "x", "SA1515", tools=(), rules=["SA1515"]))
+
+
 class FindingCategoryTests(unittest.TestCase):
     CATEGORIES: ClassVar[list[str]] = ["Correctness", "Style"]
 
@@ -3099,6 +3151,74 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             ],
         )
         self.assertEqual({}, rs.check(plan))
+
+    def test_a_rule_a_listed_analyzer_provides_is_refused_under_any_other_tool_or_as_known(self) -> None:
+        # The fixture lists the C# CodeStyle analyzer, the .NET analyzers, and StyleCop, and its .editorconfig
+        # configures SA1515.
+        plan = self.plan()
+        self.assertEqual(["SA1515"], plan["analyzer_rules"])
+        self.write(plan, "db-review", [])
+        comment = {"path": "src/A.cs", "line": 2, "severity": "SUGGESTION", "body": "Remove // Arrange comment"}
+        listed = "Microsoft.CodeAnalysis.CSharp.CodeStyle, Microsoft.CodeAnalysis.NetAnalyzers, StyleCop.Analyzers"
+        prefix = "csharp-review: finding 0 analyzer "
+        for analyzer, error in (
+            # A built-in IDE rule under any name but the CodeStyle analyzer's is that analyzer's rule.
+            (
+                {"coverage": "known", "tool": "Roslyn", "rule": "IDE0072"},
+                "names rule IDE0072, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                "ANALYZERS_FILE lists; use available with that tool",
+            ),
+            (
+                {"coverage": "known", "tool": "Microsoft.CodeAnalysis.CSharp", "rule": "ide0005"},
+                "names rule ide0005, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                "ANALYZERS_FILE lists; use available with that tool",
+            ),
+            (
+                {"coverage": "available", "tool": "Microsoft.CodeAnalysis.NetAnalyzers", "rule": "IDE0005"},
+                "names Microsoft.CodeAnalysis.NetAnalyzers for rule IDE0005, which belongs to "
+                "Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer ANALYZERS_FILE lists; use that tool",
+            ),
+            (
+                {"coverage": "available", "tool": "Roslyn", "rule": "CA1801"},
+                "names Roslyn for rule CA1801, which belongs to Microsoft.CodeAnalysis.NetAnalyzers, an analyzer "
+                "ANALYZERS_FILE lists; use that tool",
+            ),
+            # A rule whose family the repository's analyzer settings configure is a rule it already has.
+            (
+                {"coverage": "known", "tool": "StyleCop", "rule": "SA1516"},
+                "names rule SA1516, and ANALYZERS_FILE's settings configure SA1515 of its family, so the repository "
+                f"has its analyzer; use available with the listed analyzer that provides it ({listed}), or leave "
+                "analyzer out if none does",
+            ),
+            (
+                {"coverage": "known", "tool": "StyleCop", "rule": "sa1515"},
+                "names rule sa1515, and ANALYZERS_FILE's settings configure SA1515 of its family, so the repository "
+                f"has its analyzer; use available with the listed analyzer that provides it ({listed}), or leave "
+                "analyzer out if none does",
+            ),
+        ):
+            self.write(plan, "csharp-review", [{**comment, "analyzer": analyzer}])
+            self.assertEqual(prefix + error, rs.check(plan)["csharp-review"], analyzer)
+        # A rule of no family the platform fixes and none the settings configure is judged by its tool alone.
+        for analyzer in (
+            {"coverage": "known", "tool": "Roslynator.Analyzers", "rule": "RCS1018"},
+            {"coverage": "known", "tool": "Meziantou.Analyzer", "rule": "MA0004"},
+            {"coverage": "known", "tool": "SonarAnalyzer.CSharp", "rule": "S1234"},
+            {"coverage": "available", "tool": "StyleCop.Analyzers", "rule": "SA1516"},
+            {"coverage": "available", "tool": "Microsoft.CodeAnalysis.CSharp.CodeStyle", "rule": "ide0005"},
+            {"coverage": "available", "tool": "microsoft.codeanalysis.netanalyzers", "rule": "CA1801"},
+            {"coverage": "custom-candidate", "tool": "Roslyn", "rule": "ide0005"},
+        ):
+            self.write(plan, "csharp-review", [{**comment, "analyzer": analyzer}])
+            self.assertEqual({}, rs.check(plan), analyzer)
+        # A plan prepared before configured rules were recorded configures none; the families still hold.
+        del plan["analyzer_rules"]
+        self.write(plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": "SA1"}}])
+        self.assertEqual({}, rs.check(plan))
+        self.write(
+            plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": "IDE0072"}}]
+        )
+        self.assertIn("which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle", rs.check(plan)["csharp-review"])
 
     def test_condition_script_enables_specialist(self) -> None:
         snapshot = self.request_args["source_snapshot_root"]

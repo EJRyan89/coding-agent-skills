@@ -13,6 +13,10 @@ unread, past the settings cap too, and names a tool only when its file name does
 AnalyzerConfig files are read line by line as the compiler reads them: `=` or `:` after a key, a `#` or `;` after a
 value or a header starting a comment, and keys the compiler reads as the same, in any case, merged; the format has
 no continuation lines, while setup.cfg and tox.ini keep configparser's, which are real there.
+
+Beside the inventory, `inventory_with_rules` gives the rule IDs those files' `dotnet_diagnostic.<ID>.severity` keys
+configure, uncapped, and `rule_owners` the listed analyzer a rule belongs to by a family the platform fixes, so the
+coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
 """
 
 from __future__ import annotations
@@ -74,6 +78,13 @@ MSBUILD_PROPERTIES = frozenset(
 )
 MSBUILD_PROPERTY_PREFIXES = ("AnalysisLevel", "AnalysisMode")
 DIAGNOSTIC_KEY = re.compile(r"dotnet_(?:analyzer_)?diagnostic(?:\.[^\s=]+)?\.severity", re.IGNORECASE)
+# The key that sets one rule's severity, whose middle part is the rule ID it configures.
+RULE_KEY = re.compile(r"dotnet_diagnostic\.([^\s=]+)\.severity", re.IGNORECASE)
+# A diagnostic rule ID: ASCII letters, its family, then ASCII digits, as IDE0005, CA1801, or MSTEST0001.
+RULE_ID = re.compile(r"([A-Za-z]+)[0-9]+")
+# Rule families whose analyzer the platform fixes, by their letters as the compiler lowers them: the inventory adds
+# these analyzers itself, so a rule of one belongs to the listed one whatever tool name a reviewer gives it.
+RULE_FAMILIES = {"ide": frozenset(CODE_STYLE_ANALYZERS.values()), "ca": frozenset({SDK_ANALYZERS})}
 GLOBAL_KEYS = frozenset({"is_global", "global_level"})
 TOP_SECTION = "\x00top"
 RULE_SELECTIONS = ("select", "extend-select", "ignore", "extend-ignore")
@@ -141,6 +152,9 @@ class _Inventory:
         self.tools: dict[str, tuple[str, set[str]]] = {}  # casefolded name -> (name as first seen, files)
         self.settings: list[dict[str, str]] = []
         self.truncated = False
+        # The rule IDs the settings configure, as the compiler lowers them -> as last spelled; never capped, since a
+        # rule left out would be one the coverage check takes for a rule the repository does not have.
+        self.rules: dict[str, str] = {}
 
     def tool(self, name: str, path: str) -> None:
         self.tools.setdefault(name.casefold(), (name, set()))[1].add(path)
@@ -237,6 +251,8 @@ def _editorconfig(found: _Inventory, path: str, text: str) -> None:
             if DIAGNOSTIC_KEY.fullmatch(key) or lowered in GLOBAL_KEYS:
                 prefix = "" if section == TOP_SECTION else f"[{section}] "
                 found.setting(path, f"{prefix}{key} = {value}")
+            if rule := RULE_KEY.fullmatch(key):
+                found.rules[roslyn_lower(rule[1])] = rule[1]
 
 
 def _selections(found: _Inventory, path: str, table: Any, prefix: str, keys: Iterable[str]) -> None:
@@ -313,6 +329,13 @@ def _package_json(found: _Inventory, path: str, text: str) -> None:
 
 def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
     """The analyzers and analyzer settings in a snapshot, given its repository-relative file paths."""
+    return inventory_with_rules(root, paths)[0]
+
+
+def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, Any], list[str]]:
+    """The inventory, and the rule IDs its EditorConfig and global AnalyzerConfig files configure with a
+    `dotnet_diagnostic.<ID>.severity` key, each once, in the compiler's case, under its last spelling, uncapped. A
+    file left unread configures none."""
     found = _Inventory()
     for path in sorted(paths, key=str.casefold):
         posix = PurePosixPath(path)
@@ -333,7 +356,7 @@ def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
             if name in NAMED_BY_FILE:
                 found.tool(NAMED_BY_FILE[name], path)
             found.unread(path)
-    return found.result()
+    return found.result(), [found.rules[key] for key in sorted(found.rules)]
 
 
 def _parsed(handler: Callable[[_Inventory, str, str], None], found: _Inventory, path: str, text: str) -> bool:
@@ -382,3 +405,18 @@ def reads_settings(path: str) -> bool:
 def tool_names(value: dict[str, Any]) -> list[str]:
     """The tool names an inventory lists."""
     return [entry["tool"] for entry in value["tools"]]
+
+
+def rule_family(rule: str) -> str | None:
+    """A rule ID's family, its letters before its number as the compiler lowers them, or None for a rule that is not
+    letters then digits."""
+    match = RULE_ID.fullmatch(rule)
+    return roslyn_lower(match[1]) if match else None
+
+
+def rule_owners(rule: str, listed: Iterable[str]) -> list[str]:
+    """The listed analyzers, by their listed names, that a rule belongs to by a family the platform fixes; empty for a
+    rule of any other family, or one whose analyzer is not listed. Names are matched without regard to case, as the
+    inventory merges them."""
+    owners = {name.casefold() for name in RULE_FAMILIES.get(rule_family(rule) or "", ())}
+    return sorted((name for name in listed if name.casefold() in owners), key=str.casefold)

@@ -9,7 +9,15 @@ from typing import Any, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from review_analyzers import MAX_SETTINGS, UNREAD, inventory, tool_names
+from review_analyzers import (
+    MAX_SETTINGS,
+    UNREAD,
+    inventory,
+    inventory_with_rules,
+    rule_family,
+    rule_owners,
+    tool_names,
+)
 
 # The characters str.splitlines breaks a line at and text_lines, as YAML 1.2 and CommonMark, does not.
 TEXT_SEPARATORS = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
@@ -730,3 +738,71 @@ class InventoryTests(unittest.TestCase):
                 self.assertEqual(paths[:10], entry["files"])
                 self.assertEqual(more, entry.get("more_files"))
                 self.assertEqual({"tool", "files"} | ({"more_files"} if more else set()), set(entry))
+
+    def test_configured_rules_are_the_diagnostic_ids_every_read_analyzer_settings_file_names(self) -> None:
+        paths = self.write(
+            {
+                ".editorconfig": "root = true\n"
+                "[*.cs]\n"
+                "dotnet_diagnostic.CT2021.severity = error\n"
+                "DOTNET_DIAGNOSTIC.ide0005.SEVERITY = warning\n"
+                "dotnet_diagnostic.IDE0005.severity = none\n"
+                "dotnet_diagnostic.severity = none\n"
+                "dotnet_analyzer_diagnostic.category-Style.severity = error\n"
+                "dotnet_diagnostic.CA1001.severityx = none\n"
+                "# dotnet_diagnostic.CA0001.severity = none\n",
+                "config/team.globalconfig": "is_global = true\ndotnet_diagnostic.MSTEST0001.severity = error\n",
+                "broken/.editorconfig": "[*.cs]\ndotnet_diagnostic.SA1000.severity = error\nbroken\n",
+            }
+        )
+        result, rules = inventory_with_rules(self.root, paths)
+        self.assertEqual(inventory(self.root, paths), result, "the inventory itself is unchanged")
+        self.assertEqual(
+            ["CT2021", "IDE0005", "MSTEST0001"],
+            rules,
+            "a key in another case is one rule under its last spelling, a category or a comment is no rule, and a "
+            "file left unread configures none",
+        )
+
+    def test_configured_rules_are_not_capped_with_the_settings(self) -> None:
+        lines = "".join(f"dotnet_diagnostic.CA{index:04d}.severity = none\n" for index in range(MAX_SETTINGS + 5))
+        result, rules = inventory_with_rules(self.root, self.write({".globalconfig": "is_global = true\n" + lines}))
+        self.assertTrue(result["settings_truncated"])
+        self.assertEqual(MAX_SETTINGS + 5, len(rules))
+        self.assertEqual(f"CA{MAX_SETTINGS + 4:04d}", rules[-1])
+
+
+class RuleOwnerTests(unittest.TestCase):
+    """The listed analyzer a rule belongs to by its ID's family, which the platform fixes."""
+
+    LISTED = (
+        "Microsoft.CodeAnalysis.CSharp.CodeStyle",
+        "microsoft.codeanalysis.netanalyzers",
+        "Contoso.CodeAnalysis.MaintainabilityAnalyzers",
+    )
+
+    def test_ide_rules_belong_to_the_listed_code_style_analyzer_and_ca_rules_to_the_net_analyzers(self) -> None:
+        self.assertEqual(["Microsoft.CodeAnalysis.CSharp.CodeStyle"], rule_owners("IDE0072", self.LISTED))
+        self.assertEqual(["Microsoft.CodeAnalysis.CSharp.CodeStyle"], rule_owners("ide0005", self.LISTED))
+        self.assertEqual(
+            ["microsoft.codeanalysis.netanalyzers"], rule_owners("CA1801", self.LISTED), "listed in any case"
+        )
+        both = [*self.LISTED, "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
+        self.assertEqual(
+            ["Microsoft.CodeAnalysis.CSharp.CodeStyle", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"],
+            rule_owners("IDE0005", both),
+        )
+
+    def test_a_rule_of_no_family_or_of_an_unlisted_owner_belongs_to_none(self) -> None:
+        for rule in ("CT2020", "CAS1000", "IDE", "IDE0005x", "0005", "E501", "arrange-act-assert"):
+            with self.subTest(rule=rule):
+                self.assertEqual([], rule_owners(rule, self.LISTED))
+        self.assertEqual([], rule_owners("IDE0005", ["Microsoft.CodeAnalysis.NetAnalyzers"]))
+
+    def test_a_rule_family_is_the_letters_before_its_number(self) -> None:
+        self.assertEqual("ct", rule_family("CT2020"))
+        self.assertEqual("mstest", rule_family("MSTEST0001"))
+        self.assertEqual("xunit", rule_family("xUnit1004"))
+        for rule in ("IDE", "1000", "CA-1000", "CA1000a", "Ca\u0131000", "CA\u0661000"):
+            with self.subTest(rule=rule):
+                self.assertIsNone(rule_family(rule))
