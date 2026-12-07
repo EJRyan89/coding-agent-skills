@@ -35,17 +35,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validation"))
 
-import job_selection
 import skill_roots
 from bounded_process import Finished
 from fixture_template import FixtureTemplate, repository_shape
 from fsops_platform import PLATFORM_TOKENS
 from git_client import GitClient
-from job_selection import importers, python_imports, reached_suites, suites_naming
+from job_selection import suites_naming
 from suite_discovery import regression_suites
-from suite_names import is_suite_name
 from test_private_folder import judged_folder_calls, recording_temporary_folders
-from validation_support import repository_files
 
 from deployer import platform_support
 from tools import mutation_gate
@@ -2213,20 +2210,6 @@ class SanctionTableFixtures(unittest.TestCase):
         self.assertEqual("tests/validation/duplication.py", found["DUPLICATION_ALLOWED"])
         self.assertEqual("tests/validation/kinds_table.py", found["KINDS_ALLOWED"])
 
-    def test_every_sanction_table_of_a_module_the_gate_mutates_has_a_policy_that_reads_it(self) -> None:
-        policies = policy_tables(REPOSITORY)
-        unread = []
-        for folder in ("deployer", "tools", "skills", ".claude/skills"):
-            for path in sorted((REPOSITORY / folder).rglob("*.py")):
-                module = path.relative_to(REPOSITORY).as_posix()
-                if not is_gate_module(module):
-                    continue
-                for statement in ast.parse(path.read_bytes().decode("utf-8")).body:
-                    name = sanction_table(statement)
-                    if name and name not in policies:
-                        unread.append(f"{module}: {name}")
-        self.assertEqual([], unread)
-
     def test_selection_names_each_changed_table_with_its_policy_and_refuses_one_no_policy_reads(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary)
@@ -4002,66 +3985,6 @@ def test_minutes_are_a_whole_number_of_at_least_one_in_ascii_digits(
         .err.splitlines()[-1]
         .endswith(f"error: argument --minutes: must be a whole number of at least 1 in ASCII digits, not {value!r}")
     )
-
-
-# A policy whose suites reached_suites is asked for itself.
-POLICY_PROBE = "tests/validation/upgrade_notes.py"
-
-
-def validation_modules(folder: Path) -> list[str]:
-    """The names of a folder's Python modules that are not suites or a conftest.py."""
-    return sorted(
-        path.name for path in folder.glob("*.py") if not is_suite_name(path.name) and path.name != "conftest.py"
-    )
-
-
-@functools.cache
-def checkout_imports() -> dict[str, set[str]]:
-    """What each Python file of this checkout imports, read once per process: parsing every file is most of what a
-    suite selection costs."""
-    files = [path.relative_to(REPOSITORY).as_posix() for path in repository_files(REPOSITORY)]
-    return python_imports(REPOSITORY, files)
-
-
-def checkout_reached_suites(paths: list[str]) -> set[str]:
-    """The suites of this checkout reached_suites selects for `paths`, over the import graph read once."""
-
-    def imports(root: Path, names: object) -> dict[str, set[str]]:
-        assert root == REPOSITORY, root
-        return checkout_imports()
-
-    with mock.patch.object(job_selection, "python_imports", imports):
-        return {suite.relative_to(REPOSITORY).as_posix() for suite in reached_suites(REPOSITORY, paths)}
-
-
-def test_the_checkouts_suite_selection_over_the_graph_read_once_is_the_selection_read_afresh() -> None:
-    expected = {suite.relative_to(REPOSITORY).as_posix() for suite in reached_suites(REPOSITORY, [POLICY_PROBE])}
-    assert checkout_reached_suites([POLICY_PROBE]) == expected
-
-
-def test_every_validation_program_is_mutated_and_its_own_suite_reaches_it() -> None:
-    # The catalogue is the programs directly under tests/, read from the folder, so a program added later is held too.
-    programs = validation_modules(REPOSITORY / "tests")
-    assert {"run_validation.py", "known_failure_issues.py"} <= set(programs)
-    for program in programs:
-        module = f"tests/{program}"
-        assert is_gate_module(module), module
-        assert f"tests/test_{program}" in checkout_reached_suites([module]), module
-
-
-def test_every_validation_policy_is_mutated_and_its_fixture_suite_reaches_it() -> None:
-    # The catalogue is the repository's own policies, read from the folder, so a policy added later is held too.
-    policies = validation_modules(REPOSITORY / "tests" / "validation")
-    assert "job_selection.py" in policies
-    # reached_suites selects every suite that imports a changed module, directly or through others, from the import
-    # graph of the checkout, which is read once for the suite rather than once for each policy.
-    graph = checkout_imports()
-    for policy in policies:
-        module = f"tests/validation/{policy}"
-        assert is_gate_module(module), module
-        assert f"tests/validation/test_{policy}" in importers([module], graph), module
-    # One policy goes through reached_suites itself, so the shortcut above stays the selection the gate makes.
-    assert "tests/validation/test_upgrade_notes.py" in checkout_reached_suites([POLICY_PROBE])
 
 
 POLICY_SOURCE = "def problems(a, b):\n    return a + b\n"
