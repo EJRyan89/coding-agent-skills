@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import threading
@@ -22,6 +23,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import console
 import github_activity_report as report
 from bounded_process import Finished
 from github_activity_report import (
@@ -2237,3 +2239,33 @@ def test_the_notes_say_a_reply_to_a_review_thread_is_not_a_review() -> None:
         "they only replied on in review threads; a pull request reviewed in two months appears in both, and twice in "
         "the total."
     )
+
+
+def test_the_failures_section_names_each_line_run_main_ends_a_run_with() -> None:
+    # The section named FAILED <type>: <message> alone, though run_main prints FAILED <type> for an exception with an
+    # empty message, and FAILED interrupted for Ctrl+C. Each line is taken from run_main called as the script's
+    # __main__ block calls it, with the exception's type and message as their placeholders.
+    with mock.patch.object(console, "run_main") as recorded, mock.patch.object(sys, "path", list(sys.path)):
+        runpy.run_path(report.__file__, run_name="__main__")
+    (_main,), options = recorded.call_args
+
+    def interrupted() -> int:
+        raise KeyboardInterrupt
+
+    def unexpected() -> int:
+        raise type("<type>", (Exception,), {})("<message>")
+
+    def unexpected_without_a_message() -> int:
+        raise type("<type>", (Exception,), {})()
+
+    printed = []
+    for stop in (interrupted, unexpected, unexpected_without_a_message):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), pytest.raises(SystemExit) as exited:
+            console.run_main(stop, **options)
+        printed.append((exited.value.code, output.getvalue().splitlines()[-1]))
+    assert printed == [(130, "FAILED interrupted"), (1, "FAILED <type>: <message>"), (1, "FAILED <type>")]
+    skill = (Path(report.__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
+    failures = skill[skill.index("## Failures") : skill.index("An argument the script refuses")]
+    assert [line for _, line in printed if f"`{line}`" not in failures] == []
+    assert "`FAILED interrupted` means the run was stopped, and exits 130." in failures
