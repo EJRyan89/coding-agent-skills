@@ -238,6 +238,34 @@ def test_a_link_named_for_a_term_is_a_name_hit_and_its_target_one_of_its_own(
     assert found == (1, ["HIT qzvfixture name", "HIT qzvfixture link ../qzvfixture next", "MATCHED"])
 
 
+@pytest.mark.parametrize(
+    ("target", "line"),
+    [
+        (b"first line\nthen qzvfixture", "HIT link link first line then qzvfixture"),
+        (b"before\x00qzvfixture\x00after", "HIT link link before qzvfixture after"),
+        (b"\n\nqzvfixture\n", "HIT link link qzvfixture"),
+    ],
+    ids=["later-line", "nul", "blank-lines-first"],
+)
+def test_a_link_target_is_read_whole(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], target: bytes, line: str
+) -> None:
+    track_link(repository, "link", target)
+    assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (1, [line, "MATCHED"])
+
+
+def test_the_scan_reads_the_index_not_the_last_commit(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = GitClient()
+    client.output(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "fixture"], directory=repository)
+    track_link(repository, "link", b"qzvfixture")
+    assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (
+        1,
+        ["HIT link link qzvfixture", "MATCHED"],
+    )
+
+
 def test_a_term_in_a_tracked_submodules_path_is_a_hit(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -280,7 +308,8 @@ def test_an_untracked_name_is_not_scanned(tmp_path: Path, repository: Path, caps
 
 # Each spelling of a term, with each text around it, which the name match must read exactly as git grep -i -w -F
 # reads it in a file, so a path or a link target is matched as a tracked line is.
-SURROUNDS = ["", " ", "a", "Z", "0", "_", "-", "/", ".", "\u00e9", "\u00c9", "\t"]
+# U+017F, U+212A, and U+0131 fold to an ASCII letter, which git reads as no word's character all the same.
+SURROUNDS = ["", " ", "a", "Z", "0", "_", "-", "/", ".", "\u00e9", "\u00c9", "\t", "\u017f", "\u212a", "\u0131"]
 SPELLINGS = ["qzvterm", "QZVTERM", "QzvTerm", "-dash", "-DASH", "a.b", "A.B", "a+b", "axb", "\u00e9t\u00e9"]
 MATCHED_TERMS = ["qzvterm", "-dash", "a.b", "a+b", "\u00e9t\u00e9"]
 

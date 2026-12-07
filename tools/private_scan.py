@@ -23,6 +23,10 @@ as a file. Each is matched as a fixed string and a whole word, with no ASCII let
 as git grep -w reads a word, ignoring case as Python's Unicode matching does, which takes every case git folds and
 more, so the match is never narrower than git grep's.
 
+It reads the checkout as it stands, as git grep does: the index's entries, and each tracked file's contents in the
+working tree. A path staged or changed but not committed is read as it stands, so run the scan on a clean checkout of
+the commit to be tagged.
+
 Limits, two inputs no code in this repository writes. A tracked UTF-16 file holds its terms as wide characters,
 which a byte-for-byte fixed-string match never finds. A term holding an invisible format character other than the
 byte-order mark, such as U+200B or U+2060, is read as written and matches nothing.
@@ -127,8 +131,10 @@ def content_hits(terms: Sequence[str], repository: Path, client: GitClient) -> l
 def matcher(terms: Sequence[str]) -> re.Pattern[str]:
     """One pattern that finds any term as git grep -i -w -F finds it, or wider: the term's own characters, ignoring
     case as Python's Unicode matching does, which takes every case git folds and more, with no letter, digit, or
-    underscore of ASCII next to it, the characters git reads as a word's."""
-    alternatives = (rf"(?<![{WORD}]){re.escape(term)}(?![{WORD}])" for term in terms)
+    underscore of ASCII next to it, the characters git reads as a word's. The characters beside a term are read with
+    case kept, since a class of ASCII letters ignoring case also takes the letters that fold to one, as U+017F and
+    U+212A do, which git reads as no word's, so a term beside one would be missed."""
+    alternatives = (rf"(?<!(?-i:[{WORD}])){re.escape(term)}(?!(?-i:[{WORD}]))" for term in terms)
     return re.compile("|".join(alternatives), re.IGNORECASE)
 
 
