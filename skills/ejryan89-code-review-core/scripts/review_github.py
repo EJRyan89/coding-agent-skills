@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
-import dataclasses
 import re
 import sys
 from collections.abc import Iterator, Sequence, Set
@@ -447,7 +446,7 @@ class GitHubClient:
     ) -> None:
         self.github = github_client.GitHubClient(runner, sleeper=sleeper, clock=clock)
         # Each comment pending_review_comment returned, the object itself and its fields as found: the only comments
-        # update_pending_comment edits.
+        # update_pending_comment edits, and what it sends, read from here rather than from the object it is given.
         self._found_comments: list[tuple[PendingComment, tuple[Any, ...]]] = []
 
     @property
@@ -765,7 +764,7 @@ class GitHubClient:
                     found = READ.optional(READ.integer, line, f"{path}.comments.nodes[{place}].line", minimum=1)
                     where = READ.string(item.get("path"), f"{path}.comments.nodes[{place}].path")
                     pending = PendingComment(repository, number, node_id, where, found)
-                    self._found_comments.append((pending, dataclasses.astuple(pending)))
+                    self._found_comments.append((pending, _fields(pending)))
                     return pending
         more = "; your pending review has more than 100 comments, which are not read past the first" if cut else ""
         raise GitHubError(
@@ -777,23 +776,16 @@ class GitHubClient:
         sends, and return the request file written in `folder`.
 
         It edits only a comment this client's `pending_review_comment` found in the viewer's pending review: the very
-        object it returned, with the fields it had when found. Anything else, a node ID, a copy, a value built by hand
-        or found by another client, or the found object changed since, is refused as `input` before the request file
-        is written or anything is sent. Code that rewrites the client's private record, or runs gh itself, is outside
-        what this guards. The request is written as `request_text` gives `comment_update_request`, sent with
-        `--input`, once and never retried, and an answer that names another comment, or cannot be read, fails saying
-        what GitHub answered or that the request was sent."""
+        object it returned, of that class alone, with each field of the same type and value it had when found, and it
+        sends the node ID the client recorded then, never one read from `comment` again. Anything else, a node ID, a
+        copy, a value built by hand or found by another client, the found object changed since, or one whose class
+        was changed, is refused as `input` before the request file is written or anything is sent. Code that rewrites
+        the client's private record, or runs gh itself, is outside what this guards. The request is written as
+        `request_text` gives `comment_update_request`, sent with `--input`, once and never retried, and an answer that
+        names another comment, or cannot be read, fails saying what GitHub answered or that the request was sent."""
         if not isinstance(comment, PendingComment):
             raise GitHubError("an edit takes a comment pending_review_comment found, not a node ID", kind="input")
-        if not any(
-            comment is found and dataclasses.astuple(comment) == fields for found, fields in self._found_comments
-        ):
-            raise GitHubError(
-                "an edit takes only the comment this client's pending_review_comment found, unchanged; look the "
-                "comment up again and edit what it returns",
-                kind="input",
-            )
-        node_id = comment.node_id
+        node_id = self._found_node_id(comment)
         ARGUMENTS.string(body, "body")
         request = write_request(folder, "edit.json", comment_update_request(node_id, body))
         with _answer_to_a_sent_request():
@@ -810,6 +802,38 @@ class GitHubClient:
         if edited != node_id:
             raise GitHubError(f"GitHub answered with comment {edited}, not {node_id}", kind="malformed")
         return request
+
+    def _found_node_id(self, comment: PendingComment) -> str:
+        """The node ID this client recorded when its `pending_review_comment` returned `comment`, unchanged since; an
+        `input` GitHubError for any other comment."""
+        if type(comment) is PendingComment:
+            for found, fields in self._found_comments:
+                if found is comment and _same_values(_fields(comment), fields):
+                    node_id: str = fields[_NODE_ID]
+                    return node_id
+        raise GitHubError(
+            "an edit takes only the comment this client's pending_review_comment found, unchanged; look the comment "
+            "up again and edit what it returns",
+            kind="input",
+        )
+
+
+# Where a PendingComment's node ID sits in what `_fields` returns.
+_NODE_ID = 2
+
+
+def _fields(comment: PendingComment) -> tuple[Any, ...]:
+    """Each field of `comment`, in declaration order. Read only once `comment`'s class is `PendingComment` itself, so
+    each read is the value the object holds, never a property a subclass put in its place."""
+    return (comment.repository, comment.number, comment.node_id, comment.path, comment.line)
+
+
+def _same_values(now: tuple[Any, ...], found: tuple[Any, ...]) -> bool:
+    """Whether each value of `now` is of the very type, and equal to, the value `found` holds in its place. The type is
+    compared first, so a value of another class, such as a str whose equality is its own, is never asked."""
+    return len(now) == len(found) and all(
+        type(value) is type(recorded) and recorded == value for value, recorded in zip(now, found, strict=True)
+    )
 
 
 def read_check_runs(value: Any) -> tuple[list[dict[str, Any]], int]:

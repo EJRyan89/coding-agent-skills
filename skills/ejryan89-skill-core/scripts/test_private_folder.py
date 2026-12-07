@@ -19,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import private_folder
+from flat_text import flat_text
 from private_folder import UnsafeFolderError, ancestry_refusal, base, ensure, location, parent_refusal, refusal
 from test_link_probe import link_folder
 
@@ -436,11 +437,17 @@ class TemporaryDirectoryCommandTests(unittest.TestCase):
             )
 
     def test_a_folder_one_line_cannot_hold_as_it_is_is_refused(self) -> None:
-        broken = self.root / "line\nbreak"
-        broken.mkdir()
-        code, printed = self.run_command(str(broken))
-        self.assertEqual(1, code)
-        self.assertEqual(f"FAILED the temporary directory {str(broken)!r} cannot be printed on one line\n", printed)
+        for name in ("line\nbreak", "zero\u200dwidth joiner", "zero\u200cwidth non-joiner", "right\u202eto left"):
+            with self.subTest(name=name.encode("unicode_escape").decode("ascii")):
+                broken = self.root / name
+                broken.mkdir()
+                code, printed = self.run_command(str(broken))
+                self.assertEqual(1, code)
+                self.assertEqual(
+                    f"FAILED the temporary directory {flat_text(repr(str(broken)))} holds a character a line shows "
+                    "only as a space or an escape, so the path it printed would name another folder\n",
+                    printed,
+                )
 
     def test_with_no_folder_the_temporary_directory_is_judged(self) -> None:
         with mock.patch.object(tempfile, "tempdir", str(self.root)):

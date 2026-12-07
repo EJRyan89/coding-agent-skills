@@ -205,7 +205,7 @@ class ScreeningTests(unittest.TestCase):
 
     def test_a_headline_holding_a_format_character_groups_the_same_from_one_report_to_the_next(self) -> None:
         record = cast(Any, {"repository": "Owner/Repo"})
-        title = "Lock ‮leaks‬ on timeout"
+        title = "Lock \u202eleaks\u202c on timeout"
         one = cast(Any, {"category": "Correctness", "title": title, "body": "First."})
         two = cast(Any, {"category": "Correctness", "title": title, "body": "Second."})
         plain = cast(Any, {"category": "Correctness", "title": "Lock leaks on timeout", "body": "Third."})

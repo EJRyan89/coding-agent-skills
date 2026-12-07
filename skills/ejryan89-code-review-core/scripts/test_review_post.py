@@ -532,7 +532,7 @@ class PostTests(PostFixture):
         self.assertEqual(body, self.sent_payload(github)["comments"][0]["body"])
 
     def test_an_edits_body_line_shows_each_format_character_and_the_request_holds_it(self) -> None:
-        body = "Use ‮return‬ here."
+        body = "Use \u202ereturn\u202c here."
         code, draft = self.edit(FakeGitHub(), body.encode("utf-8"))
         self.assertEqual(0, code, draft)
         self.assertEqual("BODY Use \\u202ereturn\\u202c here.", draft[2])
@@ -801,24 +801,70 @@ class ClientWriteTests(unittest.TestCase):
             ("built by hand", PendingComment(REPOSITORY, 12, NODE, "src/lock.py", 14)),
             ("found by another client", elsewhere),
         ):
-            with self.subTest(name), self.assertRaises(GitHubError) as raised:
-                client.update_pending_comment(comment, "Body.", self.folder)
-            self.assertEqual("input", raised.exception.kind)
-            self.assertIn("pending_review_comment found", str(raised.exception))
+            with self.subTest(name):
+                with self.assertRaises(GitHubError) as raised:
+                    client.update_pending_comment(comment, "Body.", self.folder)
+                self.assertEqual("input", raised.exception.kind)
+                self.assertIn("pending_review_comment found", str(raised.exception))
         self.assertEqual([], github.writes())
         self.assertEqual([], list(self.folder.iterdir()))
         request = client.update_pending_comment(found, "Body.", self.folder)
         self.assertEqual([["gh", "api", "graphql", "--input", str(request)]], github.writes())
 
     def test_an_edit_refuses_a_found_comment_changed_since_it_was_found(self) -> None:
+        class AlwaysEqual(str):
+            """A node ID equal to every value, as a field set past `frozen` could hold."""
+
+            @override
+            def __eq__(self, other: object) -> bool:
+                return True
+
+            @override
+            def __hash__(self) -> int:
+                return 0
+
+        class Flipping(PendingComment):
+            """A class put in place of a found comment's own, whose node ID differs on each read."""
+
+            reads = 0
+
+            @property
+            @override
+            def node_id(self) -> str:
+                Flipping.reads += 1
+                return NODE if Flipping.reads == 1 else "PRRC_kwDOother"
+
         github = FakeGitHub()
         client = GitHubClient(github)
-        for field, value in (("node_id", "PRRC_kwDOother"), ("repository", "example/two"), ("number", 13)):
+        for name, field, value in (
+            ("another node ID", "node_id", "PRRC_kwDOother"),
+            ("another repository", "repository", "example/two"),
+            ("another number", "number", 13),
+            ("a node ID equal to everything", "node_id", AlwaysEqual("PRRC_kwDOother")),
+            ("the number as a bool", "number", True),
+            ("a class whose node ID changes between reads", "__class__", Flipping),
+        ):
             found = self.found(client)
             object.__setattr__(found, field, value)  # past frozen, as no caller should
-            with self.subTest(field), self.assertRaises(GitHubError) as raised:
-                client.update_pending_comment(found, "Body.", self.folder)
-            self.assertEqual("input", raised.exception.kind)
+            with self.subTest(name):
+                with self.assertRaises(GitHubError) as raised:
+                    client.update_pending_comment(found, "Body.", self.folder)
+                self.assertEqual("input", raised.exception.kind)
+        self.assertEqual([], github.writes())
+        self.assertEqual([], list(self.folder.iterdir()))
+
+    def test_an_edit_refuses_a_found_comment_any_one_of_whose_fields_changed(self) -> None:
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        for field in dataclasses.fields(PendingComment):
+            found = self.found(client)
+            held = getattr(found, field.name)
+            changed = held + 1 if isinstance(held, int) else f"{held}x"
+            object.__setattr__(found, field.name, changed)  # past frozen, as no caller should
+            with self.subTest(field.name):
+                with self.assertRaises(GitHubError) as raised:
+                    client.update_pending_comment(found, "Body.", self.folder)
+                self.assertEqual("input", raised.exception.kind)
         self.assertEqual([], github.writes())
         self.assertEqual([], list(self.folder.iterdir()))
 

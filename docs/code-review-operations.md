@@ -121,9 +121,11 @@ refuses anything else before it writes the request file or sends anything: a nod
 comment whose fields were changed since. Code that rewrites the client's private record, or runs gh itself, is outside
 what this guards.
 
-Each `COMMENT` and `BODY` line shows a format character of the body, Unicode's category Cf, such as a bidirectional
-override or a zero-width space, as its escape, such as `\u202e`, so the line you approve renders in its characters'
-order and hides nothing; the request file and what is sent hold the body's real characters, which the digest covers.
+Each `COMMENT` and `BODY` line shows every format character of the body, Unicode's category Cf, such as a
+bidirectional override or a zero-width space, as its escape, such as `\u202e`, so no bidirectional control reorders
+the line you approve and no format character hides in it; the request file and what is sent hold the body's real
+characters, which the digest covers. Two limits stay: an invisible character of another category, such as a variation
+selector or a Hangul filler, prints as it is, and right-to-left letters render right to left under Unicode's own rules.
 
 In Claude Code, `review-prs` grants this command with its other scripts, so a grant cannot tell the draft from
 `--post`: the agent asks you with `AskUserQuestion` after showing the drafts and posts only on your yes, and the digest

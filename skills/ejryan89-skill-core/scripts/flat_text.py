@@ -7,9 +7,11 @@ characters: each control character, C0, DEL, and C1, so no terminal escape such 
 terminal, and each line separator `str.splitlines()` breaks on, so the text stays on its line. `flat_text` and
 `single_line` also show each format character (Unicode's category Cf: the bidirectional embeddings, overrides,
 isolates, and marks, the zero-width characters, the byte order mark, the soft hyphen, and the tag characters) as its
-escape, such as `\\u202e`, so a line a person reads, and may approve, never renders in an order other than its
-characters' or hides text between two visible ones. The escape is plain ASCII, so a line already shown is shown again
-unchanged; a text that holds the six characters `\\u202e` itself prints as the character would.
+escape, such as `\\u202e`, so no bidirectional control reorders a line a person reads, and may approve, and no
+format character hides in it. Two limits stay: an invisible character of another category, such as U+034F, a
+variation selector, or a Hangul filler, prints as it is, and right-to-left letters still render right to left under
+Unicode's own rules, with no format character needed. The escape is plain ASCII, so a line already shown is shown
+again unchanged; a text that holds the six characters `\\u202e` itself prints as the character would.
 
 `flat_text` also makes each run of whitespace one space and trims both ends, for free text. `single_line` keeps the
 text's spaces as they are and trims only its end, for a line whose layout is its own, such as an aligned summary row.
