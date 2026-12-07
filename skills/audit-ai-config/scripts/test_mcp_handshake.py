@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import audit_ai_config
 import bounded_process
+import console
 import mcp_handshake
 import nesting_depth
 from test_audit_ai_config import _outside_folder, looked_at
@@ -240,21 +242,80 @@ def test_the_skill_names_each_line_the_handshake_prints_as_it_prints_it() -> Non
         assert f"`{line}`" in skill
 
 
-def test_the_handshake_step_names_the_refusal_of_a_root_that_is_not_a_checkout(tmp_path: Path) -> None:
-    # A root that is not a Git repository is refused with a last line FAILED <reason> before any server starts, and the
-    # handshake step, not only the engine's step, tells the agent what to report for it.
+def test_the_handshake_step_names_each_last_line_failed_as_it_prints_it(tmp_path: Path) -> None:
+    # The step named one FAILED line and read every other as a root that is not a Git repository, though run_main ends a
+    # run Ctrl+C or an unexpected error stops, after server lines, with its own FAILED line. Each line is taken from a
+    # run, with the root and the variable text put back as their placeholders, so the step names each as printed.
     skill = (Path(mcp_handshake.__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
     step = skill[skill.index("scripts/mcp_handshake.py") : skill.index("Report the results as additional findings.")]
+    printed = [*_refusals_of_the_root(tmp_path), _server_miss(tmp_path), *_run_main_failures()]
+    assert all(line.startswith("FAILED ") for line in printed), printed
+    assert [line for line in printed if f"`{line}`" not in step] == []
+    assert "`FAILED <reason>` means" not in step
+
+
+def _last_line(arguments: list[str]) -> str:
+    """The last line a handshake run with these arguments prints, which exits 1."""
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        status = mcp_handshake.main(["--root", str(tmp_path)])
-    printed = output.getvalue().splitlines()
+        status = mcp_handshake.main(arguments)
     assert status == 1
-    assert printed[-1].startswith("FAILED ")
-    assert "is not a Git repository" in printed[-1]
-    assert "FAILED <reason>" in (mcp_handshake.__doc__ or "")
-    assert "`FAILED <reason>`" in step
-    assert "not a Git repository" in step
+    return output.getvalue().splitlines()[-1]
+
+
+def _refusals_of_the_root(tmp_path: Path) -> list[str]:
+    """Each line the handshake refuses a root with, before any server starts, its root and error as placeholders."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (tmp_path / "outside").mkdir()
+    link_directory(tmp_path / "outside", linked / ".git")
+    guarded = tmp_path / "guarded"
+    (guarded / ".git").mkdir(parents=True)
+    real_stat = Path.stat
+
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == guarded / ".git":
+            raise OSError("<error>")
+        return real_stat(path, follow_symlinks=follow_symlinks)
+
+    lines = [_last_line(["--root", str(root)]).replace(str(root), "<root>") for root in (plain, linked)]
+    with mock.patch.object(Path, "stat", autospec=True, side_effect=stat):
+        lines.append(_last_line(["--root", str(guarded)]).replace(str(guarded), "<root>"))
+    return lines
+
+
+def _server_miss(tmp_path: Path) -> str:
+    """The line --server ends with when no server has the name it gives."""
+    root = tmp_path / "checkout"
+    (root / ".git").mkdir(parents=True)
+    return _last_line(["--root", str(root), "--server", "<name>"])
+
+
+def _run_main_failures() -> list[str]:
+    """The lines run_main, called as the handshake's __main__ block calls it, ends a run with: for Ctrl+C, and for an
+    exception the script does not expect, named <type>, with the message <message> and with none."""
+    with mock.patch.object(console, "run_main") as recorded, mock.patch.object(sys, "path", list(sys.path)):
+        runpy.run_path(mcp_handshake.__file__, run_name="__main__")
+    (_main,), options = recorded.call_args
+
+    def interrupted() -> int:
+        raise KeyboardInterrupt
+
+    def unexpected() -> int:
+        raise type("<type>", (Exception,), {})("<message>")
+
+    def unexpected_without_a_message() -> int:
+        raise type("<type>", (Exception,), {})()
+
+    lines = []
+    for stop in (interrupted, unexpected, unexpected_without_a_message):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), pytest.raises(SystemExit):
+            console.run_main(stop, **options)
+        lines.append(output.getvalue().splitlines()[-1])
+    return lines
 
 
 def test_a_message_json_cannot_carry_fails_the_server_never_the_audit() -> None:
