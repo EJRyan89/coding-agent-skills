@@ -12,9 +12,11 @@ from typing import Any, override
 from unittest import mock
 
 import doc_passages
-from conditions import read_files
+from conditions import read_files, snapshot_exclusions
 
 SCRIPT = Path(__file__).resolve().parent / "doc_passages.py"
+# A copy block as code-review-core's files_diff writes one GitHub's files API lists as copied, with no patch.
+COPY = "diff --git a/tools/a.py b/tools/b.py\ncopy from tools/a.py\ncopy to tools/b.py\n"
 
 
 def changed(path: str, *hunks: tuple[str, list[str]]) -> str:
@@ -107,10 +109,11 @@ class ConditionTests(unittest.TestCase):
         self.output = Path(temporary.name) / "passages.txt"
 
     def names(self, diff: str) -> list[doc_passages.Name]:
-        """The names the condition looks for in a diff whose paths all stay in the snapshot."""
+        """The names the condition looks for in a diff whose paths all stay in the snapshot, a copy's heads read from
+        it."""
         files, refused = read_files(diff, self.root)
         self.assertEqual([], refused)
-        return doc_passages.names_to_find(files)
+        return doc_passages.names_to_find(files, doc_passages.head_texts(self.root, snapshot_exclusions(self.root)))
 
     def document(self, path: str, text: str) -> None:
         target = self.root / path
@@ -399,6 +402,7 @@ class ConditionTests(unittest.TestCase):
     def test_a_copy_with_no_patch_looks_for_the_new_names(self) -> None:
         # As code-review-core's files_diff writes a copy GitHub's files API gives no patch for: only its copy lines
         # name it, so a reader of the rename lines alone passed over it.
+        self.document("tools/longer_name.py", "x = 1\n")
         diff = (
             "diff --git a/tools/old_name.py b/tools/longer_name.py\n"
             "copy from tools/old_name.py\ncopy to tools/longer_name.py\n"
@@ -411,6 +415,7 @@ class ConditionTests(unittest.TestCase):
         # The source stays, so a document naming it has not drifted: no statement names it, and no passage calls the
         # copy a rename, whether or not GitHub gives the copy a patch.
         self.document("docs/guide.md", "Run `python -B tools/old_name.py` first.\n")
+        self.document("tools/new_name.py", "x = 2\n")
         copy = (
             "diff --git a/tools/old_name.py b/tools/new_name.py\n"
             "copy from tools/old_name.py\ncopy to tools/new_name.py\n"
@@ -423,6 +428,118 @@ class ConditionTests(unittest.TestCase):
                 self.assertEqual(
                     [None, None], [name.renamed_from for name in self.names(diff) if name.kind != "function"]
                 )
+                self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
+
+    def test_a_copy_s_definitions_are_read_whole_so_one_it_keeps_from_its_source_is_named(self) -> None:
+        # #3856: the files-API route writes a copy as git's copy block, whose hunk holds only its changes against its
+        # source; the checkout route gives the same file as an added one, every line added, and names run_check.
+        self.document("docs/guide.md", "Call `run_check` to check.\n")
+        self.document("tools/b.py", "def run_check(check):\n    return 0\nX = 2\n")
+        diff = COPY + (
+            "--- a/tools/a.py\n+++ b/tools/b.py\n@@ -1,3 +1,3 @@\n def run_check(check):\n     return 0\n"
+            "-X = 1\n+X = 2\n"
+        )
+        self.assertEqual(
+            (
+                0,
+                "PASSAGES 1 given=1 excluded=0\n",
+                "PASSAGE docs/guide.md:1 names run_check (function in tools/b.py, copied from tools/a.py), hunk "
+                "@@ -1,3 +1,3 @@ at new lines 1-3\nCall `run_check` to check.\n",
+            ),
+            self.run_condition(diff),
+        )
+
+    def test_a_copy_s_definition_no_hunk_holds_is_named_with_hunk_none_at_its_own_line(self) -> None:
+        # Whether GitHub gives the copy a patch or not, a definition outside its hunks has no added line in the diff.
+        self.document("docs/guide.md", "Build a `Checker` first.\n")
+        self.document("tools/b.py", "X = 2\n\n\nclass Checker:\n    pass\n")
+        patched = COPY + "--- a/tools/a.py\n+++ b/tools/b.py\n@@ -1 +1 @@\n-X = 1\n+X = 2\n"
+        for diff in (COPY, patched):
+            with self.subTest(diff=diff):
+                self.assertEqual(
+                    (
+                        0,
+                        "PASSAGES 1 given=1 excluded=0\n",
+                        "PASSAGE docs/guide.md:1 names Checker (class in tools/b.py, copied from tools/a.py), "
+                        "hunk none at new lines 4-4\nBuild a `Checker` first.\n",
+                    ),
+                    self.run_condition(diff),
+                )
+
+    def test_a_copy_gives_the_definitions_an_added_file_gives_on_the_checkout_route(self) -> None:
+        # The routes agree: the checkout route's diff gives a copy as an added file, every line added. A nested
+        # definition is no top-level one on either route, and a definition the copy's hunk removes stays named.
+        text = (
+            "import os\n\n\ndef run_check(check):\n    def inner_step():\n        pass\n\n\nclass Checker:\n    pass\n"
+        )
+        self.document("tools/b.py", text)
+        lines = text.removesuffix("\n").split("\n")
+        added = (
+            "diff --git a/tools/b.py b/tools/b.py\nnew file mode 100644\n--- /dev/null\n+++ b/tools/b.py\n"
+            f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
+        )
+        removing = COPY + "--- a/tools/a.py\n+++ b/tools/b.py\n@@ -1,2 +1,1 @@\n-def gone_step():\n import os\n"
+        definitions = [(name.text, name.kind) for name in self.names(added) if name.kind in {"function", "class"}]
+        self.assertEqual([("run_check", "function"), ("Checker", "class")], definitions)
+        self.assertEqual(
+            definitions, [(name.text, name.kind) for name in self.names(COPY) if name.kind in {"function", "class"}]
+        )
+        self.assertEqual(
+            [("gone_step", "function"), *definitions],
+            [(name.text, name.kind) for name in self.names(removing) if name.kind in {"function", "class"}],
+        )
+
+    def test_a_copy_the_snapshot_leaves_out_is_named_as_read_only_in_its_hunks_and_opens_the_route(self) -> None:
+        self.document("docs/guide.md", "Call `run_check` to check.\n")
+        self.exclude({".claude/skills/demo/scripts/b.py": "agent-instruction"})
+        header = (
+            "diff --git a/.claude/skills/demo/scripts/a.py b/.claude/skills/demo/scripts/b.py\n"
+            "copy from .claude/skills/demo/scripts/a.py\ncopy to .claude/skills/demo/scripts/b.py\n"
+        )
+        patch = (
+            "--- a/.claude/skills/demo/scripts/a.py\n+++ b/.claude/skills/demo/scripts/b.py\n"
+            "@@ -1 +1 @@\n-X = 1\n+X = 2\n"
+        )
+        start = (
+            "COPY .claude/skills/demo/scripts/b.py copied from .claude/skills/demo/scripts/a.py: the snapshot leaves "
+            "it out (agent-instruction), "
+        )
+        for diff, looked in (
+            (
+                header + patch,
+                "so only the functions and classes its hunks add, remove, or change were looked for, not those it "
+                "keeps",
+            ),
+            (header, "and the diff gives no patch for it, so no function or class in it was looked for"),
+        ):
+            with self.subTest(diff=diff):
+                self.assertEqual(
+                    (
+                        0,
+                        "PASSAGES 0 given=0 excluded=0\nCOPIES 1\n",
+                        f"{start}{looked}; judge from the diff whether a document may name one\n",
+                    ),
+                    self.run_condition(diff),
+                )
+
+    def test_a_copy_the_snapshot_lacks_unrecorded_fails_the_review(self) -> None:
+        self.document("docs/guide.md", "Call `run_check` to check.\n")
+        self.assertEqual(
+            (
+                2,
+                'FAILED MissingEvidence: the snapshot holds no "tools/b.py", which the diff leaves at the head\n',
+                "",
+            ),
+            self.run_condition(COPY),
+        )
+
+    def test_a_copy_whose_definitions_are_never_names_is_not_read(self) -> None:
+        # A shell script's or a suite's definitions are no names on either route, so its head is never read: the
+        # snapshot lacking it fails nothing, and the route closes as it would for the added file.
+        self.document("docs/guide.md", "Call `run_check` to check.\n")
+        for source, target in (("tools/a.sh", "tools/b.sh"), ("tools/test_a.py", "tools/test_b.py")):
+            diff = f"diff --git a/{source} b/{target}\ncopy from {source}\ncopy to {target}\n"
+            with self.subTest(target=target):
                 self.assertEqual((1, "PASSAGES 0 given=0 excluded=0\n", ""), self.run_condition(diff))
 
     def test_a_rename_with_an_edit_looks_for_the_old_names_with_the_edit_s_hunk(self) -> None:
