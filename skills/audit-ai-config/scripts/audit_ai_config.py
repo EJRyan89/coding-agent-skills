@@ -3704,10 +3704,11 @@ def read_claude_imports(text: str) -> ClaudeImports:
     headings = _heading_lines(lines)
     starts = line_starts(joined)
     html_ends = {index for index in html if index + 1 not in html}
-    # Claude Code reads the text after a block-level comment's --> as the HTML block's raw text, its markup kept, so no
-    # * emphasis is placed there (`_import_paths`).
-    comment_ends = {line_index(starts, end - 1) for _, end in block_comments}
-    html_ends |= comment_ends
+    html_ends |= {line_index(starts, end - 1) for _, end in block_comments}
+    # Claude Code reads the text after a block-level comment's --> as the HTML block's raw text, its markup kept, and
+    # may read as block-level a comment the audit reads within a line, as after a heading or a list item's line, so no
+    # * emphasis is placed on the line any comment ends on (`_import_paths`).
+    comment_ends = {line_index(starts, end - 1) for _, end in comments}
     raw = _raw_lines(lines, code | html | headings, html | headings, html_ends)
     # A code span may cross a line break inside its paragraph, so the spans are also read across the lines of each
     # run `_paragraphs` gives, joined by a space, which keeps every column; an import any reading finds is named.

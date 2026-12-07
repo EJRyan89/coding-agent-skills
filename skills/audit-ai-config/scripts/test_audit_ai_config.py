@@ -6640,6 +6640,25 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             audit.read_claude_imports("<!-- c --> **Always read @c.md**\n"),
         )
 
+    def test_a_path_holding_a_star_is_not_placed_on_the_line_any_comment_ends_on(self) -> None:
+        # Each is checked against Claude Code's own lexer. Claude Code reads as block-level a comment the audit reads
+        # within a line, as after a heading, a thematic break, a list item's or a blockquote's line, so no * emphasis
+        # is placed on the line any comment ends on: both paths are named as unknown, beside the raw reading's.
+        after_comment = {
+            ">\n <!-- c --> * *a @c.md*\n": ([], ["c.md", "c.md*"]),
+            "# H\n*\t<!-- c --> **read @c.md**\n": (["c.md**"], ["c.md", "c.md**"]),
+            "- x\n*\t<!-- c --> **read @c.md**\n": (["c.md**"], ["c.md", "c.md**"]),
+            "* x\n <!-- c --> * **read @c.md**\n": (["c.md**"], ["c.md", "c.md**"]),
+            "---\n2. <!-- c --> * *a @c.md*\n": (["c.md*"], ["c.md", "c.md*"]),
+        }
+        for text, (loaded, unsure) in after_comment.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(loaded, [], [], unsure), audit.read_claude_imports(text))
+        # Reporting more: a comment within a line that Claude Code reads as inline names the import as unknown too.
+        self.assertEqual(
+            audit.ClaudeImports([], [], [], ["c.md", "c.md*"]), audit.read_claude_imports("x <!-- c --> *a @c.md*\n")
+        )
+
     def test_a_path_holding_a_star_inside_html_is_named_with_and_without_its_star_run(self) -> None:
         # Each is checked against Claude Code's own lexer. Inside HTML other than a comment's, a processing
         # instruction's, a declaration's, or CDATA's among them, Claude Code loads the path with the * run and without
