@@ -411,11 +411,12 @@ class StatedLine:
     statement: Statement
 
 
-def head_texts(root: Path, excluded: dict[str, str]) -> Callable[[FileDiff], str | None]:
-    """A changed file's text after the change, as `statements` and names_to_find read it: "" for a deleted file, and
-    None for one `excluded`, the snapshot's recorded exclusions, names, such as a repository skill's script. A head the
-    snapshot neither holds nor records leaving out raises MissingEvidence, as an untested-functions read does, so a
-    missing file never reads as one that no longer states anything or defines nothing."""
+def head_texts(excluded: dict[str, str]) -> Callable[[FileDiff], str | None]:
+    """A changed file's text after the change, read from where the diff's file lands in the snapshot, as `statements`
+    and names_to_find read it: "" for a deleted file, and None for one `excluded`, the snapshot's recorded exclusions,
+    names, such as a repository skill's script. A head the snapshot neither holds nor records leaving out raises
+    MissingEvidence, as an untested-functions read does, so a missing file never reads as one that no longer states
+    anything or defines nothing."""
 
     def head_text(file: FileDiff) -> str | None:
         if file.new is None or file.head is None:
@@ -517,7 +518,7 @@ def _run() -> int:
     for path in refused:
         print(refusal_line(path))
     recorded = snapshot_exclusions(arguments.source_root)
-    head_text = head_texts(arguments.source_root, recorded)
+    head_text = head_texts(recorded)
     names = names_to_find(files, head_text)
     removed = statements(
         [file for file in files if not file.path.startswith(FIXTURES) and not (file.old or "").startswith(FIXTURES)],

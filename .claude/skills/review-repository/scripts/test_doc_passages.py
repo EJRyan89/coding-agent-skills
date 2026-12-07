@@ -113,7 +113,7 @@ class ConditionTests(unittest.TestCase):
         it."""
         files, refused = read_files(diff, self.root)
         self.assertEqual([], refused)
-        return doc_passages.names_to_find(files, doc_passages.head_texts(self.root, snapshot_exclusions(self.root)))
+        return doc_passages.names_to_find(files, doc_passages.head_texts(snapshot_exclusions(self.root)))
 
     def document(self, path: str, text: str) -> None:
         target = self.root / path
@@ -465,6 +465,46 @@ class ConditionTests(unittest.TestCase):
                     ),
                     self.run_condition(diff),
                 )
+
+    def test_a_copy_s_definition_on_its_hunk_s_last_line_is_named_with_that_hunk(self) -> None:
+        # A context line ends the hunk, so no added or removed line names the definition; the whole read still finds
+        # the hunk that holds its line, the last one included.
+        self.document("docs/guide.md", "Call `run_check` to check.\n")
+        self.document("tools/b.py", "X = 2\ndef run_check():\n")
+        diff = COPY + "--- a/tools/a.py\n+++ b/tools/b.py\n@@ -1,2 +1,2 @@\n-X = 1\n+X = 2\n def run_check():\n"
+        self.assertEqual(
+            (
+                0,
+                "PASSAGES 1 given=1 excluded=0\n",
+                "PASSAGE docs/guide.md:1 names run_check (function in tools/b.py, copied from tools/a.py), hunk "
+                "@@ -1,2 +1,2 @@ at new lines 1-2\nCall `run_check` to check.\n",
+            ),
+            self.run_condition(diff),
+        )
+
+    def test_each_copy_the_snapshot_leaves_out_gets_its_line_after_a_copy_read_otherwise(self) -> None:
+        # A copy whose definitions are no names, listed first, does not end the search for the excluded copies after
+        # it, and each excluded copy's line is written whole, one after another.
+        self.document("docs/guide.md", "Call `run_check` to check.\n")
+        self.exclude({".claude/skills/demo/scripts/b.py": "agent-instruction", ".claude/skills/demo/scripts/c.py": "x"})
+        diff = "diff --git a/tools/a.sh b/tools/b.sh\ncopy from tools/a.sh\ncopy to tools/b.sh\n" + "".join(
+            f"diff --git a/.claude/skills/demo/scripts/a.py b/.claude/skills/demo/scripts/{name}.py\n"
+            f"copy from .claude/skills/demo/scripts/a.py\ncopy to .claude/skills/demo/scripts/{name}.py\n"
+            for name in ("b", "c")
+        )
+        self.assertEqual(
+            (
+                0,
+                "PASSAGES 0 given=0 excluded=0\nCOPIES 2\n",
+                "".join(
+                    f"COPY .claude/skills/demo/scripts/{name}.py copied from .claude/skills/demo/scripts/a.py: the "
+                    f"snapshot leaves it out ({reason}), and the diff gives no patch for it, so no function or class "
+                    "in it was looked for; judge from the diff whether a document may name one\n"
+                    for name, reason in (("b", "agent-instruction"), ("c", "x"))
+                ),
+            ),
+            self.run_condition(diff),
+        )
 
     def test_a_copy_gives_the_definitions_an_added_file_gives_on_the_checkout_route(self) -> None:
         # The routes agree: the checkout route's diff gives a copy as an added file, every line added. A nested
