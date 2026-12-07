@@ -198,8 +198,9 @@ TREE_READERS: dict[str, dict[str, str]] = {
     "tools/context_probe.py": {"checkout_commit": COMMITTED},
     "tools/mutation_gate.py": {"tree_files": ENTRIES},
     # The private-name scan, which asks git grep, with no filter or textconv, which tracked files hold a private term:
-    # the bytes with no attribute applied, as the pre-push statement sweep's.
-    "tools/private_scan.py": {"GREP": COMMITTED},
+    # the bytes with no attribute applied, as the pre-push statement sweep's; and its read of each tracked symbolic
+    # link's blob in the index, the target git holds, which git grep never reads.
+    "tools/private_scan.py": {"GREP": COMMITTED, "link_target": COMMITTED},
     "tools/release_notes.py": {"_notes_at": COMMITTED},
 }
 # Each reader whose promise rests on a check, by its module's path and its scope, with the check: a function its module

@@ -29,6 +29,8 @@ MARK = b"\xef\xbb\xbf"
 # Fixture terms only: the tracked files hold the first and the third, and no list here is a real one.
 TRACKED = {"f.txt": "alpha beta\ngamma\n", "dir name/g.txt": "nothing here\n-dash term\n"}
 ALPHA = "HIT f.txt:1 alpha beta"
+# The empty blob's name, which every repository of SHA-1 names knows without holding it.
+EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 # What a refusal says the scan leaves undone, written out rather than read from the module, so its wording is pinned.
 UNSCANNED = "the tree is never scanned without its terms"
 BYTE_ORDER_MARK = (
@@ -57,6 +59,32 @@ class RecordingClient(GitClient):
         pattern: str | None = None,
     ) -> GitResult:
         self.calls.append((list(arguments), input_bytes))
+        return super().run(arguments, directory=directory, timeout=timeout, input_bytes=input_bytes, pattern=pattern)
+
+
+class StageClient(GitClient):
+    """A client whose git answers each subcommand `answers` names with its result, or raises its error, and runs any
+    other."""
+
+    def __init__(self, answers: dict[str, GitResult | GitError]) -> None:
+        super().__init__()
+        self.answers = answers
+
+    @override
+    def run(
+        self,
+        arguments: Sequence[str],
+        *,
+        directory: str | Path | None = None,
+        timeout: float | None = None,
+        input_bytes: bytes | None = None,
+        pattern: str | None = None,
+    ) -> GitResult:
+        answer = self.answers.get(arguments[0])
+        if isinstance(answer, GitError):
+            raise answer
+        if answer is not None:
+            return answer
         return super().run(arguments, directory=directory, timeout=timeout, input_bytes=input_bytes, pattern=pattern)
 
 
@@ -95,6 +123,18 @@ def repository(tmp_path: Path) -> Path:
     client.output(["init", "-q", "."], directory=folder)
     client.output(["add", "--", "."], directory=folder)
     return folder
+
+
+def track(repository: Path, mode: str, name: str, path: str) -> None:
+    """An index entry of `mode` at `path` naming the object `name`, made with no file in the working tree, so a link
+    or a submodule is tracked on every platform."""
+    GitClient().output(["update-index", "--add", "--cacheinfo", f"{mode},{name},{path}"], directory=repository)
+
+
+def track_link(repository: Path, path: str, target: bytes) -> None:
+    """A tracked symbolic link at `path` whose target is `target`: its blob in the index, as git holds a link."""
+    name = GitClient().output(["hash-object", "-w", "--stdin"], directory=repository, input_bytes=target).strip()
+    track(repository, "120000", name, path)
 
 
 def write_list(folder: Path, content: bytes) -> Path:
@@ -149,11 +189,244 @@ def test_an_untracked_file_is_not_scanned(tmp_path: Path, repository: Path, caps
 def test_the_terms_reach_git_on_its_stdin_and_never_its_command_line(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    track_link(repository, "link", b"elsewhere")
     client = RecordingClient()
     assert run(write_list(tmp_path, b" alpha \r\nzeta\n"), repository, capsys, client)[0] == 1
-    [(arguments, stdin)] = client.calls
+    (arguments, stdin), *rest = client.calls
     assert arguments == private_scan.GREP
     assert stdin == b"alpha\nzeta\n"
+    assert [each[0][:2] for each in rest] == [["ls-files", "-z"], ["cat-file", "blob"]]
+    assert all(stdin is None and not {"alpha", "zeta"} & set(arguments) for arguments, stdin in rest)
+
+
+def test_a_term_in_a_tracked_folders_name_is_a_hit(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "notes" / "qzvfixture").mkdir(parents=True)
+    (repository / "notes" / "qzvfixture" / "readme.txt").write_text("nothing here\n", encoding="utf-8")
+    GitClient().output(["add", "--", "notes"], directory=repository)
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
+    assert found == (1, ["HIT notes/qzvfixture/readme.txt name", "MATCHED"])
+
+
+def test_a_term_in_a_tracked_files_name_is_a_hit_beside_its_contents(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "QZVFIXTURE-notes.txt").write_text("a qzvfixture here\n", encoding="utf-8")
+    GitClient().output(["add", "--", "."], directory=repository)
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
+    assert found == (
+        1,
+        ["HIT QZVFIXTURE-notes.txt:1 a qzvfixture here", "HIT QZVFIXTURE-notes.txt name", "MATCHED"],
+    )
+
+
+def test_a_term_in_a_tracked_links_target_is_a_hit(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    track_link(repository, "link", b"qzvfixture-target")
+    track_link(repository, "other", b"f.txt")
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
+    assert found == (1, ["HIT link link qzvfixture-target", "MATCHED"])
+
+
+def test_a_link_named_for_a_term_is_a_name_hit_and_its_target_one_of_its_own(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    track_link(repository, "qzvfixture", b"../qzvfixture\nnext")
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
+    assert found == (1, ["HIT qzvfixture name", "HIT qzvfixture link ../qzvfixture next", "MATCHED"])
+
+
+@pytest.mark.parametrize(
+    ("target", "line"),
+    [
+        (b"first line\nthen qzvfixture", "HIT link link first line then qzvfixture"),
+        (b"before\x00qzvfixture\x00after", "HIT link link before qzvfixture after"),
+        (b"\n\nqzvfixture\n", "HIT link link qzvfixture"),
+    ],
+    ids=["later-line", "nul", "blank-lines-first"],
+)
+def test_a_link_target_is_read_whole(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], target: bytes, line: str
+) -> None:
+    track_link(repository, "link", target)
+    assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (1, [line, "MATCHED"])
+
+
+def test_the_scan_reads_the_index_not_the_last_commit(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = GitClient()
+    client.output(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "fixture"], directory=repository)
+    track_link(repository, "link", b"qzvfixture")
+    assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (
+        1,
+        ["HIT link link qzvfixture", "MATCHED"],
+    )
+
+
+def test_a_term_in_a_tracked_submodules_path_is_a_hit(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    track(repository, "160000", "1" * 40, "vendor/qzvfixture")
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
+    assert found == (1, ["HIT vendor/qzvfixture name", "MATCHED"])
+
+
+def test_a_path_holding_a_newline_is_read_whole_and_printed_on_one_line(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # git for Windows refuses to stage such a path, so its index entry is given as git lists it elsewhere.
+    answers: dict[str, GitResult | GitError] = {
+        "ls-files": GitResult(0, f"100644 {EMPTY_BLOB} 0\tfirst\nqzvfixture\0", "")
+    }
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys, StageClient(answers))
+    assert found == (1, ["HIT first qzvfixture name", "MATCHED"])
+
+
+def test_an_unmerged_path_is_one_hit_whatever_its_stages(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stages = "".join(f"100644 {EMPTY_BLOB} {stage}\tqzvfixture.txt\n" for stage in (1, 2, 3))
+    GitClient().output(["update-index", "--index-info"], directory=repository, input_bytes=stages.encode())
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys)
+    assert found == (1, ["HIT qzvfixture.txt name", "MATCHED"])
+
+
+def test_a_name_is_matched_as_a_whole_word(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for path in ("qzvfixturex/a.txt", "xqzvfixture.txt", "qzvfixture_b.txt", "1qzvfixture.txt", "qzvfixture9.txt"):
+        (repository / path).parent.mkdir(parents=True, exist_ok=True)
+        (repository / path).write_text("nothing here\n", encoding="utf-8")
+    GitClient().output(["add", "--", "."], directory=repository)
+    assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (0, ["CLEAN"])
+
+
+def test_an_untracked_name_is_not_scanned(tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repository / "qzvfixture.txt").write_text("nothing here\n", encoding="utf-8")
+    assert run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys) == (0, ["CLEAN"])
+
+
+# Each spelling of a term, with each text around it, which the name match must read exactly as git grep -i -w -F
+# reads it in a file, so a path or a link target is matched as a tracked line is.
+# U+017F, U+212A, U+0131, and U+0130 fold to an ASCII letter, which git reads as no word's character all the same.
+SURROUNDS = [
+    "",
+    " ",
+    "a",
+    "Z",
+    "0",
+    "_",
+    "-",
+    "/",
+    ".",
+    "\u00e9",
+    "\u00c9",
+    "\t",
+    "\u017f",
+    "\u212a",
+    "\u0131",
+    "\u0130",
+]
+SPELLINGS = ["qzvterm", "QZVTERM", "QzvTerm", "-dash", "-DASH", "a.b", "A.B", "a+b", "axb", "\u00e9t\u00e9"]
+MATCHED_TERMS = ["qzvterm", "-dash", "a.b", "a+b", "\u00e9t\u00e9"]
+
+
+def test_the_name_match_reads_a_word_as_git_grep_does(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = [f"{before}{word}{after}" for word in SPELLINGS for before in SURROUNDS for after in SURROUNDS]
+    (repository / "corpus.txt").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    GitClient().output(["add", "--", "corpus.txt"], directory=repository)
+    patterns = "".join(f"{term}\n" for term in MATCHED_TERMS).encode("utf-8")
+    grep = [*private_scan.GREP[:-2], "--", "corpus.txt"]
+    output = GitClient().quiet_output(grep, directory=repository, input_bytes=patterns)
+    by_git = {int(record.split("\0")[1]) for record in (output or "").split("\n") if record}
+    pattern = context_probe.term_pattern(MATCHED_TERMS)
+    by_name = {number for number, line in enumerate(lines, start=1) if pattern.search(line)}
+    assert by_git
+    assert by_name == by_git
+
+
+@pytest.mark.parametrize(
+    ("answers", "line"),
+    [
+        (
+            {"ls-files": GitResult(128, "", "fatal: index file corrupt\n")},
+            "FAILED git ls-files failed: fatal: index file corrupt",
+        ),
+        (
+            {"ls-files": GitError("git did not finish within 30 seconds", kind="timeout")},
+            "FAILED git ls-files failed: git did not finish within 30 seconds",
+        ),
+        (
+            {"ls-files": GitResult(0, f"100644 {EMPTY_BLOB}\tf.txt\0", "")},
+            f"FAILED git ls-files printed an entry this cannot read: 100644 {EMPTY_BLOB} f.txt",
+        ),
+        (
+            {"ls-files": GitResult(0, f"100644 {EMPTY_BLOB.upper()} 0\tf.txt\0", "")},
+            f"FAILED git ls-files printed an entry this cannot read: 100644 {EMPTY_BLOB.upper()} 0 f.txt",
+        ),
+        (
+            {"ls-files": GitResult(0, f"100644 {EMPTY_BLOB} 0\t\0", "")},
+            f"FAILED git ls-files printed an entry this cannot read: 100644 {EMPTY_BLOB} 0",
+        ),
+        (
+            {"ls-files": GitResult(0, f"100644 {EMPTY_BLOB} 4\tf.txt\0", "")},
+            f"FAILED git ls-files printed an entry this cannot read: 100644 {EMPTY_BLOB} 4 f.txt",
+        ),
+        (
+            {"ls-files": GitResult(0, "f.txt\0", "")},
+            "FAILED git ls-files printed an entry this cannot read: f.txt",
+        ),
+        (
+            {"ls-files": GitResult(0, "x" * 300 + "\0", "")},
+            "FAILED git ls-files printed an entry this cannot read: " + "x" * 200,
+        ),
+        (
+            {"cat-file": GitResult(128, "", "fatal: Not a valid object name\n")},
+            "FAILED git cat-file failed for link: fatal: Not a valid object name",
+        ),
+        (
+            {"cat-file": GitError("git did not finish within 30 seconds", kind="timeout")},
+            "FAILED git cat-file failed for link: git did not finish within 30 seconds",
+        ),
+    ],
+    ids=[
+        "ls-files-exit-128",
+        "ls-files-timeout",
+        "entry-without-stage",
+        "entry-upper-case-name",
+        "entry-without-path",
+        "entry-unknown-stage",
+        "entry-path-alone",
+        "entry-long-record-cut",
+        "cat-file-exit-128",
+        "cat-file-timeout",
+    ],
+)
+def test_an_entry_scan_that_cannot_finish_is_no_answer(
+    tmp_path: Path,
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    answers: dict[str, GitResult | GitError],
+    line: str,
+) -> None:
+    track_link(repository, "link", b"elsewhere")
+    assert run(write_list(tmp_path, b"alpha\n"), repository, capsys, StageClient(answers)) == (1, [line])
+
+
+def test_an_entry_of_a_sha256_repository_is_read(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answers: dict[str, GitResult | GitError] = {
+        "ls-files": GitResult(0, f"120000 {'a' * 64} 0\tqzvfixture\0", ""),
+        "cat-file": GitResult(0, "qzvfixture", ""),
+    }
+    found = run(write_list(tmp_path, b"qzvfixture\n"), repository, capsys, StageClient(answers))
+    assert found == (1, ["HIT qzvfixture name", "HIT qzvfixture link qzvfixture", "MATCHED"])
 
 
 @pytest.mark.parametrize(
