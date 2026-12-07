@@ -124,8 +124,9 @@ tab characters where the table says so, in this order.
 
 A path, a message, and the repository's name are text the audited repository controls, so each is printed through
 ejryan89-skill-core's `flat_text.fact_line`: a control character or line break in it, such as a newline, becomes a
-space, and each run of whitespace one space, so each fact stays on its line; its punctuation stays as it is, never a
-character entity. The full Markdown report, with every `INFO` finding, is the default output.
+space, and each run of whitespace one space, so each fact stays on its line, and each Unicode format character, such
+as a bidirectional override or a zero-width space, is shown as its escape, such as `\u202e`; its punctuation stays as
+it is, never a character entity. The full Markdown report, with every `INFO` finding, is the default output.
 
 ### JSON (for CI integration)
 

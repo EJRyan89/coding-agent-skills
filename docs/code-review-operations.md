@@ -114,6 +114,19 @@ diff was read, and a finding on a line the pull request does not add or change a
 refuses a comment that is not one of your pending review of the pull request. After a push, the review no longer covers the head: re-review the pull request and post from the new
 review.
 
+`edit` changes only the comment the pending-review check found. ejryan89-code-review-core's `GitHubClient` records
+each comment its `pending_review_comment` finds, the object itself and its fields, and its `update_pending_comment`
+refuses anything else before it writes the request file or sends anything: a node ID, a copy made with
+`dataclasses.replace`, `copy`, or a pickle round trip, a comment built by hand or found by another client, and a found
+comment whose fields were changed since. Code that rewrites the client's private record, or runs gh itself, is outside
+what this guards.
+
+Each `COMMENT` and `BODY` line shows every format character of the body, Unicode's category Cf, such as a
+bidirectional override or a zero-width space, as its escape, such as `\u202e`, so no bidirectional control reorders
+the line you approve and no format character hides in it; the request file and what is sent hold the body's real
+characters, which the digest covers. Two limits stay: an invisible character of another category, such as a variation
+selector or a Hangul filler, prints as it is, and right-to-left letters render right to left under Unicode's own rules.
+
 In Claude Code, `review-prs` grants this command with its other scripts, so a grant cannot tell the draft from
 `--post`: the agent asks you with `AskUserQuestion` after showing the drafts and posts only on your yes, and the digest
 binds that yes to the exact text you read.
