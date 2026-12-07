@@ -6506,6 +6506,48 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         present = dict.fromkeys(("AGENTS.md", "docs/guide.md", "linked.md", "bold.md"), "x")
         self.assertEqual(["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": text, **present})])
 
+    def test_a_list_or_blockquote_marker_opens_no_markup_an_import_ends_at(self) -> None:
+        # A * list item marker opens no emphasis, so an import inside emphasis in a list item opened with one ends where
+        # that emphasis closes, as Claude Code's lexer reads it for every list marker, after a blockquote's > and
+        # inside a nested item too. The item's text is also read raw, which takes an import only after a space.
+        cases = {
+            "* *@c.md*\n": ["c.md"],
+            "* x *@c.md*\n": ["c.md"],
+            "* *@c.md* @a.md\n": ["c.md", "a.md"],
+            "* **@c.md**\n": ["c.md"],
+            "* ***@c.md***\n": ["c.md"],
+            "* *@c.md**\n": ["c.md"],
+            "* [*@c.md*](u)\n": ["c.md"],
+            "* _a_ *@c.md*\n": ["c.md"],
+            "* *x @c.md*\n": ["c.md", "c.md*"],
+            "*\t*@c.md*\n": ["c.md"],
+            "*    *@c.md*\n": ["c.md"],
+            "   * *@c.md*\n": ["c.md"],
+            "> * *@c.md*\n": ["c.md"],
+            ">* *@c.md*\n": ["c.md"],
+            "> > * *@c.md*\n": ["c.md"],
+            "* * *@c.md*\n": ["c.md"],
+            "- * *@c.md*\n": ["c.md"],
+            "* - *@c.md*\n": ["c.md"],
+            "1. * *@c.md*\n": ["c.md"],
+            "* > *@c.md*\n": ["c.md"],
+            "Text\n* *@c.md*\n": ["c.md"],
+            "- *@c.md*\n": ["c.md"],
+            "+ *@c.md*\n": ["c.md"],
+            "1. *@c.md*\n": ["c.md"],
+            "10) *@c.md*\n": ["c.md"],
+            "* _@c.md_\n": ["c.md"],
+            "* `x` *@c.md*\n": ["c.md"],
+            "* a\n* *@c.md*\n": ["c.md"],
+            "> * a\n> * *@c.md*\n": ["c.md"],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.claude_imports(text))
+        # Inside a comment within a line, a * after the markers that hold the line is the comment's, not a marker.
+        self.assertEqual(["c.md*"], audit.read_claude_imports("* x <!-- * *@c.md* -->\n").in_html)
+        self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- *@c.md* -->\n").in_html)
+
     def test_a_code_span_keeps_the_text_on_either_side_of_it_apart(self) -> None:
         # A code span is a token of its own, so an import right after it, or text right after an import, is read as
         # if a space stood there.

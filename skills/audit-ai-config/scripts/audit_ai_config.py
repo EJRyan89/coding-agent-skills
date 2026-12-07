@@ -3709,15 +3709,16 @@ def read_claude_imports(text: str) -> ClaudeImports:
     in_html: list[str] = []
     in_unsure_code: list[str] = []
     for index, line in enumerate(uncommented):
+        held = len(_container_prefix(lines[index]))
         # An HTML block's lines are its own, so a fence-like line it holds is no fence.
         if index in html:
-            in_html.extend(_line_imports(in_html_text[index]))
+            in_html.extend(_line_imports(in_html_text[index], held))
             continue
         # A code span is its own token, so the text on either side of it stays apart, as a blank keeps it.
-        found = _line_imports(without_code_spans(line, " "))
+        found = _line_imports(without_code_spans(line, " "), held)
         for reading in across:
             if index in reading:
-                found += _added(found, _line_imports(reading[index]))
+                found += _added(found, _line_imports(reading[index], held))
         if index in raw or index in unsure:
             found += _added(found, _raw_imports(line))
         if index in code:
@@ -3725,7 +3726,7 @@ def read_claude_imports(text: str) -> ClaudeImports:
                 in_unsure_code.extend(found)
             continue
         loaded.extend(found)
-        in_html.extend(_line_imports(comment_text[index]))
+        in_html.extend(_line_imports(comment_text[index], held))
     return ClaudeImports(loaded, in_html, in_unsure_code)
 
 
@@ -3996,13 +3997,17 @@ def _runs(indexes: set[int]) -> list[tuple[int, int]]:
     return runs
 
 
-def _line_imports(prose: str) -> list[str]:
-    """The paths Claude Code loads for the imports a line's prose holds, in order."""
+def _line_imports(prose: str, held: int) -> list[str]:
+    """The paths Claude Code loads for the imports a line's prose holds, in order, the markup left open before each
+    read from the `held`th character on, past the blockquote and list item markers that hold the line
+    (`_container_prefix`): a * list item marker opens no emphasis. Each marker has a space or tab after it, so a *
+    read as one where it is text could open no emphasis there either."""
     return [
         path
         for match in CLAUDE_IMPORT.finditer(prose)
-        if (path := _import_path(prose[: match.start()], match.group(1)))
+        if (path := _import_path(prose[held : match.start()], match.group(1)))
     ]
+
 
 
 def _html_and_code(
