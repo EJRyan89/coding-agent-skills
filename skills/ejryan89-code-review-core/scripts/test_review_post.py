@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import copy
+import dataclasses
 import hashlib
 import io
 import json
 import os
+import pickle
 import shutil
 import sys
 import tempfile
@@ -511,6 +514,31 @@ class PostTests(PostFixture):
         self.assertEqual(0, code, lines)
         self.assertEqual(body, self.sent_payload(github)["comments"][0]["body"])
 
+    def test_a_draft_line_shows_each_format_character_and_the_request_holds_it(self) -> None:
+        body = "Compare \u202euser\u202c with \u2066admin\u2069 and a\u200bb."
+        path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, body)])
+        code, draft = self.review(FakeGitHub(), "--findings-file", str(path), "A001")
+        self.assertEqual(0, code, draft)
+        self.assertEqual(
+            "COMMENT A001 src/lock.py:13 Compare \\u202euser\\u202c with \\u2066admin\\u2069 and a\\u200bb.",
+            draft[1],
+        )
+        self.assertTrue(draft[1].isascii(), draft[1])
+        request = json.loads(payload_path(draft[0]).read_text(encoding="utf-8"))
+        self.assertEqual(body, request["comments"][0]["body"])
+        github = FakeGitHub()
+        code, lines = self.review(github, "--findings-file", str(path), "--post", draft[-1][7:], "A001")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(body, self.sent_payload(github)["comments"][0]["body"])
+
+    def test_an_edits_body_line_shows_each_format_character_and_the_request_holds_it(self) -> None:
+        body = "Use \u202ereturn\u202c here."
+        code, draft = self.edit(FakeGitHub(), body.encode("utf-8"))
+        self.assertEqual(0, code, draft)
+        self.assertEqual("BODY Use \\u202ereturn\\u202c here.", draft[2])
+        request = json.loads(payload_path(draft[0]).read_text(encoding="utf-8"))
+        self.assertEqual(body, request["variables"]["body"])
+
     def test_one_leading_severity_label_is_removed_from_a_title_and_a_body(self) -> None:
         body = "**MUST FIX**: Release it.\n\nRecommendation: SHOULD_FIX: keep this one."
         path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, body)])
@@ -685,6 +713,18 @@ class PostTests(PostFixture):
         self.assert_refused(github, self.review(github, "--findings-file", str(path), "A001"), "more than the 65536")
 
 
+class AlwaysEqual(str):
+    """A node ID equal to every value, as a caller's value or a field set past `frozen` could hold."""
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    @override
+    def __hash__(self) -> int:
+        return 0
+
+
 class ClientWriteTests(unittest.TestCase):
     """The client's two writes take one endpoint each, built from their arguments, and nothing but a pending review's
     payload or the one mutation."""
@@ -733,25 +773,20 @@ class ClientWriteTests(unittest.TestCase):
             GitHubClient(github).create_pending_review(REPOSITORY, 12, self.payload, self.folder)
         self.assertIn("state COMMENTED, not PENDING", str(raised.exception))
 
-    def found(self) -> PendingComment:
-        return GitHubClient(FakeGitHub()).pending_review_comment(REPOSITORY, 12, NODE)
+    def found(self, client: GitHubClient) -> PendingComment:
+        return client.pending_review_comment(REPOSITORY, 12, NODE)
 
     def test_a_write_is_never_retried(self) -> None:
-        comment = self.found()
-        attempts: list[list[str]] = []
-
-        def failing(command: Sequence[str]) -> CommandResult:
-            attempts.append(list(command))
-            return CommandResult(1, "", "HTTP 502: Bad Gateway")
-
-        client = GitHubClient(failing)
+        github = FakeGitHub(failing_writes=True)
+        client = GitHubClient(github)
+        comment = self.found(client)
         with self.assertRaises(GitHubError) as raised:
             client.create_pending_review(REPOSITORY, 12, self.payload, self.folder)
         self.assertEqual("unknown_outcome", raised.exception.kind)
         with self.assertRaises(GitHubError) as raised:
             client.update_pending_comment(comment, "Body.", self.folder)
         self.assertEqual("unknown_outcome", raised.exception.kind)
-        self.assertEqual(2, len(attempts), attempts)
+        self.assertEqual(2, len(github.writes()), github.calls)
 
     def test_an_edit_takes_only_a_comment_the_pending_review_check_found(self) -> None:
         github = FakeGitHub()
@@ -760,12 +795,100 @@ class ClientWriteTests(unittest.TestCase):
             client.update_pending_comment(NODE, "Body.", self.folder)  # type: ignore[arg-type]  # a bare node ID
         self.assertEqual("input", raised.exception.kind)
         with self.assertRaises(GitHubError) as raised:
-            PendingComment(REPOSITORY, 12, NODE, "src/lock.py", 14, object())
-        self.assertIn("pending_review_comment found", str(raised.exception))
-        with self.assertRaises(GitHubError) as raised:
             client.pending_review_comment(REPOSITORY, 12, "bad id; query")
         self.assertEqual("input", raised.exception.kind)
         self.assertEqual([], github.calls)
+
+    def test_an_edit_refuses_every_comment_but_the_one_the_check_found_before_anything_is_written(self) -> None:
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        found = self.found(client)
+        elsewhere = self.found(GitHubClient(FakeGitHub()))
+        for name, comment in (
+            ("dataclasses.replace with another node ID", dataclasses.replace(found, node_id="PRRC_kwDOother")),
+            ("dataclasses.replace with nothing changed", dataclasses.replace(found)),
+            ("copy.copy", copy.copy(found)),
+            ("copy.deepcopy", copy.deepcopy(found)),
+            ("a pickle round trip", pickle.loads(pickle.dumps(found))),  # noqa: S301 - the test's own value
+            ("built by hand", PendingComment(REPOSITORY, 12, NODE, "src/lock.py", 14)),
+            ("found by another client", elsewhere),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(GitHubError) as raised:
+                    client.update_pending_comment(comment, "Body.", self.folder)
+                self.assertEqual("input", raised.exception.kind)
+                self.assertIn("pending_review_comment found", str(raised.exception))
+        self.assertEqual([], github.writes())
+        self.assertEqual([], list(self.folder.iterdir()))
+        request = client.update_pending_comment(found, "Body.", self.folder)
+        self.assertEqual([["gh", "api", "graphql", "--input", str(request)]], github.writes())
+
+    def test_a_lookup_takes_only_a_str_node_id_and_returns_the_one_github_listed(self) -> None:
+        class Named(str):
+            """A str subclass that compares as a str does."""
+
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        for name, node_id in (
+            ("a node ID equal to everything", AlwaysEqual("PRRC_kwDOother")),
+            ("a str subclass naming the listed comment", Named(NODE)),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(GitHubError) as raised:
+                    client.pending_review_comment(REPOSITORY, 12, node_id)
+                self.assertEqual("input", raised.exception.kind)
+        self.assertEqual([], github.calls)
+        found = self.found(client)
+        self.assertIs(str, type(found.node_id))
+        self.assertEqual(NODE, found.node_id)
+        client.update_pending_comment(found, "Body.", self.folder)
+        self.assertEqual(NODE, json.loads(github.sent[0])["variables"]["id"])
+
+    def test_an_edit_refuses_a_found_comment_changed_since_it_was_found(self) -> None:
+        class Flipping(PendingComment):
+            """A class put in place of a found comment's own, whose node ID differs on each read."""
+
+            reads = 0
+
+            @property
+            @override
+            def node_id(self) -> str:
+                Flipping.reads += 1
+                return NODE if Flipping.reads == 1 else "PRRC_kwDOother"
+
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        for name, field, value in (
+            ("another node ID", "node_id", "PRRC_kwDOother"),
+            ("another repository", "repository", "example/two"),
+            ("another number", "number", 13),
+            ("a node ID equal to everything", "node_id", AlwaysEqual("PRRC_kwDOother")),
+            ("the number as a bool", "number", True),
+            ("a class whose node ID changes between reads", "__class__", Flipping),
+        ):
+            found = self.found(client)
+            object.__setattr__(found, field, value)  # past frozen, as no caller should
+            with self.subTest(name):
+                with self.assertRaises(GitHubError) as raised:
+                    client.update_pending_comment(found, "Body.", self.folder)
+                self.assertEqual("input", raised.exception.kind)
+        self.assertEqual([], github.writes())
+        self.assertEqual([], list(self.folder.iterdir()))
+
+    def test_an_edit_refuses_a_found_comment_any_one_of_whose_fields_changed(self) -> None:
+        github = FakeGitHub()
+        client = GitHubClient(github)
+        for field in dataclasses.fields(PendingComment):
+            found = self.found(client)
+            held = getattr(found, field.name)
+            changed = held + 1 if isinstance(held, int) else f"{held}x"
+            object.__setattr__(found, field.name, changed)  # past frozen, as no caller should
+            with self.subTest(field.name):
+                with self.assertRaises(GitHubError) as raised:
+                    client.update_pending_comment(found, "Body.", self.folder)
+                self.assertEqual("input", raised.exception.kind)
+        self.assertEqual([], github.writes())
+        self.assertEqual([], list(self.folder.iterdir()))
 
     def test_an_edit_sends_only_the_one_mutation_for_a_found_comment(self) -> None:
         github = FakeGitHub()
@@ -779,9 +902,8 @@ class ClientWriteTests(unittest.TestCase):
         )
 
     def test_an_answer_naming_another_comment_fails(self) -> None:
-        def other(command: Sequence[str]) -> CommandResult:
-            return answer({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": "OTHER"}}}})
-
+        other = {"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": "OTHER"}}}}
+        client = GitHubClient(FakeGitHub(edited=other))
         with self.assertRaises(GitHubError) as raised:
-            GitHubClient(other).update_pending_comment(self.found(), "Body.", self.folder)
+            client.update_pending_comment(self.found(client), "Body.", self.folder)
         self.assertIn(f"comment OTHER, not {NODE}", str(raised.exception))
