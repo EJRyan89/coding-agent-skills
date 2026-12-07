@@ -382,6 +382,10 @@ def test_the_name_match_reads_a_word_as_git_grep_does(
             "FAILED git ls-files printed an entry this cannot read: f.txt",
         ),
         (
+            {"ls-files": GitResult(0, "x" * 300 + "\0", "")},
+            "FAILED git ls-files printed an entry this cannot read: " + "x" * 200,
+        ),
+        (
             {"cat-file": GitResult(128, "", "fatal: Not a valid object name\n")},
             "FAILED git cat-file failed for link: fatal: Not a valid object name",
         ),
@@ -398,6 +402,7 @@ def test_the_name_match_reads_a_word_as_git_grep_does(
         "entry-without-path",
         "entry-unknown-stage",
         "entry-path-alone",
+        "entry-long-record-cut",
         "cat-file-exit-128",
         "cat-file-timeout",
     ],

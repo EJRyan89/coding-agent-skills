@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -389,7 +390,8 @@ def test_a_term_beside_a_letter_that_folds_to_ascii_is_a_whole_word(beside: str)
 
 
 def test_a_pattern_of_no_term_is_refused() -> None:
-    with pytest.raises(ValueError, match="no term to match"):
+    refusal = "no term to match; a pattern of none would find nothing and pass every scan as clean"
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
         context_probe.term_pattern([])
 
 
