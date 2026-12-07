@@ -1868,7 +1868,7 @@ class AnalyzerRuleTests(unittest.TestCase):
         self.assertEqual("", self.error("available", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle", "IDE0005", tools))
 
     def test_a_configured_rule_is_matched_as_the_compiler_lowers_its_id_and_an_exact_one_is_named_first(self) -> None:
-        self.assertIn("configures SA1515 of its family", self.error("known", "x", "sa1515", rules=["SA1000", "SA1515"]))
+        self.assertIn("configures SA1515, so", self.error("known", "x", "sa1515", rules=["SA1000", "SA1515"]))
         self.assertIn("configures SA1000 of its family", self.error("known", "x", "SA1999", rules=["SA1515", "SA1000"]))
         self.assertEqual(
             "", self.error("known", "x", "A.B", rules=["a.b"]), "an ID not shaped as a rule configures none"
@@ -1887,12 +1887,46 @@ class AnalyzerRuleTests(unittest.TestCase):
                     "configures S1118 of its family",
                     self.error("known", "SonarAnalyzer.CSharp", "S1119", rules=["S1118"], file=file),
                 )
-        for file in ("app/main.py", "src/A.fs", "src/A.cs.txt", "Dockerfile", "src/A.cs/readme.md"):
+        # The .NET build's own files hold the settings, NoWarn among them, so a finding on one is in scope too.
+        for file in (
+            "src/A.csproj",
+            "B.VBPROJ",
+            "Directory.Build.props",
+            "build/x.targets",
+            ".editorconfig",
+            "src/.EditorConfig",
+            "build/team.globalconfig",
+            ".globalconfig",
+        ):
+            with self.subTest(file=file):
+                self.assertIn(
+                    "configures S1118 of its family",
+                    self.error("known", "SonarAnalyzer.CSharp", "S1119", rules=["S1118"], file=file),
+                )
+        for file in (
+            "app/main.py",
+            "src/A.fs",
+            "src/A.fsproj",
+            "src/A.cs.txt",
+            "Dockerfile",
+            "src/A.cs/readme.md",
+            "editorconfig",
+            "src/A.props.md",
+        ):
             with self.subTest(file=file):
                 self.assertEqual("", self.error("known", "bandit", "S101", rules=["S1118"], file=file))
         self.assertEqual("", self.error("available", "ruff", "S101", [*self.TOOLS, "ruff"], ["S1118"], file="a.py"))
         # A family the platform fixes belongs to its analyzer whatever the file.
         self.assertIn("which belongs to", self.error("known", "Roslyn", "IDE0005", file="app/main.py"))
+
+    def test_a_configured_id_of_any_identifier_shape_is_matched_exactly_and_only_a_rule_id_by_family(self) -> None:
+        # Real analyzers name rules this way: Lindhart.Analyser.MissingAwaitWarning and Asyncify.
+        configured = ["LindhartAnalyserMissingAwaitWarning", "AsyncifyInvocation"]
+        for rule in ("LindhartAnalyserMissingAwaitWarning", "asyncifyinvocation"):
+            with self.subTest(rule=rule):
+                self.assertIn("configures ", self.error("known", "Lindhart", rule, rules=configured))
+        self.assertEqual("", self.error("known", "Lindhart", "LindhartAnalyserOther", rules=configured))
+        self.assertEqual("", self.error("known", "x", "Asyncify1", rules=configured), "no family is configured")
 
     def test_past_the_cap_on_configured_rules_a_known_rule_on_a_dotnet_file_is_refused(self) -> None:
         listed = ", ".join(sorted(self.TOOLS, key=str.casefold))
@@ -3291,9 +3325,9 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             ),
             (
                 {"coverage": "known", "tool": "StyleCop", "rule": "sa1515"},
-                "names rule sa1515, and the repository's .editorconfig or .globalconfig configures SA1515 of its "
-                f"family, so the repository has its analyzer; use available with the listed analyzer that provides it "
-                f"({listed}), or leave analyzer out if none does",
+                "names rule sa1515, and the repository's .editorconfig or .globalconfig configures SA1515, so the "
+                f"repository has its analyzer; use available with the listed analyzer that provides it ({listed}), or "
+                "leave analyzer out if none does",
             ),
         ):
             self.write(plan, "csharp-review", [{**comment, "analyzer": analyzer}])

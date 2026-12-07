@@ -34,8 +34,9 @@ from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, 
 from flat_text import LINE_UNSAFE
 from job_tree import TreeNotEnded, process_tree
 from review_analyzers import (
+    CONFIGURED_RULE,
     ConfiguredRules,
-    compiled_by_roslyn,
+    in_dotnet_build,
     inventory_with_rules,
     platform_families,
     rule_family,
@@ -2240,11 +2241,13 @@ class _Listed(NamedTuple):
 def _analyzer_listing(
     analyzer_tools: Iterable[str], analyzer_rules: Iterable[str], *, truncated: bool = False
 ) -> _Listed:
-    """The listing a plan's tools and configured rules make; a configured ID not shaped as a rule ID is no rule."""
-    rules = {roslyn_lower(rule): rule for rule in analyzer_rules if rule_family(rule) is not None}
+    """The listing a plan's tools and configured rules make; a configured ID the inventory would not keep is no
+    rule, and only one shaped as a rule ID (letters, then digits) configures a family."""
+    rules = {roslyn_lower(rule): rule for rule in analyzer_rules if CONFIGURED_RULE.fullmatch(rule)}
     families: dict[str, str] = {}
     for key in sorted(rules):
-        families.setdefault(rule_family(rules[key]) or "", rules[key])
+        if family := rule_family(rules[key]):
+            families.setdefault(family, rules[key])
     return _Listed({tool.casefold(): tool for tool in analyzer_tools}, rules, families, truncated)
 
 
@@ -2252,8 +2255,8 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     """Why a finding's analyzer coverage, at `path`, of a finding on repository file `file`, is invalid against the
     repository's inventory. A rule of a family the platform fixes belongs to its listed analyzer whatever tool the
     reviewer named or file it is on, and an analyzer the platform fixes provides its own families alone, listed or
-    not. On a file the .NET compiler reads, a rule whose ID or family the repository's analyzer settings configure is
-    one it already has, and past the cap on configured rules any rule may be; neither is `known`. Any other rule is
+    not. On a file of the .NET build, a rule whose ID or family the repository's analyzer settings configure is one
+    it already has, and past the cap on configured rules any rule may be; neither is `known`. Any other rule is
     judged by its tool alone."""
     analyzer = read_analyzer(READ, analyzer, path)
     coverage, tool, rule = analyzer["coverage"], analyzer["tool"], analyzer["rule"]
@@ -2292,9 +2295,8 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
 
 def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -> str | None:
     """Why a `known` rule on `file` is one the repository's .NET analyzer settings show it already has, or may have
-    past the cap on configured rules; None on a file the .NET compiler does not read, which those settings never
-    reach."""
-    if not compiled_by_roslyn(file):
+    past the cap on configured rules; None on a file outside the .NET build, which those settings never reach."""
+    if not in_dotnet_build(file):
         return None
     advice = (
         f"use available with the listed analyzer that provides it ({', '.join(names) or 'none'}), or leave analyzer "
@@ -2302,11 +2304,13 @@ def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -
     )
     # A family several packages share, such as RS or RCS, counts as one: a rule of another package of it is refused
     # too, which fails closed.
-    configured = listed.rules.get(roslyn_lower(rule)) or listed.families.get(rule_family(rule) or "")
+    exact = listed.rules.get(roslyn_lower(rule))
+    configured = exact or listed.families.get(rule_family(rule) or "")
     if configured is not None:
+        which = configured if exact else f"{configured} of its family"
         return (
-            f"names rule {rule}, and the repository's .editorconfig or .globalconfig configures {configured} of its "
-            f"family, so the repository has its analyzer; {advice}"
+            f"names rule {rule}, and the repository's .editorconfig or .globalconfig configures {which}, so the "
+            f"repository has its analyzer; {advice}"
         )
     if listed.truncated:
         return (

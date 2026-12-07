@@ -21,6 +21,8 @@ from review_analyzers import (
     tool_names,
 )
 
+# The longest configured ID the inventory keeps: as long as the rule a finding may name.
+LONG_RULE = "A" * 99 + "1"
 # The characters str.splitlines breaks a line at and text_lines, as YAML 1.2 and CommonMark, does not.
 TEXT_SEPARATORS = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
 
@@ -754,6 +756,13 @@ class InventoryTests(unittest.TestCase):
                 "dotnet_diagnostic.CA1001.severityx = none\n"
                 "dotnet_diagnostic.Not.a.rule.severity = none\n"
                 "dotnet_diagnostic.CA2000\u00ff.severity = none\n"
+                "dotnet_diagnostic.LindhartAnalyserMissingAwaitWarning.severity = warning\n"
+                "dotnet_diagnostic.AsyncifyInvocation.severity = warning\n"
+                "dotnet_diagnostic.Contoso_Rule1.severity = warning\n"
+                "dotnet_diagnostic._Leading.severity = warning\n"
+                "dotnet_diagnostic.1001.severity = warning\n"
+                f"dotnet_diagnostic.{LONG_RULE}.severity = warning\n"
+                f"dotnet_diagnostic.{LONG_RULE}2.severity = warning\n"
                 "# dotnet_diagnostic.CA0001.severity = none\n",
                 "config/team.globalconfig": "is_global = true\ndotnet_diagnostic.MSTEST0001.severity = error\n",
                 "broken/.editorconfig": "[*.cs]\ndotnet_diagnostic.SA1000.severity = error\nbroken\n",
@@ -762,10 +771,21 @@ class InventoryTests(unittest.TestCase):
         result, configured = inventory_with_rules(self.root, paths)
         self.assertEqual(inventory(self.root, paths), result, "the inventory itself is unchanged")
         self.assertEqual(
-            ConfiguredRules(["CT2021", "IDE0005", "MSTEST0001"], truncated=False),
+            ConfiguredRules(
+                [
+                    LONG_RULE,
+                    "AsyncifyInvocation",
+                    "Contoso_Rule1",
+                    "CT2021",
+                    "IDE0005",
+                    "LindhartAnalyserMissingAwaitWarning",
+                    "MSTEST0001",
+                ],
+                truncated=False,
+            ),
             configured,
             "a key in another case is one rule under its last spelling; a category, a comment, or an ID not shaped "
-            "as ASCII letters then digits is no rule; and a file left unread configures none",
+            "as an ASCII identifier of at most 100 characters is no rule; and a file left unread configures none",
         )
 
     def test_configured_rules_are_not_capped_with_the_settings(self) -> None:

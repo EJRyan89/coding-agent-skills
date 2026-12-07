@@ -15,9 +15,10 @@ value or a header starting a comment, and keys the compiler reads as the same, i
 no continuation lines, while setup.cfg and tox.ini keep configparser's, which are real there.
 
 Beside the inventory, `inventory_with_rules` gives the rule IDs those files' `dotnet_diagnostic.<ID>.severity` keys
-configure, shaped as rule IDs and at most MAX_RULES of them, saying when there were more; `rule_owners` gives the
-listed analyzer a rule belongs to by a family the platform fixes; and `compiled_by_roslyn` whether a file is one those
-keys reach. So the coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
+configure, shaped as identifiers no longer than a finding's rule and at most MAX_RULES of them, saying when there
+were more; `rule_owners` gives the listed analyzer a rule belongs to by a family the platform fixes; and
+`in_dotnet_build` whether a file is one those keys reach or one of the .NET build's own files. So the
+coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from dotnet_solution import read_bounded, read_text
 from flat_text import flat_text
 from msbuild_xml import is_sdk_style, local_name
 from review_io import CONTENT_ERRORS
+from review_records import ANALYZER_NAME_LENGTH
 from xml_reader import read_xml
 
 INVENTORY_SCHEMA_VERSION = 1
@@ -85,11 +87,17 @@ DIAGNOSTIC_KEY = re.compile(r"dotnet_(?:analyzer_)?diagnostic(?:\.[^\s=]+)?\.sev
 RULE_KEY = re.compile(r"dotnet_diagnostic\.([^\s=]+)\.severity", re.IGNORECASE)
 # A diagnostic rule ID: ASCII letters, its family, then ASCII digits, as IDE0005, CA1801, or MSTEST0001.
 RULE_ID = re.compile(r"([A-Za-z]+)[0-9]+")
+# A configured ID the coverage check keeps: an ASCII identifier, as analyzers name rules (IDE0005, but also
+# AsyncifyInvocation), no longer than the rule a finding may name, so it can match one.
+CONFIGURED_RULE = re.compile(rf"[A-Za-z][A-Za-z0-9_]{{0,{ANALYZER_NAME_LENGTH - 1}}}")
 # Rule families whose analyzer the platform fixes, by their letters as the compiler lowers them: the inventory adds
 # these analyzers itself, so a rule of one belongs to the listed one whatever tool name a reviewer gives it.
 RULE_FAMILIES = {"ide": frozenset(CODE_STYLE_ANALYZERS.values()), "ca": frozenset({SDK_ANALYZERS})}
-# The suffixes of the files the .NET compiler reads, the only ones a `dotnet_diagnostic` setting reaches.
-ROSLYN_SOURCES = frozenset({".cs", ".csx", ".vb", ".razor", ".cshtml"})
+# The suffixes of the files the .NET compiler reads, the only ones a `dotnet_diagnostic` setting reaches, and of
+# the C# and Visual Basic build's own files, where its rules are configured, as by NoWarn.
+DOTNET_BUILD_SUFFIXES = frozenset(
+    {".cs", ".csx", ".vb", ".razor", ".cshtml", ".csproj", ".vbproj", ".props", ".targets"}
+)
 GLOBAL_KEYS = frozenset({"is_global", "global_level"})
 TOP_SECTION = "\x00top"
 RULE_SELECTIONS = ("select", "extend-select", "ignore", "extend-ignore")
@@ -166,9 +174,9 @@ class _Inventory:
         self.tools.setdefault(name.casefold(), (name, set()))[1].add(path)
 
     def rule(self, rule: str) -> None:
-        """A rule ID a settings file configures, kept only when it is shaped as one (ASCII letters, then ASCII
-        digits): a key the compiler reads may hold any other text, which no analyzer's rule is named by."""
-        if RULE_ID.fullmatch(rule) is None:
+        """A rule ID a settings file configures, kept only when it is an ASCII identifier no longer than the rule
+        a finding may name: a key the compiler reads may hold any other text, which no finding could match."""
+        if CONFIGURED_RULE.fullmatch(rule) is None:
             return
         key = roslyn_lower(rule)
         if key not in self.rules and len(self.rules) >= MAX_RULES:
@@ -453,7 +461,11 @@ def platform_families(tool: str) -> list[str]:
     return sorted(family for family, tools in RULE_FAMILIES.items() if key in {name.casefold() for name in tools})
 
 
-def compiled_by_roslyn(path: str) -> bool:
-    """Whether a repository file is one the .NET compiler reads, whose analyzers `dotnet_diagnostic` keys configure:
-    C# and Visual Basic source and script, and Razor pages, which compile to C#, by their suffix in any case."""
-    return PurePosixPath(path).suffix.casefold() in ROSLYN_SOURCES
+def in_dotnet_build(path: str) -> bool:
+    """Whether a repository file is one the .NET compiler reads, whose analyzers `dotnet_diagnostic` keys configure
+    (C# and Visual Basic source and script, and Razor pages, which compile to C#), or one of the build's own files
+    that configure them (projects, `.props` and `.targets`, `.editorconfig`, and global AnalyzerConfig files), by
+    name in any case."""
+    posix = PurePosixPath(path)
+    name = posix.name.casefold()
+    return posix.suffix.casefold() in DOTNET_BUILD_SUFFIXES or name == ".editorconfig" or name.endswith(".globalconfig")
