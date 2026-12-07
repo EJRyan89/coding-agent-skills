@@ -20,7 +20,11 @@ Claude Code asks before running it.
           alone for a finding with no title, each with one leading severity label removed.
           Prints PAYLOAD <owner/repo#number> <path>, then COMMENT <finding> <path>:<line> <body> for each comment,
           the body on one line, each format character of it, such as U+202E, shown as its escape, such as \\u202e,
-          then DIGEST <sha256>; with --post, then PENDING <review id> <address>. The request holds the body as it is.
+          then DIGEST <sha256>; with --post, then PENDING <review id> <address>, then
+          POSTED <finding> <path>:<line> <node id> for each comment, read back from the pending review and matched to
+          its finding by path, line, and body exactly, the node ID edit takes. A finding no comment matches, or a read
+          that fails after the post, is named on a line UNLISTED <reason> instead: the review was created, and edit
+          then needs the comment's node ID from elsewhere. The request holds the body as it is.
   edit    The body of comment --comment, a GraphQL node ID, of the user's pending review of the pull request, set to
           the text of --body-file (UTF-8), with one leading severity label removed.
           Prints PAYLOAD <owner/repo#number> <path>, EDIT <node id> <path>:<line>, BODY <body on one line, as COMMENT
@@ -38,7 +42,8 @@ unknown, and an answer that is not a pending review, or names another comment, f
 Either may have been applied, so check the pull request before running --post again.
 
 Exit status:
-  0  the command printed its facts
+  0  the command printed its facts, a post among them whose comments' node IDs it names, in part or not at all, on
+     an UNLISTED line
   1  a last line FAILED <reason>
   2  a usage error
 """
@@ -332,7 +337,52 @@ def review(args: argparse.Namespace, config: dict[str, Any], client: GitHubClien
         path = write_request(folder, "review.json", payload)
         return [f"PAYLOAD {target} {path}", *lines, f"DIGEST {digest}"]
     identifier, address, path = client.create_pending_review(repository, args.pull, payload, folder)
-    return [f"PAYLOAD {target} {path}", *lines, f"DIGEST {digest}", f"PENDING {identifier} {flat_text(address)}"]
+    pending = f"PENDING {identifier} {flat_text(address)}"
+    return [
+        f"PAYLOAD {target} {path}",
+        *lines,
+        f"DIGEST {digest}",
+        pending,
+        *posted(client, repository, args.pull, identifier, chosen),
+    ]
+
+
+def posted(client: GitHubClient, repository: str, pull: int, review: int, chosen: list[Chosen]) -> list[str]:
+    """A POSTED line naming the node ID of each chosen finding's comment in the pending review just created, read back
+    from GitHub, and an UNLISTED line naming what could not be read or matched. The post is done, so neither fails the
+    run.
+
+    A finding is matched only to a comment with its path, line, and body exactly, never by a guess: comments that
+    agree in all three are alike, so they pair in order, and a finding whose comment GitHub holds otherwise, such as
+    with its line breaks rewritten, is named unlisted."""
+    try:
+        held = client.posted_review_comments(repository, pull, review)
+    except GitHubError as exc:
+        return [
+            f"UNLISTED the pending review was created, but its comments' node IDs were not read: {flat_text(str(exc))}"
+        ]
+    lines = []
+    unmatched = []
+    for item in chosen:
+        match = next(
+            (
+                comment
+                for comment in held
+                if (comment["path"], comment["line"], comment["body"]) == (item.path, item.line, item.body)
+            ),
+            None,
+        )
+        if match is None:
+            unmatched.append(flat_text(item.name))
+            continue
+        held.remove(match)
+        lines.append(f"POSTED {flat_text(item.name)} {flat_text(item.path)}:{item.line} {flat_text(match['node_id'])}")
+    if unmatched:
+        lines.append(
+            f"UNLISTED {', '.join(unmatched)} {'matches' if len(unmatched) == 1 else 'match'} no comment of pending "
+            f"review {review} by path, line, and body; give edit its node ID"
+        )
+    return lines
 
 
 def read_body(path: Path) -> str:
