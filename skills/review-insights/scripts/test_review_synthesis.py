@@ -1515,6 +1515,30 @@ class StageTests(unittest.TestCase):
 
         self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
 
+    def test_the_recorded_periods_are_the_folders_named_for_a_period_that_hold_a_report(self) -> None:
+        # The one reader of a set's periods, which `scope`, `report`'s gap, and the previous period all read.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        set_root = Path(temporary.name)
+        self.assertEqual([], rs.recorded_periods(set_root / "never-created"))
+        for name in ("2026-01-15--2026-01-31", "2025-12-01--2025-12-31", "2026-01-01--2026-01-20", "notes"):
+            (set_root / name).mkdir()
+            (set_root / name / "insights.json").write_text("{}", encoding="utf-8")
+        (set_root / "2026-02-01--2026-02-28").mkdir()  # a period's folder holding no report
+        self.assertEqual(
+            [
+                (date(2025, 12, 1), date(2025, 12, 31), set_root / "2025-12-01--2025-12-31" / "insights.json"),
+                (date(2026, 1, 1), date(2026, 1, 20), set_root / "2026-01-01--2026-01-20" / "insights.json"),
+                (date(2026, 1, 15), date(2026, 1, 31), set_root / "2026-01-15--2026-01-31" / "insights.json"),
+            ],
+            [(period.start, period.end, period.report) for period in rs.recorded_periods(set_root)],
+        )
+        report = set_root / "2026-01-01--2026-01-20" / "insights.json"
+        for path in (set_root, report):
+            with self.subTest(path=path.name), unstatable(path), self.assertRaises(PermissionError) as raised:
+                rs.recorded_periods(set_root)
+            self.assertEqual(str(path), raised.exception.filename)
+
     def test_a_context_larger_than_synthesize_reads_is_never_written(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

@@ -65,7 +65,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -150,6 +150,11 @@ UNKNOWN_MODEL = "unknown"
 # flag store (CODE_REVIEW_FLAGS, else its file in the home's code-review folder, whatever the configuration says). The
 # tree reader is bound to a checkout's guidance, which none of them lies in.
 TREE_READ_ALLOWED = {
+    "named_scope": (
+        "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
+        "places it: the pipeline's own store",
+        ("main",),
+    ),
     "working_scope": (
         "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
         "places it: the pipeline's own store",
@@ -175,7 +180,7 @@ TREE_READ_ALLOWED = {
     "report_from_config": (
         "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
         "places it, and the flag store where CODE_REVIEW_FLAGS or the home places it: the pipeline's own store",
-        ("main",),
+        ("_run_report",),
     ),
     "_open_flags": (
         "reads the flag store where CODE_REVIEW_FLAGS places it, else in the home's code-review folder, for the flags "
@@ -313,15 +318,65 @@ def current_repository(config: dict[str, Any], services: Services) -> str | None
     return max(matches)[1] if matches else None
 
 
+def report_set_name(
+    config: dict[str, Any], *, repositories: list[str] | None, repository_set: str | None
+) -> tuple[str, list[str]]:
+    """The name of the folder a report of this scope is written under, and the repositories it covers, resolved and
+    refused as `report` resolves and refuses them. An explicit repository list is summarized under a stable digest of
+    the list, so it never shares a set's directory and decision history."""
+    selected = resolve_repositories(
+        config, explicit=repositories, repository_set=repository_set, operation="review-insights"
+    )
+    name = (
+        "repositories-" + hashlib.sha256(",".join(sorted(selected)).encode("utf-8")).hexdigest()[:12]
+        if repositories is not None
+        else selected_repository_set(config, repository_set=repository_set, operation="review-insights")
+    )
+    return name, selected
+
+
+def report_set_root(summary_root: Path, repository_set: str) -> Path:
+    """The folder under `summary_root` the set's reports are written in, one per period."""
+    if not SET_NAME.fullmatch(repository_set):
+        raise InsightError("Repository-set name is invalid")
+    return outside_skill_directories(summary_root) / repository_set
+
+
+def period_lines(config: dict[str, Any], repository_set: str, choice: str) -> list[str]:
+    """`LAST_PERIOD <choice> <start> <end>`, the latest period the set has a report for, and `NEXT_START <choice>
+    <date>`, the day after it where there is one; or `NO_PERIOD <choice>` when it has none."""
+    found = synthesis_stage.latest(
+        synthesis_stage.recorded_periods(report_set_root(Path(config["summary_root"]), repository_set))
+    )
+    if found is None:
+        return [f"NO_PERIOD {choice}"]
+    lines = [f"LAST_PERIOD {choice} {found.start.isoformat()} {found.end.isoformat()}"]
+    if found.end < date.max:
+        lines.append(f"NEXT_START {choice} {(found.end + timedelta(days=1)).isoformat()}")
+    return lines
+
+
+def named_scope(config_path: Path | None, *, repositories: list[str] | None, repository_set: str | None) -> list[str]:
+    """`scope` given the scope a report will name: only that scope's period lines, as the choice `named`."""
+    config = load_config(config_path)
+    name, _ = report_set_name(config, repositories=repositories, repository_set=repository_set)
+    return period_lines(config, name, "named")
+
+
 def working_scope(config_path: Path | None, services: Services) -> list[str]:
     """`scope`: the repository the working directory suggests, and the set a report uses when none is named, each
-    followed by a `SCOPE_ARGUMENTS` line with the `report` arguments that choose it. A repository identity and a set
-    name hold no character a shell expands, so each passes as printed."""
+    followed by a `SCOPE_ARGUMENTS` line with the `report` arguments that choose it and the lines of `period_lines`
+    for the folder that report is written under. A repository identity and a set name hold no character a shell
+    expands, so each passes as printed."""
     config = load_config(config_path)
     name = selected_repository_set(config, repository_set=None, operation="review-insights")
     members = resolve_repositories(config, explicit=None, repository_set=None, operation="review-insights")
     current = current_repository(config, services)
-    default = [f"DEFAULT_SET {name} {','.join(members)}", f'SCOPE_ARGUMENTS default --repository-set "{name}"']
+    default = [
+        f"DEFAULT_SET {name} {','.join(members)}",
+        f'SCOPE_ARGUMENTS default --repository-set "{name}"',
+        *period_lines(config, name, "default"),
+    ]
     if current is None:
         return ["NO_CURRENT_REPOSITORY", *default]
     # A set of just this repository keeps its reports, and their decisions, where that set's reports already are;
@@ -332,9 +387,15 @@ def working_scope(config_path: Path | None, services: Services) -> list[str]:
         if [item.lower() for item in repositories] == [current.lower()]
     )
     chosen = f'--repository-set "{alone[0][1]}"' if alone else f'--repository "{current}"'
+    folder, _ = (
+        report_set_name(config, repositories=None, repository_set=alone[0][1])
+        if alone
+        else report_set_name(config, repositories=[current], repository_set=None)
+    )
     return [
         f"CURRENT_REPOSITORY {current} set={alone[0][1] if alone else 'none'}",
         f"SCOPE_ARGUMENTS current {chosen}",
+        *period_lines(config, folder, "current"),
         *default,
     ]
 
@@ -1167,15 +1228,16 @@ def create_report(
     checkouts: dict[str, Path] | None = None,
     services: Services | None = None,
     notices: list[str] | None = None,
+    synthesis_notices: list[str] | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
     """Write insights for the range and the input of its synthesis. Regenerating keeps each subject's decision and
     decision history, and a recorded synthesis while its input is unchanged; a changed input supersedes it.
-    `checkouts` gives each repository's checkout, lowercase, from which its guidance text is read; `notices` gains a
-    fact line for each guidance file whose working-tree copy could not be read."""
+    `checkouts` gives each repository's checkout, lowercase, from which its guidance text is read; `notices` gains the
+    `GAP` line of `period_gap`, then a fact line for each guidance file whose working-tree copy could not be read; and
+    `synthesis_notices` the `NO_PREVIOUS_PERIOD` line of `no_previous_period` when the synthesis is staged without an
+    earlier period to compare."""
     services = services or Services()
-    if not SET_NAME.fullmatch(repository_set):
-        raise InsightError("Repository-set name is invalid")
-    set_root = outside_skill_directories(summary_root) / repository_set
+    set_root = report_set_root(summary_root, repository_set)
     json_path = set_root / f"{start.isoformat()}--{end.isoformat()}" / "insights.json"
     pairs = RecordPairs()
     records = collect_records(archive_root, repositories, start, end, pairs)
@@ -1210,11 +1272,13 @@ def create_report(
                 for path, record in records
             ],
         }
+        periods = synthesis_stage.recorded_periods(set_root)
         guidance = review_guidance.read_guidance(
             report["repositories"], pairs.validated, checkouts or {}, services.guidance_reader
         )
         budget = review_guidance.CANDIDATE_BUDGET
         if notices is not None:
+            notices += period_gap(periods, start)
             notices += guidance.unreadable
             notices += [f"GUIDANCE_SEARCH_STOPPED {repository} pairs={budget}" for repository in guidance.stopped]
         analyzed = synthesis_stage.Analyzed(
@@ -1245,14 +1309,42 @@ def create_report(
             analyzed,
             flags=flags or [],
             guidance=guidance,
-            previous=synthesis_stage.previous_period(set_root, start, load_report),
+            previous=(previous_report := synthesis_stage.previous_period(set_root, start, load_report)),
             script=SCRIPT,
         )
         _carry_synthesis(report, staged.synthesis, earlier)
+        if synthesis_notices is not None and previous_report is None and report["synthesis"]["status"] == "pending":
+            synthesis_notices.append(no_previous_period(periods, start))
         markdown_path = write_report(json_path, report, staged)
         if prior_synthesis is not None and prior_synthesis["status"] == "pending":
             synthesis_stage.remove_run(prior_synthesis)  # the fresh synthesis has a run of its own
         return json_path, markdown_path, report
+
+
+def period_gap(periods: list[synthesis_stage.Period], start: date) -> list[str]:
+    """`GAP <first> <last>`: the days just before `start` that no recorded period covers, back to the latest day one
+    does, where any period starting before `start` covers its days, an overlapping one included. A set with no period
+    starting before `start` has covered no day, so it has no gap."""
+    covered = [period.end for period in periods if period.start < start]
+    if not covered:
+        return []
+    day_before = start - timedelta(days=1)
+    last_covered = min(max(covered), day_before)
+    if last_covered == day_before:
+        return []
+    return [f"GAP {(last_covered + timedelta(days=1)).isoformat()} {day_before.isoformat()}"]
+
+
+def no_previous_period(periods: list[synthesis_stage.Period], start: date) -> str:
+    """`NO_PREVIOUS_PERIOD <reason>`, why a synthesis is staged with no earlier period to compare: none ends before
+    `start`, or the latest that does ends more than `ADJACENT_DAYS` before it."""
+    found = synthesis_stage.latest([period for period in periods if period.end < start])
+    if found is None:
+        return "NO_PREVIOUS_PERIOD no earlier period is recorded"
+    return (
+        f"NO_PREVIOUS_PERIOD the latest earlier period ends {found.end.isoformat()}, more than "
+        f"{synthesis_stage.ADJACENT_DAYS} days before {start.isoformat()}"
+    )
 
 
 def _carry_synthesis(report: dict[str, Any], fresh: dict[str, Any], earlier: dict[str, Any] | None) -> None:
@@ -1283,19 +1375,11 @@ def report_from_config(
     config_path: Path | None = None,
     services: Services | None = None,
     notices: list[str] | None = None,
+    synthesis_notices: list[str] | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
     services = services or Services()
     config = load_config(config_path)
-    selected = resolve_repositories(
-        config, explicit=repositories, repository_set=repository_set, operation="review-insights"
-    )
-    # An explicit repository list is summarized under a stable digest of the list, so it never shares a set's
-    # directory and decision history.
-    name = (
-        "repositories-" + hashlib.sha256(",".join(sorted(selected)).encode("utf-8")).hexdigest()[:12]
-        if repositories is not None
-        else selected_repository_set(config, repository_set=repository_set, operation="review-insights")
-    )
+    name, selected = report_set_name(config, repositories=repositories, repository_set=repository_set)
     return create_report(
         archive_root=Path(config["archive_root"]),
         summary_root=Path(config["summary_root"]),
@@ -1311,6 +1395,7 @@ def report_from_config(
         },
         services=services,
         notices=notices,
+        synthesis_notices=synthesis_notices,
     )
 
 
@@ -1632,12 +1717,15 @@ def _shown_subject(
     raise InsightError("Name exactly one subject: a category, an analyzer, or a synthesized title")
 
 
-def _print_synthesis(report: dict[str, Any]) -> None:
+def _print_synthesis(report: dict[str, Any], notices: Iterable[str] = ()) -> None:
+    """The synthesis state; `notices` are the lines that precede the prompt of a pending synthesis."""
     synthesis = report["synthesis"]
     if synthesis is None or synthesis["status"] == "skipped":
         print("SYNTHESIS skipped")
         return
     if synthesis["status"] == "pending":
+        for notice in notices:
+            print(single_line(notice))
         print(single_line(f"SYNTHESIS_PROMPT {synthesis['prompt']}"))
         print(single_line(f"SYNTHESIS_RESULT {synthesis['result']}"))
         return
@@ -1690,8 +1778,8 @@ def _print_custom_candidates(report: dict[str, Any]) -> None:
     print(single_line(f'DECIDE_CUSTOM --rules "{rules}" --flags "{flags}"'))
 
 
-def _print_report(report: dict[str, Any]) -> None:
-    _print_synthesis(report)
+def _print_report(report: dict[str, Any], synthesis_notices: Iterable[str] = ()) -> None:
+    _print_synthesis(report, synthesis_notices)
     for item in report["recommendations"]:
         flags = ",".join(item["linked_flags"]) or "none"
         if item["kind"] == "synthesized" or item.get("coverage") == "custom-candidate":
@@ -1749,6 +1837,27 @@ def _run_decide_custom(args: argparse.Namespace, services: Services | None) -> i
     for flag_id in skipped:
         print(single_line(f"FLAG_ALREADY_RESOLVED {flag_id}"))
     print(single_line(f"DECIDED custom-candidates rules={count} {args.decision}"))
+    return 0
+
+
+def _run_report(args: argparse.Namespace, services: Services | None) -> int:
+    notices: list[str] = []
+    synthesis_notices: list[str] = []
+    json_path, markdown_path, report = report_from_config(
+        start=args.start,
+        end=args.end,
+        repositories=args.repositories,
+        repository_set=args.repository_set,
+        config_path=args.config,
+        services=services,
+        notices=notices,
+        synthesis_notices=synthesis_notices,
+    )
+    print(single_line(f"REPORT {json_path}"))
+    print(single_line(f"MARKDOWN {markdown_path}"))
+    for fact in [*notices, *review_signals.facts(report["signals"])]:
+        print(single_line(fact))
+    _print_report(report, synthesis_notices)
     return 0
 
 
@@ -1813,7 +1922,10 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, help="defaults to CODE_REVIEW_CONFIG or the standard config path")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("scope")
+    scope_parser = commands.add_parser("scope")
+    named = scope_parser.add_mutually_exclusive_group()
+    named.add_argument("--repository", action="append", dest="repositories", help="the report's own --repository")
+    named.add_argument("--repository-set", help="the report's own --repository-set")
     report_parser = commands.add_parser("report")
     report_parser.add_argument("--start", required=True, type=parse_date, help="inclusive ISO date")
     report_parser.add_argument("--end", required=True, type=parse_date, help="inclusive ISO date")
@@ -1847,28 +1959,18 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     args = parser.parse_args(bound_values(sys.argv[1:] if arguments is None else arguments))
     try:
         if args.command == "report":
-            notices: list[str] = []
-            json_path, markdown_path, report = report_from_config(
-                start=args.start,
-                end=args.end,
-                repositories=args.repositories,
-                repository_set=args.repository_set,
-                config_path=args.config,
-                services=services,
-                notices=notices,
-            )
-            print(single_line(f"REPORT {json_path}"))
-            print(single_line(f"MARKDOWN {markdown_path}"))
-            for fact in [*notices, *review_signals.facts(report["signals"])]:
-                print(single_line(fact))
-            _print_report(report)
-            return 0
+            return _run_report(args, services)
         if args.command == "synthesize":
             return _run_synthesize(args, services)
         if args.command == "decide-custom":
             return _run_decide_custom(args, services)
         if args.command == "scope":
-            print("\n".join(single_line(line) for line in working_scope(args.config, services or Services())))
+            lines = (
+                named_scope(args.config, repositories=args.repositories, repository_set=args.repository_set)
+                if args.repositories is not None or args.repository_set is not None
+                else working_scope(args.config, services or Services())
+            )
+            print("\n".join(single_line(line) for line in lines))
             return 0
         shown_flags = [] if args.flags == "none" else [flag for flag in args.flags.split(",") if flag]
         resolved, skipped = decide(

@@ -43,7 +43,7 @@ from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import file_presence
 import json_reader
@@ -186,10 +186,10 @@ PRESENCE_ALLOWED = {
 # The reads of the skill's own files, outside the checkout whose guidance review_guidance reads through a tree reader,
 # each with why: none is a file of a repository the skill examines.
 TREE_READ_ALLOWED = {
-    "previous_period": (
+    "recorded_periods": (
         "lists the repository set's summary folder the skill writes its reports in, and asks whether each period's "
         "report is there: the skill's own output",
-        ("review_insights:create_report",),
+        ("previous_period", "review_insights:create_report", "review_insights:period_lines"),
     ),
     "seal": (
         "reads the input and context files report wrote beside the insights report: the skill's own output",
@@ -396,25 +396,49 @@ def period_dates(name: str) -> tuple[date, date] | None:
     return (first, last) if first <= last else None
 
 
+class Period(NamedTuple):
+    """A period a report of the set is recorded for: its first and last day, and its report."""
+
+    start: date
+    end: date
+    report: Path
+
+
+def recorded_periods(set_root: Path) -> list[Period]:
+    """Every period the set has a report for, earliest first: each folder under the set's root named for a period that
+    holds an `insights.json`. A folder whose name is no period is passed over, as one that holds no report is, and a
+    set root that does not exist has none. A folder or report it cannot stat is the OSError file_presence raises, never
+    a period with no report. The check for each report is `atomic_file.present_when_replaced`'s, since a command
+    replaces a report under its lock while this check runs without it, so on Windows a report whose name is hidden for
+    a moment is never taken for no period."""
+    periods = []
+    for directory in set_root.iterdir() if file_presence.is_directory(set_root) else []:
+        period = period_dates(directory.name)
+        if period is not None and present_when_replaced(directory / "insights.json"):
+            periods.append(Period(*period, directory / "insights.json"))
+    return sorted(periods)
+
+
+def latest(periods: Sequence[Period]) -> Period | None:
+    """The period that ends last, of those that end on the same day the one that starts last."""
+    return max(periods, key=lambda period: (period.end, period.start), default=None)
+
+
 def previous_period(
     set_root: Path, start: date, load: Callable[[Path], dict[str, Any]]
 ) -> tuple[Path, dict[str, Any]] | None:
-    """The report for the period that ends within a week before this one starts, the latest such. A folder whose name
-    is no period is passed over, as one that holds no report is. A folder or report it cannot stat is the OSError
-    file_presence raises, never a period with no report. The check for each report is
-    `atomic_file.present_when_replaced`'s, since a command replaces a report under its lock while this check runs
-    without it, so on Windows a report whose name is hidden for a moment is never taken for no previous period."""
-    candidates = []
-    for directory in set_root.iterdir() if file_presence.is_directory(set_root) else []:
-        period = period_dates(directory.name)
-        if period is None or not present_when_replaced(directory / "insights.json"):
-            continue
-        end = period[1]
-        if end < start and (start - end).days <= ADJACENT_DAYS:
-            candidates.append((end, directory / "insights.json"))
-    if not candidates:
+    """The report for the period that ends within a week before this one starts, the latest such, of the periods
+    `recorded_periods` reads."""
+    found = latest(
+        [
+            period
+            for period in recorded_periods(set_root)
+            if period.end < start and (start - period.end).days <= ADJACENT_DAYS
+        ]
+    )
+    if found is None:
         return None
-    path = max(candidates)[1]
+    path = found.report
     report = load(path)
     synthesis = report.get("synthesis") or {}
     return path, {
