@@ -969,7 +969,7 @@ def _upgrade_recommendation(item: Any, version: int, path: Path) -> None:
 def _validate_tools(item: dict[str, Any]) -> None:
     """An analyzer recommendation's tools: its findings counted by coverage and tool, each counted once, none empty,
     together all of its findings, and among them the coverage and tool it is shown under."""
-    rows = item.get("tools")
+    rows: Any = item.get("tools")
     valid = (
         isinstance(rows, list)
         and bool(rows)
