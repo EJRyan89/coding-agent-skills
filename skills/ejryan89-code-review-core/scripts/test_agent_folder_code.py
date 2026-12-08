@@ -14,7 +14,7 @@ import shutil
 import sys
 import unicodedata
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,9 +24,8 @@ import review_guard as guard
 import review_runtime
 import review_snapshot
 import review_source
-import test_adversarial_inputs
 from review_runtime import materialize_source_snapshot
-from test_adversarial_inputs import AGENT, BASE, REPOSITORY, AdversarialFixture, files
+from test_adversarial_inputs import AGENT, BASE, REPOSITORY, AdversarialFixture, files, guarded_source
 
 # What no path the snapshot writes may name, in any case or Unicode form, written out independently of the snapshot:
 # the agent-configuration folders, the instruction files, and Copilot's folders under `.github`.
@@ -223,8 +222,8 @@ class LazyHeldCodeTests(AdversarialFixture):
     """A reviewer of a lazy snapshot reads a code file kept in an agent folder only at its held path, through the
     guarded source commands, and the guard admits nothing under the agent folder itself."""
 
-    # The guarded source command a lazy-snapshot reviewer runs, as test_adversarial_inputs' lazy tests run it.
-    source = test_adversarial_inputs.LazySnapshotTests.source
+    def source(self, ready: dict[str, Any], command: str, value: str) -> tuple[int, list[str]]:
+        return guarded_source(self, ready, command, value)
 
     def test_a_lazy_snapshot_reviewer_reads_agent_folder_code_only_at_its_held_path(self) -> None:
         claims = mock.patch.object(guard, "CLAIMS", self.root / "claims")
