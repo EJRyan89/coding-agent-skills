@@ -51,7 +51,7 @@ from console import run_main
 from executable_locator import PYTHON
 from flat_text import single_line
 from path_containment import resolved_path
-from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX, read_log, search_entry
+from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX, append_to_log, read_log, search_entry
 from review_io import PersistenceError, read_json
 from review_runtime import RuntimeContractError, fetch_source_file, search_source
 from typed_fields import FieldError, FieldReader
@@ -161,14 +161,15 @@ def _run(run: Path, role: str) -> tuple[Path | None, str, str, Path]:
 
 def _count(log: Path, entry: str | dict[str, str]) -> None:
     """Add a file or a search to the role's read log, which only a reviewer the guard holds has: an unguarded one
-    stays uncounted, as its reads do, and so does a path the JSON writer refuses."""
+    stays uncounted, as its reads do, and so does a path the JSON writer refuses. Only the guard's claim makes a log,
+    so a log check removed after its file test, as check removes the log of an attempt it sets aside, stays gone."""
     try:
         line = json_writer.dumps(entry) + "\n"
     except json_writer.JsonWriteRefused:
         return
     if log.is_file():
-        with contextlib.suppress(OSError), log.open("a", encoding="utf-8") as stream:
-            stream.write(line)
+        with contextlib.suppress(OSError):
+            append_to_log(log, line)
 
 
 def source_file(run: Path, role: str, relative: str) -> list[str]:

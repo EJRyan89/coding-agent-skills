@@ -186,8 +186,9 @@ class RunState(TypedDict):
     source_repository: NotRequired[str | None]
     snapshot_stamp: NotRequired[str | None]
     reads: NotRequired[dict[str, ReadCount]]
-    # Each role set aside since check last counted its read log, with the lines the log held then: what attempts set
-    # aside read, which never counts toward the source read its retry is held to.
+    # Each role check set aside, in a run the reviewer guard holds, since a check accepted it, with the lines of its
+    # read log check left for its retry: none, since check counts and deletes the log of an attempt it sets aside.
+    # While it is marked, the role's count in `reads` shows no claim: its retry must show its own.
     read_marks: NotRequired[dict[str, int]]
     # Each role its reviewer manifest holds to a source read, with the files of the source snapshot the attempt check
     # judged read; a role set aside has none, so its retry is judged by its own reads.

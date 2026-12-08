@@ -1035,6 +1035,35 @@ class ReadLogTests(GuardFixture):
         self.assertEqual([self.entry("app/Role.cs")], self.logged())
         self.assertEqual([self.entry("app/Service.cs")], self.logged("sql-review"))
 
+    def test_only_a_claim_makes_the_log_and_a_read_after_check_removed_it_makes_none(self) -> None:
+        # check removes a role's log once it counts it, as when it sets an attempt aside; the reviewer it set aside is
+        # still allowed its reads until run.json names the retry's prompt, and none may make the log again, which
+        # would stand for the retry's claim.
+        log = guard.read_log(self.run_directory, "csharp-review")
+        self.claim()
+        log.unlink()
+        self.assertIsNone(self.decide("Read", file_path=str(self.source / "app" / "Service.cs")))
+        self.assertIsNone(self.decide("Grep", pattern="class", path=str(self.source)))
+        self.assertFalse(log.exists(), "a read or a search appends only to a log a claim made")
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review"))
+        self.claim("csharp-review", agent=OTHER_AGENT)  # a fresh reviewer's claim starts it again
+        self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=str(self.source / "app" / "Role.cs")))
+        self.assertEqual([self.entry("app/Role.cs")], self.logged())
+
+    def test_appending_to_a_read_log_never_creates_it(self) -> None:
+        log = guard.read_log(self.run_directory, "csharp-review")
+        with self.assertRaises(FileNotFoundError):
+            guard.append_to_log(log, '"app/Role.cs"\n')
+        self.assertFalse(log.exists())
+        log.parent.mkdir(exist_ok=True)
+        log.mkdir()
+        with self.assertRaises(OSError):
+            guard.append_to_log(log, '"app/Role.cs"\n')
+        log.rmdir()
+        log.write_text('"app/Service.cs"\n', encoding="utf-8")
+        guard.append_to_log(log, '"app/Role.cs"\n')
+        self.assertEqual(['"app/Service.cs"', '"app/Role.cs"'], log.read_text(encoding="utf-8").splitlines())
+
     def test_a_log_that_cannot_be_written_never_denies_a_read(self) -> None:
         guard.read_log(self.run_directory, "csharp-review").mkdir(parents=True)  # a folder where the log should be
         self.claim()
@@ -2754,6 +2783,7 @@ def test_a_read_in_a_run_reached_through_a_link_is_logged_by_its_place_in_the_sn
     (real / "work").mkdir()
     link = tmp_path / "linked run"
     link_folder(real, link)
+    guard._start_log(link, "csharp-review")  # as the claim does: a read appends only to a log that is there
     guard._log_read("Read", read.resolve(), (link, {"id": "csharp-review"}))
     assert guard.read_log(link, "csharp-review").read_text(encoding="utf-8").splitlines() == ['"src/a.py"']
 

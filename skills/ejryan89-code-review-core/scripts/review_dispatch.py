@@ -240,9 +240,10 @@ def count_reads(run: Path, state: RunState, roles: Sequence[str]) -> bool:
     its result on Claude Code. A logged path where nothing is, or a folder, which a search names, is not a file read and
     counts for nothing; a log or a logged path it cannot stat raises the stat's OSError, and a log line that is JSON
     but neither a path nor a search raises PipelineError naming its line, before any log is counted or deleted, so the
-    step fails naming it and a rerun counts every log whole, never a count short of a file the reviewer read. A log
-    counted and deleted takes with it the mark of the lines attempts set aside wrote there, which a log the next claim
-    starts never holds."""
+    step fails naming it and a rerun counts every log whole, never a count short of a file the reviewer read. check
+    counts the log of a role it sets aside as well as one it accepts, so the next claim starts a log of the retry's
+    own; counting a log forgets the role's mark in `read_marks`, since the attempt it counts is the one a guard
+    claimed."""
     if "reads" not in state:
         return False
     read = [
@@ -271,14 +272,14 @@ def _log_lines(log: Path) -> list[str]:
     return program_lines(log.read_bytes().decode("utf-8", "surrogateescape"))
 
 
-def _read_log(log: Path, source: Path, skip: int = 0) -> tuple[dict[str, int], int]:
-    """A read log's distinct snapshot files with their bytes, keyed as the file system compares paths, counting only
-    the files read after its first `skip` lines, which attempts set aside wrote, and the count of all its searches.
+def _read_log(log: Path, source: Path) -> tuple[dict[str, int], int]:
+    """A read log's distinct snapshot files with their bytes, keyed as the file system compares paths, and the count
+    of its searches.
 
     A line that is not UTF-8, or that json_reader refuses, is passed over: it holds no entry at all, as a write the
     guard's hook was stopped in the middle of leaves, so it is a read left uncounted, as a path the JSON writer refuses
     is. A line that is well-formed JSON but neither a path string nor a search object is refused by its line number
-    before any log is counted, among the lines skipped too: the guard, `source-file`, and `source-search` write only
+    before any log is counted: the guard, `source-file`, and `source-search` write only
     those two shapes, so such a line was written by something else, and counting the entries around it would judge the
     log whole when it is not.
     """
@@ -299,8 +300,6 @@ def _read_log(log: Path, source: Path, skip: int = 0) -> tuple[dict[str, int], i
                 f"{log} line {number} is JSON but neither a snapshot path nor a search, the only entries the reviewer "
                 "guard writes, so its reads cannot be counted"
             )
-        if number <= skip:
-            continue
         # A path holding a NUL names no file, which file_presence refuses as an OSError: count it as nothing.
         target = source.joinpath(entry) if "\0" not in entry else source
         key = path_key(target, textual=True)
@@ -330,14 +329,16 @@ def unguarded_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[st
     On Claude Code a role dispatched as a native subagent, whether started one by one or by a Workflow, runs as the
     code-review-reviewer agent, whose hook, or the plugin's, runs the guard; the guard's claim creates the role's read
     log, and check counts the log into run.json's `reads` and deletes it. A role with neither ran with no hook, bound
-    by its prompt alone. An inline role, the Copilot CLI host, and a Codex subagent run no guard, so they are never
-    held to a claim.
+    by its prompt alone. A count shows a claim only for the attempt check counted: once check sets the role aside it
+    marks it in `read_marks`, having counted and deleted its log, so the retry, a fresh reviewer, shows its own claim
+    by the log that claim starts, and a retry no guard claimed is refused whatever an earlier attempt left. An inline
+    role, the Copilot CLI host, and a Codex subagent run no guard, so they are never held to a claim.
     """
     if not guard_runs(state["runtime"], run_dispatch(state)):
         return {}
-    counted = state.get("reads", {})
+    counted, marked = state.get("reads", {}), state.get("read_marks", {})
     reason = UNGUARDED.format(remedy=UNGUARDED_REMEDY)
-    return {role: reason for role in roles if role not in counted and not claimed(run, role)}
+    return {role: reason for role in roles if (role not in counted or role in marked) and not claimed(run, role)}
 
 
 # Why check and finalize refuse the result of a role its reviewer manifest holds to a source read when the attempt
@@ -370,11 +371,12 @@ def unread_source_roles(
     files' source is not there to read; a file left out for any other reason, such as its size or its kind, is left
     out for what the pull request changes, and the reads its profile names lie elsewhere in the snapshot, so it holds
     the role as a file the snapshot holds does, and so does a role that names no file. The attempt's reads are its read
-    log's entries after the lines attempts set aside wrote, which `read_marks` records, counted as `count_reads` counts
-    them: a search, a path that names no file of the snapshot, and the snapshot's own manifest are no file read. With
+    log's entries, counted as `count_reads` counts them, and the log is the attempt's own, since check counts and
+    deletes the log of an attempt it sets aside: a search, a path that names no file of the snapshot, and the
+    snapshot's own manifest are no file read. With
     no log, which check deletes once it counts it, the attempt is judged by the files `source_reads` recorded when check
-    judged it; with a log, by the larger of that record and the log, since a log the accepted attempt's reviewer starts
-    again after check counted it, as one more search does, never takes back a read check recorded; with neither, it
+    judged it; with a log, by the larger of that record and the log, since a log another reviewer's claim of the
+    accepted attempt starts after check counted it never takes back a read check recorded; with neither, it
     read nothing, so it is refused. A log it cannot read raises OSError, and one holding JSON of another shape raises
     PipelineError, never a read of nothing."""
     if not guard_runs(state["runtime"], run_dispatch(state)):
@@ -391,7 +393,7 @@ def unread_source_roles(
             continue
         log = read_log(run, identity)
         if file_presence.is_present(log, other_is_absent=True):
-            sizes, _ = _read_log(log, run / "source", skip=state.get("read_marks", {}).get(identity, 0))
+            sizes, _ = _read_log(log, run / "source")
             recorded[identity] = max(recorded.get(identity, 0), len(sizes))
         if not recorded.get(identity):
             refused[identity] = UNREAD_SOURCE
@@ -404,19 +406,6 @@ def guard_errors(run: Path, state: RunState, results: Mapping[str, Path], errors
     unguarded = unguarded_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors])
     judged = [role["id"] for role in state["roles"] if role["id"] not in {**errors, **unguarded}]
     return {**unguarded, **unread_source_roles(run, state, planned_roles(run, state, results), judged)}
-
-
-def read_marks(run: Path, state: RunState, identities: Sequence[str]) -> dict[str, int]:
-    """The lines each of these roles' read log holds now, none where it has no log, for check to record as the reads
-    of the attempts it sets aside, so its retry is judged by its own; none at all in a run the guard does not hold. It
-    only reads, so check takes every mark before it changes anything; a log it cannot read raises OSError."""
-    if not guard_runs(state["runtime"], run_dispatch(state)):
-        return {}
-    logs = {identity: read_log(run, identity) for identity in identities}
-    return {
-        identity: len(_log_lines(log)) if file_presence.is_present(log, other_is_absent=True) else 0
-        for identity, log in logs.items()
-    }
 
 
 def reviewer_seconds(state: RunState, results: Mapping[str, Path] | None = None) -> dict[str, int]:
@@ -606,10 +595,10 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     retry: list[RunRole] = []
     failed: dict[str, str] = {}
     seal = state.get("seal")  # an inline run's
-    # What each role set aside has read so far, taken before anything is counted, removed, or renamed.
-    marks = read_marks(run, state, [role["id"] for role in state["roles"] if role["id"] in errors])
-    # An accepted role's reads are counted now; a role set aside keeps its log, which its rerun adds to.
-    count_reads(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors])
+    # Every role's reads are counted now, and its log deleted: an accepted role's, and a role set aside's, whose retry
+    # then shows its own claim by the log that claim starts, never by one an attempt set aside left.
+    count_reads(run, state, [role["id"] for role in state["roles"]])
+    guarded = guard_runs(state["runtime"], run_dispatch(state))
     if seal is not None:
         for role in state["roles"]:
             if role["id"] in errors:
@@ -630,8 +619,8 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
         copy.unlink(missing_ok=True)
         state.get("accepted", {}).pop(identity, None)
         state.get("source_reads", {}).pop(identity, None)
-        if identity in marks:
-            state.setdefault("read_marks", {})[identity] = marks[identity]
+        if guarded:  # set aside since check counted its log: its next result needs a claim of its own
+            state.setdefault("read_marks", {})[identity] = 0
         if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
             result.replace(result.with_name(f"{result.name}.rejected-{attempt}"))
         if attempt > MAX_RETRIES:
