@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -375,6 +376,29 @@ def test_a_term_inside_a_longer_word_does_not_match() -> None:
     assert context_probe.private_hits({"languages": {"Python": 1}}, ["pyth", "thon"]) == []
     assert context_probe.private_hits({"languages": {"Python": 1}}, ["python"]) == ["profile.languages key"]
     assert context_probe.private_hits({"walk": {"nested-checkout": 1}}, ["nested"]) == ["profile.walk key"]
+
+
+@pytest.mark.parametrize(
+    "beside",
+    ["\u017f", "\u212a", "\u0131", "\u0130"],
+    ids=["long-s", "kelvin-sign", "dotless-i", "dotted-capital-i"],
+)
+def test_a_term_beside_a_letter_that_folds_to_ascii_is_a_whole_word(beside: str) -> None:
+    # git grep -w reads these as no word's character, though each folds to an ASCII letter when case is ignored.
+    for text in (f"{beside}qzvterm", f"qzvterm{beside}"):
+        assert context_probe.private_hits({"repo": {"name": text}}, ["qzvterm"]) == ["profile.repo.name value"]
+
+
+@pytest.mark.parametrize("text", ["Xqzvterm", "qzvtermX", "XQZVTERM", "QzvTermX"])
+def test_a_term_beside_an_upper_case_letter_is_no_whole_word(text: str) -> None:
+    # The boundary is read with case kept, so it must name the upper-case letters itself, as git grep -w counts them.
+    assert context_probe.private_hits({"repo": {"name": text}}, ["qzvterm"]) == []
+
+
+def test_a_pattern_of_no_term_is_refused() -> None:
+    refusal = "no term to match; a pattern of none would find nothing and pass every scan as clean"
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        context_probe.term_pattern([])
 
 
 def test_a_missing_term_list_stops_the_run_before_any_profile(planted: dict[str, Path]) -> None:
