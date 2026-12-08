@@ -20,6 +20,7 @@ from typing import Any
 import file_presence
 import json_writer
 import unified_diff
+from agent_configuration import held_code_path
 from console import failed_line
 from diff_paths import snapshot_path
 from json_reader import read_file
@@ -130,14 +131,20 @@ def snapshot_held(root: Path) -> dict[str, Path]:
     """Where the snapshot at `root` holds each code file kept in an agent-configuration folder, such as a repository
     skill's script under `.claude/`, by its repository path: the file at the path its manifest's `held` records, which
     names no agent folder. Empty when the snapshot holds no manifest, or its manifest records none. A `held` that is
-    not an object mapping paths to paths, or that names a path that could land outside the snapshot, raises
-    MissingEvidence, so a file is never read from elsewhere."""
+    not an object mapping paths to paths, an entry whose value is not the path ejryan89-skill-core's `held_code_path`
+    gives its key, the one rule the snapshot holds a file by, or one that could land outside the snapshot, raises
+    MissingEvidence, so a forged entry never moves a file a condition reads."""
     metadata = _snapshot_manifest(root)
     held = {} if metadata is None else metadata.get(SNAPSHOT_HELD, {})
     if not isinstance(held, dict) or not all(isinstance(target, str) for target in held.values()):
         raise MissingEvidence(f"the snapshot's {SNAPSHOT_MANIFEST} records no {SNAPSHOT_HELD} mapping paths to paths")
     found: dict[str, Path] = {}
     for relative, target in held.items():
+        if held_code_path(relative) != target:
+            raise MissingEvidence(
+                f"the snapshot's {SNAPSHOT_MANIFEST} holds {json_writer.dumps(relative)} at "
+                f"{json_writer.dumps(target)}, not the path the snapshot holds it at"
+            )
         place = snapshot_path(root, target)
         if place is None:
             raise MissingEvidence(

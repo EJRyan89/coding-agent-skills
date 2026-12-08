@@ -147,6 +147,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     # The merge shepherd's admission of a pull request whose head branch is in this repository.
     ".claude/skills/shepherd-pull-requests/scripts/shepherd_pull_requests.py",
     ".claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py",
+    f"{SKILL_CORE}/agent_configuration.py",
     f"{SKILL_CORE}/analyzer_config.py",
     f"{SKILL_CORE}/apple_double.py",
     f"{SKILL_CORE}/bounded_process.py",
@@ -967,6 +968,7 @@ class DocumentationDriftTests(unittest.TestCase):
         self.assertEqual(
             {
                 f"{SKILL}/scripts/conditions.py",
+                f"{SKILL_CORE}/agent_configuration.py",
                 f"{SKILL_CORE}/apple_double.py",
                 f"{SKILL_CORE}/atomic_file.py",
                 f"{SKILL_CORE}/bash_syntax.py",

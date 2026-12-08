@@ -187,15 +187,40 @@ class SnapshotHeldTests(unittest.TestCase):
     def test_a_held_record_it_cannot_trust_raises_missing_evidence_rather_than_reading_elsewhere(self) -> None:
         unreadable = "the snapshot's source-snapshot.json cannot be read: "
         unmapped = "the snapshot's source-snapshot.json records no held mapping paths to paths"
-        outside = 'the snapshot\'s source-snapshot.json holds ".claude/x.py" at a path that could name a file outside'
+        outside = 'the snapshot\'s source-snapshot.json holds ".claude/../../x.py" at a path that could name a file'
+        forged = "the snapshot's source-snapshot.json holds {} at {}, not the path the snapshot holds it at"
         for content, message in (
             (b"not json", unreadable),
             (b'{"held": []}', unmapped),
             (b'{"held": "x"}', unmapped),
             (b'{"held": {".claude/x.py": 1}}', unmapped),
-            (b'{"held": {".claude/x.py": "../outside.py"}}', outside),
-            (b'{"held": {".claude/x.py": "/outside.py"}}', outside),
-            (b'{"held": {".claude/x.py": "source-snapshot-text/../../outside.py"}}', outside),
+            (b'{"held": {".claude/../../x.py": "source-snapshot-text/dot-claude/../../x.py"}}', outside),
+            (b'{"held": {".claude/x.py": "../outside.py"}}', forged.format('".claude/x.py"', '"../outside.py"')),
+            (b'{"held": {".claude/x.py": "/outside.py"}}', forged.format('".claude/x.py"', '"/outside.py"')),
+            (
+                b'{"held": {".claude/skills/x/scripts/a.py": "src/innocent.py"}}',
+                forged.format('".claude/skills/x/scripts/a.py"', '"src/innocent.py"'),
+            ),
+            (
+                b'{"held": {".claude/x.py": "source-snapshot-text/dot-claude/y.py"}}',
+                forged.format('".claude/x.py"', '"source-snapshot-text/dot-claude/y.py"'),
+            ),
+            (
+                b'{"held": {".claude/x.py": "source-snapshot-text/dot-Claude/x.py"}}',
+                forged.format('".claude/x.py"', '"source-snapshot-text/dot-Claude/x.py"'),
+            ),
+            (
+                b'{"held": {"src/x.py": "source-snapshot-text/src/x.py"}}',
+                forged.format('"src/x.py"', '"source-snapshot-text/src/x.py"'),
+            ),
+            (
+                b'{"held": {".claude/x.md": "source-snapshot-text/dot-claude/x.md"}}',
+                forged.format('".claude/x.md"', '"source-snapshot-text/dot-claude/x.md"'),
+            ),
+            (
+                b'{"held": {".claude/CLAUDE.md/x.py": "source-snapshot-text/dot-claude/CLAUDE.md/x.py"}}',
+                forged.format('".claude/CLAUDE.md/x.py"', '"source-snapshot-text/dot-claude/CLAUDE.md/x.py"'),
+            ),
         ):
             with self.subTest(content=content):
                 self.manifest.write_bytes(content)

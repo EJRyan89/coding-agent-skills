@@ -26,6 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import json_writer
 import private_folder
+from agent_configuration import HELD_TEXT_FOLDER as HELD_TEXT_FOLDER
+from agent_configuration import held_code_path as held_code_path
+from agent_configuration import is_agent_instruction_path
 from device_names import is_reserved_device_name
 from diff_paths import MAX_SEGMENT_UNITS, snapshot_path, unsafe_snapshot_name
 from executable_locator import find_executable
@@ -94,31 +97,9 @@ DUPLICATION_ALLOWED = {
 ADAPTER_PROTOCOL_VERSION = 1
 # The record of what prepare wrote under a reviewer root, which lists every other file there.
 MATERIALIZATION_FILE = "materialization.json"
-# The folder at the snapshot's root that holds the text of a document whose own path a reviewer's file reader would
-# parse as that format: Claude Code's Read takes any file named .pdf for a PDF and refuses text there. No path of
-# the repository may be in it, as none may be the manifest.
-HELD_TEXT_FOLDER = "source-snapshot-text"
 # The formats whose text is held in HELD_TEXT_FOLDER, at the document's path with this suffix added, rather than at
 # the document's own path.
 HELD_BESIDE = {"pdf": ".txt"}
-# The folders a coding agent reads its configuration from, by their case-folded name: every file in one, at any depth,
-# is an `agent-instruction` exclusion, but a code file `held_code_path` holds as text in HELD_TEXT_FOLDER.
-AGENT_FOLDERS = frozenset({".agents", ".claude", ".codex", ".cursor", ".windsurf"})
-# The instruction files a coding agent loads by their case-folded name, in any folder.
-AGENT_INSTRUCTION_NAMES = frozenset(
-    {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "copilot-instructions.md", "gemini.md"}
-)
-# The folders right under a `.github` folder, at any depth, that hold Copilot's agents, instructions, prompts, and
-# skills.
-COPILOT_FOLDERS = frozenset({"agents", "instructions", "prompts", "skills"})
-# The case-folded suffixes of the code files in an agent folder the snapshot reads, held as text: none is a format a
-# coding agent loads as instructions, definitions, or settings, and none starts with `md`, so no 8.3 short name of a
-# held file ends in `.MD`.
-AGENT_FOLDER_CODE_SUFFIXES = frozenset(
-    {".py", ".pyi", ".sh", ".bash", ".ps1", ".psm1", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx"}
-)
-# How a held code file's path spells each agent folder on its way, in place of its dot: `.Claude` as `dot-Claude`.
-HELD_AGENT_FOLDER_PREFIX = "dot-"
 MAX_SOURCE_SNAPSHOT_FILES = 50_000
 MAX_SOURCE_SNAPSHOT_BYTES = 256 * 1024 * 1024
 MAX_SOURCE_FILE_BYTES = 1024 * 1024
@@ -1348,59 +1329,6 @@ def materialize_reviewer(
     return {**hashes, **suite}
 
 
-def _is_agent_instruction_path(relative: str) -> bool:
-    """Whether a path, read case-folded, is agent configuration: in an agent folder, an instruction file by its name,
-    or in one of Copilot's folders under a `.github` folder, or a Copilot instructions file there. The snapshot leaves
-    each one out as `agent-instruction`, but a code file `held_code_path` holds as text."""
-    path = PurePosixPath(relative)
-    parts = tuple(part.casefold() for part in path.parts)
-    if any(part in AGENT_FOLDERS for part in parts):
-        return True
-    if path.name.casefold() in AGENT_INSTRUCTION_NAMES:
-        return True
-    # A `.github` folder at any depth holds Copilot's agents, instructions, prompts, and skills.
-    for index, part in enumerate(parts[:-1]):
-        if part != ".github":
-            continue
-        if parts[index + 1] in COPILOT_FOLDERS:
-            return True
-        if path.name.casefold().endswith(".instructions.md"):
-            return True
-    return False
-
-
-def held_code_path(relative: str) -> str | None:
-    """Where the snapshot holds the code file at `relative`, kept in an agent-configuration folder, as inert text; or
-    None when it holds none there, and the path stays an `agent-instruction` exclusion: a path in no agent folder, a
-    file whose suffix is not in AGENT_FOLDER_CODE_SUFFIXES, or one whose held path would still name agent
-    configuration (see `_names_agent_configuration`).
-
-    The held path is `relative` in HELD_TEXT_FOLDER, which no repository path may be in, with each agent folder on
-    its way, found by its case-folded name as `_is_agent_instruction_path` finds it, spelled with
-    HELD_AGENT_FOLDER_PREFIX in place of its dot, as written otherwise: `.Claude/a.py` is held at
-    `source-snapshot-text/dot-Claude/a.py`. So no runtime that walks the snapshot finds an agent folder or an
-    instruction file in it, and the snapshot writes no folder by an agent folder's name that a Windows short name could
-    open. Two paths held at one place are settled as any name collision is (see `_claim_name`)."""
-    parts = relative.split("/")
-    if not any(part.casefold() in AGENT_FOLDERS for part in parts[:-1]):
-        return None
-    if PurePosixPath(parts[-1]).suffix.casefold() not in AGENT_FOLDER_CODE_SUFFIXES:
-        return None
-    spelled = [HELD_AGENT_FOLDER_PREFIX + part[1:] if part.casefold() in AGENT_FOLDERS else part for part in parts]
-    held = "/".join([HELD_TEXT_FOLDER, *spelled])
-    return None if _names_agent_configuration(held) else held
-
-
-def _names_agent_configuration(relative: str) -> bool:
-    """Whether a path names agent configuration in its compatibility case fold, the furthest Unicode folds it, so no
-    case, width, or compatibility form of a name gets past: an agent-instruction path by `_is_agent_instruction_path`,
-    or a segment, a folder's included, that is an instruction file's name or a Copilot instructions file's."""
-    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", relative).casefold())
-    return _is_agent_instruction_path(folded) or any(
-        part in AGENT_INSTRUCTION_NAMES or part.endswith(".instructions.md") for part in folded.split("/")
-    )
-
-
 def _require_safe_snapshot_path(root: Path, target: Path) -> None:
     """Refuse `target` unless it lies in `root` as written, with no symbolic link, junction, or other reparse point on
     its way from `root`, the root and the target included, and still lies in the resolved root once resolved. Each is
@@ -1758,7 +1686,7 @@ def _verify_fetched_files(
             or (_is_reserved_snapshot_path(relative) and relative not in held)
             or snapshot_name_key(relative) in kept
             or relative in excluded
-            or _is_agent_instruction_path(relative)
+            or is_agent_instruction_path(relative)
             or unsafe_snapshot_name(relative)
         ):
             raise RuntimeContractError(f"Source snapshot fetchable path is invalid: {relative!r}")
@@ -1778,7 +1706,7 @@ def _snapshot_file_size(tree: _SnapshotTree, relative: str, expected_hash: Any) 
     normalized = _safe_relative_path(relative, f"a key of {SOURCE_SNAPSHOT_MANIFEST}.source_hashes")
     if normalized != relative or _is_manifest_path(relative) or unsafe_snapshot_name(relative):
         raise RuntimeContractError(f"Source snapshot path is invalid: {relative!r}")
-    if _is_agent_instruction_path(relative):
+    if is_agent_instruction_path(relative):
         raise RuntimeContractError(f"Source snapshot includes an agent-instruction path: {relative}")
     READ.hex_digest(expected_hash, f"{SOURCE_SNAPSHOT_MANIFEST}.source_hashes.{relative}", 64)
     size = tree.size(relative)
@@ -1885,7 +1813,7 @@ def _entry_exclusion(
         raise RuntimeContractError(f"Repository contains reserved snapshot path: {relative}")
     if kind != "file":
         return relative, kind
-    if _is_agent_instruction_path(relative):
+    if is_agent_instruction_path(relative):
         held = held_code_path(relative)
         if held is None or unsafe_path_reason(held, room) is not None:
             return relative, "agent-instruction"
@@ -2136,10 +2064,11 @@ def _commit_members(
 
     With `upfront`, the snapshot is lazy: only the changed paths and those it accepts are read, and every other path
     the snapshot would keep by its name, kind, and size goes into `fetchable` with its blob id, at its held path for a
-    code file kept in an agent folder, which `documents` records, before the first blob is yielded. Whether such a
-    blob is binary is decided when it is fetched, so the names a case-insensitive file system would merge are judged
-    among all of them here, each by the path it would be written at and each later spelling a `name-collision` (see
-    `_claim_name`); a changed document's text is judged against them too.
+    code file kept in an agent folder, which `documents` records. Whether such a blob is binary is decided when it is
+    fetched, so the names a case-insensitive file system would merge are judged among all of them first, each by the
+    path it would be written at and each later spelling a `name-collision` (see `_claim_name`); each path set aside
+    is then claimed where git lists it, among the files read, so a changed document's text held beside it keeps the
+    same place against it as in a snapshot written whole.
 
     A changed file over the size limit that `probed` accepts has only its first BINARY_PROBE_BYTES read, through
     `prefix_reader`, and is `binary` when they are (see `_size_limit_reason`).
@@ -2169,11 +2098,17 @@ def _commit_members(
             yield relative, reason
     written: dict[str, str] = {}
     documents = documents or _Documents(changed_paths, room)
+    later: dict[str, str] = fetchable if fetchable is not None else {}
+    planned = [(relative, blob, size, False) for relative, blob, size in pending]
     if upfront is not None and fetchable is not None:
-        pending = yield from _set_aside_fetchable(pending, upfront, fetchable, written, documents)
-    blobs = iter(blob_reader(checkout, [blob for _, blob, _ in pending]))
+        planned = yield from _set_aside_fetchable(pending, upfront, documents)
+    blobs = iter(blob_reader(checkout, [blob for _, blob, _, fetched in planned if not fetched]))
     try:
-        for relative, _, length in pending:
+        for relative, blob, length, fetched in planned:
+            if fetched:
+                if not _fetch_later(relative, blob, later, written, documents):
+                    yield relative, NAME_COLLISION
+                continue
             content = next(blobs, None)
             if content is None:
                 raise RuntimeContractError("git cat-file returned fewer blobs than the commit's tree lists")
@@ -2187,31 +2122,36 @@ def _commit_members(
 
 
 def _set_aside_fetchable(
-    pending: list[tuple[str, str, int]],
-    upfront: Callable[[str], bool],
-    fetchable: dict[str, str],
-    written: dict[str, str],
-    documents: _Documents,
-) -> Generator[SnapshotMember, None, list[tuple[str, str, int]]]:
+    pending: list[tuple[str, str, int]], upfront: Callable[[str], bool], documents: _Documents
+) -> Generator[SnapshotMember, None, list[tuple[str, str, int, bool]]]:
     """A lazy snapshot's split of the paths it keeps: yields each that a case-insensitive file system would merge with
-    one before it, by the path it would be written at, as a `name-collision`; puts each unchanged path `upfront` does
-    not accept into `fetchable` with its blob id, at its held path for a code file kept in an agent folder, which
-    `documents` records, and claims it in `written`, so a changed document's text is judged against it; and returns the
-    rest, to read now."""
+    one before it, by the path it would be written at, as a `name-collision`, and returns the rest in git's order, each
+    marked True when it is an unchanged path `upfront` does not accept, to fetch later (see `_fetch_later`), or False
+    to read now."""
     names: dict[str, str] = {}
-    later: list[tuple[str, str, int]] = []
+    kept: list[tuple[str, str, int, bool]] = []
     for relative, blob, size in pending:
-        target = held_code_path(relative) or relative
-        if not _claim_name(target, names):
+        if not _claim_name(held_code_path(relative) or relative, names):
             yield relative, NAME_COLLISION
-        elif relative in documents.changed or upfront(relative):
-            later.append((relative, blob, size))
         else:
-            fetchable[target] = blob
-            _claim_name(target, written)
-            if target != relative:
-                documents.held[relative] = target
-    return later
+            kept.append((relative, blob, size, relative not in documents.changed and not upfront(relative)))
+    return kept
+
+
+def _fetch_later(
+    relative: str, blob: str, fetchable: dict[str, str], written: dict[str, str], documents: _Documents
+) -> bool:
+    """Claim a path a lazy snapshot sets aside in `written`, by the path it would be written at, and list it in
+    `fetchable` with its blob id, at its held path for a code file kept in an agent folder, which `documents` records;
+    or return False, listing nothing, when a changed document's text git lists before it was claimed at a path a
+    case-insensitive file system would merge with it (see `_claim_name`), as a snapshot written whole leaves it out."""
+    target = held_code_path(relative) or relative
+    if not _claim_name(target, written):
+        return False
+    fetchable[target] = blob
+    if target != relative:
+        documents.held[relative] = target
+    return True
 
 
 def _tarball_members(

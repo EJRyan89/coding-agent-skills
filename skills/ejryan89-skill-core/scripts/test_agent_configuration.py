@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from agent_configuration import held_code_path, is_agent_instruction_path, names_agent_configuration
+
+
+@pytest.mark.parametrize(
+    ("expected", "relative"),
+    [
+        (True, ".claude/settings.json"),
+        (True, "deep/.Codex/config.toml"),
+        (True, ".cursor/rules/x.py"),
+        (True, "docs/CLAUDE.md"),
+        (True, "Agents.Override.md"),
+        (True, "nested/.github/skills/x/SKILL.md"),
+        (True, ".github/Instructions/x.md"),
+        (True, ".github/x/style.instructions.md"),
+        (False, "src/app.py"),
+        (False, ".github/workflows/ci.yml"),
+        (False, "dot-claude/x.py"),
+        (False, "claude/x.py"),
+    ],
+)
+def test_a_path_is_agent_configuration_by_its_case_folded_folders_and_name(expected: bool, relative: str) -> None:
+    assert is_agent_instruction_path(relative) is expected
+
+
+@pytest.mark.parametrize(
+    ("relative", "held"),
+    [
+        (".claude/scripts/tool.py", "source-snapshot-text/dot-claude/scripts/tool.py"),
+        ("a/.Agents/b/.windsurf/c.TSX", "source-snapshot-text/a/dot-Agents/b/dot-windsurf/c.TSX"),
+        # A file named as an agent folder keeps its name: only a folder on the way is spelled otherwise.
+        (".codex/.cursor.sh", "source-snapshot-text/dot-codex/.cursor.sh"),
+    ],
+)
+def test_a_code_file_in_an_agent_folder_is_held_with_each_agent_folder_spelled_dot(relative: str, held: str) -> None:
+    assert held_code_path(relative) == held
+    assert not names_agent_configuration(held)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "src/tool.py",
+        ".claude/settings.json",
+        ".claude/skills/x/SKILL.md",
+        ".claude/x.pyc",
+        ".claude/noext",
+        # Its held path would still name an instruction file, in a case or compatibility form.
+        ".claude/CLAUDE.md/x.py",
+        ".claude/\uff23\uff2c\uff21\uff35\uff24\uff25.md/x.py",
+        ".claude/a.instructions.md/x.py",
+        ".claude/.github/skills/x.py",
+    ],
+)
+def test_a_path_held_nowhere_stays_agent_configuration(relative: str) -> None:
+    assert held_code_path(relative) is None
+
+
+@pytest.mark.parametrize(
+    ("expected", "relative"),
+    [
+        (True, "x/\uff0eclaude/y.py"),
+        (True, "x/\u216d\u216c\uff21\uff35\uff24\uff25.md"),
+        (True, "folder.instructions.md/x.py"),
+        (False, "source-snapshot-text/dot-claude/x.py"),
+    ],
+)
+def test_a_name_in_any_case_width_or_compatibility_form_names_agent_configuration(
+    expected: bool, relative: str
+) -> None:
+    assert names_agent_configuration(relative) is expected

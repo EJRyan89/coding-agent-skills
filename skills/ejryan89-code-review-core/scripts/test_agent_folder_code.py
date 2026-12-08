@@ -207,6 +207,29 @@ class AgentFolderCodeTests(AdversarialFixture):
                 self.assertEqual({document: "name-collision"}, metadata["excluded_paths"])
                 self.assertNotIn("extracted", metadata)
 
+    def test_a_document_s_text_git_lists_before_a_held_code_file_on_one_path_keeps_it_on_either_route(self) -> None:
+        # Git lists `Z/...` before `z/...`, so the text of the changed `Z/dot-claude/a.py/b.pdf` claims its folder
+        # before the unchanged `z/.claude/a.py` claims its held path, which a case-insensitive file system merges with
+        # that folder; a lazy snapshot, which sets the unchanged file aside to fetch, keeps git's order too.
+        document, code = "Z/dot-claude/a.py/b.pdf", "z/.claude/a.py"
+        self.pull_request(files({code: b"A = 1\n", document: b"%PDF-1.7 fixture\n"}))
+        for upfront in (None, lambda _path: False):
+            with self.subTest(lazy=upfront is not None):
+                destination = self.root / f"snapshot-{upfront is None}"
+                with mock.patch.object(review_runtime, "extract", return_value=b"[p1 l1] text\n"):
+                    metadata = materialize_source_snapshot(
+                        self.checkout,
+                        REPOSITORY,
+                        self.github.head,
+                        destination,
+                        changed_paths=[document],
+                        upfront=upfront,
+                    )
+                self.assertEqual({document: "pdf"}, metadata["extracted"])
+                self.assertEqual({code: "name-collision"}, metadata["excluded_paths"])
+                self.assertNotIn("held", metadata)
+                self.assertNotIn("source-snapshot-text/z/dot-claude/a.py", metadata.get("fetchable", {}))
+
     def test_a_held_path_the_snapshot_root_leaves_no_room_for_stays_an_agent_instruction(self) -> None:
         code = ".claude/" + "s" * 40 + ".py"
         self.pull_request(files({code: b"A = 1\n"}))
