@@ -13,6 +13,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, override
+from unittest import mock
 
 import pytest
 
@@ -25,12 +26,14 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 import conditions
 import doc_passages
 import module_closure
+import review_reviewer_setup
 import review_specialists
 import untested_functions
 from git_client import GitClient
 from markdown_sections import markdown_section
+from review_run import Services
 from review_runtime import configured_exclusion, declared_reviewer_files, glob_matcher, validate_adapter_manifest
-from review_specialists import INPUTS, route, uncovered
+from review_specialists import INPUTS, route, split_unified_diff, uncovered
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 SKILL = ".claude/skills/review-repository"
@@ -457,6 +460,63 @@ def reached(paths: list[str]) -> dict[str, set[str]]:
     return found
 
 
+# A script every code route reads, trust-boundary's and sibling-spellings' among them, and a document beside it.
+SIZED_SCRIPT = f"{PIPELINE_SCRIPTS}/review_dispatch.py"
+SIZED_DOCUMENT = "docs/design.md"
+
+
+def sized_change(added: int) -> str:
+    """A pull request's diff that adds this many lines to SIZED_SCRIPT and one to SIZED_DOCUMENT, as git writes it."""
+    return (
+        f"diff --git a/{SIZED_SCRIPT} b/{SIZED_SCRIPT}\nindex 1111111..2222222 100644\n--- a/{SIZED_SCRIPT}\n"
+        f"+++ b/{SIZED_SCRIPT}\n@@ -10,0 +11,{added} @@\n"
+        + "".join(f"+VALUE_{number} = {number}\n" for number in range(added))
+        + f"diff --git a/{SIZED_DOCUMENT} b/{SIZED_DOCUMENT}\nindex 3333333..4444444 100644\n--- a/{SIZED_DOCUMENT}\n"
+        f"+++ b/{SIZED_DOCUMENT}\n@@ -1,0 +2 @@\n+A line.\n"
+    )
+
+
+def validated_routes(added: int, reviewer_effort: str | None = "medium") -> list[str]:
+    """The ROUTE lines validate-reviewer prints for a fix adding this many lines to one script, under this configured
+    reviewer_effort, through the function it prints them from, with this manifest and every condition open."""
+    diff, unsafe = split_unified_diff(sized_change(added))
+    assert not unsafe, unsafe
+    with tempfile.TemporaryDirectory() as temporary:
+        routing = review_reviewer_setup._Routing(
+            checkout=REPOSITORY,
+            repository="EJRyan89/coding-agent-skills",
+            head="2" * 40,
+            reviewer_root=REPOSITORY,
+            scratch=Path(temporary),
+            target=0,
+            diff_file=Path(temporary) / "diff.patch",
+            services=Services(),
+            exclude=[],
+            default_effort=reviewer_effort,
+            default_model=None,
+            title="fix(code-review-core): a sized change",
+            diff=diff,
+            omitted={},
+        )
+        with mock.patch.object(review_reviewer_setup, "_route_condition", return_value=True):
+            lines = review_reviewer_setup._routing_lines(MANIFEST, list(diff), {}, routing)
+    return [line for line in lines if line.startswith(("ROUTE ", "NOTE "))]
+
+
+def sized_routes(effort: str) -> list[str]:
+    """The ROUTE lines expected for sized_change, every route at this effort."""
+    return [
+        f"ROUTE skill-scripts files=1 effort={effort}",
+        f"ROUTE trust-boundary files=1 effort={effort}",
+        f"ROUTE documentation files=1 effort={effort}",
+        f"ROUTE documentation-drift files=1 effort={effort}",
+        f"ROUTE untested-changes files=1 effort={effort}",
+        f"ROUTE sibling-search files=1 effort={effort}",
+        f"ROUTE sibling-spellings files=1 effort={effort}",
+        f"ROUTE workflow-token files=2 effort={effort}",
+    ]
+
+
 class ManifestTests(unittest.TestCase):
     def test_every_file_the_manifest_declares_is_in_the_repository(self) -> None:
         files = set(tracked_files())
@@ -471,6 +531,24 @@ class ManifestTests(unittest.TestCase):
             ["trust-boundary", "untested-changes", "sibling-search", "sibling-spellings"],
             [item["id"] for item in MANIFEST["specialists"] if item.get("reads_source")],
         )
+
+    def test_no_route_sets_an_effort_or_a_size_effort(self) -> None:
+        # Every route runs at the configuration's reviewer_effort whatever the change's size: no review record yet
+        # compares efforts, and this repository pins no subagent effort without such a comparison of real runs.
+        self.assertEqual(
+            {},
+            {
+                item["id"]: {key: item[key] for key in ("effort", "size_effort") if item.get(key) is not None}
+                for item in MANIFEST["specialists"]
+                if item.get("effort") is not None or item.get("size_effort") is not None
+            },
+        )
+
+    def test_validate_reviewer_routes_a_large_change_at_the_configured_effort_on_every_route(self) -> None:
+        # A fix adding two thousand lines to one script reaches every code route, each at reviewer_effort as given.
+        for configured in ("medium", "high"):
+            with self.subTest(reviewer_effort=configured):
+                self.assertEqual(sized_routes(configured), validated_routes(2000, configured))
 
     def test_the_upgrade_notes_route_reads_the_body_by_the_input_every_prompt_names_and_no_condition_decides_it(
         self,
