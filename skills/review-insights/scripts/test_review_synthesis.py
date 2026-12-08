@@ -1439,6 +1439,38 @@ class StageTests(unittest.TestCase):
                 rs.previous_period(set_root, date(2026, 1, 1), load)
             self.assertEqual(str(path), raised.exception.filename)
 
+    def test_a_period_ending_on_the_start_day_is_no_previous_period(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        set_root = Path(temporary.name)
+        for name in ("2025-12-20--2026-01-01", "2025-12-01--2025-12-31"):
+            (set_root / name).mkdir()
+            (set_root / name / "insights.json").write_text("{}", encoding="utf-8")
+
+        def load(path: Path) -> dict[str, Any]:
+            start, end = path.parent.name.split("--")
+            return {
+                "start_date": start,
+                "end_date": end,
+                "category_counts": {},
+                "synthesis": None,
+                "recommendations": [],
+            }
+
+        found = rs.previous_period(set_root, date(2026, 1, 1), load)
+        self.assertEqual("2025-12-31", found[1]["end"] if found else None)
+        (set_root / "2025-12-01--2025-12-31" / "insights.json").unlink()
+        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+
+    def test_the_latest_period_is_the_one_ending_last_not_the_one_starting_last(self) -> None:
+        ends_last = rs.Period(date(2026, 1, 1), date(2026, 1, 31), Path("a"))
+        starts_last = rs.Period(date(2026, 1, 15), date(2026, 1, 20), Path("b"))
+        ties_later_start = rs.Period(date(2026, 1, 10), date(2026, 1, 31), Path("c"))
+        self.assertEqual(ends_last, rs.latest([starts_last, ends_last]))
+        self.assertEqual(ends_last, rs.latest([ends_last, starts_last]))
+        self.assertEqual(ties_later_start, rs.latest([ties_later_start, starts_last, ends_last]))
+        self.assertIsNone(rs.latest([]))
+
     def test_a_folder_whose_name_is_no_period_the_report_writes_is_passed_over(self) -> None:
         # The report names a period's folder by its start and end in ASCII ISO dates; a folder named otherwise, by
         # digits that are not ASCII, a date that does not exist, or an end before its start, is no earlier report.
