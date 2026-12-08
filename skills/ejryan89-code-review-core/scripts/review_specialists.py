@@ -826,7 +826,7 @@ def specialist_rules(inputs: Sequence[str]) -> str:
 - Wherever your instructions read a repository guideline, convention, or agent document,
   read that repository-relative path under TRUSTED_ROOT.
 - Wherever your instructions read a source file, read that repository-relative path under
-  SOURCE_ROOT, and use SOURCE_ROOT for any path-existence check.{source_rule}{checkout_rule}{condition_rule}
+  SOURCE_ROOT, and use SOURCE_ROOT for any path-existence check.{source_rule}{reads_rule}{checkout_rule}{condition_rule}
 """
         + "\n".join(
             [
@@ -860,6 +860,12 @@ Scope rules (violating them invalidates your result):
     )
 
 
+def holds_source_read(role: Mapping[str, Any]) -> bool:
+    """Whether a planned role is held to a source read: its manifest sets `reads_source` and it reviews files, since a
+    role that only gives dispositions reviews nothing new, as the report's note leaves it out."""
+    return bool(role.get("reads_source")) and not role["dispositions_only"]
+
+
 def specialist_inputs_block(values: dict[str, Any], inputs: Sequence[str]) -> str:
     """A specialist's `Inputs` block, INPUTS filled with `values`, without the line of each pull-request text not in
     `inputs`, so a role is never told where a text it is not given lies."""
@@ -884,6 +890,16 @@ SOURCE_RULE = """
   Put the path or pattern between the single quotes as it is, on one line, writing each
   single quote in it as '"'"'. Claude Code asks before running a command in which a $
   stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$]."""
+
+# The rule a role its reviewer manifest holds to a source read (`reads_source`) is given, and no other role: check and
+# finalize refuse such a role's result when its attempt read no file of the source snapshot, where the guard counts
+# reads.
+READS_SOURCE_RULE = """
+- Your instructions read files under SOURCE_ROOT before they conclude, so read there each
+  file they name, and never state that code is tested, guarded, or fails closed from
+  DIFF_FILE's hunks alone. Where the reviewer guard counts your reads, a result from a review
+  that read no file under SOURCE_ROOT is refused, and the role is run again once before its
+  review fails."""
 
 CHECKOUT_RULE = """
 - Never read anything under {checkout}. It is a local working copy, possibly on another
@@ -1276,6 +1292,7 @@ def render_prompt(
             ),
             specialist_rules(given).format(
                 source_rule=_source_rule(source_commands),
+                reads_rule=READS_SOURCE_RULE if holds_source_read(role) else "",
                 checkout_rule=CHECKOUT_RULE.format(checkout=local_checkout) if local_checkout else "",
                 condition_rule=condition_rule,
                 body_state=body_state,
@@ -1810,6 +1827,7 @@ def _specialist_roles(
                 "model": model,
                 "effort": specialist.get("effort"),
                 **({"size_effort": raised} if raised else {}),
+                **({"reads_source": True} if specialist.get("reads_source") else {}),
                 # Only a specialist whose manifest names its texts; every other role is given the default ones.
                 **({"inputs": specialist["inputs"]} if "inputs" in specialist else {}),
             }

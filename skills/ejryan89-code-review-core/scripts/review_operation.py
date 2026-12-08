@@ -326,8 +326,8 @@ def check_archive_base(base: object, current: int | None, ledger: list[LedgerEnt
 @dataclasses.dataclass(frozen=True)
 class ReportInputs:
     """What a review's report shows beyond its record: the names its Reviewers table gives models, the flag store's
-    flags, and the changed lines above which it notes a reviewer that read and searched no source, or None for no
-    such note."""
+    flags, and the changed lines above which it notes a reviewer that read no source file, whatever it searched, or
+    None for no such note."""
 
     model_names: dict[str, str] | None = None
     flags: list[dict[str, Any]] = dataclasses.field(default_factory=list)

@@ -935,6 +935,7 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "title_types": ["fix"],
                 "inputs": ["description", "closing-issues"],
                 "size_effort": {"added_lines": 400, "new_file_lines": 150, "effort": "xhigh"},
+                "reads_source": True,
             },
         ],
         "conditions": {
@@ -961,6 +962,8 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     del plain["specialists"][1]["title_types"], plain["specialists"][1]["inputs"]
     # A specialist that reviews every change at one effort.
     del plain["specialists"][1]["size_effort"]
+    # A specialist that may conclude from the diff alone.
+    del plain["specialists"][1]["reads_source"]
     return entrypoint, [specialists, plain]
 
 

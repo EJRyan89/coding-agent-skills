@@ -100,3 +100,12 @@ def snapshot_paths(root: Path) -> frozenset[str]:
     for optional in (SNAPSHOT_EXTRACTED, SNAPSHOT_HELD):
         READ.json_object(metadata.get(optional, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{optional}")
     return frozenset({*hashes, *fetchable})
+
+
+def excluded_snapshot_paths(root: Path) -> frozenset[str]:
+    """The paths the snapshot at `root` leaves out, spelled as its manifest records them, for `check` to tell a role
+    none of whose files the snapshot holds. The manifest is read as `snapshot_paths` reads it, and raises
+    RuntimeContractError the same way."""
+    metadata, _ = _read_snapshot_metadata(root)
+    _, excluded, _ = _snapshot_maps(metadata)
+    return frozenset(excluded)

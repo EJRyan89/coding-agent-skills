@@ -314,6 +314,23 @@ class ManifestTests(unittest.TestCase):
         ):
             validate_adapter_manifest(sharing("yes"))
 
+    def test_reads_source_is_a_boolean_kept_only_when_true(self) -> None:
+        def reading(value: object) -> dict[str, Any]:
+            given = manifest()
+            given["specialists"][2]["reads_source"] = value
+            return given
+
+        self.assertIs(True, validate_adapter_manifest(reading(True))["specialists"][2]["reads_source"])
+        for value in (False, None):
+            with self.subTest(value=value):
+                self.assertNotIn("reads_source", validate_adapter_manifest(reading(value))["specialists"][2])
+        self.assertNotIn("reads_source", validate_adapter_manifest(manifest())["specialists"][2], "absent is false")
+        with self.assertRaisesRegex(
+            RuntimeContractError,
+            re.escape("specialists-manifest.specialists[2].reads_source must be a boolean or null, found integer 1"),
+        ):
+            validate_adapter_manifest(reading(1))
+
     def test_size_effort_is_kept_only_when_given_and_a_malformed_one_is_refused(self) -> None:
         # A size effort names the effort to use above a threshold on added lines, on the longest new file, or
         # both. It is refused when it sets neither, names an unknown field or effort, or would not raise the
@@ -1815,6 +1832,45 @@ class SymbolicLinkPromptTests(unittest.TestCase):
                     role, request={**request, "coverage": coverage}, work=Path("C:/work"), trusted_root=None, prior=[]
                 )
                 self.assertNotIn("SOURCE_ROOT lacks", complete)
+
+    def test_only_a_role_whose_manifest_requires_a_source_read_is_told_it(self) -> None:
+        # Literal: the rule a role held to a source read (reads_source) is given, words joined by single spaces.
+        rule = (
+            "- Your instructions read files under SOURCE_ROOT before they conclude, so read there each file they "
+            "name, and never state that code is tested, guarded, or fails closed from DIFF_FILE's hunks alone. "
+            "Where the reviewer guard counts your reads, a result from a review that read no file under "
+            "SOURCE_ROOT is refused, and the role is run again once before its review fails."
+        )
+        role = {
+            "id": "python-review",
+            "profile": "review/python.md",
+            "files": ["app/service.py"],
+            "dispositions_only": False,
+            "result_file": "C:/work/result.json",
+        }
+        request = {
+            "repository": "example/one",
+            "mode": "initial",
+            "pull_request": {},
+            "source_snapshot": {"root": "C:/source"},
+            "coverage": {"unavailable_sources": []},
+        }
+
+        def prompt(**settings: Any) -> str:
+            rendered = rs.render_prompt(
+                {**role, **settings}, request=request, work=Path("C:/work"), trusted_root=None, prior=[]
+            )
+            return " ".join(rendered.split())
+
+        self.assertIn(rule, prompt(reads_source=True))
+        unheld = prompt()
+        self.assertNotIn("Where the reviewer guard counts your reads", unheld)
+        self.assertEqual(unheld, prompt(reads_source=False), "an undeclared role's prompt is unchanged")
+        self.assertNotIn(
+            "Where the reviewer guard counts your reads",
+            prompt(reads_source=True, dispositions_only=True),
+            "a role that only gives dispositions reviews nothing new, so it is not held",
+        )
 
 
 class AnalyzerRuleTests(unittest.TestCase):

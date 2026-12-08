@@ -2901,9 +2901,18 @@ class Pipeline:
         plan = run / "work" / "plan.json"
         planned = json.loads(plan.read_text(encoding="utf-8"))["roles"] if plan.is_file() else []
         files = {role["id"]: set(role["files"]) for role in planned}
+        # A reviewer held to a source read reads its files under SOURCE_ROOT, each where the snapshot holds it, and the
+        # guard logs each read as the snapshot spells it.
+        held = {role["id"] for role in planned if review_specialists.holds_source_read(role)}
+        snapshot = json.loads((run / "source" / "source-snapshot.json").read_text(encoding="utf-8")) if held else {}
+        placed = snapshot.get("held", {})
         for role in review_run.load_run(run)["roles"]:
             if guarded:
-                review_guard.read_log(run, role["id"]).touch()
+                reads = [placed.get(path, path) for path in sorted(files[role["id"]])] if role["id"] in held else []
+                review_guard.read_log(run, role["id"]).write_text(
+                    "".join(f"{json.dumps(path)}\n" for path in reads if path in snapshot["source_hashes"]),
+                    encoding="utf-8",
+                )
             result = stub_result(spec, prior_severities(prepare))
             if role["id"] in files:
                 result["findings"] = [item for item in result["findings"] if item["path"] in files[role["id"]]]

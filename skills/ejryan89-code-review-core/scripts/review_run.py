@@ -186,6 +186,12 @@ class RunState(TypedDict):
     source_repository: NotRequired[str | None]
     snapshot_stamp: NotRequired[str | None]
     reads: NotRequired[dict[str, ReadCount]]
+    # Each role set aside since check last counted its read log, with the lines the log held then: what attempts set
+    # aside read, which never counts toward the source read its retry is held to.
+    read_marks: NotRequired[dict[str, int]]
+    # Each role its reviewer manifest holds to a source read, with the files of the source snapshot the attempt check
+    # judged read; a role set aside has none, so its retry is judged by its own reads.
+    source_reads: NotRequired[dict[str, int]]
     notes: list[str]
     patches: dict[str, dict[str, Any]]
     scope: Scope | None
@@ -397,8 +403,7 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["source_repository"] = READ.optional(READ.string, state["source_repository"], "run.source_repository")
     if "snapshot_stamp" in state:
         read["snapshot_stamp"] = READ.optional(READ.string, state["snapshot_stamp"], "run.snapshot_stamp")
-    if "reads" in state:
-        read["reads"] = _by_role(state["reads"], "run.reads", identities, _read_count)
+    _read_reads(state, read, identities)
     if "archive_base" in state:
         read["archive_base"] = READ.json_object(state["archive_base"], "run.archive_base")
     if "documents" in state:
@@ -417,6 +422,18 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["language_guidance"] = _object_of(
             state["language_guidance"], "run.language_guidance", lambda value, path: READ.string(value, path)
         )
+
+
+def _read_reads(state: dict[str, Any], read: RunState, identities: set[str]) -> None:
+    """Add to `read` the read counts, the marks of attempts set aside, and the source reads check recorded, each once
+    it is there: a run prepared before reads were counted has none of them, and one no check set aside or held has no
+    marks or source reads."""
+    if "reads" in state:
+        read["reads"] = _by_role(state["reads"], "run.reads", identities, _read_count)
+    if "read_marks" in state:
+        read["read_marks"] = _by_role(state["read_marks"], "run.read_marks", identities, _attempt_count)
+    if "source_reads" in state:
+        read["source_reads"] = _by_role(state["source_reads"], "run.source_reads", identities, _attempt_count)
 
 
 def _read_adapter(value: object, path: str) -> dict[str, Any]:
@@ -491,6 +508,7 @@ def _by_role[T](
 
 
 def _attempt_count(value: object, path: str) -> int:
+    """A count of a role's attempts, its read log's lines, or the files it read: a whole number, never negative."""
     return READ.integer(value, path, minimum=0)
 
 
