@@ -21,7 +21,10 @@ analyzer recommendation covers the findings reviewers said one diagnostic analyz
 analyzer the repository already has but does not enforce (available), a rule in an established analyzer it does not
 use (known), or a pattern no rule covers yet (custom-candidate). Analyzer recommendations are ranked in that order,
 because enforcing a rule the repository already has is the cheapest way to stop a recurring finding. A finding with
-analyzer coverage belongs to its category recommendation and to its analyzer recommendation.
+analyzer coverage belongs to its category recommendation and to its analyzer recommendation. An available or known
+rule is one recommendation by its rule ID, whatever coverage and tool its findings named, shown under the cheapest
+coverage they gave and the tool most of those named, with its findings counted by coverage and tool; a custom-candidate
+is one by its tool and pattern.
 
 A finding is counted once across the reviews that carry it, by its ledger entry: a finding a review linked as a
 repeat counts with the finding it repeats, from the earliest review in range that carries either.
@@ -134,8 +137,11 @@ from typed_fields import FieldError
 # Version 8 adds next_recommendation_number, the first REC- number the report has never given, so a subject a
 # regeneration drops never has its ID given to another; an earlier report gains the number after every ID it holds.
 # Version 9 adds the report's signals; an earlier report has none until it is regenerated.
-SCHEMA_VERSION = 9
-READABLE_SCHEMA_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9}
+# Version 10 groups the analyzer recommendations of an `available` or `known` rule by its rule ID alone and adds
+# each analyzer recommendation's tools, its findings counted by coverage and tool; an earlier one counts all of its
+# findings under its own coverage and tool, and a regeneration folds the earlier recommendations of one rule into one.
+SCHEMA_VERSION = 10
+READABLE_SCHEMA_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 UNKNOWN_MODEL = "unknown"
 # The reads outside the checkout whose guidance review_guidance reads through a tree reader, each with why: none reads a
 # file of a repository the skill examines. The code-review pipeline's own store, never a checkout under review, is read
@@ -475,13 +481,55 @@ def reviewer_breakdown(
 
 
 def subject_key(item: dict[str, Any]) -> tuple[str, ...]:
-    """What a recommendation is about, so a regenerated report keeps its ID, decision, and history. Analyzer names
-    are matched without regard to case, as reviewers are."""
+    """What a recommendation is about, so a regenerated report keeps its ID, decision, and history. An `available` or
+    `known` analyzer rule is its rule ID alone, whatever coverage or tool its findings named, so one rule is one
+    decision; a custom-candidate is its tool and pattern, since the pattern is a name a reviewer gave it, not a rule
+    ID, and the same name under two tools is two proposals. Analyzer names are matched without regard to case, as
+    reviewers are."""
     if item.get("kind", "category") == "category":
         return ("category", item["category"])
     if item["kind"] == "synthesized":
         return ("synthesized", item["title"].casefold())
-    return ("analyzer", item["coverage"], item["tool"].casefold(), item["rule"].casefold())
+    if item["coverage"] == "custom-candidate":
+        return ("analyzer", "custom-candidate", item["tool"].casefold(), item["rule"].casefold())
+    return ("analyzer", "rule", item["rule"].casefold())
+
+
+def printed_subject(item: dict[str, Any]) -> tuple[str, ...]:
+    """A recommendation's subject as its lines name it, which a decision must name: an analyzer recommendation's
+    coverage, tool, and rule, though its rule alone is what it is about (see subject_key), so a regeneration that moved
+    the tool or coverage it is shown under asks for the report again."""
+    if item.get("kind") == "analyzer":
+        return ("analyzer", item["coverage"], item["tool"].casefold(), item["rule"].casefold())
+    return subject_key(item)
+
+
+def carried(items: Iterable[dict[str, Any]]) -> dict[tuple[str, ...], dict[str, Any]]:
+    """An earlier report's recommendations by subject, for a regeneration to carry. Recommendations that are now one
+    subject, as a report written before rules were grouped holds one rule under several tools, are folded into one:
+    the lowest ID, the decision they all had or else `deferred`, so it is asked again, and every decision either
+    recorded, oldest first. An ID folded away is never given again (see next_rec_number)."""
+    subjects: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    for item in items:
+        subjects.setdefault(subject_key(item), []).append(item)
+    folded = {}
+    for key, group in subjects.items():
+        if len(group) == 1:
+            folded[key] = group[0]
+            continue
+        numbers = [_rec_number(item) for item in group]
+        first = group[numbers.index(min(numbers, key=lambda number: (number is None, number or 0)))]
+        decisions = {item["decision"] for item in group}
+        # Every decision time is the UTC clock's isoformat, so its text sorts as its time does.
+        history = sorted(
+            (entry for item in group for entry in item["decision_history"]), key=lambda entry: entry["decided_at"]
+        )
+        folded[key] = {
+            **first,
+            "decision": decisions.pop() if len(decisions) == 1 else "deferred",
+            "decision_history": history,
+        }
+    return folded
 
 
 def describe(item: dict[str, Any]) -> str:
@@ -532,12 +580,52 @@ def _evidence(record: ReviewRecord, finding: Finding) -> dict[str, Any]:
     }
 
 
+def _rec_number(item: dict[str, Any]) -> int | None:
+    """A recommendation's `REC-` number, or None for an ID of another form."""
+    refused = InsightError(f"a recommendation ID's number is not at most {whole_number.DIGIT_LIMIT} ASCII digits")
+    match = REC_ID.fullmatch(str(item.get("id", "")))
+    return whole_number.read(match.group(1), refused) if match else None
+
+
 def next_rec_number(items: Iterable[dict[str, Any]]) -> int:
     """The first `REC-` number after every one these recommendations use, so no ID is ever given twice."""
-    refused = InsightError(f"a recommendation ID's number is not at most {whole_number.DIGIT_LIMIT} ASCII digits")
-    found = (REC_ID.fullmatch(str(item.get("id", ""))) for item in items)
-    used = [whole_number.read(match.group(1), refused) for match in found if match]
+    used = [number for number in map(_rec_number, items) if number is not None]
     return max(used, default=0) + 1
+
+
+@dataclass
+class AnalyzerTools:
+    """The coverages and tools one analyzer rule's findings named, each by its first spelling in review order with how
+    many findings named it, and the rule by its first spelling, so a report reads the same when regenerated."""
+
+    rule: str
+    # Each coverage and casefolded tool's spelling, how many findings named it, and its place in review order.
+    counts: dict[tuple[str, str], tuple[str, int, int]] = field(default_factory=dict)
+
+    def add(self, analyzer: Analyzer) -> None:
+        key = (analyzer["coverage"], analyzer["tool"].casefold())
+        spelling, count, place = self.counts.get(key, (analyzer["tool"], 0, len(self.counts)))
+        self.counts[key] = (spelling, count + 1, place)
+
+    def headline(self) -> tuple[str, str]:
+        """The coverage and tool the recommendation is shown under: the cheapest coverage any finding gave, since one
+        said the repository already has the rule, and the tool most of those findings named, ties to the first named.
+        """
+        coverage = min((key[0] for key in self.counts), key=ANALYZER_COVERAGES.index)
+        spelling, _, _ = min(
+            (value for key, value in self.counts.items() if key[0] == coverage), key=lambda value: (-value[1], value[2])
+        )
+        return coverage, spelling
+
+    def rows(self) -> list[dict[str, Any]]:
+        """Its findings counted by coverage and tool: cheapest coverage first, then most findings, then by tool."""
+        ordered = sorted(
+            self.counts.items(), key=lambda item: (ANALYZER_COVERAGES.index(item[0][0]), -item[1][1], item[0][1])
+        )
+        return [
+            {"coverage": coverage, "tool": spelling, "findings": count}
+            for (coverage, _), (spelling, count, _) in ordered
+        ]
 
 
 def counted_pairs(records: list[tuple[Path, ReviewRecord]], ledgers: Ledgers) -> list[Pair]:
@@ -570,17 +658,16 @@ def analyze(
     category_counts: Counter[str] = Counter()
     severity_counts: Counter[str] = Counter()
     groups: dict[tuple[str, ...], list[Pair]] = {}
-    spellings: dict[tuple[str, ...], Analyzer] = {}
+    rules: dict[tuple[str, ...], AnalyzerTools] = {}
     for record, finding, entry in counted_pairs(records, ledgers):
         category_counts[finding["category"]] += 1
         severity_counts[finding["severity"]] += 1
         groups.setdefault(("category", finding["category"]), []).append((record, finding, entry))
         analyzer = finding.get("analyzer")
         if analyzer is not None and valid_analyzer(analyzer):
-            # The first spelling in review order names the rule, so a report reads the same when regenerated.
             key = subject_key({"kind": "analyzer", **analyzer})
             groups.setdefault(key, []).append((record, finding, entry))
-            spellings.setdefault(key, analyzer)
+            rules.setdefault(key, AnalyzerTools(analyzer["rule"])).add(analyzer)
     linked = flags_by_entry(flags or [], ledgers)
     flagged = set(linked)
     earlier = previous or {}
@@ -592,7 +679,12 @@ def analyze(
     )
     analyzers = sorted(
         (key for key in groups if key[0] == "analyzer"),
-        key=lambda key: (ANALYZER_COVERAGES.index(key[1]), -len(groups[key]), key[2], key[3]),
+        key=lambda key: (
+            ANALYZER_COVERAGES.index(rules[key].headline()[0]),
+            -len(groups[key]),
+            rules[key].rule.casefold(),
+            rules[key].headline()[1].casefold(),
+        ),
     )
     recommendations = []
     for key in [*categories, *analyzers]:
@@ -622,20 +714,20 @@ def analyze(
                 }
             )
             continue
-        spelling = spellings[key]
+        tools = rules[key]
+        coverage, tool = tools.headline()
         repositories = sorted({record["repository"].lower() for record, _, _ in pairs})
         recommendations.append(
             {
                 "id": identifier,
                 "kind": "analyzer",
-                "coverage": spelling["coverage"],
-                "tool": spelling["tool"],
-                "rule": spelling["rule"],
+                "coverage": coverage,
+                "tool": tool,
+                "rule": tools.rule,
                 "repositories": repositories,
-                "recommendation": _analyzer_recommendation(
-                    spelling["coverage"], spelling["tool"], spelling["rule"], repositories
-                ),
+                "recommendation": _analyzer_recommendation(coverage, tool, tools.rule, repositories),
                 **common,
+                "tools": tools.rows(),
                 "evidence": [_evidence(record, finding) for record, finding, _ in pairs],
             }
         )
@@ -664,6 +756,10 @@ def _render_recommendation(item: dict[str, Any], heading: str, report: dict[str,
     lines = [f"### {item['id']} — {heading}", "", f"Finding count: {item['finding_count']}"]
     if item["kind"] == "analyzer":
         lines.append(f"Repositories: {', '.join(item['repositories'])}")
+        tools = "; ".join(
+            f"{markdown_line(row['tool'])} ({row['coverage']}, {row['findings']})" for row in item["tools"]
+        )
+        lines.append(f"Tools: {tools}")
     lines.extend([f"Decision: {item['decision']}", f"Linked flags: {', '.join(item['linked_flags']) or 'none'}", ""])
     # A recorded synthesis's topics replace the generic sentence of a category recommendation.
     entry = synthesis_stage.category_entry(report, item["category"]) if item["kind"] == "category" else None
@@ -864,6 +960,37 @@ def _upgrade_recommendation(item: Any, version: int, path: Path) -> None:
             if isinstance(row, dict):
                 row.update({outcome: row.get(outcome) for outcome in OUTCOMES})
     _validate_reviewers(item.get("reviewers"), item["id"])
+    if item["kind"] == "analyzer":
+        if version < 10:
+            item.setdefault("tools", [{"coverage": item["coverage"], "tool": item["tool"], "findings": count}])
+        _validate_tools(item)
+
+
+def _validate_tools(item: dict[str, Any]) -> None:
+    """An analyzer recommendation's tools: its findings counted by coverage and tool, each counted once, none empty,
+    together all of its findings, and among them the coverage and tool it is shown under."""
+    rows = item.get("tools")
+    valid = (
+        isinstance(rows, list)
+        and bool(rows)
+        and all(
+            isinstance(row, dict)
+            and set(row) == {"coverage", "tool", "findings"}
+            and valid_analyzer({"coverage": row["coverage"], "tool": row["tool"], "rule": item["rule"]})
+            and type(row["findings"]) is int
+            and row["findings"] >= 1
+            for row in rows
+        )
+    )
+    if valid:
+        keys = [(row["coverage"], row["tool"].casefold()) for row in rows]
+        valid = (
+            len(set(keys)) == len(keys)
+            and sum(row["findings"] for row in rows) == item["finding_count"]
+            and (item["coverage"], item["tool"].casefold()) in keys
+        )
+    if not valid:
+        raise InsightError(f"{item['id']}.tools must be its findings counted by coverage and tool")
 
 
 def _validate_header(report: dict[str, Any], path: Path) -> None:
@@ -1058,7 +1185,7 @@ def create_report(
     with services.report_lock(json_path):
         # A report it cannot stat fails here, never read as no report and its decisions written over.
         earlier = load_report(json_path) if file_presence.is_present(json_path) else None
-        previous = {subject_key(item): item for item in earlier["recommendations"]} if earlier else {}
+        previous = carried(earlier["recommendations"]) if earlier else {}
         # A superseded recommendation keeps its ID, so no later subject is given it.
         prior_synthesis = earlier["synthesis"] if earlier else None
         for run in prior_synthesis["superseded"] if prior_synthesis else []:
@@ -1299,7 +1426,7 @@ def decide(
             raise InsightError(f"Unknown recommendation: {recommendation_id}")
         item = matching[0]
         shown_kind, shown, wanted = _shown_subject(category, analyzer, synthesized)
-        if _as_printed(subject_key(item)) != _as_printed(wanted):
+        if _as_printed(printed_subject(item)) != _as_printed(wanted):
             raise InsightError(
                 f"{recommendation_id} is now {item['kind']} {describe(item)!r}, not {shown_kind} {shown!r}; run "
                 "report again and confirm the decision with the user"
@@ -1493,12 +1620,12 @@ def decide_arguments(item: dict[str, Any]) -> str:
 def _shown_subject(
     category: str | None, analyzer: tuple[str, str, str] | None, synthesized: str | None
 ) -> tuple[str, str, tuple[str, ...]]:
-    """The subject the user was shown: its kind, how to name it, and its subject key."""
+    """The subject the user was shown: its kind, how to name it, and its key as printed_subject gives it."""
     if category is not None:
         return "category", category, ("category", category)
     if analyzer is not None:
         coverage, tool, rule = analyzer
-        key = subject_key({"kind": "analyzer", "coverage": coverage, "tool": tool, "rule": rule})
+        key = printed_subject({"kind": "analyzer", "coverage": coverage, "tool": tool, "rule": rule})
         return "analyzer", f"{coverage} {tool} {rule}", key
     if synthesized is not None:
         return "synthesized", synthesized, subject_key({"kind": "synthesized", "title": synthesized})
@@ -1589,6 +1716,14 @@ def _print_report(report: dict[str, Any]) -> None:
                     f"decision={item['decision']} flags={flags}"
                 )
             )
+            # A rule its findings named under one coverage and tool is all said by its ANALYZER line.
+            for row in item["tools"] if len(item["tools"]) > 1 else []:
+                print(
+                    single_line(
+                        f"ANALYZER_TOOL {item['id']} coverage={row['coverage']} "
+                        f"tool={synthesis_stage.screened(row['tool'])} findings={row['findings']}"
+                    )
+                )
         for row in item["reviewers"]:
             print(
                 single_line(

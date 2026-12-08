@@ -49,6 +49,8 @@ from test_review_archive import unstatable
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
 DECIDED_AT = datetime(2026, 2, 3, 9, 30, tzinfo=UTC)
+# How a report refuses an analyzer recommendation's per-tool counts it cannot read.
+TOOLS_REFUSED = "REC-003.tools must be its findings counted by coverage and tool"
 # Each character Python's str.splitlines breaks a line at that record text, a path a pull request named, or an older
 # flag's finding ID may hold.
 LINE_BREAKS = ("\u2028", "\u2029", "\x85", "\r", "\n")
@@ -318,7 +320,7 @@ class ReportTests(InsightFixture):
             lines,
         )
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(9, report["schema_version"])
+        self.assertEqual(10, report["schema_version"])
         self.assertEqual(3, report["record_count"], "the out-of-range review is excluded")
         self.assertEqual([], report["recommendations"][0]["decision_history"])
         markdown = json_path.with_suffix(".md").read_text(encoding="utf-8")
@@ -1103,7 +1105,7 @@ class DecideTests(InsightFixture):
         code, out, err = self.decide(json_path, "REC-001", "Style", "none", "accepted")
         self.assertEqual((0, "DECIDED REC-001 accepted\n"), (code, out), err)
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(9, report["schema_version"])
+        self.assertEqual(10, report["schema_version"])
         self.assertEqual([], report["recommendations"][0]["linked_flags"])
         self.assertEqual([], report["recommendations"][0]["reviewers"])
         self.assertEqual(1, len(report["recommendations"][0]["decision_history"]))
@@ -1121,7 +1123,7 @@ class DecideTests(InsightFixture):
         self.assertEqual([f"FLAG_RESOLVED {flag}", "DECIDED REC-001 accepted"], out.splitlines())
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(
-            (9, [], "category"),
+            (10, [], "category"),
             (
                 upgraded["schema_version"],
                 upgraded["recommendations"][0]["reviewers"],
@@ -1150,7 +1152,7 @@ class DecideTests(InsightFixture):
         self.assertEqual(0, code, err)
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(
-            (9, None, None),
+            (10, None, None),
             (
                 upgraded["schema_version"],
                 upgraded["recommendations"][0]["reviewers"][0]["addressed"],
@@ -1205,7 +1207,7 @@ class DecideTests(InsightFixture):
         self.assertEqual((0, f"DECIDED {recommendation} accepted\n"), (code, out), err)
         self.assertEqual({"open"}, {flag["status"] for flag in load_store(self.flags)["flags"]})
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(9, upgraded["schema_version"])
+        self.assertEqual(10, upgraded["schema_version"])
         self.assertEqual([[], []], [item["linked_flags"] for item in upgraded["recommendations"]])
 
     def test_failures_leave_report_and_flags_unchanged(self) -> None:
@@ -1651,12 +1653,253 @@ class AnalyzerTests(InsightFixture):
             (lambda item: item.update(repositories=[]), "REC-003 has an invalid analyzer subject"),
             (lambda item: item["evidence"][0].pop("title"), "REC-003.evidence must be a list of findings"),
             (lambda item: item.update(kind="rule"), "REC-003 has an invalid kind"),
+            (lambda item: item.pop("tools"), TOOLS_REFUSED),
+            (lambda item: item.update(tools=[]), TOOLS_REFUSED),
+            (lambda item: item.update(tools={}), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(coverage="enforced"), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(tool="Style Cop"), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(findings=True), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(findings=0), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(findings=3), TOOLS_REFUSED),  # more findings than it covers
+            (lambda item: item["tools"][0].update(extra=1), TOOLS_REFUSED),
         ):
             tampered = json.loads(json.dumps(original))
             change(tampered["recommendations"][2])
             json_path.write_text(json.dumps(tampered), encoding="utf-8")
             with self.assertRaisesRegex(ri.InsightError, message):
                 ri.load_report(json_path)
+
+    def test_one_rule_under_several_tools_is_one_recommendation_with_its_tools_counted(self) -> None:
+        code_style = "Microsoft.CodeAnalysis.CSharp.CodeStyle"
+        self.commit(
+            "owner/repo",
+            7,
+            [
+                covered("known", "Roslyn", "ide0005"),  # F001: the rule under another tool, in another case
+                covered("available", code_style, "IDE0005"),  # F002
+                covered("available", code_style.lower(), "IDE0005"),  # F003: the same tool, in another case
+            ],
+        )
+        self.commit("owner/other", 3, [covered("known", "Roslyn", "IDE0005")])
+        json_path, lines = self.report()
+        self.assertEqual(
+            [
+                "RECOMMENDATION REC-001 Correctness findings=4 decision=deferred flags=none",
+                # The cheapest coverage any finding gave, under the tool most of those findings named; the rule in
+                # its first spelling in review order.
+                f"ANALYZER REC-002 coverage=available tool={code_style} rule=IDE0005 findings=4 "
+                "repositories=owner/other,owner/repo decision=deferred flags=none",
+                f"ANALYZER_TOOL REC-002 coverage=available tool={code_style} findings=2",
+                "ANALYZER_TOOL REC-002 coverage=known tool=Roslyn findings=2",
+                "EXAMPLE REC-002 owner/other#3 v1 F001 Headline 0",
+                "EXAMPLE REC-002 owner/repo#7 v1 F001 Headline 0",
+                "EXAMPLE REC-002 owner/repo#7 v1 F002 Headline 1",
+            ],
+            lines,
+        )
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        analyzer = report["recommendations"][1]
+        self.assertEqual(
+            [
+                {"coverage": "available", "tool": code_style, "findings": 2},
+                {"coverage": "known", "tool": "Roslyn", "findings": 2},
+            ],
+            analyzer["tools"],
+        )
+        self.assertEqual(4, len(analyzer["evidence"]))
+        markdown = json_path.with_suffix(".md").read_text(encoding="utf-8")
+        literal_style = code_style.replace(".", "&#46;")
+        self.assertIn(f"Tools: {literal_style} (available, 2); Roslyn (known, 2)\n", markdown)
+        self.assertEqual(1, markdown.count("— available: IDE0005"), "the rule has one section")
+
+    def test_a_rule_given_under_one_tool_prints_no_tool_lines(self) -> None:
+        self.commit("owner/repo", 7, [covered("known", "Roslyn", "IDE0005"), covered("known", "roslyn", "ide0005")])
+        json_path, lines = self.report()
+        self.assertFalse([line for line in lines if line.startswith("ANALYZER_TOOL")], lines)
+        tools = json.loads(json_path.read_text(encoding="utf-8"))["recommendations"][1]["tools"]
+        self.assertEqual([{"coverage": "known", "tool": "Roslyn", "findings": 2}], tools)
+        self.assertIn("Tools: Roslyn (known, 2)\n", json_path.with_suffix(".md").read_text(encoding="utf-8"))
+
+    def test_the_headline_tool_is_the_first_in_review_order_when_tools_tie(self) -> None:
+        self.commit("owner/repo", 7, [covered("known", "SonarAnalyzer.CSharp", "S1481")])
+        self.commit("owner/repo", 8, [covered("known", "Roslyn", "S1481")])
+        _, lines = self.report()
+        self.assertEqual(
+            [
+                "ANALYZER REC-002 coverage=known tool=SonarAnalyzer.CSharp rule=S1481 findings=2 "
+                "repositories=owner/repo decision=deferred flags=none",
+                # Rows of one coverage, most findings first, then by tool.
+                "ANALYZER_TOOL REC-002 coverage=known tool=Roslyn findings=1",
+                "ANALYZER_TOOL REC-002 coverage=known tool=SonarAnalyzer.CSharp findings=1",
+            ],
+            [line for line in lines if line.startswith("ANALYZER")],
+        )
+
+    def test_custom_candidates_stay_apart_by_tool_and_from_a_rule_id_of_the_same_name(self) -> None:
+        # A custom-candidate's rule is a pattern a reviewer named, not a rule ID: the same name under two tools is two
+        # proposals, and a rule ID spelled the same is another subject.
+        self.commit(
+            "owner/repo",
+            7,
+            [
+                covered("custom-candidate", "Roslyn", "unbounded-retry-loop"),
+                covered("custom-candidate", "ruff", "unbounded-retry-loop"),
+                covered("known", "Example.Analyzers", "unbounded-retry-loop"),
+            ],
+        )
+        json_path, lines = self.report()
+        self.assertIn("CUSTOM_CANDIDATES rules=2 findings=2 decision=deferred flags=none", lines)
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        analyzers = [item for item in report["recommendations"] if item["kind"] == "analyzer"]
+        self.assertEqual(
+            [("known", "Example.Analyzers"), ("custom-candidate", "Roslyn"), ("custom-candidate", "ruff")],
+            [(item["coverage"], item["tool"]) for item in analyzers],
+        )
+
+    def earlier_rule_report(self, roslyn: str, code_style: str) -> Path:
+        """A version-9 report of one rule as two recommendations, under two tools, decided `roslyn` (REC-002, the
+        earlier decision) and `code_style` (REC-004), as a report written before rules were grouped holds them."""
+        style = "Microsoft.CodeAnalysis.CSharp.CodeStyle"
+        self.commit("owner/repo", 7, [covered("known", "Roslyn", "IDE0005"), covered("available", style, "IDE0005")])
+        json_path, _ = self.report()
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        merged = report["recommendations"][1]
+        del merged["tools"]
+
+        def entry(decision: str, day: int) -> dict[str, Any]:
+            return {
+                "decision": decision,
+                "decided_at": f"2026-02-0{day}T00:00:00+00:00",
+                "note": None,
+                "resolved_flags": [],
+            }
+
+        rows = {
+            "REC-002": ("known", "Roslyn", roslyn, 1),
+            "REC-004": ("available", style, code_style, 2),
+        }
+        report["recommendations"][1:] = [
+            {
+                **merged,
+                "id": identifier,
+                "coverage": coverage,
+                "tool": tool,
+                "rule": "IDE0005",
+                "finding_count": 1,
+                "decision": decision,
+                "decision_history": [entry(decision, day)],
+                "evidence": merged["evidence"][day - 1 : day],
+            }
+            for identifier, (coverage, tool, decision, day) in rows.items()
+        ]
+        json_path.write_text(
+            json.dumps({**report, "schema_version": 9, "next_recommendation_number": 5}), encoding="utf-8"
+        )
+        return json_path
+
+    def test_earlier_decisions_on_one_rule_under_several_tools_carry_to_its_one_subject(self) -> None:
+        json_path = self.earlier_rule_report("accepted", "accepted")
+        upgraded = ri.load_report(json_path)
+        # Read before it is regenerated, each keeps its own subject, counted under its own tool.
+        self.assertEqual(
+            [
+                [{"coverage": "known", "tool": "Roslyn", "findings": 1}],
+                [{"coverage": "available", "tool": "Microsoft.CodeAnalysis.CSharp.CodeStyle", "findings": 1}],
+            ],
+            [item["tools"] for item in upgraded["recommendations"][1:]],
+        )
+        _, lines = self.report()
+        # One subject, under the lowest ID, keeping the decision both had and every entry of their histories.
+        self.assertEqual(
+            "ANALYZER REC-002 coverage=available tool=Microsoft.CodeAnalysis.CSharp.CodeStyle rule=IDE0005 "
+            "findings=2 repositories=owner/repo decision=accepted flags=none",
+            lines[1],
+        )
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertEqual(["REC-001", "REC-002"], [item["id"] for item in report["recommendations"]])
+        self.assertEqual(
+            [("accepted", "2026-02-01T00:00:00+00:00"), ("accepted", "2026-02-02T00:00:00+00:00")],
+            [(entry["decision"], entry["decided_at"]) for entry in report["recommendations"][1]["decision_history"]],
+        )
+        # REC-004 is never given again.
+        self.assertEqual(5, report["next_recommendation_number"])
+
+    def test_differing_earlier_decisions_on_one_rule_leave_it_deferred_with_both_in_its_history(self) -> None:
+        json_path = self.earlier_rule_report("rejected", "accepted")
+        _, lines = self.report()
+        self.assertIn("decision=deferred", lines[1])
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        merged = report["recommendations"][1]
+        self.assertEqual(
+            ("REC-002", ["rejected", "accepted"]),
+            (merged["id"], [entry["decision"] for entry in merged["decision_history"]]),
+        )
+        self.assertFailed(
+            self.run_main(
+                "decide",
+                "--report",
+                str(json_path),
+                "REC-004",
+                "--analyzer",
+                "available",
+                "Microsoft.CodeAnalysis.CSharp.CodeStyle",
+                "IDE0005",
+                "--flags",
+                "none",
+                "accepted",
+            ),
+            "Unknown recommendation: REC-004",
+        )
+
+    def test_a_fold_keeps_the_lowest_rec_number_before_an_id_of_another_form(self) -> None:
+        def item(identifier: str, tool: str) -> dict[str, Any]:
+            return {
+                "id": identifier,
+                "kind": "analyzer",
+                "coverage": "known",
+                "tool": tool,
+                "rule": "IDE0005",
+                "decision": "deferred",
+                "decision_history": [],
+            }
+
+        for order in (
+            (item("legacy", "Roslyn"), item("REC-007", "Other")),
+            (item("REC-007", "Other"), item("legacy", "Roslyn")),
+        ):
+            with self.subTest(first=order[0]["id"]):
+                self.assertEqual("REC-007", ri.carried(order)[("analyzer", "rule", "ide0005")]["id"])
+
+    def test_a_decision_names_the_rule_as_its_line_printed_it(self) -> None:
+        # The subject is the rule, but a decision still names the coverage, tool, and rule the user was shown, so a
+        # regeneration that moved the headline tool asks for the report again.
+        self.commit("owner/repo", 7, [covered("known", "Roslyn", "IDE0005")])
+        json_path, _ = self.report()
+
+        def decide(coverage: str, tool: str) -> tuple[int, str, str]:
+            return self.run_main(
+                "decide",
+                "--report",
+                str(json_path),
+                "REC-002",
+                "--analyzer",
+                coverage,
+                tool,
+                "IDE0005",
+                "--flags",
+                "none",
+                "rejected",
+            )
+
+        style = "Microsoft.CodeAnalysis.CSharp.CodeStyle"
+        self.commit("owner/repo", 8, [covered("available", style, "IDE0005")])
+        self.report()
+        self.assertFailed(
+            decide("known", "Roslyn"),
+            f"REC-002 is now analyzer 'available {style} IDE0005', not analyzer 'known Roslyn IDE0005'",
+        )
+        code, out, err = decide("available", style.upper())
+        self.assertEqual((0, ["DECIDED REC-002 rejected"]), (code, out.splitlines()), err)
 
     def test_evidence_of_a_kind_the_example_lines_cannot_read_is_refused(self) -> None:
         self.commit_covered()
@@ -2184,7 +2427,7 @@ class RecordingTests(InsightFixture):
         json_path.write_text(json.dumps(report), encoding="utf-8")
         self.assertEqual(0, self.decide(json_path, "REC-001", "Correctness", "none")[0])
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual((9, 3), (upgraded["schema_version"], upgraded["next_recommendation_number"]))
+        self.assertEqual((10, 3), (upgraded["schema_version"], upgraded["next_recommendation_number"]))
         for broken in (2, "3", None):
             with self.subTest(number=broken):
                 json_path.write_text(json.dumps({**upgraded, "next_recommendation_number": broken}), encoding="utf-8")
@@ -2198,7 +2441,7 @@ class RecordingTests(InsightFixture):
         self.commit("owner/repo", 7, ["Correctness"])
         json_path, _ = self.report()
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        for version in (True, False, 9.0, 8.0, 1.0, "9", [9], {"version": 9}, None, 0, 10):
+        for version in (True, False, 10.0, 9.0, 8.0, 1.0, "10", [10], {"version": 10}, None, 0, 11):
             with self.subTest(version=version):
                 json_path.write_text(json.dumps({**report, "schema_version": version}), encoding="utf-8")
                 before = json_path.read_text(encoding="utf-8")

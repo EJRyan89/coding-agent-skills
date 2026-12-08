@@ -153,6 +153,7 @@ ORDINARY_REPORT = "\n".join(
         "",
         "Finding count: 1",
         "Repositories: owner/other",
+        "Tools: Roslyn (available, 1)",
         "Decision: deferred",
         "Linked flags: none",
         "",

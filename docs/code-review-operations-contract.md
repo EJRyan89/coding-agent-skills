@@ -891,13 +891,13 @@ A fixture canary, `prepare --canary --fixture <directory>`, reviews a fixture di
 
 ### Insights report
 
-The report `review-insights report` writes to `<summary_root>/<set>/<start>--<end>/insights.json`, with a Markdown projection beside it, and that `synthesize`, `decide`, and `decide-custom` record into. `load_report` in `review_insights.py` reads it back. It upgrades a report of any earlier version, 1 to 8, to the current one, 9, and refuses any other version, but outside `signals` it checks only the fields it uses and rejects no unlisted field. The `signals` subtree is validated against its tables by `review_signals.read`, which refuses a missing field, a field of the wrong type, and a field its table does not list, so a report whose signals carry an unlisted field is refused on load as `<path> has invalid signals: <reason>`. So the other tables are checked against the reports `create_report`, `synthesize`, `decide`, and `decide-custom` write, as the adapter request's are against what its writer writes, and not against a validator. A change to the report's shape raises `SCHEMA_VERSION`, adds the step that upgrades the version before it, and records the new shape in `tests/code-review/test_format_contract.py`, which fails while the report's tables differ from the shape recorded for the current version. "Review insights" and "Synthesis" in [Code-review operations](code-review-operations.md#review-insights) describe how the report is built.
+The report `review-insights report` writes to `<summary_root>/<set>/<start>--<end>/insights.json`, with a Markdown projection beside it, and that `synthesize`, `decide`, and `decide-custom` record into. `load_report` in `review_insights.py` reads it back. It upgrades a report of any earlier version, 1 to 9, to the current one, 10, and refuses any other version, but outside `signals` it checks only the fields it uses and rejects no unlisted field. The `signals` subtree is validated against its tables by `review_signals.read`, which refuses a missing field, a field of the wrong type, and a field its table does not list, so a report whose signals carry an unlisted field is refused on load as `<path> has invalid signals: <reason>`. So the other tables are checked against the reports `create_report`, `synthesize`, `decide`, and `decide-custom` write, as the adapter request's are against what its writer writes, and not against a validator. A change to the report's shape raises `SCHEMA_VERSION`, adds the step that upgrades the version before it, and records the new shape in `tests/code-review/test_format_contract.py`, which fails while the report's tables differ from the shape recorded for the current version. "Review insights" and "Synthesis" in [Code-review operations](code-review-operations.md#review-insights) describe how the report is built.
 
 #### Report (`insights`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `schema_version` | integer | yes | One of `9`. |
+| `schema_version` | integer | yes | One of `10`. |
 | `repository_set` | string | yes | The set the report summarizes, or `repositories-<digest>` for an explicit repository list. |
 | `repositories` | array | yes | The `owner/repo` identities analyzed, sorted. |
 | `start_date` | string | yes | The first day of the range, as `YYYY-MM-DD`. |
@@ -935,9 +935,10 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `reviewers` | array | yes | Its findings counted by the reviewer and model that raised them; empty for a synthesized one. |
 | `category` | string | no | A category recommendation's finding category. |
 | `recommendation` | string | no | A category or analyzer recommendation's suggested action. |
-| `coverage` | string | no | An analyzer recommendation's coverage. One of `available`, `known`, or `custom-candidate`. |
-| `tool` | string | no | An analyzer recommendation's analyzer, in its first spelling in review order. |
-| `rule` | string | no | An analyzer recommendation's rule, spelled as `tool` is. |
+| `coverage` | string | no | An analyzer recommendation's coverage. One of `available`, `known`, or `custom-candidate`. For an `available` or `known` rule, the cheapest coverage its findings gave. |
+| `tool` | string | no | An analyzer recommendation's analyzer: for an `available` or `known` rule, the tool most of its findings of that coverage named, ties to the first in review order; for a `custom-candidate`, its tool. Each in its first spelling in review order. |
+| `rule` | string | no | An analyzer recommendation's rule, in its first spelling in review order: an `available` or `known` recommendation is one rule ID, whatever tool its findings named, and a `custom-candidate` one pattern under one tool. |
+| `tools` | array | no | An analyzer recommendation's findings counted by the coverage and tool they named; in a report upgraded from before version 10, one row of its own coverage and tool. |
 | `repositories` | array | no | The repositories an analyzer recommendation's findings came from. |
 | `evidence` | array | no | An analyzer recommendation's findings, each an object, or a synthesized one's finding references, each a string. |
 | `type` | string | no | A synthesized recommendation's kind of change. One of `new-rule`, `strengthen-rule`, `remove-rule`, `consolidate`, `stop-flagging`, `start-flagging`, `new-analyzer`, `move-to-script`, or `flagged`. |
@@ -957,6 +958,14 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `flagged_findings` | integer | yes | How many of them an open flag names. |
 | `addressed` | integer or null | yes | How many of them a later review judged addressed; null in a report upgraded from before version 6 until it is regenerated. |
 | `still_present` | integer or null | yes | How many of them a later review judged still present; null as `addressed` is. |
+
+#### Analyzer tool count (`insights.recommendations[].tools[]`)
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `coverage` | string | yes | The coverage the findings gave. One of `available`, `known`, or `custom-candidate`. |
+| `tool` | string | yes | The tool they named, in its first spelling in review order; matched without regard to case, so no two rows of one coverage name the same tool. |
+| `findings` | integer | yes | How many of the recommendation's findings named it, at least 1; the rows together count every one. |
 
 #### Covered finding (`insights.recommendations[].evidence[]`)
 
