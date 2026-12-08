@@ -2868,9 +2868,12 @@ class ScopeTests(InsightFixture):
             self.services, cwd=lambda: self.checkouts / "repo", git_common_dir=lambda _: None
         )
         for path in (self.summary / "primary", self.summary / "primary" / "2026-01-01--2026-01-31" / "insights.json"):
+            # The line is the refused stat's own error, which quotes its file name as Python's repr does, doubling
+            # each backslash of a Windows path.
+            refused = str(PermissionError(errno.EACCES, "Permission denied", str(path)))
             with self.subTest(path=path.name), unstatable(path):
-                self.assertFailed(self.run_main("scope", "--repository-set", "primary"), str(path))
-                self.assertFailed(self.run_main("scope"), str(path))
+                self.assertEqual((1, f"FAILED {refused}\n", ""), self.run_main("scope", "--repository-set", "primary"))
+                self.assertEqual((1, f"FAILED {refused}\n", ""), self.run_main("scope"))
 
 
 class ReportPeriodTests(InsightFixture):
