@@ -3630,7 +3630,7 @@ class GuardClaimTests(PipelineFixture):
             self.assertIsNone(guard.decide(event), path)
 
     def test_an_unclaimed_retry_of_a_role_check_counted_is_refused(self) -> None:
-        # #3926: check accepted and counted the role, so its log is gone; a later set-aside and a retry no guard
+        # check accepted and counted the role, so its log is gone; a later set-aside and a retry no guard
         # claimed must not pass on the earlier attempt's count.
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
@@ -3727,7 +3727,7 @@ class GuardClaimTests(PipelineFixture):
         state["read_marks"] = {identity: 0}
         for runtime, dispatch in (("codex", "subagents"), ("copilot-cli", "copilot-host"), ("claude-code", "inline")):
             with self.subTest(runtime=runtime, dispatch=dispatch):
-                state["runtime"], state["dispatch"] = runtime, dispatch  # type: ignore[typeddict-item]
+                state["runtime"], state["dispatch"] = runtime, dispatch  # type: ignore[typeddict-item]  # each runtime and dispatch no guard holds
                 self.assertEqual({}, review_dispatch.unguarded_roles(run, state, [identity]))
 
     def test_a_codex_retry_with_no_claim_is_accepted(self) -> None:
@@ -4024,7 +4024,7 @@ class SourceReadHoldTests(PipelineFixture):
         )
 
     def test_a_held_role_after_one_the_configuration_leaves_out_is_still_judged(self) -> None:
-        # #3927: the configured-exclusion skip moves past a held role; it never ends the judgment of the ones after it.
+        # The configured-exclusion skip moves past a held role; it never ends the judgment of the ones after it.
         ready = self.prepare_held({"snapshot_exclude": ["app/service.py"]}, text=True)
         run = Path(ready["run"])
         self.assertEqual(
@@ -4040,7 +4040,7 @@ class SourceReadHoldTests(PipelineFixture):
         )
 
     def test_a_folder_in_a_held_role_s_log_place_is_no_claim_and_check_retries_it(self) -> None:
-        # #3927: a folder where the read log goes is no log for check to count or remove, and no claim.
+        # A folder where the read log goes is no log for check to count or remove, and no claim.
         run, held, generic = self.held()
         log = guard.read_log(run, held["id"])
         log.parent.mkdir(exist_ok=True)
