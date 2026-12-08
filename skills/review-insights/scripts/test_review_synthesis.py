@@ -2090,6 +2090,72 @@ class GuardTests(SynthesisFixture):
         self.assertEqual((0, ""), (code, err), out)
         self.assertEqual("complete", self.synthesis(self.json_path)["status"])
 
+    def claimed_result(self) -> Path:
+        """The guard claims the synthesis at its prompt, and its agent writes a result recording accepts."""
+        self.assertIsNone(self.decide("Read", file_path=str(self.prompt(self.json_path))))
+        return self.write_result(self.json_path, self.valid_result(self.json_path))
+
+    def test_a_record_refused_for_a_wrong_result_path_keeps_the_claim(self) -> None:
+        result = self.claimed_result()
+        other = result.with_name("another-result.json")
+        other.write_bytes(result.read_bytes())
+        code, out, _ = self.synthesize(self.json_path, other, "--host", "claude-code")
+        self.assertEqual((1, [f"FAILED The synthesis result must be {result}"]), (code, out.splitlines()))
+        self.assertTrue(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE), "no result was refused")
+        code, out, err = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual("complete", self.synthesis(self.json_path)["status"])
+
+    def test_a_record_whose_report_cannot_be_written_keeps_the_claim(self) -> None:
+        result = self.claimed_result()
+        with mock.patch.object(ri, "write_report", side_effect=OSError("the disk is full")):
+            code, out, _ = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((1, ["FAILED the disk is full"]), (code, out.splitlines()))
+        self.assertTrue(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE), "no result was refused")
+        code, out, err = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual("complete", self.synthesis(self.json_path)["status"])
+
+    def test_a_result_that_is_not_json_takes_its_claim_with_it(self) -> None:
+        result = self.claimed_result()
+        result.write_text("{", encoding="utf-8")
+        code, out, _ = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((1, True), (code, out.startswith("FAILED Cannot read the synthesis result: ")), out)
+        self.assertFalse(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE), "the result itself was refused")
+
+    def test_a_claim_a_refused_record_cannot_remove_keeps_the_refusal_s_lines_and_adds_one(self) -> None:
+        log = review_guard.read_log(self.synthesis_run, rs.SYNTHESIS_ROLE)
+        remove = Path.unlink
+
+        def held(path: Path, missing_ok: bool = False) -> None:  # a log a reader holds open on Windows
+            if path == log:
+                raise PermissionError(13, "held open", str(path))
+            remove(path, missing_ok=missing_ok)
+
+        left = (
+            f"FAILED the refused attempt's claim is left, so a rerun of this prompt would be taken to have claimed the "
+            f"synthesis: [Errno 13] held open: '{log}' could not be removed; run report again for a fresh synthesis run"
+        )
+        refused = {"a result with problems": "0" * 64, "a result that is not JSON": None}
+        for name, digest in refused.items():
+            with self.subTest(name):
+                result = self.claimed_result()
+                if digest is None:
+                    result.write_text("{", encoding="utf-8")
+                else:
+                    self.write_result(self.json_path, {**self.valid_result(self.json_path), "input_sha256": digest})
+                with mock.patch.object(Path, "unlink", held):
+                    code, out, _ = self.synthesize(self.json_path, result, "--host", "claude-code")
+                lines = out.splitlines()
+                self.assertEqual((1, left), (code, lines[-1]), out)
+                if digest is None:
+                    self.assertEqual(2, len(lines), out)
+                    self.assertTrue(lines[0].startswith("FAILED Cannot read the synthesis result: "), out)
+                else:
+                    self.assertTrue(lines[0].startswith("PROBLEM input_sha256"), out)
+                    self.assertTrue(lines[-2].startswith("FAILED 1 problem(s) in the synthesis result: "), out)
+                self.assertTrue(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE))
+
     def test_a_synthesis_recording_refused_inline_or_on_another_runtime_leaves_the_run_s_log(self) -> None:
         self.assertIsNone(self.decide("Read", file_path=str(self.prompt(self.json_path))))
         result = self.write_result(self.json_path, {**self.valid_result(self.json_path), "input_sha256": "0" * 64})
