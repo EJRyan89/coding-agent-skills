@@ -127,7 +127,9 @@ rules run and how severely; read it only when a finding might qualify. Prefer th
 - `available`: a rule in an analyzer ANALYZERS_FILE lists, which its settings leave unenforced.
   `tool` is that analyzer's name exactly as ANALYZERS_FILE gives it; `rule` is the rule ID.
 - `known`: a rule in an established analyzer ANALYZERS_FILE does not list. `tool` is its
-  package or command name; `rule` is the rule ID. Name only rules you know exist.
+  package or command name; `rule` is the rule ID.
+  For either, name a rule only when its documented behavior would flag this finding's code;
+  otherwise leave `analyzer` out, unless `custom-candidate` fits.
 - `custom-candidate`: no existing rule catches it, but a custom rule could find it mechanically.
   `tool` is the analyzer it would be written for (such as Roslyn, ruff, ESLint, or
   PSScriptAnalyzer); `rule` is a short lowercase kebab-case name for the pattern, at most 60

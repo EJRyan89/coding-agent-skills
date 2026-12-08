@@ -108,10 +108,11 @@ so that finding counts on its own.
 
 Give a finding `analyzer` only when a diagnostic analyzer could catch that kind of issue without
 a reviewer: `available` for a rule of an analyzer the repository has but leaves unenforced,
-`known` for a rule of an established analyzer it does not use (name only rules you know exist),
-or `custom-candidate` for a pattern no rule catches that a custom rule could find mechanically,
-whose `rule` is a short lowercase kebab-case name of at most 60 characters. `tool` and `rule`
-never contain spaces.
+`known` for a rule of an established analyzer it does not use, or `custom-candidate` for a
+pattern no rule catches that a custom rule could find mechanically, whose `rule` is a short
+lowercase kebab-case name of at most 60 characters. Name an `available` or `known` rule only when
+its documented behavior would flag this finding's code; otherwise leave `analyzer` out, unless
+`custom-candidate` fits. `tool` and `rule` never contain spaces.
 After writing RESULT_FILE, reply with exactly: WROTE <temp>/copilot/run/copilot-result-1.json
 
 Host restrictions: Do not ask questions, run shell commands, use network tools, or modify any file other than RESULT_FILE.

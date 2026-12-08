@@ -966,7 +966,9 @@ rules run and how severely; read it only when a finding might qualify. Prefer th
 - `available`: a rule in an analyzer ANALYZERS_FILE lists, which its settings leave unenforced.
   `tool` is that analyzer's name exactly as ANALYZERS_FILE gives it; `rule` is the rule ID.
 - `known`: a rule in an established analyzer ANALYZERS_FILE does not list. `tool` is its
-  package or command name; `rule` is the rule ID. Name only rules you know exist.
+  package or command name; `rule` is the rule ID.
+  For either, name a rule only when its documented behavior would flag this finding's code;
+  otherwise leave `analyzer` out, unless `custom-candidate` fits.
 - `custom-candidate`: no existing rule catches it, but a custom rule could find it mechanically.
   `tool` is the analyzer it would be written for (such as Roslyn, ruff, ESLint, or
   PSScriptAnalyzer); `rule` is a short lowercase kebab-case name for the pattern, at most 60
@@ -1491,10 +1493,11 @@ itself. """
 
 Give a finding `analyzer` only when a diagnostic analyzer could catch that kind of issue without
 a reviewer: `available` for a rule of an analyzer the repository has but leaves unenforced,
-`known` for a rule of an established analyzer it does not use (name only rules you know exist),
-or `custom-candidate` for a pattern no rule catches that a custom rule could find mechanically,
-whose `rule` is a short lowercase kebab-case name of at most 60 characters. `tool` and `rule`
-never contain spaces.
+`known` for a rule of an established analyzer it does not use, or `custom-candidate` for a
+pattern no rule catches that a custom rule could find mechanically, whose `rule` is a short
+lowercase kebab-case name of at most 60 characters. Name an `available` or `known` rule only when
+its documented behavior would flag this finding's code; otherwise leave `analyzer` out, unless
+`custom-candidate` fits. `tool` and `rule` never contain spaces.
 {self_check}"""
     + REPLY
 )
