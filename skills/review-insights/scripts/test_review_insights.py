@@ -2795,6 +2795,27 @@ class ScopeTests(InsightFixture):
             self.scope(self.root / "elsewhere")[3:],
         )
 
+    def test_a_current_repository_no_set_holds_alone_prints_the_period_of_its_own_report(self) -> None:
+        # Its SCOPE_ARGUMENTS name it explicitly, so its period is that of the folder `report --repository` writes,
+        # apart from every set, the set of both included.
+        other = self.checkouts / "repo" / "vendor" / "other"
+        self.recorded("both", ("2026-02-01", "2026-02-28"))
+        self.assertEqual(["NO_PERIOD current"], self.scope(other)[2:3])
+        self.commit("owner/other", 7, ["Correctness"])
+        code, out, err = self.run_main(
+            "report", "--start", "2026-01-01", "--end", "2026-01-31", "--repository", "owner/other"
+        )
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual(
+            [
+                "CURRENT_REPOSITORY owner/other set=none",
+                'SCOPE_ARGUMENTS current --repository "owner/other"',
+                "LAST_PERIOD current 2026-01-01 2026-01-31",
+                "NEXT_START current 2026-02-01",
+            ],
+            self.scope(other)[:4],
+        )
+
     def test_a_named_scope_prints_only_the_period_of_the_folder_its_report_writes(self) -> None:
         # The repositories a report names explicitly are summarized apart from every set, so `scope` given them reads
         # the folder that report wrote.
