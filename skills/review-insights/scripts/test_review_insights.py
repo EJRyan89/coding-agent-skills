@@ -1647,8 +1647,7 @@ class AnalyzerTests(InsightFixture):
         self.commit_covered()
         json_path, _ = self.report()
         original = json.loads(json_path.read_text(encoding="utf-8"))
-        change: Callable[[dict[str, Any]], object]
-        for change, message in (
+        cases: tuple[tuple[Callable[[dict[str, Any]], object], str], ...] = (
             (lambda item: item.update(tool="Style Cop"), "REC-003 has an invalid analyzer subject"),
             (lambda item: item.update(repositories=[]), "REC-003 has an invalid analyzer subject"),
             (lambda item: item["evidence"][0].pop("title"), "REC-003.evidence must be a list of findings"),
@@ -1662,12 +1661,27 @@ class AnalyzerTests(InsightFixture):
             (lambda item: item["tools"][0].update(findings=0), TOOLS_REFUSED),
             (lambda item: item["tools"][0].update(findings=3), TOOLS_REFUSED),  # more findings than it covers
             (lambda item: item["tools"][0].update(extra=1), TOOLS_REFUSED),
-        ):
-            tampered = json.loads(json.dumps(original))
-            change(tampered["recommendations"][2])
-            json_path.write_text(json.dumps(tampered), encoding="utf-8")
-            with self.assertRaisesRegex(ri.InsightError, message):
-                ri.load_report(json_path)
+            # One coverage and tool counted twice, as two spellings of one tool.
+            (
+                lambda item: item.update(
+                    tools=[
+                        {"coverage": "available", "tool": "StyleCop.Analyzers", "findings": 1},
+                        {"coverage": "available", "tool": "stylecop.analyzers", "findings": 1},
+                    ]
+                ),
+                TOOLS_REFUSED,
+            ),
+            # Rows that count every finding but not under the tool or coverage the recommendation is shown under.
+            (lambda item: item.update(tool="Other.Analyzers"), TOOLS_REFUSED),
+            (lambda item: item.update(coverage="known"), TOOLS_REFUSED),
+        )
+        for case, (change, message) in enumerate(cases):
+            with self.subTest(case=case):
+                tampered = json.loads(json.dumps(original))
+                change(tampered["recommendations"][2])
+                json_path.write_text(json.dumps(tampered), encoding="utf-8")
+                with self.assertRaisesRegex(ri.InsightError, message):
+                    ri.load_report(json_path)
 
     def test_one_rule_under_several_tools_is_one_recommendation_with_its_tools_counted(self) -> None:
         code_style = "Microsoft.CodeAnalysis.CSharp.CodeStyle"
