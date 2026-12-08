@@ -3743,10 +3743,14 @@ class SourceReadHoldTests(PipelineFixture):
         self.search(held, "a71dab35ebc1b97eb")
         self.results(held, generic)
         self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
+        self.assertEqual({held["id"]: 1}, review_run.load_run(run).get("read_marks"), "its search")
         retry = self.current(self.ready)
         self.read(retry, "a73176509870d6114", "app/service.py")
         self.write_role_result(retry, findings=[self.finding()])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.assertEqual(
+            {}, review_run.load_run(run).get("read_marks"), "the check that counts the log forgets its mark"
+        )
         size = (run / "source" / "app" / "service.py").stat().st_size
         counts = review_run.load_run(run)["reads"][held["id"]]
         self.assertEqual({"files": 1, "bytes": size, "searches": 1}, counts, "files_read still counts reruns")
@@ -3810,12 +3814,63 @@ class SourceReadHoldTests(PipelineFixture):
         ):
             review_dispatch.unread_source_roles(run, state, held, [identity])
 
+    def test_a_search_after_a_held_role_was_accepted_never_takes_back_its_source_read(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb", "app/service.py")
+        self.results(held, generic)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        # The accepted reviewer searches once more: the guard starts a new log holding only that search.
+        self.search(held, "a71dab35ebc1b97eb")
+        self.assertTrue(guard.read_log(run, held["id"]).is_file())
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.search(held, "a71dab35ebc1b97eb")
+        self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+
+    def test_a_held_role_set_aside_after_it_was_accepted_is_judged_by_its_retry_s_own_reads(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb", "app/service.py")
+        self.results(held, generic)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.write_role_result(held, findings=[self.finding(line=1)], claimed=False)  # line 1 is not an added line
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {held['id']} ")), out)
+        self.assertNotIn(UNREAD_SOURCE, out, "the accepted attempt read a file; it is set aside for its finding")
+        retry = self.current(self.ready)
+        self.write_role_result(retry, findings=[self.finding()], claimed=False)  # no reviewer read anything for it
+        self.assertEqual(
+            (1, f"FAILED {SELECTOR} {held['id']} {UNREAD_SOURCE}\n", ""), self.run_main("check", "--run", str(run))
+        )
+
+    def test_a_held_role_whose_only_file_the_change_left_out_of_the_snapshot_is_still_held(self) -> None:
+        # The pull request's author decides what the change leaves out, here a changed file past the size limit, and
+        # the reads the role's profile names, such as the file's tests, lie elsewhere in the snapshot.
+        with mock.patch.object(review_runtime, "MAX_CHANGED_FILE_BYTES", 1):
+            run, held, generic = self.held()
+        manifest = json.loads((run / "source" / "source-snapshot.json").read_text(encoding="utf-8"))
+        self.assertEqual("file-size-limit", manifest["excluded_paths"].get("app/service.py"), manifest)
+        self.assertEqual(["app/service.py"], self.planned(run)[0][1])
+        self.read(held, "a71dab35ebc1b97eb")  # its prompt alone
+        self.write_role_result(held)
+        self.write_role_result(generic)
+        code, out, _ = self.run_main("check", "--run", str(run))
+        retry = self.current(self.ready)
+        self.assertEqual(
+            (1, f"RETRY {SELECTOR} {held['id']} {retry['prompt_file']} {UNREAD_SOURCE}"), (code, out.splitlines()[0])
+        )
+
     def test_a_held_role_the_snapshot_holds_none_of_the_files_of_is_not_held(self) -> None:
         # Its files' source is not there to read, so it judges them from the diff, as untested-changes' EXCLUDED does.
         run, held, generic = self.held(snapshot_exclude=["app/service.py"])
         self.assertEqual(["app/service.py"], self.planned(run)[0][1])
         self.results(held, generic)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        # A role with a file the snapshot holds beside the one it leaves out has source to read, so it is held.
+        (planned,) = [item for item in review_dispatch.read_plan(run)["roles"] if item["id"] == held["id"]]
+        mixed = [{**planned, "files": ["app/service.py", "app/__init__.py"]}]
+        self.assertEqual(
+            {held["id"]: UNREAD_SOURCE},
+            review_dispatch.unread_source_roles(run, review_run.load_run(run), mixed, [held["id"]]),
+        )
 
     def test_a_role_no_manifest_holds_passes_with_no_source_read(self) -> None:
         self.configure(self.repository_reviewer("review/specialists.json"))

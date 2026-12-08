@@ -74,7 +74,7 @@ from review_specialists import (
     parse_unified_diff,
     verify_generic_instructions,
 )
-from snapshot_manifest import excluded_snapshot_paths
+from snapshot_manifest import configured_exclusions
 from text_lines import program_lines
 
 # What the reviewer's checks raise when a file is not what prepare materialized, a refusal they word through
@@ -272,8 +272,8 @@ def _log_lines(log: Path) -> list[str]:
 
 
 def _read_log(log: Path, source: Path, skip: int = 0) -> tuple[dict[str, int], int]:
-    """A read log's distinct snapshot files with their bytes, keyed as the file system compares paths, and the count
-    of its searches, counting only the entries after its first `skip` lines, which attempts set aside wrote.
+    """A read log's distinct snapshot files with their bytes, keyed as the file system compares paths, counting only
+    the files read after its first `skip` lines, which attempts set aside wrote, and the count of all its searches.
 
     A line that is not UTF-8, or that json_reader refuses, is passed over: it holds no entry at all, as a write the
     guard's hook was stopped in the middle of leaves, so it is a read left uncounted, as a path the JSON writer refuses
@@ -292,8 +292,7 @@ def _read_log(log: Path, source: Path, skip: int = 0) -> tuple[dict[str, int], i
         except (UnicodeEncodeError, *CONTENT_ERRORS):
             continue
         if is_search_entry(entry):
-            if number > skip:
-                searches += 1
+            searches += 1
             continue
         if not isinstance(entry, str):
             raise PipelineError(
@@ -366,30 +365,34 @@ def unread_source_roles(
     files each held role's attempt read.
 
     Only a run the reviewer guard holds is judged: nothing counts what an inline role, the Copilot CLI host, or a Codex
-    subagent read, so their reads are unknown, as their records say. A role none of whose files the snapshot holds,
-    every one left out as `excluded_paths` records it, is not held, since its files' source is not there to read; a
-    role that names no file is held, since nothing shows its source was left out. The
-    attempt's reads are its read log's entries after the lines attempts set aside wrote, which `read_marks` records,
-    counted as `count_reads` counts them: a search, a path that names no file of the snapshot, and the snapshot's own
-    manifest are no file read. With no log, which check deletes once it counts it, the attempt is judged by the files
-    `source_reads` recorded when check judged it; with neither, it read nothing, so it is refused. A log it cannot read
-    raises OSError, and one holding JSON of another shape raises PipelineError, never a read of nothing."""
+    subagent read, so their reads are unknown, as their records say. A role every one of whose files the
+    configuration's `snapshot_exclude` leaves out of the snapshot is not held, since a trusted setting chose that its
+    files' source is not there to read; a file left out for any other reason, such as its size or its kind, is left
+    out for what the pull request changes, and the reads its profile names lie elsewhere in the snapshot, so it holds
+    the role as a file the snapshot holds does, and so does a role that names no file. The attempt's reads are its read
+    log's entries after the lines attempts set aside wrote, which `read_marks` records, counted as `count_reads` counts
+    them: a search, a path that names no file of the snapshot, and the snapshot's own manifest are no file read. With
+    no log, which check deletes once it counts it, the attempt is judged by the files `source_reads` recorded when check
+    judged it; with a log, by the larger of that record and the log, since a log the accepted attempt's reviewer starts
+    again after check counted it, as one more search does, never takes back a read check recorded; with neither, it
+    read nothing, so it is refused. A log it cannot read raises OSError, and one holding JSON of another shape raises
+    PipelineError, never a read of nothing."""
     if not guard_runs(state["runtime"], run_dispatch(state)):
         return {}
     held = [role for role in planned if role["id"] in roles and holds_source_read(role)]
     if not held:
         return {}
-    excluded = excluded_snapshot_paths(run / "source")
+    configured = configured_exclusions(run / "source")
     recorded = state.setdefault("source_reads", {})
     refused: dict[str, str] = {}
     for role in held:
         identity = role["id"]
-        if role["files"] and all(path in excluded for path in role["files"]):
+        if role["files"] and all(path in configured for path in role["files"]):
             continue
         log = read_log(run, identity)
         if file_presence.is_present(log, other_is_absent=True):
             sizes, _ = _read_log(log, run / "source", skip=state.get("read_marks", {}).get(identity, 0))
-            recorded[identity] = len(sizes)
+            recorded[identity] = max(recorded.get(identity, 0), len(sizes))
         if not recorded.get(identity):
             refused[identity] = UNREAD_SOURCE
     return refused

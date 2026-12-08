@@ -74,12 +74,17 @@ from review_records import (
     is_suite_profile,
 )
 from review_vocabularies import DispatchMode
+from snapshot_manifest import (
+    CONFIGURED_EXCLUSION,
+    SOURCE_SNAPSHOT_SCHEMA_VERSION,
+    _read_snapshot_metadata,
+    _snapshot_maps,
+)
 from snapshot_manifest import READ as READ
 from snapshot_manifest import SNAPSHOT_EXTRACTED as SNAPSHOT_EXTRACTED
 from snapshot_manifest import SNAPSHOT_FETCHABLE as SNAPSHOT_FETCHABLE
 from snapshot_manifest import SNAPSHOT_HELD as SNAPSHOT_HELD
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST as SOURCE_SNAPSHOT_MANIFEST
-from snapshot_manifest import SOURCE_SNAPSHOT_SCHEMA_VERSION, _read_snapshot_metadata, _snapshot_maps
 from snapshot_manifest import RuntimeContractError as RuntimeContractError
 from snapshot_manifest import RuntimeContractFieldError as RuntimeContractFieldError
 from text_lines import LINE_BREAK
@@ -127,7 +132,7 @@ NAME_COLLISION = "name-collision"
 SNAPSHOT_EXCLUSION_REASONS = {
     "agent-instruction",
     "binary",
-    "configured",
+    CONFIGURED_EXCLUSION,
     "file-size-limit",
     NAME_COLLISION,
     "unsafe-path",
@@ -1823,7 +1828,7 @@ def _entry_exclusion(
         if held is None or unsafe_path_reason(held, room) is not None:
             return relative, "agent-instruction"
     if configured(relative):
-        return relative, "configured"
+        return relative, CONFIGURED_EXCLUSION
     limit = MAX_CHANGED_FILE_BYTES if relative in changed_paths else MAX_SOURCE_FILE_BYTES
     if size > limit:
         return relative, "file-size-limit"
