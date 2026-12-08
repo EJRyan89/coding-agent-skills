@@ -329,13 +329,13 @@ class AdversarialFixture(unittest.TestCase):
 
     def github_archive(self, head: str) -> Callable[[str, str, Path], None]:
         """A tarball fetcher serving `head` as GitHub builds it, with `git archive`, checked against its tree."""
+        # -z, as GitHub's tree API names a path as it is, where git ls-tree would quote a name beyond ASCII.
+        entries = [entry.partition("\t") for entry in git_text(self.checkout, "ls-tree", "-r", "-z", head).split("\0")]
         tree = {
             "truncated": False,
             "tree": [
                 {"path": path, "mode": mode, "type": kind, "sha": blob}
-                for mode, kind, blob, path in (
-                    line.split(maxsplit=3) for line in git_text(self.checkout, "ls-tree", "-r", head).splitlines()
-                )
+                for (mode, kind, blob), path in ((fields.split(), path) for fields, _, path in entries if fields)
             ],
         }
 
