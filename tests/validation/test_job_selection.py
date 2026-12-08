@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -82,6 +82,51 @@ def timed_out(command: list[str], timeout: float) -> GitResult:
 
 def fixture_job(label: str, weight: float) -> Job:
     return Job(label, label.split(" [")[0], weight, lambda: None)
+
+
+# job_selection.python_imports as the module defines it, which checkout_imports calls for every read it makes.
+READ_PYTHON_IMPORTS = job_selection.python_imports
+# What READ_PYTHON_IMPORTS returned for this checkout, by the names it was asked for, in this process.
+CHECKOUT_IMPORTS: dict[tuple[str, ...], dict[str, set[str]]] = {}
+
+
+def checkout_imports(root: Path, names: Iterable[str]) -> dict[str, set[str]]:
+    """job_selection.python_imports, read once a process for this checkout: the tests that select in this repository
+    each parse every Python file it holds, which took most of the suite's time, and its files do not change while the
+    suite runs. Any other root, a fixture tree's among them, is read on every call, and each answer is a copy, so no
+    test sees what another changed."""
+    listed = list(names)
+    if root != REPOSITORY_ROOT:
+        return READ_PYTHON_IMPORTS(root, listed)
+    key = tuple(listed)
+    if key not in CHECKOUT_IMPORTS:
+        CHECKOUT_IMPORTS[key] = READ_PYTHON_IMPORTS(root, listed)
+    return {name: set(imported) for name, imported in CHECKOUT_IMPORTS[key].items()}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def imports_read_once_for_the_checkout() -> Iterator[None]:
+    with mock.patch.object(job_selection, "python_imports", checkout_imports):
+        yield
+
+
+def test_a_fixture_tree_s_imports_are_read_on_every_call_and_the_checkout_s_once(tmp_path: Path) -> None:
+    assert job_selection.python_imports is checkout_imports
+    module = tmp_path / "a.py"
+    module.write_text("import os\n", encoding="utf-8")
+    assert job_selection.python_imports(tmp_path, ["a.py"]) == {"a.py": {"os"}}
+    module.write_text("import sys\n", encoding="utf-8")
+    assert job_selection.python_imports(tmp_path, ["a.py"]) == {"a.py": {"sys"}}
+    assert ("a.py",) not in CHECKOUT_IMPORTS
+    names = ["tests/validation/job_selection.py"]
+    with mock.patch(f"{__name__}.READ_PYTHON_IMPORTS", wraps=READ_PYTHON_IMPORTS) as read:
+        CHECKOUT_IMPORTS.pop(tuple(names), None)
+        first = job_selection.python_imports(REPOSITORY_ROOT, names)
+        first[names[0]].clear()
+        second = job_selection.python_imports(REPOSITORY_ROOT, names)
+    assert read.call_count == 1
+    assert "validation_support" in second[names[0]]
+    assert second == READ_PYTHON_IMPORTS(REPOSITORY_ROOT, names)
 
 
 # Measured seconds for some of LegFixtures.JOBS, by name: a sharded suite's are the sum over its shards.

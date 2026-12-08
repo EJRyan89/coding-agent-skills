@@ -369,7 +369,7 @@ class SelectionOptions(unittest.TestCase):
             shards.update(str(leg) for leg in legs)
         # The Windows, Linux, and macOS legs, the widest of them six.
         self.assertIn("6/6", shards)
-        self.assertIn("2/2", shards)
+        self.assertIn("3/3", shards)
         loader = run_validation.PolicyLoader(PullRequest())
         policies = unittest.TestSuite(loader.loadTestsFromModule(module) for module in run_validation.POLICY_MODULES)
         for shard in sorted(shards):

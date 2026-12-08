@@ -2561,7 +2561,7 @@ class WorkflowsPolicies(unittest.TestCase):
     def test_validate_workflow_runs_the_whole_run_on_linux_inside_the_required_check(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
         # Keep the Linux leg count here and in the workflow synchronized.
-        self.assertEqual([], posix_job_problems(workflow, 2))
+        self.assertEqual([], posix_job_problems(workflow, 3))
         # The Linux legs restore the same pinned tools as the Windows legs, and install them from the network only on
         # a miss: ShellCheck from its release archive, so the Linux pin is exact.
         self.assertEqual(
@@ -2587,7 +2587,7 @@ class WorkflowsPolicies(unittest.TestCase):
     def test_validate_workflow_runs_the_whole_run_on_macos(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
         # Keep the macOS leg count here and in the workflow synchronized.
-        self.assertEqual([], posix_job_problems(workflow, 2, "macos"))
+        self.assertEqual([], posix_job_problems(workflow, 3, "macos"))
         # The macOS legs restore the same pinned tools as the Linux legs: ShellCheck from its release archive.
         self.assertEqual(
             [],
