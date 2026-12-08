@@ -1412,9 +1412,10 @@ def synthesize(
     still pending, it is the result file the report named, its input is still what the report sealed, and it passes
     every check. A `guarded` result, one a Claude Code subagent wrote, is recorded only once the reviewer guard claimed
     its role; the self-check, `check`, is the agent's own and leaves that to recording. A guarded result recording
-    refuses, one it cannot read or one with problems, takes the claim of the attempt that wrote it with it, so the
-    rerun SKILL.md starts of the same prompt shows a claim of its own; any other refusal, such as a wrong result path
-    or a report it cannot write, refuses no result, so the claim stays for the next record."""
+    refuses, one that is not there, not JSON, past the size bound, or with problems, takes the claim of the attempt
+    that wrote it with it, so the rerun SKILL.md starts of the same prompt shows a claim of its own; any other
+    refusal, such as a wrong result path, a read the file system refused, or a report it cannot write, refuses no
+    result, so the claim stays for the next record."""
     services = services or Services()
     # The self-check writes nothing, so a report it could not replace is left for recording to refuse.
     with _existing_report_lock(report_path, services, writes=not check):
@@ -1430,12 +1431,16 @@ def synthesize(
             context = synthesis_stage.load_context(synthesis)
         except PersistenceError as exc:
             raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
-        forget = guarded and not check
+        # A refused result takes only a claim that stands: a folder where its log goes is none, as `claimed` reads it.
+        forget = guarded and not check and synthesis_stage.unclaimed(synthesis) is None
         try:
             result = synthesis_stage.check_result(read_json(result_path), context, synthesis["input_sha256"])
         except PersistenceError as exc:
+            # A read the file system refused, other than for a result that is not there, judged nothing the attempt
+            # wrote, so its claim stays for the next record.
+            passing = isinstance(exc.__cause__, OSError) and not isinstance(exc.__cause__, FileNotFoundError)
             refused = InsightError(f"Cannot read the synthesis result: {exc}")
-            raise _without_claim(refused, synthesis, forget=forget) from exc
+            raise _without_claim(refused, synthesis, forget=forget and not passing) from exc
         except synthesis_stage.SynthesisError as exc:
             _without_claim(exc, synthesis, forget=forget)
             raise

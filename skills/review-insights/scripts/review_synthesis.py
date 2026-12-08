@@ -589,9 +589,10 @@ CLAIM_LEFT = (
 def forget_claim(synthesis: Mapping[str, Any]) -> str | None:
     """Remove the read log the reviewer guard's claim started in a pending synthesis's run, once recording refused the
     result written there, and return None. The run stays, and the rerun SKILL.md starts follows the same prompt, so it
-    shows a claim of its own by the log that claim starts, never by the one the refused attempt left. For a log it
-    cannot remove, as one a reader holds open on Windows or a folder in its place, it returns why, with the remedy:
-    the log still stands for the rerun's claim, so the refusal names it after its own lines."""
+    shows a claim of its own by the log that claim starts, never by the one the refused attempt left. Its caller asks
+    only once `unclaimed` finds the claim, so never for a folder where the log goes, which is no claim. For a log it
+    cannot remove, as one a reader holds open on Windows, it returns why, with the remedy: the log still stands for
+    the rerun's claim, so the refusal names it after its own lines."""
     prompt = synthesis.get("prompt")
     if not prompt:
         return None
