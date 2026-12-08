@@ -17,7 +17,9 @@ also a common word does not match every sentence that uses the word. A suite's n
 out.
 
 A document the snapshot records leaving out, such as `CLAUDE.md`, `AGENTS.md`, and every repository skill's SKILL.md
-and references, which it leaves out as `agent-instruction` so no reviewer reads them, cannot be searched. When the diff
+and references, which it leaves out as `agent-instruction` so no reviewer reads them, cannot be searched. A changed
+script kept in an agent-configuration folder, such as a repository skill's, is read where the snapshot holds it, at the
+path its manifest's `held` records, as conditions.read_files places it. When the diff
 gives a name, each such document its globs match gets an `EXCLUDED <document>: the snapshot leaves it out (<reason>),
 so no passage in it was searched; judge from the diff whether it may name what changed` line, listed first, which
 opens the route as a passage does, so a route never closes as "no passage names the change" over a document it never
@@ -414,7 +416,7 @@ class StatedLine:
 def head_texts(excluded: dict[str, str]) -> Callable[[FileDiff], str | None]:
     """A changed file's text after the change, read from where the diff's file lands in the snapshot, as `statements`
     and names_to_find read it: "" for a deleted file, and None for one `excluded`, the snapshot's recorded exclusions,
-    names, such as a repository skill's script. A head the snapshot neither holds nor records leaving out raises
+    names, such as a script past its size limit. A head the snapshot neither holds nor records leaving out raises
     MissingEvidence, as an untested-functions read does, so a missing file never reads as one that no longer states
     anything or defines nothing."""
 

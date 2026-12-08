@@ -545,6 +545,39 @@ class LeftOutPathTests(GuardFixture):
                 text = self.decide(tool, **{key: self.at("source-snapshot-text/docs/spec.pdf.txt")}, **pattern)
                 self.assertIsNone(text)
 
+    def test_a_code_file_held_from_an_agent_folder_is_opened_only_at_its_held_path(self) -> None:
+        # The snapshot holds .claude/scripts/tool.py only at a path naming no agent folder. The guard reads only the
+        # paths the manifest hashes or can fetch, never `held`, so it opens the held path and its folders, and refuses
+        # the agent-folder path and its folders in every spelling whether `held` records the file, is absent, or is
+        # forged to map it onto its own path; a `held` that is not an object denies every read below the snapshot.
+        code, held = ".claude/scripts/tool.py", "source-snapshot-text/dot-claude/scripts/tool.py"
+        (self.source / held).parent.mkdir(parents=True, exist_ok=True)
+        (self.source / held).write_text("print('tool')\n", encoding="utf-8")
+        hashes = dict.fromkeys([*self.HELD, held], self.HASH)
+        agent = (code, ".Claude/scripts/tool.py", ".claude/scripts", ".claude")
+        for case, fields in (
+            ("held recorded", {"held": {code: held}}),
+            ("held absent", {}),
+            ("held forged onto the agent path", {"held": {code: code}}),
+        ):
+            write_manifest(self.source, source_hashes=hashes, excluded_paths=self.LEFT_OUT, **fields)
+            for tool in ("Read", "Grep"):
+                key = "file_path" if tool == "Read" else "path"
+                pattern = {} if tool == "Read" else {"pattern": "x"}
+                with self.subTest(case=case, tool=tool):
+                    self.assertIsNone(self.decide(tool, **{key: self.at(held)}, **pattern))
+                    if tool == "Grep":
+                        self.assertIsNone(
+                            self.decide(tool, path=self.at("source-snapshot-text/dot-claude"), pattern="x")
+                        )
+                    for relative in agent if tool == "Grep" else agent[:2]:
+                        reason = self.decide(tool, **{key: self.at(relative)}, **pattern)
+                        self.assert_denied(reason, f"{tool} may not open {relative}: {UNHELD}")
+        write_manifest(self.source, source_hashes=hashes, excluded_paths=self.LEFT_OUT, held=[code])
+        for relative in (held, code):
+            reason = self.decide("Read", file_path=self.at(relative))
+            self.assert_denied(reason, f"the manifest of the review's snapshot {self.source} could not be read")
+
     def test_a_path_that_may_lie_in_the_snapshot_under_another_spelling_of_its_folder_is_refused(self) -> None:
         # The long s, which APFS folds onto s, names the snapshot's folder there, so no path below it can be judged as
         # the manifest spells it; it is refused wherever a file system may take it as the snapshot, as given and as it
@@ -681,10 +714,11 @@ class LeftOutPathTests(GuardFixture):
             "no manifest": None,
             "a folder in its place": "folder",
             "another schema version": {"schema_version": 2},
-            "a field it does not know": {"held": {}},
+            "a field it does not know": {"retained": {}},
             "excluded_paths not an object": {"excluded_paths": ["assets/logo.png"]},
             "fetchable not an object": {"fetchable": []},
             "extracted not an object": {"extracted": []},
+            "held not an object": {"held": []},
         }
         for case, content in cases.items():
             with self.subTest(case=case):

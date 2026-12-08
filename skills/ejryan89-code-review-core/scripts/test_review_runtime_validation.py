@@ -246,6 +246,27 @@ def _under(relative: str) -> Callable[[Path], str]:
     return lambda root: str(root.joinpath(*relative.split("/")))
 
 
+# A code file kept in an agent-configuration folder, and where the snapshot holds it, written out independently of
+# the snapshot's own rule.
+HELD_CODE = ".claude/tool.py"
+HELD_AT = "source-snapshot-text/dot-claude/tool.py"
+
+
+def _held(entries: dict[str, Any], *, write: tuple[str, ...] = (), fetch: tuple[str, ...] = ()) -> Mutation:
+    """Record `entries` as the manifest's held files, each path in `write` held as a file the manifest hashes, and
+    each in `fetch` listed as fetchable."""
+    mutations = [_meta("held", entries)]
+    for relative in write:
+        mutations += [_entry("source_hashes", relative, _sha(APP)), _file(relative, APP)]
+    if fetch:
+        mutations.append(_meta("fetchable", dict.fromkeys(fetch, "b" * 40)))
+    return _chain(*mutations)
+
+
+def _held_invalid(key: str) -> str:
+    return f"Source snapshot held file is invalid: {key!r}"
+
+
 ROOT_RULE = "Source snapshot root must be an existing absolute non-reparse directory"
 NOT_JSON = (
     "Source snapshot metadata is invalid: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
@@ -285,6 +306,24 @@ ACCEPTED: list[tuple[str, Mutation]] = [
             _entry("excluded_paths", "big.bin", "file-size-limit"),
             _entry("excluded_paths", "link", "symbolic-link"),
             _entry("excluded_paths", "fifo", "non-regular"),
+        ),
+    ),
+    ("a held code file", _held({HELD_CODE: HELD_AT}, write=(HELD_AT,))),
+    ("a held code file a lazy snapshot can fetch", _held({HELD_CODE: HELD_AT}, fetch=(HELD_AT,))),
+    (
+        "a held code file beside a PDF's text",
+        _chain(
+            _held({HELD_CODE: HELD_AT}, write=(HELD_AT,)),
+            _meta("extracted", {"doc.pdf": "pdf"}),
+            _entry("source_hashes", "source-snapshot-text/doc.pdf.txt", _sha(APP)),
+            _file("source-snapshot-text/doc.pdf.txt", APP),
+        ),
+    ),
+    (
+        "a held code file whose agent folder is spelled in another case, deeper down",
+        _held(
+            {"src/.Claude/a.PY": "source-snapshot-text/src/dot-Claude/a.PY"},
+            write=("source-snapshot-text/src/dot-Claude/a.PY",),
         ),
     ),
     (
@@ -705,6 +744,154 @@ REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
     ),
 ]
 
+# A forged held entry: each is refused before a reviewer can read the file it names.
+HELD_REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
+    (
+        "a held file outside any agent folder",
+        _held({"src/tool.py": "source-snapshot-text/src/tool.py"}, write=("source-snapshot-text/src/tool.py",)),
+        RuntimeContractError,
+        _held_invalid("src/tool.py"),
+    ),
+    (
+        "a held file at another path than its own",
+        _held({HELD_CODE: "source-snapshot-text/elsewhere/tool.py"}, write=("source-snapshot-text/elsewhere/tool.py",)),
+        RuntimeContractError,
+        _held_invalid(HELD_CODE),
+    ),
+    (
+        "a held file that keeps its agent folder's dot",
+        _held({HELD_CODE: "source-snapshot-text/.claude/tool.py"}),
+        RuntimeContractError,
+        _held_invalid(HELD_CODE),
+    ),
+    *(
+        (
+            f"a held file that is not code: {key}",
+            _held({key: value}, write=(value,)),
+            RuntimeContractError,
+            _held_invalid(key),
+        )
+        for key, value in (
+            (".claude/settings.json", "source-snapshot-text/dot-claude/settings.json"),
+            (".codex/config.toml", "source-snapshot-text/dot-codex/config.toml"),
+            (".cursor/rules/style.mdc", "source-snapshot-text/dot-cursor/rules/style.mdc"),
+            (".claude/module.psd1", "source-snapshot-text/dot-claude/module.psd1"),
+            (".claude/Makefile", "source-snapshot-text/dot-claude/Makefile"),
+            (".claude/notes.PY.md", "source-snapshot-text/dot-claude/notes.PY.md"),
+        )
+    ),
+    *(
+        (
+            f"a held file whose held path would name agent configuration: {key}",
+            _held({key: value}),
+            RuntimeContractError,
+            _held_invalid(key),
+        )
+        for key, value in (
+            (".claude/.github/skills/x.py", "source-snapshot-text/dot-claude/.github/skills/x.py"),
+            (".claude/CLAUDE.md/x.py", "source-snapshot-text/dot-claude/CLAUDE.md/x.py"),
+            (".claude/a.instructions.md/x.py", "source-snapshot-text/dot-claude/a.instructions.md/x.py"),
+            (".claude/.\uff43odex/x.py", "source-snapshot-text/dot-claude/.\uff43odex/x.py"),
+        )
+    ),
+    (
+        "a held file the manifest also excludes",
+        _chain(_held({HELD_CODE: HELD_AT}, write=(HELD_AT,)), _entry("excluded_paths", HELD_CODE, "agent-instruction")),
+        RuntimeContractError,
+        _held_invalid(HELD_CODE),
+    ),
+    (
+        "a held file the snapshot neither holds nor can fetch",
+        _held({HELD_CODE: HELD_AT}),
+        RuntimeContractError,
+        _held_invalid(HELD_CODE),
+    ),
+    (
+        "two held files at one path",
+        _held(
+            {
+                ".claude/dot-claude/x.py": "source-snapshot-text/dot-claude/dot-claude/x.py",
+                "dot-claude/.claude/x.py": "source-snapshot-text/dot-claude/dot-claude/x.py",
+            },
+            write=("source-snapshot-text/dot-claude/dot-claude/x.py",),
+        ),
+        RuntimeContractError,
+        _held_invalid("dot-claude/.claude/x.py"),
+    ),
+    (
+        "a held file the manifest hashes at its agent-folder path",
+        _held({HELD_CODE: HELD_AT}, write=(HELD_CODE,)),
+        RuntimeContractError,
+        f"Source snapshot includes an agent-instruction path: {HELD_CODE}",
+    ),
+    (
+        "a held file the manifest lists as fetchable at its agent-folder path",
+        _held({HELD_CODE: HELD_AT}, fetch=(HELD_AT, HELD_CODE)),
+        RuntimeContractError,
+        f"Source snapshot fetchable path is invalid: {HELD_CODE!r}",
+    ),
+    (
+        "a file in the held folder no held entry names",
+        _chain(_entry("source_hashes", HELD_AT, _sha(APP)), _file(HELD_AT, APP)),
+        RuntimeContractError,
+        f"Source snapshot holds text of no extracted document: {HELD_AT}",
+    ),
+    (
+        "a document whose text the snapshot does not hold",
+        _meta("extracted", {"doc.pdf": "pdf"}),
+        RuntimeContractError,
+        "Source snapshot extracted document is invalid: 'doc.pdf'",
+    ),
+    (
+        "a document held at its own path beside its text",
+        _chain(
+            _meta("extracted", {"doc.pdf": "pdf"}),
+            _entry("source_hashes", "source-snapshot-text/doc.pdf.txt", _sha(APP)),
+            _file("source-snapshot-text/doc.pdf.txt", APP),
+            _entry("source_hashes", "doc.pdf", _sha(APP)),
+            _file("doc.pdf", APP),
+        ),
+        RuntimeContractError,
+        "Source snapshot extracted document is invalid: 'doc.pdf'",
+    ),
+    (
+        "a document named in the held folder",
+        _chain(
+            _meta("extracted", {"source-snapshot-text/doc.pdf": "pdf"}),
+            _entry("source_hashes", "source-snapshot-text/source-snapshot-text/doc.pdf.txt", _sha(APP)),
+            _file("source-snapshot-text/source-snapshot-text/doc.pdf.txt", APP),
+        ),
+        RuntimeContractError,
+        "Source snapshot extracted document is invalid: 'source-snapshot-text/doc.pdf'",
+    ),
+    (
+        "a file in the held folder whose path a document's text path holds",
+        _chain(
+            _meta("extracted", {"doc.pdf": "pdf"}),
+            _entry("source_hashes", "source-snapshot-text/doc.pdf.txt", _sha(APP)),
+            _file("source-snapshot-text/doc.pdf.txt", APP),
+            _entry("source_hashes", "source-snapshot-text/doc.pdf", _sha(APP)),
+            _file("source-snapshot-text/doc.pdf", APP),
+        ),
+        RuntimeContractError,
+        "Source snapshot holds text of no extracted document: source-snapshot-text/doc.pdf",
+    ),
+    (
+        "a fetchable path in the held folder no held entry names",
+        _meta("fetchable", {HELD_AT: "b" * 40}),
+        RuntimeContractError,
+        f"Source snapshot fetchable path is invalid: {HELD_AT!r}",
+    ),
+    ("held", _meta("held", []), F, _wrong(f"{SNAPSHOT}.held", "an object", [])),
+    ("a held path", _meta("held", {HELD_CODE: 5}), F, _wrong(f"{SNAPSHOT}.held.{HELD_CODE}", "a non-empty string", 5)),
+    (
+        "a held key",
+        _meta("held", {"": HELD_AT}),
+        F,
+        "a key of source-snapshot.json.held must be a non-empty string, found an empty string",
+    ),
+]
+
 # One fault per check, in the order verify_source_snapshot detects them. Each later fault is applied first, so an
 # earlier fault on the same field wins, and every per-file fault lands on the first listed file.
 STAGES: list[tuple[str, Mutation, type[Exception], Message]] = [
@@ -953,6 +1140,11 @@ class SourceSnapshotVerificationTests(unittest.TestCase):
             with self.subTest(name):
                 self.assert_refused(mutation(_snapshot()), error, message)
 
+    def test_each_forged_held_entry_is_refused_with_its_error(self) -> None:
+        for name, mutation, error, message in HELD_REJECTED:
+            with self.subTest(name):
+                self.assert_refused(mutation(_snapshot()), error, message)
+
     def test_each_stage_is_refused_alone(self) -> None:
         for name, mutation, error, message in STAGES:
             with self.subTest(name):
@@ -1049,6 +1241,8 @@ class NameClaimTests(unittest.TestCase):
         for first, later in (
             ("app/Service.py", "app/service.py"),  # a file in another case
             ("Foo.IX.Test/a.cs", "Foo.iX.Test/b.cs"),  # a folder on its way in another case
+            ("Lib", "Lib/inner.py"),  # a file, then a folder of its very name, as two held paths can be
+            ("Pkg/inner.py", "Pkg"),  # a folder, then a file of its very name
             ("Lib", "lib/inner.py"),  # a file, then a folder of its name
             ("Pkg/inner.py", "pkg"),  # a folder, then a file of its name
             ("straße/a.py", "STRASSE/b.py"),  # a name case folding merges, which only leaves one out
@@ -1157,6 +1351,47 @@ class NameClaimTests(unittest.TestCase):
         self.assertNotIn(review_runtime.SNAPSHOT_EXTRACTED, snapshot)
         self.assertEqual(["f0.py", "f1.py", "f2.py", "last.py"], sorted(snapshot["source_hashes"]))
         self.assertFalse(destination.joinpath(*held.split("/")).exists())
+
+    def test_a_held_code_file_or_a_document_s_text_the_file_system_merges_is_excluded_by_its_own_path(self) -> None:
+        # The file system's answers are given here, so every platform runs it: a write that finds its name there, and
+        # a folder by another name. Each held code file and each document's text so refused is left out as a
+        # `name-collision` by its repository path, which `held` or `extracted` then no longer lists; the rest stay.
+        destination, _ = self.destination()
+        held = {
+            ".claude/a.py": "source-snapshot-text/dot-claude/a.py",
+            ".claude/x/b.py": "source-snapshot-text/dot-claude/x/b.py",
+            ".claude/c.py": "source-snapshot-text/dot-claude/c.py",
+        }
+        extracted = {"f.pdf": "pdf", "docs/d.pdf": "pdf", "e.pdf": "pdf"}
+        texts = {path: review_runtime.held_path(path, form) for path, form in extracted.items()}
+        refused = {held[".claude/a.py"], texts["f.pdf"]}
+        other_names = {held[".claude/x/b.py"]: "elsewhere/b.py", texts["docs/d.pdf"]: "elsewhere/d.pdf.txt"}
+        members: list[tuple[str, bytes | str]] = [(path, b"x\n") for path in [*held.values(), *texts.values()]]
+        write = review_runtime._write_free_name
+        with (
+            mock.patch.object(review_runtime, "SNAPSHOT_WRITE_WORKERS", 1),
+            mock.patch.object(review_runtime, "_other_name", lambda root, relative: other_names.get(relative)),
+            mock.patch.object(
+                review_runtime,
+                "_write_free_name",
+                lambda root, relative, content: relative not in refused and write(root, relative, content),
+            ),
+        ):
+            snapshot = review_runtime._populate_snapshot(
+                members,
+                destination,
+                repository="owner/repo",
+                commit=SNAPSHOT_COMMIT,
+                extracted=extracted,
+                held=held,
+            )
+        self.assertEqual(
+            dict.fromkeys([".claude/a.py", ".claude/x/b.py", "docs/d.pdf", "f.pdf"], "name-collision"),
+            snapshot["excluded_paths"],
+        )
+        self.assertEqual({".claude/c.py": "source-snapshot-text/dot-claude/c.py"}, snapshot["held"])
+        self.assertEqual({"e.pdf": "pdf"}, snapshot["extracted"])
+        self.assertEqual(sorted([held[".claude/c.py"], texts["e.pdf"]]), sorted(snapshot["source_hashes"]))
 
     def test_a_fetch_the_file_system_names_otherwise_is_a_collision_and_writes_nothing(self) -> None:
         # Only Windows resolves a folder's case or a short name, so the file system's answer is given here, for names

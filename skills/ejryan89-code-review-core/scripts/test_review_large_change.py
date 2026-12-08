@@ -556,6 +556,64 @@ class FilesApiTests(LargeChangeFixture):
         self.assertEqual(rewritten["docs/design.docx"], result[1]["docs/design.docx"])
         self.assertNotEqual(given["docs/design.docx"], result[1]["docs/design.docx"])
 
+    def test_a_held_file_s_note_ends_each_kind_of_header_git_writes(self) -> None:
+        # A file git takes for binary, as a `binary` attribute makes it, has no `---` line: its header ends at the
+        # line that says so, in either form, and the note goes before that line.
+        header = "diff --git a/.claude/a.py b/.claude/a.py\nindex 1234567..89abcde 100644\n"
+        for end in (
+            "--- a/.claude/a.py\n+++ b/.claude/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+            "Binary files a/.claude/a.py and b/.claude/a.py differ\n",
+            "GIT binary patch\nliteral 5\nMcmZQzU|?Vb004jh\n\n",
+            "@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+        ):
+            with self.subTest(end=end.split("\n", 1)[0]):
+                self.assertEqual(f"{header}NOTE\n{end}", review_snapshot._noted_block(header + end, "NOTE"))
+
+    def test_a_held_file_s_note_keeps_the_fingerprint_its_diff_gave_and_sits_at_the_end_of_its_header(self) -> None:
+        # The note is the review's own line, not the pull request's change, so the file's fingerprint stays the one
+        # its block gave before the note, and a re-review scopes it as before. A block that ends with its header, as
+        # a rename with no patch does, gets the note last; a block that is no held file's gets none.
+        held = {
+            ".claude/a.py": "source-snapshot-text/dot-claude/a.py",
+            ".claude/b.py": "source-snapshot-text/dot-claude/b.py",
+            ".claude/c.py": "source-snapshot-text/dot-claude/c.py",
+        }
+        blocks = [
+            "diff --git a/.claude/a.py b/.claude/a.py\nindex 1234567..89abcde 100644\n--- a/.claude/a.py\n"
+            "+++ b/.claude/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+            "diff --git a/tools/b.py b/.claude/b.py\nsimilarity index 100%\nrename from tools/b.py\n"
+            "rename to .claude/b.py\n",
+            "diff --git a/app/c.py b/app/c.py\nindex 1234567..89abcde 100644\n--- a/app/c.py\n+++ b/app/c.py\n"
+            "@@ -1 +1 @@\n-y = 1\n+y = 2\n",
+            "diff --git a/.claude/c.py b/.claude/c.py\nold mode 100644\nnew mode 100755",
+        ]
+        diff_path = self.root / "held.patch"
+        diff_path.write_text("".join(blocks), encoding="utf-8")
+        parsed = parse_unified_diff(diff_path.read_text(encoding="utf-8"))
+        given = patch_fingerprints(parsed)
+
+        def unread(path: str, blob: str) -> bytes | None:
+            raise AssertionError("no document is changed")
+
+        result = review_snapshot._document_diffs(diff_path, parsed, {"held": held}, self.root, unread, [], given)
+        self.assertEqual(({}, given), result)
+        note = review_snapshot.HELD_NOTE.format
+        self.assertEqual(
+            blocks[0].replace("\n--- ", f"\n{note(held=held['.claude/a.py'])}\n--- ", 1)
+            + blocks[1]
+            + f"{note(held=held['.claude/b.py'])}\n"
+            + blocks[2]
+            + blocks[3]
+            + f"\n{note(held=held['.claude/c.py'])}",
+            diff_path.read_text(encoding="utf-8"),
+        )
+        self.assertEqual(list(parsed), list(parse_unified_diff(diff_path.read_text(encoding="utf-8"))))
+        # A diff holding no held file and no document is left as it is.
+        untouched = self.root / "plain.patch"
+        untouched.write_text(blocks[2], encoding="utf-8")
+        plain = parse_unified_diff(blocks[2])
+        self.assertIsNone(review_snapshot._document_diffs(untouched, plain, {"held": held}, self.root, unread, [], {}))
+
     def test_a_file_github_gives_neither_a_patch_nor_a_count_for_reaches_the_plan_with_no_count(self) -> None:
         # The plan, given no count, applies a size effort the file could pass, with a note, never counting it as no
         # lines added; a file GitHub patches, or one changing no line, is not given to it.

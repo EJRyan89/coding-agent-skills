@@ -561,13 +561,15 @@ class RuntimeContractTests(unittest.TestCase):
     def test_an_extracted_document_is_keyed_by_a_repository_path_a_blank_one_included(self) -> None:
         blank = "\N{NO-BREAK SPACE}"
         digest = "a" * 64
-        review_runtime._validate_extracted({blank: "docx"}, {blank: digest})
-        review_runtime._validate_extracted({blank: "pdf"}, {f"{review_runtime.HELD_TEXT_FOLDER}/{blank}.txt": digest})
+        review_runtime._validate_extracted({blank: "docx"}, {blank: digest}, set())
+        review_runtime._validate_extracted(
+            {blank: "pdf"}, {f"{review_runtime.HELD_TEXT_FOLDER}/{blank}.txt": digest}, set()
+        )
         key = f"a key of {review_runtime.SOURCE_SNAPSHOT_MANIFEST}.{review_runtime.SNAPSHOT_EXTRACTED}"
         with self.assertRaisesRegex(
             review_runtime.RuntimeContractFieldError, f"^{re.escape(key)} must be a non-empty string, found an empty"
         ):
-            review_runtime._validate_extracted({"": "docx"}, {"": digest})
+            review_runtime._validate_extracted({"": "docx"}, {"": digest}, set())
 
     def test_an_undecodable_name_is_an_unsafe_path_and_a_coverage_gap_only_where_changed(self) -> None:
         # Two bytes that open a UTF-8 sequence and never finish it: one U+FFFD each, as diff.patch shows them.

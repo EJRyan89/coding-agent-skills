@@ -16,7 +16,7 @@ from typing import Any, NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import json_writer
-from diff_paths import header_text, quote
+from diff_paths import HUNK_HEADER, header_text, quote
 from flat_text import flat_text
 from git_client import GitClient, GitError, Runner
 from github_client import GitHubError, replace_undecodable
@@ -34,6 +34,7 @@ from review_runtime import (
     MAX_SOURCE_SNAPSHOT_BYTES,
     SNAPSHOT_EXTRACTED,
     SNAPSHOT_FETCHABLE,
+    SNAPSHOT_HELD,
     RuntimeContractError,
     blob_matches,
     git_in,
@@ -520,6 +521,14 @@ DIFF_BLOCK = re.compile(r"^diff --git ", re.MULTILINE)
 
 
 INDEX_LINE = re.compile(r"index ([0-9a-f]+)\.\.([0-9a-f]+)")
+# The line a changed code file kept in an agent-configuration folder gets in its diff block, after its header, as a
+# document held beside its path gets its `extracted:` line: the snapshot never holds it at its own path.
+HELD_NOTE = (
+    "held: the snapshot holds this file at {held}, a path naming no agent-configuration folder, and never at its own "
+    "path"
+)
+# The lines that end a diff block's header: its old file's line, its first hunk, or its binary line.
+HEADER_END = ("--- ", "Binary files ", "GIT binary patch")
 
 
 def _base_reader(checkout: Path | None, repository: str, pull: dict[str, Any], services: Services) -> BaseReader:
@@ -595,15 +604,18 @@ def _document_diffs(
     patches: Mapping[str, dict[str, Any]],
 ) -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]] | None:
     """Give each changed document the snapshot holds as extracted text, or the pull request deletes, a diff of its
-    base and head text in place of its binary block in `diff_path`. Returns, for each document the snapshot holds,
-    each line's place in the document, which a finding on that line records, and `patches`, the diff's patch
-    fingerprints, with each rewritten document's taken from its new block; None when it changes nothing. Every other
-    file keeps the fingerprint `patches` gives it, a file whose patch GitHub's files API left out included, which its
-    block alone could not give.
+    base and head text in place of its binary block in `diff_path`, and each changed code file the snapshot holds
+    elsewhere, as its manifest's `held` records, the HELD_NOTE line naming where after its block's header. Returns,
+    for each document the snapshot holds, each line's place in the document, which a finding on that line records, and
+    `patches`, the diff's patch fingerprints, with each rewritten document's taken from its new block; None when it
+    changes nothing. Every other file keeps the fingerprint `patches` gives it, a file whose patch GitHub's files API
+    left out included, which its block alone could not give, and a held file's note among them, so a review records
+    the same change as one before the note was written.
 
     The head text is the snapshot's own file, so a hunk's line numbers are that file's and a finding anchors to it.
     """
     extracted = snapshot.get(SNAPSHOT_EXTRACTED, {})
+    held_files: dict[str, str] = snapshot.get(SNAPSHOT_HELD, {})
     rendered: dict[str, str] = {}
     places: dict[str, list[str]] = {}
     for path, entry in parsed.items():
@@ -626,7 +638,8 @@ def _document_diffs(
         if refused is not None:
             notes.append(f"The base version of document {json_writer.dumps(path)} could not be extracted ({refused}).")
         rendered[path] = document_diff(binary[0], old, new, base, head, base_refused=refused, form=form, held=held)
-    if not rendered:
+    noted = {path: held_files[path] for path in parsed if path in held_files and path not in rendered}
+    if not rendered and not noted:
         return None
     text = read_diff(diff_path)
     starts = [match.start() for match in DIFF_BLOCK.finditer(text)]
@@ -634,7 +647,22 @@ def _document_diffs(
     for start, stop in zip(starts, [*starts[1:], len(text)], strict=True):
         block = text[start:stop]
         files = list(parse_unified_diff(block))
+        if len(files) == 1 and files[0] in noted:
+            block = _noted_block(block, HELD_NOTE.format(held=noted[files[0]]))
         pieces.append(rendered.get(files[0], block) if len(files) == 1 else block)
     atomic_write_text(diff_path, "".join(pieces))
     fingerprints = patch_fingerprints(parse_unified_diff("".join(pieces)))
     return places, {**patches, **{path: fingerprints[path] for path in rendered}}
+
+
+def _noted_block(block: str, note: str) -> str:
+    """One file's diff block with `note` as the last line of its header: before its old file's line, its first hunk,
+    or its binary line, or at its end when it has none, as a rename's block with no patch has."""
+    lines = block.split("\n")
+    end = len(lines) - 1 if lines[-1] == "" else len(lines)
+    for index, raw in enumerate(lines[1:end], start=1):
+        line = raw.removesuffix("\r")
+        if line.startswith(HEADER_END) or HUNK_HEADER.match(line):
+            end = index
+            break
+    return "\n".join([*lines[:end], note, *lines[end:]])
