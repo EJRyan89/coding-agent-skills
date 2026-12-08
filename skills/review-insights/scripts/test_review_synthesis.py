@@ -2165,9 +2165,10 @@ class GuardTests(SynthesisFixture):
                 raise PermissionError(13, "held open", str(path))
             remove(path, missing_ok=missing_ok)
 
+        held_open = PermissionError(13, "held open", str(log))  # rendered as the platform renders its path
         left = (
-            f"FAILED the refused attempt's claim is left, so a rerun of this prompt would be taken to have claimed the "
-            f"synthesis: [Errno 13] held open: '{log}' could not be removed; run report again for a fresh synthesis run"
+            "FAILED the refused attempt's claim is left, so a rerun of this prompt would be taken to have claimed the "
+            f"synthesis: {held_open} could not be removed; run report again for a fresh synthesis run"
         )
         refused = {"a result with problems": "0" * 64, "a result that is not JSON": None}
         for name, digest in refused.items():
