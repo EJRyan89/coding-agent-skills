@@ -22,8 +22,9 @@ median of the runs that have it. A run that is not a completed, successful run o
 since a failed or cancelled run leaves jobs out; so is a successful run whose log names no job as a leg under any
 name, one whose log lacks a platform or a leg, as a rerun of one failed leg can leave, and a run whose log gh cannot
 read, such as one past the retention period. One refused run refuses the record and the table is left alone. The
-release procedure in docs/releasing.md runs it before tagging, so the legs are rebalanced once a release and never by
-a pull request's live timings.
+release procedure in docs/releasing.md runs it before tagging, and a pull request that changes how many legs a
+platform has runs it too, as its "Validation legs" step says, so the legs are rebalanced from main's push runs, never
+by a pull request's live timings.
 
 Exit status:
   0  the table was written

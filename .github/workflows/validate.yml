@@ -216,9 +216,11 @@ jobs:
         # The floor in deployer/tools.py on every run, and the latest stable release on the weekly schedule only, as on
         # the Windows legs, so the Linux-only branches meet a new interpreter without it blocking a pull request.
         python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.12", "3.x"]') || fromJSON('["3.12"]') }}
-        # One run's jobs dealt across two runners; each interpreter runs every leg. The count is the second number of
-        # each entry.
-        shard: ['1/2', '2/2']
+        # One run's jobs dealt across three runners; each interpreter runs every leg. The count is the second number of
+        # each entry. Two legs reached their time limit as the run grew: on Linux a leg's length is its share of the
+        # policy checks, which the runner runs in its own process beside the pool's workers, so a third leg shortens
+        # both what each leg runs and what its workers contend with.
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -347,8 +349,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # The whole validation run on macOS, dealt across its own legs by macOS's seconds as the Linux legs are by Linux's.
-  # A free account runs few macOS jobs at once, so the run is dealt across fewer legs than Linux's. The `validate` job
-  # needs it as it needs the Windows and Linux legs, so a red macOS leg fails the required check and the run, and
+  # A free account runs few macOS jobs at once, so a second run at the same time waits for a runner for one of these
+  # legs; the wait does not count toward a leg's time limit, so it delays a merge and never fails one. The `validate`
+  # job needs it as it needs the Windows and Linux legs, so a red macOS leg fails the required check and the run, and
   # tools/record_job_seconds.py, which reads only the successful push runs on main, leaves that run out.
   macos:
     # Named as the Linux legs are; tools/record_job_seconds.py reads each macOS leg's shard from the name.
@@ -364,9 +367,9 @@ jobs:
         # The floor in deployer/tools.py on every run, and the latest stable release on the weekly schedule only, as on
         # the other legs.
         python-version: ${{ github.event_name == 'schedule' && fromJSON('["3.12", "3.x"]') || fromJSON('["3.12"]') }}
-        # One run's jobs dealt across two runners; each interpreter runs every leg. The count is the second number of
-        # each entry.
-        shard: ['1/2', '2/2']
+        # One run's jobs dealt across three runners, as on Linux, since two legs reached their time limit as the run
+        # grew; each interpreter runs every leg. The count is the second number of each entry.
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
