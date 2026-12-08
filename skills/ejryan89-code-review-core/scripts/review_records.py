@@ -133,7 +133,9 @@ MODEL_MAXIMUM_LENGTH = 200
 # has but does not enforce, a rule in an established analyzer it does not use, or a pattern no rule covers yet.
 ANALYZER_COVERAGES = ("available", "known", "custom-candidate")
 ANALYZER_FIELDS = frozenset({"coverage", "tool", "rule"})
-ANALYZER_NAME = re.compile(r"[^\s`|<>]{1,100}")
+# The longest analyzer tool or rule name a finding may give.
+ANALYZER_NAME_LENGTH = 100
+ANALYZER_NAME = re.compile(rf"[^\s`|<>]{{1,{ANALYZER_NAME_LENGTH}}}")
 CUSTOM_RULE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # A custom rule's name shares the kebab-case grammar of a skill name, but the Agent Skills specification that owns
 # that grammar does not govern it, so it keeps its own copy.
@@ -520,7 +522,9 @@ class RecordFieldError(FieldError, RecordError):
 READ = FieldReader(RecordFieldError)
 
 
-ANALYZER_NAME_KIND = "a name of at most 100 characters without whitespace, backticks, pipes, or angle brackets"
+ANALYZER_NAME_KIND = (
+    f"a name of at most {ANALYZER_NAME_LENGTH} characters without whitespace, backticks, pipes, or angle brackets"
+)
 
 
 CUSTOM_RULE_KIND = f"a lowercase kebab-case pattern name of at most {CUSTOM_RULE_MAXIMUM_LENGTH} characters"

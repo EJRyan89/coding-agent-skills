@@ -577,6 +577,7 @@ def plan(
         "changed_files": changed,
         "added_lines": {path: ADDED[path] for path in changed},
         "analyzer_tools": [],
+        "analyzer_rules": ["SA1515"],
         "roles": roles,
         "notes": list(notes),
         "uncovered_files": list(uncovered),
@@ -612,7 +613,7 @@ class PlanFixture(unittest.TestCase):
         self.record("read_diff", lambda *args, **kwargs: ("diff",))
         self.record("evaluate_condition", lambda *args, **kwargs: ("condition", args[1]))
         self.record("specialist_model", lambda *args, **kwargs: ("model", args[0]["id"]))
-        self.record("inventory", lambda *args, **kwargs: ("inventory",))
+        self.record("inventory_with_rules", lambda *args, **kwargs: ("inventory",))
         self.record("atomic_write_text", self.written)
         self.record("atomic_write_json", self.written)
         self.snapshot()

@@ -1341,6 +1341,7 @@ def plan(roles: list[dict[str, Any]], *, run: str = "<root>/run", **changes: Any
         "changed_files": CHANGED,
         "added_lines": ADDED_LINES,
         "analyzer_tools": [],
+        "analyzer_rules": [],
         "roles": roles,
         "notes": [],
         "uncovered_files": [],

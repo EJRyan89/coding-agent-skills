@@ -28,11 +28,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import json_writer
 import private_folder
+from analyzer_config import roslyn_lower
 from bounded_process import non_interactive_environment, run_bounded
 from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, header_path, unquote
 from flat_text import LINE_UNSAFE
 from job_tree import TreeNotEnded, process_tree
-from review_analyzers import inventory, tool_names
+from review_analyzers import (
+    CONFIGURED_RULE,
+    ConfiguredRules,
+    in_dotnet_build,
+    inventory_with_rules,
+    platform_families,
+    rule_family,
+    rule_owners,
+    tool_names,
+)
 from review_config import MODEL_ALIASES, higher_effort, safe_repository_path
 from review_io import (
     CONTENT_ERRORS,
@@ -1862,16 +1872,21 @@ def _generic_role(
     return None, ignored
 
 
-def _write_shared(work: Path, request: dict[str, Any], source_root: Path, snapshot: dict[str, Any]) -> dict[str, Any]:
-    """The analyzer inventory and every open review comment, which all roles share; returns the inventory."""
+def _write_shared(
+    work: Path, request: dict[str, Any], source_root: Path, snapshot: dict[str, Any]
+) -> tuple[dict[str, Any], ConfiguredRules]:
+    """The analyzer inventory and every open review comment, which all roles share; returns the inventory and the rule
+    IDs its settings configure."""
     # A lazy snapshot's fetchable paths are named too: it holds every settings file the inventory reads.
-    analyzers = inventory(source_root, [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})])
+    analyzers, rules = inventory_with_rules(
+        source_root, [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})]
+    )
     atomic_write_json(work / ANALYZERS, analyzers)
     atomic_write_text(
         work / "github-comments.json",
         json_writer.dumps(request.get("github_comments") or [], indent=2, ensure_ascii=False) + "\n",
     )
-    return analyzers
+    return analyzers, rules
 
 
 def retry_files(folder: Path, name: str, attempt: int) -> dict[str, str]:
@@ -2131,7 +2146,7 @@ def build_plan(
     )
     guidance = role_languages(roles, applicable, renamed)
     links = symbolic_links(diff, snapshot["excluded_paths"])
-    analyzers = _write_shared(work, request, source_root, snapshot)
+    analyzers, configured = _write_shared(work, request, source_root, snapshot)
     _give_condition_files(manifest, roles, work, outputs)
     for role in roles:
         _write_role(
@@ -2157,6 +2172,9 @@ def build_plan(
         "changed_files": changed,
         "added_lines": {p: {str(n): t for n, t in e["added"].items()} for p, e in diff.items()},
         "analyzer_tools": tool_names(analyzers),
+        "analyzer_rules": configured.rules,
+        # Only a plan whose configured rules were cut short says so.
+        **({"analyzer_rules_truncated": True} if configured.truncated else {}),
         "roles": roles,
         "notes": notes,
         "uncovered_files": ignored,
@@ -2209,24 +2227,101 @@ def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
     return len(shared) >= SAME_ISSUE_MIN_SHARED and len(shared) / len(ids_a | ids_b) >= SAME_ISSUE_JACCARD
 
 
-def _analyzer_error(analyzer: Any, tools: dict[str, str], path: str) -> str | None:
-    """Why a finding's analyzer coverage, at `path`, is invalid against the repository's inventory (casefolded name
-    -> name)."""
+class _Listed(NamedTuple):
+    """What a role's analyzer coverage is checked against: the inventory's tools (casefolded name -> name), the rule IDs
+    its settings configure (as the compiler lowers them -> as spelled) with the first of each family, and whether the
+    settings configured more rules than the plan kept."""
+
+    tools: dict[str, str]
+    rules: dict[str, str]
+    families: dict[str, str]
+    truncated: bool
+
+
+def _analyzer_listing(
+    analyzer_tools: Iterable[str], analyzer_rules: Iterable[str], *, truncated: bool = False
+) -> _Listed:
+    """The listing a plan's tools and configured rules make; a configured ID the inventory would not keep is no
+    rule, and only one shaped as a rule ID (letters, then digits) configures a family."""
+    rules = {roslyn_lower(rule): rule for rule in analyzer_rules if CONFIGURED_RULE.fullmatch(rule)}
+    families: dict[str, str] = {}
+    for key in sorted(rules):
+        if family := rule_family(rules[key]):
+            families.setdefault(family, rules[key])
+    return _Listed({tool.casefold(): tool for tool in analyzer_tools}, rules, families, truncated)
+
+
+def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str | None:
+    """Why a finding's analyzer coverage, at `path`, of a finding on repository file `file`, is invalid against the
+    repository's inventory. A rule of a family the platform fixes belongs to its listed analyzer whatever tool the
+    reviewer named or file it is on, and an analyzer the platform fixes provides its own families alone, listed or
+    not. On a file of the .NET build, a rule whose ID or family the repository's analyzer settings configure is one
+    it already has, and past the cap on configured rules any rule may be; neither is `known`. Any other rule is
+    judged by its tool alone."""
     analyzer = read_analyzer(READ, analyzer, path)
-    listed = tools.get(analyzer["tool"].casefold())
-    if analyzer["coverage"] == "available" and listed is None:
-        names = ", ".join(sorted(tools.values(), key=str.casefold)) or "none"
+    coverage, tool, rule = analyzer["coverage"], analyzer["tool"], analyzer["rule"]
+    if coverage == "custom-candidate":
+        return None
+    names = sorted(listed.tools.values(), key=str.casefold)
+    named = listed.tools.get(tool.casefold())
+    owner = " or ".join(owners := rule_owners(rule, names))
+    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it.
+    if owners and named not in owners:
+        if coverage == "available":
+            return (
+                f"names {tool} for rule {rule}, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use that "
+                "tool"
+            )
         return (
-            f"names {analyzer['tool']}, which ANALYZERS_FILE does not list; an available tool is one it lists "
-            f"({names}), otherwise use known"
+            f"names rule {rule}, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use available with that "
+            "tool"
         )
-    if analyzer["coverage"] == "known" and listed is not None:
-        return f"names {analyzer['tool']}, which ANALYZERS_FILE lists as {listed}; use available"
+    if (families := platform_families(tool)) and rule_family(rule) not in families:
+        return (
+            f"names {tool} for rule {rule}, but {tool} provides only {'/'.join(families).upper()} rules; name the "
+            f"analyzer that provides {rule}, or leave analyzer out"
+        )
+    if coverage == "available":
+        if named is None:
+            return (
+                f"names {tool}, which ANALYZERS_FILE does not list; an available tool is one it lists "
+                f"({', '.join(names) or 'none'}), otherwise use known"
+            )
+        return None
+    if named is not None:
+        return f"names {tool}, which ANALYZERS_FILE lists as {named}; use available"
+    return _configured_error(rule, listed, names, file)
+
+
+def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -> str | None:
+    """Why a `known` rule on `file` is one the repository's .NET analyzer settings show it already has, or may have
+    past the cap on configured rules; None on a file outside the .NET build, which those settings never reach."""
+    if not in_dotnet_build(file):
+        return None
+    advice = (
+        f"use available with the listed analyzer that provides it ({', '.join(names) or 'none'}), or leave analyzer "
+        "out if none does"
+    )
+    # A family several packages share, such as RS or RCS, counts as one: a rule of another package of it is refused
+    # too, which fails closed.
+    exact = listed.rules.get(roslyn_lower(rule))
+    configured = exact or listed.families.get(rule_family(rule) or "")
+    if configured is not None:
+        which = configured if exact else f"{configured} of its family"
+        return (
+            f"names rule {rule}, and the repository's .editorconfig or .globalconfig configures {which}, so the "
+            f"repository has its analyzer; {advice}"
+        )
+    if listed.truncated:
+        return (
+            f"names rule {rule}, but the repository's .editorconfig and .globalconfig files configure more rules than "
+            f"the check keeps, so whether the repository has its analyzer is unknown; {advice}"
+        )
     return None
 
 
 def _check_finding(
-    role: dict[str, Any], index: int, finding: Any, added: dict[str, dict[str, str]], tools: dict[str, str]
+    role: dict[str, Any], index: int, finding: Any, added: dict[str, dict[str, str]], listed: _Listed
 ) -> None:
     """One finding of a role's result, on one of its own added lines and, when the manifest declares finding
     categories, naming one of them."""
@@ -2246,7 +2341,7 @@ def _check_finding(
     categories = role.get("finding_categories")
     if categories and canonical_category(category, categories) is None:
         raise SpecialistError(f"{name}: finding {index} category must be one of: {', '.join(categories)}")
-    if "analyzer" in finding and (error := _analyzer_error(finding["analyzer"], tools, f"{path}.analyzer")):
+    if "analyzer" in finding and (error := _analyzer_error(finding["analyzer"], listed, f"{path}.analyzer", file)):
         raise SpecialistError(f"{name}: finding {index} analyzer {error}")
     if file not in role["files"] or str(line) not in added.get(file, {}):
         raise SpecialistError(
@@ -2256,12 +2351,17 @@ def _check_finding(
 
 
 def load_role_result(
-    role: dict[str, Any], added: dict[str, dict[str, str]], analyzer_tools: Iterable[str] = ()
+    role: dict[str, Any],
+    added: dict[str, dict[str, str]],
+    analyzer_tools: Iterable[str] = (),
+    analyzer_rules: Iterable[str] = (),
+    *,
+    rules_truncated: bool = False,
 ) -> dict[str, Any]:
     """A specialist's validated result. A finding off its own added lines invalidates the whole result,
     so check() reports it and the orchestrator retries instead of the finding being silently dropped."""
     name = role["id"]
-    tools = {tool.casefold(): tool for tool in analyzer_tools}
+    listed = _analyzer_listing(analyzer_tools, analyzer_rules, truncated=rules_truncated)
     path = Path(role["result_file"])
     # A path whose stat fails raises, never reported as one that is not there, and a directory in its place is not a
     # file, never a missing one.
@@ -2287,7 +2387,7 @@ def load_role_result(
     if unlisted := sorted(set(result) - RESULT_FIELDS):
         raise SpecialistError(f"{name}: result has a field its output contract does not list: {', '.join(unlisted)}")
     for index, finding in enumerate(findings):
-        _check_finding(role, index, finding, added, tools)
+        _check_finding(role, index, finding, added, listed)
     dispositions = _role_dispositions(name, result.get("prior_dispositions"), "finding_id", role["prior_ids"], "Prior")
     comment_ids = role.get("comment_ids", [])
     comment_dispositions = _role_dispositions(
@@ -2411,8 +2511,15 @@ def _role_dispositions(name: str, dispositions: Any, key: str, ids: list[str], l
 
 
 def _load(plan: dict[str, Any], role: dict[str, Any]) -> dict[str, Any]:
-    # A plan written before analyzer inventories existed lists no tools, so it accepts no `available` coverage.
-    return load_role_result(role, plan["added_lines"], plan.get("analyzer_tools", []))
+    # A plan written before analyzer inventories existed lists no tools, so it accepts no `available` coverage, and
+    # one written before configured rules were recorded configures none, so only a rule's family refuses `known`.
+    return load_role_result(
+        role,
+        plan["added_lines"],
+        plan.get("analyzer_tools", []),
+        plan.get("analyzer_rules", []),
+        rules_truncated=plan.get("analyzer_rules_truncated", False),
+    )
 
 
 def check(plan: dict[str, Any]) -> dict[str, str]:

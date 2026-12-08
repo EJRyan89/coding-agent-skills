@@ -13,6 +13,12 @@ unread, past the settings cap too, and names a tool only when its file name does
 AnalyzerConfig files are read line by line as the compiler reads them: `=` or `:` after a key, a `#` or `;` after a
 value or a header starting a comment, and keys the compiler reads as the same, in any case, merged; the format has
 no continuation lines, while setup.cfg and tox.ini keep configparser's, which are real there.
+
+Beside the inventory, `inventory_with_rules` gives the rule IDs those files' `dotnet_diagnostic.<ID>.severity` keys
+configure, shaped as identifiers no longer than a finding's rule and at most MAX_RULES of them, saying when there
+were more; `rule_owners` gives the listed analyzer a rule belongs to by a family the platform fixes; and
+`in_dotnet_build` whether a file is one those keys reach or one of the .NET build's own files. So the
+coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ import sys
 import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -35,10 +41,13 @@ from dotnet_solution import read_bounded, read_text
 from flat_text import flat_text
 from msbuild_xml import is_sdk_style, local_name
 from review_io import CONTENT_ERRORS
+from review_records import ANALYZER_NAME_LENGTH
 from xml_reader import read_xml
 
 INVENTORY_SCHEMA_VERSION = 1
 MAX_SETTINGS = 400
+# The configured rule IDs the coverage check keeps: past it, a head's settings could make a plan too large to read back.
+MAX_RULES = 5000
 MAX_FILES_PER_TOOL = 10
 UNREAD = "(present, but could not be parsed; read the file for its settings)"
 # What a parser here raises on content it cannot read: what json_reader and tomllib raise, `XmlRefused` among the
@@ -74,6 +83,22 @@ MSBUILD_PROPERTIES = frozenset(
 )
 MSBUILD_PROPERTY_PREFIXES = ("AnalysisLevel", "AnalysisMode")
 DIAGNOSTIC_KEY = re.compile(r"dotnet_(?:analyzer_)?diagnostic(?:\.[^\s=]+)?\.severity", re.IGNORECASE)
+# The key that sets one rule's severity, whose middle part is the rule ID it configures.
+RULE_KEY = re.compile(r"dotnet_diagnostic\.([^\s=]+)\.severity", re.IGNORECASE)
+# A diagnostic rule ID: ASCII letters, its family, then ASCII digits, as IDE0005, CA1801, or MSTEST0001.
+RULE_ID = re.compile(r"([A-Za-z]+)[0-9]+")
+# A configured ID the coverage check keeps: an ASCII identifier, as analyzers name rules (IDE0005, but also
+# AsyncifyInvocation), no longer than the rule a finding may name, so it can match one.
+CONFIGURED_RULE = re.compile(rf"[A-Za-z][A-Za-z0-9_]{{0,{ANALYZER_NAME_LENGTH - 1}}}")
+# Rule families whose analyzer the platform fixes, by their letters as the compiler lowers them: the inventory adds
+# these analyzers itself, so a rule of one belongs to the listed one whatever tool name a reviewer gives it.
+RULE_FAMILIES = {"ide": frozenset(CODE_STYLE_ANALYZERS.values()), "ca": frozenset({SDK_ANALYZERS})}
+# The suffixes of the files the .NET compiler reads, the only ones a `dotnet_diagnostic` setting reaches, and of
+# the C# and Visual Basic build's own files, where its rules are configured: as by NoWarn in a project, a
+# `.props` or `.targets` file, or the response file MSBuild reads itself (Directory.Build.rsp), and by a rule set.
+DOTNET_BUILD_SUFFIXES = frozenset(
+    {".cs", ".csx", ".vb", ".razor", ".cshtml", ".csproj", ".vbproj", ".props", ".targets", ".rsp", ".ruleset"}
+)
 GLOBAL_KEYS = frozenset({"is_global", "global_level"})
 TOP_SECTION = "\x00top"
 RULE_SELECTIONS = ("select", "extend-select", "ignore", "extend-ignore")
@@ -141,9 +166,24 @@ class _Inventory:
         self.tools: dict[str, tuple[str, set[str]]] = {}  # casefolded name -> (name as first seen, files)
         self.settings: list[dict[str, str]] = []
         self.truncated = False
+        # The rule IDs the settings configure, as the compiler lowers them -> as last spelled, up to MAX_RULES; past it
+        # `rules_truncated` says so, and the coverage check refuses what a rule left out might have refused.
+        self.rules: dict[str, str] = {}
+        self.rules_truncated = False
 
     def tool(self, name: str, path: str) -> None:
         self.tools.setdefault(name.casefold(), (name, set()))[1].add(path)
+
+    def rule(self, rule: str) -> None:
+        """A rule ID a settings file configures, kept only when it is an ASCII identifier no longer than the rule
+        a finding may name: a key the compiler reads may hold any other text, which no finding could match."""
+        if CONFIGURED_RULE.fullmatch(rule) is None:
+            return
+        key = roslyn_lower(rule)
+        if key not in self.rules and len(self.rules) >= MAX_RULES:
+            self.rules_truncated = True
+            return
+        self.rules[key] = rule
 
     def setting(self, path: str, text: str) -> None:
         if len(self.settings) >= MAX_SETTINGS:
@@ -237,6 +277,8 @@ def _editorconfig(found: _Inventory, path: str, text: str) -> None:
             if DIAGNOSTIC_KEY.fullmatch(key) or lowered in GLOBAL_KEYS:
                 prefix = "" if section == TOP_SECTION else f"[{section}] "
                 found.setting(path, f"{prefix}{key} = {value}")
+            if rule := RULE_KEY.fullmatch(key):
+                found.rule(rule[1])
 
 
 def _selections(found: _Inventory, path: str, table: Any, prefix: str, keys: Iterable[str]) -> None:
@@ -313,6 +355,20 @@ def _package_json(found: _Inventory, path: str, text: str) -> None:
 
 def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
     """The analyzers and analyzer settings in a snapshot, given its repository-relative file paths."""
+    return inventory_with_rules(root, paths)[0]
+
+
+class ConfiguredRules(NamedTuple):
+    """The rule IDs a snapshot's settings configure, and whether there were more than MAX_RULES of them."""
+
+    rules: list[str]
+    truncated: bool
+
+
+def inventory_with_rules(root: Path, paths: Iterable[str]) -> tuple[dict[str, Any], ConfiguredRules]:
+    """The inventory, and the rule IDs its EditorConfig and global AnalyzerConfig files configure with a
+    `dotnet_diagnostic.<ID>.severity` key: each shaped as a rule ID, once, in the compiler's case, under its last
+    spelling, the first MAX_RULES in path order. A file left unread configures none."""
     found = _Inventory()
     for path in sorted(paths, key=str.casefold):
         posix = PurePosixPath(path)
@@ -333,7 +389,7 @@ def inventory(root: Path, paths: Iterable[str]) -> dict[str, Any]:
             if name in NAMED_BY_FILE:
                 found.tool(NAMED_BY_FILE[name], path)
             found.unread(path)
-    return found.result()
+    return found.result(), ConfiguredRules([found.rules[key] for key in sorted(found.rules)], found.rules_truncated)
 
 
 def _parsed(handler: Callable[[_Inventory, str, str], None], found: _Inventory, path: str, text: str) -> bool:
@@ -382,3 +438,35 @@ def reads_settings(path: str) -> bool:
 def tool_names(value: dict[str, Any]) -> list[str]:
     """The tool names an inventory lists."""
     return [entry["tool"] for entry in value["tools"]]
+
+
+def rule_family(rule: str) -> str | None:
+    """A rule ID's family, its letters before its number as the compiler lowers them, or None for a rule that is not
+    letters then digits."""
+    match = RULE_ID.fullmatch(rule)
+    return roslyn_lower(match[1]) if match else None
+
+
+def rule_owners(rule: str, listed: Iterable[str]) -> list[str]:
+    """The listed analyzers, by their listed names, that a rule belongs to by a family the platform fixes; empty for a
+    rule of any other family, or one whose analyzer is not listed. Names are matched without regard to case, as the
+    inventory merges them."""
+    owners = {name.casefold() for name in RULE_FAMILIES.get(rule_family(rule) or "", ())}
+    return sorted((name for name in listed if name.casefold() in owners), key=str.casefold)
+
+
+def platform_families(tool: str) -> list[str]:
+    """The rule families an analyzer the platform fixes provides, which are the only ones it provides; empty for any
+    other tool. The name is matched without regard to case, as the inventory merges names."""
+    key = tool.casefold()
+    return sorted(family for family, tools in RULE_FAMILIES.items() if key in {name.casefold() for name in tools})
+
+
+def in_dotnet_build(path: str) -> bool:
+    """Whether a repository file is one the .NET compiler reads, whose analyzers `dotnet_diagnostic` keys configure
+    (C# and Visual Basic source and script, and Razor pages, which compile to C#), or one of the build's own files
+    that configure them (projects, `.props` and `.targets`, MSBuild response files, rule sets, `.editorconfig`, and
+    global AnalyzerConfig files), by name in any case."""
+    posix = PurePosixPath(path)
+    name = posix.name.casefold()
+    return posix.suffix.casefold() in DOTNET_BUILD_SUFFIXES or name == ".editorconfig" or name.endswith(".globalconfig")
