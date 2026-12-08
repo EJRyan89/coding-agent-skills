@@ -271,8 +271,8 @@ class InsightFixture(unittest.TestCase):
 
     def report(self, *arguments: str, reviewers: bool = False, decide: bool = False) -> tuple[Path, list[str]]:
         """The report's path and its RECOMMENDATION lines, with their REVIEWER lines when `reviewers` is set and their
-        DECIDE and DECIDE_CUSTOM lines when `decide` is. The synthesis lines are left out; the synthesis tests read
-        them."""
+        DECIDE and DECIDE_CUSTOM lines when `decide` is. The synthesis lines, `NO_PREVIOUS_PERIOD` among them, are
+        left out; the synthesis and period tests read them."""
         code, out, err = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31", *arguments)
         self.assertEqual(0, code, err)
         lines = out.splitlines()
@@ -281,7 +281,7 @@ class InsightFixture(unittest.TestCase):
         return json_path, [
             line
             for line in lines[2:]
-            if not line.startswith("SYNTHESIS")
+            if not line.startswith(("SYNTHESIS", "NO_PREVIOUS_PERIOD "))
             and (reviewers or not line.startswith("REVIEWER "))
             and (decide or not line.startswith("DECIDE"))
         ]
@@ -2680,8 +2680,10 @@ class ScopeTests(InsightFixture):
             [
                 "CURRENT_REPOSITORY owner/repo set=primary",
                 'SCOPE_ARGUMENTS current --repository-set "primary"',
+                "NO_PERIOD current",
                 "DEFAULT_SET both owner/repo,owner/other",
                 'SCOPE_ARGUMENTS default --repository-set "both"',
+                "NO_PERIOD default",
             ],
             self.scope(self.checkouts / "repo" / "src"),
         )
@@ -2740,7 +2742,193 @@ class ScopeTests(InsightFixture):
                         "NO_CURRENT_REPOSITORY",
                         "DEFAULT_SET both owner/repo,owner/other",
                         'SCOPE_ARGUMENTS default --repository-set "both"',
+                        "NO_PERIOD default",
                     ],
                     self.scope(cwd),
                 )
         self.assertEqual("NO_CURRENT_REPOSITORY", self.scope(self.root, common=self.root / "bare.git")[0])
+
+    def recorded(self, set_name: str, *periods: tuple[str, str]) -> None:
+        """A report folder for each period under the set's root, as `report` names it; `scope` reads only which are
+        there."""
+        for first, last in periods:
+            folder = self.summary / set_name / f"{first}--{last}"
+            folder.mkdir(parents=True)
+            (folder / "insights.json").write_text("{}", encoding="utf-8")
+
+    def test_each_choice_prints_its_latest_recorded_period_and_the_day_after_it(self) -> None:
+        self.recorded("primary", ("2026-01-01", "2026-01-14"), ("2026-01-15", "2026-01-28"))
+        self.recorded("both", ("2025-12-01", "2025-12-31"))
+        self.assertEqual(
+            [
+                "CURRENT_REPOSITORY owner/repo set=primary",
+                'SCOPE_ARGUMENTS current --repository-set "primary"',
+                "LAST_PERIOD current 2026-01-15 2026-01-28",
+                "NEXT_START current 2026-01-29",
+                "DEFAULT_SET both owner/repo,owner/other",
+                'SCOPE_ARGUMENTS default --repository-set "both"',
+                "LAST_PERIOD default 2025-12-01 2025-12-31",
+                "NEXT_START default 2026-01-01",
+            ],
+            self.scope(self.checkouts / "repo" / "src"),
+        )
+
+    def test_the_latest_period_is_the_one_ending_last_ties_to_the_later_start(self) -> None:
+        self.recorded(
+            "both",
+            ("2026-01-01", "2026-01-31"),
+            ("2026-01-20", "2026-01-31"),
+            ("2026-01-10", "2026-01-25"),
+            ("2026-02-01", "2026-02-10"),
+        )
+        # A folder that names no period, or holds no report, is no recorded period.
+        (self.summary / "both" / "2026-03-01--2026-03-31").mkdir()
+        (self.summary / "both" / "notes").mkdir()
+        (self.summary / "both" / "notes" / "insights.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(
+            ["LAST_PERIOD default 2026-02-01 2026-02-10", "NEXT_START default 2026-02-11"],
+            self.scope(self.root / "elsewhere")[3:],
+        )
+        (self.summary / "both" / "2026-02-01--2026-02-10" / "insights.json").unlink()
+        self.assertEqual(
+            ["LAST_PERIOD default 2026-01-20 2026-01-31", "NEXT_START default 2026-02-01"],
+            self.scope(self.root / "elsewhere")[3:],
+        )
+
+    def test_a_named_scope_prints_only_the_period_of_the_folder_its_report_writes(self) -> None:
+        # The repositories a report names explicitly are summarized apart from every set, so `scope` given them reads
+        # the folder that report wrote.
+        self.commit("owner/other", 7, ["Correctness"])
+        code, out, err = self.run_main(
+            "report", "--start", "2026-01-01", "--end", "2026-01-31", "--repository", "owner/other"
+        )
+        self.assertEqual((0, ""), (code, err), out)
+        self.recorded("primary", ("2025-11-01", "2025-11-30"))
+        cases = {
+            "an explicit repository": (
+                ["--repository", "owner/other"],
+                "LAST_PERIOD named 2026-01-01 2026-01-31\nNEXT_START named 2026-02-01\n",
+            ),
+            "a set": (
+                ["--repository-set", "primary"],
+                "LAST_PERIOD named 2025-11-01 2025-11-30\nNEXT_START named 2025-12-01\n",
+            ),
+            "a set with no report": (["--repository-set", "both"], "NO_PERIOD named\n"),
+            "two repositories, apart from the set of both": (
+                ["--repository", "owner/repo", "--repository", "owner/other"],
+                "NO_PERIOD named\n",
+            ),
+        }
+        for name, (arguments, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual((0, expected, ""), self.run_main("scope", *arguments))
+
+    def test_a_named_scope_is_refused_as_the_report_refuses_it(self) -> None:
+        for arguments, message in (
+            (["--repository", "not a repository"], "Invalid repository identity: 'not a repository'"),
+            (["--repository", "owner/repo", "--repository", "owner/repo"], "duplicates"),
+            (["--repository-set", "missing"], "Unknown repository set: missing"),
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertFailed(self.run_main("scope", *arguments), message)
+                report = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31", *arguments)
+                self.assertEqual(report, self.run_main("scope", *arguments))
+
+    def test_a_period_ending_on_the_last_date_there_is_has_no_next_start(self) -> None:
+        self.recorded("primary", ("9999-12-01", "9999-12-31"))
+        self.assertEqual(
+            (0, "LAST_PERIOD named 9999-12-01 9999-12-31\n", ""),
+            self.run_main("scope", "--repository-set", "primary"),
+        )
+
+    def test_a_set_root_or_report_it_cannot_stat_fails_never_read_as_no_period(self) -> None:
+        self.recorded("primary", ("2026-01-01", "2026-01-31"))
+        self.services = dataclasses.replace(
+            self.services, cwd=lambda: self.checkouts / "repo", git_common_dir=lambda _: None
+        )
+        for path in (self.summary / "primary", self.summary / "primary" / "2026-01-01--2026-01-31" / "insights.json"):
+            with self.subTest(path=path.name), unstatable(path):
+                self.assertFailed(self.run_main("scope", "--repository-set", "primary"), str(path))
+                self.assertFailed(self.run_main("scope"), str(path))
+
+
+class ReportPeriodTests(InsightFixture):
+    """`report` names the days before its start that no recorded period of its set covers, and a synthesis staged with
+    no earlier period to compare."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.commit("owner/repo", 7, ["Correctness"])  # in January, so a January report stages a synthesis
+
+    def run_report(self, start: str, end: str) -> list[str]:
+        code, out, err = self.run_main("report", "--start", start, "--end", end)
+        self.assertEqual((0, ""), (code, err), out)
+        return out.splitlines()
+
+    def periods(self, lines: list[str]) -> list[str]:
+        """The period lines, each with the line beside it: `GAP` follows `MARKDOWN`, and `NO_PREVIOUS_PERIOD`
+        precedes `SYNTHESIS_PROMPT`."""
+        shown = []
+        for index, line in enumerate(lines):
+            if line.startswith("GAP "):
+                shown.append(f"{lines[index - 1].split(' ', 1)[0]} -> {line}")
+            if line.startswith("NO_PREVIOUS_PERIOD "):
+                shown.append(f"{line} -> {lines[index + 1].split(' ', 1)[0]}")
+        return shown
+
+    def test_the_first_report_of_a_set_has_no_gap_and_says_it_has_no_earlier_period(self) -> None:
+        for run in ("first", "its own period written again, which is no earlier one"):
+            with self.subTest(run):
+                self.assertEqual(
+                    ["NO_PREVIOUS_PERIOD no earlier period is recorded -> SYNTHESIS_PROMPT"],
+                    self.periods(self.run_report("2026-01-01", "2026-01-31")),
+                )
+
+    def test_days_no_period_covers_before_the_start_are_a_gap(self) -> None:
+        self.run_report("2025-12-01", "2025-12-10")
+        self.assertEqual(
+            [
+                "MARKDOWN -> GAP 2025-12-11 2025-12-31",
+                "NO_PREVIOUS_PERIOD the latest earlier period ends 2025-12-10, more than 7 days before 2026-01-01 "
+                "-> SYNTHESIS_PROMPT",
+            ],
+            self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+
+    def test_an_earlier_period_eight_days_before_is_not_compared_and_seven_days_before_is(self) -> None:
+        self.run_report("2025-12-01", "2025-12-24")
+        self.assertEqual(
+            [
+                "MARKDOWN -> GAP 2025-12-25 2025-12-31",
+                "NO_PREVIOUS_PERIOD the latest earlier period ends 2025-12-24, more than 7 days before 2026-01-01 "
+                "-> SYNTHESIS_PROMPT",
+            ],
+            self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+        self.run_report("2025-12-01", "2025-12-25")
+        self.assertEqual(
+            ["MARKDOWN -> GAP 2025-12-26 2025-12-31"], self.periods(self.run_report("2026-01-01", "2026-01-31"))
+        )
+
+    def test_a_start_on_the_day_after_the_latest_period_has_no_gap(self) -> None:
+        self.run_report("2025-12-01", "2025-12-31")
+        self.assertEqual([], self.periods(self.run_report("2026-01-01", "2026-01-31")))
+
+    def test_a_period_overlapping_the_days_before_the_start_covers_them(self) -> None:
+        self.run_report("2025-12-01", "2025-12-10")
+        self.run_report("2025-12-20", "2026-01-05")
+        self.assertEqual(
+            [
+                "NO_PREVIOUS_PERIOD the latest earlier period ends 2025-12-10, more than 7 days before 2026-01-01 "
+                "-> SYNTHESIS_PROMPT"
+            ],
+            self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+
+    def test_a_skipped_synthesis_says_nothing_of_an_earlier_period(self) -> None:
+        self.run_report("2026-01-01", "2026-01-31")
+        # No finding and no flag in range: the synthesis is skipped, so no comparison was dropped.
+        lines = self.run_report("2026-03-01", "2026-03-31")
+        self.assertIn("SYNTHESIS skipped", lines)
+        self.assertEqual(["MARKDOWN -> GAP 2026-02-01 2026-02-28"], self.periods(lines))
