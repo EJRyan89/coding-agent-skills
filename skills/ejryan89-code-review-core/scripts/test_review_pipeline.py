@@ -3461,7 +3461,7 @@ class ReadCountTests(PipelineFixture):
         idle_counts = reviewers[idle["id"]]
         self.assertEqual((0, 0, 0), (idle_counts["files_read"], idle_counts["bytes_read"], idle_counts["searches"]))
 
-    def test_the_report_notes_a_reviewer_that_read_and_searched_no_source_of_a_change_above_the_setting(self) -> None:
+    def test_the_report_notes_each_reviewer_that_read_no_source_file_of_a_change_above_the_setting(self) -> None:
         for threshold, noted in ((1, True), (None, False)):  # the fixture's change is under the default
             with self.subTest(threshold=threshold):
                 self.archive = self.root / f"archive {threshold}"
@@ -3479,9 +3479,10 @@ class ReadCountTests(PipelineFixture):
                 record = archived_record(self.archive, 12)
                 lines = sum(patch["lines"] for patch in record["review"]["patches"].values())
                 report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
+                # The searcher read no file either: a search shows matching lines, not a file it read.
                 note = (
-                    f"> **No source read:** reviewer `{idle['id']}` read and searched no file of the source beyond "
-                    f"the diff of this {lines}-line change.\n"
+                    f"> **No source read:** reviewers `{searcher['id']}` (1 search), `{idle['id']}` read no file of "
+                    f"the source beyond the diff of this {lines}-line change.\n"
                 )
                 self.assertEqual(noted, note in report, report)
                 self.assertEqual(noted, "No source read" in report)
@@ -3623,6 +3624,268 @@ class GuardClaimTests(PipelineFixture):
         self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
         reviewers = archived_record(self.archive, 12)["review"]["reviewers"]
         self.assertEqual({None}, {reviewer["files_read"] for reviewer in reviewers}, "no guard counted reads")
+
+
+# Literal: the reason check and finalize give for a role its reviewer manifest holds to a source read (reads_source)
+# whose current attempt read no file of the source snapshot, as review-prs's SKILL.md retries any reason.
+UNREAD_SOURCE = (
+    "the reviewer read no file of the source snapshot, and its reviewer manifest holds this role to a source read "
+    "(reads_source): its instructions read files under SOURCE_ROOT before they conclude; rerun the role"
+)
+
+
+class SourceReadHoldTests(PipelineFixture):
+    """On Claude Code, a role whose reviewer manifest sets `reads_source` counts only when the attempt check judges
+    read at least one file of the source snapshot, as the reviewer guard logged it."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        claims = mock.patch.object(guard, "CLAIMS", self.root / "claims")
+        claims.start()
+        self.addCleanup(claims.stop)
+
+    def held(self, **configured: Any) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+        """Prepare the fixture's pull request with python-review held to a source read; its run, that role, and the
+        generic role, which no manifest holds."""
+        git(self.checkout, "switch", "-c", "trusted", self.base)
+        manifest = json.loads(json.dumps(SPECIALIST_MANIFEST))
+        manifest["specialists"][0]["reads_source"] = True
+        self.write({"review/specialists.json": json.dumps(manifest)})
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "hold python-review to a source read")
+        git(self.checkout, "switch", "feature")
+        reviewer = {**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"}
+        self.configure(reviewer, **configured)
+        ready = self.prepare()
+        held, generic = ready["roles"]
+        self.assertEqual(("python-review", "generic-review"), (held["id"], generic["id"]))
+        self.ready = ready
+        return Path(ready["run"]), held, generic
+
+    def read(self, role: dict[str, Any], agent: str, *paths: str) -> None:
+        """A guarded reviewer of `role` that reads its prompt, then each snapshot path."""
+        source = Path(role["prompt_file"]).parents[1] / "source"
+        for path in (role["prompt_file"], *(str(source / path) for path in paths)):
+            event = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": str(self.root), "agent_id": agent}
+            self.assertIsNone(guard.decide(event), path)
+
+    def search(self, role: dict[str, Any], agent: str) -> None:
+        source = Path(role["prompt_file"]).parents[1] / "source"
+        event = {
+            "tool_name": "Grep",
+            "tool_input": {"pattern": "def", "path": str(source)},
+            "cwd": str(self.root),
+            "agent_id": agent,
+        }
+        self.assertIsNone(guard.decide(event))
+
+    def results(self, held: dict[str, Any], generic: dict[str, Any]) -> None:
+        self.write_role_result(held, findings=[self.finding()])
+        self.write_role_result(generic)
+
+    def test_a_held_role_that_read_no_source_file_is_retried_then_fails_its_pull_request(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb")  # its prompt alone
+        self.read(generic, "a73176509870d6114")  # no manifest holds the generic role, so reading nothing passes
+        self.results(held, generic)
+        code, out, _ = self.run_main("check", "--run", str(run))
+        retry = self.current(self.ready)
+        self.assertEqual(
+            (1, f"RETRY {SELECTOR} {held['id']} {retry['prompt_file']} {UNREAD_SOURCE}"), (code, out.splitlines()[0])
+        )
+        self.assertNotIn(generic["id"], out)
+        self.read(retry, "a74e5b1c0d2f3a6b7")
+        self.write_role_result(retry, findings=[self.finding()])
+        self.assertEqual(
+            (1, f"FAILED {SELECTOR} {held['id']} {UNREAD_SOURCE}\n", ""), self.run_main("check", "--run", str(run))
+        )
+        self.assertEqual([], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
+
+    def test_searches_alone_are_no_source_read(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb")
+        self.search(held, "a71dab35ebc1b97eb")
+        self.results(held, generic)
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual((1, True), (code, out.splitlines()[0].endswith(f" {UNREAD_SOURCE}")), out)
+
+    def test_a_held_role_that_read_a_source_file_passes_every_later_check_and_finalize(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb", "app/service.py")
+        self.results(held, generic)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.assertFalse(guard.read_log(run, held["id"]).exists(), "check counted the log and removed it")
+        # Another check, as after another role's retry, finds no log: the source read it recorded holds.
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+        reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
+        self.assertEqual((1, 0), (reviewers[held["id"]]["files_read"], reviewers[generic["id"]]["files_read"]))
+
+    def test_a_retry_is_never_credited_with_the_reads_of_an_attempt_set_aside(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb", "app/service.py")
+        self.write_role_result(held, findings=[self.finding(line=1)])  # line 1 is not an added line
+        self.write_role_result(generic)
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual(1, code)
+        self.assertNotIn(UNREAD_SOURCE, out, "the first attempt read a file; its result is refused for its finding")
+        retry = self.current(self.ready)
+        self.read(retry, "a73176509870d6114")  # the retry reads only its prompt
+        self.write_role_result(retry, findings=[self.finding()])
+        self.assertEqual(
+            (1, f"FAILED {SELECTOR} {held['id']} {UNREAD_SOURCE}\n", ""), self.run_main("check", "--run", str(run))
+        )
+
+    def test_a_retry_that_reads_a_source_file_passes_and_counts_every_attempts_reads(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb")
+        self.search(held, "a71dab35ebc1b97eb")
+        self.results(held, generic)
+        self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
+        self.assertEqual({held["id"]: 1}, review_run.load_run(run).get("read_marks"), "its search")
+        retry = self.current(self.ready)
+        self.read(retry, "a73176509870d6114", "app/service.py")
+        self.write_role_result(retry, findings=[self.finding()])
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.assertEqual(
+            {}, review_run.load_run(run).get("read_marks"), "the check that counts the log forgets its mark"
+        )
+        size = (run / "source" / "app" / "service.py").stat().st_size
+        counts = review_run.load_run(run)["reads"][held["id"]]
+        self.assertEqual({"files": 1, "bytes": size, "searches": 1}, counts, "files_read still counts reruns")
+
+    def test_finalize_refuses_a_held_role_that_read_no_source_file_with_nothing_recorded(self) -> None:
+        run, held, generic = self.held()
+        self.results(held, generic)
+        with self.assertRaises(review_run.PipelineError) as raised:
+            rp.finalize(run)  # no check in between
+        self.assertEqual(f"Reviewer results are invalid: {held['id']}: {UNREAD_SOURCE}", str(raised.exception))
+        self.assertEqual([], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
+
+    def test_a_held_role_is_refused_when_its_evidence_of_a_source_read_is_absent(self) -> None:
+        run, role, _ = self.held()
+        identity = role["id"]
+        (planned,) = [item for item in review_dispatch.read_plan(run)["roles"] if item["id"] == identity]
+        self.assertTrue(planned["reads_source"], "the plan carries the manifest's hold")
+        self.assertTrue((run / "source" / "app" / "service.py").is_file(), "the snapshot holds the changed file")
+        held = [planned]
+        log = guard.read_log(run, identity)
+        refused = {identity: UNREAD_SOURCE}
+
+        def judged(lines: Sequence[str] | None, **recorded: Any) -> dict[str, str]:
+            if log.is_file():
+                log.unlink()
+            if lines is not None:
+                log.parent.mkdir(exist_ok=True)
+                log.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+            state = review_run.load_run(run)
+            state.update(recorded)  # type: ignore[typeddict-item]  # the fields a check that set it aside records
+            return review_dispatch.unread_source_roles(run, state, held, [identity])
+
+        self.assertEqual(refused, judged(None), "no log, and no source read a check recorded")
+        log.parent.mkdir(exist_ok=True)
+        log.mkdir()
+        self.assertEqual(refused, judged(None), "a folder where the log should be is no log")
+        log.rmdir()
+        self.assertEqual(refused, judged([]), "a claim that read nothing")
+        nothing = ['"../run.json"', '"source-snapshot.json"', '"app/missing.py"', '{"search": "Grep"}', "not json"]
+        self.assertEqual(refused, judged(nothing), "paths that name no file of the snapshot, a search, and junk")
+        earlier = ['"app/service.py"']
+        self.assertEqual(refused, judged(earlier, read_marks={identity: 1}), "an attempt set aside read it")
+        self.assertEqual(refused, judged(None, source_reads={identity: 0}), "a recorded attempt that read nothing")
+        self.assertEqual({}, judged([*earlier, '"app/service.py"'], read_marks={identity: 1}), "this attempt read it")
+        self.assertEqual({}, judged(None, source_reads={identity: 1}), "the source read check recorded holds")
+        held = [{**planned, "files": []}]
+        self.assertEqual(refused, judged(None), "a role that names no file is not one the snapshot leaves out")
+        held = [planned]
+        log.write_text('"app/service.py"\n', encoding="utf-8")
+        state = review_run.load_run(run)
+        read_bytes = Path.read_bytes
+
+        def unreadable_log(path: Path) -> bytes:
+            if path == log:
+                raise PermissionError(13, "Permission denied", str(path))
+            return read_bytes(path)
+
+        with (
+            mock.patch.object(Path, "read_bytes", autospec=True, side_effect=unreadable_log),
+            self.assertRaises(PermissionError, msg="a log it cannot read fails the check, never reads as no read"),
+        ):
+            review_dispatch.unread_source_roles(run, state, held, [identity])
+
+    def test_a_search_after_a_held_role_was_accepted_never_takes_back_its_source_read(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb", "app/service.py")
+        self.results(held, generic)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        # The accepted reviewer searches once more: the guard starts a new log holding only that search.
+        self.search(held, "a71dab35ebc1b97eb")
+        self.assertTrue(guard.read_log(run, held["id"]).is_file())
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.search(held, "a71dab35ebc1b97eb")
+        self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+
+    def test_a_held_role_set_aside_after_it_was_accepted_is_judged_by_its_retry_s_own_reads(self) -> None:
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb", "app/service.py")
+        self.results(held, generic)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.write_role_result(held, findings=[self.finding(line=1)], claimed=False)  # line 1 is not an added line
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {held['id']} ")), out)
+        self.assertNotIn(UNREAD_SOURCE, out, "the accepted attempt read a file; it is set aside for its finding")
+        retry = self.current(self.ready)
+        self.write_role_result(retry, findings=[self.finding()], claimed=False)  # no reviewer read anything for it
+        self.assertEqual(
+            (1, f"FAILED {SELECTOR} {held['id']} {UNREAD_SOURCE}\n", ""), self.run_main("check", "--run", str(run))
+        )
+
+    def test_a_held_role_whose_only_file_the_change_left_out_of_the_snapshot_is_still_held(self) -> None:
+        # The pull request's author decides what the change leaves out, here a changed file past the size limit, and
+        # the reads the role's profile names, such as the file's tests, lie elsewhere in the snapshot.
+        with mock.patch.object(review_runtime, "MAX_CHANGED_FILE_BYTES", 1):
+            run, held, generic = self.held()
+        manifest = json.loads((run / "source" / "source-snapshot.json").read_text(encoding="utf-8"))
+        self.assertEqual("file-size-limit", manifest["excluded_paths"].get("app/service.py"), manifest)
+        self.assertEqual(["app/service.py"], self.planned(run)[0][1])
+        self.read(held, "a71dab35ebc1b97eb")  # its prompt alone
+        self.write_role_result(held)
+        self.write_role_result(generic)
+        code, out, _ = self.run_main("check", "--run", str(run))
+        retry = self.current(self.ready)
+        self.assertEqual(
+            (1, f"RETRY {SELECTOR} {held['id']} {retry['prompt_file']} {UNREAD_SOURCE}"), (code, out.splitlines()[0])
+        )
+
+    def test_a_held_role_the_snapshot_holds_none_of_the_files_of_is_not_held(self) -> None:
+        # Its files' source is not there to read, so it judges them from the diff, as untested-changes' EXCLUDED does.
+        run, held, generic = self.held(snapshot_exclude=["app/service.py"])
+        self.assertEqual(["app/service.py"], self.planned(run)[0][1])
+        self.results(held, generic)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        # A role with a file the snapshot holds beside the one it leaves out has source to read, so it is held.
+        (planned,) = [item for item in review_dispatch.read_plan(run)["roles"] if item["id"] == held["id"]]
+        mixed = [{**planned, "files": ["app/service.py", "app/__init__.py"]}]
+        self.assertEqual(
+            {held["id"]: UNREAD_SOURCE},
+            review_dispatch.unread_source_roles(run, review_run.load_run(run), mixed, [held["id"]]),
+        )
+
+    def test_a_role_no_manifest_holds_passes_with_no_source_read(self) -> None:
+        self.configure(self.repository_reviewer("review/specialists.json"))
+        ready = self.prepare()
+        for role in ready["roles"]:
+            self.write_role_result(role, findings=[self.finding()] if role is ready["roles"][0] else [])
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(ready["run"])))
+
+    def test_a_reviewer_no_guard_holds_is_not_held_to_a_source_read(self) -> None:
+        # A Codex subagent runs no guard, so nothing counts what it read: its reads are unknown, as its record says.
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        run, held, generic = self.held()
+        self.write_role_result(held, findings=[self.finding()], claimed=False)
+        self.write_role_result(generic, claimed=False)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
 
 
 class InlineReviewTests(PipelineFixture):

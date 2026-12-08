@@ -129,7 +129,8 @@
       ],
       "exclude": [],
       "resources": ["docs/code-review-operations-contract.md", "docs/parallel-sessions.md"],
-      "when": null
+      "when": null,
+      "reads_source": true
     },
     {
       "id": "documentation",
@@ -163,7 +164,8 @@
       "exclude": [],
       "resources": ["docs/implementing-changes.md"],
       "when": "untested-functions",
-      "shares_files": true
+      "shares_files": true,
+      "reads_source": true
     },
     {
       "id": "sibling-search",
@@ -173,7 +175,8 @@
       "exclude": [],
       "resources": ["docs/implementing-changes.md"],
       "when": null,
-      "shares_files": true
+      "shares_files": true,
+      "reads_source": true
     },
     {
       "id": "sibling-spellings",
@@ -215,6 +218,7 @@
       ],
       "when": null,
       "shares_files": true,
+      "reads_source": true,
       "title_types": ["fix"],
       "inputs": ["closing-issues"]
     },

@@ -74,12 +74,17 @@ from review_records import (
     is_suite_profile,
 )
 from review_vocabularies import DispatchMode
+from snapshot_manifest import (
+    CONFIGURED_EXCLUSION,
+    SOURCE_SNAPSHOT_SCHEMA_VERSION,
+    _read_snapshot_metadata,
+    _snapshot_maps,
+)
 from snapshot_manifest import READ as READ
 from snapshot_manifest import SNAPSHOT_EXTRACTED as SNAPSHOT_EXTRACTED
 from snapshot_manifest import SNAPSHOT_FETCHABLE as SNAPSHOT_FETCHABLE
 from snapshot_manifest import SNAPSHOT_HELD as SNAPSHOT_HELD
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST as SOURCE_SNAPSHOT_MANIFEST
-from snapshot_manifest import SOURCE_SNAPSHOT_SCHEMA_VERSION, _read_snapshot_metadata, _snapshot_maps
 from snapshot_manifest import RuntimeContractError as RuntimeContractError
 from snapshot_manifest import RuntimeContractFieldError as RuntimeContractFieldError
 from text_lines import LINE_BREAK
@@ -127,7 +132,7 @@ NAME_COLLISION = "name-collision"
 SNAPSHOT_EXCLUSION_REASONS = {
     "agent-instruction",
     "binary",
-    "configured",
+    CONFIGURED_EXCLUSION,
     "file-size-limit",
     NAME_COLLISION,
     "unsafe-path",
@@ -209,7 +214,10 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # reviews add more lines in all than its `added_lines`, or one of them is a new file adding more than its
 # `new_file_lines`. It names at least one threshold, and its effort ranks above the specialist's own `effort`; a
 # reviewer then starts at the higher of it and the effort it would have started at without it.
-OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs", "size_effort"}
+# `reads_source`, when true, holds the specialist to a source read: its profile cannot conclude from the diff alone,
+# so where the reviewer guard counts reads, check and finalize refuse a result whose attempt read no file of the source
+# snapshot, and its prompt says so. It is the adapter's decision, so a role whose reads are conditional leaves it out.
+OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs", "size_effort", "reads_source"}
 SIZE_EFFORT_THRESHOLDS = ("added_lines", "new_file_lines")
 MAX_SIZE_THRESHOLD = 1_000_000
 PULL_REQUEST_INPUTS = ("description", "comments", "closing-issues")
@@ -610,6 +618,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
         model = READ.optional(READ.one_of, specialist.get("model"), f"{path}.model", REVIEWER_MODELS)
         effort = READ.optional(READ.one_of, specialist.get("effort"), f"{path}.effort", REVIEWER_EFFORTS)
         shares = READ.optional(READ.boolean, specialist.get("shares_files"), f"{path}.shares_files")
+        reads_source = READ.optional(READ.boolean, specialist.get("reads_source"), f"{path}.reads_source")
         identity = READ.string(specialist["id"], f"{path}.id")
         if not SLUG.fullmatch(identity) or identity in seen | {GENERIC_SPECIALIST}:
             raise RuntimeContractError(f"{path}.id is invalid or duplicated")
@@ -630,6 +639,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
                 **({"model": model} if model is not None else {}),
                 **({"effort": effort} if effort is not None else {}),
                 **({"shares_files": True} if shares else {}),
+                **({"reads_source": True} if reads_source else {}),
                 **_pull_request_inputs(specialist, path, shares=bool(shares)),
                 **_size_effort(specialist.get("size_effort"), f"{path}.size_effort", effort),
             }
@@ -1818,7 +1828,7 @@ def _entry_exclusion(
         if held is None or unsafe_path_reason(held, room) is not None:
             return relative, "agent-instruction"
     if configured(relative):
-        return relative, "configured"
+        return relative, CONFIGURED_EXCLUSION
     limit = MAX_CHANGED_FILE_BYTES if relative in changed_paths else MAX_SOURCE_FILE_BYTES
     if size > limit:
         return relative, "file-size-limit"

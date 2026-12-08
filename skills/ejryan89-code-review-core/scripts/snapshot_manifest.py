@@ -38,6 +38,9 @@ SNAPSHOT_EXTRACTED = "extracted"
 # path it holds it at, which names no agent folder: the held path is what `source_hashes` or `fetchable` lists.
 SNAPSHOT_HELD = "held"
 SNAPSHOT_OPTIONAL_FIELDS = frozenset({SNAPSHOT_FETCHABLE, SNAPSHOT_EXTRACTED, SNAPSHOT_HELD})
+# The exclusion reason of a path the configuration's `snapshot_exclude` leaves out, the one reason the trusted
+# configuration sets rather than what a pull request changes.
+CONFIGURED_EXCLUSION = "configured"
 
 
 class RuntimeContractError(ValueError):
@@ -100,3 +103,14 @@ def snapshot_paths(root: Path) -> frozenset[str]:
     for optional in (SNAPSHOT_EXTRACTED, SNAPSHOT_HELD):
         READ.json_object(metadata.get(optional, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{optional}")
     return frozenset({*hashes, *fetchable})
+
+
+def configured_exclusions(root: Path) -> frozenset[str]:
+    """The paths the snapshot at `root` leaves out because the configuration's `snapshot_exclude` does, spelled as its
+    manifest records them, for `check` to tell a role none of whose files a trusted setting let into the snapshot. A
+    path left out for any other reason, such as its size, its kind, or its name, is left out for what the pull request
+    changes, so it is not among them. The manifest is read as `snapshot_paths` reads it, and raises
+    RuntimeContractError the same way."""
+    metadata, _ = _read_snapshot_metadata(root)
+    _, excluded, _ = _snapshot_maps(metadata)
+    return frozenset(path for path, reason in excluded.items() if reason == CONFIGURED_EXCLUSION)

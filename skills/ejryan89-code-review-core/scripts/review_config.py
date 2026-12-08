@@ -107,8 +107,8 @@ REVIEWER_MODELS = MODEL_ALIASES | {"inherit"}
 # When an `auto` re-review reviews the whole pull request instead of only what changed since the last review:
 # at least this share of its changed lines changed again, or at least this many lines did.
 RE_REVIEW_SCOPE_DEFAULTS = {"full_share": 0.5, "full_lines": 1000}
-# A report notes each reviewer that read and searched no file of the source snapshot when the pull request changes more
-# than this many lines.
+# A report notes each reviewer that read no file of the source snapshot, whatever it searched, when the pull request
+# changes more than this many lines.
 UNREAD_SOURCE_LINES_DEFAULT = 200
 OPERATIONS = {"review-prs", "update-pr-dashboard", "review-insights"}
 # An operation a skill rename retired, with the name it has now: a configuration still naming it is refused with both

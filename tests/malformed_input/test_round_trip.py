@@ -225,7 +225,8 @@ def test_a_run_file_reads_back_as_prepare_writes_it(tmp_path: Path, dispatch: st
         patches={path: {"sha256": "c" * 64, "lines": []}},
         documents={path: list(TEXT)},
     )
-    del state["seal"]
+    # A seal, the marks of attempts set aside, and the source reads check recorded are written after prepare.
+    del state["seal"], state["read_marks"], state["source_reads"]
     review_run._write_run(tmp_path, cast(review_run.RunState, state))
     assert review_run.load_run(tmp_path) == state
 

@@ -65,6 +65,8 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
         "source_repository": None,
         "snapshot_stamp": None,
         "reads": {"generic-review": {"files": 2, "bytes": 310}},
+        "read_marks": {"python-reviewer": 3},
+        "source_reads": {"generic-review": 2},
         "notes": ["Scope full, could not compare with v1 (requested auto: first re-review)."],
         "patches": {"app.py": {"sha256": "c" * 64, "lines": [1, 2]}},
         "scope": {
@@ -185,6 +187,8 @@ OPTIONAL_FIELDS = (
     "source_repository",
     "snapshot_stamp",
     "reads",
+    "read_marks",
+    "source_reads",
     "archive_base",
     "documents",
     "restricted",
@@ -466,6 +470,26 @@ DAMAGED = [
         _set("reads", "ghost", value={"files": 0, "bytes": 0}),
         'run.reads must be an object of known fields, found unknown field "ghost"',
         id="reads-unknown-role",
+    ),
+    pytest.param(
+        _set("read_marks", "python-reviewer", value=-1),
+        f"run.read_marks.python-reviewer must be {AT_LEAST_ZERO}, found integer -1",
+        id="read-mark-below-zero",
+    ),
+    pytest.param(
+        _set("read_marks", "ghost", value=0),
+        'run.read_marks must be an object of known fields, found unknown field "ghost"',
+        id="read-marks-unknown-role",
+    ),
+    pytest.param(
+        _set("source_reads", "generic-review", value=True),
+        f"run.source_reads.generic-review must be {AT_LEAST_ZERO}, found boolean true",
+        id="source-reads-boolean",
+    ),
+    pytest.param(
+        _set("source_reads", "ghost", value=1),
+        'run.source_reads must be an object of known fields, found unknown field "ghost"',
+        id="source-reads-unknown-role",
     ),
     pytest.param(_set("seal", value=[]), "run.seal must be an object, found an array", id="seal"),
     pytest.param(

@@ -1046,7 +1046,7 @@ class LedgerReportTests(unittest.TestCase):
         report = render_markdown(review, record_payload_hash="0" * 64, prior_records=[first, second])
         self.assertIn(" | 0 | 40s | 14 (50.8 KiB) | - |\n", report)
 
-    def test_a_reviewer_that_read_and_searched_no_source_of_a_large_change_is_noted(self) -> None:
+    def test_a_reviewer_that_read_no_source_file_of_a_large_change_is_noted_whatever_it_searched(self) -> None:
         first, second, third = review_fixture.commit_fixture(self.archive)
         review: Any = copy.deepcopy(third)
         review["review"]["patches"] = {
@@ -1064,28 +1064,49 @@ class LedgerReportTests(unittest.TestCase):
             )
 
         self.assertIn(
-            "> **No source read:** reviewers `generic`, `style` read and searched no file of the source beyond the "
-            "diff of this 201-line change.\n\n---\n",
+            "> **No source read:** reviewers `generic`, `style` read no file of the source beyond the diff of this "
+            "201-line change.\n\n---\n",
             report(),
         )
         self.assertNotIn("No source read", report(201), "a change of exactly the threshold is not above it")
         self.assertNotIn("No source read", report(None), "a report given no threshold notes nothing")
-        style.update({"searches": 1})
+        # A search shows matching lines, not a file read, so a reviewer that only searched is named, with its searches.
+        for searches, named in ((1, "`style` (1 search)"), (3, "`style` (3 searches)")):
+            with self.subTest(searches=searches):
+                style.update({"searches": searches})
+                self.assertIn(
+                    f"> **No source read:** reviewers `generic`, {named} read no file of the source beyond the diff "
+                    "of this 201-line change.\n",
+                    report(),
+                )
+        style.update({"files_read": 2, "bytes_read": 9})
         self.assertIn(
-            "> **No source read:** reviewer `generic` read and searched no file of the source beyond the diff of this "
-            "201-line change.\n",
+            "> **No source read:** reviewer `generic` read no file of the source beyond the diff of this 201-line "
+            "change.\n",
             report(),
         )
+        # A count of files read of 0 whose searches were not counted is still no file read.
         for counts in (
-            {"files_read": 1, "bytes_read": 9, "searches": 0},  # read a file
-            {"files_read": None, "bytes_read": None, "searches": None},  # unmeasured
             {"files_read": 0, "bytes_read": 0, "searches": None},  # searches unmeasured
             {"files_read": 0, "bytes_read": 0},  # a record written before searches were counted
-            {"dispositions_only": True, **unread},  # it reviewed nothing new
         ):
             with self.subTest(counts=counts):
                 generic.pop("searches", None)
                 generic.update(counts)
+                self.assertIn(
+                    "> **No source read:** reviewer `generic` (searches not counted) read no file of the source "
+                    "beyond the diff of this 201-line change.\n",
+                    report(),
+                )
+        quiet: tuple[dict[str, Any], ...] = (
+            {"files_read": 1, "bytes_read": 9, "searches": 0},  # read a file
+            {"files_read": None, "bytes_read": None, "searches": None},  # unmeasured
+            {"dispositions_only": True, **unread},  # it reviewed nothing new
+        )
+        for fields in quiet:
+            with self.subTest(fields=fields):
+                generic.pop("searches", None)
+                generic.update(fields)
                 self.assertNotIn("No source read", report())
                 generic.update({"dispositions_only": False, **unread})
         self.assertIn("No source read", report())

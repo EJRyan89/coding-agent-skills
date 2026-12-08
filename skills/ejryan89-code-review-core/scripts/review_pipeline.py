@@ -87,6 +87,7 @@ from review_dispatch import (
     checked_results,
     count_reads,
     dispatch_copilot,
+    guard_errors,
     guard_runs,
     next_role,
     read_plan,
@@ -94,7 +95,6 @@ from review_dispatch import (
     role_errors,
     run_host,
     unfinalized_selector,
-    unguarded_roles,
     validate_result,
     verify_reviewer,
     wait_for_host,
@@ -1099,7 +1099,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     # The copies check accepted, so a reviewer still writing its own file after check changes nothing recorded.
     results = checked_results(state)
     errors = role_errors(run, state, results)
-    errors.update(unguarded_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
+    errors.update(guard_errors(run, state, results, errors))
     if errors:
         raise PipelineError("Reviewer results are invalid: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
     seconds = reviewer_seconds(state, results)
