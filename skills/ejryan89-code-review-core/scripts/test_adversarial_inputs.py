@@ -329,13 +329,13 @@ class AdversarialFixture(unittest.TestCase):
 
     def github_archive(self, head: str) -> Callable[[str, str, Path], None]:
         """A tarball fetcher serving `head` as GitHub builds it, with `git archive`, checked against its tree."""
+        # -z, as GitHub's tree API names a path as it is, where git ls-tree would quote a name beyond ASCII.
+        entries = [entry.partition("\t") for entry in git_text(self.checkout, "ls-tree", "-r", "-z", head).split("\0")]
         tree = {
             "truncated": False,
             "tree": [
                 {"path": path, "mode": mode, "type": kind, "sha": blob}
-                for mode, kind, blob, path in (
-                    line.split(maxsplit=3) for line in git_text(self.checkout, "ls-tree", "-r", head).splitlines()
-                )
+                for (mode, kind, blob), path in ((fields.split(), path) for fields, _, path in entries if fields)
             ],
         }
 
@@ -1677,21 +1677,26 @@ class ReviewerSourceTests(AdversarialFixture):
         self.assertIsNone(latest_record(self.archive, REPOSITORY, NUMBER), "nothing is recorded")
 
 
+def guarded_source(case: AdversarialFixture, ready: dict[str, Any], command: str, value: str) -> tuple[int, list[str]]:
+    """A guarded reviewer's source command, as review_source.py prints it once the guard allows it, the guard's
+    answers asserted by `case`."""
+    role = ready["roles"][0]
+    claim = {"tool_name": "Read", "tool_input": {"file_path": role["prompt_file"]}, "agent_id": AGENT}
+    case.assertIsNone(guard.decide({**claim, "cwd": str(case.root)}))
+    option = "--path" if command == "source-file" else "--pattern"
+    fetch, search = review_source.source_commands(ready["run"], role["id"])
+    line = (fetch if command == "source-file" else search).replace(f"<{option[2:]}>", value)
+    event = {"tool_name": "Bash", "tool_input": {"command": line}, "cwd": str(case.root), "agent_id": AGENT}
+    case.assertIsNone(guard.decide(event), line)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = review_source.main([command, "--run", str(ready["run"]), "--role", role["id"], f"{option}={value}"])
+    return code, out.getvalue().splitlines()
+
+
 class LazySnapshotTests(AdversarialFixture):
     def source(self, ready: dict[str, Any], command: str, value: str) -> tuple[int, list[str]]:
-        """A guarded reviewer's source command, as review_source.py prints it once the guard allows it."""
-        role = ready["roles"][0]
-        claim = {"tool_name": "Read", "tool_input": {"file_path": role["prompt_file"]}, "agent_id": AGENT}
-        self.assertIsNone(guard.decide({**claim, "cwd": str(self.root)}))
-        option = "--path" if command == "source-file" else "--pattern"
-        fetch, search = review_source.source_commands(ready["run"], role["id"])
-        line = (fetch if command == "source-file" else search).replace(f"<{option[2:]}>", value)
-        event = {"tool_name": "Bash", "tool_input": {"command": line}, "cwd": str(self.root), "agent_id": AGENT}
-        self.assertIsNone(guard.decide(event), line)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = review_source.main([command, "--run", str(ready["run"]), "--role", role["id"], f"{option}={value}"])
-        return code, out.getvalue().splitlines()
+        return guarded_source(self, ready, command, value)
 
     def test_a_lazy_snapshot_reviewer_obtains_only_files_the_head_commit_holds(self) -> None:
         claims = mock.patch.object(guard, "CLAIMS", self.root / "claims")

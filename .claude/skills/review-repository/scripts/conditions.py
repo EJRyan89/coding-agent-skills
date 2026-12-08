@@ -1,7 +1,7 @@
 """What this skill's conditions share: the variables a review sets for a condition, the reader of the diff it names
 (ejryan89-skill-core's unified_diff, which implement-change's local checks read too), the scripts they read, the
-paths the snapshot records it leaves out and how a route's `reads` glob matches one, this repository's rule for a
-suite, and how a condition fails.
+paths the snapshot records it leaves out and how a route's `reads` glob matches one, where it holds a code file kept in
+an agent-configuration folder, this repository's rule for a suite, and how a condition fails.
 
 doc_passages.py, untested_functions.py, and token_mentions.py import it, and the specialists manifest declares it as a
 resource, so it sits beside them in the reviewer folder a review materializes.
@@ -9,21 +9,25 @@ resource, so it sits beside them in the reviewer folder a review materializes.
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import os
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import file_presence
 import json_writer
+import unified_diff
+from agent_configuration import held_code_path
 from console import failed_line
+from diff_paths import snapshot_path
 from json_reader import read_file
 from suite_names import is_suite_name
 
 # Re-exported: each condition reads the diff through this module, beside the rest it shares.
 from unified_diff import FileDiff as FileDiff
-from unified_diff import read_files as read_files
 
 # The variables are ejryan89-code-review-core's side of the condition protocol as much as this one's.
 DUPLICATION_ALLOWED = {
@@ -58,6 +62,9 @@ OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
 # The manifest a review writes at the snapshot's root, whose `excluded_paths` records each path the snapshot leaves out
 # and why.
 SNAPSHOT_MANIFEST = "source-snapshot.json"
+# The manifest's field that maps each code file kept in an agent-configuration folder the snapshot holds, by its
+# repository path, to the path it holds it at, which names no agent folder.
+SNAPSHOT_HELD = "held"
 SCRIPT_SUFFIXES = (".py", ".ps1", ".sh")
 # Review inputs: their trees are other repositories, and validation runs no suite there, so no condition reads
 # their names or what they state.
@@ -91,24 +98,74 @@ def require_snapshot(root: Path) -> None:
         raise MissingEvidence(f"the snapshot {json_writer.dumps(root.as_posix())} {reason}")
 
 
-def snapshot_exclusions(root: Path) -> dict[str, str]:
-    """Each path the snapshot at `root` leaves out, with the reason its manifest records, such as `agent-instruction`
-    for every path under `.claude/`; empty when the snapshot holds no manifest, so a file it lacks is still missing.
-    A manifest that cannot be read, or whose `excluded_paths` does not map each path to a reason, raises
-    MissingEvidence: an exclusion is never assumed."""
+def _snapshot_manifest(root: Path) -> dict[str, Any] | None:
+    """The manifest of the snapshot at `root`, or None when it holds none, as a link to none does. One that cannot be
+    read raises MissingEvidence."""
     manifest = root / SNAPSHOT_MANIFEST
     try:
         metadata = read_file(manifest)
-    except FileNotFoundError:  # no manifest, or a link to none: nothing is excluded, so an absent file stays missing
-        return {}
+    except FileNotFoundError:  # no manifest, or a link to none
+        return None
     except (OSError, ValueError) as error:  # UnicodeDecodeError and JsonRefused are ValueErrors
         raise MissingEvidence(f"the snapshot's {SNAPSHOT_MANIFEST} cannot be read: {error}") from error
-    excluded = metadata.get("excluded_paths") if isinstance(metadata, dict) else None
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def snapshot_exclusions(root: Path) -> dict[str, str]:
+    """Each path the snapshot at `root` leaves out, with the reason its manifest records, such as `agent-instruction`
+    for every instruction, definition, and settings file under `.claude/`; empty when the snapshot holds no manifest,
+    so a file it lacks is still missing. A manifest that cannot be read, or whose `excluded_paths` does not map each
+    path to a reason, raises MissingEvidence: an exclusion is never assumed."""
+    metadata = _snapshot_manifest(root)
+    if metadata is None:  # nothing is excluded, so an absent file stays missing
+        return {}
+    excluded = metadata.get("excluded_paths")
     if not isinstance(excluded, dict) or not all(
         isinstance(path, str) and isinstance(reason, str) for path, reason in excluded.items()
     ):
         raise MissingEvidence(f"the snapshot's {SNAPSHOT_MANIFEST} records no excluded_paths mapping paths to reasons")
     return excluded
+
+
+def snapshot_held(root: Path) -> dict[str, Path]:
+    """Where the snapshot at `root` holds each code file kept in an agent-configuration folder, such as a repository
+    skill's script under `.claude/`, by its repository path: the file at the path its manifest's `held` records, which
+    names no agent folder. Empty when the snapshot holds no manifest, or its manifest records none. A `held` that is
+    not an object mapping paths to paths, an entry whose value is not the path ejryan89-skill-core's `held_code_path`
+    gives its key, the one rule the snapshot holds a file by, or one that could land outside the snapshot, raises
+    MissingEvidence, so a forged entry never moves a file a condition reads."""
+    metadata = _snapshot_manifest(root)
+    held = {} if metadata is None else metadata.get(SNAPSHOT_HELD, {})
+    if not isinstance(held, dict) or not all(isinstance(target, str) for target in held.values()):
+        raise MissingEvidence(f"the snapshot's {SNAPSHOT_MANIFEST} records no {SNAPSHOT_HELD} mapping paths to paths")
+    found: dict[str, Path] = {}
+    for relative, target in held.items():
+        if held_code_path(relative) != target:
+            raise MissingEvidence(
+                f"the snapshot's {SNAPSHOT_MANIFEST} holds {json_writer.dumps(relative)} at "
+                f"{json_writer.dumps(target)}, not the path the snapshot holds it at"
+            )
+        place = snapshot_path(root, target)
+        if place is None:
+            raise MissingEvidence(
+                f"the snapshot's {SNAPSHOT_MANIFEST} holds {json_writer.dumps(relative)} at a path that could name a "
+                "file outside the snapshot"
+            )
+        found[relative] = place
+    return found
+
+
+def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
+    """The files of a unified diff, read by ejryan89-skill-core's unified_diff, and each path it refused, a changed
+    file's head at the place the snapshot at `root` holds it: a code file kept in an agent-configuration folder at the
+    path `snapshot_held` gives, every other file at its own path."""
+    files, refused = unified_diff.read_files(text, root)
+    held = snapshot_held(root) if files else {}
+    placed = [
+        dataclasses.replace(file, head=held[file.new]) if file.new is not None and file.new in held else file
+        for file in files
+    ]
+    return placed, refused
 
 
 def glob_matcher(pattern: str) -> Exclusion:

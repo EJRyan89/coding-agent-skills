@@ -181,16 +181,18 @@ or removed fails validation until its pattern follows it.
 ### Evidence a store records leaving out is withheld, not missing
 
 - **Rule:** A reader of a store that records what it leaves out, and why, reads that record before calling an absent
-  file missing: a file the record names is reported with its reason and judged another way, and only a file it does
-  not name is missing.
+  file missing: a file the record names is reported with its reason and judged another way, a file it records holding
+  at another path is read there, and only a file it names neither way is missing.
 - **Why:** Without the record, a deliberate exclusion either fails the run as missing evidence or, softened to skip
   every absent file, hides a file that should have been there.
-- **Use:** `conditions:snapshot_exclusions`
+- **Use:** `conditions:snapshot_exclusions`, `conditions:snapshot_held`
 - **Guard:** `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_the_snapshot_excludes_opens_the_route_with_its_reason_and_the_rest_still_run`,
-  `.claude/skills/review-repository/scripts/test_untested_functions.py::ConditionTests::test_a_changed_script_the_snapshot_records_as_excluded_opens_the_route_for_review_from_the_diff`
+  `.claude/skills/review-repository/scripts/test_untested_functions.py::ConditionTests::test_a_changed_script_the_snapshot_records_as_excluded_opens_the_route_for_review_from_the_diff`,
+  `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them`
 - **Search for:** `rg -n "\.(is_file|exists)\(\)" .claude/skills/review-repository/scripts`, a condition testing a
   snapshot path without `snapshot_exclusions`; a glob over the snapshot for paths its exclusions always leave out, such
-  as anything under `.claude/`.
+  as an instruction or settings file under `.claude/`; a read of a code file kept in an agent folder, such as a
+  repository skill's script, at its own path rather than where `snapshot_held` places it.
 - **Examples:** #1918
 
 ### A failure is reported as itself

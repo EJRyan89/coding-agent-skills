@@ -466,6 +466,26 @@ class ConditionTests(unittest.TestCase):
                     self.run_condition(diff),
                 )
 
+    def test_a_copy_in_an_agent_folder_is_read_where_the_snapshot_holds_it(self) -> None:
+        # The snapshot holds a code file kept in an agent folder at a path naming no agent folder, which its manifest
+        # records, and never at its own path, so the copy's definitions are read there.
+        copied = ".claude/skills/demo/scripts/b.py"
+        held = "source-snapshot-text/dot-claude/skills/demo/scripts/b.py"
+        self.document("docs/guide.md", "Build a `Checker` first.\n")
+        self.document(held, "X = 2\n\n\nclass Checker:\n    pass\n")
+        manifest = {"schema_version": 1, "source_hashes": {}, "excluded_paths": {}, "held": {copied: held}}
+        (self.root / "source-snapshot.json").write_bytes(json.dumps(manifest).encode("utf-8"))
+        diff = f"diff --git a/tools/a.py b/{copied}\ncopy from tools/a.py\ncopy to {copied}\n"
+        self.assertEqual(
+            (
+                0,
+                "PASSAGES 1 given=1 excluded=0\n",
+                f"PASSAGE docs/guide.md:1 names Checker (class in {copied}, copied from tools/a.py), "
+                "hunk none at new lines 4-4\nBuild a `Checker` first.\n",
+            ),
+            self.run_condition(diff),
+        )
+
     def test_a_copy_s_definition_on_its_hunk_s_last_line_is_named_with_that_hunk(self) -> None:
         # A context line ends the hunk, so no added or removed line names the definition; the whole read still finds
         # the hunk that holds its line, the last one included.

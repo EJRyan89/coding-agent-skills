@@ -91,6 +91,31 @@ class ReadFilesTests(unittest.TestCase):
             conditions.refusal_line(refused[0]),
         )
 
+    def test_a_held_code_file_s_head_is_where_the_snapshot_holds_it_and_every_other_file_s_its_own_path(self) -> None:
+        held = "source-snapshot-text/dot-claude/skills/demo/scripts/tool.py"
+        (self.root / "source-snapshot.json").write_text(
+            '{"excluded_paths": {}, "held": {".claude/skills/demo/scripts/tool.py": "' + held + '"}}',
+            encoding="utf-8",
+        )
+        diff = "".join(
+            f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-a\n+b\n"
+            for name in (".claude/skills/demo/scripts/tool.py", "tools/kept.py")
+        )
+        files, refused = conditions.read_files(diff, self.root)
+        self.assertEqual([], refused)
+        root = self.root.resolve()
+        self.assertEqual(
+            [
+                (".claude/skills/demo/scripts/tool.py", root.joinpath(*held.split("/"))),
+                ("tools/kept.py", root / "tools" / "kept.py"),
+            ],
+            [(file.path, file.head) for file in files],
+        )
+
+    def test_a_diff_naming_no_file_reads_no_manifest(self) -> None:
+        (self.root / "source-snapshot.json").write_text('{"held": []}', encoding="utf-8")
+        self.assertEqual(([], []), conditions.read_files("", self.root))
+
 
 class SnapshotExclusionTests(unittest.TestCase):
     @override
@@ -135,6 +160,73 @@ class SnapshotExclusionTests(unittest.TestCase):
         with self.assertRaises(conditions.MissingEvidence) as raised:
             conditions.snapshot_exclusions(self.root)
         self.assertTrue(str(raised.exception).startswith(unreadable), str(raised.exception))
+
+
+class SnapshotHeldTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.manifest = self.root / "source-snapshot.json"
+
+    def test_each_held_code_file_is_at_the_path_its_manifest_records(self) -> None:
+        self.manifest.write_bytes(
+            b'{"excluded_paths": {}, "held": {".claude/x.py": "source-snapshot-text/dot-claude/x.py"}}'
+        )
+        self.assertEqual(
+            {".claude/x.py": self.root.resolve() / "source-snapshot-text" / "dot-claude" / "x.py"},
+            conditions.snapshot_held(self.root),
+        )
+
+    def test_a_snapshot_with_no_manifest_or_none_recorded_holds_nothing_elsewhere(self) -> None:
+        self.assertEqual({}, conditions.snapshot_held(self.root))
+        self.manifest.write_bytes(b'{"excluded_paths": {}}')
+        self.assertEqual({}, conditions.snapshot_held(self.root))
+
+    def test_a_held_record_it_cannot_trust_raises_missing_evidence_rather_than_reading_elsewhere(self) -> None:
+        unreadable = "the snapshot's source-snapshot.json cannot be read: "
+        unmapped = "the snapshot's source-snapshot.json records no held mapping paths to paths"
+        outside = 'the snapshot\'s source-snapshot.json holds ".claude/../../x.py" at a path that could name a file'
+        forged = "the snapshot's source-snapshot.json holds {} at {}, not the path the snapshot holds it at"
+        for content, message in (
+            (b"not json", unreadable),
+            (b'{"held": []}', unmapped),
+            (b'{"held": "x"}', unmapped),
+            (b'{"held": {".claude/x.py": 1}}', unmapped),
+            (b'{"held": {".claude/../../x.py": "source-snapshot-text/dot-claude/../../x.py"}}', outside),
+            (b'{"held": {".claude/x.py": "../outside.py"}}', forged.format('".claude/x.py"', '"../outside.py"')),
+            (b'{"held": {".claude/x.py": "/outside.py"}}', forged.format('".claude/x.py"', '"/outside.py"')),
+            (
+                b'{"held": {".claude/skills/x/scripts/a.py": "src/innocent.py"}}',
+                forged.format('".claude/skills/x/scripts/a.py"', '"src/innocent.py"'),
+            ),
+            (
+                b'{"held": {".claude/x.py": "source-snapshot-text/dot-claude/y.py"}}',
+                forged.format('".claude/x.py"', '"source-snapshot-text/dot-claude/y.py"'),
+            ),
+            (
+                b'{"held": {".claude/x.py": "source-snapshot-text/dot-Claude/x.py"}}',
+                forged.format('".claude/x.py"', '"source-snapshot-text/dot-Claude/x.py"'),
+            ),
+            (
+                b'{"held": {"src/x.py": "source-snapshot-text/src/x.py"}}',
+                forged.format('"src/x.py"', '"source-snapshot-text/src/x.py"'),
+            ),
+            (
+                b'{"held": {".claude/x.md": "source-snapshot-text/dot-claude/x.md"}}',
+                forged.format('".claude/x.md"', '"source-snapshot-text/dot-claude/x.md"'),
+            ),
+            (
+                b'{"held": {".claude/CLAUDE.md/x.py": "source-snapshot-text/dot-claude/CLAUDE.md/x.py"}}',
+                forged.format('".claude/CLAUDE.md/x.py"', '"source-snapshot-text/dot-claude/CLAUDE.md/x.py"'),
+            ),
+        ):
+            with self.subTest(content=content):
+                self.manifest.write_bytes(content)
+                with self.assertRaises(conditions.MissingEvidence) as raised:
+                    conditions.snapshot_held(self.root)
+                self.assertTrue(str(raised.exception).startswith(message), str(raised.exception))
 
 
 class RequireSnapshotTests(unittest.TestCase):
