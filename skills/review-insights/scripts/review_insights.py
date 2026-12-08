@@ -150,6 +150,11 @@ UNKNOWN_MODEL = "unknown"
 # flag store (CODE_REVIEW_FLAGS, else its file in the home's code-review folder, whatever the configuration says). The
 # tree reader is bound to a checkout's guidance, which none of them lies in.
 TREE_READ_ALLOWED = {
+    "named_scope": (
+        "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
+        "places it: the pipeline's own store",
+        ("main",),
+    ),
     "working_scope": (
         "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
         "places it: the pipeline's own store",
@@ -175,7 +180,7 @@ TREE_READ_ALLOWED = {
     "report_from_config": (
         "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
         "places it, and the flag store where CODE_REVIEW_FLAGS or the home places it: the pipeline's own store",
-        ("main",),
+        ("_run_report",),
     ),
     "_open_flags": (
         "reads the flag store where CODE_REVIEW_FLAGS places it, else in the home's code-review folder, for the flags "
