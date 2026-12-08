@@ -467,8 +467,9 @@ class ManifestTests(unittest.TestCase):
     ) -> None:
         # Each of these profiles reads a test, a contract row's function, or a twin under SOURCE_ROOT on every change it
         # reviews; a route whose reads are conditional, such as documentation drift's, may conclude from the diff.
+        # Sibling search is not held while its reviewer concludes from source-search hits and reads no file (#3933).
         self.assertEqual(
-            ["trust-boundary", "untested-changes", "sibling-search", "sibling-spellings"],
+            ["trust-boundary", "untested-changes", "sibling-spellings"],
             [item["id"] for item in MANIFEST["specialists"] if item.get("reads_source")],
         )
 
