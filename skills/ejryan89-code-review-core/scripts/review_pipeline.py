@@ -91,6 +91,7 @@ from review_dispatch import (
     guard_runs,
     next_role,
     read_plan,
+    remove_logs,
     reviewer_seconds,
     role_errors,
     run_host,
@@ -1103,8 +1104,9 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     if errors:
         raise PipelineError("Reviewer results are invalid: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
     seconds = reviewer_seconds(state, results)
-    if count_reads(run, state, [role["id"] for role in state["roles"]]):  # any log check did not reach
+    if counted := count_reads(run, state, [role["id"] for role in state["roles"]]):  # any log check did not reach
         atomic_write_json(run / RUN_FILE, state)
+        remove_logs(counted)  # once run.json records them, so a finalize stopped before then counts them again
     request_path = Path(state["request_path"])
     result_path = Path(state["result_path"])
     if state["kind"] != "entrypoint":

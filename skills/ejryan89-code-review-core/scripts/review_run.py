@@ -186,9 +186,10 @@ class RunState(TypedDict):
     source_repository: NotRequired[str | None]
     snapshot_stamp: NotRequired[str | None]
     reads: NotRequired[dict[str, ReadCount]]
-    # Each role check set aside, in a run the reviewer guard holds, since a check accepted it, with the lines of its
-    # read log check left for its retry: none, since check counts and deletes the log of an attempt it sets aside.
-    # While it is marked, the role's count in `reads` shows no claim: its retry must show its own.
+    # Each role check set aside, in a run the reviewer guard holds, with the lines of its read log check left for its
+    # retry: always 0, since check moves that attempt's log off where a claim is read before it records the mark, and
+    # a larger mark, which an earlier build wrote, is refused. Counting any log of the role clears its mark; while it
+    # is marked, the role's count in `reads` shows no claim, so its retry must show its own.
     read_marks: NotRequired[dict[str, int]]
     # Each role its reviewer manifest holds to a source read, with the files of the source snapshot the attempt check
     # judged read; a role set aside has none, so its retry is judged by its own reads.
@@ -432,7 +433,7 @@ def _read_reads(state: dict[str, Any], read: RunState, identities: set[str]) -> 
     if "reads" in state:
         read["reads"] = _by_role(state["reads"], "run.reads", identities, _read_count)
     if "read_marks" in state:
-        read["read_marks"] = _by_role(state["read_marks"], "run.read_marks", identities, _attempt_count)
+        read["read_marks"] = _by_role(state["read_marks"], "run.read_marks", identities, _set_aside_mark)
     if "source_reads" in state:
         read["source_reads"] = _by_role(state["source_reads"], "run.source_reads", identities, _attempt_count)
 
@@ -511,6 +512,23 @@ def _by_role[T](
 def _attempt_count(value: object, path: str) -> int:
     """A count of a role's attempts, its read log's lines, or the files it read: a whole number, never negative."""
     return READ.integer(value, path, minimum=0)
+
+
+# What a role's mark in `read_marks` must be, ending with the remedy for a run whose check wrote another.
+SET_ASIDE_MARK = (
+    "0 (a larger mark is an earlier build's, which kept that many lines of a set-aside attempt's read log for its "
+    "retry; the run cannot be read, so prepare the review again)"
+)
+
+
+def _set_aside_mark(value: object, path: str) -> int:
+    """A role's mark in `read_marks`: 0, as check writes it. A larger mark is one an earlier build wrote, which kept
+    that many lines of the set-aside attempt's read log where its retry's claim is read, so the run is refused rather
+    than a retry no guard claimed taken to have claimed the role on those lines."""
+    mark = _attempt_count(value, path)
+    if mark != 0:
+        raise READ.fail(path, SET_ASIDE_MARK, describe(value))
+    return mark
 
 
 def _read_count(value: object, path: str) -> ReadCount:

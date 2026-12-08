@@ -221,10 +221,10 @@ TREE_READ_ALLOWED = {
         "a replace writes: the skill's own output and the code-review flag store",
         ("refuse_unchangeable", "_refuse_unchangeable_store"),
     ),
-    "synthesize": (
+    "_record_synthesis": (
         "compares the synthesis result path the agent gives with the one the report named, and reads that result: "
         "the skill's own run",
-        ("_run_synthesize",),
+        ("synthesize",),
     ),
     "_existing_report_lock": (
         "whether the insights report the user names is a file before its lock is made: the skill's own output",
@@ -1411,49 +1411,63 @@ def synthesize(
     recommendations it adds. A result is refused, and the report left unchanged, unless the report's synthesis is
     still pending, it is the result file the report named, its input is still what the report sealed, and it passes
     every check. A `guarded` result, one a Claude Code subagent wrote, is recorded only once the reviewer guard claimed
-    its role; the self-check, `check`, is the agent's own and leaves that to recording."""
+    its role; the self-check, `check`, is the agent's own and leaves that to recording. A guarded result recording
+    refuses takes the claim of the attempt that wrote it with it, so the rerun SKILL.md starts of the same prompt
+    shows a claim of its own."""
     services = services or Services()
     # The self-check writes nothing, so a report it could not replace is left for recording to refuse.
     with _existing_report_lock(report_path, services, writes=not check):
         report = load_report(report_path)
-        synthesis = report["synthesis"]
-        if synthesis is None or synthesis["status"] == "skipped":
-            raise InsightError(f"{report_path} has no synthesis to record; run report again")
-        if synthesis["status"] == "complete":
-            raise InsightError(f"{report_path} already has a recorded synthesis; it is replaced when its input changes")
-        if resolved_path(result_path) != resolved_path(synthesis["result"]):
-            raise InsightError(f"The synthesis result must be {synthesis['result']}")
         try:
-            context = synthesis_stage.load_context(synthesis)
-            result = synthesis_stage.check_result(read_json(result_path), context, synthesis["input_sha256"])
-        except PersistenceError as exc:
-            raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
-        if check:
-            return []
-        reason = synthesis_stage.unclaimed(synthesis) if guarded else None
-        if reason is not None:
-            raise InsightError(reason)
-        first = report["next_recommendation_number"]
-        added = [
-            synthesis_stage.recorded_recommendation(item, f"REC-{number:03d}")
-            for number, item in enumerate(result["recommendations"], start=first)
-        ]
-        report["recommendations"].extend(added)
-        report["next_recommendation_number"] = first + len(added)
-        synthesis.update(
-            {
-                "status": "complete",
-                "recorded_at": services.now().isoformat(),
-                **{key: result[key] for key in ("themes", "mistakes", "persistent_patterns")},
-                "reviewer_effectiveness": result["reviewer_effectiveness"],
-                "comparison": result["comparison"],
-                "categories": result["categories"],
-                "custom_rule_patterns": result["custom_rule_patterns"],
-            }
-        )
-        write_report(report_path, report)
-        synthesis_stage.remove_run(synthesis)
-        return added
+            return _record_synthesis(report_path, result_path, report, check=check, guarded=guarded, services=services)
+        except Exception:
+            if guarded and not check:
+                synthesis_stage.forget_claim(report["synthesis"])
+            raise
+
+
+def _record_synthesis(
+    report_path: Path, result_path: Path, report: dict[str, Any], *, check: bool, guarded: bool, services: Services
+) -> list[dict[str, Any]]:
+    """`synthesize`'s checks and record, under the report's lock, of the report it loaded."""
+    synthesis = report["synthesis"]
+    if synthesis is None or synthesis["status"] == "skipped":
+        raise InsightError(f"{report_path} has no synthesis to record; run report again")
+    if synthesis["status"] == "complete":
+        raise InsightError(f"{report_path} already has a recorded synthesis; it is replaced when its input changes")
+    if resolved_path(result_path) != resolved_path(synthesis["result"]):
+        raise InsightError(f"The synthesis result must be {synthesis['result']}")
+    try:
+        context = synthesis_stage.load_context(synthesis)
+        result = synthesis_stage.check_result(read_json(result_path), context, synthesis["input_sha256"])
+    except PersistenceError as exc:
+        raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
+    if check:
+        return []
+    reason = synthesis_stage.unclaimed(synthesis) if guarded else None
+    if reason is not None:
+        raise InsightError(reason)
+    first = report["next_recommendation_number"]
+    added = [
+        synthesis_stage.recorded_recommendation(item, f"REC-{number:03d}")
+        for number, item in enumerate(result["recommendations"], start=first)
+    ]
+    report["recommendations"].extend(added)
+    report["next_recommendation_number"] = first + len(added)
+    synthesis.update(
+        {
+            "status": "complete",
+            "recorded_at": services.now().isoformat(),
+            **{key: result[key] for key in ("themes", "mistakes", "persistent_patterns")},
+            "reviewer_effectiveness": result["reviewer_effectiveness"],
+            "comparison": result["comparison"],
+            "categories": result["categories"],
+            "custom_rule_patterns": result["custom_rule_patterns"],
+        }
+    )
+    write_report(report_path, report)
+    synthesis_stage.remove_run(synthesis)
+    return added
 
 
 def _existing_report_lock(

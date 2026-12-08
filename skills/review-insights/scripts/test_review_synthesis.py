@@ -2065,6 +2065,39 @@ class GuardTests(SynthesisFixture):
         self.assertEqual((0, ""), (code, err), out)
         self.assertEqual("complete", self.synthesis(self.json_path)["status"])
 
+    def test_a_rerun_of_a_synthesis_recording_refused_needs_a_claim_of_its_own(self) -> None:
+        # A refused record leaves the run, whose prompt SKILL.md hands a rerun: the refused attempt's claim must not
+        # stand for the rerun's, while the agent's own self-check, which runs before it finishes, keeps its claim.
+        self.assertIsNone(self.decide("Read", file_path=str(self.prompt(self.json_path))))
+        result = self.write_result(self.json_path, {**self.valid_result(self.json_path), "input_sha256": "0" * 64})
+        self.assertEqual(1, self.synthesize(self.json_path, result, "--check")[0])
+        self.assertTrue(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE), "a self-check takes no claim")
+        code, out, _ = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((1, True), (code, out.splitlines()[-1].startswith("FAILED ")), out)
+        self.assertEqual([self.synthesis_run], self.runs(), "the run stays for the rerun")
+        self.assertFalse(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE), "the refused attempt's is gone")
+        result = self.write_result(self.json_path, self.valid_result(self.json_path))  # a rerun no guard held
+        code, out, _ = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((1, True), (code, out.startswith("FAILED the reviewer ran without its guard")), out)
+        rerun = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": str(self.prompt(self.json_path))},
+            "cwd": str(self.root),
+            "agent_id": "b82ebc46fcd2c08fc",
+        }
+        self.assertIsNone(review_guard.decide(rerun), "a rerun the guard holds claims the role anew")
+        code, out, err = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual("complete", self.synthesis(self.json_path)["status"])
+
+    def test_a_synthesis_recording_refused_inline_or_on_another_runtime_leaves_the_run_s_log(self) -> None:
+        self.assertIsNone(self.decide("Read", file_path=str(self.prompt(self.json_path))))
+        result = self.write_result(self.json_path, {**self.valid_result(self.json_path), "input_sha256": "0" * 64})
+        for host in (("--host", "claude-code", "--inline"), ("--host", "codex")):
+            with self.subTest(host=host):
+                self.assertEqual(1, self.synthesize(self.json_path, result, *host)[0])
+                self.assertTrue(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE))
+
     def test_a_synthesis_worked_inline_or_on_another_runtime_needs_no_claim(self) -> None:
         for host in (("--host", "claude-code", "--inline"), ("--host", "codex"), ("--host", "copilot-cli")):
             with self.subTest(host=host):

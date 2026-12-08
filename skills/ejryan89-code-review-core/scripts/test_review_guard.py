@@ -892,7 +892,7 @@ class ReadLogTests(GuardFixture):
         self.assertTrue(review_dispatch.count_reads(self.run_directory, state, ["csharp-review"]))
         size = sum((self.source / "app" / name).stat().st_size for name in ("Service.cs", "Role.cs"))
         self.assertEqual({"csharp-review": {"files": 2, "bytes": size, "searches": 0}}, state["reads"])
-        self.assertFalse(log.exists(), "a counted log is removed")
+        self.assertTrue(log.exists(), "a counted log stays until its caller records the count and removes it")
 
     def test_check_refuses_a_log_line_that_is_json_of_another_shape_by_its_line_and_counts_no_log(self) -> None:
         # A well-formed line the guard never writes is not a write it was stopped in: counting past it would judge the
@@ -1025,7 +1025,7 @@ class ReadLogTests(GuardFixture):
         self.assertTrue(review_dispatch.count_reads(self.run_directory, state, ["csharp-review"]))
         size = (self.source / "app" / "Role.cs").stat().st_size
         self.assertEqual({"csharp-review": {"files": 1, "bytes": size, "searches": 0}}, state["reads"])
-        self.assertFalse(log.exists(), "a counted log is removed, so no rerun meets it again")
+        self.assertTrue(log.exists(), "a counted log stays until its caller records the count and removes it")
 
     def test_each_role_has_its_own_log(self) -> None:
         self.claim()

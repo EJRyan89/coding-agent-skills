@@ -55,7 +55,7 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from path_containment import resolved_path
 from review_config import safe_repository_path
-from review_guard import RUN_FILE, RUN_PREFIX, UNGUARDED, claimed
+from review_guard import RUN_FILE, RUN_PREFIX, UNGUARDED, claimed, read_log
 from review_guidance import Guidance, is_prose
 from review_io import PersistenceError, atomic_write_text, read_json
 from review_records import (
@@ -198,12 +198,12 @@ TREE_READ_ALLOWED = {
     "load_context": (
         "reads the context file report wrote beside the insights report, in the folder the synthesis record names: the "
         "skill's own output",
-        ("review_insights:synthesize",),
+        ("review_insights:_record_synthesis",),
     ),
     "unclaimed": (
         "whether the reviewer guard's log is in the run folder the skill made under the private temporary directory: "
         "the skill's own run",
-        ("review_insights:synthesize",),
+        ("review_insights:_record_synthesis",),
     ),
     "Staged.stage_run": (
         "resolves the new run folder the skill makes under the private temporary directory: the skill's own output"
@@ -211,7 +211,7 @@ TREE_READ_ALLOWED = {
     "remove_run": (
         "compares the run folder a synthesis names with the temporary directory and reads the run.json the skill "
         "wrote there, to remove only a run it made: the skill's own output",
-        ("review_insights:create_report", "review_insights:synthesize"),
+        ("review_insights:create_report", "review_insights:_record_synthesis"),
     ),
 }
 
@@ -578,6 +578,16 @@ def unclaimed(synthesis: Mapping[str, Any]) -> str | None:
     if prompt and claimed(Path(prompt).parent, SYNTHESIS_ROLE):
         return None
     return UNGUARDED.format(remedy=UNGUARDED_REMEDY)
+
+
+def forget_claim(synthesis: Mapping[str, Any] | None) -> None:
+    """Remove the read log the reviewer guard's claim started in a pending synthesis's run, once recording refused the
+    result written there. The run stays, and the rerun SKILL.md starts follows the same prompt, so it shows a claim of
+    its own by the log that claim starts, never by the one the refused attempt left. A log it cannot remove raises its
+    OSError, which ends the refusal as one more FAILED line, and the log then still stands for the rerun's claim."""
+    prompt = synthesis.get("prompt") if synthesis else None
+    if prompt:
+        read_log(Path(prompt).parent, SYNTHESIS_ROLE).unlink(missing_ok=True)
 
 
 def remove_run(synthesis: dict[str, Any] | None) -> None:

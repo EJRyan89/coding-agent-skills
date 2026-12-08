@@ -65,8 +65,8 @@ the snapshot, as one JSON string per line, as `source-file` does for each file i
 pipeline's `check` reads the log, and it keeps nothing of it but counts. A log that cannot be written is left
 short: counting never denies a call. The log is also the claim's proof: on Claude Code, `check` refuses the result of
 a role the guard never claimed (`UNGUARDED`), since no hook held its reviewer. So only a claim makes the log: a read
-appends to it only while it is there, and once `check` counts and deletes the log of an attempt it sets aside, that
-attempt's reviewer makes none for the retry, which shows its own claim.
+appends to it only while it is there, and once `check` counts the log of an attempt it sets aside and moves it off,
+that attempt's reviewer makes none for the retry, which shows its own claim.
 
 Other tools pass. Anything the hook cannot evaluate is denied, a call without an agent ID included: a reviewer
 reading the wrong code, or writing another role's result, produces a plausible but wrong review, which is worse
@@ -282,7 +282,7 @@ def read_log(run: Path, role: str) -> Path:
 
 def claimed(run: Path, role: str) -> bool:
     """Whether the guard claimed this role of the run and its log is still there to show it: the claim creates the
-    log, and `check` deletes it once it has counted it."""
+    log, `check` moves it off once it sets the role aside, and removes it once run.json records its count."""
     return file_presence.is_present(read_log(run, role), other_is_absent=True)
 
 

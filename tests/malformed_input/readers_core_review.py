@@ -426,7 +426,7 @@ def _read_log_source(path: Path) -> None:
 
 
 def _read_counts(path: Path) -> object:
-    """The counts of the role's read log, which count_reads deletes once it has counted it, whatever it holds."""
+    """The counts of the role's read log as count_reads reduces it, whatever it holds."""
     state: dict[str, Any] = {"reads": {}}
     review_dispatch.count_reads(path.parents[1], cast(Any, state), [READ_ROLE])
     return state["reads"]
@@ -436,7 +436,7 @@ READ_LOG = b'"README.md"\n{"search": "README"}\n'
 # The cases whose line is JSON but neither a path string nor a search object, which count_reads refuses by its line
 # with PipelineError: no writer of the log writes such a line, so the entries around it are not counted as whole.
 READ_LOG_OTHER_SHAPES = frozenset({"top_level_list", "top_level_null", "missing:search", "wrong_type:search"})
-# Every other case count_reads reads, counts, and deletes the log of. A folder in the log's place is no log, as
+# Every other case count_reads reads and counts the log of. A folder in the log's place is no log, as
 # review_guard.claimed reads it, so it counts nothing and finalize refuses the role as unguarded; a path naming no file
 # of the snapshot, and an empty log, count nothing; and a line that is not UTF-8, or that json_reader refuses, holds no
 # entry, as a write the guard's hook was stopped in leaves, so it is passed over.

@@ -65,7 +65,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
         "source_repository": None,
         "snapshot_stamp": None,
         "reads": {"generic-review": {"files": 2, "bytes": 310}},
-        "read_marks": {"python-reviewer": 3},
+        "read_marks": {"python-reviewer": 0},
         "source_reads": {"generic-review": 2},
         "notes": ["Scope full, could not compare with v1 (requested auto: first re-review)."],
         "patches": {"app.py": {"sha256": "c" * 64, "lines": [1, 2]}},
@@ -475,6 +475,13 @@ DAMAGED = [
         _set("read_marks", "python-reviewer", value=-1),
         f"run.read_marks.python-reviewer must be {AT_LEAST_ZERO}, found integer -1",
         id="read-mark-below-zero",
+    ),
+    pytest.param(
+        _set("read_marks", "python-reviewer", value=1),
+        "run.read_marks.python-reviewer must be 0 (a larger mark is an earlier build's, which kept that many lines of "
+        "a set-aside attempt's read log for its retry; the run cannot be read, so prepare the review again), found "
+        "integer 1",
+        id="read-mark-an-earlier-build-wrote",
     ),
     pytest.param(
         _set("read_marks", "ghost", value=0),
