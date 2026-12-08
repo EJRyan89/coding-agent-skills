@@ -44,7 +44,7 @@ The configuration stays on each machine and never in the repository. Add this en
 }
 ```
 
-`snapshot_exclude` leaves out the evaluation, canary, and captured-output fixtures, whose planted defects and own `README.md` and `docs/design.md` `source-search` would return beside the repository's. A pull request that changes one is therefore `INCOMPLETE`: its fixtures are reviewed from the diff, and `evaluate-skill` exercises them. It leaves in `tests/fixtures/option-catalogues/`, the wrapper programs' option catalogues, which the `trust-boundary` reviewer holds. The snapshot also leaves out every instruction, definition, and settings file under `.claude/` as an agent instruction, whatever the configuration says, so `documentation-drift` gives its reviewer each agent instruction document it could not search as an `EXCLUDED` entry to judge from the diff; a repository skill's scripts and suites it holds at a path that names no agent folder, where `untested-changes` reads them as any other.
+`snapshot_exclude` leaves out the evaluation, canary, and captured-output fixtures, whose planted defects and own `README.md` and `docs/design.md` `source-search` would return beside the repository's. A pull request that changes one is therefore `INCOMPLETE`: its fixtures are reviewed from the diff, and `evaluate-skill` exercises them. It leaves in `tests/fixtures/option-catalogues/`, the wrapper programs' option catalogues, which the `trust-boundary` reviewer holds. The snapshot also leaves out every agent instruction under `.claude/`, whatever the configuration says; "Source snapshots" in `docs/code-review-operations.md` says what it holds of a repository skill's scripts instead.
 
 ## 2. Check
 
