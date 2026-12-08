@@ -18,6 +18,10 @@ from agent_configuration import held_code_path, is_agent_instruction_path, names
         (True, ".cursor/rules/x.py"),
         (True, "docs/CLAUDE.md"),
         (True, "Agents.Override.md"),
+        (True, "AGENTS.md"),
+        (True, "sub/CLAUDE.local.md"),
+        (True, "docs/Copilot-Instructions.md"),
+        (True, "GEMINI.md"),
         (True, "nested/.github/skills/x/SKILL.md"),
         (True, ".github/Instructions/x.md"),
         (True, ".github/x/style.instructions.md"),
@@ -43,6 +47,15 @@ def test_a_path_is_agent_configuration_by_its_case_folded_folders_and_name(expec
 def test_a_code_file_in_an_agent_folder_is_held_with_each_agent_folder_spelled_dot(relative: str, held: str) -> None:
     assert held_code_path(relative) == held
     assert not names_agent_configuration(held)
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [".py", ".pyi", ".sh", ".bash", ".ps1", ".psm1", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx"],
+)
+def test_each_code_suffix_is_held_in_any_case(suffix: str) -> None:
+    for spelled in (suffix, suffix.upper()):
+        assert held_code_path(f".claude/tool{spelled}") == f"source-snapshot-text/dot-claude/tool{spelled}"
 
 
 @pytest.mark.parametrize(

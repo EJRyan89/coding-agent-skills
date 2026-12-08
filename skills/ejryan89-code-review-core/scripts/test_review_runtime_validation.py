@@ -837,6 +837,34 @@ HELD_REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
         f"Source snapshot holds text of no extracted document: {HELD_AT}",
     ),
     (
+        "a document whose text the snapshot does not hold",
+        _meta("extracted", {"doc.pdf": "pdf"}),
+        RuntimeContractError,
+        "Source snapshot extracted document is invalid: 'doc.pdf'",
+    ),
+    (
+        "a document held at its own path beside its text",
+        _chain(
+            _meta("extracted", {"doc.pdf": "pdf"}),
+            _entry("source_hashes", "source-snapshot-text/doc.pdf.txt", _sha(APP)),
+            _file("source-snapshot-text/doc.pdf.txt", APP),
+            _entry("source_hashes", "doc.pdf", _sha(APP)),
+            _file("doc.pdf", APP),
+        ),
+        RuntimeContractError,
+        "Source snapshot extracted document is invalid: 'doc.pdf'",
+    ),
+    (
+        "a document named in the held folder",
+        _chain(
+            _meta("extracted", {"source-snapshot-text/doc.pdf": "pdf"}),
+            _entry("source_hashes", "source-snapshot-text/source-snapshot-text/doc.pdf.txt", _sha(APP)),
+            _file("source-snapshot-text/source-snapshot-text/doc.pdf.txt", APP),
+        ),
+        RuntimeContractError,
+        "Source snapshot extracted document is invalid: 'source-snapshot-text/doc.pdf'",
+    ),
+    (
         "a file in the held folder whose path a document's text path holds",
         _chain(
             _meta("extracted", {"doc.pdf": "pdf"}),
@@ -1323,6 +1351,47 @@ class NameClaimTests(unittest.TestCase):
         self.assertNotIn(review_runtime.SNAPSHOT_EXTRACTED, snapshot)
         self.assertEqual(["f0.py", "f1.py", "f2.py", "last.py"], sorted(snapshot["source_hashes"]))
         self.assertFalse(destination.joinpath(*held.split("/")).exists())
+
+    def test_a_held_code_file_or_a_document_s_text_the_file_system_merges_is_excluded_by_its_own_path(self) -> None:
+        # The file system's answers are given here, so every platform runs it: a write that finds its name there, and
+        # a folder by another name. Each held code file and each document's text so refused is left out as a
+        # `name-collision` by its repository path, which `held` or `extracted` then no longer lists; the rest stay.
+        destination, _ = self.destination()
+        held = {
+            ".claude/a.py": "source-snapshot-text/dot-claude/a.py",
+            ".claude/x/b.py": "source-snapshot-text/dot-claude/x/b.py",
+            ".claude/c.py": "source-snapshot-text/dot-claude/c.py",
+        }
+        extracted = {"f.pdf": "pdf", "docs/d.pdf": "pdf", "e.pdf": "pdf"}
+        texts = {path: review_runtime.held_path(path, form) for path, form in extracted.items()}
+        refused = {held[".claude/a.py"], texts["f.pdf"]}
+        other_names = {held[".claude/x/b.py"]: "elsewhere/b.py", texts["docs/d.pdf"]: "elsewhere/d.pdf.txt"}
+        members: list[tuple[str, bytes | str]] = [(path, b"x\n") for path in [*held.values(), *texts.values()]]
+        write = review_runtime._write_free_name
+        with (
+            mock.patch.object(review_runtime, "SNAPSHOT_WRITE_WORKERS", 1),
+            mock.patch.object(review_runtime, "_other_name", lambda root, relative: other_names.get(relative)),
+            mock.patch.object(
+                review_runtime,
+                "_write_free_name",
+                lambda root, relative, content: relative not in refused and write(root, relative, content),
+            ),
+        ):
+            snapshot = review_runtime._populate_snapshot(
+                members,
+                destination,
+                repository="owner/repo",
+                commit=SNAPSHOT_COMMIT,
+                extracted=extracted,
+                held=held,
+            )
+        self.assertEqual(
+            dict.fromkeys([".claude/a.py", ".claude/x/b.py", "docs/d.pdf", "f.pdf"], "name-collision"),
+            snapshot["excluded_paths"],
+        )
+        self.assertEqual({".claude/c.py": "source-snapshot-text/dot-claude/c.py"}, snapshot["held"])
+        self.assertEqual({"e.pdf": "pdf"}, snapshot["extracted"])
+        self.assertEqual(sorted([held[".claude/c.py"], texts["e.pdf"]]), sorted(snapshot["source_hashes"]))
 
     def test_a_fetch_the_file_system_names_otherwise_is_a_collision_and_writes_nothing(self) -> None:
         # Only Windows resolves a folder's case or a short name, so the file system's answer is given here, for names

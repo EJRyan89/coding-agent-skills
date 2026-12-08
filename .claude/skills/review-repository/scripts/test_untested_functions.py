@@ -60,10 +60,11 @@ class ConditionTests(unittest.TestCase):
         self.output = Path(temporary.name) / "untested.txt"
 
     def head(self, files: dict[str, str]) -> None:
+        # A lone surrogate in a text stands for the byte it escapes, so a test can write bytes that are not UTF-8.
         for path, text in files.items():
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(text.encode("utf-8"))
+            target.write_bytes(text.encode("utf-8", "surrogateescape"))
 
     def run_condition(
         self,
@@ -772,6 +773,16 @@ class ConditionTests(unittest.TestCase):
                     {script: SERVICE, unread: naming}, {script: changed, unread: naming}, absent
                 )
                 self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+
+    def test_a_held_suite_holding_bytes_that_are_not_utf_8_is_read_and_names_what_it_tests(self) -> None:
+        script = ".claude/skills/tool/scripts/tool.py"
+        naming = "import tool\n\nassert tool.total([]) == 0\n# \udcff\n"
+        changed = SERVICE.replace("sum(values)", "sum(values) or 0")
+        suite = ".claude/skills/tool/scripts/test_tool.py"
+        self.assertEqual(
+            (1, "UNTESTED 0 given=0\n", ""),
+            self.run_held({script: SERVICE, suite: naming}, {script: changed, suite: naming}),
+        )
 
     def test_an_excluded_script_s_entry_names_every_hunk_and_gives_the_first(self) -> None:
         before = {"app/long.py": "".join(f"VALUE_{index} = {index}\n" for index in range(30))}

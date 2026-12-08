@@ -556,6 +556,19 @@ class FilesApiTests(LargeChangeFixture):
         self.assertEqual(rewritten["docs/design.docx"], result[1]["docs/design.docx"])
         self.assertNotEqual(given["docs/design.docx"], result[1]["docs/design.docx"])
 
+    def test_a_held_file_s_note_ends_each_kind_of_header_git_writes(self) -> None:
+        # A file git takes for binary, as a `binary` attribute makes it, has no `---` line: its header ends at the
+        # line that says so, in either form, and the note goes before that line.
+        header = "diff --git a/.claude/a.py b/.claude/a.py\nindex 1234567..89abcde 100644\n"
+        for end in (
+            "--- a/.claude/a.py\n+++ b/.claude/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+            "Binary files a/.claude/a.py and b/.claude/a.py differ\n",
+            "GIT binary patch\nliteral 5\nMcmZQzU|?Vb004jh\n\n",
+            "@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+        ):
+            with self.subTest(end=end.split("\n", 1)[0]):
+                self.assertEqual(f"{header}NOTE\n{end}", review_snapshot._noted_block(header + end, "NOTE"))
+
     def test_a_held_file_s_note_keeps_the_fingerprint_its_diff_gave_and_sits_at_the_end_of_its_header(self) -> None:
         # The note is the review's own line, not the pull request's change, so the file's fingerprint stays the one
         # its block gave before the note, and a re-review scopes it as before. A block that ends with its header, as
