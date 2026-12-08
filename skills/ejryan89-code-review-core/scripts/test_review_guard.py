@@ -681,10 +681,11 @@ class LeftOutPathTests(GuardFixture):
             "no manifest": None,
             "a folder in its place": "folder",
             "another schema version": {"schema_version": 2},
-            "a field it does not know": {"held": {}},
+            "a field it does not know": {"retained": {}},
             "excluded_paths not an object": {"excluded_paths": ["assets/logo.png"]},
             "fetchable not an object": {"fetchable": []},
             "extracted not an object": {"extracted": []},
+            "held not an object": {"held": []},
         }
         for case, content in cases.items():
             with self.subTest(case=case):

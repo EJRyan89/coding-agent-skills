@@ -32,18 +32,20 @@ block, holds in its hunks only its changes against its source, or no hunk when G
 checkout's diff gives every line of it as added. Reading the diff alone, it reads only those hunks, so it writes, before
 the mentions, `COPY <file> copied from <source>: its hunks hold only its changes against the source, so the lines it
 keeps were not read`, or `...: the diff gives no patch for it, so no line of it was read`, both paths JSON strings.
-The reviewer reads such a copy under the snapshot, which holds no path its manifest records leaving out, such as every
-path under `.claude/` as `agent-instruction` or a file past its size limit, so a copy at such a path gets `...: <how
-much the diff gives>, and the snapshot leaves it out (<reason>), so no line it keeps can be read`, or `no line of it`
-for a copy with no patch. A manifest that cannot be read, while the diff holds a copy, ends it with `FAILED
+The reviewer reads such a copy under the snapshot, a code file kept in an agent-configuration folder where the
+manifest's `held` puts it. The snapshot holds no path its manifest records leaving out, such as an instruction or
+settings file under `.claude/` as `agent-instruction` or a file past its size limit, so a copy at such a path gets
+`...: <how much the diff gives>, and the snapshot leaves it out (<reason>), so no line it keeps can be read`, or `no
+line of it` for a copy with no patch. A manifest that cannot be read, while the diff holds a copy, ends it with `FAILED
 MissingEvidence: ...`: an exclusion is never assumed. A COPY line opens the route as a mention does, counts toward
 MAX_FILE_BYTES and the OMITTED line, and the run prints `COPIES <found> given=<n>` before its MENTIONS line when there
 is one.
 
 A hunk header whose line number is not a whole number whole_number reads ends it with `FAILED ValueError: ...`.
 
-It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot is
-not read, and gets a `REFUSED <path>: ...` line on stdout instead.
+It reads the diff through ejryan89-skill-core's unified_diff, as conditions.read_files does, without the place the
+snapshot holds each head at, since it reads no head: a diff with no copy reads nothing of the snapshot. A changed file
+whose path could name a file outside the snapshot gets a `REFUSED <path>: ...` line on stdout.
 
 Prints `MENTIONS <found> given=<n>`.
 
@@ -70,7 +72,6 @@ from conditions import (
     FAILURE_STATUS,
     OUTPUT_VARIABLE,
     FileDiff,
-    read_files,
     refusal_line,
     run_condition,
     snapshot_exclusions,
@@ -79,6 +80,7 @@ from conditions import (
 from console import run_main
 from diff_paths import HUNK_HEADER
 from json_writer import dumps
+from unified_diff import read_files
 from whole_number import read
 
 DUPLICATION_ALLOWED = {

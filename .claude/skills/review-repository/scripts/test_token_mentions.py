@@ -241,7 +241,7 @@ class TokenMentionsTests(unittest.TestCase):
 
     def test_a_copy_the_snapshot_leaves_out_is_named_as_one_no_line_of_which_can_be_read(self) -> None:
         # The reviewer is sent to read a copy under SOURCE_ROOT, which holds no file the snapshot leaves out, such as
-        # every path under .claude/, so the COPY line names the exclusion and its reason instead.
+        # an instruction document under .claude/, so the COPY line names the exclusion and its reason instead.
         excluded = {".claude/docs/b.md": "agent-instruction", "docs/big.md": "file-size-limit"}
         (self.root / "source-snapshot.json").write_text(json.dumps({"excluded_paths": excluded}), encoding="utf-8")
         unpatched = (

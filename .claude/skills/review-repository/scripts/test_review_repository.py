@@ -1667,21 +1667,35 @@ class SnapshotTests(unittest.TestCase):
     def test_a_changed_script_the_snapshot_excludes_opens_the_route_with_its_reason_and_the_rest_still_run(
         self,
     ) -> None:
-        self.commit({self.SCRIPT: "def days():\n    return 30\n", "tools/sweep.py": "def weeks():\n    return 4\n"})
-        head = self.commit(
-            {self.SCRIPT: "def days():\n    return 7\n", "tools/sweep.py": "def weeks():\n    return 2\n"}
-        )
-        source = self.snapshot(head, [self.SCRIPT, "tools/sweep.py"])
-        self.assertFalse((source / self.SCRIPT).exists(), "the snapshot leaves out every agent-instruction path")
+        # A Copilot skill's folder is agent configuration the snapshot leaves out whatever a file's suffix.
+        script = ".github/skills/demo/scripts/demo.py"
+        self.commit({script: "def days():\n    return 30\n", "tools/sweep.py": "def weeks():\n    return 4\n"})
+        head = self.commit({script: "def days():\n    return 7\n", "tools/sweep.py": "def weeks():\n    return 2\n"})
+        source = self.snapshot(head, [script, "tools/sweep.py"])
+        self.assertFalse((source / script).exists(), "the snapshot leaves out every agent-instruction path")
         diff = self.git.output(["diff", "HEAD~1", "HEAD"], directory=self.checkout)
         code, out, written = run_condition(self.reviewer / UNTESTED, source, diff, self.scratch)
         self.assertEqual((0, "UNTESTED 2 given=2\n"), (code, out))
         self.assertIn(
-            f"EXCLUDED {self.SCRIPT}: the snapshot leaves it out (agent-instruction), so no definition in it was "
+            f"EXCLUDED {script}: the snapshot leaves it out (agent-instruction), so no definition in it was "
             "read; review its hunks from the diff, hunks @@ -1,2 +1,2 @@\n@@ -1,2 +1,2 @@\n def days():\n",
             written,
         )
         self.assertIn("UNTESTED tools/sweep.py:1 function weeks, added lines 2, ", written)
+
+    def test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them(self) -> None:
+        # A code file under .claude is held at a path naming no agent folder, the suite fetched up front as the route
+        # reads it, so the function its suite names is tested and the route closes; .claude itself is never written.
+        suite = ".claude/skills/demo/scripts/test_demo.py"
+        self.commit({self.SCRIPT: "def days():\n    return 30\n", suite: "import demo\n\nassert demo.days()\n"})
+        head = self.commit({self.SCRIPT: "def days():\n    return 7\n"})
+        source = self.snapshot(head, [self.SCRIPT])
+        self.assertFalse((source / ".claude").exists())
+        self.assertTrue((source / "source-snapshot-text" / "dot-claude" / "skills" / "demo" / "scripts").is_dir())
+        diff = self.git.output(["diff", "HEAD~1", "HEAD"], directory=self.checkout)
+        self.assertEqual(
+            (1, "UNTESTED 0 given=0\n", ""), run_condition(self.reviewer / UNTESTED, source, diff, self.scratch)
+        )
 
     def test_a_changed_script_the_snapshot_lacks_with_no_recorded_exclusion_still_fails_the_review(self) -> None:
         self.commit({"tools/sweep.py": "def weeks():\n    return 4\n"})

@@ -107,10 +107,10 @@ class ConditionTests(unittest.TestCase):
         )
 
     def test_an_untested_entry_names_the_suites_the_snapshot_leaves_out_which_may_test_it(self) -> None:
-        # A suite the snapshot leaves out, as it leaves out every one under .claude/skills/*/scripts, is never read, so
-        # the entry says it may test the definition, or a definition only it tests reads as untested with no word that
-        # its tests went unread; a suite outside every suite root, a fixture, and a script
-        # that is no suite are not named.
+        # A suite the snapshot leaves out, as it leaves out one whose held path is too long for its room, is never
+        # read, so the entry says it may test the definition, or a definition only it tests reads as untested with no
+        # word that its tests went unread; a suite outside every suite root, a fixture, and a script that is no suite
+        # are not named.
         excluded = {
             ".claude/skills/tool/scripts/helper.py": "agent-instruction",
             ".claude/skills/tool/scripts/test_other.py": "agent-instruction",
@@ -708,6 +708,70 @@ class ConditionTests(unittest.TestCase):
             (finished.returncode, finished.stdout.decode("utf-8")),
         )
         self.assertFalse(self.output.exists())
+
+    def run_held(
+        self, before: dict[str, str], after: dict[str, str], absent: tuple[str, ...] = ()
+    ) -> tuple[int, str, str]:
+        """The condition's result, run as a review runs it on a head holding `after`, each file under an agent folder at
+        the path the snapshot holds it at, which its manifest records, and each path in `absent` recorded but not
+        fetched, as a lazy snapshot leaves an unchanged file it has not fetched."""
+        shutil.rmtree(self.root)
+        self.root.mkdir()
+        held = {
+            relative: "source-snapshot-text/"
+            + "/".join("dot-claude" if part == ".claude" else part for part in relative.split("/"))
+            for relative in after
+            if ".claude" in relative.split("/")
+        }
+        self.diff.write_bytes(diff_of(before, after).encode("utf-8"))
+        self.head({held.get(relative, relative): text for relative, text in after.items() if relative not in absent})
+        self.head({"source-snapshot.json": json.dumps({"excluded_paths": {}, "held": held})})
+        environment = {"CODE_REVIEW_DIFF_FILE": str(self.diff), "CODE_REVIEW_CONDITION_OUTPUT": str(self.output)}
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("CODE_REVIEW_")}
+        finished = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "--source-root", str(self.root)],
+            env={**clean, **environment},
+            capture_output=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertFalse((self.root / ".claude").exists())
+        written = self.output.read_bytes().decode("utf-8") if self.output.exists() else ""
+        self.output.unlink(missing_ok=True)
+        return finished.returncode, finished.stdout.decode("utf-8"), written
+
+    def test_a_changed_script_in_an_agent_folder_is_read_where_the_snapshot_holds_it(self) -> None:
+        script = ".claude/skills/tool/scripts/tool.py"
+        before = {script: SERVICE}
+        after = {script: SERVICE.replace("sum(values)", "sum(values) or 0")}
+        code, out, written = self.run_held(before, after)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertTrue(
+            written.startswith(f"UNTESTED {script}:4 function total, added lines 5, hunk @@ -2,7 +2,7 @@, "), written
+        )
+
+    def test_a_suite_in_an_agent_folder_is_read_where_the_snapshot_holds_it_and_names_what_it_tests(self) -> None:
+        script = ".claude/skills/tool/scripts/tool.py"
+        naming = "import tool\n\nassert tool.total([]) == 0\n"
+        changed = SERVICE.replace("sum(values)", "sum(values) or 0")
+        suite = ".claude/skills/tool/scripts/test_tool.py"
+        self.assertEqual(
+            (1, "UNTESTED 0 given=0\n", ""),
+            self.run_held({script: SERVICE, suite: naming}, {script: changed, suite: naming}),
+        )
+        # A held file that is no suite, one outside every suite root, a held fixture, and a suite the lazy snapshot
+        # records but has not fetched name nothing, so the function stays listed.
+        for unread, absent in (
+            (".claude/skills/tool/scripts/helper.py", ()),
+            (".claude/tools/test_tool.py", ()),
+            ("tests/fixtures/repo/.claude/test_tool.py", ()),
+            (suite, (suite,)),
+        ):
+            with self.subTest(unread=unread, absent=absent):
+                code, out, _written = self.run_held(
+                    {script: SERVICE, unread: naming}, {script: changed, unread: naming}, absent
+                )
+                self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
 
     def test_an_excluded_script_s_entry_names_every_hunk_and_gives_the_first(self) -> None:
         before = {"app/long.py": "".join(f"VALUE_{index} = {index}\n" for index in range(30))}

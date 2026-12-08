@@ -64,14 +64,18 @@ is never read, so its `EXCLUDED` entry adds `, copied from <source>, so they hol
 line it keeps`, or, with no hunk, `hunks none, copied from <source> with no patch, so no line of it is in the diff`, and
 no hunk after it.
 
-A changed script the snapshot leaves out by an exclusion its manifest records, as it leaves out every path under
-`.claude/` as `agent-instruction`, is never read, even where a file answers at its path, as the kept spelling of a
-`name-collision` does on a case-insensitive file system, so it gets an `EXCLUDED <file>: the snapshot leaves it out
-(<reason>), so no definition in it was read; review its hunks from the diff, hunks <headers>` entry followed by its
-first hunk, cut at MAX_HUNK_CHARACTERS, which opens the route for the reviewer to judge it from the diff.
+A script or a suite kept in an agent-configuration folder, such as a repository skill's under `.claude/skills/`, is
+read where the snapshot holds it, at the path its manifest's `held` records (see conditions.snapshot_held), and is
+judged as any other by its repository path.
 
-A suite the snapshot leaves out the same way, as it leaves out every suite under `.claude/skills/*/scripts`, names
-nothing, since its text cannot be read, so a definition only it tests is listed too. Each `UNTESTED` entry then adds
+A changed script the snapshot leaves out by an exclusion its manifest records, as it leaves out one past its size
+limit, is never read, even where a file answers at its path, as the kept spelling of a `name-collision` does on a
+case-insensitive file system, so it gets an `EXCLUDED <file>: the snapshot leaves it out (<reason>), so no definition
+in it was read; review its hunks from the diff, hunks <headers>` entry followed by its first hunk, cut at
+MAX_HUNK_CHARACTERS, which opens the route for the reviewer to judge it from the diff.
+
+A suite the snapshot leaves out the same way names nothing, since its text cannot be read, so a definition only it
+tests is listed too. Each `UNTESTED` entry then adds
 `, suites the snapshot leaves out <n> (<reasons>), such as <suites>`, at most MAX_RELATED_TESTS of them, those named
 after the definition's file first, then those beside it, so the reviewer judges from the diff whether one covers it.
 
@@ -122,6 +126,7 @@ from conditions import (
     require_snapshot,
     run_condition,
     snapshot_exclusions,
+    snapshot_held,
     unset_variables_line,
 )
 from console import failed_line, run_main
@@ -631,7 +636,8 @@ def unread_part(definition: Definition, unread: dict[str, str]) -> str:
 
 
 def suites(root: Path) -> dict[str, str]:
-    """Each suite the snapshot holds, by its repository path, and its text. The suite roots do not overlap, and the
+    """Each suite the snapshot holds, by its repository path, and its text: those at their own path, and those kept in
+    an agent-configuration folder at the path the snapshot holds them at. The suite roots do not overlap, and the
     fixtures are never listed, so a folder it cannot list inside them is never met and no fixture suite is kept."""
     found: dict[str, str] = {}
     for suite_root in SUITE_ROOTS:
@@ -641,6 +647,12 @@ def suites(root: Path) -> dict[str, str]:
             relative = path.relative_to(root).as_posix()
             if not is_suite(relative) or not file_presence.is_present(path, other_is_absent=True):
                 continue
+            found[relative] = path.read_bytes().decode("utf-8", errors="replace")
+    roots = [glob_matcher(f"{suite_root}/**/*") for suite_root in SUITE_ROOTS]
+    for relative, path in snapshot_held(root).items():
+        if relative.startswith(FIXTURES) or not is_suite(relative) or not any(within(relative) for within in roots):
+            continue
+        if file_presence.is_present(path, other_is_absent=True):  # a lazy snapshot holds only what it fetched
             found[relative] = path.read_bytes().decode("utf-8", errors="replace")
     return dict(sorted(found.items()))
 
