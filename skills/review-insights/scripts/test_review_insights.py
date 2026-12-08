@@ -835,6 +835,28 @@ class ReportTests(InsightFixture):
         named, _ = self.report("--repository-set", "primary")
         self.assertEqual("primary", named.parent.parent.name)
 
+    def test_an_explicit_list_is_summarized_under_the_digest_of_its_sorted_comma_joined_identities(self) -> None:
+        # The literals are the first twelve hexadecimal digits of the SHA-256 of "owner/other,owner/repo" and of
+        # "owner/repo", worked out apart from the code: a change to how the digest is computed moves every earlier
+        # report of the list to a new folder, so it fails here.
+        self.commit("owner/repo", 7, ["Correctness"])
+        for name, arguments, expected in (
+            ("one repository", ["--repository", "owner/repo"], "repositories-65e817eec8cd"),
+            (
+                "two, in order",
+                ["--repository", "owner/other", "--repository", "owner/repo"],
+                "repositories-5a0e54342040",
+            ),
+            (
+                "two, reversed",
+                ["--repository", "owner/repo", "--repository", "owner/other"],
+                "repositories-5a0e54342040",
+            ),
+        ):
+            with self.subTest(name):
+                json_path, _ = self.report(*arguments)
+                self.assertEqual(expected, json_path.parent.parent.name)
+
     def test_invalid_scopes_and_dates_fail(self) -> None:
         for arguments, message in (
             (["--start", "2026-02-01", "--end", "2026-01-01"], "FAILED Start date must not be after end date"),
@@ -2795,6 +2817,13 @@ class ScopeTests(InsightFixture):
             self.scope(self.root / "elsewhere")[3:],
         )
 
+    def test_a_period_starting_last_but_ending_earlier_is_not_the_latest(self) -> None:
+        self.recorded("both", ("2026-01-01", "2026-01-31"), ("2026-01-15", "2026-01-20"))
+        self.assertEqual(
+            ["LAST_PERIOD default 2026-01-01 2026-01-31", "NEXT_START default 2026-02-01"],
+            self.scope(self.root / "elsewhere")[3:],
+        )
+
     def test_a_current_repository_no_set_holds_alone_prints_the_period_of_its_own_report(self) -> None:
         # Its SCOPE_ARGUMENTS name it explicitly, so its period is that of the folder `report --repository` writes,
         # apart from every set, the set of both included.
@@ -2938,6 +2967,30 @@ class ReportPeriodTests(InsightFixture):
     def test_a_start_on_the_day_after_the_latest_period_has_no_gap(self) -> None:
         self.run_report("2025-12-01", "2025-12-31")
         self.assertEqual([], self.periods(self.run_report("2026-01-01", "2026-01-31")))
+
+    def test_a_period_written_again_names_the_same_gap_before_it_and_none_of_its_own(self) -> None:
+        self.run_report("2025-12-01", "2025-12-10")
+        expected = [
+            "MARKDOWN -> GAP 2025-12-11 2025-12-31",
+            "NO_PREVIOUS_PERIOD the latest earlier period ends 2025-12-10, more than 7 days before 2026-01-01 "
+            "-> SYNTHESIS_PROMPT",
+        ]
+        for run in ("first", "written again over its recorded period"):
+            with self.subTest(run):
+                self.assertEqual(expected, self.periods(self.run_report("2026-01-01", "2026-01-31")))
+
+    def test_an_earlier_period_ending_on_the_start_day_covers_the_days_before_and_is_no_previous_period(self) -> None:
+        self.run_report("2025-12-20", "2026-01-01")
+        self.assertEqual(
+            ["NO_PREVIOUS_PERIOD no earlier period is recorded -> SYNTHESIS_PROMPT"],
+            self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+
+    def test_an_earlier_period_ending_two_days_before_the_start_leaves_a_one_day_gap(self) -> None:
+        self.run_report("2025-12-01", "2025-12-30")
+        self.assertEqual(
+            ["MARKDOWN -> GAP 2025-12-31 2025-12-31"], self.periods(self.run_report("2026-01-01", "2026-01-31"))
+        )
 
     def test_a_period_overlapping_the_days_before_the_start_covers_them(self) -> None:
         self.run_report("2025-12-01", "2025-12-10")
