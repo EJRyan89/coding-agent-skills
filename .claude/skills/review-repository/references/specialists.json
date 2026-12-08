@@ -165,8 +165,7 @@
       "resources": ["docs/implementing-changes.md"],
       "when": "untested-functions",
       "shares_files": true,
-      "reads_source": true,
-      "size_effort": {"added_lines": 400, "effort": "high"}
+      "reads_source": true
     },
     {
       "id": "sibling-search",
@@ -177,8 +176,7 @@
       "resources": ["docs/implementing-changes.md"],
       "when": null,
       "shares_files": true,
-      "reads_source": true,
-      "size_effort": {"added_lines": 800, "effort": "high"}
+      "reads_source": true
     },
     {
       "id": "sibling-spellings",

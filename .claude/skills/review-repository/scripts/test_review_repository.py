@@ -503,18 +503,17 @@ def validated_routes(added: int, reviewer_effort: str | None = "medium") -> list
     return [line for line in lines if line.startswith(("ROUTE ", "NOTE "))]
 
 
-def sized_routes(untested: str, sibling: str, other: str = "medium") -> list[str]:
-    """The ROUTE lines expected for sized_change: the untested-changes and sibling-search efforts given, every other
-    route at `other`."""
+def sized_routes(effort: str) -> list[str]:
+    """The ROUTE lines expected for sized_change, every route at this effort."""
     return [
-        f"ROUTE skill-scripts files=1 effort={other}",
-        f"ROUTE trust-boundary files=1 effort={other}",
-        f"ROUTE documentation files=1 effort={other}",
-        f"ROUTE documentation-drift files=1 effort={other}",
-        f"ROUTE untested-changes files=1 effort={untested}",
-        f"ROUTE sibling-search files=1 effort={sibling}",
-        f"ROUTE sibling-spellings files=1 effort={other}",
-        f"ROUTE workflow-token files=2 effort={other}",
+        f"ROUTE skill-scripts files=1 effort={effort}",
+        f"ROUTE trust-boundary files=1 effort={effort}",
+        f"ROUTE documentation files=1 effort={effort}",
+        f"ROUTE documentation-drift files=1 effort={effort}",
+        f"ROUTE untested-changes files=1 effort={effort}",
+        f"ROUTE sibling-search files=1 effort={effort}",
+        f"ROUTE sibling-spellings files=1 effort={effort}",
+        f"ROUTE workflow-token files=2 effort={effort}",
     ]
 
 
@@ -533,32 +532,23 @@ class ManifestTests(unittest.TestCase):
             [item["id"] for item in MANIFEST["specialists"] if item.get("reads_source")],
         )
 
-    def test_only_the_routes_that_miss_more_on_a_large_change_are_raised_for_one_and_none_sets_a_base_effort(
-        self,
-    ) -> None:
-        # The review records show missed blocking findings rising with the change's size on these two routes alone,
-        # and no route missing at every size, so each other route keeps the configuration's reviewer_effort.
+    def test_no_route_sets_an_effort_or_a_size_effort(self) -> None:
+        # Every route runs at the configuration's reviewer_effort whatever the change's size: no review record yet
+        # compares efforts, and this repository pins no subagent effort without such a comparison of real runs.
         self.assertEqual(
+            {},
             {
-                "untested-changes": {"added_lines": 400, "effort": "high"},
-                "sibling-search": {"added_lines": 800, "effort": "high"},
+                item["id"]: {key: item[key] for key in ("effort", "size_effort") if item.get(key) is not None}
+                for item in MANIFEST["specialists"]
+                if item.get("effort") is not None or item.get("size_effort") is not None
             },
-            {item["id"]: item["size_effort"] for item in MANIFEST["specialists"] if item.get("size_effort")},
         )
-        self.assertEqual([], [item["id"] for item in MANIFEST["specialists"] if item.get("effort") is not None])
 
-    def test_validate_reviewer_routes_a_large_change_at_the_size_effort_and_a_smaller_one_at_the_configured(
-        self,
-    ) -> None:
-        # Each threshold counts the lines a route's own files add and is passed only when they add more than it.
-        for added, untested, sibling in (
-            (400, "medium", "medium"),
-            (401, "high", "medium"),
-            (800, "high", "medium"),
-            (801, "high", "high"),
-        ):
-            with self.subTest(added=added):
-                self.assertEqual(sized_routes(untested, sibling), validated_routes(added))
+    def test_validate_reviewer_routes_a_large_change_at_the_configured_effort_on_every_route(self) -> None:
+        # A fix adding two thousand lines to one script reaches every code route, each at reviewer_effort as given.
+        for configured in ("medium", "high"):
+            with self.subTest(reviewer_effort=configured):
+                self.assertEqual(sized_routes(configured), validated_routes(2000, configured))
 
     def test_the_upgrade_notes_route_reads_the_body_by_the_input_every_prompt_names_and_no_condition_decides_it(
         self,
