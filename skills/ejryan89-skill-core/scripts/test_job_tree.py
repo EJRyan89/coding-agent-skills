@@ -40,8 +40,36 @@ INVALID_PARAMETER = 87
 NOT_ENOUGH_QUOTA = 1816
 # A PID no process has, which a stubbed listing adds to a job's processes.
 PHANTOM_PID = 4294967292
-# What a kernel call that does not report failure by returning no result returns when it fails: (DWORD)-1.
-FAILED_RESULTS = {"ResumeThread": 0xFFFFFFFF}
+# What a kernel call that does not report failure by returning no result returns when it fails: ResumeThread's
+# (DWORD)-1, and the Windows error a Pss call returns in place of leaving it as the last error.
+FAILED_RESULTS = {
+    "ResumeThread": 0xFFFFFFFF,
+    "PssCaptureSnapshot": ACCESS_DENIED,
+    "PssWalkMarkerCreate": ACCESS_DENIED,
+    "PssWalkSnapshot": ACCESS_DENIED,
+}
+# The process SnapshotKernel's snapshot is of, another process, the job a stubbed job_holding gives, and the handles
+# SnapshotKernel hands out: the process resume opens, its snapshot and walk marker, and this process's pseudo-handle.
+# A thread's handle is its ID past THREAD_HANDLES.
+CHILD = 4242
+OTHER_PROCESS = 4243
+HELD_JOB = 11
+PROCESS_HANDLE = 0x5100
+SNAPSHOT_HANDLE = 0x5200
+MARKER_HANDLE = 0x5300
+CURRENT_PROCESS = 0x5400
+THREAD_HANDLES = 0x6000
+# What a Pss call returns: success, the end of a walk, and the errors SnapshotKernel's calls fail with, as winerror.h
+# gives them. A failed Pss call leaves UNRELATED_ERROR as the last error, which a message naming it read in place of
+# the error the call returned.
+ERROR_SUCCESS = 0
+ERROR_NO_MORE_ITEMS = 259
+INVALID_HANDLE = 6
+NOT_ENOUGH_MEMORY = 8
+BAD_LENGTH = 24
+UNRELATED_ERROR = 1
+# PSS_THREAD_ENTRY's size for this process's pointers, which resume gives PssWalkSnapshot as its buffer's length.
+ENTRY_SIZE = 120 if ctypes.sizeof(ctypes.c_void_p) == 8 else 92
 # Starts a program that holds the file named by its first argument open and then creates "<file>.ready", and waits
 # for it to be ready; with a second argument, it then runs on, as a command that hangs does, and otherwise it exits.
 # Each launcher here that leaves a program running ends with os._exit, which runs no finalizer, so nothing waits on that
@@ -244,13 +272,14 @@ class FailingKernel:
 
 
 class UnopenableKernel(FailingKernel):
-    """kernel32 as FailingKernel gives it, with OpenProcess for the access a job's processes are waited on with failing
-    with `error` as the thread's last error, as it does for a process this user may not open. The PIDs refused are
-    kept in order."""
+    """kernel32 as FailingKernel gives it, with OpenProcess for `access`, by default the access a job's processes are
+    waited on with, failing with `error` as the thread's last error, as it does for a process this user may not open.
+    The PIDs refused are kept in order."""
 
-    def __init__(self, error: int, *failing: str) -> None:
+    def __init__(self, error: int, *failing: str, access: int = job_tree.SYNCHRONIZE) -> None:
         super().__init__(*failing)
         self.error = error
+        self.access = access
         self.refused: list[int] = []
 
     @override
@@ -260,7 +289,7 @@ class UnopenableKernel(FailingKernel):
             return call
 
         def open_process(access: int, inherit: bool, pid: int) -> Any:
-            if access != job_tree.SYNCHRONIZE:
+            if access != self.access:
                 return call(access, inherit, pid)
             self.refused.append(pid)
             job_tree.ctypes.set_last_error(self.error)  # type: ignore[attr-defined]  # Windows only
@@ -342,20 +371,23 @@ if sys.platform == "win32":
             command = [sys.executable, "-c", LAUNCHER_PROGRAM, str(self.held), "hang"]
             joining = "it could not join a Windows job object"
             resuming = "it could not be resumed in its Windows job object"
-            for call, refusal in (
-                ("CreateJobObjectW", joining),
-                ("SetInformationJobObject", joining),
-                ("OpenProcess", joining),
-                ("AssignProcessToJobObject", joining),
-                ("CreateToolhelp32Snapshot", resuming),
-                ("Thread32First", resuming),
-                ("Thread32Next", resuming),
-                ("OpenThread", resuming),
-                ("ResumeThread", resuming),
+            for call, refusal, kernel in (
+                ("CreateJobObjectW", joining, FailingKernel("CreateJobObjectW")),
+                ("SetInformationJobObject", joining, FailingKernel("SetInformationJobObject")),
+                ("OpenProcess", joining, FailingKernel("OpenProcess")),
+                ("AssignProcessToJobObject", joining, FailingKernel("AssignProcessToJobObject")),
+                # Only the open resume asks for, to capture the process's threads, fails here.
+                ("OpenProcess", resuming, UnopenableKernel(ACCESS_DENIED, access=0x0400)),
+                ("PssCaptureSnapshot", resuming, FailingKernel("PssCaptureSnapshot")),
+                ("PssWalkMarkerCreate", resuming, FailingKernel("PssWalkMarkerCreate")),
+                ("PssWalkSnapshot", resuming, FailingKernel("PssWalkSnapshot")),
+                ("OpenThread", resuming, FailingKernel("OpenThread")),
+                ("GetProcessIdOfThread", resuming, FailingKernel("GetProcessIdOfThread")),
+                ("ResumeThread", resuming, FailingKernel("ResumeThread")),
             ):
                 with (
-                    self.subTest(failing=call),
-                    mock.patch.object(job_tree, "_kernel32", return_value=FailingKernel(call)),
+                    self.subTest(failing=call, refusal=refusal),
+                    mock.patch.object(job_tree, "_kernel32", return_value=kernel),
                     self.assertRaises(JobRefused) as raised,
                 ):
                     run_bounded(command, STARTUP_SECONDS, tree=JobTree())
@@ -628,6 +660,260 @@ if sys.platform == "win32":
             self.assertEqual([mock.call(11), mock.call(22)], kernel32.CloseHandle.call_args_list)
 
 
+class SnapshotKernel:
+    """kernel32 as resume calls it, scripted, on every platform. The snapshot's walk gives each step of `walk` in turn,
+    an entry `(process ID, thread ID)` or a status the walk returns there, and then ERROR_NO_MORE_ITEMS. Each call
+    `failing` names fails with that error: a Pss call returns it and leaves UNRELATED_ERROR as the last error, and any
+    other call leaves it as the last error. A thread belongs to the process `owners` gives for its ID, else CHILD.
+    Every call is kept in order in `calls`; it offers no other call, so a call it lacks, such as a system-wide
+    Toolhelp32 snapshot, fails the test."""
+
+    def __init__(
+        self,
+        walk: list[tuple[int, int] | int],
+        failing: dict[str, int] | None = None,
+        owners: dict[int, int] | None = None,
+    ) -> None:
+        self.walk = list(walk)
+        self.failing = failing or {}
+        self.owners = owners or {}
+        self.calls: list[tuple[Any, ...]] = []
+        self.error = 0
+
+    def _fails(self, call: str, *, returned: bool = False) -> int | None:
+        error = self.failing.get(call)
+        if error is not None:
+            self.error = UNRELATED_ERROR if returned else error
+        return error
+
+    def OpenProcess(self, access: int, inherit: bool, pid: int) -> int | None:
+        self.calls.append(("OpenProcess", access, inherit, pid))
+        return None if self._fails("OpenProcess") is not None else PROCESS_HANDLE
+
+    def PssCaptureSnapshot(self, process: int, flags: int, context_flags: int, snapshot: Any) -> int:
+        self.calls.append(("PssCaptureSnapshot", process, flags, context_flags))
+        if (error := self._fails("PssCaptureSnapshot", returned=True)) is not None:
+            return error
+        snapshot._obj.value = SNAPSHOT_HANDLE
+        return ERROR_SUCCESS
+
+    def PssWalkMarkerCreate(self, allocator: Any, marker: Any) -> int:
+        self.calls.append(("PssWalkMarkerCreate", allocator))
+        if (error := self._fails("PssWalkMarkerCreate", returned=True)) is not None:
+            return error
+        marker._obj.value = MARKER_HANDLE
+        return ERROR_SUCCESS
+
+    def PssWalkSnapshot(self, snapshot: int, information: int, marker: int, buffer: Any, length: int) -> int:
+        self.calls.append(("PssWalkSnapshot", snapshot, information, marker, length))
+        if not self.walk:
+            return ERROR_NO_MORE_ITEMS
+        step = self.walk.pop(0)
+        if isinstance(step, int):
+            self.error = UNRELATED_ERROR
+            return step
+        entry = buffer._obj
+        entry.ProcessId, entry.ThreadId = step
+        return ERROR_SUCCESS
+
+    def PssWalkMarkerFree(self, marker: int) -> int:
+        self.calls.append(("PssWalkMarkerFree", marker))
+        return ERROR_SUCCESS
+
+    def GetCurrentProcess(self) -> int:
+        self.calls.append(("GetCurrentProcess",))
+        return CURRENT_PROCESS
+
+    def PssFreeSnapshot(self, process: int, snapshot: int) -> int:
+        self.calls.append(("PssFreeSnapshot", process, snapshot))
+        return ERROR_SUCCESS
+
+    def CloseHandle(self, handle: int) -> int:
+        self.calls.append(("CloseHandle", handle))
+        return 1
+
+    def OpenThread(self, access: int, inherit: bool, thread_id: int) -> int | None:
+        self.calls.append(("OpenThread", access, inherit, thread_id))
+        return None if self._fails("OpenThread") is not None else THREAD_HANDLES + thread_id
+
+    def GetProcessIdOfThread(self, thread: int) -> int:
+        self.calls.append(("GetProcessIdOfThread", thread))
+        if self._fails("GetProcessIdOfThread") is not None:
+            return 0
+        return self.owners.get(thread - THREAD_HANDLES, CHILD)
+
+    def ResumeThread(self, thread: int) -> int:
+        self.calls.append(("ResumeThread", thread))
+        return 0xFFFFFFFF if self._fails("ResumeThread") is not None else 1
+
+
+@contextmanager
+def windows_calls(kernel: SnapshotKernel) -> Iterator[None]:
+    """job_tree calling `kernel` as kernel32 and reading its errors as Windows would, on any platform: each Windows
+    error reads as "Windows says <error>."."""
+    with (
+        mock.patch.object(job_tree, "_kernel32", return_value=kernel),
+        mock.patch.object(job_tree, "sys", mock.Mock(platform="win32")),
+        mock.patch.object(ctypes, "get_last_error", side_effect=lambda: kernel.error, create=True),
+        mock.patch.object(ctypes, "FormatError", side_effect=lambda error: f"Windows says {error}. ", create=True),
+    ):
+        yield
+
+
+def opened() -> list[tuple[Any, ...]]:
+    """The calls resume makes to open the child for its snapshot."""
+    return [("OpenProcess", 0x0400, False, CHILD)]
+
+
+def captured() -> list[tuple[Any, ...]]:
+    """The call that captures the child's threads, the child alone."""
+    return [("PssCaptureSnapshot", PROCESS_HANDLE, 0x00000080, 0)]
+
+
+def walked(steps: int) -> list[tuple[Any, ...]]:
+    """The calls of a walk that ends after `steps` calls."""
+    return [("PssWalkMarkerCreate", None)] + [
+        ("PssWalkSnapshot", SNAPSHOT_HANDLE, 3, MARKER_HANDLE, ENTRY_SIZE)
+    ] * steps
+
+
+def released(*, marker: bool = True) -> list[tuple[Any, ...]]:
+    """The calls that let go of the walk marker, if one was made, then the snapshot and the child's handle."""
+    freed = [("PssWalkMarkerFree", MARKER_HANDLE)] if marker else []
+    return [*freed, ("GetCurrentProcess",), ("PssFreeSnapshot", CURRENT_PROCESS, SNAPSHOT_HANDLE), *closed()]
+
+
+def closed() -> list[tuple[Any, ...]]:
+    return [("CloseHandle", PROCESS_HANDLE)]
+
+
+def resumed(thread_id: int, *, upto: str = "ResumeThread") -> list[tuple[Any, ...]]:
+    """The calls that resume the thread `thread_id` once it is shown to be the child's, up to the call `upto`, then the
+    close of its handle, which a failed OpenThread leaves none of."""
+    thread = THREAD_HANDLES + thread_id
+    calls: list[tuple[Any, ...]] = [
+        ("OpenThread", 0x0802, False, thread_id),
+        ("GetProcessIdOfThread", thread),
+        ("ResumeThread", thread),
+    ]
+    if upto == "OpenThread":
+        return calls[:1]
+    return [*calls[: [call[0] for call in calls].index(upto) + 1], ("CloseHandle", thread)]
+
+
+class SnapshotResumeTests(unittest.TestCase):
+    """Resuming a command started suspended from a snapshot of its own threads, on every platform, with kernel32
+    scripted: what it captures and resumes, and what each failure lets go of before JobTree.hold refuses the command."""
+
+    def test_only_the_child_s_own_threads_are_listed_and_resumed(self) -> None:
+        kernel = SnapshotKernel([(CHILD, 11), (CHILD, 12)])
+        with windows_calls(kernel):
+            job_tree.resume(CHILD)
+        self.assertEqual(
+            opened() + captured() + walked(3) + released() + resumed(11) + resumed(12),
+            kernel.calls,
+        )
+
+    def test_a_snapshot_entry_of_another_process_resumes_nothing(self) -> None:
+        kernel = SnapshotKernel([(CHILD, 11), (OTHER_PROCESS, 12)])
+        with (
+            windows_calls(kernel),
+            self.assertRaisesRegex(
+                OSError, rf"^PssWalkSnapshot listed thread 12 of process {OTHER_PROCESS}, not of process {CHILD}$"
+            ),
+        ):
+            job_tree.resume(CHILD)
+        self.assertEqual(opened() + captured() + walked(2) + released(), kernel.calls)
+
+    def test_each_failure_to_resume_kills_the_command_ends_its_job_and_lets_go_of_what_it_took(self) -> None:
+        def failed(call: str, error: int) -> str:
+            return f"{call} failed: Windows says {error}. (Windows error {error})"
+
+        whole_walk = opened() + captured() + walked(2) + released()
+        for case, kernel, reason, calls in (
+            (
+                "open",
+                SnapshotKernel([], {"OpenProcess": ACCESS_DENIED}),
+                failed("OpenProcess", ACCESS_DENIED),
+                opened(),
+            ),
+            (
+                "capture",
+                SnapshotKernel([], {"PssCaptureSnapshot": ACCESS_DENIED}),
+                failed("PssCaptureSnapshot", ACCESS_DENIED),
+                opened() + captured() + closed(),
+            ),
+            (
+                "marker creation",
+                SnapshotKernel([], {"PssWalkMarkerCreate": NOT_ENOUGH_MEMORY}),
+                failed("PssWalkMarkerCreate", NOT_ENOUGH_MEMORY),
+                opened() + captured() + walked(0) + released(marker=False),
+            ),
+            (
+                "a walk that fails at once",
+                SnapshotKernel([INVALID_HANDLE]),
+                failed("PssWalkSnapshot", INVALID_HANDLE),
+                opened() + captured() + walked(1) + released(),
+            ),
+            (
+                "a walk that fails part-way",
+                SnapshotKernel([(CHILD, 11), BAD_LENGTH]),
+                failed("PssWalkSnapshot", BAD_LENGTH),
+                whole_walk,
+            ),
+            (
+                "a walk that lists no thread",
+                SnapshotKernel([]),
+                f"no thread of process {CHILD} was listed to resume",
+                opened() + captured() + walked(1) + released(),
+            ),
+            (
+                "a walk that lists another process's thread",
+                SnapshotKernel([(OTHER_PROCESS, 11)]),
+                f"PssWalkSnapshot listed thread 11 of process {OTHER_PROCESS}, not of process {CHILD}",
+                opened() + captured() + walked(1) + released(),
+            ),
+            (
+                "a thread that cannot be opened",
+                SnapshotKernel([(CHILD, 11)], {"OpenThread": ACCESS_DENIED}),
+                failed("OpenThread", ACCESS_DENIED),
+                whole_walk + resumed(11, upto="OpenThread"),
+            ),
+            (
+                "a thread whose process cannot be read",
+                SnapshotKernel([(CHILD, 11)], {"GetProcessIdOfThread": ACCESS_DENIED}),
+                failed("GetProcessIdOfThread", ACCESS_DENIED),
+                whole_walk + resumed(11, upto="GetProcessIdOfThread"),
+            ),
+            (
+                "a thread ID another process's thread has taken",
+                SnapshotKernel([(CHILD, 11)], owners={11: OTHER_PROCESS}),
+                f"thread 11 belongs to process {OTHER_PROCESS}, not to process {CHILD}",
+                whole_walk + resumed(11, upto="GetProcessIdOfThread"),
+            ),
+            (
+                "a thread that cannot be resumed",
+                SnapshotKernel([(CHILD, 11)], {"ResumeThread": ACCESS_DENIED}),
+                failed("ResumeThread", ACCESS_DENIED),
+                whole_walk + resumed(11),
+            ),
+        ):
+            process = mock.Mock(pid=CHILD)
+            process.poll.return_value = None
+            with (
+                self.subTest(case=case),
+                windows_calls(kernel),
+                mock.patch.object(job_tree, "job_holding", return_value=HELD_JOB),
+                mock.patch.object(job_tree, "_end_job") as end_job,
+            ):
+                with self.assertRaises(JobRefused) as raised, JobTree().hold(process):
+                    self.fail("a command that cannot be resumed is never held")
+                self.assertEqual(f"it could not be resumed in its Windows job object: {reason}", str(raised.exception))
+                process.kill.assert_called_once_with()
+                end_job.assert_called_once_with(HELD_JOB)
+                self.assertEqual(calls, kernel.calls)
+
+
 class ProcessTreeTests(unittest.TestCase):
     """What each tree asks of the command's start, and which one this platform uses, on every platform."""
 
@@ -754,8 +1040,12 @@ class ProcessTreeTests(unittest.TestCase):
                 0x00000004,
                 0x00000200,
                 0x0002,
-                0x00000004,
-                18,
+                0x0800,
+                0x0400,
+                0x00000080,
+                3,
+                0,
+                259,
                 0xFFFFFFFF,
             ),
             (
@@ -768,14 +1058,72 @@ class ProcessTreeTests(unittest.TestCase):
                 job_tree.CREATE_SUSPENDED,
                 job_tree.CREATE_NEW_PROCESS_GROUP,
                 job_tree.THREAD_SUSPEND_RESUME,
-                job_tree.TH32CS_SNAPTHREAD,
-                job_tree.ERROR_NO_MORE_FILES,
+                job_tree.THREAD_QUERY_LIMITED_INFORMATION,
+                job_tree.PROCESS_QUERY_INFORMATION,
+                job_tree.PSS_CAPTURE_THREADS,
+                job_tree.PSS_WALK_THREADS,
+                job_tree.ERROR_SUCCESS,
+                job_tree.ERROR_NO_MORE_ITEMS,
                 job_tree.RESUME_FAILED,
             ),
         )
 
-    def test_a_thread_entry_is_laid_out_as_tlhelp32_declares_it(self) -> None:
-        self.assertEqual(28, ctypes.sizeof(job_tree._ThreadEntry))
+    def test_a_thread_entry_is_laid_out_as_processsnapshot_h_declares_it(self) -> None:
+        # Pinned against the offsets C's natural alignment gives the declaration Microsoft documents, with FILETIME as
+        # two 32-bit halves on every platform, so a FILETIME whose halves are a C long, 8 bytes on Linux and macOS,
+        # fails here wherever the suite runs.
+        self.assertEqual(8, ctypes.sizeof(job_tree._FileTime))
+        pointers = ctypes.sizeof(ctypes.c_void_p)
+        entry = job_tree._PssThreadEntry
+        offsets = {field[0]: getattr(entry, field[0]).offset for field in entry._fields_}
+        if pointers == 8:
+            expected = {
+                "ExitStatus": 0,
+                "TebBaseAddress": 8,
+                "ProcessId": 16,
+                "ThreadId": 20,
+                "AffinityMask": 24,
+                "Priority": 32,
+                "BasePriority": 36,
+                "LastSyscallFirstArgument": 40,
+                "LastSyscallNumber": 48,
+                "CreateTime": 52,
+                "ExitTime": 60,
+                "KernelTime": 68,
+                "UserTime": 76,
+                "Win32StartAddress": 88,
+                "CaptureTime": 96,
+                "Flags": 104,
+                "SuspendCount": 108,
+                "SizeOfContextRecord": 110,
+                "ContextRecord": 112,
+            }
+            size = 120
+        else:
+            expected = {
+                "ExitStatus": 0,
+                "TebBaseAddress": 4,
+                "ProcessId": 8,
+                "ThreadId": 12,
+                "AffinityMask": 16,
+                "Priority": 20,
+                "BasePriority": 24,
+                "LastSyscallFirstArgument": 28,
+                "LastSyscallNumber": 32,
+                "CreateTime": 36,
+                "ExitTime": 44,
+                "KernelTime": 52,
+                "UserTime": 60,
+                "Win32StartAddress": 68,
+                "CaptureTime": 72,
+                "Flags": 80,
+                "SuspendCount": 84,
+                "SizeOfContextRecord": 86,
+                "ContextRecord": 88,
+            }
+            size = 92
+        self.assertEqual(expected, offsets)
+        self.assertEqual(size, ctypes.sizeof(entry))
 
 
 class HeldFromTheStartTests(unittest.TestCase):
