@@ -25,8 +25,9 @@ record: a bounded grid of the reader's constructs, which this module builds, and
 defects, kept in tests/fixtures/reader-outputs/forms/<module>.<function>.json as each form's name, starting with its
 issue (`#<issue> <what it is>`), mapped to its lines. A fix to a reader appends its reproduction there. A record is
 printable ASCII with each value as JSON writes it, and a refusal is recorded by its type, with the message only where
-the message is the repository's own: a parser's own error text differs between Python versions. Each MOVED and STALE line names the moved forms, a past defect's
-reproduction first, up to NAMED_MOVES of them, and how many lines the record adds and removes.
+the message is the repository's own: a parser's own error text differs between Python versions. Each MOVED and
+STALE line names the moved forms, a past defect's reproduction first, up to NAMED_MOVES of them, and how many lines
+the record adds and removes.
 """
 
 from __future__ import annotations
