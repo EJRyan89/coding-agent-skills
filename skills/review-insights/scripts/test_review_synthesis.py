@@ -2248,29 +2248,51 @@ class GuardTests(SynthesisFixture):
         self.assertTrue(log.is_dir() and not review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE, 0))
 
     def test_a_run_an_earlier_release_staged_or_one_it_cannot_read_is_refused_with_its_remedy(self) -> None:
-        # A run staged before the synthesis had attempts names none, so no claim can be judged against it: recording
-        # refuses it, naming the remedy, and so does the guard, which claims nothing in it.
+        # A run an earlier release staged names no schema version, and one of another version is no run this release
+        # judges a claim in: recording refuses each before it reads an attempt, naming the remedy, running report
+        # again, and so does the guard, which claims nothing in it. A run of this version with no whole attempt is
+        # refused the same way.
         result = self.claimed_result()
         run_file = self.synthesis_run / "run.json"
         state = json.loads(run_file.read_text(encoding="utf-8"))
-        earlier = (
+        earlier = "FAILED the synthesis run was staged by an earlier release of review-insights; run report again"
+        no_attempt = (
             "FAILED the synthesis run names no attempt of the synthesis, as one an earlier release staged; run report "
             "again"
         )
-        for attempts in (None, {}, {"synthesis": -1}, {"synthesis": True}, {"synthesis": "0"}):
-            written = {**state, "attempts": attempts} if attempts is not None else {"roles": state["roles"]}
-            run_file.write_text(json.dumps(written), encoding="utf-8")
-            with self.subTest(attempts=attempts):
-                self.assertEqual((1, [earlier]), self.record(result))
-                self.assertEqual(written, json.loads(run_file.read_text(encoding="utf-8")), "nothing is spent")
-        run_file.write_text(json.dumps({"roles": state["roles"]}), encoding="utf-8")
         event = {
             "tool_name": "Read",
             "tool_input": {"file_path": str(self.prompt(self.json_path))},
             "cwd": str(self.root),
             "agent_id": self.FRESH_AGENT,
         }
-        self.assertIn("run.schema_version", review_guard.decide(event) or "")
+        cases: list[tuple[dict[str, Any], str]] = [
+            ({"roles": state["roles"]}, earlier),
+            ({**state, "schema_version": 1}, earlier),
+            ({**state, "schema_version": 0}, earlier),
+            ({key: value for key, value in state.items() if key != "schema_version"}, earlier),
+            (
+                {**state, "schema_version": True},
+                f"FAILED the synthesis run {self.synthesis_run} names no whole schema version; run report again",
+            ),
+            (
+                {**state, "schema_version": 3},
+                f"FAILED {self.synthesis_run} is not a synthesis run this release staged; run report again",
+            ),
+            *(
+                ({**state, "attempts": attempts}, no_attempt)
+                for attempts in ({}, {"synthesis": -1}, {"synthesis": True})
+            ),
+            ({**state, "attempts": {"synthesis": "0"}}, no_attempt),
+        ]
+        for written, line in cases:
+            run_file.write_text(json.dumps(written), encoding="utf-8")
+            with self.subTest(run=written):
+                self.assertEqual((1, [line]), self.record(result))
+                self.assertEqual(written, json.loads(run_file.read_text(encoding="utf-8")), "nothing is spent")
+                if line != no_attempt:
+                    denial = review_guard.decide(event) or ""
+                    self.assertTrue(denial.endswith(f"{line.removeprefix('FAILED ')}."), denial)
         run_file.write_text("[]", encoding="utf-8")
         self.assertEqual(
             (1, [f"FAILED the synthesis run {self.synthesis_run} holds no run object; run report again"]),

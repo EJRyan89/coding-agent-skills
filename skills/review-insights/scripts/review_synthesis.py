@@ -57,7 +57,7 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from path_containment import resolved_path
 from review_config import safe_repository_path
-from review_guard import RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION, UNGUARDED, claimed
+from review_guard import RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION, UNGUARDED, claimed, synthesis_run_refusal
 from review_guidance import Guidance, is_prose
 from review_io import PersistenceError, atomic_write_text, read_json
 from review_records import (
@@ -629,13 +629,17 @@ def spend_claim(synthesis: Mapping[str, Any]) -> None:
 
 
 def _run_state(run: Path) -> dict[str, Any]:
-    """The synthesis run's `run.json` as `stage_run` wrote it, read whole; one it cannot read raises ClaimError."""
+    """The synthesis run's `run.json` as `stage_run` wrote it, read whole; one it cannot read, or one of another schema
+    version, as an earlier release staged, which the guard refuses with the same reason, raises ClaimError."""
     try:
         state = read_json(run / RUN_FILE, replaced=True)
     except PersistenceError as exc:
         raise ClaimError(f"the synthesis run {run} could not be read: {exc}; run report again") from exc
     if not isinstance(state, dict):
         raise ClaimError(f"the synthesis run {run} holds no run object; run report again")
+    refusal = synthesis_run_refusal(run, state)
+    if refusal is not None:
+        raise ClaimError(refusal)
     return state
 
 

@@ -1324,6 +1324,45 @@ class BashTests(GuardFixture):
             with self.subTest(command=bad):
                 self.assert_denied(self.decide("Bash", command=bad))
 
+    def test_a_synthesis_run_of_another_schema_version_denies_naming_the_synthesis_remedy(self) -> None:
+        # A review-insights synthesis run has no review to prepare: one an earlier release staged, which names no
+        # schema version, or one of another version, is refused naming its own remedy, running report again.
+        run = self.root / "code-review-run-synthesis"
+        run.mkdir()
+        role = {
+            "id": "synthesis",
+            "prompt_file": str(run / "synthesis-prompt.md"),
+            "result_file": str(run / "synthesis-result.json"),
+            "self_check": "python -B review_insights.py synthesize --check",
+        }
+        current = {"schema_version": 2, "roles": [role], "attempts": {"synthesis": 0}}
+        earlier = (
+            f"Code-review reviewer boundary: the review run {run} could not be read: the synthesis run was staged by "
+            "an earlier release of review-insights; run report again."
+        )
+        cases: list[tuple[dict[str, Any], str]] = [
+            ({"roles": [role]}, earlier),
+            ({**current, "schema_version": 1}, earlier),
+            ({key: value for key, value in current.items() if key != "schema_version"}, earlier),
+            (
+                {**current, "schema_version": "2"},
+                f"Code-review reviewer boundary: the review run {run} could not be read: the synthesis run {run} names "
+                "no whole schema version; run report again.",
+            ),
+            (
+                {**current, "schema_version": 3},
+                f"Code-review reviewer boundary: the review run {run} could not be read: {run} is not a synthesis run "
+                "this release staged; run report again.",
+            ),
+        ]
+        for state, denial in cases:
+            (run / "run.json").write_text(json.dumps(state), encoding="utf-8")
+            with self.subTest(state=state):
+                self.assertEqual(denial, self.decide("Read", agent=OTHER_AGENT, file_path=role["prompt_file"]))
+                self.assertFalse(guard.claimed(run, "synthesis", 0), "no claim is made")
+        (run / "run.json").write_text(json.dumps(current), encoding="utf-8")
+        self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=role["prompt_file"]))
+
     def test_a_role_that_declares_its_self_check_runs_that_command_alone(self) -> None:
         # The review-insights synthesis run: one role whose run.json entry names the one command it may run.
         run = self.root / "code-review-run-synthesis"

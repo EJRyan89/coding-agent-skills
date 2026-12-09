@@ -96,7 +96,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 
@@ -133,12 +133,16 @@ PIPELINE = SCRIPT_DIRECTORY / "review_pipeline.py"
 RUN_PREFIX = "code-review-run-"
 RUN_FILE = "run.json"
 # The schema version of the run.json of every run the guard binds a reviewer to: a review run `prepare` writes and a
-# `review-insights` synthesis run `report` stages. Each reader of a run, the pipeline's steps, the guard, and the source
-# commands, refuses another version through `run_version_refusal`.
+# `review-insights` synthesis run `report` stages. Each reader of a review run, the pipeline's steps, the guard, and the
+# source commands, refuses another version through `run_version_refusal`, and each reader of a synthesis run, the guard
+# and recording, through `synthesis_run_refusal`, each naming the remedy for the run's own kind.
 RUN_SCHEMA_VERSION = 2
 # Why a run an earlier release prepared, whose schema version is below this one's, is not read, ending with the remedy:
 # its reviewers' read logs and counts are in a form this release does not read, so its claims cannot be judged.
 EARLIER_RUN = "was prepared by an earlier release of the review pipeline; prepare the review again"
+# The same for a `review-insights` synthesis run, whose remedy is to stage it again: an earlier release wrote none of
+# the schema version, the attempts, or the per-attempt read log, so no claim in it can be judged.
+EARLIER_SYNTHESIS = "the synthesis run was staged by an earlier release of review-insights; run report again"
 SOURCE = "source"  # the run's source snapshot
 # What a glob pattern's name holds when it is not a literal folder: a wildcard, a class, a group, a negation, or an
 # escape, any of which ends the folders `_pattern_folders` judges.
@@ -454,16 +458,21 @@ def run_root(path: Path) -> Path | None:
 def _roles(run: Path) -> list[dict[str, Any]]:
     """The roles a prepared run's `run.json` names, each with its ID, prompt file, and result file, and, as `attempt`,
     its current attempt, which `attempts` gives every role, from the same read, so a claim is bound to the attempt
-    whose prompt it read: a run of another schema version than RUN_SCHEMA_VERSION, or with no whole number of
-    attempts for a role, as a `review-insights` synthesis run an earlier release staged, cannot be read. Every read of
-    run.json here is marked `replaced`, since `check` replaces the file while the guard reads it."""
+    whose prompt it read: a run of another schema version than RUN_SCHEMA_VERSION, as a review run or a
+    `review-insights` synthesis run an earlier release made, each refused naming the remedy for its kind, or one with no
+    whole number of attempts for a role, cannot be read. Every read of run.json here is marked `replaced`, since `check`
+    replaces the file while the guard reads it."""
     try:
         state = json_reader.read_file(run / RUN_FILE, replaced=True)
     except (OSError, ValueError) as exc:
         raise _unread_run(run, exc) from exc
     try:
         read = READ.json_object(state, "run")
-        refusal = run_version_refusal(run, READ.integer(read.get("schema_version"), "run.schema_version"))
+        refusal = (
+            synthesis_run_refusal(run, read)
+            if _stages_a_synthesis(read)
+            else run_version_refusal(run, READ.integer(read.get("schema_version"), "run.schema_version"))
+        )
         if refusal is not None:
             raise Denied(f"the review run {run} could not be read: {refusal}")
         roles = READ.array(read.get("roles"), "run.roles", _role)
@@ -483,6 +492,30 @@ def run_version_refusal(run: Path, version: int) -> str | None:
     if version != RUN_SCHEMA_VERSION:
         return f"{run} is not a prepared review run"
     return None
+
+
+def synthesis_run_refusal(run: Path, state: Mapping[str, Any]) -> str | None:
+    """Why a `review-insights` synthesis run whose run.json holds `state` is not read by this release, or None for this
+    release's own, each reason naming its remedy, running report again: one that names no schema version, as every
+    earlier release staged, or one below this release's, was staged by an earlier release, and one above it, or one
+    whose version is no whole number, is no run this release stages."""
+    if "schema_version" not in state:
+        return EARLIER_SYNTHESIS
+    version = state["schema_version"]
+    if type(version) is not int:
+        return f"the synthesis run {run} names no whole schema version; run report again"
+    if version < RUN_SCHEMA_VERSION:
+        return EARLIER_SYNTHESIS
+    if version != RUN_SCHEMA_VERSION:
+        return f"{run} is not a synthesis run this release staged; run report again"
+    return None
+
+
+def _stages_a_synthesis(state: Mapping[str, Any]) -> bool:
+    """Whether a run.json describes a `review-insights` synthesis run: one whose role declares its `self_check`, which
+    no review run's role does, as `_load_claim` and `_check_bash` tell the two apart."""
+    roles = state.get("roles")
+    return isinstance(roles, list) and any(isinstance(role, dict) and "self_check" in role for role in roles)
 
 
 def _unread_run(run: Path, error: Exception) -> Denied:
