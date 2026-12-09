@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import atomic_file
 import file_lock
 import file_presence
 
@@ -332,6 +333,19 @@ class FileLockTests(unittest.TestCase):
             file_lock.open_for_lock(self.path)
         self.assertEqual(2 * file_lock.OPEN_ATTEMPTS, calls.call_count)
         self.assertFalse(os.path.lexists(self.path))
+
+    def test_a_create_that_finds_no_folder_every_time_is_tried_three_times_and_raises_its_not_found(self) -> None:
+        missing = self.path.parent / "missing" / "resource.held"
+        with (
+            mock.patch.object(atomic_file, "create_exclusive", wraps=atomic_file.create_exclusive) as creates,
+            mock.patch.object(os, "open", wraps=os.open) as opens,
+            self.assertRaises(FileNotFoundError),
+        ):
+            file_lock.open_for_lock(missing)
+        # The attempts are pinned as a literal, never through OPEN_ATTEMPTS, so a change to the count is seen.
+        self.assertEqual(3, creates.call_count, "the create is tried once for each attempt")
+        self.assertEqual(3, opens.call_count, "nothing but the creates opens, since no file is there to open")
+        self.assertFalse(os.path.lexists(missing.parent))
 
     def test_a_release_whose_deletion_or_unlock_fails_still_lets_the_lock_go(self) -> None:
         handle = self.take()
