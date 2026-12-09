@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from bisect import bisect_left
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, ClassVar, override
@@ -6877,6 +6878,341 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         self.assertEqual(8, self._lexer("``a` b``")._code_span(0))
         self.assertIsNone(self._lexer("``a`")._code_span(0))
 
+    def _text_tokens(
+        self, text: str, links: frozenset[str] = frozenset(), opaque: dict[int, int] | None = None
+    ) -> list[tuple[int, str]]:
+        """Every text token Claude Code's lexer makes of `text`, as `_inline_imports` lexes it, each as its column and
+        its text, in order of column, with work enough for any test and no more, so a lexer that stops advancing
+        fails."""
+        queue = [audit._Piece(text, list(range(len(text))), dict(opaque or {}))]
+        budget = audit._Budget(10**5)
+        tokens: list[tuple[int, str]] = []
+        while queue:
+            lexer = audit._InlineLexer(queue.pop(), links, budget)
+            lexer.lex()
+            queue.extend(lexer.inner)
+            tokens += [(lexer.piece.columns[start], lexer.text[start:end]) for start, end in lexer.texts]
+        return sorted(tokens)
+
+    def test_an_emphasis_closer_search_skips_a_lone_delimiter_inside_a_run_of_the_other_kind(self) -> None:
+        # marked skips a lone * between two __ runs, and a lone _ between two ** runs, when it searches for the run that
+        # closes an opener, so neither closes it.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("*a __b*c__ d @e.md*", frozenset(), None, [(1, "a "), (5, "b*c"), (10, " d @e.md")]),
+            ("_a **b_c** d @e.md_", frozenset(), None, [(1, "a "), (5, "b_c"), (10, " d @e.md")]),
+            ("*a __b*c__ @e.md* f", frozenset(), None, [(1, "a "), (5, "b*c"), (10, " @e.md"), (17, " f")]),
+            ("x *a __b*c__* @e.md", frozenset(), None, [(0, "x "), (3, "a "), (7, "b*c"), (13, " @e.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_a_defined_reference_s_label_is_masked_from_the_emphasis_search(self) -> None:
+        # A reference to a defined label, in its short, collapsed, or full form, is masked before the emphasis search,
+        # so a * in its label closes nothing outside it; an undefined one is not.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("*a [b*] @c.md*", frozenset({"b*"}), None, [(1, "a "), (4, "b*"), (7, " @c.md")]),
+            ("*a [b*][] @c.md*", frozenset({"b*"}), None, [(1, "a [b"), (6, "][] @c.md*")]),
+            ("*a [t][b*] @c.md*", frozenset({"b*"}), None, [(1, "a "), (4, "t"), (10, " @c.md")]),
+            ("*a [b*] @c.md*", frozenset(), None, [(1, "a [b"), (6, "] @c.md*")]),
+            ("*a [x] [b*] @c.md*", frozenset({"b*"}), None, [(1, "a [x] "), (8, "b*"), (11, " @c.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_an_escaped_punctuation_character_is_masked_and_a_trailing_backslash_is_text(self) -> None:
+        # Each backslash before punctuation masks both characters from the emphasis search, wherever it stands in the
+        # unit, and a backslash at the unit's end, or before another character, is left as text.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("@c.md x\\", frozenset(), None, [(0, "@c.md x\\")]),
+            ("\\* a \\* *b @c.md*", frozenset(), None, [(2, " a "), (7, " "), (9, "b @c.md")]),
+            ("*a @c.md \\**", frozenset(), None, [(1, "a @c.md ")]),
+            ("a\\\\*b @c.md*", frozenset(), None, [(0, "a"), (4, "b @c.md")]),
+            ("*a \\b @c.md*", frozenset(), None, [(1, "a \\b @c.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_each_html_form_marked_reads_is_one_token_and_a_non_ascii_tag_name_is_text(self) -> None:
+        # A processing instruction, a CDATA section, a declaration, a comment, an open or closing tag, and an autolink
+        # are each one token, so an @ right after one starts a text token; a CDATA section in lower case, and a tag name
+        # holding a letter beyond ASCII, are text.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("x <?a?>@c.md", frozenset(), None, [(0, "x "), (7, "@c.md")]),
+            ("x <![CDATA[a]]>@c.md", frozenset(), None, [(0, "x "), (15, "@c.md")]),
+            ("x <![cdata[a]]>@c.md", frozenset(), None, [(0, "x <![cdata[a]]>@c.md")]),
+            ("x <!DOCTYPE a>@c.md", frozenset(), None, [(0, "x "), (14, "@c.md")]),
+            ("x </aé>@c.md", frozenset(), None, [(0, "x </aé>@c.md")]),
+            ("x <aé>@c.md", frozenset(), None, [(0, "x <aé>@c.md")]),
+            ("<A@B.co>@c.md", frozenset(), None, [(8, "@c.md")]),
+            ("<a@b.CO>@c.md", frozenset(), None, [(8, "@c.md")]),
+            ("<b> x </b>@c.md", frozenset(), None, [(3, " x "), (10, "@c.md")]),
+            ("<a@b.co> x <c@d.co>@e.md", frozenset(), None, [(8, " x "), (19, "@e.md")]),
+            ("<!-- a --> x <b>@c.md", frozenset(), None, [(10, " x "), (16, "@c.md")]),
+            ("\\* x \\_y @c.md", frozenset(), None, [(2, " x "), (7, "y @c.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_two_comments_on_a_line_end_each_at_its_own_close(self) -> None:
+        # Each comment ends at the first --> after it, a comment with none is text, and a later search reuses an earlier
+        # one's answer only where it holds.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("<!-- a --> @c.md <!-- b -->", frozenset(), None, [(10, " @c.md ")]),
+            ("x <!-- a --> x <!-- b @c.md", frozenset(), None, [(0, "x "), (12, " x <!-- b @c.md")]),
+            ("x <!-- a --> @c.md <!-- b --> d", frozenset(), None, [(0, "x "), (12, " @c.md "), (29, " d")]),
+            ("x <!--> a -> @c.md", frozenset(), None, [(0, "x "), (7, " a -> @c.md")]),
+            ("x <!---> a @c.md", frozenset(), None, [(0, "x "), (8, " a @c.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_emphasis_pairs_runs_by_the_rule_of_three_and_wraps_its_text_in_the_delimiters_it_takes(self) -> None:
+        # A both-flanking closer is skipped where the opener's length is not a multiple of three but their sum is,
+        # however many such runs stand between, and the emphasis takes one delimiter a side where the shorter run is
+        # odd, two where it is even.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("***x @c***d***", frozenset(), None, [(3, "x @c"), (10, "d***")]),
+            ("*x @c**d**e*", frozenset(), None, [(1, "x @c"), (7, "d"), (10, "e")]),
+            ("**x @c***d*", frozenset(), None, [(2, "x @c"), (9, "d")]),
+            ("**x @c.md**", frozenset(), None, [(2, "x @c.md")]),
+            ("***x @c.md***", frozenset(), None, [(3, "x @c.md")]),
+            ("****x @c.md****", frozenset(), None, [(4, "x @c.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_links_in_one_run_of_text_each_end_at_their_own_parenthesis(self) -> None:
+        # Two inline links with no whitespace between them share where their destinations may stop, and each still ends
+        # at its own ), its destination's first unbalanced one, at any depth of nesting.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("[a](b)[c](d)@e.md", frozenset(), None, [(1, "a"), (7, "c"), (12, "@e.md")]),
+            ("[a](b)x[c](d @e.md", frozenset(), None, [(1, "a"), (6, "x[c](d @e.md")]),
+            ("[a](u((v)))x @c.md", frozenset(), None, [(1, "a"), (11, "x @c.md")]),
+            ("[a](u(v)) [b](w) @c.md", frozenset(), None, [(1, "a"), (9, " "), (11, "b"), (16, " @c.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_a_link_s_or_emphasis_s_text_keeps_the_html_spans_inside_it_at_its_edges(self) -> None:
+        # A comment inside a link's text or an emphasis's text, at its start, at its end, or within it, stays one span
+        # of the text lexed on its own; one before or after it is left out.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("*a <!-- *b --> @c.md*", frozenset(), {3: 14}, [(1, "a "), (14, " @c.md")]),
+            ("*<!-- c -->a @d.md*", frozenset(), {1: 11}, [(11, "a @d.md")]),
+            ("*a @d.md <!-- c -->*", frozenset(), {9: 19}, [(1, "a @d.md ")]),
+            ("[a <!-- c -->](u) @d.md", frozenset(), {3: 13}, [(1, "a "), (17, " @d.md")]),
+            ("[<!-- c --> a](u) @d.md", frozenset(), {1: 11}, [(11, " a"), (17, " @d.md")]),
+            ("<!-- c --> [a @d.md](u)", frozenset(), {0: 10}, [(10, " "), (12, "a @d.md")]),
+            ("[x [y] z @d.md](u)", frozenset(), None, [(1, "x [y] z @d.md")]),
+            ("[a\\[b @d.md](u)", frozenset(), None, [(1, "a[b @d.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_a_comment_cut_at_a_unit_s_edge_is_one_span_of_what_the_unit_holds_of_it(self) -> None:
+        # A comment that starts before the unit, or ends after it, is cut at the unit's edge, and what the unit holds of
+        # it is still one span, whatever its first character.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("[x] -->*a @c.md*", frozenset(), {0: 7}, [(8, "a @c.md")]),
+            ("*x --> *a @c.md*", frozenset(), {0: 6}, [(6, " "), (8, "a @c.md")]),
+            ("*a @c.md* <!-- x", frozenset(), {10: 16}, [(1, "a @c.md"), (9, " ")]),
+            ("x <> *a @c.md*", frozenset(), None, [(0, "x <> "), (6, "a @c.md")]),
+            ("`` *a @c.md*", frozenset(), None, [(0, "`` "), (4, "a @c.md")]),
+            ("a* <!", frozenset(), {3: 5}, [(0, "a* ")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_delimiter_runs_flank_by_the_class_of_each_neighbour(self) -> None:
+        # Whether a run opens or closes reads the class of the character on each side: whitespace, as JavaScript's \s
+        # names it, U+2000 included and U+200B not, punctuation or a symbol, or another character, a character beyond
+        # U+FFFF read as JavaScript reads half of it.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("a\u2000*b @c.md*", frozenset(), None, [(0, "a\u2000"), (3, "b @c.md")]),
+            ("a\u200b*b @c.md*", frozenset(), None, [(0, "a\u200b"), (3, "b @c.md")]),
+            ("X*a @c.md*X", frozenset(), None, [(0, "X"), (2, "a @c.md"), (10, "X")]),
+            ("😀*.a @c.md*", frozenset(), None, [(0, "😀*.a @c.md*")]),
+            ("😀_a @c.md_", frozenset(), None, [(0, "😀"), (2, "a @c.md")]),
+            ("𐀀_a @c.md_", frozenset(), None, [(0, "𐀀"), (2, "a @c.md")]),
+            ("\uffff_a @c.md_", frozenset(), None, [(0, "\uffff"), (2, "a @c.md")]),
+            ("x`y`_z @c.md_", frozenset(), None, [(0, "x"), (5, "z @c.md")]),
+            ("a* @c.md*", frozenset(), None, [(0, "a* @c.md*")]),
+            ("(*a @c.md*)", frozenset(), None, [(0, "("), (2, "a @c.md"), (10, ")")]),
+            ("a*(b @c.md*", frozenset(), None, [(0, "a*(b @c.md*")]),
+            ("!*?* @c.md", frozenset(), None, [(0, "!"), (2, "?"), (4, " @c.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_an_undefined_reference_and_an_escaped_backtick_leave_their_characters_as_text(self) -> None:
+        # An undefined reference's [ or ! is text, the next character lexed as its own, and a backtick run after an
+        # escaped backtick opens a code span only to a later run as long.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("[*a @c.md*]", frozenset(), None, [(0, "["), (2, "a @c.md"), (10, "]")]),
+            ("![*a @c.md*]", frozenset(), None, [(0, "!["), (3, "a @c.md"), (11, "]")]),
+            ("[x] *a @c.md*", frozenset({"y"}), None, [(0, "[x] "), (5, "a @c.md")]),
+            ("\\`` @c.md", frozenset(), None, [(2, "` @c.md")]),
+            ("\\``a`` @c.md", frozenset(), None, [(2, "`a`` @c.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_a_span_read_as_one_html_token_stays_one_and_is_masked_only_where_the_unit_cuts_it(self) -> None:
+        # A comment the caller reads as one HTML token is one token wherever it starts, inside a link's text or an
+        # emphasis's text included, even where it begins with a backslash or a backtick or where the lexer would end it
+        # earlier. Only a comment cut at the unit's edge is masked whole from the emphasis search; a whole one is masked
+        # as marked masks its source, so a delimiter after a > within it still closes emphasis.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("*a <!-- >x* --> @c.md*", frozenset(), {3: 15}, [(1, "a "), (11, " --> @c.md*")]),
+            ("**a @c.md* <!-- x*", frozenset(), {11: 18}, [(0, "*"), (2, "a @c.md"), (10, " ")]),
+            ("\\* @b.md -->", frozenset(), {0: 12}, []),
+            ("` @b.md -->", frozenset(), {0: 11}, []),
+            ("*<!-- >x* --> @c.md*", frozenset(), {1: 14}, [(14, "@c.md")]),
+            ("x y *a <!-- c --> @d.md*", frozenset(), {7: 17}, [(0, "x y "), (5, "a "), (17, " @d.md")]),
+            ("[<!---> a @b.md -->](u) @d.md", frozenset(), {1: 19}, [(23, " @d.md")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_an_html_form_closes_at_its_first_close_after_its_opening(self) -> None:
+        # A comment, a processing instruction, and a CDATA section each close at the first close after their opening, an
+        # empty one included, so text after that close is read.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("x <!----> @c.md -->", frozenset(), None, [(0, "x "), (9, " @c.md -->")]),
+            ("x <??> @c.md ?>", frozenset(), None, [(0, "x "), (6, " @c.md ?>")]),
+            ("x <![CDATA[]]> @c.md ]]>", frozenset(), None, [(0, "x "), (14, " @c.md ]]>")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_a_refused_link_is_text_and_a_link_cut_at_its_parenthesis_drops_the_spaces_before_it(self) -> None:
+        # A link whose angle-bracketed destination is refused is a reference or text, and a link cut at its
+        # destination's first unbalanced ) loses the whitespace that cut leaves at its end.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("[a](<b\\>) @c.md", frozenset({"x"}), None, [(0, "[a](<b"), (8, ") @c.md")]),
+            ('[a](  ) "t")', frozenset(), None, [(1, "a"), (4, '  ) "t")')]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_emphasis_closes_at_the_runs_marked_s_flanking_rules_let_close_with_the_delimiters_each_side_takes(
+        self,
+    ) -> None:
+        # A run closes or opens by the class of the character on each side, an underscore inside a ** pair and a run
+        # between whitespace closing nothing, and the delimiters each side takes follow the shorter run.
+        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
+            ("_a **b_ c** d @e.md_", frozenset(), None, [(1, "a "), (5, "b_ c"), (11, " d @e.md")]),
+            ("*a**b**c @d.md*****", frozenset(), None, [(1, "a"), (4, "b"), (7, "c @d.md****")]),
+            ("**a*b**", frozenset(), None, [(2, "a*b")]),
+            ("*a * @c.md*", frozenset(), None, [(1, "a * @c.md")]),
+            ("*a (*) @c.md*", frozenset(), None, [(1, "a ("), (5, ") @c.md*")]),
+        ]
+        for text, links, opaque, tokens in cases:
+            with self.subTest(text=text, links=links):
+                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
+
+    def test_an_unclosed_html_form_or_a_link_with_no_parenthesis_left_is_text(self) -> None:
+        # A processing instruction or a CDATA section with no close is text, so an import in it loads; one that closes
+        # after the import holds it; and a link whose destination run holds no ) is text.
+        cases = {
+            "x <?a @c.md\n": audit.ClaudeImports(["c.md"], []),
+            "x <![CDATA[a @c.md\n": audit.ClaudeImports(["c.md"], []),
+            "?><?a @c.md ?>\n": audit.ClaudeImports([], []),
+            ") [a](b c @d.md\n": audit.ClaudeImports(["d.md"], []),
+        }
+        for text, imports in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(imports, audit.read_claude_imports(text))
+
+    def test_the_last_parenthesis_search_reuses_an_answer_only_where_it_still_holds(self) -> None:
+        lexer = self._lexer("a)b)c")
+        self.assertEqual(
+            [3, -1, 3, 1],
+            [
+                lexer._last_parenthesis(0, 5),
+                lexer._last_parenthesis(4, 5),
+                lexer._last_parenthesis(2, 5),
+                lexer._last_parenthesis(0, 3),
+            ],
+        )
+
+    def test_the_mask_covers_each_span_at_its_length_and_each_escaped_punctuation_character(self) -> None:
+        # marked's mask writes each skipped span as [aa…], a one-character span as a, keeping the source's length, and
+        # each backslash before punctuation, as the last two characters too, as ++.
+        masks = {
+            ("\\*a\\*", frozenset()): "++a++",
+            ("a\\*", frozenset()): "a++",
+            ("a\\", frozenset()): "a\\",
+            ("a\\b\\\\", frozenset()): "a\\b++",
+            ("`x` <b> [c](d) \\_", frozenset()): "[a] [a] [aaaa] ++",
+            ("[x] [y][x] \\*", frozenset({"x"})): "[a] [aaaa] ++",
+        }
+        for (text, links), mask in masks.items():
+            with self.subTest(text=text):
+                self.assertEqual(mask, audit._mask(text, links))
+        covered = {
+            ((1, 2),): "aacdef",
+            ((0, 2),): "[]cdef",
+            ((0, 3), (4, 5)): "[a]daf",
+            (): "abcdef",
+        }
+        for spans, text in covered.items():
+            with self.subTest(spans=spans):
+                self.assertEqual(text, audit._covered("abcdef", list(spans)))
+
+    def test_each_character_s_class_and_each_run_s_kind_are_read_as_marked_reads_them(self) -> None:
+        # JavaScript's \s names U+2000 to U+200A as whitespace and not U+200B; none, past an end, is whitespace. A run
+        # closes after other characters or before whitespace after punctuation, opens before other characters or
+        # before punctuation after whitespace, and may do either between punctuation, or, for *, between other
+        # characters.
+        space, punctuation, other = audit.SPACE_CLASS, audit.PUNCTUATION_CLASS, audit.OTHER_CLASS
+        self.assertEqual(
+            [space, other, space, space, space, other, punctuation, space],
+            [audit._class_of(character) for character in ["", "X", " ", "\u2000", "\u200a", "\u200b", ".", "\u00a0"]],
+        )
+        left, right, both = audit.LEFT_RUN, audit.RIGHT_RUN, audit.BOTH_RUN
+        kinds = {
+            "*": [[0, left, left], [right, both, left], [right, right, both]],
+            "_": [[0, left, left], [right, both, left], [right, right, 0]],
+        }
+        for character, table in kinds.items():
+            with self.subTest(character=character):
+                self.assertEqual(
+                    table,
+                    [
+                        [audit._run_kind(before, after, character) for after in (space, punctuation, other)]
+                        for before in (space, punctuation, other)
+                    ],
+                )
+
+    def test_an_unsure_reading_s_paths_land_on_their_own_line_and_merge_in_the_order_read(self) -> None:
+        # Each path an unsure reading of a paragraph names lands on the line it is written on, the paragraph's first
+        # line anywhere in the file, and a line's paths keep the order its readings give them: the line alone, then
+        # each paragraph holding it. An unsure import is cut at each markup character only.
+        cases = {
+            "x\n\n\\\U0001f600 @b.md\n": ["b.md"],
+            "\\\U0001f600 c\n@a*b\n": ["a", "a*b"],
+            "@a*b\n\\\U0001f600 c\n": ["a*b", "a"],
+            "\\\U0001f600 @aXb*c\n": ["aXb", "aXb*c"],
+        }
+        for text, unsure in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports([], [], [], unsure), audit.read_claude_imports(text))
+
     def test_an_unsure_import_s_paths_are_cut_at_its_first_markup_characters_only(self) -> None:
         # An import the audit cannot place is named with the path it loads as when it ends before each character that
         # may end it, but only before the first eight of them, and with its whole path: a path its author fills with
@@ -6932,6 +7268,60 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         self.assertEqual(unsure, read(0))
         # The budget a line is given leaves ordinary emphasis well inside it.
         self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports(text))
+
+    def test_each_line_s_reading_needs_the_work_it_was_measured_at(self) -> None:
+        # The work each step of the lexer counts against the budget, pinned as the least allowance, with no work allowed
+        # per character, that reads each line as an unbounded budget reads it. Each line runs other steps: emphasis,
+        # links and their parentheses, comments, code spans, escapes, tags and references, the rule of three, a hard
+        # break, and defined labels.
+        least = {
+            "*a **b @c.md** d*\n": 65,
+            "[a](b)[c](d)@e.md [f](g(h)) i\n": 128,
+            "[a](<b>) [c]( d 'e') @f.md\n": 87,
+            "<!-- a --> x <!-- b --> @c.md <!-- d\n": 61,
+            "x <b> `c` \\* [e] ![f] @g.md\n": 57,
+            "_a __b_c__ d @e.md_ *f* **g**\n": 98,
+            "***x @c***d*** *e **f** g*\n": 96,
+            "x  \ny @c.md\n": 22,
+            "[t][b] *a [b*] @c.md*\n\n[b*]: u\n[b]: v\n": 56,
+            "![a](b c @d.md\n": 34,
+            "x <?a <![CDATA[b <!X @c.md\n": 102,
+            "[x][y] a [b @c.md\n": 38,
+            "*a**b @c.md\n": 30,
+            "*a *b *c @d.md\n": 37,
+            "@x [a](b[c](\n": 40,
+            "[x][y] a [*b @c.md*\n": 52,
+        }
+
+        def read(text: str, allowance: int) -> audit.ClaudeImports:
+            with (
+                mock.patch.object(audit, "WORK_PER_CHARACTER", 0),
+                mock.patch.object(audit, "WORK_ALLOWANCE", allowance),
+            ):
+                return audit.read_claude_imports(text)
+
+        for text, allowance in least.items():
+            with self.subTest(text=text):
+                whole = read(text, 10**5)
+                found = bisect_left(range(10**5), True, key=lambda allowance: read(text, allowance) == whole)
+                self.assertEqual(allowance, found)
+        # A text no unit holds, such as one starting with a hard break's spaces, spends the work it was measured at too.
+        spent = {"  \nab*c @d.md": 28, "x   \n": 12, "a  \n b": 12}
+        for text, work in spent.items():
+            with self.subTest(text=text):
+                lexer = self._lexer(text)
+                lexer.lex()
+                self.assertEqual(work, 10**9 - lexer.budget.left)
+
+    def test_a_line_is_given_a_budget_of_work_in_proportion_to_its_length(self) -> None:
+        # Each unit of inline text is given 128 units of work a character and 4,096 more, so a long line of ordinary
+        # markup is read whole.
+        text = "*a @c.md*"
+        with mock.patch.object(audit, "_Budget", wraps=audit._Budget) as made:
+            audit.read_claude_imports(text + "\n")
+        made.assert_called_once_with(128 * len(text) + 4_096)
+        long_line = " ".join(["*a* **b** _c_ [d](e) `f`"] * 80) + " @g.md\n"
+        self.assertEqual(audit.ClaudeImports(["g.md"], []), audit.read_claude_imports(long_line))
 
     def test_a_path_on_the_line_a_comment_ends_on_is_named_as_unknown_where_its_raw_reading_differs(self) -> None:
         # Claude Code reads the text after a block-level comment's --> as the HTML block's raw text, its markup kept,
