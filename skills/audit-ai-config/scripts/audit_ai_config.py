@@ -48,9 +48,11 @@ import re
 import sys
 import tomllib
 import unicodedata
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Collection
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -96,6 +98,7 @@ from hidden_comments import (
 )
 from markdown_literal import markdown_line
 from markdown_sections import (
+    BACKTICK_RUN,
     FENCE_RUN,
     LIST_MARKER,
     PROSE_BLOCKS,
@@ -107,7 +110,6 @@ from markdown_sections import (
     is_blank,
     starts_heading,
     top_level_sections,
-    without_code_spans,
 )
 from module_assignments import assigned_names, sole_assignment
 from path_containment import posix_within, resolved_path
@@ -115,13 +117,11 @@ from text_lines import line_index, line_starts, text_lines
 from tree_reader import TreeReader
 from typed_fields import FieldError, FieldReader
 
-# Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
-# markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+# Readers of code spans in the port of marked's inline lexer, which reads them as marked does, not as CommonMark does.
 LANGUAGE_READER_ALLOWED = {
-    "read_claude_imports": (
-        "masks the spans of each line code_block_lines read as prose, alone and joined to the other lines of its "
-        "paragraph, so an @path inside a span imports nothing; prose_code_spans gives a span's text, never the line "
-        "with its spans masked"
+    "BLOCK_SKIP": (
+        "is marked's own mask of code between single backticks, which its emphasis search skips; markdown_sections "
+        "reads CommonMark's code spans, where marked's mask pairs backticks its own way"
     ),
 }
 
@@ -3541,43 +3541,18 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
 
 
 # An @path import outside code and HTML: a path the memory page resolves relative to the file holding it. Claude
-# Code's own reader scans each Markdown text token, code and code spans skipped, and a list item's text token as its
-# raw text; of an HTML token it reads only one whose raw text, trimmed at its start, starts with <!-- and holds -->,
-# and of that only what is left once its comments are taken out, and it skips every other HTML token
-# (read_claude_imports). It scans with (?:^|\s)@((?:[^\s\\]|\\ )+): a path runs
-# to the first space a backslash does not escape, or to a backslash before anything else. It drops what follows a #,
-# turns each "\ " into a space, and loads the path only when IMPORT_START matches it: ./, ~/, or / with more after
-# it, or an ASCII letter, digit, ".", "_", or "-". It lexes with marked's GitHub extensions off, so ~~ is no
-# strikethrough to it. A text token also starts after inline markup, which this reader, reading lines rather than
-# tokens, does not tokenize, so it takes an import after any character but a letter, digit, @, `, or /, reporting
-# more rather than less, and ends one inside link text, an inline HTML tag, or _ emphasis opened earlier on its line
-# where that markup closes (_markup_closers). A path holding a * it places only where a lone * run opens emphasis right
-# before the @ or around plain text before it (_star_opens_before); anywhere else only Claude Code's matching of
-# delimiters places where its token ends, so the import is named as unknown, never passed over. It treats a ~ run as
-# it treats _ emphasis, so it names ~~@x.md~~, which Claude Code takes no import from, reporting more. JavaScript's
-# \s, which JS_SPACE spells, is not Python's: it holds U+FEFF and not U+001C to U+001F.
+# Code's own reader lexes the file as marked does with GitHub's extensions off, so ~ is plain text to it, and scans
+# each text token, code and code spans skipped, and a list item's text token as its raw text too; of an HTML token it
+# reads only one whose raw text, trimmed at its start, starts with <!-- and holds -->, and of that only what is left
+# once its comments are taken out, and it skips every other HTML token (read_claude_imports). In each text token it
+# scans as RAW_IMPORT does: an import starts where its token starts or after whitespace, and its path runs to the
+# first space a backslash does not escape, to a backslash before anything else, or to its token's end. It drops what
+# follows a #, turns each "\ " into a space, and loads the path only when IMPORT_START matches it: ./, ~/, or / with
+# more after it, or an ASCII letter, digit, ".", "_", or "-". Where each text token starts and ends this reader takes
+# from its port of marked's inline lexer (_InlineLexer). JavaScript's \s, which JS_SPACE spells, is not Python's: it
+# holds U+FEFF and not U+001C to U+001F.
 JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-CLAUDE_IMPORT = re.compile(rf"(?<![^\W_]|[@`/])@((?:[^{JS_SPACE}\\]|\\ )+)")
-JS_SPACE_CHARACTER = re.compile(f"[{JS_SPACE}]")
 IMPORT_START = re.compile(r"~/|/.|[a-zA-Z0-9._-]")
-# Each whole run of an emphasis character, or of ~, and the run that closes it: an underscore run between two letters
-# or digits is part of a word, which opens and closes nothing (_markup_closers).
-MARKUP_RUNS = {
-    "*": (re.compile(r"(?<!\*)\*+(?!\*)"), re.compile(r"\*+")),
-    "_": (re.compile(r"(?<!_)_+(?!_)"), re.compile(r"_+(?!\w)")),
-    "~": (re.compile(r"(?<!~)~+(?!~)"), re.compile(r"~+")),
-}
-LETTER_OR_DIGIT = re.compile(r"[^\W_]")
-# What blanks each character of a code span or a comment in the text * emphasis is read on: a token of its own, which
-# flanks a run as punctuation does (`_star_opens_before`).
-SPAN_MARK = "\x01"
-# The text between a * run opening emphasis and the import inside it that `_star_opens_before` places: none of it
-# other markup, an escape, or a code span's or comment's place, any of which only Claude Code's tokens place.
-WRAPPED_TEXT = re.compile(r"[^*_~\[\]<>\\`\x01]+")
-LINK_TEXT_CLOSER = re.compile(r"\]\(")
-HTML_OPEN_TAG = re.compile(r"<[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?(?<!/)>")
-HTML_CLOSE_TAG = re.compile(r"</[A-Za-z][A-Za-z0-9-]*\s*>")
-HTML_TAG_CLOSER = re.compile("</")
 # The start of an HTML block other than a comment's, after the blockquote and list item markers that hold it, as
 # CommonMark starts one, each with what ends it (`_html_block_lines`): a <script>, <pre>, <style>, or <textarea> runs
 # to the line closing it, a processing instruction to ?>, a declaration to >, and CDATA to ]]>; a block-level tag, or
@@ -3647,9 +3622,18 @@ READING_LIMIT = 8
 IMPORT_TRAILING_PUNCTUATION = re.compile(r"[^\w/-]$")
 
 
-# Claude Code's own scan of a list item's text token, which it reads raw (read_claude_imports): an @ at the start of
-# what it scans or after a JavaScript space, its path running as CLAUDE_IMPORT's does.
+# Claude Code's own scan of a text token, and of a list item's text token, which it reads raw (read_claude_imports):
+# an @ at the start of what it scans or after a JavaScript space, its path running to the first space a backslash does
+# not escape or to a backslash before anything else.
 RAW_IMPORT = re.compile(rf"(?:^|(?<=[{JS_SPACE}]))@((?:[^{JS_SPACE}\\]|\\ )+)")
+# Where an import may start when a unit is read past its budget (`_unsure_reading`): an @ after no letter or digit.
+ANY_IMPORT = re.compile(rf"(?<![^\W_])@((?:[^{JS_SPACE}\\]|\\ )+)")
+# The characters a path read past its budget may end before, each where a token may end.
+MARKUP_CHARACTERS = frozenset("*_[]()<>!`\\")
+# How many of those an unsure import is cut before, its first ones, besides the whole path: a path the file's author
+# fills with markup would otherwise give a candidate per character, each as long as the path, so the reading and the
+# INFO naming them would grow with the square of the path.
+UNSURE_CUTS = 8
 # A line that is a list marker alone, after the blockquote and list item markers that hold it: markdown_sections'
 # walk opens no item at it, where CommonMark and Claude Code's lexer open an empty one (`_unsure_code`).
 BARE_LIST_MARKER = re.compile(rf"{CONTAINER_MARKERS}{LIST_MARKER}[ \t]*")
@@ -3664,16 +3648,533 @@ SPACED_LIST_MARKER = re.compile(rf"{LIST_MARKER} ")
 LIST_MARKER_BEFORE_SPACE = re.compile(rf"{LIST_MARKER}(?=[ \t])")
 
 
+# The inline lexer below follows marked v15.0.0 (https://github.com/markedjs/marked), the lexer Claude Code's own
+# Markdown lexer derives from, as far as it decides where a text token starts and ends, with GitHub's extensions off.
+# marked's copyright and permission notice, from its LICENSE.md at v15.0.0, follows as it is written there.
+#
+# Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)
+# Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
+#
+# JavaScript's `.` stops at these line terminators, and its `\s` is JS_SPACE.
+JS_DOT = r"[^\n\r\u2028\u2029]"
+INLINE_ESCAPE = re.compile(r"""\\[!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~]""")
+INLINE_BREAK = re.compile(rf"(?: {{2,}}|\\)\n(?![{JS_SPACE}]*\Z)")
+TAG_CLOSING = re.compile(rf"</[a-zA-Z][\w:-]*[{JS_SPACE}]*>", re.ASCII)
+TAG_OPEN = re.compile(
+    rf"<[a-zA-Z][\w-]*(?:[{JS_SPACE}]+[a-zA-Z:_][\w.:-]*(?:[{JS_SPACE}]*=[{JS_SPACE}]*"
+    rf"""(?:"[^"]*"|'[^']*'|[^{JS_SPACE}"'=<>`]+))?)*?[{JS_SPACE}]*/?>""",
+    re.ASCII,
+)
+TAG_DECLARATION = re.compile(rf"<![a-zA-Z]+[{JS_SPACE}]")
+AUTOLINK = re.compile(
+    rf"<(?:[a-zA-Z][a-zA-Z0-9+.-]{{1,31}}:[^{JS_SPACE}\x00-\x1f<>]*"
+    r"|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_]))>"
+)
+INLINE_LABEL = rf"(?:\[(?:\\{JS_DOT}|[^\[\]\\])*\]|\\{JS_DOT}|`[^`]*`|[^\[\]\\`])*?"
+# An inline link, read in parts so that finding where its destination ends takes no backtracking over it.
+LINK_HEAD = re.compile(rf"!?\[({INLINE_LABEL})\]\([{JS_SPACE}]*")
+LINK_ANGLE = re.compile(rf"<(?:\\{JS_DOT}|[^\n<>\\])+>")
+HREF_STOP = re.compile(rf"[{JS_SPACE}\x00-\x1f]")
+LINK_TAIL = re.compile(
+    rf"(?:[{JS_SPACE}]+"
+    r"""("(?:\\"?|[^"\\])*"|'(?:\\'?|[^'\\])*'|\((?:\\\)?|[^)\\])*\)))?"""
+    rf"[{JS_SPACE}]*\)"
+)
+BLOCK_LABEL = rf"(?![{JS_SPACE}]*\])(?:\\{JS_DOT}|[^\[\]\\])+"
+REFERENCE_LINK = re.compile(rf"!?\[({INLINE_LABEL})\]\[({BLOCK_LABEL})\]")
+SHORT_LINK = re.compile(rf"!?\[({BLOCK_LABEL})\](?:\[\])?")
+REFERENCE_SEARCH = re.compile(rf"{REFERENCE_LINK.pattern}|{SHORT_LINK.pattern}(?!\()")
+# A reference link definition's label at a line's start, after the blockquote and list item markers that hold it.
+DEFINITION_LABEL = re.compile(rf"[ ]{{0,3}}\[({BLOCK_LABEL})\]:")
+JS_SPACE_RUN = re.compile(rf"[{JS_SPACE}]+")
+JS_SPACE_END = re.compile(rf"[{JS_SPACE}]+\Z")
+JS_SPACE_START = re.compile(rf"\A[{JS_SPACE}]+")
+BLOCK_SKIP = re.compile(rf"\[[^\[\]]*?\]\((?:\\{JS_DOT}|[^\\()]|\((?:\\{JS_DOT}|[^\\()])*\))*\)|`[^`]*?`|<[^<>]*?>")
+ORPHAN_STAR = re.compile(r"[^_*]*?__[^_*]*?\*[^_*]*?(?=__)")
+ORPHAN_UNDERSCORE = re.compile(r"[^_*]*?\*\*[^_*]*?_[^_*]*?(?=\*\*)")
+# Where a text token stops: before a character another token may start at, or after the last character before the
+# spaces of a hard line break, each run of spaces tried once, at its first space.
+TEXT_STOP = re.compile(r"[\\<!\[`*_]|(?<! ) {2,}\n")
+SPACES_BEFORE_BREAK = re.compile(r" {2,}\n")
+ASTRAL_ESCAPE = re.compile(r"\\([\U00010000-\U0010ffff])")
+# A single JavaScript string unit stands for a character past U+FFFF where marked reads one unit alone.
+LONE_SURROGATE = "\udc00"
+SPACE_CLASS, PUNCTUATION_CLASS, OTHER_CLASS = 0, 1, 2
+LEFT_RUN, RIGHT_RUN, BOTH_RUN = 1, 2, 3
+WORK_PER_CHARACTER = 128
+WORK_ALLOWANCE = 4096
+
+
+class _OverBudget(Exception):
+    """A unit's reading did more work than its budget allows."""
+
+
+def _class_of(character: str) -> int:
+    """Whether a character is JavaScript whitespace, Unicode punctuation or a symbol, or neither; none, past an end, is
+    whitespace."""
+    if not character or character in JS_SPACE_SET:
+        return SPACE_CLASS
+    return PUNCTUATION_CLASS if unicodedata.category(character)[0] in "PS" else OTHER_CLASS
+
+
+# The characters JS_SPACE spells, one by one.
+JS_SPACE_SET = frozenset("\t\n\v\f\r \u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff") | {
+    chr(code) for code in range(0x2000, 0x200B)
+}
+
+
+@dataclass
+class _Budget:
+    left: int
+
+    def spend(self, work: int) -> None:
+        self.left -= work
+        if self.left < 0:
+            raise _OverBudget
+
+
+@dataclass
+class _Piece:
+    """A string the lexer reads as one call reads its source: the text, each character's column in the unit, and the
+    unit's spans read as an HTML token, by where they start."""
+
+    text: str
+    columns: list[int]
+    opaque: dict[int, int] = field(default_factory=dict)
+
+
+@dataclass
+class _DelimiterRuns:
+    """The runs of one delimiter character in a piece's mask that close or open emphasis, in order: where each starts,
+    its length, and its kind; and, from each, how much the runs from it on can close."""
+
+    starts: list[int]
+    lengths: list[int]
+    kinds: list[int]
+    closable: list[int]
+
+
+class _InlineLexer:
+    """One piece's lexing: its text tokens, merged, and the pieces it holds that are lexed as their own calls."""
+
+    def __init__(self, piece: _Piece, links: frozenset[str], budget: _Budget) -> None:
+        self.piece = piece
+        self.text = piece.text
+        self.links = links
+        self.budget = budget
+        budget.spend(len(self.text) + 1)
+        partial = [
+            (begin, end)
+            for begin, end in sorted(piece.opaque.items())
+            if not (self.text.startswith("<!--", begin) and self.text.endswith("-->", 0, end))
+        ]
+        self.mask = _covered(_mask(self.text, links), partial)
+        self.opaque_starts = sorted(piece.opaque)
+        self.run = (0, 0)
+        self.runs = {character: _delimiter_runs(self.mask, character) for character in "*_"}
+        self.backticks: dict[int, list[int]] = {}
+        for run in BACKTICK_RUN.finditer(self.text):
+            self.backticks.setdefault(run.end() - run.start(), []).append(run.start())
+        self.found: dict[str, tuple[int, int]] = {}
+        self.parentheses: dict[int, tuple[int, int]] = {}
+        self.texts: list[tuple[int, int]] = []
+        self.in_text = False
+        self.inner: list[_Piece] = []
+
+    def lex(self) -> None:
+        text = self.text
+        position, previous, keep = 0, "", False
+        while position < len(text):
+            self.budget.spend(1)
+            if not keep:
+                previous = ""
+            keep = False
+            end = self._token(position, previous)
+            if end is not None:
+                position = end
+                continue
+            end = self._reference_text(position)
+            if end is not None:
+                self._add_text(position, end)
+                position = end
+                continue
+            end = self._text_end(position)
+            self._add_text(position, end)
+            if text[end - 1] != "_":
+                previous = text[end - 1] if ord(text[end - 1]) <= 0xFFFF else LONE_SURROGATE
+            keep = True
+            position = end
+
+    def _add_text(self, start: int, end: int) -> None:
+        """A text token, merged into the one before it when that is text too, as marked merges them."""
+        if self.in_text:
+            self.texts[-1] = (self.texts[-1][0], end)
+        else:
+            self.texts.append((start, end))
+        self.in_text = True
+
+    def _token(self, position: int, previous: str) -> int | None:
+        """The end of the token other than text that starts at `position`, as marked tries each in its order."""
+        text = self.text
+        character = text[position]
+        end = self.piece.opaque.get(position)
+        if end is None and character == "\\":
+            escape = INLINE_ESCAPE.match(text, position)
+            end = escape.end() if escape else None
+        if end is None and character == "<":
+            end = self._tag(position)
+        if end is None and character in "![":
+            end = self._link(position)
+        if end is None and character in "*_":
+            end = self._emphasis(position, previous)
+        if end is None and character == "`":
+            end = self._code_span(position)
+        if end is None and character in " \\":
+            hard = INLINE_BREAK.match(text, position)
+            end = hard.end() if hard else None
+        if end is None and character == "<":
+            autolink = AUTOLINK.match(text, position)
+            end = autolink.end() if autolink else None
+        if end is not None:
+            self.in_text = False
+        return end
+
+    def _find(self, needle: str, start: int) -> int:
+        """Where `needle` first occurs at or after `start`, or -1, each search reused while later starts reach it."""
+        known = self.found.get(needle)
+        if known is not None and known[0] <= start and (known[1] == -1 or start <= known[1]):
+            return known[1]
+        if needle == "href stop":
+            stop = HREF_STOP.search(self.text, start)
+            at = stop.start() if stop else len(self.text)
+        else:
+            at = self.text.find(needle, start)
+        self.budget.spend((at if at != -1 else len(self.text)) - start + 1)
+        self.found[needle] = (start, at)
+        return at
+
+    def _last_parenthesis(self, start: int, stop: int) -> int:
+        """The last ) at or after `start` and before `stop`, or -1, each search reused for later starts."""
+        known = self.parentheses.get(stop)
+        if known is None or known[0] > start:
+            known = (start, self.text.rfind(")", start, stop))
+            self.budget.spend(stop - start + 1)
+            self.parentheses[stop] = known
+        return known[1] if known[1] >= start else -1
+
+    def _tag(self, position: int) -> int | None:
+        text = self.text
+        if text.startswith("<!--", position):
+            if text.startswith("->", position + 4):
+                return position + 6
+            if text.startswith(">", position + 4):
+                return position + 5
+            close = self._find("-->", position + 4)
+            return close + 3 if close != -1 else None
+        if text.startswith("<?", position):
+            close = self._find("?>", position + 2)
+            return close + 2 if close != -1 else None
+        if text.startswith("<![CDATA[", position):
+            close = self._find("]]>", position + 9)
+            return close + 3 if close != -1 else None
+        declaration = TAG_DECLARATION.match(text, position)
+        if declaration:
+            close = self._find(">", declaration.end())
+            return close + 1 if close != -1 else None
+        tag = TAG_CLOSING.match(text, position) or TAG_OPEN.match(text, position)
+        return tag.end() if tag else None
+
+    def _link_end(self, head: re.Match[str]) -> tuple[int, str] | None:
+        """Where the inline link `head` starts ends, and its destination, trying each place its destination may end in
+        the order marked's expression backtracks through them: an angle-bracketed one, the run up to whitespace or a
+        control character, the last ) in that run, and, after whitespace, an empty one."""
+        text = self.text
+        start = head.end()
+        candidates: list[tuple[int, int]] = []
+        angle = LINK_ANGLE.match(text, start)
+        if angle:
+            candidates.append((start, angle.end()))
+        stop = self._find("href stop", start)
+        candidates.append((start, stop))
+        parenthesis = self._last_parenthesis(start, stop)
+        if parenthesis != -1:
+            candidates.append((start, parenthesis))
+        if start > head.start(1) + len(head.group(1)) + 2:
+            candidates.append((start - 1, start - 1))
+        for href_start, href_end in candidates:
+            tail = LINK_TAIL.match(text, href_end)
+            if tail:
+                self.budget.spend(tail.end() - href_end + 1)
+                return tail.end(), text[href_start:href_end]
+        return None
+
+    def _link(self, position: int) -> int | None:
+        head = LINK_HEAD.match(self.text, position)
+        found = self._link_end(head) if head else None
+        if head is None or found is None:
+            return self._reference(position)
+        end, href = found
+        self.budget.spend(end - position)
+        raw, label = self.text[position:end], head.group(1)
+        trimmed = JS_SPACE_END.sub("", JS_SPACE_START.sub("", href))
+        if trimmed.startswith("<"):
+            if not trimmed.endswith(">") or (len(trimmed) - len(trimmed[:-1].rstrip("\\"))) % 2 == 0:
+                return self._reference(position)
+        else:
+            closing = _closing_parenthesis(href)
+            if closing > -1:
+                start = 5 if raw.startswith("!") else 4
+                raw = JS_SPACE_END.sub("", raw[: start + len(label) + closing])
+        self.inner.append(self._label_piece(head.start(1), label))
+        return position + len(raw)
+
+    def _reference(self, position: int) -> int | None:
+        """The end of a reference link to a defined label at `position`; a reference to an undefined one is text."""
+        if not self.links:
+            return None
+        reference = REFERENCE_LINK.match(self.text, position) or SHORT_LINK.match(self.text, position)
+        if reference is None:
+            return None
+        names = reference.groups()
+        name = names[1] if len(names) > 1 and names[1] else names[0]
+        if JS_SPACE_RUN.sub(" ", name).lower() not in self.links:
+            return None
+        self.inner.append(self._label_piece(reference.start(1), reference.group(1)))
+        return reference.end()
+
+    def _reference_text(self, position: int) -> int | None:
+        """The end of the one character a reference to an undefined label leaves as text, or None."""
+        if self.text[position] not in "![":
+            return None
+        if REFERENCE_LINK.match(self.text, position) or SHORT_LINK.match(self.text, position):
+            return position + 1
+        return None
+
+    def _label_piece(self, start: int, label: str) -> _Piece:
+        """A link's text as marked lexes it, each escaped bracket read unescaped, its columns kept."""
+        columns = self.piece.columns
+        kept: list[int] = []
+        index = 0
+        while index < len(label):
+            if label[index] == "\\" and label[index + 1 : index + 2] in ("[", "]"):
+                index += 1
+            kept.append(index)
+            index += 1
+        text = "".join(label[at] for at in kept)
+        where = {start + at: new for new, at in enumerate(kept)}
+        opaque = {
+            where[begin]: where.get(end, len(text))
+            for begin, end in self.piece.opaque.items()
+            if begin in where and end <= start + len(label)
+        }
+        return _Piece(text, [columns[start + at] for at in kept], opaque)
+
+    def _emphasis(self, position: int, previous: str) -> int | None:
+        text = self.text
+        character = text[position]
+        if self.run[0] <= position < self.run[1]:
+            run_end = self.run[1]
+        else:
+            run_end = position
+            while run_end < len(text) and text[run_end] == character:
+                run_end += 1
+            self.budget.spend(run_end - position)
+            self.run = (position, run_end)
+        if run_end == len(text) or _class_of(text[run_end]) == SPACE_CLASS:
+            return None
+        after = _class_of(text[run_end])
+        if character == "_" and after == OTHER_CLASS and previous and unicodedata.category(previous)[0] in "LN":
+            return None
+        if after == PUNCTUATION_CLASS and previous and (previous in "*_" or _class_of(previous) == OTHER_CLASS):
+            return None
+        closer = self._closer(character, run_end, run_end - position)
+        if closer is None:
+            return None
+        end, size = closer
+        self.inner.append(self._slice(position + size, end - size))
+        return end
+
+    def _closer(self, character: str, start: int, opening: int) -> tuple[int, int] | None:
+        """Where the emphasis a run of `opening` delimiters ending at `start` opens ends, and how many delimiters wrap
+        its text on each side, by marked's search for a closing run in the mask."""
+        runs = self.runs[character]
+        skip = (ORPHAN_STAR if character == "*" else ORPHAN_UNDERSCORE).match(self.mask, start)
+        first = max(start, skip.end()) if skip else start
+        index = bisect_right(runs.starts, first)
+        total, middle = opening, 0
+        while index < len(runs.starts):
+            self.budget.spend(1)
+            if total > runs.closable[index]:
+                return None
+            length, kind = runs.lengths[index], runs.kinds[index]
+            index += 1
+            if kind == LEFT_RUN:
+                total += length
+                continue
+            if kind == BOTH_RUN and opening % 3 and not (opening + length) % 3:
+                middle += length
+                continue
+            total -= length
+            if total > 0:
+                continue
+            closing = min(length, length + total + middle)
+            end = runs.starts[index - 1] + closing
+            return end, 1 if min(opening, closing) % 2 else 2
+        return None
+
+    def _slice(self, start: int, end: int) -> _Piece:
+        opaque = {begin - start: stop - start for begin, stop in self.piece.opaque.items() if start <= begin < end}
+        return _Piece(self.text[start:end], self.piece.columns[start:end], opaque)
+
+    def _code_span(self, position: int) -> int | None:
+        run = BACKTICK_RUN.match(self.text, position)
+        if run is None:
+            return None
+        length = run.end() - position
+        starts = self.backticks.get(length, [])
+        index = bisect_right(starts, position + length)
+        self.budget.spend(1)
+        return starts[index] + length if index < len(starts) else None
+
+    def _text_end(self, position: int) -> int:
+        text = self.text
+        first = BACKTICK_RUN.match(text, position)
+        after = first.end() if first else position + 1
+        if SPACES_BEFORE_BREAK.match(text, after):
+            return after
+        stop = TEXT_STOP.search(text, after)
+        end = stop.start() if stop else len(text)
+        index = bisect_right(self.opaque_starts, position)
+        if index < len(self.opaque_starts):
+            end = min(end, max(after, self.opaque_starts[index]))
+        self.budget.spend(end - position)
+        return end
+
+
+def _closing_parenthesis(href: str) -> int:
+    """marked's findClosingBracket for parentheses: the index of the first unbalanced ), or -1."""
+    if ")" not in href:
+        return -1
+    level = 0
+    index = 0
+    while index < len(href):
+        if href[index] == "\\":
+            index += 1
+        elif href[index] == "(":
+            level += 1
+        elif href[index] == ")":
+            level -= 1
+            if level < 0:
+                return index
+        index += 1
+    return -1
+
+
+def _mask(text: str, links: frozenset[str]) -> str:
+    """marked's mask of a call's source: defined reference links, then inline links, code between single backticks,
+    and anything between < and >, each as [aa…], then escaped punctuation as ++."""
+    masked = text
+    if links:
+        references = [
+            reference.span()
+            for reference in REFERENCE_SEARCH.finditer(masked)
+            if reference.group()[reference.group().rfind("[") + 1 : -1] in links
+        ]
+        masked = _covered(masked, references)
+    masked = _covered(masked, [skipped.span() for skipped in BLOCK_SKIP.finditer(masked)])
+    pieces: list[str] = []
+    index = 0
+    while (at := masked.find("\\", index)) != -1:
+        if at + 1 < len(masked) and _class_of(masked[at + 1]) == PUNCTUATION_CLASS:
+            pieces.append(masked[index:at] + "++")
+            index = at + 2
+        else:
+            pieces.append(masked[index : at + 1])
+            index = at + 1
+    return "".join(pieces) + masked[index:]
+
+
+def _covered(text: str, spans: list[tuple[int, int]]) -> str:
+    """`text` with each span, the spans in order and apart, written as [aa…], keeping its length."""
+    pieces: list[str] = []
+    index = 0
+    for start, end in spans:
+        pieces.append(text[index:start])
+        pieces.append("[" + "a" * (end - start - 2) + "]" if end - start > 1 else "a")
+        index = end
+    pieces.append(text[index:])
+    return "".join(pieces)
+
+
+def _delimiter_runs(mask: str, character: str) -> _DelimiterRuns:
+    """Each run of `character` in the mask that closes, opens, or may do either, as marked's closing search reads it by
+    the characters on either side: a run after whitespace or before whitespace or the end, but not both, or between
+    punctuation, or, for *, between other characters."""
+    starts: list[int] = []
+    lengths: list[int] = []
+    kinds: list[int] = []
+    for run in re.finditer(re.escape(character) + "+", mask):
+        if run.start() == 0:
+            continue
+        before = _class_of(mask[run.start() - 1])
+        after = _class_of(mask[run.end()] if run.end() < len(mask) else "")
+        kind = _run_kind(before, after, character)
+        if kind:
+            starts.append(run.start())
+            lengths.append(run.end() - run.start())
+            kinds.append(kind)
+    closable = [0] * (len(starts) + 1)
+    for index in range(len(starts) - 1, -1, -1):
+        closable[index] = closable[index + 1] + (lengths[index] if kinds[index] != LEFT_RUN else 0)
+    return _DelimiterRuns(starts, lengths, kinds, closable)
+
+
+def _run_kind(before: int, after: int, character: str) -> int:
+    if before == PUNCTUATION_CLASS and after == SPACE_CLASS:
+        return RIGHT_RUN
+    if before == OTHER_CLASS and after != OTHER_CLASS:
+        return RIGHT_RUN
+    if before != OTHER_CLASS and after == OTHER_CLASS:
+        return LEFT_RUN
+    if before == SPACE_CLASS and after == PUNCTUATION_CLASS:
+        return LEFT_RUN
+    if before == PUNCTUATION_CLASS and after == PUNCTUATION_CLASS:
+        return BOTH_RUN
+    if before == OTHER_CLASS and after == OTHER_CLASS and character == "*":
+        return BOTH_RUN
+    return 0
+
+
 @dataclass(frozen=True)
 class ClaudeImports:
     """The @path imports a CLAUDE.md file holds, in order: those that load; those inside HTML the memory page does not
-    say Claude Code reads an import from, an HTML block other than a comment's or a comment within a line; and those
-    on a line read as code where Claude Code's lexer may read text (`_unsure_code`)."""
+    say Claude Code reads an import from, an HTML block other than a comment's or a comment within a line; those
+    on a line read as code where Claude Code's lexer may read text (`_unsure_code`); and each path an import may load
+    as where the readings of the Markdown around it disagree (`_merged_imports`)."""
 
     loaded: list[str]
     in_html: list[str]
     in_unsure_code: list[str] = field(default_factory=list)
-    in_unsure_emphasis: list[str] = field(default_factory=list)
+    in_unsure_markup: list[str] = field(default_factory=list)
 
 
 def claude_imports(text: str) -> list[str]:
@@ -3683,21 +4184,23 @@ def claude_imports(text: str) -> list[str]:
 
 def read_claude_imports(text: str) -> ClaudeImports:
     """The @path imports in a CLAUDE.md file, in order, skipping code blocks, code spans, and block-level HTML comments
-    as Claude Code does, and setting apart those inside other HTML and those on code lines Claude Code's lexer may read
-    as text (`_unsure_code`). markdown_sections reads the code blocks, fenced or indented, those a blockquote or list
-    item holds included, and the code spans, as CommonMark reads them, each line's and, since a span may cross a line
-    break, each paragraph's (`_paragraphs`), an import either reading finds being named; hidden_comments reads the
+    as Claude Code does, and setting apart those inside other HTML, those on code lines Claude Code's lexer may read
+    as text (`_unsure_code`), and those whose readings disagree. markdown_sections reads the code blocks, fenced or
+    indented, those a blockquote or list item holds included, as CommonMark reads them; hidden_comments reads the
     comments, which `_html_comments` sorts into block-level and inline ones; and `_html_block_lines` reads the other
-    HTML blocks, each read before the code blocks (`_html_and_code`). A line a list item holds is also read raw, as
-    Claude Code reads a list item's text token, its code spans and markup included (`_raw_lines`)."""
+    HTML blocks, each read before the code blocks (`_html_and_code`). The inline lexer reads each line on its own and,
+    since emphasis and a code span may cross a line break inside a paragraph, each run of lines `_paragraphs` gives,
+    with the blockquote and list item markers that hold a line blanked, and again with the file's reference link
+    labels defined when it holds any (`_readings`). A line a comment ends on is also read raw, as Claude Code reads
+    the rest of a block-level comment's line. An import is placed where every reading that finds it gives the same
+    path, and named as unknown otherwise (`_merged_imports`). A line a list item holds is also read raw, as Claude
+    Code reads a list item's text token, its code spans and markup included (`_raw_lines`)."""
     lines = text_lines(text)
     joined = "\n".join(lines)
     comments = hidden_spans(joined)
     code, html, block_comments, inline_comments = _html_and_code(lines, comments)
     delimiters, insides = _comment_parts(joined, inline_comments)
     uncommented = _blanked(joined, comments).split("\n")
-    # Where * emphasis is read, a comment is its own token, which flanks a run as punctuation does.
-    flagged = _blanked(joined, comments, SPAN_MARK).split("\n")
     in_html_text = _blanked(joined, block_comments + delimiters).split("\n")
     comment_text = _blanked(joined, _between(insides, len(joined))).split("\n")
     unsure = _unsure_code(lines, code, ends_open=text[-1:] not in ("\n", "\r"))
@@ -3705,54 +4208,143 @@ def read_claude_imports(text: str) -> ClaudeImports:
     starts = line_starts(joined)
     html_ends = {index for index in html if index + 1 not in html}
     html_ends |= {line_index(starts, end - 1) for _, end in block_comments}
-    # Claude Code reads the text after a block-level comment's --> as the HTML block's raw text, its markup kept, and
-    # may read as block-level a comment the audit reads within a line, as after a heading or a list item's line, so no
-    # * emphasis is placed on the line any comment ends on (`_import_paths`).
-    comment_ends = {line_index(starts, end - 1) for _, end in comments}
     raw = _raw_lines(lines, code | html | headings, html | headings, html_ends)
-    # A code span may cross a line break inside its paragraph, so the spans are also read across the lines of each
-    # run `_paragraphs` gives, joined by a space, which keeps every column; an import any reading finds is named.
-    across: list[dict[int, tuple[str, str]]] = []
-    for runs in _paragraphs(lines, code | html, headings, unsure):
-        reading: dict[int, tuple[str, str]] = {}
-        for first, last in runs:
-            run, flagged_run = " ".join(uncommented[first : last + 1]), " ".join(flagged[first : last + 1])
-            masked, marked = without_code_spans(run, " "), without_code_spans(flagged_run, SPAN_MARK)
-            position = 0
-            for index in range(first, last + 1):
-                end = position + len(uncommented[index])
-                reading[index] = (masked[position:end], marked[position:end])
-                position = end + 1
-        across.append(reading)
+    readings = _readings(
+        lines, _blanked(joined, block_comments), inline_comments, _paragraphs(lines, code | html, headings, unsure)
+    )
+    # Claude Code reads the rest of a block-level comment's last line raw, as the HTML token's, and the audit may read
+    # a comment as within a line that it reads as block-level, so on the line any comment ends on that raw reading is
+    # complete: where it finds no import, one another reading places there is named as unknown.
+    for _, end in comments:
+        index = line_index(starts, end - 1)
+        readings[index].append(replace(_raw_reading(uncommented[index]), complete=True))
     loaded: list[str] = []
     in_html: list[str] = []
     in_unsure_code: list[str] = []
-    in_unsure_emphasis: list[str] = []
+    in_unsure_markup: list[str] = []
     for index, line in enumerate(uncommented):
-        held = len(_container_prefix(lines[index]))
         # An HTML block's lines are its own, so a fence-like line it holds is no fence.
         if index in html:
-            in_html.extend(_all_imports(in_html_text[index], held))
+            in_html.extend(_all_imports(in_html_text[index]))
             continue
-        # A code span is its own token, so the text on either side of it stays apart, as a blank keeps it.
-        star = index not in comment_ends
-        readings = _line_imports(
-            without_code_spans(line, " "), held, without_code_spans(flagged[index], SPAN_MARK), place_star=star
-        )
-        for reading in across:
-            if index in reading:
-                readings += _line_imports(reading[index][0], held, reading[index][1], place_star=star)
-        found, unplaced = _merged_imports(readings)
+        placed, unsettled = _merged_imports(readings[index])
         if index in raw or index in unsure:
-            found += _added(found, _raw_imports(line))
+            placed += _added(placed + unsettled, _raw_imports(line))
         if index in code:
             if index in unsure:
-                in_unsure_code.extend(found + _added(found, unplaced))
+                in_unsure_code.extend(placed + unsettled)
             continue
-        loaded.extend(found)
-        in_unsure_emphasis.extend(unplaced)
-        in_html.extend(_all_imports(comment_text[index], held))
-    return ClaudeImports(loaded, in_html, in_unsure_code, in_unsure_emphasis)
+        loaded.extend(placed)
+        in_unsure_markup.extend(unsettled)
+        in_html.extend(_all_imports(comment_text[index]))
+    return ClaudeImports(loaded, in_html, in_unsure_code, in_unsure_markup)
+
+
+@dataclass
+class _Reading:
+    """The imports one reading of a line finds, by the column of each @: each path it places, and the paths it may load
+    as where the reading cannot settle it. A complete reading's finding no import at a column disagrees with a
+    reading that finds one there; another reading's only leaves it to the readings that do."""
+
+    placed: dict[int, str] = field(default_factory=dict)
+    unsure: dict[int, list[str]] = field(default_factory=dict)
+    complete: bool = False
+
+
+def _readings(
+    lines: list[str], prose: str, inline_comments: list[tuple[int, int]], paragraphs: list[list[tuple[int, int]]]
+) -> list[list[_Reading]]:
+    """Each line's readings by the inline lexer: the line alone, and each run of lines holding it that `paragraphs`
+    gives, each read with no reference link label defined and, when the file defines any, with its labels defined.
+    `prose` is the file's text, its lines joined, with its block-level comments blanked; a comment within a line is
+    read as one HTML token, cut at the unit's ends."""
+    starts = line_starts(prose)
+    labels = _defined_labels(lines)
+    label_sets: list[frozenset[str]] = [frozenset(), labels] if labels else [frozenset()]
+    runs = {(index, index) for index in range(len(lines))}
+    runs |= {run for reading in paragraphs for run in reading}
+    found: list[list[_Reading]] = [[] for _ in lines]
+    for first, last in sorted(runs):
+        begin, end = starts[first], starts[last] + len(lines[last])
+        unit = "\n".join(
+            " " * len(_container_prefix(lines[index]))
+            + prose[starts[index] + len(_container_prefix(lines[index])) : starts[index] + len(lines[index])]
+            for index in range(first, last + 1)
+        )
+        opaque = {
+            max(start, begin) - begin: min(stop, end) - begin
+            for start, stop in inline_comments
+            if start < end and stop > begin
+        }
+        for labels_defined in label_sets:
+            reading = _inline_imports(unit, opaque, labels_defined)
+            by_line = [_Reading() for _ in range(first, last + 1)]
+            for column, path in reading.placed.items():
+                index = line_index(starts, begin + column)
+                by_line[index - first].placed[begin + column - starts[index]] = path
+            for column, paths in reading.unsure.items():
+                index = line_index(starts, begin + column)
+                by_line[index - first].unsure[begin + column - starts[index]] = paths
+            for index, line_reading in enumerate(by_line, start=first):
+                found[index].append(line_reading)
+    return found
+
+
+def _defined_labels(lines: list[str]) -> frozenset[str]:
+    """The reference link labels the lines define, as marked keys them: whitespace runs as one space, lowercased. A
+    line read as a definition that is none, as in a code block, only adds a reading."""
+    labels = set()
+    for line in lines:
+        label = DEFINITION_LABEL.match(line, len(_container_prefix(line)))
+        if label:
+            labels.add(JS_SPACE_RUN.sub(" ", label.group(1)).lower())
+    return frozenset(labels)
+
+
+def _inline_imports(text: str, opaque: dict[int, int], labels: frozenset[str]) -> _Reading:
+    """The imports Claude Code's lexer finds in a unit's inline text, by the column of each @, `opaque` holding the
+    spans read as an HTML token by where each starts. Past its budget of work, or where a backslash stands before
+    punctuation beyond U+FFFF, which JavaScript's mask shortens, every @ is unsure (`_unsure_reading`)."""
+    if "@" not in text:
+        return _Reading()
+    if any(_class_of(escaped) == PUNCTUATION_CLASS for escaped in ASTRAL_ESCAPE.findall(text)):
+        return _unsure_reading(text)
+    budget = _Budget(WORK_PER_CHARACTER * len(text) + WORK_ALLOWANCE)
+    queue = [_Piece(text, list(range(len(text))), dict(opaque))]
+    reading = _Reading()
+    try:
+        while queue:
+            lexer = _InlineLexer(queue.pop(), labels, budget)
+            lexer.lex()
+            queue.extend(lexer.inner)
+            for start, end in lexer.texts:
+                for match in RAW_IMPORT.finditer(lexer.text[start:end]):
+                    if path := _import_path(match.group(1)):
+                        reading.placed[lexer.piece.columns[start + match.start()]] = path
+    except _OverBudget:
+        return _unsure_reading(text)
+    return reading
+
+
+def _unsure_reading(text: str) -> _Reading:
+    """Every @ after no letter or digit, each with the paths it may load as: cut before each of the first UNSURE_CUTS
+    characters that may end its token, and not cut."""
+    reading = _Reading()
+    for match in ANY_IMPORT.finditer(text):
+        written = match.group(1)
+        markup = (index for index, character in enumerate(written) if character in MARKUP_CHARACTERS)
+        cuts = list(islice(markup, UNSURE_CUTS))
+        paths = [path for cut in (*cuts, len(written)) if (path := _import_path(written[:cut]))]
+        if paths:
+            reading.unsure[match.start()] = list(dict.fromkeys(paths))
+    return reading
+
+
+def _raw_reading(line: str) -> _Reading:
+    """A line's imports read raw, as one text token."""
+    return _Reading(
+        {match.start(): path for match in RAW_IMPORT.finditer(line) if (path := _import_path(match.group(1)))}
+    )
 
 
 def _added(found: list[str], more: list[str]) -> list[str]:
@@ -4022,45 +4614,34 @@ def _runs(indexes: set[int]) -> list[tuple[int, int]]:
     return runs
 
 
-def _line_imports(
-    prose: str, held: int, marked: str | None = None, *, place_star: bool = True
-) -> list[tuple[int, list[str], bool]]:
-    """Each import a line's prose holds, in order, as the column of its @, the paths Claude Code may load for it, and
-    whether this reading places the one it loads (`_import_paths`, which places no path holding a * unless
-    `place_star`). The line's first `held` characters are the blockquote and list item markers that hold it
-    (`_container_prefix`). `marked` is the prose with each code span and comment blanked with SPAN_MARK rather than a
-    space, which * emphasis is read on, as `prose` when it blanks none."""
-    imports: list[tuple[int, list[str], bool]] = []
-    for match in CLAUDE_IMPORT.finditer(prose):
-        flanks = (prose if marked is None else marked)[held : match.start()]
-        after = prose[match.end() : match.end() + 1]
-        found = _import_paths(prose[: match.start()], held, match.group(1), flanks, after, place_star=place_star)
-        imports.append((match.start(), *found))
-    return imports
+def _merged_imports(readings: list[_Reading]) -> tuple[list[str], list[str]]:
+    """The paths of the imports a line's readings find, merged by the column of each @, in order: those placed, where
+    every reading that finds the import places it and gives one path, and no complete reading finds none there; and
+    every path the others may load as."""
+    placed: list[str] = []
+    unsettled: list[str] = []
+    for column in sorted({column for reading in readings for column in (*reading.placed, *reading.unsure)}):
+        paths: list[str] = []
+        sure = all(column in reading.placed for reading in readings if reading.complete)
+        for reading in readings:
+            if column in reading.placed:
+                paths.append(reading.placed[column])
+            if column in reading.unsure:
+                paths += reading.unsure[column]
+                sure = False
+        paths = list(dict.fromkeys(paths))
+        if sure and len(paths) == 1:
+            placed += paths
+        else:
+            unsettled += paths
+    return placed, unsettled
 
 
-def _merged_imports(readings: list[tuple[int, list[str], bool]]) -> tuple[list[str], list[str]]:
-    """The paths of the imports a line's readings find (`_line_imports`), each import's readings merged by the column of
-    its @: those of the imports every reading places, in order, and apart from them those of an import some reading
-    cannot place, each path any reading gives named."""
-    merged: dict[int, tuple[list[str], bool]] = {}
-    for column, paths, sure in readings:
-        known, placed = merged.get(column, ([], True))
-        merged[column] = (known + _added(known, paths), placed and sure)
-    placed_paths: list[str] = []
-    unplaced_paths: list[str] = []
-    for column in sorted(merged):
-        paths, placed = merged[column]
-        (placed_paths if placed else unplaced_paths).extend(paths)
-    return placed_paths, unplaced_paths
-
-
-def _all_imports(prose: str, held: int) -> list[str]:
-    """The paths of the imports a line's prose holds inside HTML, where whether any loads is unknown anyway, each path
-    an import may load as included, in order (`_line_imports`): HTML other than a comment's may be read as raw text,
-    its markup kept, so no * emphasis is placed there."""
-    placed, unplaced = _merged_imports(_line_imports(prose, held, place_star=False))
-    return placed + _added(placed, unplaced)
+def _all_imports(prose: str) -> list[str]:
+    """Every path an import in a line's prose inside HTML may load as, where whether any loads is unknown anyway, in
+    order: read by the inline lexer and read raw."""
+    placed, unsettled = _merged_imports([_inline_imports(prose, {}, frozenset()), _raw_reading(prose)])
+    return placed + unsettled
 
 
 def _html_and_code(
@@ -4234,128 +4815,11 @@ def _between(spans: list[tuple[int, int]], length: int) -> list[tuple[int, int]]
     return list(zip(bounds[::2], bounds[1::2], strict=True))
 
 
-def _import_paths(
-    before: str, held: int, written: str, flanks: str, after: str, *, place_star: bool = True
-) -> tuple[list[str], bool]:
-    """The paths Claude Code may load for the import written after @, given the line's text before the @, how many of
-    its first characters are the markers that hold the line, `flanks`, the text before the @ past those markers with
-    each code span and comment marked SPAN_MARK, and `after`, the character after what is written, empty at the line's
-    end; and whether this reading places the one it loads. The path ends at the first closer of markup other than *
-    emphasis the line opened before it and left open (`_markup_closers`); markup closes nothing it has not opened, so
-    the path's first character, such as the ~ of ~/, never closes it. A path holding no * is placed. One holding a *
-    is placed only where `place_star` holds and a lone * run opens emphasis before the @ (`_star_opens_before`) that
-    the path's one * run closes (`_star_closes_path`), and ends there. Elsewhere only Claude Code's matching of
-    delimiters places where its text token ends, around the import or inside its path, so the list holds the path
-    ended at each * run in it and the path read on past them all."""
-    cut = _closed_at(written, _markup_closers(before[held:]))
-    runs = list(MARKUP_RUNS["*"][1].finditer(cut.split("#", 1)[0], 1))
-    if not runs:
-        return [path for path in [_import_path(cut)] if path], True
-    follows = written[len(cut) : len(cut) + 1] or after
-    if (
-        place_star
-        and len(runs) == 1
-        and _star_closes_path(cut, runs[0], follows)
-        and _star_opens_before(flanks, len(runs[0].group()))
-    ):
-        return [path for path in [_import_path(cut[: runs[0].start()])] if path], True
-    paths = [_import_path(cut[: run.start()]) for run in runs] + [_import_path(cut)]
-    return list(dict.fromkeys(path for path in paths if path)), False
-
-
-def _closed_at(written: str, closers: list[re.Pattern[str]]) -> str:
-    """What is written after an @, cut at the first of `closers` after its first character."""
-    closed = [found for closer in closers if (found := closer.search(written, 1))]
-    return written[: min(found.start() for found in closed)] if closed else written
-
-
 def _import_path(written: str) -> str | None:
     """The path Claude Code loads for what is written after an @ up to where its text token ends: what follows a # is
     dropped and each escaped space read as a space, or None when it starts as no path Claude Code loads."""
     path = written.split("#", 1)[0].replace("\\ ", " ")
     return path if IMPORT_START.match(path) else None
-
-
-def _star_closes_path(cut: str, run: re.Match[str], follows: str) -> bool:
-    """Whether the * run in a path, `cut`, can close emphasis and cannot open it, as CommonMark's flanking reads it:
-    right-flanking and not left-flanking, `follows` being the character after the path, empty at the line's end."""
-    left, right = _flanking(cut + follows, run.start(), run.end())
-    return right and not left
-
-
-def _star_opens_before(flanks: str, closing: int) -> bool:
-    """Whether `flanks`, a line's text before an import past the markers that hold it, opens * emphasis that a path's
-    * run `closing` long closes, in the two forms this reading places. Each is a single * run with a space or the line's
-    start before it, no other * run on the line but those with a space or the line's edge on each side, which open and
-    close nothing: right before the @ and no longer than the path's, as `x *@c.md*`; or as long as the path's, with
-    text after it and a space before the @, none of that text markup or a token of its own (`WRAPPED_TEXT`), as
-    `**Read @c.md**`. A * a backslash escapes is text."""
-    runs: list[tuple[int, int]] = []
-    for run in MARKUP_RUNS["*"][0].finditer(flanks):
-        start = run.start() + _escaped_first(flanks, run.start())
-        if start < run.end() and _flanking(flanks, start, run.end()) != (False, False):
-            runs.append((start, run.end()))
-    if len(runs) != 1 or not (runs[0][0] == 0 or _js_space(flanks[runs[0][0] - 1])):
-        return False
-    start, end = runs[0]
-    if end == len(flanks):
-        return end - start <= closing
-    return end - start == closing and _js_space(flanks[-1]) and WRAPPED_TEXT.fullmatch(flanks[end:]) is not None
-
-
-def _escaped_first(text: str, start: int) -> int:
-    """1 when an odd count of backslashes stands right before `start` in `text`, escaping its character, else 0."""
-    return (start - len(text[:start].rstrip("\\"))) % 2
-
-
-def _flanking(text: str, start: int, end: int) -> tuple[bool, bool]:
-    """Whether the delimiter run from `start` to `end` of `text` is left-flanking and whether it is right-flanking, as
-    CommonMark reads them: the line's edge before it counts as whitespace, and the end of `text`, where an import's @
-    follows, as punctuation, as does each Unicode punctuation or symbol character (`_punctuation`). Whitespace is what
-    JavaScript's \\s matches (JS_SPACE), as Claude Code's lexer reads it."""
-    before = text[start - 1] if start else " "
-    after = text[end] if end < len(text) else "@"
-    left = not _js_space(after) and (not _punctuation(after) or _js_space(before) or _punctuation(before))
-    right = not _js_space(before) and (not _punctuation(before) or _js_space(after) or _punctuation(after))
-    return left, right
-
-
-def _js_space(char: str) -> bool:
-    """Whether a character is one JavaScript's \\s matches (JS_SPACE), an empty one, the line's end, included."""
-    return not char or JS_SPACE_CHARACTER.fullmatch(char) is not None
-
-
-def _punctuation(char: str) -> bool:
-    """Whether a character is Unicode punctuation or a symbol, which CommonMark counts as punctuation for flanking, or
-    SPAN_MARK, a code span's or a comment's place, a token of its own."""
-    return char == SPAN_MARK or unicodedata.category(char)[0] in "PS"
-
-
-def _markup_closers(before: str) -> list[re.Pattern[str]]:
-    """The closer of each piece of inline markup other than * emphasis that `before`, a line's text before an import
-    past the markers that hold the line, opens and leaves open: an odd count of `_` or `~` runs (MARKUP_RUNS), a [
-    with no ]( after it, which link text closes at its ](, and more inline HTML tags opened than closed, which a
-    closing tag's </ closes."""
-    closers = [
-        closer
-        for char, (opener, closer) in MARKUP_RUNS.items()
-        if char != "*" and sum(1 for run in opener.finditer(before) if char != "_" or not _inside_word(before, run)) % 2
-    ]
-    if before.rfind("[") > before.rfind("]("):
-        closers.append(LINK_TEXT_CLOSER)
-    if len(HTML_OPEN_TAG.findall(before)) > len(HTML_CLOSE_TAG.findall(before)):
-        closers.append(HTML_TAG_CLOSER)
-    return closers
-
-
-def _inside_word(text: str, run: re.Match[str]) -> bool:
-    """Whether a run lies between two letters or digits of `text`."""
-    return bool(
-        run.start() > 0
-        and run.end() < len(text)
-        and LETTER_OR_DIGIT.match(text[run.start() - 1])
-        and LETTER_OR_DIGIT.match(text[run.end()])
-    )
 
 
 def _as_written(path: str) -> str:
@@ -4393,6 +4857,19 @@ def _claude_memory(root: Path) -> list[Finding]:
                     "code span to keep it literal",
                 )
             )
+        if read.in_unsure_markup:
+            findings.append(
+                Finding(
+                    "INFO",
+                    "claude-memory",
+                    rel,
+                    message=f"Holds {', '.join(_as_written(name) for name in read.in_unsure_markup)}, the paths an "
+                    "import may load as where the audit's readings of the Markdown around it disagree, as with "
+                    "emphasis that runs across lines, a bracket that may be a reference link, text after a comment's "
+                    "-->, or markup nested too deep to read, so whether each loads is unknown and it was not examined; "
+                    "write the import apart from *, _, [, and HTML to import it",
+                )
+            )
         if read.in_unsure_code:
             findings.append(
                 Finding(
@@ -4403,18 +4880,6 @@ def _claude_memory(root: Path) -> list[Finding]:
                     "code where Claude Code's lexer may read text, as a blockquote, a tab before a line's text, a list "
                     "marker alone, or a last line no line break ends stands in or beside its code block, so whether "
                     "each loads is unknown and it was not examined; move it out of the code block to import it",
-                )
-            )
-        if read.in_unsure_emphasis:
-            findings.append(
-                Finding(
-                    "INFO",
-                    "claude-memory",
-                    rel,
-                    message=f"Holds {', '.join(_as_written(name) for name in read.in_unsure_emphasis)}, the paths "
-                    "an import holding a * may load as where the audit does not place the * emphasis around or inside "
-                    "it, as in *a* @x.md* or @x.md*y*, so whether each loads is unknown and it was not examined; "
-                    "write the path without a * to import it",
                 )
             )
         if imports:
