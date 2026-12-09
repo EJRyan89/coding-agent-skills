@@ -5,10 +5,12 @@ Each policy fails on a violating input and passes on a conforming one.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import override
 from unittest import mock
 
 import pytest
@@ -512,3 +514,119 @@ class ClosingLinePolicyCheck(unittest.TestCase):
 
     def test_without_a_body_nothing_is_judged(self) -> None:
         self.check(PullRequest(None, None))
+
+
+READER_EXPLAINED = "Closes #1\n\n- Reader output `alpha.read`: the reader now reads a tab as YAML does.\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Reader output `alpha.read`: why",
+        "- Reader output `alpha.read`: why",
+        "  * Reader output `alpha.read`:   why it is right",
+        "1. Reader output `alpha.read`: why",
+    ],
+)
+def test_a_changed_record_explained_on_a_line_or_list_item_of_its_own_passes(line: str) -> None:
+    assert pull_request_body.reader_output_problems(f"Closes #1\n\n{line}\n", ["alpha.read"]) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Closes #1\n\nWhy.\n",
+        "Closes #1\n\nReader output `alpha.read`:\n",
+        "Closes #1\n\nReader output `alpha.read`:   \n",
+        "Closes #1\n\nReader output `beta.read`: why\n",
+        "Closes #1\n\n<!-- Reader output `alpha.read`: why -->\n",
+        "Closes #1\n\nSee Reader output `alpha.read`: why\n",
+    ],
+)
+def test_a_changed_record_with_no_reason_of_its_own_fails_naming_it(text: str) -> None:
+    assert pull_request_body.reader_output_problems(text, ["alpha.read"]) == [
+        "the pull request changes tests/fixtures/reader-outputs/alpha.read.txt, the record of alpha.read's output, and "
+        "its body has no line `Reader output `alpha.read`: <why each move is right>`; say why each output it moves is "
+        "right (tools/reader_outputs.py)"
+    ]
+
+
+def test_no_changed_record_owes_no_line() -> None:
+    assert pull_request_body.reader_output_problems("Closes #1\n", []) == []
+
+
+class ChangedRecords(unittest.TestCase):
+    """A throwaway repository whose main holds a record, and a branch off it."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name) / "repository with spaces"
+        self.root.mkdir()
+        self.run_git("init", "-q", "-b", "main")
+        self.commit({"tests/fixtures/reader-outputs/alpha.read.txt": "a\n", "other.txt": "o\n"})
+        self.run_git("update-ref", "refs/remotes/origin/main", "refs/heads/main")
+        self.run_git("checkout", "-q", "-b", "feat/branch")
+
+    def run_git(self, *arguments: str) -> None:
+        subprocess.run(["git", "-C", str(self.root), *arguments], check=True, capture_output=True)
+
+    def commit(self, files: dict[str, str | None]) -> None:
+        for name, text in files.items():
+            path = self.root / name
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(text.encode())
+        self.run_git("add", "-A")
+        self.run_git("commit", "-q", "--allow-empty", "-m", "change")
+
+    def test_each_record_added_changed_or_removed_is_named_and_nothing_else(self) -> None:
+        self.assertEqual([], pull_request_body.changed_records(self.root))
+        self.commit(
+            {
+                "tests/fixtures/reader-outputs/alpha.read.txt": None,
+                "tests/fixtures/reader-outputs/beta.read.txt": "b\n",
+                "tests/fixtures/reader-outputs/forms/beta.read.json": "{}\n",
+                "tests/fixtures/reader-outputs/notes.md": "n\n",
+                "other.txt": "changed\n",
+            }
+        )
+        self.assertEqual(["alpha.read", "beta.read"], pull_request_body.changed_records(self.root))
+
+    def test_main_moving_on_after_the_branch_is_no_change_of_the_branchs(self) -> None:
+        self.run_git("checkout", "-q", "main")
+        self.commit({"tests/fixtures/reader-outputs/alpha.read.txt": "moved on main\n"})
+        self.run_git("update-ref", "refs/remotes/origin/main", "refs/heads/main")
+        self.run_git("checkout", "-q", "feat/branch")
+        self.assertEqual([], pull_request_body.changed_records(self.root))
+
+    def test_a_missing_main_raises_never_reads_as_no_change(self) -> None:
+        self.run_git("update-ref", "-d", "refs/remotes/origin/main")
+        with self.assertRaises(ReleaseNotesError):
+            pull_request_body.changed_records(self.root)
+
+
+class ReaderOutputPolicyCheck(unittest.TestCase):
+    def check(self, pull_request: PullRequest) -> None:
+        pull_request_body.PullRequestBodyPolicies(
+            "test_the_body_explains_each_reader_output_record_the_pull_request_changes", pull_request
+        ).test_the_body_explains_each_reader_output_record_the_pull_request_changes()
+
+    def test_a_changed_record_fails_until_the_body_explains_it_and_without_a_body_nothing_is_judged(self) -> None:
+        changed = mock.patch.object(pull_request_body, "changed_records", return_value=["alpha.read"])
+        with tempfile.TemporaryDirectory() as folder, changed:
+            with self.assertRaises(AssertionError) as raised:
+                self.check(PullRequest(write(Path(folder), "body.md", TEMPLATE), None))
+            self.assertIn("Reader output `alpha.read`", str(raised.exception))
+            self.check(PullRequest(write(Path(folder), "explained.md", READER_EXPLAINED), None))
+            self.check(PullRequest(None, None))
+
+    def test_changes_git_cannot_read_fail_the_check_never_read_as_none(self) -> None:
+        failing = mock.patch.object(pull_request_body, "changed_records", side_effect=ReleaseNotesError("no git"))
+        with tempfile.TemporaryDirectory() as folder, failing:
+            with self.assertRaises(AssertionError) as raised:
+                self.check(PullRequest(write(Path(folder), "body.md", READER_EXPLAINED), None))
+            self.assertIn("cannot read the branch's changes: no git", str(raised.exception))

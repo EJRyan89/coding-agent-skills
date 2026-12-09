@@ -42,6 +42,9 @@ NOT_READERS: dict[str, str] = {
     "tools.plugin_canary.checks": "reads the PATHS line install wrote with json.dumps in this run",
     "tools.runtime_canary.starts_only_by_user": "reads a SKILL.md or runtime adapter this run deployed from the "
     "checkout into its throwaway home",
+    "tools.reader_outputs.frontmatter_output": "reads a form tools/reader_outputs.py builds itself or the committed "
+    "tests/fixtures/reader-outputs/forms/frontmatter.parse.json holds, to record frontmatter.parse's output on it",
+    "tools.reader_outputs.reproductions": "reads the committed reproductions under tests/fixtures/reader-outputs/forms/",
     "tools.python_diagnostics.probe_problem": "reads the one JSON line the run's own probe process prints, from a "
     "program the run itself passes to the interpreter",
     "tools.runtime_changelogs.frontmatter_terms": "reads the keys of the committed skills/*/SKILL.md and agents/*.md",

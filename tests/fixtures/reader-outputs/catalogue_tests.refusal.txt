@@ -1,0 +1,367 @@
+# What catalogue_tests.refusal returns on each of its forms. Written by python tools/reader_outputs.py --write.
+== TestThing, no base, no __test__, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, no __test__, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, __test__ = True, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, __test__ = True, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, __test__ = False, no constructor
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, __test__ = False, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, __test__: bool = True, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, __test__: bool = True, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, __test__ = 1, no constructor
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, no base, __test__ = 1, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, no __test__, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, no __test__, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, __test__ = True, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, __test__ = True, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, __test__ = False, no constructor
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, __test__ = False, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, __test__: bool = True, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, __test__: bool = True, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, __test__ = 1, no constructor
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, unittest.TestCase, __test__ = 1, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, no __test__, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, no __test__, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, __test__ = True, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, __test__ = True, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, __test__ = False, no constructor
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, __test__ = False, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, __test__: bool = True, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, __test__: bool = True, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, __test__ = 1, no constructor
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a plain base, __test__ = 1, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, no __test__, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, no __test__, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, __test__ = True, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, __test__ = True, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, __test__ = False, no constructor
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, __test__ = False, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, __test__: bool = True, no constructor
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, __test__: bool = True, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, __test__ = 1, no constructor
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== TestThing, a TestCase base, __test__ = 1, __init__
+TestThing.__init__: NO_TEST
+TestThing.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, no __test__, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, no __test__, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, __test__ = True, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, __test__ = True, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, __test__ = False, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, __test__ = False, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, __test__: bool = True, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, __test__: bool = True, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, __test__ = 1, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, no base, __test__ = 1, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, no __test__, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, no __test__, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, __test__ = True, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, __test__ = True, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, __test__ = False, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, __test__ = False, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, __test__: bool = True, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, __test__: bool = True, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, __test__ = 1, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, unittest.TestCase, __test__ = 1, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, no __test__, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, no __test__, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, __test__ = True, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, __test__ = True, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, __test__ = False, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, __test__ = False, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, __test__: bool = True, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, __test__: bool = True, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, __test__ = 1, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a plain base, __test__ = 1, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, no __test__, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, no __test__, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, __test__ = True, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, __test__ = True, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, __test__ = False, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, __test__ = False, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, __test__: bool = True, no constructor
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, __test__: bool = True, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: collected
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, __test__ = 1, no constructor
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== Helper, a TestCase base, __test__ = 1, __init__
+Helper.__init__: NO_TEST
+Helper.test_one: UNCOLLECTED
+test_top: collected
+test_missing: NO_TEST
+== #3546 a test method of a plain class Helper
+Helper.test_guard: UNCOLLECTED
+test_missing: NO_TEST
+== #3611 a class Checks whose __test__ is True
+Checks.test_x: collected
+test_missing: NO_TEST

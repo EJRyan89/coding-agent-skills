@@ -1,0 +1,14 @@
+{
+  "#3730 U+00A0 after a sequence item's indentation": [
+    "---",
+    "key:",
+    "  \u00a0- a",
+    "---"
+  ],
+  "#3730 U+00A0 after a folded line's indentation": [
+    "---",
+    "key: a",
+    "  \u00a0 b",
+    "---"
+  ]
+}
