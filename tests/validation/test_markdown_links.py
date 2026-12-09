@@ -33,7 +33,17 @@ from markdown_links import (
     threat_model_test_problems,
     trust_model_area_problems,
 )
+from test_permission_denial import can_deny_access
 from validation_support import write_fixture_tree
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 
 class MarkdownLinkPolicy(unittest.TestCase):
@@ -668,6 +678,7 @@ class LessonsLedgerPolicy(unittest.TestCase):
                 lessons_ledger_problems(root),
             )
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows reads a file whatever its POSIX mode bits say")
     def test_a_results_file_that_cannot_be_read_is_named_with_the_reason(self) -> None:
         ledger = (
@@ -722,6 +733,7 @@ class LessonsLedgerPolicy(unittest.TestCase):
             problems,
         )
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows reads a file whatever its POSIX mode bits say")
     def test_a_prompt_that_cannot_be_read_is_named_with_the_reason(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

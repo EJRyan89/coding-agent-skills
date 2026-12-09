@@ -39,6 +39,7 @@ import corpus
 import reader_scan
 import readers
 from known_failures import KNOWN_FAILURES, read_known_failures
+from test_permission_denial import can_deny_access
 from text_lines import program_lines
 
 from deployer import discovery
@@ -255,7 +256,7 @@ def _prepared(path: Path) -> None:
             None,
             "accepted a field of another type, which the reader documents neither refusing nor accepting",
         ),
-        *([(_open, corpus.UNREADABLE, None, "raised PermissionError")] if corpus.can_deny_reading() else []),
+        *([(_open, corpus.UNREADABLE, None, "raised PermissionError")] if can_deny_access() else []),
     ],
 )
 def test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_acceptance(

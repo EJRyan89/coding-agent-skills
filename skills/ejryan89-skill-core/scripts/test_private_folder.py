@@ -22,6 +22,16 @@ import private_folder
 from flat_text import flat_text
 from private_folder import UnsafeFolderError, ancestry_refusal, base, ensure, location, parent_refusal, refusal
 from test_link_probe import link_folder
+from test_permission_denial import can_deny_access
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 # The modes and the id the rules are held to, written out rather than read from the module's constants.
 OWNER_ONLY = 0o700
@@ -148,6 +158,7 @@ class RuntimeDirectoryTests(unittest.TestCase):
         ):
             self.assert_not_followed(self.runtime)
 
+    @DENIABLE
     def test_a_directory_of_any_mode_but_0700_is_not_followed(self) -> None:
         for mode in (0o755, 0o750, 0o711, 0o500, 0o770, 0o707, 0o777, 0o1700):
             with self.subTest(mode=oct(mode)):

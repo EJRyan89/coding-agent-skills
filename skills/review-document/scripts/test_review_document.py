@@ -60,6 +60,7 @@ from review_records import (
     write_record_pair,
 )
 from review_runtime import validate_adapter_manifest
+from test_permission_denial import can_deny_access
 from test_review_documents import (
     INSTALL,
     NOT_INSTALLED,
@@ -71,6 +72,15 @@ from test_review_documents import (
     word_document,
 )
 from tree_reader import TreeReader, TreeRefused
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 SCRIPT = Path(review_document.__file__).resolve()
 SKILLS_ROOT = SCRIPT.parents[2]
@@ -248,6 +258,7 @@ def link_directory(target: Path, link: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
+@DENIABLE
 def file_links(recorded: Path, elsewhere: Path) -> dict[str, Path]:
     """Where each symbolic link to a file, made where report's copy goes, leads: to nothing, to a file holding other
     bytes, to one holding the recorded report's own bytes, and to one its owner may not read, none of them a copy
@@ -2446,6 +2457,7 @@ class PullRequestTests(PipelineTestCase):
                 finally:
                     target.unlink()
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows keeps no permission bits but read-only")
     def test_a_listed_runs_file_it_cannot_read_at_the_copys_place_is_named_as_already_there(self) -> None:
         listed, recorded, first, unreported = self.linked_runs()
@@ -2931,6 +2943,7 @@ class OutputTests(DocumentTestCase):
                 finally:
                     target.unlink()
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows keeps no permission bits but read-only")
     def test_a_file_it_cannot_read_at_the_copys_place_is_refused_as_already_there_whatever_it_holds(self) -> None:
         recorded = self.recorded_report()

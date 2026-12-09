@@ -7,7 +7,6 @@ body check that reads it here; these show the reader's own answers.
 from __future__ import annotations
 
 import sys
-import time
 from pathlib import Path
 from unittest import mock
 
@@ -153,12 +152,13 @@ def test_a_body_scale_times_as_long_is_read_in_about_scale_times_the_time(head: 
 
 def test_a_body_with_no_comment_is_read_as_it_is_whatever_its_backtick_runs() -> None:
     # A line of backtick runs once made every body's code-span search take time growing with their square.
-    text = "`" * 32_768 + "a" * 32_728 + "\n\n## Forms considered\n\nText.\n"
-    started = time.perf_counter()
+    def body(backticks: int) -> str:
+        return "`" * backticks + "a" * (backticks - 40) + "\n\n## Forms considered\n\nText.\n"
+
     # The run opens a fence, as GitHub reads a line of backticks whose text after them holds none, so the fence holds
     # the heading.
-    assert forms_section(text) is None
-    assert time.perf_counter() - started < 1.0
+    assert forms_section(body(32_768)) is None
+    assert_time_in_proportion(forms_section, body(32_768 // SCALE), body(32_768), SCALE_BOUND)
 
 
 def test_the_section_ends_at_the_next_second_level_heading() -> None:

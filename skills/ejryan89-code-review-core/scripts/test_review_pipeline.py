@@ -67,6 +67,7 @@ from review_state import load_state
 from test_atomic_file import without_waits
 from test_job_tree import SHORT_LIMIT_SECONDS, SignalledTree, ended
 from test_path_containment import resolving_as_python_312
+from test_permission_denial import can_deny_access
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from test_review_archive import unstatable
 from test_review_documents import (
@@ -78,6 +79,15 @@ from test_review_documents import (
     without_pdftotext,
     word_document,
 )
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 # The command name the skills' scripts write for Python into the commands they hand an agent.
 PYTHON = "python" if sys.platform == "win32" else "python3"
@@ -1687,6 +1697,7 @@ class WaitReviewersTests(PipelineFixture):
 
 
 class UnfinalizedTests(PipelineFixture):
+    @DENIABLE
     def hold(self, run: Path) -> Callable[[], None]:
         """Keep `run` from being removed until the returned function releases it: on Windows by a file held open in
         it, as antivirus or the exiting Copilot CLI host holds one, and elsewhere, where an open file holds nothing, by

@@ -3,8 +3,11 @@ binds the arguments of the commands it binds, held to pwsh's own binder and to w
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import subprocess
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +24,41 @@ from flat_text import REASON_CHARACTERS
 from powershell_commands import UNREAD_WORD, PowerShellUnread
 
 PREFIX = "pwsh could not list the commands: "
+# How long a suite lets pwsh take to read: past any runner's own limit on the suite, so that how fast a loaded runner
+# starts pwsh never decides a test, and a pwsh that never finishes is ended with the suite. The module's own deadline
+# is held by the tests that give a read one of their own, or fake the run.
+UNHURRIED_SECONDS = 3600.0
+
+
+def unhurried() -> contextlib.AbstractContextManager[object]:
+    """The module's read deadline raised to UNHURRIED_SECONDS while the context lasts, for a suite whose test reads
+    through `read` or `listed` with no deadline of its own, as audit-skill's inventory does."""
+    return mock.patch.object(powershell_commands, "READ_SECONDS", UNHURRIED_SECONDS)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def unhurried_reads() -> Iterator[None]:
+    """Every pwsh read the suite makes waits as long as the runner lets the suite run, never the module's deadline."""
+    with unhurried():
+        yield
+
+
+@pytest.mark.parametrize("given", [None, 7.0])
+def test_a_read_waits_the_deadline_it_is_given_or_the_module_s_at_the_call_and_names_it_when_it_runs_out(
+    monkeypatch: pytest.MonkeyPatch, given: float | None
+) -> None:
+    waited: list[float] = []
+
+    def run_out(command: list[str], timeout: float, **_: object) -> Finished:
+        waited.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(powershell_commands, "READ_SECONDS", 7.0)
+    monkeypatch.setattr(powershell_commands, "find_executable", lambda _name: "pwsh")
+    monkeypatch.setattr(powershell_commands, "run_bounded", run_out)
+    with pytest.raises(PowerShellUnread) as raised:
+        powershell_commands.read(["git status"], given)
+    assert (str(raised.value), waited) == ("pwsh did not finish within 7 seconds", [7.0])
 
 
 def unread_reason(finished: Finished) -> str:

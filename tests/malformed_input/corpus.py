@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from test_permission_denial import can_deny_access
+
 # Past the int-to-string limit Python applies to a decimal integer, 4300 digits by default.
 LONG_INTEGER = b"9" * 5000
 # Past the default recursion limit of 1000 frames, and past what the C JSON scanner nests before it refuses.
@@ -62,16 +64,8 @@ def _common(valid: bytes) -> list[Case]:
         Case("nul_bytes", valid + b"\x00\x00", "NUL bytes after a well-formed document"),
         Case(DIRECTORY, DIRECTORY, "a directory in the file's place"),
         Case(LINK, LINK, "a link in the file's place, for a reader that refuses links"),
-        *([Case(UNREADABLE, UNREADABLE, "a file the reader is not allowed to open")] if can_deny_reading() else []),
+        *([Case(UNREADABLE, UNREADABLE, "a file the reader is not allowed to open")] if can_deny_access() else []),
     ]
-
-
-def can_deny_reading() -> bool:
-    """Whether a file can be made unreadable to this process: always on Windows, where a handle that shares nothing
-    holds it, and elsewhere for any user but root, whom no file mode stops, nor a folder's: fault_check.holds reads it
-    for the user alone for the read-only folder fault too, which refuses nothing on Windows, where its platform
-    condition leaves it out instead."""
-    return sys.platform == "win32" or os.geteuid() != 0
 
 
 def _field_paths(value: object, path: tuple[str | int, ...] = ()) -> Iterator[tuple[tuple[str | int, ...], object]]:

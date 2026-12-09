@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -16,6 +16,14 @@ import bash_syntax
 import git_subcommands
 import powershell_commands
 from powershell_commands import UNREAD_WORD
+from test_powershell_commands import unhurried
+
+
+@pytest.fixture(autouse=True, scope="module")
+def unhurried_reads() -> Iterator[None]:
+    """Every pwsh read the suite makes waits as long as the runner lets the suite run, never the module's deadline."""
+    with unhurried():
+        yield
 
 
 def no_powershell(script: str) -> Sequence[Sequence[str]]:

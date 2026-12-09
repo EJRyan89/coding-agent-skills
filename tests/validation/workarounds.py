@@ -8,6 +8,36 @@ module defines under an `if` on the platform.
 Any other skip that must stay states its reason beside the code, in a module-level SKIP_ALLOWED keyed by the qualified
 name of the function or class that holds it, `<module>` for module level; an entry that sanctions nothing fails.
 
+A suite's verdict reads the code under test, never the runner it runs on. The rule reads every suite and each other
+Python module under tests/, the helpers suites import beside them, but the runner, the policies under
+tests/validation, and the fixture trees, through `ast`, resolving each call through the module's imports and aliases
+(CallableResolver):
+- An assertion that compares one clock duration with another fails: an assert statement, or a call whose function's
+  last name starts with `assert`, given two durations or holding a comparison of two. A loaded runner stretches a
+  long timing more than a short one, so a ratio of two wall-clock timings fails there on code that is linear. A
+  duration is the difference of two clock readings (CLOCK_CALLS), a value scaled or moved from one, a least, most, or
+  sum of them, a name, an attribute, or a display item that holds one, and what a function the module defines returns
+  as one; a reading moved by a constant is a deadline, not a duration. The one timer, test_time_in_proportion.py,
+  which times processor time with the collector off and its scaling ratio through assert_time_in_proportion, is not
+  read. Left alone on purpose: a duration held to a fixed bound, as a watchdog that ends a call well inside a limit
+  far longer than the one under test, or a lower bound, which no slower runner breaks, and a polling deadline.
+- A read of the user a module runs as fails (USER_CALLS, and an environment read of USER_VARIABLES): patch the user
+  instead, or leave the case out by test_permission_denial.can_deny_access, the one probe, whose own module is not
+  read. Patching or setting the user is no read.
+- In a suite, a mode that refuses root nothing on Linux and macOS (refuses_only_another_user: a read cleared, or a
+  change in a folder whose owner keeps its execute bit) fails outside a function or class decorated with a skip on
+  the probe: a unittest skipIf or skipUnless, written there or bound to a name at module level, or a pytest.mark.skipif
+  on a test, whose condition reads the platform and the probe alone and skips a Linux and a macOS run where the probe
+  says no permission refuses the process, as it says for root. A unittest skip on a helper skips the test that calls
+  it. A mode is read through int literals, stat's permission bits, the bitwise operators, an if-expression, and the
+  names the setting function or the module binds to them, or a loop of theirs over a literal; any other mode fails as
+  unread.
+  Such a skip is itself a skip SKIP_ALLOWED sanctions, once a module when it is bound to a name. Stated limits: a
+  read-only mark on a file, its write bit cleared without the execute bit, is left alone, since the repository's
+  readers judge it by its bits and Windows binds every user to it; a suite that expects the system itself to refuse
+  root a write into such a file is not seen. A helper module's mode is not read: it sets one for a case its suite
+  leaves out by the probe at run time, as tests/malformed_input does, which no decorator states.
+
 A reader or a policy that leaves an entry of a language's published catalogue unread names it in a module-level
 NOT_READ = {entry: reason} beside the code, which its catalogue test reads, as bash_syntax.py's reserved words; each
 such table maps every entry to its reason, as SKIP_ALLOWED does, in that one literal: a later write to it, by another
@@ -42,7 +72,9 @@ from __future__ import annotations
 
 import ast
 import re
+import stat
 import unittest
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import catalogue_tests
@@ -54,6 +86,7 @@ from suite_names import is_suite_name
 from validation_support import (
     MODULE_SCOPE,
     REPOSITORY_ROOT,
+    CallableResolver,
     import_aliases,
     is_test_script,
     module_allowance,
@@ -410,6 +443,527 @@ def later_comment_problems(root: Path, files: list[Path]) -> list[str]:
     return problems
 
 
+# --- A suite's outcome that reads the runner: a clock duration against another, or the user it runs as ---------------
+
+# The one timer of a scaling test, which alone may compare one clock duration with another.
+TIMER = "skills/ejryan89-skill-core/scripts/test_time_in_proportion.py"
+# The one probe of whether a permission can refuse the process, which alone may read the user it runs as, and the
+# dotted name a suite's imports resolve a call of it to.
+PROBE_HOME = "skills/ejryan89-skill-core/scripts/test_permission_denial.py"
+PROBE = "test_permission_denial.can_deny_access"
+# Helper modules a suite imports from beside it, read with the suites; the runner and the policies are not suites'
+# helpers, and nothing under the fixture trees runs.
+HELPER_ROOT = "tests"
+UNREAD_HELPERS = ("tests/fixtures", "tests/validation", "tests/run_validation.py")
+# The calls that read a clock, by the dotted name a module's imports resolve them to.
+CLOCK_CALLS = frozenset(
+    {
+        *(
+            f"time.{clock}{unit}"
+            for clock in ("time", "monotonic", "perf_counter", "process_time", "thread_time")
+            for unit in ("", "_ns")
+        ),
+        "datetime.datetime.now",
+        "datetime.datetime.utcnow",
+        "datetime.datetime.today",
+        "datetime.date.today",
+        "timeit.default_timer",
+        "timeit.timeit",
+        "timeit.repeat",
+    }
+)
+# The calls whose value is a duration when any value they are given is one: a least, a most, a sum, or a rounding.
+DURATION_FOLDS = frozenset(
+    {"min", "max", "sum", "abs", "round", "float", "int", "sorted", "statistics.mean", "statistics.median"}
+)
+READING = "reading"
+DURATION = "duration"
+# The calls that read the user a process runs as, and the environment variables that name it.
+USER_CALLS = frozenset(
+    {
+        "os.getuid",
+        "os.geteuid",
+        "os.getgid",
+        "os.getegid",
+        "os.getgroups",
+        "os.getlogin",
+        "getpass.getuser",
+        "pwd.getpwuid",
+    }
+)
+USER_VARIABLES = frozenset({"USER", "LOGNAME", "USERNAME"})
+ENVIRONMENT_READS = frozenset({"os.environ.get", "os.getenv"})
+# The calls that set a mode: os's take it second, a path's method first.
+OS_MODE_CALLS = frozenset({"os.chmod", "os.lchmod", "os.fchmod"})
+PATH_MODE_METHODS = frozenset({"chmod", "lchmod"})
+# stat's permission bits a mode is read through, each spelled; a mode through any other name of stat is unread.
+STAT_MODES = {
+    "stat.S_ISUID": stat.S_ISUID,
+    "stat.S_ISGID": stat.S_ISGID,
+    "stat.S_ISVTX": stat.S_ISVTX,
+    "stat.S_IRWXU": stat.S_IRWXU,
+    "stat.S_IRUSR": stat.S_IRUSR,
+    "stat.S_IWUSR": stat.S_IWUSR,
+    "stat.S_IXUSR": stat.S_IXUSR,
+    "stat.S_IRWXG": stat.S_IRWXG,
+    "stat.S_IRGRP": stat.S_IRGRP,
+    "stat.S_IWGRP": stat.S_IWGRP,
+    "stat.S_IXGRP": stat.S_IXGRP,
+    "stat.S_IRWXO": stat.S_IRWXO,
+    "stat.S_IROTH": stat.S_IROTH,
+    "stat.S_IWOTH": stat.S_IWOTH,
+    "stat.S_IXOTH": stat.S_IXOTH,
+    "stat.S_IREAD": stat.S_IREAD,
+    "stat.S_IWRITE": stat.S_IWRITE,
+    "stat.S_IEXEC": stat.S_IEXEC,
+}
+# The most modes a mode's reading follows through its choices before it reads the mode as unknown.
+MODE_CHOICES = 64
+# The runs a guard must skip: a Linux and a macOS run, as root, where the probe says no permission refuses it.
+POSIX_RUNS = (
+    {"sys.platform": "linux", "os.name": "posix", "platform.system": "Linux"},
+    {"sys.platform": "darwin", "os.name": "posix", "platform.system": "Darwin"},
+)
+
+
+def runner_files(root: Path, files: Iterable[Path]) -> Iterator[tuple[Path, bool]]:
+    """Each file the rule reads, with whether it is a suite: every suite under the checked Python, and each other
+    Python module under tests/ but the runner, the policies, and the fixture trees."""
+    for path in sorted(files, key=lambda path: path.relative_to(root).as_posix()):
+        if not checked(root, path):
+            continue
+        name = path.relative_to(root).as_posix()
+        if is_test_script(path):
+            yield path, True
+        elif posix_within(name, HELPER_ROOT) and not any(posix_within(name, unread) for unread in UNREAD_HELPERS):
+            yield path, False
+
+
+def _own_nodes(function: ast.AST) -> Iterator[ast.AST]:
+    """Each node of a function's own body, leaving out the functions, lambdas, and classes it defines."""
+    pending = list(ast.iter_child_nodes(function))
+    while pending:
+        node = pending.pop()
+        yield node
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _stronger(kind: str | None, other: str | None) -> str | None:
+    """The stronger of two kinds: a duration over a reading over nothing."""
+    return DURATION if DURATION in (kind, other) else (READING if READING in (kind, other) else None)
+
+
+def _combined(operator: ast.operator, left: str | None, right: str | None) -> str | None:
+    """The kind of a binary operation on two values: a reading less a reading is a duration, a reading moved by any
+    other value is a reading still, as a deadline is, and a duration scaled or moved is a duration still."""
+    if isinstance(operator, ast.Sub) and left == READING:
+        return DURATION if right == READING else READING
+    if isinstance(operator, ast.Add) and READING in (left, right):
+        return READING
+    if isinstance(operator, ast.Add | ast.Sub | ast.Mult | ast.Div | ast.FloorDiv | ast.Mod) and DURATION in (
+        left,
+        right,
+    ):
+        return DURATION
+    return None
+
+
+class _ClockReading:
+    """The kind of each value a module's functions compute from a clock, each function read on its own and a call of
+    a function the module defines taking the kind of what that function returns."""
+
+    def __init__(self, tree: ast.Module, resolver: CallableResolver) -> None:
+        self.resolver = resolver
+        self.functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+        self.returns: dict[str, str] = {}
+        self.kinds: dict[int, dict[str, str]] = {}
+        changed = True
+        while changed:
+            changed = False
+            for function in self.functions:
+                kinds = self._kinds(function)
+                self.kinds[id(function)] = kinds
+                returned: str | None = None
+                for node in _own_nodes(function):
+                    if isinstance(node, ast.Return) and node.value is not None:
+                        returned = _stronger(returned, self.kind(node.value, kinds))
+                if returned and _stronger(returned, self.returns.get(function.name)) != self.returns.get(function.name):
+                    self.returns[function.name] = _stronger(returned, self.returns.get(function.name)) or returned
+                    changed = True
+
+    def _kinds(self, function: ast.AST) -> dict[str, str]:
+        """The kind of each name and attribute a function assigns, read until no assignment changes one."""
+        kinds: dict[str, str] = {}
+        changed = True
+        while changed:
+            changed = False
+            for target, value in self._assignments(function, kinds):
+                for name in _target_names(target):
+                    kind = _stronger(kinds.get(name), value)
+                    if kind and kind != kinds.get(name):
+                        kinds[name] = kind
+                        changed = True
+        return kinds
+
+    def _assignments(self, function: ast.AST, kinds: dict[str, str]) -> Iterator[tuple[ast.expr, str | None]]:
+        for node in _own_nodes(function):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    yield target, self.kind(node.value, kinds)
+            elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
+                yield node.target, self.kind(node.value, kinds)
+            elif isinstance(node, ast.AugAssign):
+                yield node.target, _combined(node.op, self.kind(node.target, kinds), self.kind(node.value, kinds))
+            elif isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+                yield node.target, self.kind(node.iter, kinds)
+
+    def kind(self, node: ast.AST, kinds: dict[str, str]) -> str | None:
+        """Whether a value is a clock reading, a duration between two, or neither."""
+        if isinstance(node, ast.Call):
+            return self._call_kind(node, kinds)
+        if isinstance(node, ast.Name | ast.Attribute):
+            return kinds.get(ast.unparse(node))
+        if isinstance(node, ast.BinOp):
+            return _combined(node.op, self.kind(node.left, kinds), self.kind(node.right, kinds))
+        if isinstance(node, ast.UnaryOp):
+            return self.kind(node.operand, kinds)
+        if isinstance(node, ast.IfExp):
+            return _stronger(self.kind(node.body, kinds), self.kind(node.orelse, kinds))
+        if isinstance(node, ast.NamedExpr | ast.Starred):
+            return self.kind(node.value, kinds)
+        if isinstance(node, ast.GeneratorExp | ast.ListComp | ast.SetComp):
+            return self.kind(node.elt, kinds)
+        if isinstance(node, ast.Subscript):
+            return self.kind(node.value, kinds)
+        return self._held_kind(node, kinds)
+
+    def _held_kind(self, node: ast.AST, kinds: dict[str, str]) -> str | None:
+        """A display's kind: a duration when one of its items is one, so an item taken from it is still one; a
+        reading it holds stays a value of its own, as a clock time recorded in a document is, which a comparison of
+        the document never compares as a duration."""
+        if isinstance(node, ast.Tuple | ast.List | ast.Set):
+            items: list[ast.expr] = list(node.elts)
+        elif isinstance(node, ast.Dict):
+            items = list(node.values)
+        else:
+            return None
+        return DURATION if any(self.kind(item, kinds) == DURATION for item in items) else None
+
+    def _call_kind(self, call: ast.Call, kinds: dict[str, str]) -> str | None:
+        name = self.resolver.name(call.func)
+        if name in CLOCK_CALLS:
+            return READING
+        if name in DURATION_FOLDS:
+            folded: str | None = None
+            for argument in call.args:
+                folded = _stronger(folded, self.kind(argument, kinds))
+            return folded
+        if isinstance(call.func, ast.Name):
+            return self.returns.get(call.func.id)
+        return None
+
+
+def _target_names(target: ast.expr) -> list[str]:
+    """The names and attributes an assignment's target binds, each item of a tuple or list target taking the whole
+    value's kind."""
+    if isinstance(target, ast.Tuple | ast.List):
+        return [name for item in target.elts for name in _target_names(item)]
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
+    return [ast.unparse(target)] if isinstance(target, ast.Name | ast.Attribute) else []
+
+
+def _assertion_name(call: ast.Call) -> str:
+    """The last name of a call's function, which starts with `assert` for an assertion."""
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return call.func.id if isinstance(call.func, ast.Name) else ""
+
+
+def _compares_durations(node: ast.AST, reading: _ClockReading, kinds: dict[str, str]) -> bool:
+    """Whether a comparison under a node sets one duration against another."""
+    return any(
+        sum(reading.kind(operand, kinds) == DURATION for operand in (compare.left, *compare.comparators)) > 1
+        for compare in ast.walk(node)
+        if isinstance(compare, ast.Compare)
+    )
+
+
+def duration_comparisons(tree: ast.Module) -> list[int]:
+    """The line of each assertion in a module that compares one clock duration with another: an assert statement or
+    an assertion call whose comparison sets two durations against each other, or an assertion call given two."""
+    reading = _ClockReading(tree, CallableResolver(tree))
+    lines: list[int] = []
+    for function in reading.functions:
+        kinds = reading.kinds[id(function)]
+        for node in _own_nodes(function):
+            if isinstance(node, ast.Assert) and _compares_durations(node.test, reading, kinds):
+                lines.append(node.lineno)
+            elif isinstance(node, ast.Call) and _assertion_name(node).startswith("assert"):
+                given = [reading.kind(argument, kinds) for argument in node.args[:2]]
+                if given == [DURATION, DURATION] or any(
+                    _compares_durations(argument, reading, kinds) for argument in node.args
+                ):
+                    lines.append(node.lineno)
+    return sorted(set(lines))
+
+
+def clock_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each assertion in a suite, or a helper module beside them, that compares one clock duration with another,
+    outside the one timer."""
+    problems: list[str] = []
+    paths = [path for path, _ in runner_files(root, files) if path.relative_to(root).as_posix() != TIMER]
+    for _, name, tree in python_trees(paths, root, problems):
+        problems += [
+            f"{name}:{line} compares one clock duration with another in an assertion, which a loaded runner skews; "
+            f"time a scaling ratio through assert_time_in_proportion in {TIMER}"
+            for line in duration_comparisons(tree)
+        ]
+    return problems
+
+
+def _literal_text(node: ast.AST | None) -> str | None:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def user_reads(tree: ast.Module, resolver: CallableResolver) -> list[tuple[int, str]]:
+    """Each read of the user a module runs as: a call that reads it, and a read of an environment variable naming
+    it, each with its line and what it reads."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = resolver.name(node.func)
+            if name in USER_CALLS:
+                found.append((node.lineno, name))
+            elif name in ENVIRONMENT_READS and node.args and _literal_text(node.args[0]) in USER_VARIABLES:
+                found.append((node.lineno, f"{name}({_literal_text(node.args[0])})"))
+        elif (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.ctx, ast.Load)
+            and resolver.name(node.value) == "os.environ"
+            and _literal_text(node.slice) in USER_VARIABLES
+        ):
+            found.append((node.lineno, f"os.environ[{_literal_text(node.slice)}]"))
+    return found
+
+
+def mode_set(call: ast.Call, resolver: CallableResolver) -> tuple[bool, ast.expr | None]:
+    """Whether a call sets a mode, os's taking it second and a path's method first, and the mode it sets, None when
+    this reading cannot find it."""
+    name = resolver.name(call.func)
+    if name in OS_MODE_CALLS:
+        position = 1
+    elif isinstance(call.func, ast.Attribute) and call.func.attr in PATH_MODE_METHODS and not name.startswith("os."):
+        position = 0
+    else:
+        return False, None
+    keyword = next((keyword.value for keyword in call.keywords if keyword.arg == "mode"), None)
+    return True, call.args[position] if len(call.args) > position else keyword
+
+
+class _ModeReading:
+    """The values a mode may take, read through int literals, stat's permission bits, the bitwise operators, an
+    if-expression, and the names a module or the function setting it binds to such a value, or a loop of theirs over a
+    literal tuple or list of them; None for a mode read through anything else."""
+
+    def __init__(self, tree: ast.Module, resolver: CallableResolver) -> None:
+        self.resolver = resolver
+        self.module = tree
+
+    def values(self, node: ast.AST, scope: ast.AST) -> frozenset[int] | None:
+        if isinstance(node, ast.Constant) and type(node.value) is int:
+            return frozenset({node.value})
+        name = self.resolver.name(node) if isinstance(node, ast.Name | ast.Attribute) else ""
+        if name in STAT_MODES:
+            return frozenset({STAT_MODES[name]})
+        if isinstance(node, ast.Name):
+            return self._bound(node.id, scope)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
+            operand = self.values(node.operand, scope)
+            return None if operand is None else frozenset(~value for value in operand)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr | ast.BitAnd | ast.BitXor):
+            return self._combined(node, scope)
+        if isinstance(node, ast.IfExp):
+            body, orelse = self.values(node.body, scope), self.values(node.orelse, scope)
+            return None if body is None or orelse is None else body | orelse
+        return None
+
+    def _combined(self, node: ast.BinOp, scope: ast.AST) -> frozenset[int] | None:
+        left, right = self.values(node.left, scope), self.values(node.right, scope)
+        if left is None or right is None or len(left) * len(right) > MODE_CHOICES:
+            return None
+        operations = {ast.BitOr: int.__or__, ast.BitAnd: int.__and__, ast.BitXor: int.__xor__}
+        operation = operations[type(node.op)]
+        return frozenset(operation(one, other) for one in left for other in right)
+
+    def _bound(self, name: str, scope: ast.AST) -> frozenset[int] | None:
+        """The values a name takes from what the setting function and the module bind it to, or None when one of its
+        bindings is not a value this reading follows, or it has none."""
+        found: set[int] = set()
+        bound = False
+        for owner, nodes in ((scope, _own_nodes(scope)), (self.module, iter(self.module.body))):
+            for node in nodes:
+                for value in self._bindings(node, name):
+                    bound = True
+                    values = self.values(value, owner)
+                    if values is None:
+                        return None
+                    found |= values
+        return frozenset(found) if bound else None
+
+    @staticmethod
+    def _bindings(node: ast.AST, name: str) -> list[ast.expr]:
+        """The values one statement binds a name to: an assignment's value, or each item of a literal a loop goes
+        over; a binding of any other shape is a value no reading follows, the loop's iterable itself."""
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return [node.value]
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
+            return [node.value] if node.value is not None else []
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Name) and node.target.id == name:
+            return list(node.iter.elts) if isinstance(node.iter, ast.Tuple | ast.List) else [node.iter]
+        return []
+
+
+def refuses_only_another_user(mode: int) -> bool:
+    """Whether a mode refuses its owner something root is never refused on Linux and macOS: a read, or, with the
+    owner's execute bit that a folder is entered by, a change in it. A mode that only clears the write bit of a file,
+    a read-only mark, is left alone: the repository's readers judge it by its bits, and Windows reads it as the file's
+    read-only attribute, which binds every user."""
+    return not mode & stat.S_IRUSR or (not mode & stat.S_IWUSR and bool(mode & stat.S_IXUSR))
+
+
+class _Guard:
+    """Whether a function or class skips a Linux and a macOS run as root: a conditional skip decorating it, written
+    there or bound to a name at module level, whose condition reads the platform and the probe alone and is decided
+    toward a skip on each such run."""
+
+    def __init__(self, tree: ast.Module, resolver: CallableResolver) -> None:
+        self.resolver = resolver
+        self.bound = {
+            target.id: node.value
+            for node in tree.body
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+
+    def skips_root(self, owner: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> bool:
+        return any(self._skips(decorator, owner) for decorator in owner.decorator_list)
+
+    def _skips(self, decorator: ast.expr, owner: ast.AST) -> bool:
+        call = self.bound.get(decorator.id) if isinstance(decorator, ast.Name) else decorator
+        if not isinstance(call, ast.Call) or not call.args:
+            return False
+        skip = self.resolver.name(call.func)
+        if skip not in CONDITIONAL_SKIPS:
+            return False
+        if skip == "pytest.mark.skipif" and not (
+            isinstance(owner, ast.ClassDef) or getattr(owner, "name", "").startswith("test")
+        ):
+            return False
+        skipped_when = not skip.endswith("skipUnless")
+        return all(self.decided(call.args[0], run) is skipped_when for run in POSIX_RUNS)
+
+    def decided(self, node: ast.expr, run: dict[str, str]) -> bool | None:
+        """A condition's value on a run, or None for a condition that reads anything but the platform and the
+        probe."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, bool):
+            return node.value
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            operand = self.decided(node.operand, run)
+            return None if operand is None else not operand
+        if isinstance(node, ast.BoolOp):
+            values = [self.decided(value, run) for value in node.values]
+            if None in values:
+                return None
+            return any(values) if isinstance(node.op, ast.Or) else all(values)
+        if isinstance(node, ast.Call) and not node.args and self.resolver.name(node.func) == PROBE:
+            return False
+        if isinstance(node, ast.Compare) and len(node.ops) == 1:
+            return self._compared(node.left, node.ops[0], node.comparators[0], run)
+        return None
+
+    def _platform(self, node: ast.expr, run: dict[str, str]) -> str | None:
+        if isinstance(node, ast.Call):
+            name = self.resolver.name(node.func) if not node.args else ""
+        else:
+            name = self.resolver.name(node)
+        return run.get(name)
+
+    def _compared(self, left: ast.expr, operator: ast.cmpop, right: ast.expr, run: dict[str, str]) -> bool | None:
+        platform = self._platform(left, run)
+        if platform is None or not is_text(right):
+            return None
+        texts = python_reader.literal(right)
+        if isinstance(operator, ast.Eq | ast.NotEq):
+            return (platform == texts) is isinstance(operator, ast.Eq)
+        if isinstance(operator, ast.In | ast.NotIn):
+            return (platform in texts) is isinstance(operator, ast.In)
+        return None
+
+
+def _parents(tree: ast.Module) -> dict[int, ast.AST]:
+    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+
+def _owners(
+    node: ast.AST, parents: dict[int, ast.AST]
+) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """Each function and class that holds a node, the innermost first."""
+    while id(node) in parents:
+        node = parents[id(node)]
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield node
+
+
+def mode_denials(tree: ast.Module, resolver: CallableResolver) -> list[tuple[int, str]]:
+    """Each mode a module sets that refuses only a user other than root, or that this reading cannot follow, outside a
+    function or class that skips a run as root, with its line and the mode as the source spells it."""
+    parents = _parents(tree)
+    modes = _ModeReading(tree, resolver)
+    guard = _Guard(tree, resolver)
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        sets, mode = mode_set(node, resolver)
+        if not sets:
+            continue
+        owners = list(_owners(node, parents))
+        values = None if mode is None else modes.values(mode, owners[0] if owners else tree)
+        if values is not None and not any(refuses_only_another_user(value) for value in values):
+            continue
+        if not any(guard.skips_root(owner) for owner in owners):
+            found.append((node.lineno, "an unread mode" if mode is None else ast.unparse(mode)))
+    return found
+
+
+def user_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each read of the user in a suite or a helper module beside them, and each mode a suite sets that refuses only
+    a user other than root outside a skip on the probe, but in the probe's own home."""
+    problems: list[str] = []
+    read = [
+        (path, suite) for path, suite in runner_files(root, files) if path.relative_to(root).as_posix() != PROBE_HOME
+    ]
+    suites = {path for path, suite in read if suite}
+    for path, name, tree in python_trees([path for path, _ in read], root, problems):
+        resolver = CallableResolver(tree)
+        problems += [
+            f"{name}:{line} reads the user it runs as with {what}, so its outcome depends on who runs it; patch the "
+            f"user, or leave the case out by {PROBE} in {PROBE_HOME}"
+            for line, what in user_reads(tree, resolver)
+        ]
+        if path in suites:
+            problems += [
+                f"{name}:{line} sets the mode {mode}, which refuses root nothing on Linux and macOS, so the test's "
+                f"outcome depends on who runs it; decorate the test, or the helper that sets it, with a skip on "
+                f"{PROBE}, or set a mode every user is refused or granted alike"
+                for line, mode in mode_denials(tree, resolver)
+            ]
+    return problems
+
+
 class WorkaroundPolicies(unittest.TestCase):
     def test_repository_skips_no_test_and_expects_no_failure(self) -> None:
         self.assertEqual([], skip_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
@@ -422,3 +976,9 @@ class WorkaroundPolicies(unittest.TestCase):
 
     def test_repository_leaves_no_work_for_later_in_a_comment(self) -> None:
         self.assertEqual([], later_comment_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_repository_compares_no_clock_duration_with_another_in_a_suite(self) -> None:
+        self.assertEqual([], clock_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_repository_suites_read_no_user_and_set_no_mode_only_another_user_is_refused_unguarded(self) -> None:
+        self.assertEqual([], user_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))

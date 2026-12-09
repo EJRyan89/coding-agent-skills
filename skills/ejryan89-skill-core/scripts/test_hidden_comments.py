@@ -7,7 +7,6 @@ body check, show their own answers in their own suites; these show the reading's
 from __future__ import annotations
 
 import sys
-import time
 from pathlib import Path
 from unittest import mock
 
@@ -241,9 +240,7 @@ def _run_before_a_comment(length: int) -> str:
 
 def test_a_long_backtick_run_before_a_comment_is_read_in_time_in_proportion_to_it() -> None:
     long = _run_before_a_comment(LONG_RUN)
-    started = time.process_time()
     assert without_hidden_comments(long) == "a " + "`" * LONG_RUN + " "
-    assert time.process_time() - started < 1
     assert_time_in_proportion(hidden_spans, _run_before_a_comment(LONG_RUN // RUN_FACTOR), long, RUN_BOUND)
 
 

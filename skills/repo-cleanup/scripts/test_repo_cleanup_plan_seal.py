@@ -953,11 +953,15 @@ class SealsFolderTests(CleanupTestCase):
 
     @unittest.skipIf(sys.platform == "win32", "the temporary directory there is the user's own and has no user ids")
     def test_the_seals_folder_is_named_with_the_user_s_id_in_the_runtime_or_temporary_directory(self) -> None:
-        # The id is read only where the platform has user ids, so a type check for Windows, which has none, passes it.
-        # Which folder is the base is private_folder's to choose, and its suite holds that choice.
-        if sys.platform != "win32":
-            self.use_seals(None)
-            self.assertEqual(private_folder.base() / f"repo-cleanup-seals-{os.geteuid()}", rc.seals_location())
+        # Which folder is the base, and which id the user has, are private_folder's to read, and its suite holds both;
+        # each is fixed here, so the name the test expects never depends on who runs it.
+        self.use_seals(None)
+        base = Path("runtime base")
+        with (
+            mock.patch.object(private_folder, "base", return_value=base),
+            mock.patch.object(private_folder, "user_id", return_value=4321),
+        ):
+            self.assertEqual(base / "repo-cleanup-seals-4321", rc.seals_location())
 
     def test_no_seal_is_saved_or_read_where_no_temporary_directory_holds_the_seals_folder(self) -> None:
         self.use_seals(None)

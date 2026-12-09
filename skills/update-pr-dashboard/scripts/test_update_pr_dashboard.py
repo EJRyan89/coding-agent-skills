@@ -31,6 +31,7 @@ from pr_change import CHANGED, UNCHANGED, UNKNOWN, ChangeDetector, ComparisonErr
 from review_config import ConfigurationError, dashboard_status_heading, dashboard_status_key
 from review_github import GitHubClient
 from review_vocabularies import VERDICTS as REVIEW_VERDICTS
+from test_permission_denial import can_deny_access
 from typed_fields import FieldError
 from update_pr_dashboard import (
     AI_VERDICTS,
@@ -54,6 +55,15 @@ from update_pr_dashboard import (
     validate_items,
     validate_tracker_record,
 )
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 # The default markers, as literals: users' dashboards hold them and docs/code-review-operations-contract.md states
 # them, so a change to review_config's DASHBOARD_START_MARKER or DASHBOARD_END_MARKER fails here.
@@ -1276,6 +1286,7 @@ class ReplacementTests(unittest.TestCase):
             replacement(path)
         self.assertEqual(f"Cannot examine {path}: Permission denied", str(raised.exception))
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
     def test_a_file_in_a_folder_that_takes_no_new_file_is_refused_and_nothing_is_left(self) -> None:
         # Linux and macOS: the replace writes its copy beside the file, which the folder's permission refuses, so update
