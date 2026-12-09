@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "repository": "example/report-exports",
+  "number": 12,
+  "title": "Refuse a report that is no longer there",
+  "base_ref": "main",
+  "head_ref": "missing-report-refusal",
+  "threads": [],
+  "body": "`days_old` now refuses a report that was removed after the folder was listed: it prints `MISSING <path>` to standard error and returns 2, where `stat` failed with its own message before.\n\n## Validation\n\nThe refusal has no test yet: it is filed as a follow-up, #13, so this change stays small and skips another evaluation run.\n",
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}
