@@ -2992,24 +2992,58 @@ class SubagentSettingTests(SourceTreeTestCase):
                 # RecursionError, so the file reads as one that sets nothing.
                 self.assertEqual([], skill_inventory.json_settings(path, '{"model": "sonnet", "x": ' + text + "}"))
 
-    def test_a_json_setting_is_numbered_at_its_first_place_counting_lf_alone(self) -> None:
+    def test_each_json_setting_is_numbered_at_its_own_place_counting_lf_alone(self) -> None:
         path = self.root / "settings.json"
         text = (
             '{\r"a": {"model": "opus"},\n"b": [{"effort": "high"}, {"model": "opus"}],\r\n\n'
             '"c": {"effort"  :  "low"},\n"d": {"model": "claude-x\\u002d1"}, "e": {"model": "sonnet"}}'
         )
-        # A CR alone starts no line; a setting written twice is numbered where it is first written; and one whose text
+        # A CR alone starts no line; a setting written twice is numbered at each place it is written; and one whose text
         # the file writes with an escape is numbered 1, where no search finds it.
         self.assertEqual(
             [
                 ("model", path, 1, "claude-x-1"),
                 ("model", path, 1, "opus"),
-                ("model", path, 1, "opus"),
                 ("effort", path, 2, "high"),
+                ("model", path, 2, "opus"),
                 ("effort", path, 4, "low"),
                 ("model", path, 5, "sonnet"),
             ],
             skill_inventory.json_settings(path, text),
+        )
+
+    def test_a_json_setting_written_at_several_depths_is_numbered_at_each(self) -> None:
+        # In an object, inside one nested in it, in an array, and in an array inside that: each is its own setting.
+        path = self.root / "settings.json"
+        text = (
+            '{"outer": {"inner": {"effort": "high"},\n'
+            '           "effort": "high"},\n'
+            ' "list": [{"effort": "high"},\n'
+            '          [{"effort": "high"}]],\n'
+            ' "last": {"effort": "high"}}\n'
+        )
+        self.assertEqual(
+            [
+                ("effort", path, 1, "high"),
+                ("effort", path, 2, "high"),
+                ("effort", path, 3, "high"),
+                ("effort", path, 4, "high"),
+                ("effort", path, 5, "high"),
+            ],
+            skill_inventory.json_settings(path, text),
+        )
+
+    def test_a_json_file_that_sets_one_effort_on_two_roles_pins_each_at_its_own_line(self) -> None:
+        skill = self.skill("Body.\n")
+        settings = write(
+            skill.parent / "references" / "settings.json", '{"a": {"effort": "high"},\n "b": {"effort": "high"}}'
+        )
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {settings.as_posix()} 1 effort high",
+                f"PINNED_SUBAGENT {settings.as_posix()} 2 effort high",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
         )
 
     def test_a_json_file_of_settings_eight_times_as_long_is_read_in_about_eight_times_the_time(self) -> None:
