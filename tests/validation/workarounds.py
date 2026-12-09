@@ -8,10 +8,12 @@ module defines under an `if` on the platform.
 Any other skip that must stay states its reason beside the code, in a module-level SKIP_ALLOWED keyed by the qualified
 name of the function or class that holds it, `<module>` for module level; an entry that sanctions nothing fails.
 
-A suite's verdict reads the code under test, never the runner it runs on. The rule reads every suite and each other
-Python module under tests/, the helpers suites import beside them, but the runner, the policies under
-tests/validation, and the fixture trees, through `ast`, resolving each call through the module's imports and aliases
-(CallableResolver):
+A suite's verdict reads the code under test, never the runner it runs on. The rule reads every suite, wherever it
+is, and each other Python module under tests/, where the suites' helper modules live, but the runner, the policies
+under tests/validation, and the fixture trees, through `ast`, resolving each call through the module's imports and
+aliases (CallableResolver). A module beside a skill's suites that is no suite is the skill's own code, not a helper,
+and is not read; a helper a skill's suites share is named as a suite, as test_time_in_proportion.py is, and read as
+one. In what it reads:
 - An assertion that compares one clock duration with another fails: an assert statement, or a call whose function's
   last name starts with `assert`, given two durations or holding a comparison of two. A loaded runner stretches a
   long timing more than a short one, so a ratio of two wall-clock timings fails there on code that is linear. A
@@ -607,7 +609,10 @@ class _ClockReading:
         return kinds
 
     def _assignments(self, function: ast.AST, kinds: dict[str, str]) -> Iterator[tuple[ast.expr, str | None]]:
-        for node in _own_nodes(function):
+        """Each target a function's own body assigns, with the kind of the value it takes, in the order the source
+        writes them: an augmented assignment reads its target's kind as the statements before it leave it, so a
+        reading less a name not yet read is never taken for a deadline the target then keeps."""
+        for node in sorted(_own_nodes(function), key=_source_order):
             if isinstance(node, ast.Assign):
                 for target in node.targets:
                     yield target, self.kind(node.value, kinds)
@@ -664,6 +669,12 @@ class _ClockReading:
         return None
 
 
+def _source_order(node: ast.AST) -> tuple[int, int]:
+    """Where a node starts in its source, a comprehension's clause at its iterable."""
+    placed = node.iter if isinstance(node, ast.comprehension) else node
+    return getattr(placed, "lineno", 0), getattr(placed, "col_offset", 0)
+
+
 def _target_names(target: ast.expr) -> list[str]:
     """The names and attributes an assignment's target binds, each item of a tuple or list target taking the whole
     value's kind."""
@@ -710,7 +721,7 @@ def duration_comparisons(tree: ast.Module) -> list[int]:
 
 
 def clock_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each assertion in a suite, or a helper module beside them, that compares one clock duration with another,
+    """Each assertion in a suite, or a helper module under tests/, that compares one clock duration with another,
     outside the one timer."""
     problems: list[str] = []
     paths = [path for path, _ in runner_files(root, files) if path.relative_to(root).as_posix() != TIMER]
@@ -765,11 +776,14 @@ def mode_set(call: ast.Call, resolver: CallableResolver) -> tuple[bool, ast.expr
 class _ModeReading:
     """The values a mode may take, read through int literals, stat's permission bits, the bitwise operators, an
     if-expression, and the names a module or the function setting it binds to such a value, or a loop of theirs over a
-    literal tuple or list of them; None for a mode read through anything else."""
+    literal tuple or list of them; None for a mode read through anything else, a name bound in terms of itself, alone
+    or through another, included."""
 
     def __init__(self, tree: ast.Module, resolver: CallableResolver) -> None:
         self.resolver = resolver
         self.module = tree
+        # The names, each with the scope it is read in, whose bindings are being read, so a cycle reads as unread.
+        self.following: set[tuple[int, str]] = set()
 
     def values(self, node: ast.AST, scope: ast.AST) -> frozenset[int] | None:
         if isinstance(node, ast.Constant) and type(node.value) is int:
@@ -799,7 +813,17 @@ class _ModeReading:
 
     def _bound(self, name: str, scope: ast.AST) -> frozenset[int] | None:
         """The values a name takes from what the setting function and the module bind it to, or None when one of its
-        bindings is not a value this reading follows, or it has none."""
+        bindings is not a value this reading follows, or it has none, or it is bound in terms of itself."""
+        key = (id(scope), name)
+        if key in self.following:
+            return None
+        self.following.add(key)
+        try:
+            return self._bindings_values(name, scope)
+        finally:
+            self.following.discard(key)
+
+    def _bindings_values(self, name: str, scope: ast.AST) -> frozenset[int] | None:
         found: set[int] = set()
         bound = False
         for owner, nodes in ((scope, _own_nodes(scope)), (self.module, iter(self.module.body))):
@@ -940,7 +964,7 @@ def mode_denials(tree: ast.Module, resolver: CallableResolver) -> list[tuple[int
 
 
 def user_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each read of the user in a suite or a helper module beside them, and each mode a suite sets that refuses only
+    """Each read of the user in a suite or a helper module under tests/, and each mode a suite sets that refuses only
     a user other than root outside a skip on the probe, but in the probe's own home."""
     problems: list[str] = []
     read = [
