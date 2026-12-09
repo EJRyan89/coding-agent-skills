@@ -370,6 +370,20 @@ program's language, such as the Bash grammar, the PowerShell reader, the hub gua
 forms it reads and refuses the rest; it learns a new form only when a skill this repository ships writes that form, and
 any other crafted form is a stated limit in its contract. [Decisions](design.md#decisions) gives the reasons.
 
+A stated limit, a known gap that a contract, a docstring, or a document records, describes only a case where the step
+refuses or fails closed. A gap that gives a wrong result on the real inputs the step exists to judge, such as a double
+count, a lost or replaced line, a result accepted that should be refused, or a figure inflated or short, is a defect:
+the pull request that finds it fixes it or files it as a bug, never writes it down as a limit, and no test asserts the
+wrong value. A check's or a guard's miss of a crafted form no repository code writes stays an allowed stated limit, as
+the paragraph above says: a Bash, PowerShell, or Python form a validation policy or a command reader leaves unread, a
+command the hub guard does not see, or a closing-reference spelling `closing_references` names as one it does not see.
+
+A gap the change itself introduces or exposes, such as a line a script newly prints that its `SKILL.md` does not name,
+a document its rename leaves stale, or a test its new branch lacks, is fixed in the same pull request, even when that
+costs an `evaluate-skill` run or an audit; only a finding outside the change's own reach becomes a follow-up issue.
+`review-repository`'s reviewers flag a limit, a docstring, or a test that records or asserts a wrong result, and a
+follow-up issue the body names for a gap the change itself made. [Decisions](design.md#decisions) gives the reasons.
+
 A `fix` pull request also fills the body's `## Forms considered` section, which the template holds: the construct the
 fix corrects and the catalogue its spellings come from, such as builtins, options, binding modes, import forms,
 keywords, exit codes, or keys, with a decision for each entry, read, refused, or out of scope and why, an out-of-scope

@@ -24,10 +24,17 @@ Each rule below is held by the document it names; read that section when a rule 
   that compares bytes writes its fixture with `write_bytes`.
 - **Contract changes.** A new or changed refusal, `FAILED` line, argument, status line, or exit code is a contract
   change: state it under `## Upgrade note` (*Contract files* and *Pull requests* in `docs/implementing-changes.md`).
-- **Stated limits.** A check's miss that no repository code writes becomes a stated-limit line in the same pull
-  request, not an issue; file any other finding outside the scope as an issue from its template, a bug with its
-  `## Introduced` section filled as the template's comment asks, filed with `--label bug` and the origin label that
-  comment names, since `--body-file` applies none of the template's labels.
+- **Stated limits.** A check's miss of a crafted form that no repository code writes becomes a stated-limit line in
+  the same pull request, not an issue. Any other stated limit describes only a case where the step refuses or fails
+  closed: a gap that gives a wrong result on the real inputs the step exists to judge, such as a double count, a lost
+  or replaced line, a result accepted that should be refused, or a figure inflated or short, is a defect: fix it here
+  or file it as a bug, never write it down as a limit, and never let a test assert the wrong value (*Pull requests* in
+  `docs/implementing-changes.md`).
+- **Follow-ups.** A gap this change introduces or exposes, such as a line a script newly prints that its `SKILL.md`
+  does not name, a document its rename leaves stale, or a test its new branch lacks, is fixed in this pull request,
+  even when that costs an `evaluate-skill` run or an audit. File only a finding outside the change's own reach as an
+  issue from its template, a bug with its `## Introduced` section filled as the template's comment asks, filed with
+  `--label bug` and the origin label that comment names, since `--body-file` applies none of the template's labels.
 - **Prompts.** A change that writes a prompt, such as a `SKILL.md` step, a reviewer's instructions, or a brief, meets
   the `## Prompt patterns` of `docs/lessons.md`: each check it asks for names its command, and each rule its step
   must meet is stated or pointed at.
