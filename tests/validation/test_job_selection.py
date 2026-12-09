@@ -752,6 +752,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             ".claude/skills/b/scripts/b.py",
             "tests/fixtures/captured-output/codex/sample.json",
             "tests/fixtures/audit-skill/family/case/after.md",
+            "tests/fixtures/reader-outputs/alpha.read.txt",
+            "tools/reader_outputs.py",
             "tests/test_a.py",
             "tests/tools/test_a.py",
             "tests/malformed_input/readers_a.py",
@@ -777,6 +779,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/audit-skill/test_audit_skill_runtime_needs.py",
             "tests/tools/test_captured_samples.py",
             "tests/audit-skill/test_audit_skill_corpus.py",
+            "tests/malformed_input/test_reader_output_records.py",
             "tests/tools/test_mutation_gate_sanctions.py",
             "tests/tools/test_mutation_gate_validation_modules.py",
         ]
