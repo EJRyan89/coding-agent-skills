@@ -1933,16 +1933,45 @@ def _claim_name(relative: str, written: dict[str, str]) -> bool:
     slash after it, so a file of its very name, as a held path can be, is refused too. The writer's own check of each
     new folder and file (see `_other_name`) catches a merge it misses, such as a Windows short name."""
     # A name ending in a dot or a space, which Windows would also merge, is never kept.
-    parts = relative.split("/")
-    prefixes = ["/".join(parts[: index + 1]) for index in range(len(parts))]
-    keys = [snapshot_name_key(prefix) for prefix in prefixes]
-    spelled = [f"{prefix}/" for prefix in prefixes[:-1]] + [relative]
-    for spelling, key in zip(spelled, keys, strict=True):
+    claims = _name_claims(relative)
+    for key, spelling in claims:
         held = written.get(key)
         if held is not None and (held != spelling or spelling == relative):
             return False
-    written.update(zip(keys, spelled, strict=True))
+    written.update(claims)
     return True
+
+
+def _name_claims(relative: str) -> list[tuple[str, str]]:
+    """The names a kept path takes, as `_claim_name` records them: each folder on its way, spelled with a slash after
+    it, then the path itself, each with its `snapshot_name_key`."""
+    parts = relative.split("/")
+    prefixes = ["/".join(parts[: index + 1]) for index in range(len(parts))]
+    spelled = [f"{prefix}/" for prefix in prefixes[:-1]] + [relative]
+    return [(snapshot_name_key(prefix), spelling) for prefix, spelling in zip(prefixes, spelled, strict=True)]
+
+
+def _case_twins(pending: Sequence[tuple[str, str, int]], documents: _Documents) -> set[str]:
+    """The paths of `pending` that a case-insensitive file system could merge with another, as `_claim_name` judges
+    them: two places a path may be written at that share a name key, as a file or as a folder on its way, spelled
+    otherwise or claimed by two paths. A path may be written at its own path or its held code path, and a changed
+    document at the path its text is held at too. Any other path takes names no other path takes, so its claim can
+    never fail. Each entry of `pending` counts apart."""
+    owners: dict[str, dict[str, set[int]]] = {}
+    for index, (relative, _, _) in enumerate(pending):
+        places = {held_code_path(relative) or relative}
+        form = document_format(relative) if relative in documents.changed else None
+        if form is not None:
+            places.add(held_path(relative, form))
+        for place in places:
+            for key, spelling in _name_claims(place):
+                owners.setdefault(key, {}).setdefault(spelling, set()).add(index)
+    twins: set[int] = set()
+    for spellings in owners.values():
+        shared_file = any(not spelling.endswith("/") and len(by) > 1 for spelling, by in spellings.items())
+        if len(spellings) > 1 or shared_file:
+            twins.update(*spellings.values())
+    return {pending[index][0] for index in twins}
 
 
 def _write_object_ids(stdin: IO[bytes], blobs: Sequence[str]) -> None:
@@ -2072,13 +2101,13 @@ def _commit_members(
     a file out or change a byte. A submodule has no blob here and is skipped. The count and size limits are the
     caller's to apply.
 
-    With `upfront`, the snapshot is lazy: only the changed paths and those it accepts are read, and every other path
+    With `upfront`, the snapshot is lazy: only the changed paths and those it accepts are written, and every other path
     the snapshot would keep by its name, kind, and size goes into `fetchable` with its blob id, at its held path for a
-    code file kept in an agent folder, which `documents` records. Whether such a blob is binary is decided when it is
-    fetched, so the names a case-insensitive file system would merge are judged among all of them first, each by the
-    path it would be written at and each later spelling a `name-collision` (see `_claim_name`); each path set aside
-    is then claimed where git lists it, among the files read, so a changed document's text held beside it keeps the
-    same place against it as in a snapshot written whole.
+    code file kept in an agent folder, which `documents` records. Names are claimed once, in git's order, by the path
+    each file is written at, as in a snapshot written whole (see `_kept_content`). A path set aside to fetch is
+    claimed where git lists it. One that is a case twin (see `_case_twins`) is read first, but never written, so that
+    when it is binary it is left out as `binary` and claims no name, as a snapshot written whole leaves it out. So a
+    lazy snapshot keeps and leaves out what a whole one does, for every merge the name key states.
 
     A changed file over the size limit that `probed` accepts has only its first BINARY_PROBE_BYTES read, through
     `prefix_reader`, and is `binary` when they are (see `_size_limit_reason`).
@@ -2109,43 +2138,71 @@ def _commit_members(
     written: dict[str, str] = {}
     documents = documents or _Documents(changed_paths, room)
     later: dict[str, str] = fetchable if fetchable is not None else {}
-    planned = [(relative, blob, size, False) for relative, blob, size in pending]
+    planned = [(relative, blob, size, _WRITE) for relative, blob, size in pending]
     if upfront is not None and fetchable is not None:
-        planned = yield from _set_aside_fetchable(pending, upfront, documents)
-    blobs = iter(blob_reader(checkout, [blob for _, blob, _, fetched in planned if not fetched]))
+        planned = _set_aside_fetchable(pending, upfront, documents)
+    blobs = iter(blob_reader(checkout, [blob for _, blob, _, way in planned if way != _FETCH]))
     try:
-        for relative, blob, length, fetched in planned:
-            if fetched:
-                if not _fetch_later(relative, blob, later, written, documents):
-                    yield relative, NAME_COLLISION
-                continue
-            content = next(blobs, None)
-            if content is None:
-                raise RuntimeContractError("git cat-file returned fewer blobs than the commit's tree lists")
-            if len(content) != length:
-                raise RuntimeContractError(f"Source blob size changed: {relative}")
-            yield _kept_content(relative, content, written, documents)
+        for relative, blob, length, way in planned:
+            member = _planned_member(relative, blob, length, way, blobs, later, written, documents)
+            if member is not None:
+                yield member
     finally:
         close = getattr(blobs, "close", None)
         if close is not None:  # a generator reader ends its git process
             close()
 
 
+# How a lazy snapshot takes a path it keeps: written now, read for its binary test and then set aside to fetch, or set
+# aside to fetch unread.
+_WRITE, _PROBE, _FETCH = "write", "probe", "fetch"
+
+
+def _planned_member(
+    relative: str,
+    blob: str,
+    length: int,
+    way: str,
+    blobs: Iterator[bytes],
+    fetchable: dict[str, str],
+    written: dict[str, str],
+    documents: _Documents,
+) -> SnapshotMember | None:
+    """One path of a snapshot's plan taken as `way` says (see `_set_aside_fetchable`): the member a path read from
+    `blobs` gives, as `_kept_content` gives it, or None for a path listed in `fetchable` instead. A case twin read for
+    its binary test alone is that member when it is binary, and otherwise is set aside, or is a `name-collision` when a
+    path before it took its name. A path set aside unread can take no name another path takes, so its claim failing
+    refuses the snapshot rather than leave out a file a snapshot written whole might hold."""
+    if way == _FETCH:
+        if not _fetch_later(relative, blob, fetchable, written, documents):
+            raise RuntimeContractError(
+                f"Source snapshot path {relative} was set aside to fetch, but a case-insensitive file system merges it "
+                "with a path the snapshot holds"
+            )
+        return None
+    content = next(blobs, None)
+    if content is None:
+        raise RuntimeContractError("git cat-file returned fewer blobs than the commit's tree lists")
+    if len(content) != length:
+        raise RuntimeContractError(f"Source blob size changed: {relative}")
+    if way == _PROBE and not is_binary(content):
+        return None if _fetch_later(relative, blob, fetchable, written, documents) else (relative, NAME_COLLISION)
+    return _kept_content(relative, content, written, documents)
+
+
 def _set_aside_fetchable(
     pending: list[tuple[str, str, int]], upfront: Callable[[str], bool], documents: _Documents
-) -> Generator[SnapshotMember, None, list[tuple[str, str, int, bool]]]:
-    """A lazy snapshot's split of the paths it keeps: yields each that a case-insensitive file system would merge with
-    one before it, by the path it would be written at, as a `name-collision`, and returns the rest in git's order, each
-    marked True when it is an unchanged path `upfront` does not accept, to fetch later (see `_fetch_later`), or False
-    to read now."""
-    names: dict[str, str] = {}
-    kept: list[tuple[str, str, int, bool]] = []
+) -> list[tuple[str, str, int, str]]:
+    """A lazy snapshot's plan for the paths it keeps, in git's order: a changed path, or one `upfront` accepts, is
+    written now (`_WRITE`); any other is set aside to fetch (see `_fetch_later`), unread (`_FETCH`), or, when it is a
+    case twin (see `_case_twins`), read first for the binary test alone (`_PROBE`), so it claims a name only where a
+    snapshot written whole would."""
+    twins = _case_twins(pending, documents)
+    planned: list[tuple[str, str, int, str]] = []
     for relative, blob, size in pending:
-        if not _claim_name(held_code_path(relative) or relative, names):
-            yield relative, NAME_COLLISION
-        else:
-            kept.append((relative, blob, size, relative not in documents.changed and not upfront(relative)))
-    return kept
+        written_now = relative in documents.changed or upfront(relative)
+        planned.append((relative, blob, size, _WRITE if written_now else _PROBE if relative in twins else _FETCH))
+    return planned
 
 
 def _fetch_later(
@@ -2153,8 +2210,8 @@ def _fetch_later(
 ) -> bool:
     """Claim a path a lazy snapshot sets aside in `written`, by the path it would be written at, and list it in
     `fetchable` with its blob id, at its held path for a code file kept in an agent folder, which `documents` records;
-    or return False, listing nothing, when a changed document's text git lists before it was claimed at a path a
-    case-insensitive file system would merge with it (see `_claim_name`), as a snapshot written whole leaves it out."""
+    or return False, listing nothing, when a path git lists before it was claimed at a path a case-insensitive file
+    system would merge with it (see `_claim_name`), as a snapshot written whole leaves it out."""
     target = held_code_path(relative) or relative
     if not _claim_name(target, written):
         return False
