@@ -328,6 +328,22 @@ DRIVERS: list[Driver] = [
         from_checkout=True,
     ),
     Driver(
+        "tools/reader_outputs.py",
+        "",
+        ("--write",),
+        inputs=(
+            "{checkout}/tests/fixtures/reader-outputs/forms/frontmatter.parse.json",
+            "{checkout}/tests/fixtures/reader-outputs/frontmatter.parse.txt",
+        ),
+        not_run={
+            f"{MISSING} {{checkout}}/tests/fixtures/reader-outputs/frontmatter.parse.txt": (
+                "a missing record is one --write writes, as reader_outputs.py's docstring says"
+            ),
+        },
+        from_checkout=True,
+        outputs=("{checkout}/tests/fixtures/reader-outputs",),
+    ),
+    Driver(
         "tools/runtime_prompts.py",
         "",
         ("--write",),

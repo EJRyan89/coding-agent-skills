@@ -1,0 +1,14 @@
+{
+  "#3546 a test method of a plain class Helper": [
+    "class Helper:",
+    "    def test_guard(self):",
+    "        ..."
+  ],
+  "#3611 a class Checks whose __test__ is True": [
+    "class Checks:",
+    "    __test__ = True",
+    "",
+    "    def test_x(self):",
+    "        ..."
+  ]
+}

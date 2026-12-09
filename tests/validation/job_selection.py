@@ -45,7 +45,9 @@ LINT_JOB = "static lint check (ruff check)"
 # reads each module the mutation gate mutates under its four folders for a *_ALLOWED table and the policies for the
 # tables they read, and the validation-module suite lists the programs directly under tests/ and the modules beside the
 # policies; the captured-sample suite lists its fixture folder, and every suite and reader table under tests/ for the
-# samples each names; and the audit-skill corpus suite lists its fixture folder.
+# samples each names; the audit-skill corpus suite lists its fixture folder; and the reader-output suite runs every
+# recorded reader on its forms through tools/reader_outputs.py and reads its records and reproductions, so a change to
+# an ejryan89-skill-core module a reader imports, which the suite's own imports reach only through the tool, runs it.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
 CROSS_SKILL_SUITE = "tests/ai-config/test_cross_skill_contracts.py"
 READER_SCAN_SUITE = "tests/malformed_input/test_malformed_input.py"
@@ -62,6 +64,7 @@ SANCTION_TABLE_SUITE = "tests/tools/test_mutation_gate_sanctions.py"
 VALIDATION_MODULE_SUITE = "tests/tools/test_mutation_gate_validation_modules.py"
 CAPTURED_SAMPLE_SUITE = "tests/tools/test_captured_samples.py"
 CORPUS_SUITE = "tests/audit-skill/test_audit_skill_corpus.py"
+READER_OUTPUT_SUITE = "tests/malformed_input/test_reader_output_records.py"
 SKILL_SCRIPTS = "skills/*/scripts/*.py"
 SCANNED_CODE = (
     "tools/*.py",
@@ -167,6 +170,10 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     # The captured-sample suite reads every suite and reader table under tests/, whose globs tests/*.py holds.
     (("tests/fixtures/captured-output/*", "tests/*.py"), (CAPTURED_SAMPLE_SUITE,)),
     (("tests/fixtures/audit-skill/*",), (CORPUS_SUITE,)),
+    (
+        ("tests/fixtures/reader-outputs/*", "skills/ejryan89-skill-core/scripts/*.py", "tools/reader_outputs.py"),
+        (READER_OUTPUT_SUITE,),
+    ),
 )
 # --pre-push, the run the implement-change repository skill's local_checks.py makes before every push, runs the
 # --changed selection when the change is narrow. A change is wide when a changed file sits in one of
