@@ -2904,8 +2904,9 @@ class Pipeline:
         planned = json.loads(plan.read_text(encoding="utf-8"))["roles"] if plan.is_file() else []
         files = {role["id"]: set(role["files"]) for role in planned}
         # A reviewer held to a source read reads its files under SOURCE_ROOT, each where the snapshot holds it, and the
-        # guard logs each read as the snapshot spells it.
-        held = {role["id"] for role in planned if review_specialists.holds_source_read(role)}
+        # guard logs each read as the snapshot spells it. Only a full review holds a role, by the run's recorded scope.
+        scope = review_run.load_run(run)["scope"]
+        held = {role["id"] for role in planned if review_specialists.holds_source_read(role, scope)}
         snapshot = json.loads((run / "source" / "source-snapshot.json").read_text(encoding="utf-8")) if held else {}
         placed = snapshot.get("held", {})
         for role in review_run.load_run(run)["roles"]:
