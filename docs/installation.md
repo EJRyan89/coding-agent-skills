@@ -24,7 +24,7 @@ Every deployment needs:
 
 | Tool | Why |
 |---|---|
-| Python 3.12.0 or newer | Runs the deployer. The deployer and the `audit-ai-config` engine use only the standard library. |
+| Python 3.12.0 or newer | Runs the deployer. The deployer and the `audit-ai-config` engine use only the standard library. On Windows, a Python of the machine's own architecture is what is tested: every command the deployer and the skills start is let run from a snapshot of its own threads, and under a Python whose thread capture Windows refuses, such as a 32-bit Python or an x64 one emulated on ARM64 may be, every command is refused rather than run. Install the machine's native Python then. |
 | Git for Windows, or on Linux and macOS Git and Bash | The Bash, Git for Windows' on Windows and the first `bash` on `PATH` on Linux and macOS, checks the syntax of rendered Bash scripts and Bash blocks in Markdown; several skills run Bash commands. A deployment from a Git checkout runs Git to record the commit it deployed. |
 | ShellCheck | Lints the same rendered Bash content. Deployment stops if it is missing. CI uses 0.9.0 and checks the latest release weekly; newer releases also work. |
 | PowerShell | Parses rendered `.ps1` files regardless of extension case. Windows PowerShell 5.1 is enough for deployment on Windows; Linux, macOS, the validation suite, and `audit-skill` on a skill with PowerShell scripts need PowerShell 7 (`pwsh`). GitHub Copilot CLI on Windows uses PowerShell 7 (`pwsh`) and falls back to Windows PowerShell 5.1 when `pwsh` is not installed ([Installing GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli)). |
