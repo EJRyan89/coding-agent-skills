@@ -1,12 +1,14 @@
 """A lazy snapshot judges two paths a case-insensitive file system would merge as a snapshot written whole does: each
 path once, in git's order, by the path it is written at, and a binary file, written nowhere, takes no name. A file it
 sets aside to fetch that has such a twin is read for the binary test alone, so the two snapshots of a commit keep and
-leave out the same paths. It drives the snapshot on test_adversarial_inputs' scratch repositories.
+leave out the same paths, and each path read takes the next blob of the size the tree lists. It drives the snapshot on
+test_adversarial_inputs' scratch repositories.
 """
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import review_run
 import review_runtime
-from review_runtime import materialize_source_snapshot
+from review_runtime import git_blob_reader, materialize_source_snapshot
 from test_adversarial_inputs import REPOSITORY, AdversarialFixture, files, write_commit
 
 
@@ -109,6 +111,8 @@ class CaseTwinTests(AdversarialFixture):
             "lib/inner.py": b"a folder's file\n",
             "Z/dot-claude/a.py/b.pdf": pdf,
             "z/.claude/a.py": b"A = 1\n",
+            ".Claude/a.py": b"A = 1\n",  # two code files held in one folder in two spellings, neither changed
+            ".claude/b.py": b"B = 2\n",
             "plain.py": b"x = 1\n",
         }
         changed = ["doc.pdf", "Spec.PDF", "data.bin", "blob.dat", "app/service.py", "Z/dot-claude/a.py/b.pdf"]
@@ -147,3 +151,38 @@ class CaseTwinTests(AdversarialFixture):
         )
         self.assertIsInstance(raised.exception, review_run.EXPECTED_ERRORS, "prepare prints it as one FAILED line")
         self.assertFalse(destination.exists())
+
+
+class BlobAnswerTests(AdversarialFixture):
+    def test_a_blob_reader_that_answers_short_or_in_another_size_refuses_the_snapshot(self) -> None:
+        # Each path the snapshot reads takes the next blob, on either route: one missing, or one of another size than
+        # the tree lists, refuses the snapshot rather than hold the wrong bytes under a path.
+        commit = write_commit(self.checkout, files({"a.py": b"a = 1\n", "b.py": b"b = 2\n"}))
+
+        def short(checkout: Path, blobs: Sequence[str]) -> Iterator[bytes]:
+            yield from git_blob_reader(checkout, blobs[:-1])
+
+        def resized(checkout: Path, blobs: Sequence[str]) -> Iterator[bytes]:
+            for content in git_blob_reader(checkout, blobs):
+                yield content + b"#"
+
+        for reader, message in (
+            (short, "git cat-file returned fewer blobs than the commit's tree lists"),
+            (resized, "Source blob size changed: a.py"),
+        ):
+            for upfront in (None, lambda _path: False):
+                destination = self.root / f"{reader.__name__} {upfront is None}"
+                with (
+                    self.subTest(message, lazy=upfront is not None),
+                    self.assertRaises(review_runtime.RuntimeContractError) as raised,
+                ):
+                    materialize_source_snapshot(
+                        self.checkout,
+                        REPOSITORY,
+                        commit,
+                        destination,
+                        changed_paths=["a.py", "b.py"],
+                        upfront=upfront,
+                        blob_reader=reader,
+                    )
+                self.assertEqual(message, str(raised.exception))
