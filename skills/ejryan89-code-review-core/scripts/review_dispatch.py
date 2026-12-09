@@ -6,7 +6,7 @@ import contextlib
 import hashlib
 import os
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -232,9 +232,10 @@ def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:
 def count_reads(run: Path, state: RunState, roles: Sequence[str]) -> list[Path]:
     """Reduce each named role's read log, which the reviewer guard writes, to the distinct snapshot files it names and
     their bytes and the searches it holds, and add them to the role's counts in run.json's `reads`. Returns the logs it
-    counted, which it leaves where they are: its caller writes run.json and only then removes them, by `remove_logs`,
-    so no path outlives the step and a step stopped before it records the counts leaves every log for the rerun to
-    count whole, never a count or a claim lost with the log. A role counted before searches were keeps no
+    counted, which it leaves where they are: its caller writes run.json inside `counted_aside`, which moves them off
+    where a count reads them first and removes them once run.json records them, so no path outlives the step, a log
+    is never counted twice, and a step stopped before it records the counts leaves every log for the rerun to count
+    whole, never a count or a claim lost with the log. A role counted before searches were keeps no
     `searches`, since its earlier searches are unknown. A role without a log is not counted: no guard ran for it, and on
     Claude Code `unguarded_roles` refuses its result. A run prepared before reads were counted has no `reads` and
     counts nothing. The snapshot's own manifest is not a file of the snapshot, as `review.snapshot.files` leaves it
@@ -265,13 +266,51 @@ def count_reads(run: Path, state: RunState, roles: Sequence[str]) -> list[Path]:
 
 
 def remove_logs(logs: Iterable[Path]) -> None:
-    """Remove the read logs a step counted, or check moved aside, once run.json records them. One it cannot remove, as
-    a log a reviewer's write holds open on Windows, is left: an accepted role's is counted again by the next check or
-    finalize, whose count it already holds, and one moved aside, whose attempt run.json records, the next check
-    removes, never putting it back."""
+    """Remove the read logs a step counted, or check moved aside, once run.json records them. One it cannot remove is
+    left under the name it was moved to, which no count reads: the next check removes it, never counting it or
+    putting it back, as run.json already records it."""
     for log in logs:
         with contextlib.suppress(OSError):
             log.unlink(missing_ok=True)
+
+
+def counted_log(log: Path) -> Path:
+    """Where a step moves a read log it counted while it records the count: off the path `count_reads` and a claim
+    read, so a log run.json records is never counted again."""
+    return log.with_name(f"{log.name}.counted")
+
+
+@contextlib.contextmanager
+def counted_aside(logs: Iterable[Path]) -> Iterator[None]:
+    """Move each counted log to `counted_log` before the body, which writes run.json, and remove them all once it has.
+
+    A log it cannot move, as one a reviewer's write holds open on Windows, raises OSError before run.json records any
+    count, so the rerun counts it whole where it stands. A body that raises puts each moved log back where it was, after
+    the lines of any log a claim started since, so the rerun counts it whole; one it cannot put back is left, the next
+    check removes it, and its count is lost, so its role shows no claim and is refused rather than counted twice."""
+    moved: list[tuple[Path, Path]] = []
+    try:
+        for log in logs:
+            log.replace(aside := counted_log(log))
+            moved.append((log, aside))
+        yield
+    except BaseException:
+        for log, aside in moved:
+            with contextlib.suppress(OSError):
+                _put_back(aside, log)
+        raise
+    remove_logs(aside for _, aside in moved)
+
+
+def _put_back(moved: Path, log: Path) -> None:
+    """Return a moved log to where a claim is read: after the lines of a log a claim started since, which keeps both,
+    or in its place; something other than a file there is no claim, so the moved log is left beside it."""
+    if file_presence.is_present(log, other_is_absent=True):
+        with log.open("ab") as stream:
+            stream.write(moved.read_bytes())
+        moved.unlink()
+    elif not file_presence.is_occupied(log):
+        moved.replace(log)
 
 
 def set_aside_log(run: Path, role: str, attempt: int) -> Path:
@@ -290,9 +329,12 @@ def _restore_set_aside_logs(run: Path, state: RunState) -> None:
     attempt run.json records is removed, as one check could not remove after writing it. So is the log of a role check
     fails rather than retries, which run.json never records setting aside: once moved, it is no claim, so such a role
     shows none unless its count does, and is set aside again. Something other than a file where a claim is read is no
-    claim: the log is left beside it, so the role shows none. A log it cannot put back raises OSError."""
+    claim: the log is left beside it, so the role shows none. A log it cannot put back raises OSError. A log a step
+    left at `counted_log` is removed uncounted, never put back: run.json records its count, or `counted_aside` could
+    not put it back, and then its role shows no claim, so it is refused rather than counted twice."""
     for role in state["roles"]:
         identity, attempts = role["id"], state["attempts"][role["id"]]
+        remove_logs([counted_log(read_log(run, identity))])
         for attempt in range(1, attempts + 2):
             moved = set_aside_log(run, identity, attempt)
             if not file_presence.is_present(moved, other_is_absent=True):
@@ -300,13 +342,7 @@ def _restore_set_aside_logs(run: Path, state: RunState) -> None:
             if attempt <= attempts or attempt > MAX_RETRIES or not _has_retry_files(state, role, attempt):
                 remove_logs([moved])
                 continue
-            log = read_log(run, identity)
-            if file_presence.is_present(log, other_is_absent=True):  # a claim started since: its log keeps both
-                with log.open("ab") as stream:
-                    stream.write(moved.read_bytes())
-                moved.unlink()
-            elif not file_presence.is_occupied(log):
-                moved.replace(log)
+            _put_back(moved, read_log(run, identity))
 
 
 # A read log is what the reviewer guard's hook and the source scripts write, which no reading can tell from its path,
@@ -669,34 +705,37 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
         if role["id"] in errors
     ]
     retried = {role["id"]: attempt <= MAX_RETRIES and _own_retry(state, role, attempt) for role, _, _, attempt in aside}
-    # Each set-aside attempt's log leaves the place a claim is read before run.json records the role set aside, named
-    # by that attempt, so a check stopped before the record leaves it for the next check to put back.
     claims = {read_log(run, role["id"]) for role, _, _, _ in aside}
-    moved = []
-    for role, _, _, attempt in aside:
-        if file_presence.is_present(log := read_log(run, role["id"]), other_is_absent=True):
-            log.replace(moved_log := set_aside_log(run, role["id"], attempt))
-            moved.append(moved_log)
-    for role, result, copy, attempt in aside:
-        identity = role["id"]
-        copy.unlink(missing_ok=True)
-        state.get("accepted", {}).pop(identity, None)
-        state.get("source_reads", {}).pop(identity, None)
-        if guarded:  # set aside since check counted its log: its next result needs a claim of its own
-            state.setdefault("read_marks", {})[identity] = 0
-        if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
-            result.replace(result.with_name(f"{result.name}.rejected-{attempt}"))
-        if attempt > MAX_RETRIES:
-            failed[identity] = errors[identity]
-        elif not retried[identity]:
-            failed[identity] = f"{errors[identity]}; {NO_RETRY_FILES}"
-        else:
-            state["attempts"][identity] = attempt
-            retry.append(role)
-    atomic_write_json(run / RUN_FILE, state)
-    # Then the logs run.json now records, and any log a claim started where a set-aside role's claim is read while check
-    # ran: the retry starts only once check prints it, so such a log was never the retry's claim.
-    remove_logs([*(log for log in counted if log not in claims), *moved, *claims])
+    # An accepted role's counted log leaves where a count reads it before run.json records the count, and is removed
+    # once it does, so a log it cannot remove is never counted again; one it cannot move stops check unrecorded.
+    with counted_aside(log for log in counted if log not in claims):
+        # Each set-aside attempt's log leaves the place a claim is read before run.json records the role set aside,
+        # named by that attempt, so a check stopped before the record leaves it for the next check to put back.
+        moved = []
+        for role, _, _, attempt in aside:
+            if file_presence.is_present(log := read_log(run, role["id"]), other_is_absent=True):
+                log.replace(moved_log := set_aside_log(run, role["id"], attempt))
+                moved.append(moved_log)
+        for role, result, copy, attempt in aside:
+            identity = role["id"]
+            copy.unlink(missing_ok=True)
+            state.get("accepted", {}).pop(identity, None)
+            state.get("source_reads", {}).pop(identity, None)
+            if guarded:  # set aside since check counted its log: its next result needs a claim of its own
+                state.setdefault("read_marks", {})[identity] = 0
+            if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
+                result.replace(result.with_name(f"{result.name}.rejected-{attempt}"))
+            if attempt > MAX_RETRIES:
+                failed[identity] = errors[identity]
+            elif not retried[identity]:
+                failed[identity] = f"{errors[identity]}; {NO_RETRY_FILES}"
+            else:
+                state["attempts"][identity] = attempt
+                retry.append(role)
+        atomic_write_json(run / RUN_FILE, state)
+    # Then the set-aside logs run.json now records, and any log a claim started where a set-aside role's claim is read
+    # while check ran: the retry starts only once check prints it, so such a log was never the retry's claim.
+    remove_logs([*moved, *claims])
     return {
         "selector": state["selector"],
         "errors": errors,

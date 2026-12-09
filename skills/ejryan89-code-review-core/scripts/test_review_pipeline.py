@@ -3819,8 +3819,10 @@ class GuardClaimTests(PipelineFixture):
         with mock.patch.object(Path, "unlink", held):
             code, out, _ = self.run_main("check", "--run", str(run))
         self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {aside['id']} ")), out)
-        self.assertTrue(guard.claimed(run, accepted["id"]), "the accepted role's log could not be removed")
-        self.assertFalse(guard.claimed(run, aside["id"]), "the set-aside attempt's log left where a claim is read")
+        for role in (accepted, aside):
+            self.assertFalse(guard.claimed(run, role["id"]), "a log check recorded left where a claim is read")
+        left = guard.read_log(run, accepted["id"])
+        self.assertTrue(left.with_name(f"{left.name}.counted").is_file(), "the accepted role's log was not removed")
         retry = self.current({"run": str(run)}, 1)
         self.write_role_result(retry, claimed=False)
         code, out, _ = self.run_main("check", "--run", str(run))
@@ -3828,10 +3830,50 @@ class GuardClaimTests(PipelineFixture):
         self.assertEqual([], sorted((run / "work").glob("reads-*")), "the next check removed what was left")
         size = (run / "source" / "app" / "service.py").stat().st_size
         self.assertEqual(
-            {"files": 2, "bytes": 2 * size, "searches": 0},
+            {"files": 1, "bytes": size, "searches": 0},
             review_run.load_run(run)["reads"][accepted["id"]],
-            "a log check could not remove once it recorded its count is counted again",
+            "a log check could not remove once it recorded its count is never counted again",
         )
+
+    def test_a_log_check_cannot_remove_after_it_records_is_counted_once_through_finalize(self) -> None:
+        run, accepted, aside = self.prepare_claimed_pair()
+        remove = Path.unlink
+
+        def held(path: Path, missing_ok: bool = False) -> None:  # the accepted role's log, held open on Windows
+            if path.name.startswith(f"reads-{accepted['id']}.log"):
+                raise PermissionError(13, "held open", str(path))
+            remove(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", held):
+            code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {aside['id']} ")), out)
+        retry = self.current({"run": str(run)}, 1)
+        self.claim_by_guard(retry, "c93fcd57a0de3d10a", "app/service.py")
+        self.write_role_result(retry, claimed=False)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        size = (run / "source" / "app" / "service.py").stat().st_size
+        rp.finalize(run)
+        reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
+        self.assertEqual(
+            (1, size),
+            (reviewers[accepted["id"]]["files_read"], reviewers[accepted["id"]]["bytes_read"]),
+            "the log check could not remove is counted once",
+        )
+
+    def test_a_counted_log_check_cannot_move_stops_it_before_it_records(self) -> None:
+        run, accepted, aside = self.prepare_claimed_pair()
+        move = Path.replace
+
+        def held(path: Path, target: Path) -> Path:  # the accepted role's log, held open on Windows
+            if path.name == f"reads-{accepted['id']}.log":
+                raise PermissionError(13, "held open", str(path))
+            return move(path, target)
+
+        with mock.patch.object(Path, "replace", held), self.assertRaises(PermissionError):
+            review_dispatch.check_run(run)
+        self.assertTrue(all(guard.claimed(run, role["id"]) for role in (accepted, aside)), "no log was moved")
+        self.assertNotIn(accepted["id"], review_run.load_run(run)["reads"], "run.json records no count")
+        self.assert_judged_once(run, accepted, aside)
 
     def test_a_claim_made_while_check_sets_its_role_aside_never_stands_for_the_retry_s(self) -> None:
         run, _, aside = self.prepare_claimed_pair()

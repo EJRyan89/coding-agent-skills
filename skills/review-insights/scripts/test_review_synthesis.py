@@ -2144,6 +2144,13 @@ class GuardTests(SynthesisFixture):
         result.write_bytes(written)
         self.assertEqual(1, self.synthesize(self.json_path, result, "--host", "claude-code")[0], "no claim of its own")
 
+    def test_a_synthesis_that_names_no_prompt_has_no_claim_to_forget(self) -> None:
+        # No prompt means no run was staged for it, so no guard claimed it: nothing is removed and nothing is said.
+        for synthesis in ({}, {"prompt": ""}, {"prompt": None}):
+            with self.subTest(synthesis=synthesis), mock.patch.object(Path, "unlink") as unlink:
+                self.assertIsNone(rs.forget_claim(synthesis))
+                unlink.assert_not_called()
+
     def test_a_folder_where_a_refused_record_s_claim_is_read_is_no_claim_and_adds_no_line(self) -> None:
         result = self.claimed_result()
         log = review_guard.read_log(self.synthesis_run, rs.SYNTHESIS_ROLE)

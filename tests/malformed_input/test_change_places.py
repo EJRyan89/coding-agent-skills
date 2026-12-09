@@ -80,7 +80,8 @@ NOT_HELD: dict[str, str] = {
         "before any GitHub call; nothing a refused command must leave as it was"
     ),
     "review_dispatch.remove_logs": RUN,
-    "review_dispatch._restore_set_aside_logs": RUN,
+    "review_dispatch._put_back": RUN,
+    "review_dispatch.counted_aside": RUN,
     "skill_inventory.findings": (
         "writes report.findings.json beside the report, a file of the audit's own in the folder the report command "
         "makes, which a rerun replaces whole through atomic_file; test_audit_findings.py holds its write"
