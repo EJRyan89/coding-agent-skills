@@ -25,7 +25,7 @@ Start from an issue the user hands over or a need they describe; an open issue a
 
 For a defect, find its class before planning the fix: the same pattern elsewhere, the other callers of the same reader or writer, and its twin in another shell or runtime. Fix each sibling in the same change, or file a follow-up issue for it and name that issue in the pull request. Fixing only the named instance leaves the rest to be found again.
 
-When the issue's `## Introduced` section names a fix as the change that wrote the defect, follow *Pull requests*' rule against patching on top of it, checking each fact with its command rather than from the section's prose, against the base *Pull requests* names, such as `origin/main`:
+When the issue's `## Introduced` section names a fix as the change that wrote the defect, follow *Pull requests*' rule against patching on top of it, checking each fact with its command rather than from the section's prose, against the base *Pull requests* names, such as `origin/main`; no command needs another's result, so run them in one turn:
 
 - whether the base holds the fix: `git merge-base --is-ancestor '<commit>' '<base>'`, which exits 0 only when it does; a commit the base does not hold is no merged fix, so fix the defect as usual;
 - whether a release holds it: `git tag --contains '<commit>'`, which prints nothing for a fix no release holds; a fix a release holds is raised with the user, never reverted unasked;
