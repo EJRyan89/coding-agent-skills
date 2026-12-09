@@ -4,7 +4,9 @@ import errno
 import os
 import shutil
 import stat
+import struct
 import sys
+import sysconfig
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import job_tree
 import path_keys
+import process_identity
 from harness import REPOSITORY_ROOT, DeployerTestCase, forward, make_directory_link
 from test_presence_reads import stat_failing_at
 
@@ -568,6 +571,196 @@ class SupportedPlatformTests(unittest.TestCase):
 
     def test_this_platform_is_windows_only_on_windows(self) -> None:
         self.assertEqual(sys.platform == "win32", platform_support.WINDOWS)
+
+
+MachineFacts = platform_support.MachineFacts
+facts_from_readings = platform_support.facts_from_readings
+
+
+class MachineFactsTests(unittest.TestCase):
+    """What each platform's readings make of the machine, from injected readings on every platform: no test reads the
+    running machine's facts but to see that the reading never raises."""
+
+    def test_windows_names_the_native_machine_by_its_code_and_the_python_by_its_build_platform(self) -> None:
+        for native, python, machine, python_machine, emulated in (
+            (0x8664, "win-amd64", "x86_64", "x86_64", False),
+            # A 32-bit Python on x64 runs natively under WOW64, its width the only difference.
+            (0x8664, "win32", "x86_64", "x86", False),
+            (0xAA64, "win-arm64", "arm64", "arm64", False),
+            # An x64 or an x86 Python on ARM64 is emulated.
+            (0xAA64, "win-amd64", "arm64", "x86_64", True),
+            (0xAA64, "win32", "arm64", "x86", True),
+        ):
+            with self.subTest(native=hex(native), python=python):
+                self.assertEqual(
+                    MachineFacts("win32", "10.0.26100", machine, python_machine, 64, emulated),
+                    facts_from_readings("win32", 64, "10.0.26100", native_code=native, python_platform=python),
+                )
+
+    def test_windows_machine_unread_or_unknown_leaves_emulation_unread(self) -> None:
+        self.assertEqual(
+            MachineFacts("win32", None, None, "x86_64", 64, None),
+            facts_from_readings("win32", 64, None, native_code=None, python_platform="win-amd64"),
+        )
+        self.assertEqual(
+            MachineFacts("win32", "10.0.26100", "0x1c4", "x86_64", 64, None),
+            facts_from_readings("win32", 64, "10.0.26100", native_code=0x1C4, python_platform="win-amd64"),
+        )
+        self.assertEqual(
+            MachineFacts("win32", "10.0.26100", "x86_64", None, 64, None),
+            facts_from_readings("win32", 64, "10.0.26100", native_code=0x8664, python_platform=None),
+        )
+        self.assertEqual(
+            MachineFacts("win32", "10.0.26100", "x86_64", "win-mips", 64, None),
+            facts_from_readings("win32", 64, "10.0.26100", native_code=0x8664, python_platform="win-mips"),
+        )
+
+    def test_macos_reads_rosetta_and_takes_the_machine_underneath_it(self) -> None:
+        for uname, translated, machine, python_machine in (
+            ("arm64", False, "arm64", "arm64"),
+            ("x86_64", True, "arm64", "x86_64"),
+            # An Intel Mac, whose sysctl has no proc_translated, runs every process natively.
+            ("x86_64", False, "x86_64", "x86_64"),
+            ("x86_64", None, None, "x86_64"),
+            (None, False, None, None),
+        ):
+            with self.subTest(uname=uname, translated=translated):
+                self.assertEqual(
+                    MachineFacts("darwin", "15.2", machine, python_machine, 64, translated),
+                    facts_from_readings("darwin", 64, "15.2", uname_machine=uname, translated=translated),
+                )
+
+    def test_linux_takes_the_kernel_s_machine_and_never_reads_emulation(self) -> None:
+        for uname, machine in (("x86_64", "x86_64"), ("aarch64", "arm64"), ("riscv64", "riscv64"), (None, None)):
+            with self.subTest(uname=uname):
+                self.assertEqual(
+                    MachineFacts("linux", "6.8.0-1017-azure", machine, machine, 64, None),
+                    facts_from_readings("linux", 64, "6.8.0-1017-azure", uname_machine=uname),
+                )
+        # A 32-bit userland on a 64-bit kernel: the kernel's machine, and the Python's width.
+        self.assertEqual(
+            MachineFacts("linux", "6.8.0", "x86_64", "x86_64", 32, None),
+            facts_from_readings("linux", 32, "6.8.0", uname_machine="x86_64"),
+        )
+
+    def test_a_build_is_its_leading_numbers(self) -> None:
+        for text, build in (("10.0.26100", (10, 0, 26100)), ("15.2", (15, 2)), ("6.8.0-1017-azure", (6, 8, 0))):
+            with self.subTest(text=text):
+                self.assertEqual(build, MachineFacts("linux", text, None, None, 64, None).build)
+        for unread in (None, "", "unreleased"):
+            with self.subTest(text=unread):
+                self.assertIsNone(MachineFacts("linux", unread, None, None, 64, None).build)
+
+    def test_each_machine_name_folds_to_the_tested_platforms_name(self) -> None:
+        for raw, name in (
+            ("AMD64", "x86_64"),
+            ("x86_64", "x86_64"),
+            ("x64", "x86_64"),
+            ("ARM64", "arm64"),
+            ("aarch64", "arm64"),
+            ("x86", "x86"),
+            ("i386", "x86"),
+            ("i686", "x86"),
+            ("RISCV64", "riscv64"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(name, platform_support.machine_name(raw))
+
+    def test_the_tables_hold_windows_own_codes_and_names(self) -> None:
+        # IMAGE_FILE_MACHINE_AMD64, _ARM64, and _I386, and sysconfig's names for an x64, x86, and ARM64 build.
+        self.assertEqual({34404: "x86_64", 43620: "arm64", 332: "x86"}, platform_support.WINDOWS_MACHINE_CODES)
+        self.assertEqual(
+            {"win-amd64": "x86_64", "win32": "x86", "win-arm64": "arm64"}, platform_support.WINDOWS_PYTHON_PLATFORMS
+        )
+
+    def test_each_platform_s_reading_is_asked_and_a_failed_one_is_unread(self) -> None:
+        for error in (
+            OSError("refused"),
+            ValueError("bad"),
+            KeyError("ProductVersion"),
+            TypeError("x"),
+            AttributeError,
+        ):
+            with self.subTest(error=type(error).__name__):
+                failing = mock.Mock(side_effect=error)
+                with (
+                    mock.patch.object(sys, "platform", "darwin"),
+                    mock.patch.object(process_identity, "os_product_version", failing),
+                    mock.patch.object(process_identity, "translated", failing),
+                    mock.patch.object(platform_support, "_uname_machine", failing),
+                ):
+                    facts = platform_support.machine_facts()
+                self.assertEqual(MachineFacts("darwin", None, None, None, facts.python_bits, None), facts)
+                with (
+                    mock.patch.object(sys, "platform", "win32"),
+                    mock.patch.object(platform_support, "_windows_build", failing),
+                    mock.patch.object(process_identity, "native_machine_code", failing),
+                    mock.patch.object(sysconfig, "get_platform", failing),
+                ):
+                    facts = platform_support.machine_facts()
+                self.assertEqual(MachineFacts("win32", None, None, None, facts.python_bits, None), facts)
+                with (
+                    mock.patch.object(sys, "platform", "linux"),
+                    mock.patch.object(platform_support, "_uname_release", failing),
+                    mock.patch.object(platform_support, "_uname_machine", failing),
+                ):
+                    facts = platform_support.machine_facts()
+                self.assertEqual(MachineFacts("linux", None, None, None, facts.python_bits, None), facts)
+
+    def test_each_platform_reads_its_own_answers(self) -> None:
+        with (
+            mock.patch.object(sys, "platform", "win32"),
+            mock.patch.object(platform_support, "_windows_build", return_value="10.0.26100"),
+            mock.patch.object(process_identity, "native_machine_code", return_value=0xAA64),
+            mock.patch.object(sysconfig, "get_platform", return_value="win-amd64"),
+            mock.patch.object(struct, "calcsize", return_value=8),
+        ):
+            self.assertEqual(
+                MachineFacts("win32", "10.0.26100", "arm64", "x86_64", 64, True), platform_support.machine_facts()
+            )
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch.object(process_identity, "os_product_version", return_value="15.2"),
+            mock.patch.object(process_identity, "translated", return_value=True),
+            mock.patch.object(platform_support, "_uname_machine", return_value="x86_64"),
+            mock.patch.object(struct, "calcsize", return_value=8),
+        ):
+            self.assertEqual(
+                MachineFacts("darwin", "15.2", "arm64", "x86_64", 64, True), platform_support.machine_facts()
+            )
+        with (
+            mock.patch.object(sys, "platform", "linux"),
+            mock.patch.object(platform_support, "_uname_release", return_value="6.8.0"),
+            mock.patch.object(platform_support, "_uname_machine", return_value="i686"),
+            mock.patch.object(struct, "calcsize", return_value=4),
+        ):
+            self.assertEqual(MachineFacts("linux", "6.8.0", "x86", "x86", 32, None), platform_support.machine_facts())
+
+    def test_a_cancellation_while_reading_still_cancels(self) -> None:
+        with (
+            mock.patch.object(sys, "platform", "linux"),
+            mock.patch.object(platform_support, "_uname_release", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            platform_support.machine_facts()
+
+    def test_the_readers_of_another_platform_refuse_rather_than_answer(self) -> None:
+        for reader, platform in (
+            (platform_support._windows_build, "linux"),
+            (platform_support._uname_machine, "win32"),
+            (platform_support._uname_release, "win32"),
+        ):
+            with (
+                self.subTest(reader=reader.__name__),
+                mock.patch.object(sys, "platform", platform),
+                self.assertRaises(OSError),
+            ):
+                reader()
+
+    def test_this_machine_s_facts_are_read_without_raising(self) -> None:
+        facts = platform_support.machine_facts()
+        self.assertEqual(sys.platform, facts.platform)
+        self.assertIn(facts.python_bits, {32, 64})
 
 
 class AbsolutePathTests(unittest.TestCase):

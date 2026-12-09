@@ -581,6 +581,76 @@ def removed_install_problems(text: str) -> list[str]:
     return problems
 
 
+# The one documented copy of tools.TESTED_PLATFORMS, in docs/installation.md, cell by cell, and the README's platform
+# rows, each of which says its platform's tested variants in tools.tested_text's words.
+TESTED_PLATFORMS_HEADING = "### Tested platforms"
+TESTED_COLUMNS = ("Platform", "Machine", "Python", "Build floor")
+TESTED_CELLS: tuple[Callable[[tools.PlatformEntry], str], ...] = (
+    tools.machines_text,
+    tools.bits_text,
+    tools.floor_text,
+)
+README_PLATFORMS_HEADING = "## Supported platforms and runtimes"
+TESTED_PLATFORMS_LINK = "([Tested platforms](docs/installation.md#tested-platforms))"
+
+
+def _table_cells(row: str) -> list[str]:
+    """A table row's cells, for a table whose cells hold no escaped pipe, as the tested platforms' do."""
+    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+
+def platform_table_problems(text: str, entries: Sequence[tools.PlatformEntry]) -> list[str]:
+    """Each way the "Tested platforms" table of `text`, an installation guide, differs from `entries`: a header other
+    than TESTED_COLUMNS, a platform with no row or with two, a cell its column's renderer words otherwise, or a row
+    naming no platform the deployer runs on."""
+    section = markdown_section(text, TESTED_PLATFORMS_HEADING)
+    if section is None:
+        return [f"there is no {TESTED_PLATFORMS_HEADING!r} section to hold tools.TESTED_PLATFORMS"]
+    rows = [_table_cells(line) for line in text_lines(section) if line.startswith("|")]
+    if len(rows) < 2 or tuple(rows[0]) != TESTED_COLUMNS:
+        return [f"the {TESTED_PLATFORMS_HEADING!r} table's columns are not {' | '.join(TESTED_COLUMNS)}"]
+    body = rows[2:]
+    problems: list[str] = []
+    names = {platform_support.SUPPORTED_PLATFORMS[entry.platform]: entry for entry in entries}
+    for name, entry in names.items():
+        found = [row for row in body if row[0] == name]
+        if len(found) != 1:
+            problems.append(f"{name} has {len(found)} rows in the table, where tools.TESTED_PLATFORMS declares one")
+            continue
+        [row] = found
+        if len(row) != len(TESTED_COLUMNS):
+            problems.append(f"{name}'s row has {len(row)} cells, not one per column")
+            continue
+        for column, cell, renderer in zip(TESTED_COLUMNS[1:], row[1:], TESTED_CELLS, strict=True):
+            if cell != renderer(entry):
+                problems.append(
+                    f"{name}'s {column} cell says {cell!r}, where tools.TESTED_PLATFORMS says {renderer(entry)!r}"
+                )
+    problems += [
+        f"the table's row for {row[0]!r} names no platform the deployer runs on" for row in body if row[0] not in names
+    ]
+    return problems
+
+
+def readme_platform_problems(text: str, entries: Sequence[tools.PlatformEntry]) -> list[str]:
+    """Each platform whose row of the README's platform table, the one row that opens with its name, does not say
+    `Supported, <its tested variants> (<the link to the guide's table>)` in tools.tested_text's words."""
+    section = markdown_section(text, README_PLATFORMS_HEADING)
+    if section is None:
+        return [f"there is no {README_PLATFORMS_HEADING!r} section to state the tested platforms"]
+    rows = [line for line in text_lines(section) if line.startswith("|")]
+    problems: list[str] = []
+    for entry in entries:
+        name = platform_support.SUPPORTED_PLATFORMS[entry.platform]
+        found = [row for row in rows if _table_cells(row)[0].split(",")[0] == name]
+        stated = f"Supported, {tools.tested_text(entry)} {TESTED_PLATFORMS_LINK}"
+        if len(found) != 1:
+            problems.append(f"{name} has {len(found)} rows in the README's platform table, not one")
+        elif not _table_cells(found[0])[1].startswith(stated):
+            problems.append(f"{name}'s README row does not open with {stated!r}")
+    return problems
+
+
 class ToolchainPolicies(unittest.TestCase):
     def test_validation_floors_are_the_documented_versions(self) -> None:
         self.assertIn(platform_support.BASH_NAME, ("Git Bash", "Bash"))
@@ -735,6 +805,12 @@ class ToolchainPolicies(unittest.TestCase):
                 text = (REPOSITORY_ROOT / document).read_text(encoding="utf-8")
                 self.assertEqual([], floor_copy_problems(text, pattern, expected))
                 self.assertIn("the README" if document == "README.md" else f"`{document}`", named)
+
+    def test_the_documented_tested_platforms_are_the_declared_ones(self) -> None:
+        guide = (REPOSITORY_ROOT / "docs/installation.md").read_text(encoding="utf-8")
+        readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertEqual([], platform_table_problems(guide, tools.TESTED_PLATFORMS))
+        self.assertEqual([], readme_platform_problems(readme, tools.TESTED_PLATFORMS))
 
     def test_ci_exercises_each_floor(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")

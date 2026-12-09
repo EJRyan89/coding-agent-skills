@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
@@ -9,7 +10,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import override
+from types import SimpleNamespace
+from typing import Any, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -379,6 +381,215 @@ class Kernel32Tests(unittest.TestCase):
                 process_status(os.getpid())
                 process_status(os.getpid())
             load.assert_called_once_with("kernel32", use_last_error=True)
+
+
+# The machine codes IsWow64Process2 answers with, as Windows' IMAGE_FILE_MACHINE_* constants define them.
+AMD64 = 0x8664
+ARM64 = 0xAA64
+I386 = 0x014C
+# The pseudo-handle GetCurrentProcess returns for the calling process.
+CURRENT_PROCESS = 2**64 - 1
+
+
+def stored(argument: Any) -> Any:
+    """The ctypes value a ctypes.byref argument points at, which a scripted call writes its answer into."""
+    return argument._obj
+
+
+class WindowsMachineScript:
+    """kernel32 as native_machine_code calls it: GetCurrentProcess, then IsWow64Process2, which writes the process's
+    and the native machine's codes, or fails. Each call is kept in order."""
+
+    def __init__(self, process: int, native: int, *, succeeds: bool = True) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.IsWow64Process2 = self._is_wow64_process2
+        self.GetCurrentProcess = self._get_current_process
+        self.process, self.native, self.succeeds = process, native, succeeds
+
+    def _get_current_process(self) -> int:
+        self.calls.append(("GetCurrentProcess",))
+        return CURRENT_PROCESS
+
+    def _is_wow64_process2(self, handle: int, process: Any, native: Any) -> int:
+        self.calls.append(("IsWow64Process2", handle))
+        if not self.succeeds:
+            return 0
+        stored(process).value = self.process
+        stored(native).value = self.native
+        return 1
+
+
+class SysctlScript:
+    """libc as the macOS probes call it: sysctlbyname answers each name from `answers`, as an int or as text, and
+    fails with ENOENT for a name it lacks, or with `error` for every name when it is given. Each name asked is kept."""
+
+    def __init__(self, answers: dict[bytes, int | bytes], error: int | None = None) -> None:
+        self.answers, self.error = answers, error
+        self.asked: list[bytes] = []
+        self.sysctlbyname = self._sysctlbyname
+
+    def _sysctlbyname(self, name: bytes, value: Any, size: Any, new: Any, new_size: int) -> int:
+        import ctypes
+
+        self.asked.append(name)
+        self.assert_read_only(new, new_size)
+        failed = self.error if self.error is not None else (None if name in self.answers else errno.ENOENT)
+        if failed is not None:
+            ctypes.set_errno(failed)
+            return -1
+        answer = self.answers[name]
+        if isinstance(answer, int):
+            stored(value).value = answer
+        elif value is None:
+            stored(size).value = len(answer) + 1
+        else:
+            value.value = answer
+        return 0
+
+    @staticmethod
+    def assert_read_only(new: Any, new_size: int) -> None:
+        if new is not None or new_size:
+            raise AssertionError("a probe only reads: it gives sysctlbyname no new value")
+
+
+def declared_library(*present: str) -> SimpleNamespace:
+    """A loaded library holding the named functions, each of whose declarations an accessor assigns; any other name
+    is absent, as an export the library lacks is."""
+    return SimpleNamespace(**{name: SimpleNamespace(argtypes=None, restype=None) for name in present})
+
+
+class MachineProbeTests(unittest.TestCase):
+    """The machine probes: Windows' native machine and macOS's Rosetta and version, from scripted libraries on every
+    platform, and from the real ones on their own."""
+
+    def test_the_native_machine_is_the_one_is_wow64_process2_names_for_this_process(self) -> None:
+        for process, native in ((0, AMD64), (I386, AMD64), (0, ARM64), (I386, ARM64)):
+            kernel = WindowsMachineScript(process, native)
+            with self.subTest(process=hex(process), native=hex(native)):
+                with mock.patch.object(process_identity, "_machine_kernel32", return_value=kernel):
+                    self.assertEqual(native, process_identity.native_machine_code())
+                self.assertEqual([("GetCurrentProcess",), ("IsWow64Process2", CURRENT_PROCESS)], kernel.calls)
+
+    def test_no_native_machine_without_is_wow64_process2_or_when_it_fails(self) -> None:
+        with mock.patch.object(process_identity, "_machine_kernel32", return_value=None):
+            self.assertIsNone(process_identity.native_machine_code())
+        kernel = WindowsMachineScript(0, AMD64, succeeds=False)
+        with mock.patch.object(process_identity, "_machine_kernel32", return_value=kernel):
+            self.assertIsNone(process_identity.native_machine_code())
+
+    def test_the_machine_accessor_declares_each_function_and_leaves_the_process_probe_alone(self) -> None:
+        import ctypes
+
+        library = declared_library("IsWow64Process2", "GetCurrentProcess")
+        with (
+            mock.patch.object(sys, "platform", "win32"),
+            mock.patch("ctypes.WinDLL", create=True, return_value=library) as load,
+            mock.patch.object(process_identity, "_kernel32") as process_probe,
+        ):
+            self.assertIs(library, process_identity._machine_kernel32())
+        load.assert_called_once_with("kernel32", use_last_error=True)
+        process_probe.assert_not_called()
+        machine = ctypes.POINTER(ctypes.c_uint16)
+        self.assertEqual([ctypes.c_void_p, machine, machine], library.IsWow64Process2.argtypes)
+        self.assertIs(ctypes.c_int, library.IsWow64Process2.restype)
+        self.assertEqual([], library.GetCurrentProcess.argtypes)
+        self.assertIs(ctypes.c_void_p, library.GetCurrentProcess.restype)
+
+    def test_a_windows_without_is_wow64_process2_gives_no_library_rather_than_failing(self) -> None:
+        with (
+            mock.patch.object(sys, "platform", "win32"),
+            mock.patch("ctypes.WinDLL", create=True, return_value=declared_library("GetCurrentProcess")),
+        ):
+            self.assertIsNone(process_identity._machine_kernel32())
+
+    def test_the_c_library_is_the_process_s_own_with_errno_kept_and_sysctlbyname_declared(self) -> None:
+        import ctypes
+
+        library = declared_library("sysctlbyname")
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch("ctypes.CDLL", return_value=library) as load,
+        ):
+            self.assertIs(library, process_identity._libc())
+        load.assert_called_once_with(None, use_errno=True)
+        self.assertEqual(
+            [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t],
+            library.sysctlbyname.argtypes,
+        )
+        self.assertIs(ctypes.c_int, library.sysctlbyname.restype)
+
+    def test_each_accessor_refuses_another_platform(self) -> None:
+        for accessor, other in ((process_identity._machine_kernel32, "darwin"), (process_identity._libc, "win32")):
+            with (
+                self.subTest(accessor=accessor.__name__),
+                mock.patch.object(sys, "platform", other),
+                self.assertRaises(OSError),
+            ):
+                accessor()
+
+    def test_rosetta_is_read_from_proc_translated_and_a_mac_without_it_runs_natively(self) -> None:
+        name = b"sysctl.proc_translated"
+        for libc, expected in (
+            (SysctlScript({name: 1}), True),
+            (SysctlScript({name: 0}), False),
+            # An Intel Mac has no Rosetta, so no such name: its processes run natively.
+            (SysctlScript({}), False),
+            (SysctlScript({name: 2}), None),
+            (SysctlScript({name: 1}, error=errno.EPERM), None),
+        ):
+            with self.subTest(answers=libc.answers, error=libc.error):
+                with mock.patch.object(process_identity, "_libc", return_value=libc):
+                    self.assertIs(expected, process_identity.translated())
+                self.assertEqual([name], libc.asked)
+
+    def test_the_macos_version_is_kern_osproductversion_read_at_the_size_it_gives(self) -> None:
+        name = b"kern.osproductversion"
+        libc = SysctlScript({name: b"15.2"})
+        with mock.patch.object(process_identity, "_libc", return_value=libc):
+            self.assertEqual("15.2", process_identity.os_product_version())
+        self.assertEqual([name, name], libc.asked)
+        for libc in (
+            SysctlScript({}),
+            SysctlScript({name: b"15.2"}, error=errno.EPERM),
+            SysctlScript({name: b""}),
+            SysctlScript({name: b"9" * process_identity.SYSCTL_TEXT_LIMIT}),
+        ):
+            with (
+                self.subTest(answers=libc.answers, error=libc.error),
+                mock.patch.object(process_identity, "_libc", return_value=libc),
+            ):
+                self.assertIsNone(process_identity.os_product_version())
+
+    def test_a_version_the_second_read_cannot_give_is_none(self) -> None:
+        libc = SysctlScript({b"kern.osproductversion": b"15.2"})
+        first = libc.sysctlbyname
+
+        def size_then_fail(name: bytes, value: Any, size: Any, new: Any, new_size: int) -> int:
+            if value is None:
+                return first(name, value, size, new, new_size)
+            libc.asked.append(name)
+            return -1
+
+        libc.sysctlbyname = size_then_fail
+        with mock.patch.object(process_identity, "_libc", return_value=libc):
+            self.assertIsNone(process_identity.os_product_version())
+
+    def test_the_sysctl_text_limit_is_256_bytes(self) -> None:
+        self.assertEqual(256, process_identity.SYSCTL_TEXT_LIMIT)
+
+    if sys.platform == "win32":
+
+        def test_this_windows_names_a_machine_the_deployer_knows(self) -> None:
+            self.assertIn(process_identity.native_machine_code(), {AMD64, ARM64, I386})
+
+    if sys.platform == "darwin":
+
+        def test_this_mac_answers_both_probes(self) -> None:
+            self.assertIn(process_identity.translated(), {True, False})
+            version = process_identity.os_product_version()
+            if version is None:
+                self.fail("this Mac gives its version")
+            self.assertRegex(version, r"^\d+\.\d+(\.\d+)?$")
 
 
 class StatFieldsTests(unittest.TestCase):
