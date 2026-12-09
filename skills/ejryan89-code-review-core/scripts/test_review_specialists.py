@@ -1871,6 +1871,51 @@ class SymbolicLinkPromptTests(unittest.TestCase):
             prompt(reads_source=True, dispositions_only=True),
             "a role that only gives dispositions reviews nothing new, so it is not held",
         )
+        incremental = " ".join(
+            rs.render_prompt(
+                {**role, "reads_source": True},
+                request=request,
+                work=Path("C:/work"),
+                trusted_root=None,
+                prior=[],
+                scope={"used": "incremental"},
+            ).split()
+        )
+        self.assertEqual(unheld, incremental, "an incremental re-review's role is not held, so it is not told it is")
+        for scope in ({"used": "full"}, None):
+            with self.subTest(scope=scope):
+                full = rs.render_prompt(
+                    {**role, "reads_source": True},
+                    request=request,
+                    work=Path("C:/work"),
+                    trusted_root=None,
+                    prior=[],
+                    scope=scope,
+                )
+                self.assertIn(rule, " ".join(full.split()))
+
+    def test_only_a_full_review_holds_a_role_to_a_source_read(self) -> None:
+        role = {"id": "python-review", "reads_source": True, "dispositions_only": False}
+        cases: list[tuple[Mapping[str, Any] | None, bool]] = [
+            (None, True),  # an initial review records no scope
+            ({"requested": "auto", "used": "full"}, True),
+            ({"requested": "incremental", "used": "incremental"}, False),
+            ({"requested": "auto", "used": "incremental"}, False),
+            # A scope that names no incremental pass, as one no reader of run.json lets through, holds the role.
+            ({}, True),
+            ({"used": "Incremental"}, True),
+            ({"used": None}, True),
+        ]
+        for scope, held in cases:
+            with self.subTest(scope=scope):
+                self.assertEqual(held, rs.holds_source_read(role, scope))
+        for unheld in (
+            {**role, "reads_source": False},
+            {**role, "dispositions_only": True},
+            {**role, "reads_source": None},
+        ):
+            with self.subTest(role=unheld):
+                self.assertFalse(rs.holds_source_read(unheld, None))
 
 
 class AnalyzerRuleTests(unittest.TestCase):

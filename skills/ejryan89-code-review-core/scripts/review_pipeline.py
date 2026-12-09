@@ -428,11 +428,13 @@ class ReviewerDefaults(NamedTuple):
 
 class PlanChange(NamedTuple):
     """What the plan is given of the change beside its diff: the files a re-review reviews in full, None for every
-    file, and each changed file whose patch GitHub's files API left out, with the lines GitHub counts it adding, or
-    None where it gives no count, which a specialist's size effort counts."""
+    file; each changed file whose patch GitHub's files API left out, with the lines GitHub counts it adding, or None
+    where it gives no count, which a specialist's size effort counts; and the scope `run.json` records, None for an
+    initial review, which decides whether a role is told it is held to a source read."""
 
     review_files: set[str] | None
     omitted: Mapping[str, int | None]
+    scope: Scope | None
 
 
 def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
@@ -549,6 +551,7 @@ def _write_roles(
         snapshot=manifest,
         local_checkout=checkout,
         review_files=change.review_files,
+        scope=change.scope,
         source_commands=lambda identity: _source_commands(run, identity, script, lazy),
         document_stage=document_stage,
         closing_issues=closing_issues,
@@ -981,7 +984,7 @@ def _prepare_run(
             links=links,
             checkout=checkout,
             manifest=manifest,
-            change=PlanChange(review_files, omitted),
+            change=PlanChange(review_files, omitted, scope_record),
             notes=notes,
             lazy=lazy,
             document_stage=review.document_stage,
