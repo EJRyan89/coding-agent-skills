@@ -4,7 +4,7 @@ set -euo pipefail
 
 days_old() {
   local path="$1" now modified
-  if [[ ! -f "$path" ]]; then
+  if [[ ! -e "$path" && ! -L "$path" ]]; then
     echo "MISSING $path" >&2
     return 2
   fi

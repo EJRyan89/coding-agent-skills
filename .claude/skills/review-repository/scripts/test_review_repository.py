@@ -35,6 +35,12 @@ from review_run import Services
 from review_runtime import configured_exclusion, declared_reviewer_files, glob_matcher, validate_adapter_manifest
 from review_specialists import INPUTS, route, split_unified_diff, uncovered
 
+# The repository's top, for the deployer's Bash lookup.
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+
+# The one Git Bash lookup. This folder's type check runs mypy from the folder, where the deployer is no package.
+from deployer import platform_support  # type: ignore[import-not-found]  # checked from this folder: no deployer
+
 REPOSITORY = Path(__file__).resolve().parents[4]
 SKILL = ".claude/skills/review-repository"
 MANIFEST_PATH = f"{SKILL}/references/specialists.json"
@@ -955,6 +961,18 @@ def run_condition(script: Path, source: Path, diff: str, scratch: Path) -> tuple
     return finished.returncode, finished.stdout.decode("utf-8"), written
 
 
+def run_bash(*arguments: str) -> tuple[int, str, str]:
+    """The exit status, stdout, and stderr of the Bash validation requires, Git Bash on Windows, started as its own
+    process with `arguments`."""
+    bash = platform_support.find_bash()
+    if bash is None:
+        raise AssertionError(f"{platform_support.BASH_MISSING} Bash runs the evaluation fixtures' report script")
+    finished = subprocess.run(
+        [bash, *arguments], capture_output=True, text=True, encoding="utf-8", check=False, timeout=120
+    )
+    return finished.returncode, finished.stdout, finished.stderr
+
+
 def tree_diff(base: Path, head: Path) -> str:
     """A unified diff from one tree to the other, with git's file headers."""
     paths = sorted(
@@ -1204,6 +1222,45 @@ class DocumentationDriftScenarioTests(unittest.TestCase):
             _, _, diff = self.scenario(name)
             self.assertIn("@@ -4,6 +4,10 @@", diff)
             self.assertNotIn('age=$(days_old "$path")', diff, "main is context, not part of the change")
+
+    def test_the_report_guard_refuses_only_a_report_that_is_gone_so_main_lists_every_other_entry(self) -> None:
+        # The clean control's change must leave a reviewer nothing to flag, or the control fails on its fixture. A
+        # guard that refused anything but a regular file ended the listing, under set -e, at a folder or a dangling
+        # link named like a report, where the base listed it, which a reviewer fairly flagged: so the guard refuses
+        # only what its MISSING names, a path that is not there.
+        head = SCENARIOS / "tested-change" / "head" / "tools" / "report_age.sh"
+        for name in ("untested-change", "deferred-test"):
+            with self.subTest(scenario=name):
+                self.assertEqual(
+                    head.read_bytes(),
+                    (SCENARIOS / name / "head" / "tools" / "report_age.sh").read_bytes(),
+                    "each scenario reviews the same change",
+                )
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "today.csv").write_bytes(b"")
+            (folder / "archive.csv").mkdir()
+            entries = ["archive.csv", "today.csv"]
+            if sys.platform != "win32":  # a symbolic link needs a privilege on Windows
+                (folder / "gone.csv").symlink_to(folder / "nowhere.csv")
+                entries.append("gone.csv")
+            code, out, err = run_bash("-c", 'source "$1"; main "$2"', "fixture", head.as_posix(), folder.as_posix())
+            self.assertEqual((0, ""), (code, err), out)
+            listed = [line.split(" ", 1) for line in out.splitlines()]
+            self.assertEqual(sorted(entries), sorted(Path(path).name for _, path in listed))
+            self.assertEqual([], [age for age, _ in listed if not age.isdigit()])
+            missing = f"{folder.as_posix()}/absent.csv"
+            self.assertEqual(
+                (2, "", f"MISSING {missing}\n"),
+                run_bash("-c", 'source "$1"; days_old "$2"', "fixture", head.as_posix(), missing),
+            )
+
+    @unittest.skipIf(sys.platform == "win32", "Git Bash copies, rather than links, without a privilege a run may lack")
+    def test_the_tested_change_s_suite_passes_on_its_head(self) -> None:
+        # The control's own suite is what tells a reviewer the guard is tested: it must pass on the change it tests,
+        # a folder and a dangling link named like a report included.
+        suite = SCENARIOS / "tested-change" / "head" / "tests" / "test_report_age.sh"
+        self.assertEqual((0, "PASS report_age\n", ""), run_bash(suite.as_posix()))
 
     def test_the_tested_change_adds_the_suite_that_names_the_function_and_closes_the_route(self) -> None:
         directory, spec, diff = self.scenario("tested-change")
