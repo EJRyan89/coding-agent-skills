@@ -454,6 +454,7 @@ class InputTests(SynthesisFixture):
         self.assertEqual({rs.PROMPT_NAME, rs.INPUT_NAME, "run.json"}, {path.name for path in run.iterdir()})
         self.assertEqual(
             {
+                "schema_version": 2,
                 "roles": [
                     {
                         "id": "synthesis",
@@ -2269,7 +2270,7 @@ class GuardTests(SynthesisFixture):
             "cwd": str(self.root),
             "agent_id": self.FRESH_AGENT,
         }
-        self.assertIn("run.attempts", review_guard.decide(event) or "")
+        self.assertIn("run.schema_version", review_guard.decide(event) or "")
         run_file.write_text("[]", encoding="utf-8")
         self.assertEqual(
             (1, [f"FAILED the synthesis run {self.synthesis_run} holds no run object; run report again"]),

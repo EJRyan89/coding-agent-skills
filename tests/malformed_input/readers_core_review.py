@@ -170,7 +170,7 @@ CONFIG = {
 }
 # A run.json as prepare writes it for a generic initial review, with only the fields every run has.
 RUN = {
-    "schema_version": review_run.RUN_SCHEMA_VERSION,
+    "schema_version": review_guard.RUN_SCHEMA_VERSION,
     "selector": "example/one#12",
     "mode": "initial",
     "canary": False,
@@ -466,6 +466,7 @@ def _guard_event(path: Path) -> object:
 
 # A prepared run's roles, which _roles reads, and its restricted paths, which _restricted reads, each read apart.
 GUARD_ROLES = {
+    "schema_version": 2,
     "roles": [{"id": "example", "prompt_file": "/run/prompt.md", "result_file": "/run/result.json"}],
     "attempts": {"example": 0},
 }

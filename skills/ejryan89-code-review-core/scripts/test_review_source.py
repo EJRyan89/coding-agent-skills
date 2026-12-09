@@ -156,7 +156,7 @@ class LazySnapshotFixture(unittest.TestCase):
         request = {"repository": REPOSITORY, "pull_request": {"head_sha": self.head}}
         (self.run_directory / "request.json").write_text(json.dumps(request), encoding="utf-8")
         self.state = {
-            "schema_version": 1,
+            "schema_version": 2,
             "request_path": str(self.run_directory / "request.json"),
             "roles": [{"id": "generic-review", "prompt_file": "p", "result_file": "r"}],
             "attempts": {"generic-review": 0},
@@ -221,6 +221,7 @@ class LazySnapshotTests(LazySnapshotFixture):
         (run / "run.json").write_text(
             json.dumps(
                 {
+                    "schema_version": 2,
                     "request_path": str(run / "request.json"),
                     "source_repository": str(self.checkout),
                     "roles": [
@@ -1191,6 +1192,27 @@ class CommandTests(LazySnapshotFixture):
                 self.assertEqual(
                     f"the review run {self.run_directory} could not be read: {message}", str(caught.exception)
                 )
+
+    def test_a_run_of_another_schema_version_serves_neither_command_and_names_why(self) -> None:
+        # A run an earlier release prepared is one this release judges no reviewer of, so neither command reads its
+        # snapshot, and each says to prepare the review again; a later version is no run this release prepared.
+        held = self.held()
+        cases = {
+            1: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
+            0: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
+            3: f"{self.run_directory} is not a prepared review run",
+        }
+        for version, reason in cases.items():
+            self.state["schema_version"] = version
+            self.write_state()
+            for command, value in (("source-file", "--path=src/changed.py"), ("source-search", "--pattern=helper")):
+                with self.subTest(version=version, command=command):
+                    self.assertEqual(
+                        (1, [f"FAILED the review run {self.run_directory} could not be read: {reason}"]),
+                        self.main(command, "--run", str(self.run_directory), "--role", "generic-review", value),
+                    )
+        self.assertEqual(held, self.held(), "nothing was fetched into the snapshot")
+        self.assertEqual("", self.log.read_text(encoding="utf-8"))
 
     def test_the_commands_a_prompt_names_run_from_each_shell_with_spaces_in_every_path(self) -> None:
         self.assertIn(" ", str(self.run_directory))

@@ -31,6 +31,7 @@ from review_canary import FixtureError
 from review_config import ConfigurationError, read_source_root
 from review_flags import FlagError
 from review_github import GitHubClient
+from review_guard import run_version_refusal
 from review_hosts import Runner as CopilotRunner
 from review_hosts import subprocess_runner as copilot_subprocess_runner
 from review_io import PersistenceError, atomic_write_json, read_json
@@ -51,10 +52,6 @@ from typed_fields import FieldError, FieldReader, describe
 
 # The pipeline's command line, which a role's prompt names and the Copilot CLI host is started as.
 PIPELINE_SCRIPT = Path(__file__).resolve().parent / "review_pipeline.py"
-RUN_SCHEMA_VERSION = 2
-# Why a run an earlier release prepared, whose schema version is below this one's, is not read, ending with the remedy:
-# its reviewers' read logs and counts are in a form this release does not read, so its claims cannot be judged.
-EARLIER_RUN = "was prepared by an earlier release of the review pipeline; prepare the review again"
 
 
 RUN_FILE = "run.json"
@@ -350,11 +347,9 @@ def load_run(run: Path) -> RunState:
     Its read of run.json is marked `replaced`, since dispatch and the host replace the file while other steps load it.
     """
     state = READ.json_object(read_json(run / RUN_FILE, replaced=True), "run")
-    version = READ.integer(state.get("schema_version"), "run.schema_version")
-    if version < RUN_SCHEMA_VERSION:
-        raise PipelineError(f"the run {EARLIER_RUN}")
-    if version != RUN_SCHEMA_VERSION:
-        raise PipelineError(f"{run} is not a prepared review run")
+    refusal = run_version_refusal(run, READ.integer(state.get("schema_version"), "run.schema_version"))
+    if refusal is not None:
+        raise PipelineError(refusal)
     return _read_run(READ.json_object(state, "run", required=RUN_FIELDS, optional=RUN_OPTIONAL_FIELDS))
 
 

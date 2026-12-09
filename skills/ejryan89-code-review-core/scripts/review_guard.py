@@ -132,6 +132,13 @@ REFERENCES = SCRIPT_DIRECTORY.parent / "references"
 PIPELINE = SCRIPT_DIRECTORY / "review_pipeline.py"
 RUN_PREFIX = "code-review-run-"
 RUN_FILE = "run.json"
+# The schema version of the run.json of every run the guard binds a reviewer to: a review run `prepare` writes and a
+# `review-insights` synthesis run `report` stages. Each reader of a run, the pipeline's steps, the guard, and the source
+# commands, refuses another version through `run_version_refusal`.
+RUN_SCHEMA_VERSION = 2
+# Why a run an earlier release prepared, whose schema version is below this one's, is not read, ending with the remedy:
+# its reviewers' read logs and counts are in a form this release does not read, so its claims cannot be judged.
+EARLIER_RUN = "was prepared by an earlier release of the review pipeline; prepare the review again"
 SOURCE = "source"  # the run's source snapshot
 # What a glob pattern's name holds when it is not a literal folder: a wildcard, a class, a group, a negation, or an
 # escape, any of which ends the folders `_pattern_folders` judges.
@@ -447,15 +454,18 @@ def run_root(path: Path) -> Path | None:
 def _roles(run: Path) -> list[dict[str, Any]]:
     """The roles a prepared run's `run.json` names, each with its ID, prompt file, and result file, and, as `attempt`,
     its current attempt, which `attempts` gives every role, from the same read, so a claim is bound to the attempt
-    whose prompt it read: a run with no whole number of attempts for a role, as a `review-insights` synthesis run an
-    earlier release staged, cannot be read. Every read of run.json here is marked `replaced`, since `check` replaces
-    the file while the guard reads it."""
+    whose prompt it read: a run of another schema version than RUN_SCHEMA_VERSION, or with no whole number of
+    attempts for a role, as a `review-insights` synthesis run an earlier release staged, cannot be read. Every read of
+    run.json here is marked `replaced`, since `check` replaces the file while the guard reads it."""
     try:
         state = json_reader.read_file(run / RUN_FILE, replaced=True)
     except (OSError, ValueError) as exc:
         raise _unread_run(run, exc) from exc
     try:
         read = READ.json_object(state, "run")
+        refusal = run_version_refusal(run, READ.integer(read.get("schema_version"), "run.schema_version"))
+        if refusal is not None:
+            raise Denied(f"the review run {run} could not be read: {refusal}")
         roles = READ.array(read.get("roles"), "run.roles", _role)
         attempts = READ.json_object(read.get("attempts"), "run.attempts")
         for role in roles:
@@ -463,6 +473,16 @@ def _roles(run: Path) -> list[dict[str, Any]]:
     except FieldError as exc:
         raise _unread_run(run, exc) from exc
     return roles
+
+
+def run_version_refusal(run: Path, version: int) -> str | None:
+    """Why a run whose run.json gives schema `version` is not read by this release, or None for this release's own:
+    one below it an earlier release prepared, naming the remedy, and one above it no run this release prepares."""
+    if version < RUN_SCHEMA_VERSION:
+        return f"the run {EARLIER_RUN}"
+    if version != RUN_SCHEMA_VERSION:
+        return f"{run} is not a prepared review run"
+    return None
 
 
 def _unread_run(run: Path, error: Exception) -> Denied:

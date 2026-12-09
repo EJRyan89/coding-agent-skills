@@ -393,6 +393,8 @@ class _SynthesisPrompt(str):
 
 
 SYNTHESIS_PROMPT = "<the synthesis prompt>"
+# The fields of a synthesis run.json that remove_run never reads: it judges the run by its one role's ID and prompt.
+SYNTHESIS_RUN_UNREAD = "remove_run judges the run by its one role's ID and prompt file, and never reads this field"
 
 
 def _synthesis_run(path: Path) -> object:
@@ -853,9 +855,32 @@ READERS = [
     Reader(
         "review_synthesis.remove_run",
         "json",
-        json.dumps({"roles": [{"id": review_synthesis.SYNTHESIS_ROLE, "prompt_file": SYNTHESIS_PROMPT}]}).encode(),
+        json.dumps(
+            {
+                "schema_version": 2,
+                "roles": [
+                    {
+                        "id": review_synthesis.SYNTHESIS_ROLE,
+                        "prompt_file": SYNTHESIS_PROMPT,
+                        "result_file": "<the synthesis result>",
+                        "self_check": "<the synthesis self-check>",
+                    }
+                ],
+                "attempts": {review_synthesis.SYNTHESIS_ROLE: 0},
+            }
+        ).encode(),
         _synthesis_run,
         (Refused,),
         filename=f"{review_guard.RUN_PREFIX}example/{review_guard.RUN_FILE}",
+        accepts={
+            f"wrong_type:{field}": SYNTHESIS_RUN_UNREAD
+            for field in (
+                "schema_version",
+                "roles.0.result_file",
+                "roles.0.self_check",
+                "attempts",
+                f"attempts.{review_synthesis.SYNTHESIS_ROLE}",
+            )
+        },
     ),
 ]

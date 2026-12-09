@@ -57,7 +57,7 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from path_containment import resolved_path
 from review_config import safe_repository_path
-from review_guard import RUN_FILE, RUN_PREFIX, UNGUARDED, claimed
+from review_guard import RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION, UNGUARDED, claimed
 from review_guidance import Guidance, is_prose
 from review_io import PersistenceError, atomic_write_text, read_json
 from review_records import (
@@ -557,7 +557,7 @@ class Staged:
                 "result_file": str(result),
                 "self_check": check_command(self.facts.script, self.facts.report_path, result),
             }
-            state = {"roles": [role], "attempts": {SYNTHESIS_ROLE: 0}}
+            state = {"schema_version": RUN_SCHEMA_VERSION, "roles": [role], "attempts": {SYNTHESIS_ROLE: 0}}
             atomic_write_text(run / RUN_FILE, json_writer.dumps(state, indent=1) + "\n")
         except BaseException:
             self.discard_run()

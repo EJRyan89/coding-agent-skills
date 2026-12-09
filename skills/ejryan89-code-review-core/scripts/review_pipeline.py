@@ -103,7 +103,7 @@ from review_dispatch import (
 )
 from review_flags import default_flags_path, load_store
 from review_github import GitHubClient
-from review_guard import RUN_PREFIX
+from review_guard import RUN_PREFIX, RUN_SCHEMA_VERSION
 from review_io import (
     PersistenceError,
     atomic_write_json,
@@ -152,7 +152,6 @@ from review_run import (
     EXPECTED_ERRORS,
     MAX_RETRIES,
     RECORDED_FILE,
-    RUN_SCHEMA_VERSION,
     SOURCE_REPOSITORY,
     PipelineError,
     RunRole,

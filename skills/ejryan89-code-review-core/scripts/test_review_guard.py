@@ -92,7 +92,8 @@ def make_run(folder: Path, roles: list[str], *, entrypoint: bool = False) -> Pat
         ]
     )
     attempts = {entry["id"]: 0 for entry in entries}
-    (folder / "run.json").write_text(json.dumps({"roles": entries, "attempts": attempts}), encoding="utf-8")
+    state = {"schema_version": 2, "roles": entries, "attempts": attempts}
+    (folder / "run.json").write_text(json.dumps(state), encoding="utf-8")
     # The snapshot holds the one file the tests read in it, so a read below it is a held path.
     write_manifest(folder / "source", source_hashes={"app/Service.cs": "b" * 64})
     return folder
@@ -1335,7 +1336,9 @@ class BashTests(GuardFixture):
             "result_file": str(run / "synthesis-result.json"),
             "self_check": check,
         }
-        (run / "run.json").write_text(json.dumps({"roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8")
+        (run / "run.json").write_text(
+            json.dumps({"schema_version": 2, "roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8"
+        )
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=role["prompt_file"]))
         self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=f"  {check}  "))
         for bad in (
@@ -1354,7 +1357,9 @@ class BashTests(GuardFixture):
         self.assert_denied(self.decide("Bash", command=check))
         # Once recording spends the synthesis attempt this agent claimed, every call of it is denied as spent, and
         # only a fresh agent claims the next attempt through the same prompt.
-        (run / "run.json").write_text(json.dumps({"roles": [role], "attempts": {"synthesis": 1}}), encoding="utf-8")
+        (run / "run.json").write_text(
+            json.dumps({"schema_version": 2, "roles": [role], "attempts": {"synthesis": 1}}), encoding="utf-8"
+        )
         spent = (
             "Code-review reviewer boundary: recording the synthesis already judged the attempt this agent claimed, so "
             "a rerun is a fresh agent's; stop, and write nothing more."
@@ -1563,7 +1568,9 @@ class BashTests(GuardFixture):
             "result_file": str(run / "synthesis-result.json"),
             "self_check": check,
         }
-        (run / "run.json").write_text(json.dumps({"roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8")
+        (run / "run.json").write_text(
+            json.dumps({"schema_version": 2, "roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8"
+        )
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=role["prompt_file"]))
         self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=f"\t{check}\n"))
         for kept in self.KEPT_BY_BASH:
@@ -1612,7 +1619,8 @@ class ClaimTests(GuardFixture):
         for nested in planted:
             nested.mkdir(parents=True)
             role = {"id": "csharp-review", "prompt_file": str(nested / "p.md"), "result_file": str(chosen)}
-            (nested / "run.json").write_text(json.dumps({"roles": [role]}), encoding="utf-8")
+            nested_state = {"schema_version": 2, "roles": [role], "attempts": {"csharp-review": 0}}
+            (nested / "run.json").write_text(json.dumps(nested_state), encoding="utf-8")
             with self.subTest(nested=nested):
                 self.assert_denied(
                     self.decide("Read", file_path=str(nested / "p.md")),
@@ -1676,6 +1684,33 @@ class ClaimTests(GuardFixture):
         # The other role, which check did not set aside, keeps its reviewer.
         self.assertIsNone(self.decide("Read", agent=THIRD_AGENT, file_path=self.prompt("sql-review")))
         self.assertIsNone(self.decide("Write", agent=THIRD_AGENT, file_path=self.result("sql-review")))
+
+    def test_a_run_of_another_schema_version_denies_every_call_naming_why_and_claims_nothing(self) -> None:
+        # A run an earlier release prepared is one this release judges no reviewer of: the guard binds no reviewer to
+        # it, before or after a claim, and says to prepare the review again; a later version is no run it knows.
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        cases = {
+            1: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
+            0: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
+            3: f"{self.run_directory} is not a prepared review run",
+        }
+        for version, reason in cases.items():
+            (self.run_directory / "run.json").write_text(
+                json.dumps({**state, "schema_version": version}), encoding="utf-8"
+            )
+            denied = f"Code-review reviewer boundary: the review run {self.run_directory} could not be read: {reason}."
+            with self.subTest(version=version):
+                self.assertEqual(denied, self.decide("Read", file_path=self.prompt()))
+                self.assertFalse(self.claims.exists() and any(self.claims.iterdir()), "no claim is made")
+                self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "no log is started")
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+        self.assertIsNone(self.decide("Read", file_path=self.prompt()))
+        (self.run_directory / "run.json").write_text(json.dumps({**state, "schema_version": 1}), encoding="utf-8")
+        self.assertEqual(
+            f"Code-review reviewer boundary: the review run {self.run_directory} could not be read: {cases[1]}.",
+            self.decide("Write", file_path=self.result()),
+            "a claim made before the run was replaced is denied too",
+        )
 
     def test_a_claim_an_earlier_release_made_which_names_no_attempt_denies_every_call_naming_why(self) -> None:
         # An earlier guard bound a claim to the prompt it read, or, before that, to nothing: neither names an attempt,
@@ -2603,7 +2638,11 @@ class FieldKindTests(GuardFixture):
             {"roles": [{**role, "reads": [5]}]},
             {"roles": [{**role, "reads": [""]}]},
         ]
-        for run in runs:
+        # Each object holds this release's schema version, so the field it names is the one judged; the version
+        # itself is one more field of a kind.
+        versioned = [{"schema_version": 2, **run} if isinstance(run, dict) and run else run for run in runs]
+        versioned += [{"roles": [role]}, {"schema_version": None, "roles": [role]}, {"schema_version": "2"}]
+        for run in versioned:
             with self.subTest(run=run):
                 (self.run_directory / "run.json").write_text(json.dumps(run), encoding="utf-8")
                 denial = self.decide("Read", file_path=self.prompt()) or ""

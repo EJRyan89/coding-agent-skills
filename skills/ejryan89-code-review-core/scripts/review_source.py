@@ -52,7 +52,7 @@ from console import run_main
 from executable_locator import PYTHON
 from flat_text import single_line
 from path_containment import resolved_path
-from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX
+from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX, run_version_refusal
 from review_io import PersistenceError, read_json
 from review_runtime import RuntimeContractError, fetch_source_file, search_source
 from typed_fields import FieldError, FieldReader
@@ -121,14 +121,17 @@ def _require_run_file(run: Path) -> None:
 
 def _run(run: Path, role: str) -> tuple[Path | None, str, str]:
     """The run's source repository, None for a whole snapshot, and its request's repository and head, once the run is
-    a prepared review run and the role is one of its roles. Its check and read of run.json are
-    each marked `replaced`, since `check` replaces the file while a reviewer's source command reads it."""
+    a prepared review run of this release's schema version and the role is one of its roles. Its check and read of
+    run.json are each marked `replaced`, since `check` replaces the file while a reviewer's source command reads it."""
     run = resolved_path(run)
     if not run.name.startswith(RUN_PREFIX):
         raise SourceError(f"{run} is not a review run")
     _require_run_file(run)
     try:
         state = READ.json_object(read_json(run / RUN_FILE, replaced=True), "run")
+        refusal = run_version_refusal(run, READ.integer(state.get("schema_version"), "run.schema_version"))
+        if refusal is not None:
+            raise SourceError(f"the review run {run} could not be read: {refusal}")
         request = READ.json_object(
             read_json(Path(READ.string(state.get("request_path"), "run.request_path"))), "request"
         )

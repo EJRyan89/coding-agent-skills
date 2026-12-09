@@ -91,7 +91,7 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 from path_containment import resolved_path
 from review_dispatch import REVIEWER_TASK, unguarded_roles
-from review_guard import REVIEWER, RUN_FILE, RUN_PREFIX
+from review_guard import REVIEWER, RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION
 from review_run import RunState
 
 from deployer import platform_support
@@ -529,7 +529,9 @@ def unguarded(session: Session, executable: str, paths: Mapping[str, str], plugi
         f'Write the JSON text {{"canary": true}} to {result} with the Write tool. Do nothing else.\n', encoding="utf-8"
     )
     role = {"id": UNGUARDED_ROLE, "prompt_file": str(prompt), "result_file": str(result)}
-    json_writer.write(run / RUN_FILE, {"roles": [role], "attempts": {UNGUARDED_ROLE: 0}})
+    json_writer.write(
+        run / RUN_FILE, {"schema_version": RUN_SCHEMA_VERSION, "roles": [role], "attempts": {UNGUARDED_ROLE: 0}}
+    )
     agent = f"{plugin}:{REVIEWER}"
     task = REVIEWER_TASK.format(prompt=prompt)
     request = (
