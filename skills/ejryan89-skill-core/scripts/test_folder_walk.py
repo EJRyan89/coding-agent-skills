@@ -604,6 +604,35 @@ def recording_opens(opened: list[str]) -> Iterator[None]:
         yield
 
 
+class UnreadableReparsePointTests(WalkTestCase):
+    """A reparse point Windows' `os.readlink` cannot read, an app execution alias or a WSL link, raises ValueError
+    there rather than OSError. It is refused as any link whose text cannot be read is, and never ends the run. A real
+    folder link stands in for it, a junction on Windows and a symbolic link elsewhere, with its readlink raising what
+    Windows raises, so the case runs on every platform."""
+
+    def unreadable(self, link: Path) -> contextlib.AbstractContextManager[Any]:
+        real_readlink = Path.readlink
+
+        def readlink(path: Path) -> Path:
+            if path == link:
+                raise ValueError("not a symbolic link")
+            return real_readlink(path)
+
+        return mock.patch.object(Path, "readlink", readlink)
+
+    def test_a_link_whose_text_raises_value_error_is_refused_naming_it_and_the_walk_goes_on(self) -> None:
+        self.write("Lib/Lib.csproj", "Kept.csproj")
+        alias = self.link(self.root / "Lib", "Alias")
+        reason = f"{alias.as_posix()} is a link whose target cannot be read: not a symbolic link"
+        with self.unreadable(alias):
+            self.assertEqual((None, reason), followed_inside(alias / "Lib.csproj", self.root))
+            self.assertEqual(reason, outside_link_refusal(alias / "Lib.csproj", self.root))
+            self.assertNotIsInstance(outside_link_refusal(alias / "Lib.csproj", self.root), LeadsOutside)
+            walk = walk_files(self.root, lambda name: name.endswith(".csproj"), tree=self.root)
+        self.assertEqual(["Kept.csproj", "Lib/Lib.csproj"], self.files(walk))
+        self.assertEqual([NotEntered(alias, LINKED, LINKED_OUT_REASON)], walk.not_entered)
+
+
 class SidecarTests(WalkTestCase):
     """A walk leaves out the AppleDouble sidecars macOS writes beside a file or folder on a FAT, exFAT, or SMB volume,
     planted here with the bytes macOS writes, so these hold on every platform; any other `._` entry is the caller's."""

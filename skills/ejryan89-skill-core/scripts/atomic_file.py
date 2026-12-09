@@ -51,6 +51,9 @@ NAME_HIDDEN_WHILE_REPLACED = sys.platform == "win32"
 # index or graph a script creates: its owner writes it and everyone reads it, as an editor's new file.
 TRACKED_FILE_MODE = 0o644
 
+# The flag that opens a descriptor in binary, which only Windows defines and needs; zero elsewhere.
+BINARY_OPEN = getattr(os, "O_BINARY", 0)
+
 # The errnos a hard link is refused with where the file system has none, whatever is at the target: EPERM on Linux's
 # FAT and exFAT, ENOTSUP on macOS's, EINVAL on Windows' (its ERROR_INVALID_FUNCTION), and EOPNOTSUPP or EXDEV from a
 # network share. A create that allows an empty reservation falls back to one on these alone.
@@ -197,13 +200,15 @@ def create_bytes(path: Path, data: bytes, *, mode: int = 0o600, allow_empty_rese
     `allow_empty_reservation` lets a refusal of one of NO_HARD_LINK_ERRNOS fall back to two steps: an exclusive create
     reserves `path` empty, refusing any entry there as FileExistsError, and the copy then replaces the reservation.
     A reader may see the empty reservation until the replace, so allow it only where every reader takes an empty file
-    for one not yet made; the file is still never seen part written. A failure raised once the reservation is made,
-    its check included, removes what is at `path`, whether or not it is still there, unless it is a link, and the
-    copy, and is raised as it was; an entry at `path` that cannot be looked at or removed raises
-    UnfinishedReservationError. An interrupt as the reservation is made or checked, or a kill before the replace, can
-    leave an empty file at `path`, which no code here runs to remove. A process that removes the reservation and puts
-    its own entry at `path`, or replaces it, before the replace has that entry replaced, or, unless it is a link,
-    removed by a failure's clean-up. Windows' exclusive create follows a link, so only a concurrent
+    for one not yet made; the file is still never seen part written. A failure raised once the reservation is checked
+    removes what is at `path`, whether or not it is still there, unless it is a link, and the copy, and is raised as it
+    was. A failure of the check itself removes the copy and leaves the reservation, as `create_exclusive` says why. An
+    entry at `path` that cannot be looked at or removed raises UnfinishedReservationError. An interrupt as the
+    reservation is made, a failed check, or a kill before the replace, leaves an empty file at `path`, which no code
+    here runs to remove. An entry of another process's is replaced by the copy only when another writer deletes the
+    reservation and creates its own before the replace, and, unless it is a link, removed by a failure's clean-up only
+    when another writer does so between the reservation and a failed replace, which no repository code does. Windows'
+    exclusive create follows a link, so only a concurrent
     writer that puts a link at `path`, in the caller's own folder, between the look for an entry and the reservation
     has the reservation made where it leads. That is refused as FileExistsError once the reservation is found not to
     be `path`'s own file, and the file made where the link led is removed when the link still leads to it, and stays
@@ -244,9 +249,9 @@ def _replace_reservation(copy: Path, target: Path) -> None:
     """Reserve `target` empty with an exclusive create, which raises FileExistsError where any entry is, then replace
     the reservation with `copy` as _replace_waiting does, since a reader may hold the empty reservation open. Whatever
     is raised once the reservation is made, _remove_reservation removes what is at `target` and the failure is raised
-    as it was. An interrupt that lands as os.open returns, or as _reserve hands back the checked reservation, is raised
-    outside every clean-up, so it leaves the reservation, as a kill does."""
-    descriptor = _reserve(target)
+    as it was. An interrupt that lands as os.open returns, or as create_exclusive hands back the checked reservation, is
+    raised outside every clean-up, so it leaves the reservation, as a kill does."""
+    descriptor = create_exclusive(target, os.O_WRONLY)
     try:
         os.close(descriptor)
         _replace_waiting(copy, target)
@@ -256,9 +261,11 @@ def _replace_reservation(copy: Path, target: Path) -> None:
 
 
 def _remove_reservation(target: Path, failure: BaseException) -> None:
-    """Remove what is at `target` once `failure` ended a create that reserved it: its reservation, or an entry put in
-    its place, but never a link or junction, which an exclusive create never makes. Nothing there is no failure. An
-    entry that cannot be looked at or removed raises UnfinishedReservationError."""
+    """Remove what is at `target` once `failure` ended a create that reserved it, after its check: its reservation,
+    or an entry put in its place, but never a link or junction, which an exclusive create never makes. Another entry is
+    there only when another writer deletes the reservation and creates its own between the reservation and a failed
+    replace, which no repository code does. Nothing there is no failure. An entry that cannot be looked at or removed
+    raises UnfinishedReservationError."""
     try:
         if is_occupied(target) and not is_link_or_junction(target):
             target.unlink(missing_ok=True)
@@ -437,19 +444,31 @@ def _remove_copy_name(copy: Path) -> None:
     while_refused(lambda: copy.unlink(missing_ok=True), OSError)
 
 
-def _reserve(target: Path) -> int:
-    """Create `target` empty and exclusively, returning its descriptor, or raise FileExistsError where any entry is.
+def create_exclusive(target: Path, flags: int, *, mode: int = 0o600) -> int:
+    """Create `target` empty and exclusively, given `mode` less the umask, opened with `flags` (`os.O_WRONLY` or
+    `os.O_RDWR`, with any others the caller needs) and in binary, as Python's own open opens a file, so Windows turns no
+    line feed written through it into a carriage return and line feed; return its descriptor, or raise FileExistsError
+    where any entry is. It is the one exclusive create of a new file that never makes a file where a link at `target`
+    leads, which `create_bytes`'s reservation, `file_lock`'s open, and the deployer's `fsops.write_file` share.
 
     The entry is looked for first, without following a link: Windows' exclusive create follows a link at `target`,
-    making the file where it leads, even where it leads nowhere. Windows also refuses an exclusive create over a folder
-    as PermissionError, so a create refused while an entry is at `target` raises FileExistsError too. A link put at
-    `target` between the look and the create is caught after it: a created file that is not `target`'s own entry is
-    closed, removed by _remove_followed, and refused as FileExistsError. A check that fails closes the reservation,
-    which _remove_reservation removes, and is raised as it was."""
+    making the file where it leads, even where it leads nowhere, as a test pins on Windows; Linux and macOS refuse any
+    entry there, a link included, so on them the look and the check below never refuse what the create would not.
+    Windows also refuses an exclusive create over a folder as PermissionError, so a create refused while an entry is at
+    `target` raises FileExistsError too. A link put at `target` between the look and the create is caught after it: a
+    created file that is not `target`'s own entry is closed, removed by _remove_followed, and refused as
+    FileExistsError. A check that fails closes the file it made, removes nothing, and is raised as it was, a
+    FileNotFoundError for a file another process removed before the check included. Nothing is removed because no step
+    can remove `target`'s entry only while it is still the file the create made: between a look that finds it so and
+    the removal, another taker may take that file, release it, which deletes it, and make its own lock file there,
+    which the removal would then delete under the taker holding it. So the file it made stays, empty, as an interrupt
+    or a kill leaves it, and each caller takes it as it takes that: `file_lock` as a lock file no one holds,
+    `create_bytes` as its empty reservation, and the deployer as a journal or staged file created and not yet
+    written."""
     if is_occupied(target):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
     try:
-        descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        descriptor = os.open(target, os.O_CREAT | os.O_EXCL | BINARY_OPEN | flags, mode)
     except FileExistsError:
         raise
     except OSError as refusal:
@@ -459,11 +478,11 @@ def _reserve(target: Path) -> int:
     try:
         reserved = os.fstat(descriptor)
         own = os.path.samestat(reserved, target.lstat())
-    except BaseException as failure:
-        # A close that fails releases the descriptor all the same, and the failure that ended the check is raised.
+    except BaseException:
+        # Nothing at `target` is removed: it may no longer be the file the create made. A close that fails releases
+        # the descriptor all the same, and the failure that ended the check is raised.
         with contextlib.suppress(OSError):
             os.close(descriptor)
-        _remove_reservation(target, failure)
         raise
     if own:
         return descriptor
