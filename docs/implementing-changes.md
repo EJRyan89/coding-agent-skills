@@ -477,6 +477,14 @@ and a line that starts with a declaration is read as one whatever follows it. Th
 `--pr-body <file>` locally, otherwise the branch's commit messages, and the pull
 request in continuous integration.
 
+A pull request that changes a record under `tests/fixtures/reader-outputs/`, what `tools/reader_outputs.py` recorded a
+hand-written reader returning on its forms, says why each output it moves is right, on a line of the body of its own,
+optionally as a list item, outside an HTML comment and a code block, as ``Reader output `<module.function>`: <why>``,
+naming the reader the record is named for, with a reason after the colon. Validation's reader-output check, in
+`tests/validation/pull_request_body.py`, names each changed record no such line explains, comparing the branch with
+its merge base with `origin/main`, and reads the body only when one is given, from `--pr-body <file>` locally and the
+pull request in continuous integration.
+
 **Revert, don't stack.** When a defect's `## Introduced` names a fix merged into `main` that no release tag holds yet,
 the change that fixes the defect does not patch on top of that fix. It starts the redo from the code as it stood
 before the fix: `git revert -n '<commit>'`, keeping only the files the defect lies in and restoring the rest, then

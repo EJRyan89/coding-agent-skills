@@ -1,0 +1,217 @@
+# What frontmatter.parse returns on each of its forms. Written by python tools/reader_outputs.py --write.
+== space before a key
+REFUSED FrontmatterError: "frontmatter line 1 belongs to no key"
+== space after a key's colon
+"name": "x"
+== space before a comment
+"name": "x"
+== space before a value's dash
+"name": REFUSED FrontmatterError: "name: a plain value starting with '-' and a space is not a scalar; quote it"
+== space leading a continued line
+"description": "a b"
+== space after a continued line's indentation
+"description": "a b"
+== space leading a sequence item
+"tags": ["a"]
+== space after a sequence item's indentation
+"tags": ["a"]
+== space indenting a block scalar's line
+"description": "line\n"
+== space alone on a line inside a value
+"description": "a\nb"
+== tab before a key
+REFUSED FrontmatterError: "frontmatter line 1 is indented with a tab, which YAML forbids"
+== tab after a key's colon
+"name": "x"
+== tab before a comment
+"name": "x"
+== tab before a value's dash
+"name": REFUSED FrontmatterError: "name: a plain value starting with '-' and a space is not a scalar; quote it"
+== tab leading a continued line
+REFUSED FrontmatterError: "frontmatter line 2 is indented with a tab, which YAML forbids"
+== tab after a continued line's indentation
+"description": "a b"
+== tab leading a sequence item
+REFUSED FrontmatterError: "frontmatter line 2 is indented with a tab, which YAML forbids"
+== tab after a sequence item's indentation
+"tags": REFUSED FrontmatterError: "tags: a block sequence item is indented with a tab, which YAML forbids"
+== tab indenting a block scalar's line
+REFUSED FrontmatterError: "frontmatter line 2 is indented with a tab, which YAML forbids"
+== tab alone on a line inside a value
+"description": "a\nb"
+== U+00A0 before a key
+REFUSED FrontmatterError: "frontmatter line 1 is not a 'key: value' line"
+== U+00A0 after a key's colon
+REFUSED FrontmatterError: "frontmatter line 1 is not a 'key: value' line"
+== U+00A0 before a comment
+"name": "x\u00a0# note"
+== U+00A0 before a value's dash
+"name": REFUSED FrontmatterError: "name: a plain value starting with U+00A0, a blank YAML reads as text, is not supported"
+== U+00A0 leading a continued line
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+00A0 after a continued line's indentation
+"description": "a \u00a0b"
+== U+00A0 leading a sequence item
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+00A0 after a sequence item's indentation
+"tags": REFUSED FrontmatterError: "tags: a plain value starting with U+00A0, a blank YAML reads as text, is not supported"
+== U+00A0 indenting a block scalar's line
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+00A0 alone on a line inside a value
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+3000 before a key
+REFUSED FrontmatterError: "frontmatter line 1 is not a 'key: value' line"
+== U+3000 after a key's colon
+REFUSED FrontmatterError: "frontmatter line 1 is not a 'key: value' line"
+== U+3000 before a comment
+"name": "x\u3000# note"
+== U+3000 before a value's dash
+"name": REFUSED FrontmatterError: "name: a plain value starting with U+3000, a blank YAML reads as text, is not supported"
+== U+3000 leading a continued line
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+3000 after a continued line's indentation
+"description": "a \u3000b"
+== U+3000 leading a sequence item
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+3000 after a sequence item's indentation
+"tags": REFUSED FrontmatterError: "tags: a plain value starting with U+3000, a blank YAML reads as text, is not supported"
+== U+3000 indenting a block scalar's line
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+3000 alone on a line inside a value
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+2028 before a key
+REFUSED FrontmatterError: "frontmatter line 1 is not a 'key: value' line"
+== U+2028 after a key's colon
+REFUSED FrontmatterError: "frontmatter line 1 is not a 'key: value' line"
+== U+2028 before a comment
+"name": "x\u2028# note"
+== U+2028 before a value's dash
+"name": REFUSED FrontmatterError: "name: a plain value starting with U+2028, a blank YAML reads as text, is not supported"
+== U+2028 leading a continued line
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+2028 after a continued line's indentation
+"description": "a \u2028b"
+== U+2028 leading a sequence item
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+2028 after a sequence item's indentation
+"tags": REFUSED FrontmatterError: "tags: a plain value starting with U+2028, a blank YAML reads as text, is not supported"
+== U+2028 indenting a block scalar's line
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+2028 alone on a line inside a value
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+0085 before a key
+REFUSED FrontmatterError: "frontmatter line 1 is not a 'key: value' line"
+== U+0085 after a key's colon
+REFUSED FrontmatterError: "frontmatter line 1 is not a 'key: value' line"
+== U+0085 before a comment
+"name": "x\u0085# note"
+== U+0085 before a value's dash
+"name": REFUSED FrontmatterError: "name: a plain value starting with U+0085, a blank YAML reads as text, is not supported"
+== U+0085 leading a continued line
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+0085 after a continued line's indentation
+"description": "a \u0085b"
+== U+0085 leading a sequence item
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+0085 after a sequence item's indentation
+"tags": REFUSED FrontmatterError: "tags: a plain value starting with U+0085, a blank YAML reads as text, is not supported"
+== U+0085 indenting a block scalar's line
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== U+0085 alone on a line inside a value
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== CR before a key
+"name": "x"
+== CR after a key's colon
+REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+== CR before a comment
+"name": "x"
+== CR before a value's dash
+"name": ["x"]
+== CR leading a continued line
+REFUSED FrontmatterError: "frontmatter line 3 is not a 'key: value' line"
+== CR after a continued line's indentation
+REFUSED FrontmatterError: "frontmatter line 3 is not a 'key: value' line"
+== CR leading a sequence item
+"tags": ["a"]
+== CR after a sequence item's indentation
+"tags": ["a"]
+== CR indenting a block scalar's line
+REFUSED FrontmatterError: "frontmatter line 3 is not a 'key: value' line"
+== CR alone on a line inside a value
+"description": "a\nb"
+== form feed before a key
+REFUSED FrontmatterError: "frontmatter line 1 holds U+000C, which YAML forbids"
+== form feed after a key's colon
+REFUSED FrontmatterError: "frontmatter line 1 holds U+000C, which YAML forbids"
+== form feed before a comment
+REFUSED FrontmatterError: "frontmatter line 1 holds U+000C, which YAML forbids"
+== form feed before a value's dash
+REFUSED FrontmatterError: "frontmatter line 1 holds U+000C, which YAML forbids"
+== form feed leading a continued line
+REFUSED FrontmatterError: "frontmatter line 2 holds U+000C, which YAML forbids"
+== form feed after a continued line's indentation
+REFUSED FrontmatterError: "frontmatter line 2 holds U+000C, which YAML forbids"
+== form feed leading a sequence item
+REFUSED FrontmatterError: "frontmatter line 2 holds U+000C, which YAML forbids"
+== form feed after a sequence item's indentation
+REFUSED FrontmatterError: "frontmatter line 2 holds U+000C, which YAML forbids"
+== form feed indenting a block scalar's line
+REFUSED FrontmatterError: "frontmatter line 2 holds U+000C, which YAML forbids"
+== form feed alone on a line inside a value
+REFUSED FrontmatterError: "frontmatter line 2 holds U+000C, which YAML forbids"
+== space ending the opening delimiter
+"name": "x"
+== tab ending the opening delimiter
+"name": "x"
+== U+00A0 ending the opening delimiter
+no keys
+== U+3000 ending the opening delimiter
+no keys
+== U+2028 ending the opening delimiter
+no keys
+== U+0085 ending the opening delimiter
+no keys
+== CR ending the opening delimiter
+"name": "x"
+== form feed ending the opening delimiter
+REFUSED FrontmatterError: "frontmatter delimiter on line 1 holds U+000C, which YAML forbids"
+== value: plain
+"name": "plain value"
+== value: double-quoted with an escape
+"name": "a \"b\""
+== value: single-quoted with a quote
+"name": "it's"
+== value: plain over two lines
+"name": "a b"
+== value: flow sequence
+"tags": ["a", "b c", "d"]
+== value: block sequence
+"tags": ["a", "b"]
+== value: literal block
+"text": "a\nb\n"
+== value: folded block, stripped
+"text": "a b"
+== value: literal block, kept
+"text": "a\n\n\n"
+== value: nested mapping
+"hooks": REFUSED FrontmatterError: "hooks: a nested mapping is not supported"
+== value: flow mapping
+"name": REFUSED FrontmatterError: "name: a flow mapping is not supported"
+== value: anchor
+"name": REFUSED FrontmatterError: "name: an anchor is not supported"
+== value: alias
+"name": REFUSED FrontmatterError: "name: an alias is not supported"
+== value: tag
+"name": REFUSED FrontmatterError: "name: a tag is not supported"
+== value: a colon and a space
+"name": REFUSED FrontmatterError: "name: a plain value holding ': ' or ending in ':' is a mapping; quote it"
+== value: an indicator first
+"name": REFUSED FrontmatterError: "name: a plain value starting with '-' and a space is not a scalar; quote it"
+== value: user only
+"disable-model-invocation": "TRUE"
+== value: a repeated key
+"name": REFUSED FrontmatterError: "name appears more than once"
+== #3730 U+00A0 after a sequence item's indentation
+"key": REFUSED FrontmatterError: "key: a plain value starting with U+00A0, a blank YAML reads as text, is not supported"
+== #3730 U+00A0 after a folded line's indentation
+"key": "a \u00a0 b"
