@@ -82,6 +82,7 @@ from pathlib import Path
 import catalogue_tests
 import python_reader
 from duplication import DUPLICATION_ROOTS
+from memoized_walk import MemoizedWalk
 from path_containment import posix_within
 from python_checks import FORMAT_ROOTS, ISSUE_REFERENCE_EXCLUDED, file_comments
 from suite_names import is_suite_name
@@ -782,8 +783,9 @@ class _ModeReading:
     def __init__(self, tree: ast.Module, resolver: CallableResolver) -> None:
         self.resolver = resolver
         self.module = tree
-        # The names, each with the scope it is read in, whose bindings are being read, so a cycle reads as unread.
-        self.following: set[tuple[int, str]] = set()
+        # Each name's values in the scope it is read in, read once; a name met again under its own reading, a cycle,
+        # reads as unread.
+        self.bound: MemoizedWalk[tuple[ast.AST, str], frozenset[int] | None] = MemoizedWalk(self._bound, None)
 
     def values(self, node: ast.AST, scope: ast.AST) -> frozenset[int] | None:
         if isinstance(node, ast.Constant) and type(node.value) is int:
@@ -792,7 +794,7 @@ class _ModeReading:
         if name in STAT_MODES:
             return frozenset({STAT_MODES[name]})
         if isinstance(node, ast.Name):
-            return self._bound(node.id, scope)
+            return self.bound((scope, node.id))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
             operand = self.values(node.operand, scope)
             return None if operand is None else frozenset(~value for value in operand)
@@ -811,19 +813,13 @@ class _ModeReading:
         operation = operations[type(node.op)]
         return frozenset(operation(one, other) for one in left for other in right)
 
-    def _bound(self, name: str, scope: ast.AST) -> frozenset[int] | None:
+    def _bound(
+        self, key: tuple[ast.AST, str], _walk: MemoizedWalk[tuple[ast.AST, str], frozenset[int] | None]
+    ) -> frozenset[int] | None:
         """The values a name takes from what the setting function and the module bind it to, or None when one of its
-        bindings is not a value this reading follows, or it has none, or it is bound in terms of itself."""
-        key = (id(scope), name)
-        if key in self.following:
-            return None
-        self.following.add(key)
-        try:
-            return self._bindings_values(name, scope)
-        finally:
-            self.following.discard(key)
-
-    def _bindings_values(self, name: str, scope: ast.AST) -> frozenset[int] | None:
+        bindings is not a value this reading follows, or it has none, or it is bound in terms of itself, which
+        self.bound answers as None."""
+        scope, name = key
         found: set[int] = set()
         bound = False
         for owner, nodes in ((scope, _own_nodes(scope)), (self.module, iter(self.module.body))):
