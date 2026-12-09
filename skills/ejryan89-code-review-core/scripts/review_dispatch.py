@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
 import sys
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -229,125 +228,46 @@ def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:
         return None, f"{identity}: result file could not be read, as one past the size bound or one refused"
 
 
-def count_reads(run: Path, state: RunState, roles: Sequence[str]) -> list[Path]:
-    """Reduce each named role's read log, which the reviewer guard writes, to the distinct snapshot files it names and
-    their bytes and the searches it holds, and add them to the role's counts in run.json's `reads`. Returns the logs it
-    counted, which it leaves where they are: its caller writes run.json inside `counted_aside`, which moves them off
-    where a count reads them first and removes them once run.json records them, so no path outlives the step, a log
-    is never counted twice, and a step stopped before it records the counts leaves every log for the rerun to count
-    whole, never a count or a claim lost with the log. A role counted before searches were keeps no
-    `searches`, since its earlier searches are unknown. A role without a log is not counted: no guard ran for it, and on
-    Claude Code `unguarded_roles` refuses its result. A run prepared before reads were counted has no `reads` and
-    counts nothing. The snapshot's own manifest is not a file of the snapshot, as `review.snapshot.files` leaves it
-    out, so reading it counts for nothing. A folder where a role's log should be is no log, as `claimed` reads it: the
-    claim never makes one, so it shows no guard held the role, and the role is not counted, so `unguarded_roles` refuses
-    its result on Claude Code. A logged path where nothing is, or a folder, which a search names, is not a file read and
-    counts for nothing; a log or a logged path it cannot stat raises the stat's OSError, and a log line that is JSON
-    but neither a path nor a search raises PipelineError naming its line, before any log is counted, so the
-    step fails naming it and a rerun counts every log whole, never a count short of a file the reviewer read. check
-    counts the log of a role it sets aside as well as one it accepts, and moves it off before it records the role set
-    aside, so the next claim starts a log of the retry's own; counting a log forgets the role's mark in `read_marks`,
-    since the attempt it counts is the one a guard claimed."""
-    if "reads" not in state:
-        return []
-    read = [
-        (role, log, *_read_log(log, run / "source"))
-        for role in roles
-        if file_presence.is_present(log := read_log(run, role), other_is_absent=True)
-    ]
-    for role, _, sizes, searches in read:
-        total: ReadCount = state["reads"].get(role, {"files": 0, "bytes": 0, "searches": 0})
-        count: ReadCount = {"files": total["files"] + len(sizes), "bytes": total["bytes"] + sum(sizes.values())}
-        if "searches" in total:
-            count["searches"] = total["searches"] + searches
-        state["reads"][role] = count
-        state.get("read_marks", {}).pop(role, None)
-    return [log for _, log, _, _ in read]
+def count_reads(run: Path, state: RunState) -> dict[str, ReadCount]:
+    """The reads of each role whose attempts the reviewer guard logged, for its record: the distinct snapshot files
+    each attempt's read log names, with their bytes, and the searches it holds, summed over the role's attempts, the
+    first through the current one. A role no attempt of which has a log is left out, so its record gives its counts as
+    null: no guard ran for it, and on Claude Code `unguarded_roles` refuses its result.
 
-
-def remove_logs(logs: Iterable[Path]) -> None:
-    """Remove the read logs a step counted, or check moved aside, once run.json records them. One it cannot remove is
-    left under the name it was moved to, which no count reads: the next check removes it, never counting it or
-    putting it back, as run.json already records it."""
-    for log in logs:
-        with contextlib.suppress(OSError):
-            log.unlink(missing_ok=True)
-
-
-def counted_log(log: Path) -> Path:
-    """Where a step moves a read log it counted while it records the count: off the path `count_reads` and a claim
-    read, so a log run.json records is never counted again."""
-    return log.with_name(f"{log.name}.counted")
-
-
-@contextlib.contextmanager
-def counted_aside(logs: Iterable[Path]) -> Iterator[None]:
-    """Move each counted log to `counted_log` before the body, which writes run.json, and remove them all once it has.
-
-    A log it cannot move, as one a reviewer's write holds open on Windows, raises OSError before run.json records any
-    count, so the rerun counts it whole where it stands. A body that raises puts each moved log back where it was, after
-    the lines of any log a claim started since, so the rerun counts it whole; one it cannot put back is left, the next
-    check removes it, and its count is lost, so its role shows no claim and is refused rather than counted twice."""
-    moved: list[tuple[Path, Path]] = []
-    try:
-        for log in logs:
-            log.replace(aside := counted_log(log))
-            moved.append((log, aside))
-        yield
-    except BaseException:
-        for log, aside in moved:
-            with contextlib.suppress(OSError):
-                _put_back(aside, log)
-        raise
-    remove_logs(aside for _, aside in moved)
-
-
-def _put_back(moved: Path, log: Path) -> None:
-    """Return a moved log to where a claim is read: after the lines of a log a claim started since, which keeps both,
-    or in its place; something other than a file there is no claim, so the moved log is left beside it."""
-    if file_presence.is_present(log, other_is_absent=True):
-        with log.open("ab") as stream:
-            stream.write(moved.read_bytes())
-        moved.unlink()
-    elif not file_presence.is_occupied(log):
-        moved.replace(log)
-
-
-def set_aside_log(run: Path, role: str, attempt: int) -> Path:
-    """Where check moves the read log of the attempt before `attempt` of a role it sets aside, named as its result is
-    set aside: off the path a claim is read at, so the retry shows a claim of its own."""
-    log = read_log(run, role)
-    return log.with_name(f"{log.name}.rejected-{attempt}")
-
-
-def _restore_set_aside_logs(run: Path, state: RunState) -> None:
-    """Undo what a check stopped before it wrote run.json left of the logs it moved aside, before anything is judged.
-
-    run.json records setting a role aside for attempt N, the name its log was moved to, only for a role it retries, as
-    `attempts` N: such a log of an attempt run.json does not record yet is put back where a claim is read, after the
-    lines of any log a claim started since, so the next check counts and judges it as if no check had run. A log of an
-    attempt run.json records is removed, as one check could not remove after writing it. So is the log of a role check
-    fails rather than retries, which run.json never records setting aside: once moved, it is no claim, so such a role
-    shows none unless its count does, and is set aside again. Something other than a file where a claim is read is no
-    claim: the log is left beside it, so the role shows none. A log it cannot put back raises OSError. A log a step
-    left at `counted_log` is removed uncounted, never put back: run.json records its count, or `counted_aside` could
-    not put it back, and then its role shows no claim, so it is refused rather than counted twice."""
+    It only reads: run.json records no count, and no log is moved or removed, so a step stopped part way leaves nothing
+    to restore, and counting again gives the same counts. A log only grows, so the counts are of the logs as they stand
+    when finalize runs: a read the accepted reviewer made after check, and one a reviewer check set aside made before
+    check recorded that, count for the attempt that made them. The snapshot's own manifest is not a file of the
+    snapshot, as `review.snapshot.files` leaves it out, so reading it counts for nothing. A folder where a log should
+    be is no log, as `claimed` reads it. A logged path where nothing is, or a folder, which a search names, is not a
+    file read and counts for nothing; a log or a logged path it cannot stat raises the stat's OSError, and a log line
+    that is JSON but neither a path nor a search raises PipelineError naming its line, so the step fails naming it,
+    never a count short of a file the reviewer read."""
+    counts: dict[str, ReadCount] = {}
     for role in state["roles"]:
-        identity, attempts = role["id"], state["attempts"][role["id"]]
-        remove_logs([counted_log(read_log(run, identity))])
-        for attempt in range(1, attempts + 2):
-            moved = set_aside_log(run, identity, attempt)
-            if not file_presence.is_present(moved, other_is_absent=True):
+        identity = role["id"]
+        for attempt in range(state["attempts"][identity] + 1):
+            log = read_log(run, identity, attempt)
+            if not file_presence.is_present(log, other_is_absent=True):
                 continue
-            if attempt <= attempts or attempt > MAX_RETRIES or not _has_retry_files(state, role, attempt):
-                remove_logs([moved])
-                continue
-            _put_back(moved, read_log(run, identity))
+            sizes, searches = _read_log(log, run / "source")
+            total = counts.get(identity, {"files": 0, "bytes": 0, "searches": 0})
+            counts[identity] = {
+                "files": total["files"] + len(sizes),
+                "bytes": total["bytes"] + sum(sizes.values()),
+                "searches": total["searches"] + searches,
+            }
+    return counts
 
 
-# A read log is what the reviewer guard's hook and the source scripts write, which no reading can tell from its path,
-# so validation reads it as a program's output only by this declaration.
-OUTPUT_SOURCES = {"_read_log.log": "the read log the guard's hook and the source scripts write, one JSON line each"}
+def attempt_log(run: Path, state: RunState, role: str) -> Path:
+    """The read log of the role's current attempt, the one check and finalize judge."""
+    return read_log(run, role, state["attempts"][role])
+
+
+# A read log is what the reviewer guard's hook writes, which no reading can tell from its path, so validation reads it
+# as a program's output only by this declaration.
+OUTPUT_SOURCES = {"_read_log.log": "the read log the reviewer guard's hook writes, one JSON line each"}
 
 
 def _log_lines(log: Path) -> list[str]:
@@ -361,10 +281,9 @@ def _read_log(log: Path, source: Path) -> tuple[dict[str, int], int]:
 
     A line that is not UTF-8, or that json_reader refuses, is passed over: it holds no entry at all, as a write the
     guard's hook was stopped in the middle of leaves, so it is a read left uncounted, as a path the JSON writer refuses
-    is. A line that is well-formed JSON but neither a path string nor a search object is refused by its line number
-    before any log is counted: the guard, `source-file`, and `source-search` write only
-    those two shapes, so such a line was written by something else, and counting the entries around it would judge the
-    log whole when it is not.
+    is. A line that is well-formed JSON but neither a path string nor a search object is refused by its line number:
+    the guard writes only those two shapes, so such a line was written by something else, and counting the entries
+    around it would judge the log whole when it is not.
     """
     manifest = path_key(source / SOURCE_SNAPSHOT_MANIFEST, textual=True)
     sizes: dict[str, int] = {}
@@ -410,19 +329,16 @@ def unguarded_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[st
     """Each of these roles that its guard should have claimed and never did, with the reason its result is refused.
 
     On Claude Code a role dispatched as a native subagent, whether started one by one or by a Workflow, runs as the
-    code-review-reviewer agent, whose hook, or the plugin's, runs the guard; the guard's claim creates the role's read
-    log, and check counts the log into run.json's `reads` and removes it once run.json records the count. A role with
-    neither ran with no hook, bound by its prompt alone. A count shows a claim only for the attempt check counted: once
-    check sets the role aside it marks it in `read_marks`, having counted its log and moved it off where a claim is
-    read, so the retry, a fresh reviewer, shows its own claim
-    by the log that claim starts, and a retry no guard claimed is refused whatever an earlier attempt left. An inline
+    code-review-reviewer agent, whose hook, or the plugin's, runs the guard; the guard's claim of an attempt creates
+    that attempt's read log, which no step moves or removes but the one that removes the run. A role whose current
+    attempt has no log ran with no hook, bound by its prompt alone. A retry is the next attempt, a fresh reviewer whose
+    claim starts a log of its own, so a retry no guard claimed is refused whatever an earlier attempt left. An inline
     role, the Copilot CLI host, and a Codex subagent run no guard, so they are never held to a claim.
     """
     if not guard_runs(state["runtime"], run_dispatch(state)):
         return {}
-    counted, marked = state.get("reads", {}), state.get("read_marks", {})
     reason = UNGUARDED.format(remedy=UNGUARDED_REMEDY)
-    return {role: reason for role in roles if (role not in counted or role in marked) and not claimed(run, role)}
+    return {role: reason for role in roles if not claimed(run, role, state["attempts"][role])}
 
 
 # Why check and finalize refuse the result of a role its reviewer manifest holds to a source read when the attempt
@@ -445,23 +361,18 @@ def planned_roles(run: Path, state: RunState, results: Mapping[str, Path] | None
 def unread_source_roles(
     run: Path, state: RunState, planned: Sequence[Mapping[str, Any]], roles: Sequence[str]
 ) -> dict[str, str]:
-    """Each of `roles` that its reviewer manifest holds to a source read (`holds_source_read`) and whose attempt read
-    no file of the source snapshot, with the reason its result is refused, recording in run.json's `source_reads` the
-    files each held role's attempt read.
+    """Each of `roles` that its reviewer manifest holds to a source read (`holds_source_read`) and whose current
+    attempt read no file of the source snapshot, with the reason its result is refused.
 
     Only a run the reviewer guard holds is judged: nothing counts what an inline role, the Copilot CLI host, or a Codex
     subagent read, so their reads are unknown, as their records say. A role every one of whose files the
     configuration's `snapshot_exclude` leaves out of the snapshot is not held, since a trusted setting chose that its
     files' source is not there to read; a file left out for any other reason, such as its size or its kind, is left
     out for what the pull request changes, and the reads its profile names lie elsewhere in the snapshot, so it holds
-    the role as a file the snapshot holds does, and so does a role that names no file. The attempt's reads are its read
-    log's entries, counted as `count_reads` counts them, and the log is the attempt's own, since check counts the log
-    of an attempt it sets aside and moves it off where a claim is read: a search, a path that names no file of the
-    snapshot, and the snapshot's own manifest are no file read. With
-    no log, which check removes once run.json records its count, the attempt is judged by the files `source_reads`
-    recorded when check
-    judged it; with a log, by the larger of that record and the log, since a log another reviewer's claim of the
-    accepted attempt starts after check counted it never takes back a read check recorded; with neither, it
+    the role as a file the snapshot holds does, and so does a role that names no file. The attempt's reads are its own
+    read log's entries, counted as `count_reads` counts them: a search, a path that names no file of the snapshot, and
+    the snapshot's own manifest are no file read, and an earlier attempt's log is another file. A log only grows, so a
+    read check judged is still there when finalize judges it again. With no log, or a folder in its place, the attempt
     read nothing, so it is refused. A log it cannot read raises OSError, and one holding JSON of another shape raises
     PipelineError, never a read of nothing."""
     if not guard_runs(state["runtime"], run_dispatch(state)):
@@ -470,17 +381,14 @@ def unread_source_roles(
     if not held:
         return {}
     configured = configured_exclusions(run / "source")
-    recorded = state.setdefault("source_reads", {})
     refused: dict[str, str] = {}
     for role in held:
         identity = role["id"]
         if role["files"] and all(path in configured for path in role["files"]):
             continue
-        log = read_log(run, identity)
-        if file_presence.is_present(log, other_is_absent=True):
-            sizes, _ = _read_log(log, run / "source")
-            recorded[identity] = max(recorded.get(identity, 0), len(sizes))
-        if not recorded.get(identity):
+        log = attempt_log(run, state, identity)
+        read = file_presence.is_present(log, other_is_absent=True) and bool(_read_log(log, run / "source")[0])
+        if not read:
             refused[identity] = UNREAD_SOURCE
     return refused
 
@@ -672,7 +580,6 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     # prompts and inputs the reviewers read among them.
     verify_reviewer(state)
     verify_prepared(run, state)
-    _restore_set_aside_logs(run, state)
     results = take_results(state)
     errors = role_errors(run, state, results)
     if run_dispatch(state) != "inline":
@@ -685,11 +592,6 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     retry: list[RunRole] = []
     failed: dict[str, str] = {}
     seal = state.get("seal")  # an inline run's
-    # Every role's reads are counted now, an accepted role's and a role set aside's, and no log is removed until
-    # run.json records the counts, so a check stopped before then leaves each log for the next check to count and
-    # judge.
-    counted = count_reads(run, state, [role["id"] for role in state["roles"]])
-    guarded = guard_runs(state["runtime"], run_dispatch(state))
     if seal is not None:
         for role in state["roles"]:
             if role["id"] in errors:
@@ -697,45 +599,29 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
             else:
                 seal["results"].setdefault(role["id"], _sha256(Path(role["result_file"])))
     # Each role set aside, with its result and check's copy of it as they were, its next attempt, and whether it is
-    # retried: every retry's files are taken before any log is moved or any result removed or renamed, so a retry's
-    # result file it cannot clear stops check with every log where the guard and the next check read it.
+    # retried: every retry's files are taken before any result is removed or renamed, so a retry's result file it
+    # cannot clear stops check with every result where the next check reads it. No read log is touched: the retry's
+    # claim starts the next attempt's own.
     aside = [
         (role, Path(role["result_file"]), accepted_result(role), state["attempts"][role["id"]] + 1)
         for role in state["roles"]
         if role["id"] in errors
     ]
     retried = {role["id"]: attempt <= MAX_RETRIES and _own_retry(state, role, attempt) for role, _, _, attempt in aside}
-    claims = {read_log(run, role["id"]) for role, _, _, _ in aside}
-    # An accepted role's counted log leaves where a count reads it before run.json records the count, and is removed
-    # once it does, so a log it cannot remove is never counted again; one it cannot move stops check unrecorded.
-    with counted_aside(log for log in counted if log not in claims):
-        # Each set-aside attempt's log leaves the place a claim is read before run.json records the role set aside,
-        # named by that attempt, so a check stopped before the record leaves it for the next check to put back.
-        moved = []
-        for role, _, _, attempt in aside:
-            if file_presence.is_present(log := read_log(run, role["id"]), other_is_absent=True):
-                log.replace(moved_log := set_aside_log(run, role["id"], attempt))
-                moved.append(moved_log)
-        for role, result, copy, attempt in aside:
-            identity = role["id"]
-            copy.unlink(missing_ok=True)
-            state.get("accepted", {}).pop(identity, None)
-            state.get("source_reads", {}).pop(identity, None)
-            if guarded:  # set aside since check counted its log: its next result needs a claim of its own
-                state.setdefault("read_marks", {})[identity] = 0
-            if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
-                result.replace(result.with_name(f"{result.name}.rejected-{attempt}"))
-            if attempt > MAX_RETRIES:
-                failed[identity] = errors[identity]
-            elif not retried[identity]:
-                failed[identity] = f"{errors[identity]}; {NO_RETRY_FILES}"
-            else:
-                state["attempts"][identity] = attempt
-                retry.append(role)
-        atomic_write_json(run / RUN_FILE, state)
-    # Then the set-aside logs run.json now records, and any log a claim started where a set-aside role's claim is read
-    # while check ran: the retry starts only once check prints it, so such a log was never the retry's claim.
-    remove_logs([*moved, *claims])
+    for role, result, copy, attempt in aside:
+        identity = role["id"]
+        copy.unlink(missing_ok=True)
+        state.get("accepted", {}).pop(identity, None)
+        if file_presence.is_occupied(result):  # a result it cannot stat raises, never stays to pass as the retry's
+            result.replace(result.with_name(f"{result.name}.rejected-{attempt}"))
+        if attempt > MAX_RETRIES:
+            failed[identity] = errors[identity]
+        elif not retried[identity]:
+            failed[identity] = f"{errors[identity]}; {NO_RETRY_FILES}"
+        else:
+            state["attempts"][identity] = attempt
+            retry.append(role)
+    atomic_write_json(run / RUN_FILE, state)
     return {
         "selector": state["selector"],
         "errors": errors,

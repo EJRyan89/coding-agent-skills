@@ -155,8 +155,8 @@ class VersionBoundaryTests(unittest.TestCase):
                 self.assertEqual(1, result)
                 self.assertEqual(f"FAILED {self.root} {message}\n", stdout.getvalue())
                 self.assertEqual("", stderr.getvalue())
-        # Another version is refused as no prepared run, before the field it would read wrongly.
-        path.write_text(json.dumps({"schema_version": 2, "canary": "yes"}), encoding="utf-8")
+        # A later version is refused as no prepared run, before the field it would read wrongly.
+        path.write_text(json.dumps({"schema_version": 3, "canary": "yes"}), encoding="utf-8")
         with self.assertRaises(review_run.PipelineError) as caught:
             review_run.load_run(self.root)
         self.assertIs(review_run.PipelineError, type(caught.exception))
@@ -164,6 +164,43 @@ class VersionBoundaryTests(unittest.TestCase):
         value = prepared_state()
         path.write_text(json.dumps(value), encoding="utf-8")
         self.assertEqual(value, review_run.load_run(self.root))
+
+    def test_a_run_an_earlier_release_prepared_is_refused_with_its_remedy_by_every_step_that_reads_it(self) -> None:
+        # A run prepared before each reviewer attempt had a read log of its own, with the counts check kept in run.json,
+        # cannot have its claims judged: every step that reads it refuses it, naming the remedy, and changes nothing.
+        path = self.root / review_run.RUN_FILE
+        earlier = prepared_state()
+        earlier.update(
+            schema_version=1,
+            reads={"generic-review": {"files": 2, "bytes": 310}},
+            read_marks={"python-reviewer": 0},
+            source_reads={"generic-review": 2},
+        )
+        path.write_text(json.dumps(earlier), encoding="utf-8")
+        before = path.read_bytes()
+        refusal = "the run was prepared by an earlier release of the review pipeline; prepare the review again"
+        with self.assertRaises(review_run.PipelineError) as caught:
+            review_run.load_run(self.root)
+        self.assertEqual(refusal, str(caught.exception))
+        commands = (
+            ["check", "--run", str(self.root)],
+            ["finalize", "--run", str(self.root)],
+            ["unfinalized", "--run", str(self.root)],
+            ["wait-reviewers", "--run", str(self.root), "--timeout", "1"],
+        )
+        for command in commands:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                self.subTest(command=command[0]),
+                contextlib.redirect_stdout(stdout),
+                contextlib.redirect_stderr(stderr),
+            ):
+                result = review_pipeline.main(command)
+            with self.subTest(command=command[0]):
+                self.assertEqual(1, result)
+                self.assertIn(f"FAILED {self.root} {refusal}\n", stdout.getvalue())
+                self.assertEqual("", stderr.getvalue())
+                self.assertEqual(before, path.read_bytes())
 
     def test_batch_version_is_checked_before_configuration_or_watermarks(self) -> None:
         path = self.root / "batch.json"

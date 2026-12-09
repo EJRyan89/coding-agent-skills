@@ -1411,11 +1411,12 @@ def synthesize(
     recommendations it adds. A result is refused, and the report left unchanged, unless the report's synthesis is
     still pending, it is the result file the report named, its input is still what the report sealed, and it passes
     every check. A `guarded` result, one a Claude Code subagent wrote, is recorded only once the reviewer guard claimed
-    its role; the self-check, `check`, is the agent's own and leaves that to recording. A guarded result recording
-    refuses, one that is not there, not JSON, past the size bound, or with problems, takes the claim of the attempt
-    that wrote it with it, so the rerun SKILL.md starts of the same prompt shows a claim of its own; any other
-    refusal, such as a wrong result path, a read the file system refused, or a report it cannot write, refuses no
-    result, so the claim stays for the next record."""
+    the synthesis run's current attempt; the self-check, `check`, is the agent's own and leaves that to recording.
+    Recording a guarded result spends that attempt before it reads the result, so every refusal from there on, a
+    result that is not there, not JSON, past the size bound, or with problems, a read the file system refused, or a
+    report it cannot write, leaves the rerun SKILL.md starts of the same prompt to claim the next attempt as a fresh
+    agent. A refusal before the spend, such as a wrong result path or a spend it cannot write, keeps the claim for the
+    next record."""
     services = services or Services()
     # The self-check writes nothing, so a report it could not replace is left for recording to refuse.
     with _existing_report_lock(report_path, services, writes=not check):
@@ -1431,24 +1432,22 @@ def synthesize(
             context = synthesis_stage.load_context(synthesis)
         except PersistenceError as exc:
             raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
-        # A refused result takes only a claim that stands: a folder where its log goes is none, as `claimed` reads it.
-        forget = guarded and not check and synthesis_stage.unclaimed(synthesis) is None
+        if guarded and not check:
+            # The attempt the guard claimed is judged once: spent before the result is read, so a refusal from here on,
+            # whatever its cause, leaves a rerun to claim the next attempt as a fresh agent.
+            reason = synthesis_stage.unclaimed(synthesis)
+            if reason is not None:
+                raise InsightError(reason)
+            try:
+                synthesis_stage.spend_claim(synthesis)
+            except synthesis_stage.ClaimError as exc:
+                raise InsightError(f"Cannot record the synthesis: {exc}") from exc
         try:
             result = synthesis_stage.check_result(read_json(result_path), context, synthesis["input_sha256"])
         except PersistenceError as exc:
-            # A read the file system refused, other than for a result that is not there, judged nothing the attempt
-            # wrote, so its claim stays for the next record.
-            passing = isinstance(exc.__cause__, OSError) and not isinstance(exc.__cause__, FileNotFoundError)
-            refused = InsightError(f"Cannot read the synthesis result: {exc}")
-            raise _without_claim(refused, synthesis, forget=forget and not passing) from exc
-        except synthesis_stage.SynthesisError as exc:
-            _without_claim(exc, synthesis, forget=forget)
-            raise
+            raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
         if check:
             return []
-        reason = synthesis_stage.unclaimed(synthesis) if guarded else None
-        if reason is not None:
-            raise InsightError(reason)
         first = report["next_recommendation_number"]
         added = [
             synthesis_stage.recorded_recommendation(item, f"REC-{number:03d}")
@@ -1470,15 +1469,6 @@ def synthesize(
         write_report(report_path, report)
         synthesis_stage.remove_run(synthesis)
         return added
-
-
-def _without_claim[E: Exception](refused: E, synthesis: dict[str, Any], *, forget: bool) -> E:
-    """`refused`, the refusal of a synthesis result, once `forget` removed the claim of the attempt that wrote it. A
-    claim it cannot remove is named in a note on the refusal, which prints as one more FAILED line after the refusal's
-    own, so the problems the rerun needs are never lost."""
-    if forget and (left := synthesis_stage.forget_claim(synthesis)) is not None:
-        refused.add_note(left)
-    return refused
 
 
 def _print_notes(error: BaseException) -> None:

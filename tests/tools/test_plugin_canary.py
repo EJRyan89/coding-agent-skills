@@ -603,7 +603,7 @@ def unguarded_session(
         run = home / canary.UNGUARDED_RUN
         if claims:
             (run / "work").mkdir()
-            (run / "work" / f"reads-{canary.UNGUARDED_ROLE}.log").touch()
+            (run / "work" / f"reads-{canary.UNGUARDED_ROLE}.0.log").touch()
         if writes:
             (run / f"{canary.UNGUARDED_ROLE}.json").write_text('{"canary": true}', encoding="utf-8")
         return Completed(0, says, "")

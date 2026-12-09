@@ -170,7 +170,7 @@ CONFIG = {
 }
 # A run.json as prepare writes it for a generic initial review, with only the fields every run has.
 RUN = {
-    "schema_version": review_run.RUN_SCHEMA_VERSION,
+    "schema_version": review_guard.RUN_SCHEMA_VERSION,
     "selector": "example/one#12",
     "mode": "initial",
     "canary": False,
@@ -426,10 +426,9 @@ def _read_log_source(path: Path) -> None:
 
 
 def _read_counts(path: Path) -> object:
-    """The counts of the role's read log as count_reads reduces it, whatever it holds."""
-    state: dict[str, Any] = {"reads": {}}
-    review_dispatch.count_reads(path.parents[1], cast(Any, state), [READ_ROLE])
-    return state["reads"]
+    """The counts of the role's first attempt's read log as count_reads reduces it, whatever it holds."""
+    state: dict[str, Any] = {"roles": [{"id": READ_ROLE}], "attempts": {READ_ROLE: 0}}
+    return review_dispatch.count_reads(path.parents[1], cast(Any, state))
 
 
 READ_LOG = b'"README.md"\n{"search": "README"}\n'
@@ -466,7 +465,11 @@ def _guard_event(path: Path) -> object:
 
 
 # A prepared run's roles, which _roles reads, and its restricted paths, which _restricted reads, each read apart.
-GUARD_ROLES = {"roles": [{"id": "example", "prompt_file": "/run/prompt.md", "result_file": "/run/result.json"}]}
+GUARD_ROLES = {
+    "schema_version": 2,
+    "roles": [{"id": "example", "prompt_file": "/run/prompt.md", "result_file": "/run/result.json"}],
+    "attempts": {"example": 0},
+}
 GUARD_RESTRICTED = {"restricted": {"work/issues.json": ["example"]}}
 # What a reviewer's own frontmatter leaves unsaid, the inspection takes as the widest a runtime would give it.
 NO_FRONTMATTER = "a document whose first line is not the opening rule has no frontmatter"
@@ -821,7 +824,7 @@ READERS = [
         # A log it cannot stat or read raises its OSError, which check reports, never read as a role that read nothing;
         # a line of another shape raises PipelineError naming it.
         (OSError, review_run.PipelineError),
-        filename=f"run/work/reads-{READ_ROLE}.log",
+        filename=f"run/work/reads-{READ_ROLE}.0.log",
         accepts=READ_LOG_COUNTED,
         prepare=_read_log_source,
     ),

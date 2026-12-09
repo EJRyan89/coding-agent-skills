@@ -27,7 +27,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import bash_syntax
 import git_client
-import json_writer
 import review_guard
 import review_runtime
 import review_source
@@ -157,13 +156,14 @@ class LazySnapshotFixture(unittest.TestCase):
         request = {"repository": REPOSITORY, "pull_request": {"head_sha": self.head}}
         (self.run_directory / "request.json").write_text(json.dumps(request), encoding="utf-8")
         self.state = {
-            "schema_version": 1,
+            "schema_version": 2,
             "request_path": str(self.run_directory / "request.json"),
             "roles": [{"id": "generic-review", "prompt_file": "p", "result_file": "r"}],
+            "attempts": {"generic-review": 0},
             "source_repository": str(self.checkout),
         }
         self.write_state()
-        self.log = read_log(self.run_directory, "generic-review")
+        self.log = read_log(self.run_directory, "generic-review", 0)
         self.log.parent.mkdir()
         self.log.touch()
 
@@ -221,11 +221,13 @@ class LazySnapshotTests(LazySnapshotFixture):
         (run / "run.json").write_text(
             json.dumps(
                 {
+                    "schema_version": 2,
                     "request_path": str(run / "request.json"),
                     "source_repository": str(self.checkout),
                     "roles": [
                         {"id": "generic-review", "prompt_file": str(prompt), "result_file": str(run / "result.json")}
                     ],
+                    "attempts": {"generic-review": 0},
                 }
             ),
             encoding="utf-8",
@@ -934,7 +936,10 @@ class CommandTests(LazySnapshotFixture):
         super().setUp()
         self.write_run()
 
-    def test_source_file_prints_the_file_and_counts_it_for_a_guarded_role(self) -> None:
+    def test_source_file_prints_the_file_and_writes_no_read_log(self) -> None:
+        # The process the command starts cannot tell which attempt at the role ran it, so it counts nothing: the guard
+        # counts the Read of the file it prints, in the log of the attempt that claimed the role. A log it wrote could
+        # land in a retry's log and stand for a claim the retry never made.
         run = str(self.run_directory)
         self.assertEqual(
             (0, [f"SOURCE_FILE {self.source / 'src' / 'unchanged.py'}"]),
@@ -944,35 +949,15 @@ class CommandTests(LazySnapshotFixture):
             (0, ['EXCLUDED "CLAUDE.md" agent-instruction']),
             self.main("source-file", "--run", run, "--role", "generic-review", "--path=CLAUDE.md"),
         )
-        self.assertEqual(['"src/unchanged.py"'], self.log.read_text(encoding="utf-8").splitlines())
-        # A role no guard holds has no log, and the command makes none.
+        self.assertEqual("", self.log.read_text(encoding="utf-8"))
+        # Nor does it make a log where none is, as for the next attempt, which only that attempt's claim starts.
         self.log.unlink()
+        self.state["attempts"] = {"generic-review": 1}
+        self.write_state()
         self.assertEqual(
             0, self.main("source-file", "--run", run, "--role", "generic-review", "--path=src/changed.py")[0]
         )
-        self.assertFalse(self.log.exists())
-
-    def test_a_count_never_makes_a_log_that_is_gone_by_the_time_it_writes(self) -> None:
-        # check removes a log once it counts it; a log seen a moment before is no claim the count may start again.
-        self.log.unlink(missing_ok=True)
-        with mock.patch.object(Path, "is_file", return_value=True):
-            review_source._count(self.log, "src/unchanged.py")
-        self.assertFalse(self.log.exists())
-
-    def test_a_counted_path_is_one_json_string_line_and_one_the_writer_refuses_stays_uncounted(self) -> None:
-        # A name past ASCII is one escaped JSON string line; a lone surrogate, which no UTF-8 log can hold, is left
-        # uncounted as an unguarded read is, and the command still prints the file.
-        review_source._count(self.log, "src/café.py")
-        review_source._count(self.log, "src/bad\udcff.py")
-        self.assertEqual(['"src/caf\\u00e9.py"'], self.log.read_text(encoding="utf-8").splitlines())
-        # Through the command: a snapshot file whose path the writer refuses is still read, and left uncounted.
-        refusal = json_writer.JsonWriteRefused("the value holds a lone surrogate U+DCFF")
-        with mock.patch.object(json_writer, "dumps", side_effect=refusal):
-            code, lines = self.main(
-                "source-file", "--run", str(self.run_directory), "--role", "generic-review", "--path=src/unchanged.py"
-            )
-        self.assertEqual((0, [f"SOURCE_FILE {self.source / 'src' / 'unchanged.py'}"]), (code, lines))
-        self.assertEqual(['"src/caf\\u00e9.py"'], self.log.read_text(encoding="utf-8").splitlines())
+        self.assertEqual([], sorted((self.run_directory / "work").glob("reads-*")))
 
     def test_source_search_prints_each_match_then_the_count(self) -> None:
         self.assertEqual(
@@ -986,12 +971,9 @@ class CommandTests(LazySnapshotFixture):
                 "source-search", "--run", str(self.run_directory), "--role", "generic-review", "--pattern=helper"
             )
         self.assertEqual((0, "MATCHES more than 1; narrow the pattern"), (code, lines[-1]))
-        # Each search is logged as one search, naming no path; a refused one is not.
+        # The guard counts each search as it allows the command; the command itself writes no log.
         self.main("source-search", "--run", str(self.run_directory), "--role", "generic-review", "--pattern=a\nb")
-        self.assertEqual(
-            ['{"search":"source-search"}'] * 2,
-            [line.replace(" ", "") for line in self.log.read_text(encoding="utf-8").splitlines()],
-        )
+        self.assertEqual("", self.log.read_text(encoding="utf-8"))
 
     def test_a_match_or_a_failure_holding_a_line_break_prints_on_one_line(self) -> None:
         # A reviewed file's line, and git's error text, are the repository's: a break in either printed a second line
@@ -1210,6 +1192,27 @@ class CommandTests(LazySnapshotFixture):
                 self.assertEqual(
                     f"the review run {self.run_directory} could not be read: {message}", str(caught.exception)
                 )
+
+    def test_a_run_of_another_schema_version_serves_neither_command_and_names_why(self) -> None:
+        # A run an earlier release prepared is one this release judges no reviewer of, so neither command reads its
+        # snapshot, and each says to prepare the review again; a later version is no run this release prepared.
+        held = self.held()
+        cases = {
+            1: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
+            0: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
+            3: f"{self.run_directory} is not a prepared review run",
+        }
+        for version, reason in cases.items():
+            self.state["schema_version"] = version
+            self.write_state()
+            for command, value in (("source-file", "--path=src/changed.py"), ("source-search", "--pattern=helper")):
+                with self.subTest(version=version, command=command):
+                    self.assertEqual(
+                        (1, [f"FAILED the review run {self.run_directory} could not be read: {reason}"]),
+                        self.main(command, "--run", str(self.run_directory), "--role", "generic-review", value),
+                    )
+        self.assertEqual(held, self.held(), "nothing was fetched into the snapshot")
+        self.assertEqual("", self.log.read_text(encoding="utf-8"))
 
     def test_the_commands_a_prompt_names_run_from_each_shell_with_spaces_in_every_path(self) -> None:
         self.assertIn(" ", str(self.run_directory))

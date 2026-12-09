@@ -18,8 +18,10 @@ file, and its self-check. That is the run shape ejryan89-code-review-core's revi
 `code-review-reviewer` to, so in Claude Code the agent reads only that run, writes only its result, and runs only its
 self-check. The prompt names the input copy and the one result file the agent may write. The run is removed once its
 result is recorded or a later report stages another. On Claude Code a result from a subagent the guard never claimed
-is not recorded (`unclaimed`): the guard's claim starts the role's read log in the run, and a run with none had no
-hook holding its agent.
+is not recorded (`unclaimed`): `run.json` names the synthesis's current attempt, the guard's claim of that attempt
+starts its read log in the run, and an attempt with none had no hook holding its agent. Recording a guarded result
+spends its attempt (`spend_claim`) before it reads the result, so whatever it then decides, a rerun of the same prompt
+is a fresh agent's claim of the next attempt, never the one this record judged.
 
 A repository's guidance files are the files of its own that each repository-scoped reviewer was built from (see
 `review_guidance.py`), which a recommendation may name as the file to change. A generic reviewer is built from no
@@ -55,7 +57,7 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from path_containment import resolved_path
 from review_config import safe_repository_path
-from review_guard import RUN_FILE, RUN_PREFIX, UNGUARDED, claimed, read_log
+from review_guard import RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION, UNGUARDED, claimed, synthesis_run_refusal
 from review_guidance import Guidance, is_prose
 from review_io import PersistenceError, atomic_write_text, read_json
 from review_records import (
@@ -201,9 +203,14 @@ TREE_READ_ALLOWED = {
         ("review_insights:synthesize",),
     ),
     "unclaimed": (
-        "whether the reviewer guard's log is in the run folder the skill made under the private temporary directory: "
-        "the skill's own run",
+        "whether the reviewer guard's log of each attempt is in the run folder the skill made under the private "
+        "temporary directory: the skill's own run",
         ("review_insights:synthesize",),
+    ),
+    "_run_state": (
+        "reads the run.json the skill wrote in the run folder it made under the private temporary directory, for the "
+        "synthesis's current attempt: the skill's own run",
+        ("unclaimed", "spend_claim"),
     ),
     "Staged.stage_run": (
         "resolves the new run folder the skill makes under the private temporary directory: the skill's own output"
@@ -550,7 +557,8 @@ class Staged:
                 "result_file": str(result),
                 "self_check": check_command(self.facts.script, self.facts.report_path, result),
             }
-            atomic_write_text(run / RUN_FILE, json_writer.dumps({"roles": [role]}, indent=1) + "\n")
+            state = {"schema_version": RUN_SCHEMA_VERSION, "roles": [role], "attempts": {SYNTHESIS_ROLE: 0}}
+            atomic_write_text(run / RUN_FILE, json_writer.dumps(state, indent=1) + "\n")
         except BaseException:
             self.discard_run()
             raise
@@ -571,37 +579,80 @@ class Staged:
 UNGUARDED_REMEDY = "follow the prompt yourself and record its result with --inline"
 
 
-def unclaimed(synthesis: Mapping[str, Any]) -> str | None:
-    """Why a pending synthesis's result, written by a subagent the reviewer guard should have held, is not recorded,
-    or None once the guard claimed its role in the run `stage_run` made."""
-    prompt = synthesis.get("prompt")
-    if prompt and claimed(Path(prompt).parent, SYNTHESIS_ROLE):
-        return None
-    return UNGUARDED.format(remedy=UNGUARDED_REMEDY)
-
-
-# Why a refused record names its claim as left, when the read log of the attempt it refused cannot be removed.
-CLAIM_LEFT = (
-    "the refused attempt's claim is left, so a rerun of this prompt would be taken to have claimed the synthesis"
+# Why a guarded result is not recorded when recording already judged the attempt the guard claimed and no fresh
+# agent has claimed the next one: the rerun SKILL.md starts follows the same prompt as a fresh agent.
+ALREADY_JUDGED = (
+    "recording already judged the synthesis attempt the reviewer guard claimed, and no fresh agent has claimed the "
+    "next one; run the synthesis again with a fresh agent, then record its result"
 )
 
 
-def forget_claim(synthesis: Mapping[str, Any]) -> str | None:
-    """Remove the read log the reviewer guard's claim started in a pending synthesis's run, once recording refused the
-    result written there, and return None. The run stays, and the rerun SKILL.md starts follows the same prompt, so it
-    shows a claim of its own by the log that claim starts, never by the one the refused attempt left. Its caller asks
-    only once `unclaimed` finds the claim, so never for a folder where the log goes, which is no claim. For a log it
-    cannot remove, as one a reader holds open on Windows, it returns why, with the remedy: the log still stands for
-    the rerun's claim, so the refusal names it after its own lines."""
+class ClaimError(Exception):
+    """The synthesis run's `run.json` cannot be read or written for its attempt; its message ends with the remedy."""
+
+
+def unclaimed(synthesis: Mapping[str, Any]) -> str | None:
+    """Why a pending synthesis's result, written by a subagent the reviewer guard should have held, is not recorded,
+    or None once the guard claimed the current attempt at its role in the run `stage_run` made, as `claimed` judges a
+    review role's: an attempt recording already judged is named as such, and a run whose attempt cannot be read, as
+    one an earlier release staged, names that, with the remedy."""
     prompt = synthesis.get("prompt")
     if not prompt:
-        return None
-    log = read_log(Path(prompt).parent, SYNTHESIS_ROLE)
+        return UNGUARDED.format(remedy=UNGUARDED_REMEDY)
+    run = Path(prompt).parent
     try:
-        log.unlink(missing_ok=True)
-    except OSError as exc:
-        return f"{CLAIM_LEFT}: {exc} could not be removed; run report again for a fresh synthesis run"
-    return None
+        attempt = _attempt(_run_state(run))
+    except ClaimError as exc:
+        return str(exc)
+    if claimed(run, SYNTHESIS_ROLE, attempt):
+        return None
+    if any(claimed(run, SYNTHESIS_ROLE, earlier) for earlier in range(attempt)):
+        return ALREADY_JUDGED
+    return UNGUARDED.format(remedy=UNGUARDED_REMEDY)
+
+
+def spend_claim(synthesis: Mapping[str, Any]) -> None:
+    """Move a pending synthesis's run to its next attempt, once recording found the current one claimed and before it
+    reads the result: whatever it decides, the guard denies the agent that claimed the attempt from then on, and a rerun
+    of the same prompt counts only as a fresh agent's claim of the next attempt. A `run.json` it cannot read or replace,
+    as one the guard holds open on Windows past the replace's waits, raises ClaimError and spends nothing, so the claim
+    holds for the next record of the same result."""
+    run = Path(synthesis["prompt"]).parent
+    state = _run_state(run)
+    state["attempts"][SYNTHESIS_ROLE] = _attempt(state) + 1
+    try:
+        atomic_write_text(run / RUN_FILE, json_writer.dumps(state, indent=1) + "\n")
+    except PersistenceError as exc:
+        raise ClaimError(
+            f"the synthesis run's attempt could not be recorded as judged: {exc}; record it again"
+        ) from exc
+
+
+def _run_state(run: Path) -> dict[str, Any]:
+    """The synthesis run's `run.json` as `stage_run` wrote it, read whole; one it cannot read, or one of another schema
+    version, as an earlier release staged, which the guard refuses with the same reason, raises ClaimError."""
+    try:
+        state = read_json(run / RUN_FILE, replaced=True)
+    except PersistenceError as exc:
+        raise ClaimError(f"the synthesis run {run} could not be read: {exc}; run report again") from exc
+    if not isinstance(state, dict):
+        raise ClaimError(f"the synthesis run {run} holds no run object; run report again")
+    refusal = synthesis_run_refusal(run, state)
+    if refusal is not None:
+        raise ClaimError(refusal)
+    return state
+
+
+def _attempt(state: Mapping[str, Any]) -> int:
+    """The synthesis's current attempt in its run's `run.json`: a whole number, never negative. A run with none, as an
+    earlier release staged, raises ClaimError, as one with another value does."""
+    attempts = state.get("attempts")
+    attempt = attempts.get(SYNTHESIS_ROLE) if isinstance(attempts, dict) else None
+    if type(attempt) is not int or attempt < 0:
+        raise ClaimError(
+            "the synthesis run names no attempt of the synthesis, as one an earlier release staged; run report again"
+        )
+    return attempt
 
 
 def remove_run(synthesis: dict[str, Any] | None) -> None:

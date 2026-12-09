@@ -47,9 +47,11 @@ which no reviewer can write: a folder named with the user's id that `private_fol
 and write of a claim, to be one only the user owns and can write, so no other local account can remove a claim or plant
 one. A call is denied
 while it is not. A retry is a fresh agent that claims the same role through the retry's own prompt, which names a
-result file of its own. A claim records the prompt it was made through, so once `check` sets the role aside and
-`run.json` names the retry's prompt for it, every call of the reviewer it set aside is denied, a claim that names no
-prompt, as an older guard's, included. A claim is created whole or not at all, through
+result file of its own. A claim records the attempt it was made at, the role's entry in `run.json`'s `attempts`, read
+with the prompt it binds to, so once `check` sets the role aside and `run.json` names the retry's attempt, every call of
+the reviewer it set aside is denied, and so is every call of a `review-insights` synthesis agent once recording spent
+its attempt, and of a reviewer holding a claim an earlier release of the guard made, which names no attempt. A claim is
+created whole or not at all, through
 `atomic_file.create_bytes`, so no reader, a parallel first call of the same agent included, ever sees part of one, and a
 write that fails leaves no claim behind and denies its call, naming why. A claim made whole whose copy the create cannot
 then remove, as where a file system refuses it while another reader holds the claim open, holds and allows its call, and
@@ -59,14 +61,16 @@ allowed, since a claim seen empty would deny its reviewer as unreadable. Each fi
 claims whose run is gone and the leftovers of failed claims, and removes only a file it judged, so a claim made after
 the judgment is never removed.
 
-The hook also counts what a reviewer reads: a claim creates the role's read log in the run's `work` folder, and each
-allowed Read of a file, or Grep of one file, under the run's source snapshot appends that file's path, relative to
-the snapshot, as one JSON string per line, as `source-file` does for each file it fetches or finds. Only the
-pipeline's `check` reads the log, and it keeps nothing of it but counts. A log that cannot be written is left
-short: counting never denies a call. The log is also the claim's proof: on Claude Code, `check` refuses the result of
-a role the guard never claimed (`UNGUARDED`), since no hook held its reviewer. So only a claim makes the log: a read
-appends to it only while it is there, and once `check` counts the log of an attempt it sets aside and moves it off,
-that attempt's reviewer makes none for the retry, which shows its own claim.
+The hook also counts what a reviewer reads: a claim creates the read log of the role's attempt it claimed in the
+run's `work` folder, and each allowed Read of a file, or Grep of one file, under the run's source snapshot appends that
+file's path, relative to the snapshot, as one JSON string per line, and each allowed search of the snapshot, the
+`source-search` command included, one search entry; a `source-file` fetch is counted by the Read of the file it
+prints. Only the pipeline's `check` and `finalize` read the logs, and they keep nothing of them but counts. A log that
+cannot be written is left short: counting never denies a call. The log is also the claim's proof: on Claude Code,
+`check` refuses the result of a role whose current attempt the guard never claimed (`UNGUARDED`), since no hook held
+its reviewer. So only a claim makes a log, and a read appends only to the log of the attempt its claim names, which is
+there for good: no step moves or removes a log but the one that removes the run, so an attempt's log never stands for
+another attempt's claim.
 
 Other tools pass. Anything the hook cannot evaluate is denied, a call without an agent ID included: a reviewer
 reading the wrong code, or writing another role's result, produces a plausible but wrong review, which is worse
@@ -92,7 +96,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 
@@ -128,6 +132,17 @@ REFERENCES = SCRIPT_DIRECTORY.parent / "references"
 PIPELINE = SCRIPT_DIRECTORY / "review_pipeline.py"
 RUN_PREFIX = "code-review-run-"
 RUN_FILE = "run.json"
+# The schema version of the run.json of every run the guard binds a reviewer to: a review run `prepare` writes and a
+# `review-insights` synthesis run `report` stages. Each reader of a review run, the pipeline's steps, the guard, and the
+# source commands, refuses another version through `run_version_refusal`, and each reader of a synthesis run, the guard
+# and recording, through `synthesis_run_refusal`, each naming the remedy for the run's own kind.
+RUN_SCHEMA_VERSION = 2
+# Why a run an earlier release prepared, whose schema version is below this one's, is not read, ending with the remedy:
+# its reviewers' read logs and counts are in a form this release does not read, so its claims cannot be judged.
+EARLIER_RUN = "was prepared by an earlier release of the review pipeline; prepare the review again"
+# The same for a `review-insights` synthesis run, whose remedy is to stage it again: an earlier release wrote none of
+# the schema version, the attempts, or the per-attempt read log, so no claim in it can be judged.
+EARLIER_SYNTHESIS = "the synthesis run was staged by an earlier release of review-insights; run report again"
 SOURCE = "source"  # the run's source snapshot
 # What a glob pattern's name holds when it is not a literal folder: a wildcard, a class, a group, a negation, or an
 # escape, any of which ends the folders `_pattern_folders` judges.
@@ -213,11 +228,23 @@ PRUNE_LOCK = ".prune.lock"
 UNREADABLE_CLAIM = (
     "this reviewer's claim could not be read; run the role again with a fresh reviewer, which claims it anew"
 )
-# Why a reviewer whose role `check` set aside is denied every call: its claim names the prompt of an attempt the run
+# Why a reviewer whose role `check` set aside is denied every call: its claim names an attempt the run
 # has moved past, and the retry's reviewer, claiming through the retry's own prompt, writes the result it is judged by.
 SET_ASIDE = (
     "check set this reviewer's role aside and handed it to a fresh reviewer with a prompt of its own; stop, and "
     "write nothing more"
+)
+# Why a `review-insights` synthesis agent is denied every call once recording judged its attempt: its claim names an
+# attempt the synthesis run has moved past, and only a fresh agent's claim of the next one counts for a rerun.
+SPENT = (
+    "recording the synthesis already judged the attempt this agent claimed, so a rerun is a fresh agent's; stop, and "
+    "write nothing more"
+)
+# Why a reviewer is denied every call when an earlier release of the guard made its claim, binding it to a prompt
+# rather than an attempt, so no call can be judged against it.
+EARLIER_CLAIM = (
+    "an earlier release of the reviewer guard made this reviewer's claim; stop, and write nothing more: the role runs "
+    "again with a fresh reviewer"
 )
 # Why a reviewer is denied when the file system refuses the hard link a claim is made whole through, ending with the
 # remedy; `{folder}` is the runtime or temporary directory the claims folder lies in.
@@ -275,15 +302,17 @@ class DeniedField(FieldError, Denied):
 READ = FieldReader(DeniedField)
 
 
-def read_log(run: Path, role: str) -> Path:
-    """The file the guard logs a role's snapshot reads in. `check` in review_pipeline.py reduces it to counts."""
-    return run / "work" / f"reads-{role}.log"
+def read_log(run: Path, role: str, attempt: int) -> Path:
+    """The file the guard logs the snapshot reads of one attempt at a role in: 0 is the first attempt, and each retry
+    `check` hands out is the next. A role ID holds no dot, so no two roles' logs share a name. `finalize` in
+    review_pipeline.py reduces every attempt's log to counts."""
+    return run / "work" / f"reads-{role}.{attempt}.log"
 
 
-def claimed(run: Path, role: str) -> bool:
-    """Whether the guard claimed this role of the run and its log is still there to show it: the claim creates the
-    log, `check` moves it off once it sets the role aside, and removes it once run.json records its count."""
-    return file_presence.is_present(read_log(run, role), other_is_absent=True)
+def claimed(run: Path, role: str, attempt: int) -> bool:
+    """Whether the guard claimed this attempt at this role of the run: only that attempt's claim creates its log, and
+    no step moves or removes a log but the one that removes the run. A folder in the log's place is no claim."""
+    return file_presence.is_present(read_log(run, role, attempt), other_is_absent=True)
 
 
 # Why a result is refused on Claude Code when the guard never claimed its role, ending with the remedy, which names how
@@ -300,19 +329,20 @@ UNGUARDED = (
 )
 
 
-def _start_log(run: Path, role: str) -> None:
-    """Create the role's read log, so a reviewer the guard held is told from one no guard held, which has none."""
+def _start_log(run: Path, role: str, attempt: int) -> None:
+    """Create the read log of the attempt at the role this claim was made at, so a reviewer the guard held is told from
+    one no guard held, which has none."""
     if ROLE_ID.fullmatch(role):
         with contextlib.suppress(OSError):
-            read_log(run, role).parent.mkdir(exist_ok=True)
-            read_log(run, role).touch()
+            read_log(run, role, attempt).parent.mkdir(exist_ok=True)
+            read_log(run, role, attempt).touch()
 
 
 def append_to_log(log: Path, line: str) -> None:
     """Append `line` to a read log only while the log is there: a missing log raises FileNotFoundError, and a folder in
-    its place another OSError, never one made. Only a claim makes a log, so a reviewer's read after check removed the
-    log of the attempt it set aside never shows a claim its retry did not make. It opens as `open` appends, with the
-    flags `open` gives on each platform, binary and not inherited on Windows among them, less the one that creates."""
+    its place another OSError, never one made. Only a claim makes a log, so no read ever shows a claim of an attempt no
+    claim was made at. It opens as `open` appends, with the flags `open` gives on each platform, binary and not
+    inherited on Windows among them, less the one that creates."""
     with open(log, "a", encoding="utf-8", opener=_existing) as stream:
         stream.write(line)
 
@@ -355,8 +385,15 @@ def _log_read(tool: str, path: Path, claim: Claim) -> None:
     # cut short leaves part of a line, which joins the next entry appended, and `check` passes over the joined line, so
     # both reads are left uncounted: the log only counts, and only whether it exists shows the claim, which
     # `_start_log` creates empty, so a read appends only to a log that is there and never makes one.
+    _append_entry(claim, entry)
+
+
+def _append_entry(claim: Claim, entry: str | dict[str, str]) -> None:
+    """Append one entry to the read log of the attempt `claim` was made at, which `_load_claim` found to be the role's
+    current one. A log it cannot write, or an entry the JSON writer refuses, leaves the read uncounted."""
+    run, role = claim[0], claim[1]
     with contextlib.suppress(OSError, json_writer.JsonWriteRefused):
-        append_to_log(read_log(run, role), json_writer.dumps(entry) + "\n")
+        append_to_log(read_log(run, role["id"], role["attempt"]), json_writer.dumps(entry) + "\n")
 
 
 def _path(value: Any, cwd: Path) -> Path:
@@ -419,16 +456,66 @@ def run_root(path: Path) -> Path | None:
 
 
 def _roles(run: Path) -> list[dict[str, Any]]:
-    """The roles a prepared run's `run.json` names, each with its ID, prompt file, and result file. Every read of
-    run.json here is marked `replaced`, since `check` replaces the file while the guard reads it."""
+    """The roles a prepared run's `run.json` names, each with its ID, prompt file, and result file, and, as `attempt`,
+    its current attempt, which `attempts` gives every role, from the same read, so a claim is bound to the attempt
+    whose prompt it read: a run of another schema version than RUN_SCHEMA_VERSION, as a review run or a
+    `review-insights` synthesis run an earlier release made, each refused naming the remedy for its kind, or one with no
+    whole number of attempts for a role, cannot be read. Every read of run.json here is marked `replaced`, since `check`
+    replaces the file while the guard reads it."""
     try:
         state = json_reader.read_file(run / RUN_FILE, replaced=True)
     except (OSError, ValueError) as exc:
         raise _unread_run(run, exc) from exc
     try:
-        return READ.array(READ.json_object(state, "run").get("roles"), "run.roles", _role)
+        read = READ.json_object(state, "run")
+        refusal = (
+            synthesis_run_refusal(run, read)
+            if _stages_a_synthesis(read)
+            else run_version_refusal(run, READ.integer(read.get("schema_version"), "run.schema_version"))
+        )
+        if refusal is not None:
+            raise Denied(f"the review run {run} could not be read: {refusal}")
+        roles = READ.array(read.get("roles"), "run.roles", _role)
+        attempts = READ.json_object(read.get("attempts"), "run.attempts")
+        for role in roles:
+            role["attempt"] = READ.integer(attempts.get(role["id"]), f"run.attempts.{role['id']}", minimum=0)
     except FieldError as exc:
         raise _unread_run(run, exc) from exc
+    return roles
+
+
+def run_version_refusal(run: Path, version: int) -> str | None:
+    """Why a run whose run.json gives schema `version` is not read by this release, or None for this release's own:
+    one below it an earlier release prepared, naming the remedy, and one above it no run this release prepares."""
+    if version < RUN_SCHEMA_VERSION:
+        return f"the run {EARLIER_RUN}"
+    if version != RUN_SCHEMA_VERSION:
+        return f"{run} is not a prepared review run"
+    return None
+
+
+def synthesis_run_refusal(run: Path, state: Mapping[str, Any]) -> str | None:
+    """Why a `review-insights` synthesis run whose run.json holds `state` is not read by this release, or None for this
+    release's own, each reason naming its remedy, running report again: one that names no schema version, as every
+    earlier release staged, or one below this release's, was staged by an earlier release, and one above it, or one
+    whose version is no whole number, is no run this release stages."""
+    if "schema_version" not in state:
+        return EARLIER_SYNTHESIS
+    version = state["schema_version"]
+    if type(version) is not int:
+        return f"the synthesis run {run} names no whole schema version; run report again"
+    if version < RUN_SCHEMA_VERSION:
+        return EARLIER_SYNTHESIS
+    if version != RUN_SCHEMA_VERSION:
+        return f"{run} is not a synthesis run this release staged; run report again"
+    return None
+
+
+def _stages_a_synthesis(state: Mapping[str, Any]) -> bool:
+    """Whether a run.json describes a `review-insights` synthesis run: one whose role declares its `self_check`, which
+    no review run's role does, as `_load_claim` and `_check_bash` tell the two apart."""
+    roles = state.get("roles")
+    return isinstance(roles, list) and any(isinstance(role, dict) and "self_check" in role for role in roles)
 
 
 def _unread_run(run: Path, error: Exception) -> Denied:
@@ -493,16 +580,19 @@ def _load_claim(agent: str) -> Claim | None:
     except (OSError, ValueError) as exc:
         raise Denied(UNREADABLE_CLAIM) from exc
     try:
-        for key in ("run", "role", "prompt"):
+        for key in ("run", "role"):
             READ.string(READ.json_object(claim, "claim").get(key), f"claim.{key}", empty=True)
+        if "attempt" not in claim:  # an earlier release's guard made it, binding it to a prompt rather than an attempt
+            raise Denied(EARLIER_CLAIM)
+        attempt = READ.integer(claim["attempt"], "claim.attempt", minimum=0)
     except FieldError as exc:
         raise Denied(UNREADABLE_CLAIM) from exc
     run = Path(claim["run"])
     role = next((role for role in _roles(run) if role["id"] == claim["role"]), None)
     if role is None:
         raise Denied(f"the review run no longer has the role {claim['role']}")
-    if role["prompt_file"] != claim["prompt"]:  # the run moved past the attempt this reviewer claimed
-        raise Denied(SET_ASIDE)
+    if role["attempt"] != attempt:  # the run moved past the attempt this reviewer claimed
+        raise Denied(SPENT if "self_check" in role else SET_ASIDE)
     return run, role
 
 
@@ -626,8 +716,8 @@ def _claim(agent: str, path: Path) -> None:
     if run is None or role is None:
         raise Denied(f"{FIRST}; {path} is not a reviewer prompt")
     # Serialized before the claim is created, so a run path the JSON writer refuses leaves no claim behind: the
-    # refusal fails the guard's evaluation, which denies the call. The prompt binds the claim to the role's attempt.
-    claim = json_writer.dumps({"run": str(run), "role": role["id"], "prompt": role["prompt_file"]})
+    # refusal fails the guard's evaluation, which denies the call. The attempt read with the prompt binds the claim.
+    claim = json_writer.dumps({"run": str(run), "role": role["id"], "attempt": role["attempt"]})
     claims = claims_folder()
     _prune_claims(claims)
     target = claims / f"{agent}.json"
@@ -644,7 +734,7 @@ def _claim(agent: str, path: Path) -> None:
     except atomic_file.UnfinishedCopyError as exc:
         if not exc.made:
             raise Denied(_unmade(target, exc)) from exc
-        _start_log(run, role["id"])
+        _start_log(run, role["id"], role["attempt"])
         if not isinstance(exc.failure, OSError):
             raise Denied(
                 f"this reviewer's claim is made, but the copy it was written through is left; {FIRST}"
@@ -652,7 +742,7 @@ def _claim(agent: str, path: Path) -> None:
         return
     except OSError as exc:
         raise Denied(_unmade(target, exc)) from exc
-    _start_log(run, role["id"])
+    _start_log(run, role["id"], role["attempt"])
 
 
 def _unmade(target: Path, error: OSError) -> str:
@@ -850,6 +940,11 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
                 "stands before a letter, even in single quotes"
             )
         _check_own_run(match, cwd, claim, match.group("command"))
+        if match.group("command") == "source-search":
+            # Counted as it is allowed, to the attempt this claim names: the process that runs the command cannot tell
+            # which attempt started it, so it writes no log. A `source-file` fetch counts through the Read of the file
+            # it prints, which is how a reviewer reaches its content.
+            _append_entry(claim, search_entry("source-search"))
         return
     raise Denied("run no command except the self-check and source commands the prompt gives, exactly as written")
 
