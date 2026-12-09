@@ -16,6 +16,20 @@ A change skips the plan and is implemented directly only when all of these hold:
 
 Anything else is planned first.
 
+**Design first for a new mechanism.** A change adds a mechanism when it adds any of these: a refusal, a `FAILED`
+line, an argument, a status line, or an exit code, each a contract change an upgrade note states; a reader of outside
+input, such as an issue, a pull request, a runtime's output, or a file the user writes; a validation policy; or a
+field a run persists in its state or record. Such a change starts with a short design, written before any code: the
+cases it must handle, what it refuses, what it leaves alone, and the existing callers it changes. One review, which
+the maintainer or the session governing the work chooses, reads the design, and code is written only after its
+findings are settled, so a case the design leaves out is found before the next issue finds it. The pull request records
+the design in a short `Design` paragraph of its body or a link to the reviewed design, or the issue records it. The
+design is owed even by a change that meets every condition above, so this is the gate's one exception: a change that
+adds a mechanism is designed before it is implemented, plan or no plan. A plain fix that adds none of them skips it. A
+fix still adds a reader, a policy, or another mechanism only where [Validation](#validation) allows one, for a defect
+class that has escaped at least twice or reaches a user, with the maintainer's approval; the design is how that
+proposal is written.
+
 ## Worktree
 
 A session starts in one of two places.
@@ -462,6 +476,18 @@ names. A declaration is read only as a line of its own or a `-` or `*` list item
 and a line that starts with a declaration is read as one whatever follows it. The check reads the body from
 `--pr-body <file>` locally, otherwise the branch's commit messages, and the pull
 request in continuous integration.
+
+**Revert, don't stack.** When a defect's `## Introduced` names a fix merged into `main` that no release tag holds yet,
+the change that fixes the defect does not patch on top of that fix. It starts the redo from the code as it stood
+before the fix: `git revert -n '<commit>'`, keeping only the files the defect lies in and restoring the rest, then
+redoes the fix with both the original defect and the regression covered, since a patch on a patch is how one fix's
+regression becomes the next one's. Pull requests are squash-merged, so what counts is where the redo starts, not a
+revert commit of its own. Before reverting, list the later commits to those files, since reverting the fix must not
+undo them. A ``Reverts `<path>` to its state before <commit>`` line is written only for a file whose final state
+equals its state before the fix, which the silent-revert check above names, and is then required; any other file
+needs none. A fix a release already holds, or a revert that would undo more than the defect's area or a later commit,
+is raised with the user before anything is reverted. The `implement-change` skill names the commands that check
+each of these.
 
 A pull request that closes an issue a known failure of the malformed-input suite still names, in
 `tests/malformed_input/known_failures.json`, that `PENDING` in `tests/malformed_input/readers.py` still names for a

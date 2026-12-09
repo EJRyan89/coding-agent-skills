@@ -5,6 +5,15 @@ Each rule below is held by the document it names; read that section when a rule 
 - **Where you write.** Edit only by paths inside your own worktree, never in the main checkout, and deploy only into
   a throwaway home with `--canary-home` (*Worktree* in `docs/implementing-changes.md`, "Parallel sessions" in
   `CLAUDE.md`).
+- **Design first.** A change that adds a mechanism, as *Size gate* in `docs/implementing-changes.md` defines one (a
+  contract change, a reader of outside input, a validation policy, or a persisted field), writes a short design that
+  one review reads before any code, and records it in the pull request's body or the issue.
+- **Revert, don't stack.** When the issue's `## Introduced` names a fix that `main` holds
+  (`git merge-base --is-ancestor '<commit>' origin/main`) and no release tag holds (`git tag --contains '<commit>'`
+  prints nothing), start the redo from the code before it with `git revert -n '<commit>'`, kept to the defect's
+  files, after `git show --stat '<commit>'` and `git log --oneline '<commit>..origin/main' -- '<file>'` show what it
+  changed and what came after; raise an older fix, or a revert that would undo a later commit, with the user. Write a
+  `Reverts` line only for a file the silent-revert check names (*Pull requests* in `docs/implementing-changes.md`).
 - **Tests first.** Show each new check failing on the code before the change, then passing with it, and run each new
   regression test once more with the fix reverted.
 - **Local checks**, from *Validation* in `docs/implementing-changes.md`. Never run the full validation locally:
