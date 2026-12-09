@@ -1289,6 +1289,8 @@ class NameClaimTests(unittest.TestCase):
             # Folders spelled alike, and a name that only begins like a folder, are no twins.
             (["app/a.py", "app/b.py", "app/sub/c.py", "App.md", "other/app/d.py"], [], set()),
             (["doc.pdf", "notes.docx"], ["doc.pdf", "notes.docx"], set()),  # a document's two places are its own
+            # An unchanged document's text is never held, so it takes no place in source-snapshot-text.
+            (["X/a.pdf", "x/.claude/b.py"], [], set()),
         ):
             with self.subTest(paths=paths):
                 documents = review_runtime._Documents(frozenset(changed), room)
