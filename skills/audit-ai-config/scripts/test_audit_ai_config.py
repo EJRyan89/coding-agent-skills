@@ -7,7 +7,6 @@ import ast
 import contextlib
 import dataclasses
 import errno
-import gc
 import hashlib
 import io
 import itertools
@@ -35,6 +34,7 @@ import markdown_literal
 import pytest
 from folder_walk import SKIPPED_FOLDERS
 from test_path_containment import resolving_as_python_312
+from test_time_in_proportion import assert_time_in_proportion
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
 
@@ -5842,9 +5842,10 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(audit.ClaudeImports(expected, [], []), audit.read_claude_imports(text))
         # A code line Claude Code's lexer may read as text is read with its paragraph and without it, and so is a run
-        # without the code lines that open it: here the first is code to both and the third text to Claude Code.
+        # without the code lines that open it: here the third is text to Claude Code, and an @ right after a * that
+        # opens nothing, on the first line or the last, starts no import however the line is read.
         text = "      *@a.md b`\n=== `a --> @b.md\n-\t  `@c.md\n  `x` *@d.md\n"
-        self.assertEqual(audit.ClaudeImports(["b.md", "d.md"], [], ["a.md", "c.md"]), audit.read_claude_imports(text))
+        self.assertEqual(audit.ClaudeImports(["b.md"], [], ["c.md"]), audit.read_claude_imports(text))
 
     def test_an_import_on_a_code_line_claude_code_s_lexer_may_read_as_text_is_set_apart(self) -> None:
         # Claude Code's lexer reads blockquotes, tabs, list markers alone, and a fence no line break follows its own
@@ -6024,9 +6025,9 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
     def test_a_long_file_of_code_blocks_and_imports_is_read_in_linear_time(self) -> None:
         # Each code block's neighbours, and each setext underline's text, were once read anew for every block or
         # underline, so four times the lines took about sixteen times as long. A ratio, not a bound, since runners
-        # differ in speed. The collector is paused while each run is timed, since its pauses grow faster than the
-        # input, and the small and large runs alternate, each the shortest of five, so a busy machine's slow stretch
-        # does not decide it.
+        # differ in speed, timed by processor time (assert_time_in_proportion). The inline lexer's shapes are those
+        # marked's own expressions read again from each delimiter, bracket, tag, or backtick run; deeply nested
+        # emphasis, which marked reads again at each level, runs out of its budget and is named as unknown.
         shapes: dict[str, Callable[[int], str]] = {
             "fences between text": lambda lines: "```\n@a.md\n```\nt @b.md\n" * (lines // 4),
             "indented code after text": lambda lines: "t\n\n    @a.md\nt\n" * (lines // 4),
@@ -6039,24 +6040,22 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             # read again from each marker.
             "one line of numbered markers": lambda lines: "1. " * (32 * lines) + "x\n",
             "one line of blockquote markers": lambda lines: "> " * (4 * lines) + "x\n",
+            "one line of star openers": lambda lines: "*a " * (8 * lines) + "@c.md\n",
+            "one line of underscore openers": lambda lines: "_a " * (8 * lines) + "@c.md\n",
+            "one long star run": lambda lines: "*" * (16 * lines) + "a @c.md\n",
+            "one line of nested emphasis": lambda lines: "*a " * (4 * lines) + "@c.md" + " a*" * (4 * lines) + "\n",
+            "one line of link openers": lambda lines: "[a](" * (8 * lines) + "@c.md\n",
+            "one line of brackets": lambda lines: "[a " * (8 * lines) + "@c.md" + "]" * (8 * lines) + "\n",
+            "one line of comment openers": lambda lines: "x" + " <!--" * (8 * lines) + " @c.md\n",
+            "one line of quoted attributes": lambda lines: "x" + ' <a b="' * (8 * lines) + " @c.md\n",
+            "one line of backtick runs": lambda lines: (
+                "x " + " ".join("`" * (run % 50 + 1) for run in range(8 * lines))
+            ),
+            "emphasis across lines": lambda lines: "*a\n" * lines + "@c.md*\n",
         }
-
-        def took(text: str) -> float:
-            collecting = gc.isenabled()
-            gc.disable()
-            try:
-                started = time.perf_counter()
-                audit.read_claude_imports(text)
-                return time.perf_counter() - started
-            finally:
-                if collecting:
-                    gc.enable()
-
         for name, shape in shapes.items():
             with self.subTest(shape=name):
-                small, large = shape(1_000), shape(4_000)
-                runs = [(took(small), took(large)) for _ in range(5)]
-                self.assertLess(min(run[1] for run in runs), 8 * min(run[0] for run in runs))
+                assert_time_in_proportion(audit.read_claude_imports, shape(1_000), shape(4_000), 8)
 
     def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
         # The memory page strips a block-level HTML comment before the file reaches the model, and Claude Code reads
@@ -6475,9 +6474,9 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
 
     def test_an_import_inline_markup_opens_ends_where_the_markup_closes(self) -> None:
         # Claude Code reads each Markdown text token, so an import inside emphasis, link text, or an inline HTML tag
-        # opened anywhere earlier on its line ends at the markup's closer; an underscore run between letters opens and
-        # closes no emphasis. Claude Code lexes with GitHub's extensions off, so ~~ is no strikethrough and it takes no
-        # import from ~~@old.md~~; the audit names it anyway, reporting more.
+        # ends where its token ends, and starts only at a token's start or after whitespace; an underscore run between
+        # letters opens and closes no emphasis. Claude Code lexes with GitHub's extensions off, so ~ is plain text, and
+        # an @ right after a ~, a *, a [, a ., or a ( that opens no token starts no import.
         cases = {
             "Read **@AGENTS.md** first.\n": ["AGENTS.md"],
             "**Always read @AGENTS.md**\n": ["AGENTS.md"],
@@ -6486,13 +6485,16 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "Read *@Design\\ Docs/a.md*.\n": ["Design Docs/a.md"],
             "Read __@my_rules.md__ and _@my_notes.md_.\n": ["my_rules.md", "my_notes.md"],
             "In snake_case and my__dir, @y_z.md_ keeps its underscore.\n": ["y_z.md_"],
-            "Read ~~@old.md~~ no more.\n": ["old.md"],
-            "Read ~@~/home.md~ and *@unclosed.md and [@unlinked.md\n": ["~/home.md", "unclosed.md", "unlinked.md"],
+            "Read ~~@old.md~~ no more.\n": [],
+            "Read ~@~/home.md~ and *@unclosed.md and [@unlinked.md\n": [],
+            "a.@c.md* (@d.md) x]@e.md\n": [],
             "Read [@linked.md](https://example.com) too.\n": ["linked.md"],
             "[see @linked.md](https://example.com)\n": ["linked.md"],
             "Read <b>@bold.md</b> and <br>@after_tag.md and > @quoted.md\n": ["bold.md", "after_tag.md", "quoted.md"],
             "<b>see @bold.md</b>\n": ["bold.md"],
-            "<img src='x'/> @self_closed.md</b>\n": ["self_closed.md</b>"],
+            # A closing tag is an HTML token whether or not a tag opened it, so it ends the path before it.
+            "<img src='x'/> @self_closed.md</b>\n": ["self_closed.md"],
+            "@a.md<b>@b.md and @c.md</b>@d.md\n": ["a.md", "b.md", "c.md", "d.md"],
             "[x](https://example.com) then @after_link.md](y)\n": ["after_link.md](y)"],
         }
         for text, expected in cases.items():
@@ -6508,7 +6510,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
     def test_a_list_or_blockquote_marker_opens_no_markup_an_import_ends_at(self) -> None:
         # A * list item marker opens no emphasis, so an import inside emphasis in a list item opened with one ends where
         # that emphasis closes, as Claude Code's lexer reads it for every list marker, after a blockquote's > and
-        # inside a nested item too. The item's text is also read raw, which takes an import only after a space.
+        # inside a nested item too, on an item's first line and on a later one. The item's text is also read raw,
+        # which takes an import only after a space.
         cases = {
             "* *@c.md*\n": ["c.md"],
             "* x *@c.md*\n": ["c.md"],
@@ -6537,71 +6540,106 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "* `x` *@c.md*\n": ["c.md"],
             "* a\n* *@c.md*\n": ["c.md"],
             "> * a\n> * *@c.md*\n": ["c.md"],
+            # A paragraph's later line, its markers blanked before it is lexed with the lines before it.
+            ">* a\n>* *@c.md*\n": ["c.md"],
+            "* a\n  *@c.md*\n": ["c.md"],
+            "> a\n> *@c.md*\n": ["c.md"],
+            "- x\n  - *@c.md*\n": ["c.md"],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(expected, audit.claude_imports(text))
-        # Inside a comment within a line, where whether any loads is unknown, no * emphasis is placed, so the path is
-        # named with its * run and without it, as inside other HTML.
-        self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("* x <!-- * *@c.md* -->\n").in_html)
-        self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("* x <!-- *@c.md* -->\n").in_html)
+        # Inside a comment within a line, where whether any loads is unknown, the path is named as lexed and as read
+        # raw; read raw, an @ right after a * starts none.
+        self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- * *@c.md* -->\n").in_html)
+        self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- *@c.md* -->\n").in_html)
 
-    def test_a_path_holding_a_star_is_placed_only_after_a_lone_opener_and_named_as_unknown_elsewhere(self) -> None:
-        # Each is checked against Claude Code's own lexer. A path holding no * is placed. One holding a * is placed only
-        # where a lone * run, after a space or the line's start, opens emphasis right before the @, or before plain text
-        # and a space before the @, and the path's one * run closes it, runs with a space on each side opening nothing.
-        # Anywhere else the import is named as unknown, as its path ended at each * run in it and as read on past them,
-        # so the path Claude Code loads is named.
+    def test_an_import_beside_emphasis_is_placed_as_marked_pairs_its_delimiters(self) -> None:
+        # Claude Code's lexer pairs * and _ runs as marked does: from a run that can open, it searches on for runs that
+        # can close, a run before whitespace or after a letter closing, one after whitespace or before a letter opening,
+        # and one between punctuation, or for *, between letters, doing either; and by CommonMark's rule of three such
+        # a run closes nothing when the two lengths add up to a multiple of three and the opener's is not one. The run
+        # an opener follows decides it too: _ opens nothing right after a letter or a digit.
         cases = {
-            "*a @c.md\n": (["c.md"], []),
-            "x * *@c.md*\n": (["c.md"], []),
-            "`x` *@c.md*\n": (["c.md"], []),
-            # The wrapped form: as long a run, plain text between it and a space before the @.
-            "**Always read @c.md** and more\n": (["c.md"], []),
-            "*see @c.md*.\n": (["c.md"], []),
-            "*see `x` @c.md*\n": ([], ["c.md", "c.md*"]),
-            "**see @c.md*\n": ([], ["c.md", "c.md*"]),
-            "**bold** then @c.md**\n": ([], ["c.md", "c.md**"]),
-            "`a\nb` *@c.md* `c`\n": (["c.md"], []),
-            # Emphasis that other * runs open or close, a path's * that may open emphasis, a * right before the @
-            # after other text, and a path read on past its * with no opener before it.
-            "*a *@c.md*\n": ([], ["c.md", "c.md*"]),
-            "*a* @c.md*\n": ([], ["c.md", "c.md*"]),
-            "**a* @c.md*\n": ([], ["c.md", "c.md*"]),
-            "*a*b* @c.md*x*\n": ([], ["c.md", "c.md*x", "c.md*x*"]),
-            "See @docs/*draft*.md\n": ([], ["docs/", "docs/*draft", "docs/*draft*.md"]),
-            "See @c.md*\n": ([], ["c.md", "c.md*"]),
-            "x*@c.md*\n": ([], ["c.md", "c.md*"]),
-            "a.@c.md*\n": ([], ["c.md", "c.md*"]),
-            "\\*@c.md*\n": ([], ["c.md", "c.md*"]),
-            "* [*@c.md*](u)\n": ([], ["c.md", "c.md*"]),
-            # A comment, like a code span, is a token of its own, read as punctuation beside a * run, the span across
-            # a line break included.
-            "*Note<!-- todo -->* @c.md*\n": ([], ["c.md", "c.md*"]),
-            "*<!-- n -->@c.md*\n": ([], ["c.md", "c.md*"]),
-            "<!-- x -->*@c.md*\n": ([], ["c.md", "c.md*"]),
-            "* `x`@c.md*\n": ([], ["c.md", "c.md*"]),
-            "`a\nb`*@c.md* `c`\n": ([], ["c.md", "c.md*"]),
-            # A _ run beside a * run, emphasis opened on an earlier line, and what JavaScript's \\s does not count as a
-            # space.
-            "*a _*b_ @c.md*\n": ([], ["c.md", "c.md*"]),
-            "_*a_ @c.md*\n": ([], ["c.md", "c.md*"]),
-            "*a\n\\* @c.md*\n": ([], ["c.md", "c.md*"]),
-            "**\x1c**@c.md**\n": ([], ["c.md", "c.md**"]),
-            "*\x1c***\x1c* @c.md*\n": ([], ["c.md", "c.md*"]),
-            # A list item's text, read raw too, names its whole path as loading beside the unknown ones.
-            "* @c.md*x*\n": (["c.md*x*"], ["c.md", "c.md*x", "c.md*x*"]),
-            "* **a* @c.md*\n": (["c.md*"], ["c.md", "c.md*"]),
-            "* x_*. @c.md*\n": (["c.md*"], ["c.md", "c.md*"]),
-            # A stated limit: _ emphasis is read by its count of runs, so this names c.md_ where Claude Code loads c.md.
-            "_a _@c.md_\n": (["c.md_"], []),
+            # The lines the parity reading named wrongly. The first _ opens, the second, between a space and the @,
+            # opens and is closed by the path's, so c.md is a text token of its own.
+            "_a _@c.md_\n": ["c.md"],
+            "x _ _@c.md_\n": ["c.md"],
+            # ~ is plain text, so the path runs on through it.
+            "~a @c.md~\n": ["c.md~"],
+            # ** finds no closer of two, so it is text; its second * opens and the path's * closes.
+            "**a* @c.md*\n": ["c.md"],
+            # x* opens nothing before punctuation, so the @ follows a * in one text token.
+            "x*@c.md*\n": [],
+            # *a* and _b_ close themselves, so the last * closes nothing.
+            "*a* _b_ @c.md*\n": ["c.md*"],
+            # An escaped * is a token of its own, so the @ starts the text token after it.
+            "\\*@c.md*\n": ["c.md*"],
+            "\\_@c.md_\n": ["c.md_"],
+            # The rule of three: *a** cannot close at the ** between letters, so the path's * closes.
+            "*a**@c.md*\n": ["c.md"],
+            "*a***@c.md**\n": ["c.md"],
+            "a**@c.md***\n": [],
+            # An _ run after a letter opens nothing.
+            "snake_case @x_y.md_\n": ["x_y.md_"],
+            "a_ @c.md_\n": ["c.md_"],
+            # Link text is lexed on its own, so a * inside it opens nothing outside.
+            "[*a](u) @c.md*\n": ["c.md*"],
+            "* [*@c.md*](u)\n": ["c.md"],
+            # A run that both may close and open is paired where an earlier one opened.
+            "*a *@c.md*\n": ["c.md"],
+            "*a*b* @c.md*x*\n": ["c.md"],
+            "See @docs/*draft*.md\n": ["docs/"],
+            "See @c.md*\n": ["c.md*"],
+            "*see `x` @c.md*\n": ["c.md"],
+            "**see @c.md*\n": ["c.md"],
+            "**bold** then @c.md**\n": ["c.md**"],
+            "`a\nb`*@c.md* `c`\n": ["c.md"],
+            "*a _*b_ @c.md*\n": ["c.md*"],
+            "_*a_ @c.md*\n": ["c.md*"],
+            # A comment within a line is an HTML token, its text masked as a link's is when the closer is sought.
+            "*Note<!-- todo -->* @c.md*\n": ["c.md*"],
+            "* `x`@c.md*\n": ["c.md*"],
+            # What JavaScript's \s does not count as a space is a character like a letter to the lexer.
+            "**\x1c**@c.md**\n": ["c.md**"],
+            "*\x1c***\x1c* @c.md*\n": ["c.md"],
+            # A list item's text is read raw too, which names the whole path beside the lexed one.
+            "* @c.md*x*\n": ["c.md", "c.md*x*"],
+            "* **a* @c.md*\n": ["c.md", "c.md*"],
+            "* x_*. @c.md*\n": ["c.md*"],
         }
-        for text, (loaded, unsure) in cases.items():
+        for text, loaded in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(audit.ClaudeImports(loaded, [], [], unsure), audit.read_claude_imports(text))
-        # On a code line Claude Code's lexer may read as text, an import named as unknown joins that line's others.
+                self.assertEqual(audit.ClaudeImports(loaded, []), audit.read_claude_imports(text))
+
+    def test_an_import_whose_readings_disagree_is_named_as_unknown_with_each_path(self) -> None:
+        # The audit reads a line alone and as part of each paragraph it may be in, so emphasis that runs across lines
+        # places a path one way and another: each is named as unknown. So is a path read past its budget of work, as
+        # under emphasis nested too deep, and one after a backslash before punctuation beyond U+FFFF, where
+        # JavaScript's mask of the line is shorter than the line.
+        cases = {
+            "*a\n@c.md*\n": ["c.md", "c.md*"],
+            "*a\nb @c.md*\n": ["c.md", "c.md*"],
+            "_a\n@c.md_\n": ["c.md", "c.md_"],
+            "*a\n\\* @c.md*\n": ["c.md", "c.md*"],
+            "*a " * 2_000 + "@c.md*_x" + " a*" * 2_000 + "\n": ["c.md", "c.md*", "c.md*_x"],
+            "\\\U0001f600 *@c.md*\n": ["c.md", "c.md*"],
+        }
+        for text, unsure in cases.items():
+            with self.subTest(text=text[:40]):
+                self.assertEqual(audit.ClaudeImports([], [], [], unsure), audit.read_claude_imports(text))
+        # A reference link is lexed only when the file defines its label, so a file defining any is read both ways.
+        # With [see *a] defined, its * is its link text's and opens nothing outside; undefined, that * opens emphasis
+        # the path's * closes. Where the readings agree, the path is placed.
+        self.assertEqual(["c.md"], audit.claude_imports("[see *a] @c.md*\n"))
         self.assertEqual(
-            audit.ClaudeImports([], [], ["c.md*", "c.md"]), audit.read_claude_imports("> quote\n> ~~~ **a* @c.md*\n")
+            audit.ClaudeImports([], [], [], ["c.md", "c.md*"]),
+            audit.read_claude_imports("[see *a] @c.md*\n\n[see *a]: /u\n"),
+        )
+        self.assertEqual(["c.md"], audit.claude_imports("[r]*a @c.md*\n\n[r]: /u\n"))
+        # On a code line Claude Code's lexer may read as text, every path joins that line's others.
+        self.assertEqual(
+            audit.ClaudeImports([], [], ["c.md", "c.md*"]), audit.read_claude_imports("> quote\n> ~~~ **a* @c.md*\n")
         )
         self.assertEqual(
             [
@@ -6609,60 +6647,80 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                     "INFO",
                     "claude-memory",
                     "CLAUDE.md",
-                    "Holds @c.md, @c.md*, the paths an import holding a * may load as where the audit does not place "
-                    "the * emphasis around or inside it, as in *a* @x.md* or @x.md*y*, so whether each loads is "
-                    "unknown and it was not examined; write the path without a * to import it",
+                    "Holds @c.md, @c.md*, the paths an import may load as where the audit's readings of the Markdown "
+                    "around it disagree, as with emphasis that runs across lines, a bracket that may be a reference "
+                    "link, text after a comment's -->, or markup nested too deep to read, so whether each loads is "
+                    "unknown and it was not examined; write the import apart from *, _, [, and HTML to import it",
                 )
             ],
-            claude_code_rows({"CLAUDE.md": "**a* @c.md*\n"}),
+            claude_code_rows({"CLAUDE.md": "*a\n@c.md*\n"}),
         )
         # An import Claude Code does not start, right after a * run that closes nothing, draws no missing-file WARNING.
-        self.assertEqual(["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": "x*@c.md*\n"})])
+        self.assertEqual([], claude_code_rows({"CLAUDE.md": "x*@c.md*\n"}))
         # Inside HTML, where whether any loads is unknown anyway, each such path is named with the others.
         self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("x <!-- **a* @c.md* -->\n").in_html)
 
-    def test_a_path_holding_a_star_is_not_placed_after_a_block_level_comment(self) -> None:
-        # Each is checked against Claude Code's own lexer. Claude Code reads the text after a block-level comment's -->
-        # as the HTML block's raw text, its markup kept, so a placed form there loads its path with the * run: it is
-        # named as unknown, both paths named. A list item's raw reading names the path read on, as before.
-        after_comment = {
-            "* <!-- c --> **Always read @c.md**\n": ["c.md**"],
-            "* <!-- c --> *a @c.md*\n": ["c.md*"],
-            "> * <!-- c --> ***a @c.md***\n": ["c.md***"],
-            "*\t<!-- c --> *a @c.md* b\n": ["c.md*"],
-        }
-        for text, loaded in after_comment.items():
-            with self.subTest(text=text):
-                unsure = [loaded[0].rstrip("*"), loaded[0]]
-                self.assertEqual(audit.ClaudeImports(loaded, [], [], unsure), audit.read_claude_imports(text))
-        self.assertEqual(
-            audit.ClaudeImports([], [], [], ["c.md", "c.md**"]),
-            audit.read_claude_imports("<!-- c --> **Always read @c.md**\n"),
-        )
+    def test_a_line_past_its_budget_of_work_has_its_imports_named_as_unknown_never_placed(self) -> None:
+        # The lexer stops a line's reading when it has spent its budget, and names each import on the line as unknown
+        # with every path it may load as. With no work allowed per character, the least allowance that reads the line
+        # places the import as Claude Code does, and one unit less names it as unknown; no allowance names a path it
+        # does not place.
+        text = "*a **b @c.md** d*\n"
 
-    def test_a_path_holding_a_star_is_not_placed_on_the_line_any_comment_ends_on(self) -> None:
-        # Each is checked against Claude Code's own lexer. Claude Code reads as block-level a comment the audit reads
-        # within a line, as after a heading, a thematic break, a list item's or a blockquote's line, so no * emphasis
-        # is placed on the line any comment ends on: both paths are named as unknown, beside the raw reading's.
+        def read(allowance: int) -> audit.ClaudeImports:
+            with (
+                mock.patch.object(audit, "WORK_PER_CHARACTER", 0),
+                mock.patch.object(audit, "WORK_ALLOWANCE", allowance),
+            ):
+                return audit.read_claude_imports(text)
+
+        least = next(allowance for allowance in itertools.count() if read(allowance).loaded)
+        self.assertGreater(least, 0)
+        self.assertEqual(audit.ClaudeImports(["c.md"], []), read(least))
+        unsure = audit.ClaudeImports([], [], [], ["c.md", "c.md*", "c.md**"])
+        self.assertEqual(unsure, read(least - 1))
+        self.assertEqual(unsure, read(0))
+        # The budget a line is given leaves ordinary emphasis well inside it.
+        self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports(text))
+
+    def test_a_path_on_the_line_a_comment_ends_on_is_named_as_unknown_where_its_raw_reading_differs(self) -> None:
+        # Claude Code reads the text after a block-level comment's --> as the HTML block's raw text, its markup kept,
+        # and the audit may read a comment as within a line that Claude Code reads as block-level, as after a heading,
+        # a thematic break, a list item's or a blockquote's line. So on the line any comment ends on, the line is also
+        # read raw, and where that reading names another path, or none, the import is named as unknown.
         after_comment = {
-            ">\n <!-- c --> * *a @c.md*\n": ([], ["c.md", "c.md*"]),
-            "# H\n*\t<!-- c --> **read @c.md**\n": (["c.md**"], ["c.md", "c.md**"]),
-            "- x\n*\t<!-- c --> **read @c.md**\n": (["c.md**"], ["c.md", "c.md**"]),
-            "* x\n <!-- c --> * **read @c.md**\n": (["c.md**"], ["c.md", "c.md**"]),
-            "---\n2. <!-- c --> * *a @c.md*\n": (["c.md*"], ["c.md", "c.md*"]),
+            "* <!-- c --> **Always read @c.md**\n": ["c.md", "c.md**"],
+            "* <!-- c --> *a @c.md*\n": ["c.md", "c.md*"],
+            "> * <!-- c --> ***a @c.md***\n": ["c.md", "c.md***"],
+            "*\t<!-- c --> *a @c.md* b\n": ["c.md", "c.md*"],
+            "<!-- c --> **Always read @c.md**\n": ["c.md", "c.md**"],
+            ">\n <!-- c --> * *a @c.md*\n": ["c.md", "c.md*"],
+            "# H\n*\t<!-- c --> **read @c.md**\n": ["c.md", "c.md**"],
+            "- x\n*\t<!-- c --> **read @c.md**\n": ["c.md", "c.md**"],
+            "* x\n <!-- c --> * **read @c.md**\n": ["c.md", "c.md**"],
+            "---\n2. <!-- c --> * *a @c.md*\n": ["c.md", "c.md*"],
+            # Reporting more: a comment within a line that Claude Code reads as inline names the import as unknown too.
+            "x <!-- c --> *a @c.md*\n": ["c.md", "c.md*"],
+            "*<!-- n -->@c.md*\n": ["c.md", "c.md*"],
+            # Read raw, the @ after a * starts no import, which disagrees with the lexed reading's placing one.
+            "<!-- x -->*@c.md*\n": ["c.md"],
+            # Claude Code keeps the markup after the -->, and after a code span there loads nothing.
+            "<!-- c --> _read @c.md_\n": ["c.md", "c.md_"],
+            "<!-- c --> [a @c.md](u)\n": ["c.md", "c.md](u)"],
+            "<!-- c --> <b>a @c.md</b>\n": ["c.md", "c.md</b>"],
+            "> <!-- c --> `x`@c.md\n": ["c.md"],
+            "- <!-- c --> _read @c.md_\n": ["c.md", "c.md_"],
+            "# H\n<!-- c --> _read @c.md_\n": ["c.md", "c.md_"],
         }
-        for text, (loaded, unsure) in after_comment.items():
+        for text, unsure in after_comment.items():
             with self.subTest(text=text):
-                self.assertEqual(audit.ClaudeImports(loaded, [], [], unsure), audit.read_claude_imports(text))
-        # Reporting more: a comment within a line that Claude Code reads as inline names the import as unknown too.
-        self.assertEqual(
-            audit.ClaudeImports([], [], [], ["c.md", "c.md*"]), audit.read_claude_imports("x <!-- c --> *a @c.md*\n")
-        )
+                self.assertEqual(audit.ClaudeImports([], [], [], unsure), audit.read_claude_imports(text))
+        # Where every reading agrees, as with a ~, which is plain text read either way, the path is placed.
+        self.assertEqual(["c.md~~"], audit.claude_imports("<!-- c --> ~~a @c.md~~\n"))
 
     def test_a_path_holding_a_star_inside_html_is_named_with_and_without_its_star_run(self) -> None:
-        # Each is checked against Claude Code's own lexer. Inside HTML other than a comment's, a processing
-        # instruction's, a declaration's, or CDATA's among them, Claude Code loads the path with the * run and without
-        # it, so both are named.
+        # Inside HTML other than a comment's, a processing instruction's, a declaration's, or CDATA's among them,
+        # Claude Code loads the path as read raw, and the audit names it as lexed too, so both are named.
         in_html = {
             "* <?x?> **Always read @c.md**\n": ["c.md", "c.md**"],
             "> * <?x?> *a @c.md*\n": ["c.md", "c.md*"],

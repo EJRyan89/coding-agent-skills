@@ -22,6 +22,7 @@ The engine reports each limitation below that applies to the audited repository 
 - Read-only contract
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
+- Some CLAUDE.md imports are named as unknown
 
 ## Scope integrity is conditional
 
@@ -130,3 +131,18 @@ The engine checks suppression language, workaround rules, and quality-gate state
 `scripts/mcp_handshake.py` starts stdio and `local` servers only and skips remote transports, which would need network access and often credentials. It starts each server as a client does: a `command` with a directory part, such as `./server.cmd`, is resolved against the configured `cwd` under the repository root, and a bare name is looked up on `PATH`. A `cwd` that leads out of the root, through `..`, an absolute path, or a link, and a relative command that does, judged by the root's tree reader from the path's text and each link's text, so nothing outside is looked at, are refused with `CONFIG_ERROR <file> Server '<name>': cwd '<cwd>' is outside the repository` (or `command '<command>' is outside the repository`) in each file that declares the server, which is then `SKIPPED`; an absolute command runs as configured. An absolute `cwd` that names a folder in the root through another spelling of the root, such as macOS's `/tmp` for `/private/tmp`, is refused as one outside it, since the reader judges it by its text. Every name, command, type, and reason it prints is flattened onto its line. It passes configured `env` values literally, so placeholders such as `${input:token}` or `${env:NAME}` are not expanded and can make a server fail its handshake. It never calls a tool, so a server that fails only on tool invocation still passes. It checks the shape of the initialize and `tools/list` results against the MCP schema and accepts only the protocol revisions 2024-11-05, 2025-03-26, and 2025-06-18; the script requests 2025-06-18, so only a server that no longer supports it and answers with a later revision fails. `--timeout` bounds each server from its start to its stop, but stopping a server ends only the process its command started: a program that a launcher such as a `.cmd` file starts and leaves running is not stopped, though the run no longer waits for it.
 
 A `HANDSHAKE_FAILED <name> source=<files> <reason>` line is reported as that server's failure, whatever its reason. `timed out waiting for a response` or `timed out sending a request` means the server did not answer, or stopped reading, within `--timeout`; `tools/list returned a nextCursor over 4096 characters` means it sent a paging cursor too long to send back; and `the server's response to <method> was refused: <reason>` means it answered `initialize` or `tools/list` with JSON the handshake does not read, such as a repeated key, `NaN`, or a lone surrogate, which the reason names.
+
+## Some CLAUDE.md imports are named as unknown
+
+The audit reads the Markdown around each `@` import in a `CLAUDE.md` file as Claude Code's lexer does, from a port of
+the marked lexer it derives from, and names as unknown, in an `INFO` with each path it may load as, an import it
+cannot place. Two of those refusals depend on the line, not on how the readings agree:
+
+- A line whose inline Markdown takes more work to read than a budget in proportion to its length, as with emphasis
+  nested thousands of levels deep, has every import on it named as unknown, so the audit's reading stays in
+  proportion to the file.
+- A line holding a backslash before punctuation or a symbol beyond U+FFFF, such as an emoji, has every import on it named as
+  unknown, since JavaScript, which Claude Code's lexer runs in, counts such a character as two and reads the escape
+  by halves.
+
+Neither import is examined for a missing file, and neither is named as loaded.
