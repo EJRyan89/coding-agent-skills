@@ -1194,7 +1194,10 @@ class ReservationTests(unittest.TestCase):
                 for item in Path(temporary).iterdir():
                     real_unlink(item)
 
-    def test_a_check_of_the_reservation_that_fails_closes_and_removes_it_and_is_raised_as_it_was(self) -> None:
+    def test_a_check_of_the_reservation_that_fails_closes_it_removes_it_only_once_known_its_own_and_is_raised(
+        self,
+    ) -> None:
+        # A failed fstat cannot tell which file the create made, so the reservation stays: it may be another's entry.
         real_open, real_fstat, real_close = os.open, os.fstat, os.close
         real_lstat = Path.lstat
         for name, raised in (
@@ -1248,7 +1251,10 @@ class ReservationTests(unittest.TestCase):
                 self.assertIs(raised, caught.exception)
                 self.assertEqual(1, len(reserved))
                 self.assertEqual(reserved, closed, "the reservation's descriptor is closed once")
-                self.assertEqual([], names_in(temporary), "no reservation at the target and no copy beside it")
+                left = [] if name == "lstat" else ["report.md"]
+                self.assertEqual(left, names_in(temporary), "the reservation only when unknown, and no copy beside it")
+                if left:
+                    self.assertEqual(b"", path.read_bytes(), "what stays is the empty reservation")
 
     def test_an_exclusive_create_refused_while_an_entry_is_at_the_target_reads_as_already_there(self) -> None:
         # Windows refuses an exclusive create over a folder as PermissionError, not FileExistsError.

@@ -200,11 +200,13 @@ def create_bytes(path: Path, data: bytes, *, mode: int = 0o600, allow_empty_rese
     `allow_empty_reservation` lets a refusal of one of NO_HARD_LINK_ERRNOS fall back to two steps: an exclusive create
     reserves `path` empty, refusing any entry there as FileExistsError, and the copy then replaces the reservation.
     A reader may see the empty reservation until the replace, so allow it only where every reader takes an empty file
-    for one not yet made; the file is still never seen part written. A failure raised once the reservation is made,
-    its check included, removes what is at `path`, whether or not it is still there, unless it is a link, and the
-    copy, and is raised as it was; an entry at `path` that cannot be looked at or removed raises
-    UnfinishedReservationError. An interrupt as the reservation is made or checked, or a kill before the replace, can
-    leave an empty file at `path`, which no code here runs to remove. A process that removes the reservation and puts
+    for one not yet made; the file is still never seen part written. A failure raised once the reservation is checked
+    removes what is at `path`, whether or not it is still there, unless it is a link, and the copy, and is raised as it
+    was. A failure of the check itself removes the reservation only while it is still `path`'s entry, and nothing when
+    which file the create made cannot be told, as `create_exclusive` says, and the copy. An entry at `path` that cannot
+    be looked at or removed raises UnfinishedReservationError. An interrupt as the reservation is made or checked, a
+    failed check that cannot tell which file it made, or a kill before the replace, can leave an empty file at `path`,
+    which no code here runs to remove. A process that removes the reservation and puts
     its own entry at `path`, or replaces it, before the replace has that entry replaced, or, unless it is a link,
     removed by a failure's clean-up. Windows' exclusive create follows a link, so only a concurrent
     writer that puts a link at `path`, in the caller's own folder, between the look for an entry and the reservation
@@ -453,9 +455,11 @@ def create_exclusive(target: Path, flags: int, *, mode: int = 0o600) -> int:
     Windows also refuses an exclusive create over a folder as PermissionError, so a create refused while an entry is at
     `target` raises FileExistsError too. A link put at `target` between the look and the create is caught after it: a
     created file that is not `target`'s own entry is closed, removed by _remove_followed, and refused as
-    FileExistsError. A check that fails closes the file it made, which _remove_reservation removes, and is raised as it
-    was, a FileNotFoundError for a file another process removed before the check included; one whose removal fails
-    raises UnfinishedReservationError."""
+    FileExistsError. A check that fails closes the file it made and is raised as it was, a FileNotFoundError for a file
+    another process removed before the check included. The file it made is removed by _remove_own only while `target`'s
+    own entry is that file, so an entry another process put there meanwhile, such as another taker's lock file, stays,
+    and so does everything there when the descriptor's own stat fails, since which file the create made cannot then be
+    told; a removal that fails raises UnfinishedReservationError."""
     if is_occupied(target):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
     try:
@@ -468,18 +472,38 @@ def create_exclusive(target: Path, flags: int, *, mode: int = 0o600) -> int:
         raise
     try:
         reserved = os.fstat(descriptor)
-        own = os.path.samestat(reserved, target.lstat())
-    except BaseException as failure:
+    except BaseException:
+        # Which file the create made cannot be told, so nothing at `target` is removed: it may be another process's.
         # A close that fails releases the descriptor all the same, and the failure that ended the check is raised.
         with contextlib.suppress(OSError):
             os.close(descriptor)
-        _remove_reservation(target, failure)
+        raise
+    try:
+        own = os.path.samestat(reserved, target.lstat())
+    except BaseException as failure:
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
+        _remove_own(target, reserved, failure)
         raise
     if own:
         return descriptor
     os.close(descriptor)
     _remove_followed(target, reserved)
     raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
+
+
+def _remove_own(target: Path, reserved: os.stat_result, failure: BaseException) -> None:
+    """Remove the file `create_exclusive` made at `target`, `reserved`, once `failure` ended its check: only while
+    `target`'s own entry is that file, never a link nor an entry another process put in its place. Nothing there, or
+    another entry, stays. An entry that cannot be looked at or removed raises UnfinishedReservationError. The look and
+    the removal are two steps, so a file put in its place between them is removed."""
+    try:
+        if os.path.samestat(reserved, os.lstat(target)):
+            target.unlink()
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError as removal:
+        raise UnfinishedReservationError(target=target, failure=failure, removal=removal) from removal
 
 
 def _remove_followed(target: Path, reserved: os.stat_result) -> None:

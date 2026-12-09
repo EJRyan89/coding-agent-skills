@@ -276,6 +276,28 @@ class FileLockTests(unittest.TestCase):
         self.assertTrue(self.path.is_file())
 
     @unittest.skipIf(sys.platform == "win32", "Windows deletes no file another handle holds open")
+    def test_another_takers_lock_file_put_in_place_before_the_check_is_never_removed(self) -> None:
+        # A release deletes the file this create made before its check looks, and another taker creates its own lock
+        # file there: the check's clean-up removes only the file this create made, so the other taker's stays, and
+        # the open then opens it, where its lock is contended as any other holder's.
+        real_lstat = Path.lstat
+        theirs: list[os.stat_result] = []
+
+        def look(path: Path) -> os.stat_result:
+            if path == self.path and not theirs:
+                self.path.unlink()
+                self.path.write_bytes(b"")
+                theirs.append(real_lstat(self.path))
+                raise FileNotFoundError(errno.ENOENT, "deleted by a release", str(path))
+            return real_lstat(path)
+
+        with mock.patch.object(Path, "lstat", look):
+            descriptor = file_lock.open_for_lock(self.path)
+        self.addCleanup(os.close, descriptor)
+        self.assertTrue(os.path.samestat(theirs[0], self.path.lstat()), "the other taker's lock file is never removed")
+        self.assertTrue(os.path.samestat(theirs[0], os.fstat(descriptor)), "the open opens the other taker's file")
+
+    @unittest.skipIf(sys.platform == "win32", "Windows deletes no file another handle holds open")
     def test_a_file_a_release_deletes_before_its_create_is_checked_is_created_again(self) -> None:
         # The create checks that the file it made is the one at the path; a release may delete it before the check,
         # and the open then tries again, as it does when a release deletes the file between the create and the open.
