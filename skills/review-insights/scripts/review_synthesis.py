@@ -55,7 +55,7 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from path_containment import resolved_path
 from review_config import safe_repository_path
-from review_guard import RUN_FILE, RUN_PREFIX, UNGUARDED, claimed
+from review_guard import RUN_FILE, RUN_PREFIX, UNGUARDED, claimed, read_log
 from review_guidance import Guidance, is_prose
 from review_io import PersistenceError, atomic_write_text, read_json
 from review_records import (
@@ -578,6 +578,30 @@ def unclaimed(synthesis: Mapping[str, Any]) -> str | None:
     if prompt and claimed(Path(prompt).parent, SYNTHESIS_ROLE):
         return None
     return UNGUARDED.format(remedy=UNGUARDED_REMEDY)
+
+
+# Why a refused record names its claim as left, when the read log of the attempt it refused cannot be removed.
+CLAIM_LEFT = (
+    "the refused attempt's claim is left, so a rerun of this prompt would be taken to have claimed the synthesis"
+)
+
+
+def forget_claim(synthesis: Mapping[str, Any]) -> str | None:
+    """Remove the read log the reviewer guard's claim started in a pending synthesis's run, once recording refused the
+    result written there, and return None. The run stays, and the rerun SKILL.md starts follows the same prompt, so it
+    shows a claim of its own by the log that claim starts, never by the one the refused attempt left. Its caller asks
+    only once `unclaimed` finds the claim, so never for a folder where the log goes, which is no claim. For a log it
+    cannot remove, as one a reader holds open on Windows, it returns why, with the remedy: the log still stands for
+    the rerun's claim, so the refusal names it after its own lines."""
+    prompt = synthesis.get("prompt")
+    if not prompt:
+        return None
+    log = read_log(Path(prompt).parent, SYNTHESIS_ROLE)
+    try:
+        log.unlink(missing_ok=True)
+    except OSError as exc:
+        return f"{CLAIM_LEFT}: {exc} could not be removed; run report again for a fresh synthesis run"
+    return None
 
 
 def remove_run(synthesis: dict[str, Any] | None) -> None:

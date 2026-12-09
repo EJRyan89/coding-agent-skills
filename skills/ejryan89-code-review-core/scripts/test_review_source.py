@@ -952,6 +952,13 @@ class CommandTests(LazySnapshotFixture):
         )
         self.assertFalse(self.log.exists())
 
+    def test_a_count_never_makes_a_log_that_is_gone_by_the_time_it_writes(self) -> None:
+        # check removes a log once it counts it; a log seen a moment before is no claim the count may start again.
+        self.log.unlink(missing_ok=True)
+        with mock.patch.object(Path, "is_file", return_value=True):
+            review_source._count(self.log, "src/unchanged.py")
+        self.assertFalse(self.log.exists())
+
     def test_a_counted_path_is_one_json_string_line_and_one_the_writer_refuses_stays_uncounted(self) -> None:
         # A name past ASCII is one escaped JSON string line; a lone surrogate, which no UTF-8 log can hold, is left
         # uncounted as an unguarded read is, and the command still prints the file.

@@ -79,7 +79,9 @@ NOT_HELD: dict[str, str] = {
         "writes the request review_post.py sends, in a new folder of its own under the temporary directory, "
         "before any GitHub call; nothing a refused command must leave as it was"
     ),
-    "review_dispatch.count_reads": RUN,
+    "review_dispatch.remove_logs": RUN,
+    "review_dispatch._put_back": RUN,
+    "review_dispatch.counted_aside": RUN,
     "skill_inventory.findings": (
         "writes report.findings.json beside the report, a file of the audit's own in the folder the report command "
         "makes, which a rerun replaces whole through atomic_file; test_audit_findings.py holds its write"
@@ -135,6 +137,7 @@ NOT_HELD: dict[str, str] = {
     "review_synthesis.Staged.discard_run": "removes the synthesis run folder the report it stages for made",
     "review_synthesis.remove_run": "removes a synthesis run folder once its result is recorded or a fresh one replaces "
     "it",
+    "review_synthesis.forget_claim": "removes the read log in the synthesis run folder once its result is refused",
     "hub_state.write_record": "the record repo-cleanup's report keeps of a clone's hub guard in the clone's git "
     "directory, written whole through json_writer.write; a failure is a problem line beside the report, never a "
     "refusal",
