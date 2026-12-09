@@ -6660,6 +6660,26 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # Inside HTML, where whether any loads is unknown anyway, each such path is named with the others.
         self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("x <!-- **a* @c.md* -->\n").in_html)
 
+    def test_a_reference_label_is_defined_inside_a_container_in_any_case_and_with_any_run_of_spaces(self) -> None:
+        # marked keys a definition's label lowercased with each whitespace run as one space, and reads a definition
+        # inside a blockquote or a list item too. Each row defines the label of [see *a] in one such form, so the
+        # reading with that label defined, where the * opens nothing, disagrees with the one without it, and the import
+        # is named as unknown; a label the audit failed to find would leave c.md placed, as with no definition.
+        unknown = audit.ClaudeImports([], [], [], ["c.md", "c.md*"])
+        definitions = {
+            "in a blockquote": "> [see *a]: u",
+            "in a list item": "- [see *a]: u",
+            "in a nested container": "> 1. [see *a]: u",
+            "in capitals": "[SEE *A]: u",
+            "with a run of spaces": "[see   *a]: u",
+            "with a tab": "[see\t*a]: u",
+        }
+        self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports("[see *a] @c.md*\n"))
+        for form, definition in definitions.items():
+            with self.subTest(form=form):
+                text = f"[see *a] @c.md*\n\n{definition}\n"
+                self.assertEqual(unknown, audit.read_claude_imports(text))
+
     def test_the_ported_lexer_keeps_marked_s_copyright_and_permission_notice_as_marked_writes_it(self) -> None:
         # The inline lexer is ported from marked, whose MIT licence requires its notice in every copy. A rename once
         # rewrote two of its words; the notice is held here to the text of marked's LICENSE.md at v15.0.0, written out
