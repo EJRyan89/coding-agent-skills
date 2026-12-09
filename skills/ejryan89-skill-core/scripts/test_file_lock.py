@@ -20,7 +20,7 @@ import atomic_file
 import file_lock
 
 SKIP_ALLOWED = {
-    "LinkInTheFilesPlaceTests.setUp": "the cases are a symbolic link in the lock file's place, which Windows makes "
+    "FileLockTests.require_links": "the cases are a symbolic link in the lock file's place, which Windows makes "
     "only with a privilege or developer mode a machine may lack",
 }
 
@@ -182,6 +182,73 @@ class FileLockTests(unittest.TestCase):
             file_lock.take(missing)
         self.assertFalse(file_lock.held_elsewhere(missing))
 
+    def require_links(self) -> None:
+        """Skip where no symbolic link can be made, as Windows without a privilege or developer mode: the link cases
+        run on every platform that makes one, Windows included, whose exclusive create follows a link, so the lock's
+        create looks for an entry first and checks after that the file it made is the path's own (atomic_file's
+        `create_exclusive`)."""
+        probe = self.path.parent / "probe"
+        try:
+            probe.symlink_to(self.path.parent / "missing")
+        except (OSError, NotImplementedError) as unsupported:
+            self.skipTest(f"this platform makes no symbolic link here: {unsupported}")
+        probe.unlink()
+
+    def test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created(self) -> None:
+        self.require_links()
+        target = self.path.parent / "elsewhere"
+        self.path.symlink_to(target)
+        with self.assertRaises(FileExistsError) as raised:
+            file_lock.take(self.path)
+        self.assertEqual(str(self.path), raised.exception.filename)
+        self.assertIn("a symbolic link to nothing is in the lock file's place; remove it", str(raised.exception))
+        self.assertFalse(os.path.lexists(target))
+        self.assertTrue(self.path.is_symlink())
+
+    def test_a_link_to_nothing_in_the_files_place_is_refused_by_held_elsewhere_as_by_take(self) -> None:
+        self.require_links()
+        # A preview of a take asks held_elsewhere, so the link take refuses is refused there too, never read as free.
+        target = self.path.parent / "elsewhere"
+        self.path.symlink_to(target)
+        with self.assertRaises(FileExistsError) as raised:
+            file_lock.held_elsewhere(self.path)
+        self.assertEqual(errno.EEXIST, raised.exception.errno)
+        self.assertEqual(str(self.path), raised.exception.filename)
+        self.assertEqual("a symbolic link to nothing is in the lock file's place; remove it", raised.exception.strerror)
+        self.assertFalse(os.path.lexists(target))
+        self.assertTrue(self.path.is_symlink())
+
+    def test_a_link_put_in_the_files_place_after_the_look_is_refused_and_what_the_create_made_removed(self) -> None:
+        self.require_links()
+        # Windows' exclusive create follows a link, so a link put in the file's place between the create's look and
+        # the create itself has the file made where it leads. That is emulated here on every platform: the look finds
+        # nothing, and the create goes through the link. The check after the create finds the file is not the path's
+        # own, removes it, and the open refuses the link as it refuses one already there.
+        target = self.path.parent / "elsewhere"
+        self.path.symlink_to(target)
+        real_open, real_occupied = os.open, atomic_file.is_occupied
+        looks: list[Path] = []
+
+        def look(place: Path) -> bool:
+            looks.append(place)
+            return False if len(looks) == 1 else real_occupied(place)
+
+        def create(opened: Any, flags: int, mode: int = 0o777) -> int:
+            if Path(opened) == self.path and flags & os.O_EXCL:
+                return real_open(target, flags, mode)
+            return real_open(opened, flags, mode)
+
+        with (
+            mock.patch.object(atomic_file, "is_occupied", look),
+            mock.patch.object(os, "open", create),
+            self.assertRaises(FileExistsError) as raised,
+        ):
+            file_lock.open_for_lock(self.path)
+        self.assertEqual(str(self.path), raised.exception.filename)
+        self.assertEqual("a symbolic link to nothing is in the lock file's place; remove it", raised.exception.strerror)
+        self.assertFalse(os.path.lexists(target), "the file made where the link led is removed")
+        self.assertTrue(self.path.is_symlink(), "the link is left in place")
+
     def test_a_file_already_there_is_opened_as_it_is(self) -> None:
         self.path.write_bytes(b"kept")
         before = self.path.stat()
@@ -284,74 +351,3 @@ class FileLockTests(unittest.TestCase):
         self.assertTrue(self.path.exists())
         file_lock.release(handle, self.path)
         self.assertFalse(self.path.exists())
-
-
-class LinkInTheFilesPlaceTests(unittest.TestCase):
-    """A symbolic link to nothing in the lock file's place is refused and the file it leads to is never created, on
-    every platform where a link can be made, Windows included, whose exclusive create follows a link: the create
-    looks for an entry first and checks after that the file it made is the path's own (atomic_file's
-    `create_exclusive`)."""
-
-    @override
-    def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        # Resolved, so a folder Windows names by its short 8.3 form reads as the long form a link's target gives.
-        self.path = Path(temporary.name).resolve() / "resource.held"
-        try:
-            (self.path.parent / "probe").symlink_to(self.path.parent / "missing")
-        except (OSError, NotImplementedError) as unsupported:
-            self.skipTest(f"this platform makes no symbolic link here: {unsupported}")
-        (self.path.parent / "probe").unlink()
-
-    def test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created(self) -> None:
-        target = self.path.parent / "elsewhere"
-        self.path.symlink_to(target)
-        with self.assertRaises(FileExistsError) as raised:
-            file_lock.take(self.path)
-        self.assertEqual(str(self.path), raised.exception.filename)
-        self.assertIn("a symbolic link to nothing is in the lock file's place; remove it", str(raised.exception))
-        self.assertFalse(os.path.lexists(target))
-        self.assertTrue(self.path.is_symlink())
-
-    def test_a_link_to_nothing_in_the_files_place_is_refused_by_held_elsewhere_as_by_take(self) -> None:
-        # A preview of a take asks held_elsewhere, so the link take refuses is refused there too, never read as free.
-        target = self.path.parent / "elsewhere"
-        self.path.symlink_to(target)
-        with self.assertRaises(FileExistsError) as raised:
-            file_lock.held_elsewhere(self.path)
-        self.assertEqual(errno.EEXIST, raised.exception.errno)
-        self.assertEqual(str(self.path), raised.exception.filename)
-        self.assertEqual("a symbolic link to nothing is in the lock file's place; remove it", raised.exception.strerror)
-        self.assertFalse(os.path.lexists(target))
-        self.assertTrue(self.path.is_symlink())
-
-    def test_a_link_put_in_the_files_place_after_the_look_is_refused_and_what_the_create_made_removed(self) -> None:
-        # Windows' exclusive create follows a link, so a link put in the file's place between the create's look and
-        # the create itself has the file made where it leads. That is emulated here on every platform: the look finds
-        # nothing, and the create goes through the link. The check after the create finds the file is not the path's
-        # own, removes it, and the open refuses the link as it refuses one already there.
-        target = self.path.parent / "elsewhere"
-        self.path.symlink_to(target)
-        real_open, real_occupied = os.open, atomic_file.is_occupied
-        looks: list[Path] = []
-
-        def look(place: Path) -> bool:
-            looks.append(place)
-            return False if len(looks) == 1 else real_occupied(place)
-
-        def create(opened: Any, flags: int, mode: int = 0o777) -> int:
-            if Path(opened) == self.path and flags & os.O_EXCL:
-                return real_open(target, flags, mode)
-            return real_open(opened, flags, mode)
-
-        with (
-            mock.patch.object(atomic_file, "is_occupied", look),
-            mock.patch.object(os, "open", create),
-            self.assertRaises(FileExistsError) as raised,
-        ):
-            file_lock.open_for_lock(self.path)
-        self.assertEqual(str(self.path), raised.exception.filename)
-        self.assertEqual("a symbolic link to nothing is in the lock file's place; remove it", raised.exception.strerror)
-        self.assertFalse(os.path.lexists(target), "the file made where the link led is removed")
-        self.assertTrue(self.path.is_symlink(), "the link is left in place")
