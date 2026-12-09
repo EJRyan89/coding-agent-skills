@@ -283,9 +283,15 @@ def choose_scope(
     }
     if used != "incremental" or changed is None:
         return scope, None
+    return scope, changed | unreviewed_files(previous, patches)
+
+
+def unreviewed_files(previous: ReviewRecord, patches: Mapping[str, object]) -> set[str]:
+    """Each file of the pull request, as `patches` names its files, that the previous record left unreviewed:
+    no reviewer has seen it."""
     coverage = previous["review"].get("coverage")
     unseen = coverage.get("uncovered_files", []) if coverage else []
-    return scope, changed | {path for path in unseen if path in patches}
+    return {path for path in unseen if path in patches}
 
 
 def _skip(selector: str, reason: str) -> dict[str, Any]:
@@ -428,11 +434,15 @@ class ReviewerDefaults(NamedTuple):
 
 class PlanChange(NamedTuple):
     """What the plan is given of the change beside its diff: the files a re-review reviews in full, None for every
-    file, and each changed file whose patch GitHub's files API left out, with the lines GitHub counts it adding, or
-    None where it gives no count, which a specialist's size effort counts."""
+    file; each changed file whose patch GitHub's files API left out, with the lines GitHub counts it adding, or None
+    where it gives no count, which a specialist's size effort counts; the scope `run.json` records, None for an
+    initial review; and each file of the pull request the previous record left unreviewed, empty for an initial
+    review. The plan decides with the last two, once, whether each role is held to a source read."""
 
     review_files: set[str] | None
     omitted: Mapping[str, int | None]
+    scope: Scope | None
+    unseen: set[str]
 
 
 def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
@@ -549,6 +559,8 @@ def _write_roles(
         snapshot=manifest,
         local_checkout=checkout,
         review_files=change.review_files,
+        scope=change.scope,
+        unseen=change.unseen,
         source_commands=lambda identity: _source_commands(run, identity, script, lazy),
         document_stage=document_stage,
         closing_issues=closing_issues,
@@ -981,7 +993,12 @@ def _prepare_run(
             links=links,
             checkout=checkout,
             manifest=manifest,
-            change=PlanChange(review_files, omitted),
+            change=PlanChange(
+                review_files,
+                omitted,
+                scope_record,
+                set() if review.previous is None else unreviewed_files(review.previous, patches),
+            ),
             notes=notes,
             lazy=lazy,
             document_stage=review.document_stage,

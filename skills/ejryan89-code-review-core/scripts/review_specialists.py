@@ -860,10 +860,28 @@ Scope rules (violating them invalidates your result):
     )
 
 
+def source_read_exempt(role: Mapping[str, Any], scope: Mapping[str, object] | None, unseen: Collection[str]) -> bool:
+    """Whether prepare exempts a role from the source read its manifest asks of it (`reads_source`), which `build_plan`
+    decides once and records in the plan as the role's `source_read_exempt`. `scope` is the run's, as `run.json`
+    records it: None for an initial review, and a re-review's otherwise; `unseen` is each file of the pull request the
+    previous record left unreviewed.
+
+    Only an incremental re-review exempts a role: it reviews in full each file changed since the last review and each
+    file no reviewer has seen, a set the operator chose by asking for an incremental pass, or let `auto` choose for a
+    change under the full-review thresholds. Its roles review files already reviewed or a small change, so none is
+    held, except one given a file in `unseen`, which no reviewer has seen. Any scope that does not name an incremental
+    pass exempts nothing, so a scope this cannot read fails closed."""
+    incremental = scope is not None and scope.get("used") == "incremental"
+    return incremental and not any(path in unseen for path in role["files"])
+
+
 def holds_source_read(role: Mapping[str, Any]) -> bool:
-    """Whether a planned role is held to a source read: its manifest sets `reads_source` and it reviews files, since a
-    role that only gives dispositions reviews nothing new, as the report's note leaves it out."""
-    return bool(role.get("reads_source")) and not role["dispositions_only"]
+    """Whether a planned role is held to a source read: its manifest sets `reads_source`, it reviews files, since a
+    role that only gives dispositions reviews nothing new, as the report's note leaves it out, and the plan does not
+    record it exempt (`source_read_exempt`). The prompt, check, and finalize all read that one record, which prepare
+    hashes with the plan; only a record of exactly true exempts the role, so an absent or malformed one holds it."""
+    exempt = role.get("source_read_exempt") is True
+    return bool(role.get("reads_source")) and not role["dispositions_only"] and not exempt
 
 
 def specialist_inputs_block(values: dict[str, Any], inputs: Sequence[str]) -> str:
@@ -2072,6 +2090,8 @@ def build_plan(
     snapshot: dict[str, Any] | None = None,
     local_checkout: Path | None = None,
     review_files: set[str] | None = None,
+    scope: Mapping[str, object] | None = None,
+    unseen: Collection[str] = (),
     source_commands: Callable[[str], SourceCommands] | None = None,
     document_stage: str | None = None,
     closing_issues: Callable[[], None] | None = None,
@@ -2086,6 +2106,9 @@ def build_plan(
     materialization verified. Without it the snapshot is verified here, contents included.
     `review_files`, for an incremental re-review, names the files to review in full. A role with none of them
     only gives dispositions, and a specialist with no prior finding or comment either is left out.
+    `scope` is the scope `run.json` records for the run, None for an initial review, and `unseen` each file of the
+    pull request the previous record left unreviewed: with them, each role whose manifest sets `reads_source` is
+    recorded `source_read_exempt` or not, as `source_read_exempt` decides, once, for its prompt, check, and finalize.
     `source_commands` gives a role's `source-file` command, for a lazy snapshot only, and its `source-search`.
     `document_stage`, one of DOCUMENT_STAGES, is given to each role of the suite's design-review profile.
     `closing_issues` writes the issues the pull request closes into the request, which the plan then reads again: it is
@@ -2169,6 +2192,9 @@ def build_plan(
     links = symbolic_links(diff, snapshot["excluded_paths"])
     analyzers, configured = _write_shared(work, request, source_root, snapshot)
     _give_condition_files(manifest, roles, work, outputs)
+    for role in roles:
+        if role.get("reads_source"):
+            role["source_read_exempt"] = source_read_exempt(role, scope, unseen)
     for role in roles:
         _write_role(
             role,

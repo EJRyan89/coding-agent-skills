@@ -1871,6 +1871,50 @@ class SymbolicLinkPromptTests(unittest.TestCase):
             prompt(reads_source=True, dispositions_only=True),
             "a role that only gives dispositions reviews nothing new, so it is not held",
         )
+        self.assertEqual(
+            unheld,
+            prompt(reads_source=True, source_read_exempt=True),
+            "a role prepare exempted is not held, so it is not told it is",
+        )
+        for recorded in (False, "true", 1, None):
+            with self.subTest(source_read_exempt=recorded):
+                self.assertIn(rule, prompt(reads_source=True, source_read_exempt=recorded))
+
+    def test_prepare_exempts_a_role_only_in_an_incremental_pass_that_shows_it_no_file_never_reviewed(self) -> None:
+        role = {"id": "python-review", "files": ["app/service.py", "app/models.py"]}
+        incremental = {"requested": "auto", "used": "incremental"}
+        cases: list[tuple[Mapping[str, Any] | None, set[str], bool]] = [
+            (None, set(), False),  # an initial review records no scope
+            ({"requested": "auto", "used": "full"}, set(), False),
+            ({"requested": "incremental", "used": "incremental"}, set(), True),
+            (incremental, set(), True),
+            (incremental, {"CLAUDE.md"}, True),  # a file no reviewer saw, but not one of this role's
+            # A file of the role's that the previous record left unreviewed: no reviewer has seen it.
+            (incremental, {"app/models.py"}, False),
+            # A scope that names no incremental pass, as one no reader of run.json lets through, exempts nothing.
+            ({}, set(), False),
+            ({"used": "Incremental"}, set(), False),
+            ({"used": None}, set(), False),
+        ]
+        for scope, unseen, exempt in cases:
+            with self.subTest(scope=scope, unseen=unseen):
+                self.assertEqual(exempt, rs.source_read_exempt(role, scope, unseen))
+
+    def test_a_role_is_held_unless_prepare_recorded_it_exempt(self) -> None:
+        role = {"id": "python-review", "reads_source": True, "dispositions_only": False}
+        self.assertTrue(rs.holds_source_read(role), "a plan that records no decision holds the role")
+        self.assertFalse(rs.holds_source_read({**role, "source_read_exempt": True}))
+        for recorded in (False, "true", 1, None, [True]):
+            with self.subTest(source_read_exempt=recorded):
+                self.assertTrue(rs.holds_source_read({**role, "source_read_exempt": recorded}), "only true exempts")
+        for unheld in (
+            {**role, "reads_source": False},
+            {**role, "dispositions_only": True},
+            {**role, "reads_source": None},
+            {**role, "reads_source": False, "source_read_exempt": False},
+        ):
+            with self.subTest(role=unheld):
+                self.assertFalse(rs.holds_source_read(unheld))
 
 
 class AnalyzerRuleTests(unittest.TestCase):

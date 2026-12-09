@@ -364,6 +364,11 @@ def unread_source_roles(
     """Each of `roles` that its reviewer manifest holds to a source read (`holds_source_read`) and whose current
     attempt read no file of the source snapshot, with the reason its result is refused.
 
+    Whether a role is held is the plan's record, which prepare decided once (`source_read_exempt`): an incremental
+    re-review, whose roles review files already reviewed or a small change by the operator's choice of scope, exempts
+    each role it gives no file the previous record left unreviewed, and finalize still counts each role's reads and
+    the report's note names one that read none. A record absent or other than true holds the role.
+
     Only a run the reviewer guard holds is judged: nothing counts what an inline role, the Copilot CLI host, or a Codex
     subagent read, so their reads are unknown, as their records say. A role every one of whose files the
     configuration's `snapshot_exclude` leaves out of the snapshot is not held, since a trusted setting chose that its
