@@ -261,14 +261,21 @@ class MainTest(unittest.TestCase):
 class ProjectionTest(unittest.TestCase):
     def test_python_reader_parse_records_statements_and_names_its_own_refusals(self) -> None:
         self.assertEqual(["parsed: Assign"], reader_outputs.python_output("x = " + " + ".join(["1"] * 99) + "\n"))
-        self.assertEqual(["REFUSED PythonRefused: FOLLOWED"], reader_outputs.python_output("x = " + "-" * 250 + "1\n"))
+        self.assertEqual(
+            ['REFUSED PythonRefused: "nests deeper than the reader follows"'],
+            reader_outputs.python_output("x = " + "-" * 250 + "1\n"),
+        )
         # The parser's own text differs between Python versions, so it is never recorded.
         self.assertEqual(["REFUSED PythonRefused"], reader_outputs.python_output("x = (\n"))
 
     def test_catalogue_tests_refusal_records_each_name_by_its_reason(self) -> None:
         source = "class Helper:\n    def test_x(self):\n        pass\n\n\ndef test_top():\n    pass\n"
         self.assertEqual(
-            ["Helper.test_x: UNCOLLECTED", "test_top: collected", "test_missing: NO_TEST"],
+            [
+                f"Helper.test_x: {json.dumps(catalogue_tests.UNCOLLECTED)}",
+                "test_top: collected",
+                f"test_missing: {json.dumps(catalogue_tests.NO_TEST)}",
+            ],
             reader_outputs.catalogue_output(source),
         )
         self.assertEqual(["REFUSED PythonRefused"], reader_outputs.catalogue_output("class (\n"))

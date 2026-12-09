@@ -23,10 +23,9 @@ each move is right, on a line `pull_request_body.py` requires for each record it
 A reader's forms are generated, never read from the working tree, so an edit to a file no reader is about moves no
 record: a bounded grid of the reader's constructs, which this module builds, and the reproductions of the reader's past
 defects, kept in tests/fixtures/reader-outputs/forms/<module>.<function>.json as each form's name, starting with its
-issue (`#3590 a 99-term + chain`), mapped to its lines. A fix to a reader appends its reproduction there. A record is
+issue (`#<issue> <what it is>`), mapped to its lines. A fix to a reader appends its reproduction there. A record is
 printable ASCII with each value as JSON writes it, and a refusal is recorded by its type, with the message only where
-the message is the repository's own, by the name of the reader's constant that words it where one does: a parser's own
-error text differs between Python versions. Each MOVED and STALE line names the moved forms, a past defect's
+the message is the repository's own: a parser's own error text differs between Python versions. Each MOVED and STALE line names the moved forms, a past defect's
 reproduction first, up to NAMED_MOVES of them, and how many lines the record adds and removes.
 """
 
@@ -35,13 +34,11 @@ from __future__ import annotations
 import argparse
 import ast
 import difflib
-import json
 import re
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
@@ -51,8 +48,10 @@ import catalogue_tests
 import file_presence
 import frontmatter
 import json_reader
+import json_writer
 import python_reader
 from console import run_main
+from text_lines import text_lines
 
 from tools.checkout import checkout_root
 from tools.stale_lines import report
@@ -90,21 +89,12 @@ class Recorded:
 
 
 def as_json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=True)
+    return json_writer.dumps(value)
 
 
 def refused(error: Exception, own: bool = True) -> str:
     """A refusal's line: its type, and its message when the message is the repository's own."""
     return f"REFUSED {type(error).__name__}: {as_json(str(error))}" if own else f"REFUSED {type(error).__name__}"
-
-
-def constant_name(module: ModuleType, text: str) -> str | None:
-    """The name of the module's upper-case text constant that holds `text`, read from the module as it stands, so a
-    reader change that renames, adds, or removes a constant moves a record rather than breaking this module."""
-    return next(
-        (name for name, value in sorted(vars(module).items()) if name.isupper() and value == text),
-        None,
-    )
 
 
 # python_reader.parse: each construct that nests one level per link or per level, at lengths around the reader's and
@@ -132,10 +122,10 @@ def python_grid() -> dict[str, str]:
 
 
 def python_refused(error: python_reader.PythonRefused) -> str:
-    """A refusal by the name of the python_reader constant that words it; any other refusal is the parser's own text,
-    which differs between Python versions, so it is recorded by its type alone."""
-    name = constant_name(python_reader, str(error))
-    return f"REFUSED PythonRefused: {name}" if name else refused(error, own=False)
+    """A refusal with its message where python_reader words it, a source it reads past the parser's limits or its
+    own; one that names a line is the parser's own error, whose text differs between Python versions, so it is
+    recorded by its type alone."""
+    return refused(error, own=error.line is None)
 
 
 def python_output(text: str) -> list[str]:
@@ -207,7 +197,7 @@ def catalogue_output(text: str) -> list[str]:
     lines = []
     for name in catalogue_queries(tree):
         reason = catalogue_tests.refusal(tree, name)
-        shown = "collected" if reason is None else constant_name(catalogue_tests, reason) or as_json(reason)
+        shown = "collected" if reason is None else as_json(reason)
         lines.append(f"{name}: {shown}")
     return lines
 
@@ -381,7 +371,7 @@ def sections(text: str) -> dict[str, list[str]]:
     """Each form's output lines in a record."""
     found: dict[str, list[str]] = {}
     current: list[str] | None = None
-    for line in text.splitlines():
+    for line in text_lines(text):
         if line.startswith(FORM_MARK):
             current = found.setdefault(line.removeprefix(FORM_MARK), [])
         elif current is not None:
@@ -411,7 +401,7 @@ def moves(name: str, old: str, new: str) -> str:
     ]
     added = removed = 0
     for tag, first, last, start, end in difflib.SequenceMatcher(
-        a=old.splitlines(), b=new.splitlines(), autojunk=False
+        a=text_lines(old), b=text_lines(new), autojunk=False
     ).get_opcodes():
         if tag != "equal":
             removed += last - first

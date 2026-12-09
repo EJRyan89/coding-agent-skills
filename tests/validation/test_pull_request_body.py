@@ -526,6 +526,7 @@ READER_EXPLAINED = "Closes #1\n\n- Reader output `alpha.read`: the reader now re
         "- Reader output `alpha.read`: why",
         "  * Reader output `alpha.read`:   why it is right",
         "1. Reader output `alpha.read`: why",
+        "Reader output ``alpha.read``: why",
     ],
 )
 def test_a_changed_record_explained_on_a_line_or_list_item_of_its_own_passes(line: str) -> None:
@@ -541,6 +542,12 @@ def test_a_changed_record_explained_on_a_line_or_list_item_of_its_own_passes(lin
         "Closes #1\n\nReader output `beta.read`: why\n",
         "Closes #1\n\n<!-- Reader output `alpha.read`: why -->\n",
         "Closes #1\n\nSee Reader output `alpha.read`: why\n",
+        "Closes #1\n\nReader output alpha.read: why\n",
+        "Closes #1\n\nReader output  `alpha.read`: why\n",
+        "Closes #1\n\nReader output `alpha.read` : why\n",
+        "Closes #1\n\nReader output `alpha.read`\n",
+        "Closes #1\n\n```text\nReader output `alpha.read`: why\n```\n",
+        "Closes #1\n\n    Reader output `alpha.read`: why\n",
     ],
 )
 def test_a_changed_record_with_no_reason_of_its_own_fails_naming_it(text: str) -> None:

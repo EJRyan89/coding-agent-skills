@@ -6,9 +6,9 @@ parsed: Assign
 == + chain of 150
 parsed: Assign
 == + chain of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == + chain of 250
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == elif chain of 50
 parsed: If
 == elif chain of 99
@@ -16,9 +16,9 @@ parsed: If
 == elif chain of 150
 parsed: If
 == elif chain of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == elif chain of 250
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == and chain of 50
 parsed: Assign
 == and chain of 99
@@ -46,9 +46,9 @@ parsed: Assign
 == conditional chain of 150
 parsed: Assign
 == conditional chain of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == conditional chain of 250
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == attribute chain of 50
 parsed: Assign
 == attribute chain of 99
@@ -56,9 +56,9 @@ parsed: Assign
 == attribute chain of 150
 parsed: Assign
 == attribute chain of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == attribute chain of 250
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == call chain of 50
 parsed: Assign
 == call chain of 99
@@ -66,9 +66,9 @@ parsed: Assign
 == call chain of 150
 parsed: Assign
 == call chain of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == call chain of 250
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == subscript chain of 50
 parsed: Assign
 == subscript chain of 99
@@ -76,9 +76,9 @@ parsed: Assign
 == subscript chain of 150
 parsed: Assign
 == subscript chain of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == subscript chain of 250
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == unary chain of 50
 parsed: Assign
 == unary chain of 99
@@ -86,9 +86,9 @@ parsed: Assign
 == unary chain of 150
 parsed: Assign
 == unary chain of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == unary chain of 250
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == nested lists of 50
 parsed: Assign
 == nested lists of 99
@@ -96,7 +96,7 @@ parsed: Assign
 == nested lists of 150
 parsed: Assign
 == nested lists of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == nested lists of 250
 REFUSED PythonRefused
 == nested calls of 50
@@ -106,7 +106,7 @@ parsed: Assign
 == nested calls of 150
 parsed: Assign
 == nested calls of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == nested calls of 250
 REFUSED PythonRefused
 == nested lambdas of 50
@@ -116,9 +116,9 @@ parsed: Assign
 == nested lambdas of 150
 parsed: Assign
 == nested lambdas of 199
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == nested lambdas of 250
-REFUSED PythonRefused: FOLLOWED
+REFUSED PythonRefused: "nests deeper than the reader follows"
 == nested blocks of 50
 parsed: If
 == nested blocks of 99

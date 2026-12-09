@@ -21,7 +21,6 @@ review's judgment; the check holds only that each moved record is explained.
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
@@ -32,10 +31,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 from closing_references import stray_closing_lines
 from flat_text import flat_text
 from forms_considered import FIX_TYPE, FORMS_HEADING, FormsFault, forms_fault, is_fix_title, placeholder_forms
+from git_client import output_line
 from hidden_comments import without_hidden_comments
 from implementation_profile import PROFILE as PROFILE_DOC
-from markdown_sections import list_item
+from markdown_sections import code_block_lines, code_spans, list_item
 from pull_request_title import head_branch
+from text_lines import text_lines
 from validation_support import REPOSITORY_ROOT, PullRequestChecks, markdown_section
 
 from tools.reader_outputs import RECORD_SUFFIX, RECORDS
@@ -45,7 +46,13 @@ TEMPLATE = ".github/pull_request_template.md"
 PROFILE_HEADING = "## Pull requests"
 # The folder of the records tools/reader_outputs.py writes, and the body line that explains a change to one.
 READER_OUTPUTS = RECORDS.as_posix()
-READER_OUTPUT_LINE = re.compile(r"Reader output `([^`\n]+)`:[ \t]*\S")
+# What an explaining line starts with, before the reader's name in a code span, a colon, and the reason.
+READER_OUTPUT_LEAD = "Reader output "
+# Readers of one line's code spans, each on a line its caller's own walk read as prose, where markdown_sections'
+# prose_code_spans, the one reader of a document's spans, gives no column.
+LANGUAGE_READER_ALLOWED = {
+    "explained_reader": "reads the span at the start of one line its caller's code_block_lines walk read as prose",
+}
 
 
 def is_fix(title: str | None, branch: str | None) -> bool:
@@ -106,7 +113,7 @@ def closing_line_problems(body: str, template: str) -> list[str]:
 
 def changed_records(root: Path) -> list[str]:
     """The reader of each record the branch adds, changes, or removes against its merge base with main."""
-    merge_base = git_output(root, "merge-base", "HEAD", RELEASE_BRANCH).strip()
+    merge_base = output_line(git_output(root, "merge-base", "HEAD", RELEASE_BRANCH))
     listed = git_output(root, "diff", "-z", "--no-renames", "--name-only", merge_base, "HEAD", "--", READER_OUTPUTS)
     names = set()
     for path in listed.split("\0"):
@@ -116,14 +123,25 @@ def changed_records(root: Path) -> list[str]:
     return sorted(names)
 
 
+def explained_reader(line: str) -> str | None:
+    """The reader a line or list item explains, `Reader output `<name>`: <why>` with a reason after the colon, or
+    None."""
+    text = list_item(line) or line.strip()
+    if not text.startswith(READER_OUTPUT_LEAD):
+        return None
+    spans = code_spans(text)
+    if not spans or spans[0].start != len(READER_OUTPUT_LEAD):
+        return None
+    reason = text[spans[0].end :]
+    return spans[0].text if reason.startswith(":") and reason[1:].strip(" \t") else None
+
+
 def reader_output_problems(body: str, changed: list[str]) -> list[str]:
     """Each changed record the body explains on no `Reader output` line of its own, or list item, outside the
-    comments GitHub hides."""
-    explained = set()
-    for line in without_hidden_comments(body).splitlines():
-        found = READER_OUTPUT_LINE.match(list_item(line) or line.strip())
-        if found:
-            explained.add(found.group(1))
+    comments GitHub hides and every code block, as markdown_sections' code_block_lines places one."""
+    lines = text_lines(without_hidden_comments(body))
+    code = code_block_lines(lines)
+    explained = {name for index, line in enumerate(lines) if index not in code and (name := explained_reader(line))}
     return [
         f"the pull request changes {READER_OUTPUTS}/{name}{RECORD_SUFFIX}, the record of {name}'s output, and its body "
         f"has no line `Reader output `{name}`: <why each move is right>`; say why each output it moves is right "
