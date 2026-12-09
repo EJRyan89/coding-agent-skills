@@ -1448,6 +1448,40 @@ class LinkAtTheTargetTests(unittest.TestCase):
 
         return [mock.patch.object(os, "fstat", fstat), mock.patch.object(os, "close", close)]
 
+    def test_the_platforms_own_exclusive_create_follows_a_link_to_nothing_on_windows_alone(self) -> None:
+        # The fact create_exclusive's look and check stand on: Windows' exclusive create makes the file a link to
+        # nothing leads to, where Linux and macOS refuse any entry at the path, a link included.
+        self.prepare()
+        self.path.symlink_to(self.leads_to)
+        follows = sys.platform == "win32"
+        try:
+            os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            self.assertFalse(follows, "Windows' exclusive create made nothing through the link")
+        self.assertEqual(follows, self.leads_to.exists())
+
+    def test_create_exclusive_refuses_a_link_to_nothing_and_creates_nothing_where_it_leads(self) -> None:
+        self.prepare()
+        self.path.symlink_to(self.leads_to)
+        for flags in (os.O_WRONLY, os.O_RDWR):
+            with self.subTest(flags=flags):
+                with self.assertRaises(FileExistsError) as raised:
+                    atomic_file.create_exclusive(self.path, flags)
+                self.assertEqual(str(self.path), raised.exception.filename)
+                self.assertFalse(self.leads_to.exists(), "nothing is made where the link leads")
+                self.assertTrue(self.path.is_symlink())
+
+    def test_create_exclusive_opens_what_it_made_with_the_flags_given(self) -> None:
+        self.prepare()
+        descriptor = atomic_file.create_exclusive(self.path, os.O_RDWR)
+        try:
+            os.write(descriptor, b"x")
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            self.assertEqual(b"x", os.read(descriptor, 1), "opened for reading and writing")
+        finally:
+            os.close(descriptor)
+        self.assertFalse(self.path.is_symlink())
+
     def test_a_link_put_at_the_target_is_refused_or_left_and_never_written_through_or_removed(self) -> None:
         for case in (OWN_CREATE, FOLLOWING_CREATE, RETARGETED, FOLLOWED_KEPT, LINK_REPLACES, CHECK_SWAP):
             with self.subTest(case=case):

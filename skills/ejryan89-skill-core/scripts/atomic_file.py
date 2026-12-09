@@ -51,6 +51,9 @@ NAME_HIDDEN_WHILE_REPLACED = sys.platform == "win32"
 # index or graph a script creates: its owner writes it and everyone reads it, as an editor's new file.
 TRACKED_FILE_MODE = 0o644
 
+# The flag that opens a descriptor in binary, which only Windows defines and needs; zero elsewhere.
+BINARY_OPEN = getattr(os, "O_BINARY", 0)
+
 # The errnos a hard link is refused with where the file system has none, whatever is at the target: EPERM on Linux's
 # FAT and exFAT, ENOTSUP on macOS's, EINVAL on Windows' (its ERROR_INVALID_FUNCTION), and EOPNOTSUPP or EXDEV from a
 # network share. A create that allows an empty reservation falls back to one on these alone.
@@ -244,9 +247,9 @@ def _replace_reservation(copy: Path, target: Path) -> None:
     """Reserve `target` empty with an exclusive create, which raises FileExistsError where any entry is, then replace
     the reservation with `copy` as _replace_waiting does, since a reader may hold the empty reservation open. Whatever
     is raised once the reservation is made, _remove_reservation removes what is at `target` and the failure is raised
-    as it was. An interrupt that lands as os.open returns, or as _reserve hands back the checked reservation, is raised
-    outside every clean-up, so it leaves the reservation, as a kill does."""
-    descriptor = _reserve(target)
+    as it was. An interrupt that lands as os.open returns, or as create_exclusive hands back the checked reservation, is
+    raised outside every clean-up, so it leaves the reservation, as a kill does."""
+    descriptor = create_exclusive(target, os.O_WRONLY)
     try:
         os.close(descriptor)
         _replace_waiting(copy, target)
@@ -437,19 +440,26 @@ def _remove_copy_name(copy: Path) -> None:
     while_refused(lambda: copy.unlink(missing_ok=True), OSError)
 
 
-def _reserve(target: Path) -> int:
-    """Create `target` empty and exclusively, returning its descriptor, or raise FileExistsError where any entry is.
+def create_exclusive(target: Path, flags: int, *, mode: int = 0o600) -> int:
+    """Create `target` empty and exclusively, given `mode` less the umask, opened with `flags` (`os.O_WRONLY` or
+    `os.O_RDWR`, with any others the caller needs) and in binary, as Python's own open opens a file, so Windows turns no
+    line feed written through it into a carriage return and line feed; return its descriptor, or raise FileExistsError
+    where any entry is. It is the one exclusive create of a new file that never makes a file where a link at `target`
+    leads, which `create_bytes`'s reservation, `file_lock`'s open, and the deployer's `fsops.write_file` share.
 
     The entry is looked for first, without following a link: Windows' exclusive create follows a link at `target`,
-    making the file where it leads, even where it leads nowhere. Windows also refuses an exclusive create over a folder
-    as PermissionError, so a create refused while an entry is at `target` raises FileExistsError too. A link put at
-    `target` between the look and the create is caught after it: a created file that is not `target`'s own entry is
-    closed, removed by _remove_followed, and refused as FileExistsError. A check that fails closes the reservation,
-    which _remove_reservation removes, and is raised as it was."""
+    making the file where it leads, even where it leads nowhere, as a test pins on Windows; Linux and macOS refuse any
+    entry there, a link included, so on them the look and the check below never refuse what the create would not.
+    Windows also refuses an exclusive create over a folder as PermissionError, so a create refused while an entry is at
+    `target` raises FileExistsError too. A link put at `target` between the look and the create is caught after it: a
+    created file that is not `target`'s own entry is closed, removed by _remove_followed, and refused as
+    FileExistsError. A check that fails closes the file it made, which _remove_reservation removes, and is raised as it
+    was, a FileNotFoundError for a file another process removed before the check included; one whose removal fails
+    raises UnfinishedReservationError."""
     if is_occupied(target):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
     try:
-        descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        descriptor = os.open(target, os.O_CREAT | os.O_EXCL | BINARY_OPEN | flags, mode)
     except FileExistsError:
         raise
     except OSError as refusal:
