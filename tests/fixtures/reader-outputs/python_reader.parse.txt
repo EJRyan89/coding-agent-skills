@@ -1,0 +1,135 @@
+# What python_reader.parse returns on each of its forms. Written by python tools/reader_outputs.py --write.
+== + chain of 50
+parsed: Assign
+== + chain of 99
+parsed: Assign
+== + chain of 150
+parsed: Assign
+== + chain of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== + chain of 250
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== elif chain of 50
+parsed: If
+== elif chain of 99
+parsed: If
+== elif chain of 150
+parsed: If
+== elif chain of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== elif chain of 250
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== and chain of 50
+parsed: Assign
+== and chain of 99
+parsed: Assign
+== and chain of 150
+parsed: Assign
+== and chain of 199
+parsed: Assign
+== and chain of 250
+parsed: Assign
+== comparison chain of 50
+parsed: Assign
+== comparison chain of 99
+parsed: Assign
+== comparison chain of 150
+parsed: Assign
+== comparison chain of 199
+parsed: Assign
+== comparison chain of 250
+parsed: Assign
+== conditional chain of 50
+parsed: Assign
+== conditional chain of 99
+parsed: Assign
+== conditional chain of 150
+parsed: Assign
+== conditional chain of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== conditional chain of 250
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== attribute chain of 50
+parsed: Assign
+== attribute chain of 99
+parsed: Assign
+== attribute chain of 150
+parsed: Assign
+== attribute chain of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== attribute chain of 250
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== call chain of 50
+parsed: Assign
+== call chain of 99
+parsed: Assign
+== call chain of 150
+parsed: Assign
+== call chain of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== call chain of 250
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== subscript chain of 50
+parsed: Assign
+== subscript chain of 99
+parsed: Assign
+== subscript chain of 150
+parsed: Assign
+== subscript chain of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== subscript chain of 250
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== unary chain of 50
+parsed: Assign
+== unary chain of 99
+parsed: Assign
+== unary chain of 150
+parsed: Assign
+== unary chain of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== unary chain of 250
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== nested lists of 50
+parsed: Assign
+== nested lists of 99
+parsed: Assign
+== nested lists of 150
+parsed: Assign
+== nested lists of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== nested lists of 250
+REFUSED PythonRefused
+== nested calls of 50
+parsed: Assign
+== nested calls of 99
+parsed: Assign
+== nested calls of 150
+parsed: Assign
+== nested calls of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== nested calls of 250
+REFUSED PythonRefused
+== nested lambdas of 50
+parsed: Assign
+== nested lambdas of 99
+parsed: Assign
+== nested lambdas of 150
+parsed: Assign
+== nested lambdas of 199
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== nested lambdas of 250
+REFUSED PythonRefused: "nests deeper than the reader follows"
+== nested blocks of 50
+parsed: If
+== nested blocks of 99
+parsed: If
+== nested blocks of 150
+REFUSED PythonRefused
+== nested blocks of 199
+REFUSED PythonRefused
+== nested blocks of 250
+REFUSED PythonRefused
+== #3590 a 99-term + chain
+parsed: Assign
+== #3590 an if with a 99-branch elif chain
+parsed: If

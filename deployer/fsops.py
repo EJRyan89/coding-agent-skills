@@ -15,7 +15,7 @@ from pathlib import Path
 
 import file_lock
 import file_presence
-from atomic_file import ReadOnlyTargetError, is_read_only
+from atomic_file import ReadOnlyTargetError, create_exclusive, is_read_only
 
 from . import platform_support
 
@@ -24,6 +24,10 @@ PLATFORM_ALLOWED = {
     "version-control pack file; changing a permission is a filesystem write, so it belongs here, not in "
     "platform_support",
 }
+
+
+# The mode Python's open gives a new file, less the umask, which write_file gives each file it creates.
+NEW_FILE_MODE = 0o666
 
 
 PRESENCE_ALLOWED = {
@@ -96,9 +100,10 @@ def remove(path: Path) -> None:
 def write_file(path: Path, content: bytes) -> None:
     """Create a file the deployer writes once, such as a staged one; it is never read until the write has finished.
 
-    The create is exclusive, so anything already at `path`, a symbolic link to nothing included, raises
-    FileExistsError, and the write never creates the file such a link leads to."""
-    with path.open("xb") as handle:
+    The create is atomic_file's `create_exclusive`, so anything already at `path`, a symbolic link to nothing included,
+    raises FileExistsError, and the write never creates the file such a link leads to, on Windows too, whose own
+    exclusive create follows a link. The file gets the mode an open in "xb" mode gives a new file."""
+    with os.fdopen(create_exclusive(path, os.O_WRONLY, mode=NEW_FILE_MODE), "wb") as handle:
         handle.write(content)
 
 

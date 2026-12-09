@@ -1263,6 +1263,54 @@ class NameClaimTests(unittest.TestCase):
                 self.assertTrue(review_runtime._claim_name(relative, written))
         self.assertFalse(review_runtime._claim_name("app/a.py", written), "the same file twice")
 
+    def test_case_twins_are_the_paths_whose_places_a_case_insensitive_file_system_could_merge(self) -> None:
+        # A lazy snapshot reads each twin now, so the one claim a whole snapshot makes decides it; any other path it
+        # may set aside, since nothing can take its name.
+        room = review_runtime.PathRoom(file=10_000, folder=10_000)
+        for paths, changed, twins in (
+            (["app/Service.py", "app/service.py", "app/other.py"], [], {"app/Service.py", "app/service.py"}),
+            (["Foo.IX.Test/a.cs", "Foo.iX.Test/b.cs"], [], {"Foo.IX.Test/a.cs", "Foo.iX.Test/b.cs"}),
+            (["Lib", "Lib/inner.py"], [], {"Lib", "Lib/inner.py"}),  # a file and a folder of its very name
+            (["Lib", "lib/inner.py"], [], {"Lib", "lib/inner.py"}),
+            (["café/a.py", "café/b.py"], [], {"café/a.py", "café/b.py"}),  # composed, decomposed
+            # Two paths held at one place, spelled alike.
+            (
+                [".claude/dot-claude/x.py", "dot-claude/.claude/x.py"],
+                [],
+                {".claude/dot-claude/x.py", "dot-claude/.claude/x.py"},
+            ),
+            # A changed PDF's text, held in source-snapshot-text, against a held code file's folder there.
+            (
+                ["Z/dot-claude/a.py/b.pdf", "z/.claude/a.py"],
+                ["Z/dot-claude/a.py/b.pdf"],
+                {"Z/dot-claude/a.py/b.pdf", "z/.claude/a.py"},
+            ),
+            (["Doc.pdf", "doc.pdf"], ["doc.pdf"], {"Doc.pdf", "doc.pdf"}),
+            # Folders spelled alike, and a name that only begins like a folder, are no twins.
+            (["app/a.py", "app/b.py", "app/sub/c.py", "App.md", "other/app/d.py"], [], set()),
+            (["doc.pdf", "notes.docx"], ["doc.pdf", "notes.docx"], set()),  # a document's two places are its own
+            # An unchanged document's text is never held, so it takes no place in source-snapshot-text.
+            (["X/a.pdf", "x/.claude/b.py"], [], set()),
+        ):
+            with self.subTest(paths=paths):
+                documents = review_runtime._Documents(frozenset(changed), room)
+                pending = [(path, "0" * 40, 1) for path in paths]
+                self.assertEqual(twins, review_runtime._case_twins(pending, documents))
+
+    def test_a_path_set_aside_is_listed_where_it_would_be_written_unless_its_name_is_taken(self) -> None:
+        documents = review_runtime._Documents(frozenset(), review_runtime.PathRoom(file=10_000, folder=10_000))
+        written: dict[str, str] = {}
+        self.assertTrue(review_runtime._claim_name("App/a.py", written))
+        claimed = dict(written)
+        fetchable: dict[str, str] = {}
+        self.assertFalse(review_runtime._fetch_later("app/b.py", "0" * 40, fetchable, written, documents))
+        self.assertEqual(({}, claimed, {}), (fetchable, written, documents.held), "a refused path records nothing")
+        self.assertTrue(review_runtime._fetch_later(".claude/x.py", "1" * 40, fetchable, written, documents))
+        self.assertEqual({"source-snapshot-text/dot-claude/x.py": "1" * 40}, fetchable)
+        self.assertEqual({".claude/x.py": "source-snapshot-text/dot-claude/x.py"}, documents.held)
+        self.assertTrue(review_runtime._fetch_later("App/c.py", "2" * 40, fetchable, written, documents))
+        self.assertEqual("2" * 40, fetchable["App/c.py"])
+
     def destination(self) -> tuple[Path, bool]:
         """An empty snapshot destination, and whether its file system folds case, measured apart from the writer."""
         temporary = tempfile.TemporaryDirectory(prefix="populate-")
