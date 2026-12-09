@@ -522,17 +522,11 @@ class ManifestTests(unittest.TestCase):
         files = set(tracked_files())
         self.assertEqual([], [path for path in declared_reviewer_files(MANIFEST) if path not in files])
 
-    def test_only_the_routes_whose_profiles_read_the_source_before_they_conclude_are_held_to_a_source_read(
-        self,
-    ) -> None:
-        # Each of these profiles reads a test, a contract row's function, or a twin under SOURCE_ROOT on every change it
-        # reviews; a route whose reads are conditional, such as documentation drift's, may conclude from the diff.
-        # Sibling search is not held while its reviewer concludes from source-search hits and reads no file, since every
-        # review that routes it would then fail; its hold returns once it reads the twins it names.
-        self.assertEqual(
-            ["trust-boundary", "untested-changes", "sibling-spellings"],
-            [item["id"] for item in MANIFEST["specialists"] if item.get("reads_source")],
-        )
+    def test_no_route_is_held_to_a_source_read(self) -> None:
+        # The held trust-boundary, untested-changes, sibling-spellings, and sibling-search reviewers concluded from the
+        # diff and searches, so the hold failed the reviews that routed them; the report's No source read note shows
+        # such a reviewer without failing its review, so no route sets reads_source.
+        self.assertEqual([], [item["id"] for item in MANIFEST["specialists"] if "reads_source" in item])
 
     def test_no_route_sets_an_effort_or_a_size_effort(self) -> None:
         # Every route runs at the configuration's reviewer_effort whatever the change's size: no review record yet
@@ -1366,8 +1360,6 @@ class SiblingSpellingsTests(unittest.TestCase):
                 "title_types": ["fix"],
                 # Neither the description nor the comments, so it reads the change without its author's account.
                 "inputs": ["closing-issues"],
-                # It searches the source for the fix's twins, so a review that read no file of it is refused.
-                "reads_source": True,
             },
             {key: value for key, value in route_entry.items() if key not in {"id", "include"}},
         )
