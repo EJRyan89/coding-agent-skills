@@ -129,12 +129,13 @@ def followed_inside(path: Path, tree: Path) -> tuple[Path | None, str | None]:
     the name before it leads, so nothing outside the tree is stat, listed, or opened to decide. The answer is the path
     it leads to and None, or None and the refusal: a link, or a `..` a link's text holds, that leads outside the tree,
     naming the link whose text it is; a name whose metadata cannot be read, with the operating system's reason; a link
-    whose text cannot be read; an absolute target naming the tree through `.` or `..` or another link; and more than
-    LINK_LIMIT links. A name that is not there ends the look, the rest joined as written, since nothing past it can be
-    followed. A path whose own leading parts do not name the tree, read as written, or whose own `..` climbs out of it
-    with no link before it, answers None and None: `within`'s question, not this one. The look and a later read are two
-    steps, so a name replaced by a link between them is read through, and a hard link is the file itself, read as a file
-    of the tree wherever its other names are."""
+    whose text cannot be read, a Windows reparse point that is no symbolic link or junction included, such as an app
+    execution alias or a WSL link, whose text Windows does not read as a link's; an absolute target naming the tree
+    through `.` or `..` or another link; and more than LINK_LIMIT links. A name that is not there ends the look, the
+    rest joined as written, since nothing past it can be followed. A path whose own leading parts do not name the tree,
+    read as written, or whose own `..` climbs out of it with no link before it, answers None and None: `within`'s
+    question, not this one. The look and a later read are two steps, so a name replaced by a link between them is read
+    through, and a hard link is the file itself, read as a file of the tree wherever its other names are."""
     root = tree.absolute()
     below = names_below(path.absolute(), root)
     if below is None:
@@ -166,7 +167,11 @@ def followed_inside(path: Path, tree: Path) -> tuple[Path | None, str | None]:
         try:
             written = candidate.readlink()
         except OSError as error:
-            return None, f"{candidate.as_posix()} is a link whose target cannot be read: {error.strerror or error}"
+            return None, unreadable_link(candidate, error.strerror or str(error))
+        except ValueError as error:
+            # Windows' os.readlink reads only a symbolic link or a junction; another reparse point, an app execution
+            # alias or a WSL link, raises ValueError, and where it leads cannot be told.
+            return None, unreadable_link(candidate, str(error))
         target = without_extended_prefix(written)
         followed = names_below(target, root) if target.anchor else list(target.parts)
         if followed is None:
@@ -175,6 +180,11 @@ def followed_inside(path: Path, tree: Path) -> tuple[Path | None, str | None]:
             current, depth = root, 0
         pending = [*((followed_name, (candidate, written)) for followed_name in followed), *pending]
     return current, None
+
+
+def unreadable_link(link: Path, reason: str) -> str:
+    """The refusal of a path through `link`, whose text cannot be read for `reason`."""
+    return f"{link.as_posix()} is a link whose target cannot be read: {reason}"
 
 
 def outside_link_refusal(path: Path, tree: Path) -> str | None:

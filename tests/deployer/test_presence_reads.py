@@ -13,7 +13,7 @@ import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, cast, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,6 +42,11 @@ from deployer.errors import DeployError
 from deployer.kinds import AGENT_KIND, SKILL
 from deployer.names import BACKUP_SUFFIX, transient_name
 from deployer.render import CODEX_METADATA
+
+SKIP_ALLOWED = {
+    "ExclusiveWriteLinkTests.setUp": "the cases are a symbolic link in a file's place, which Windows makes only with a "
+    "privilege or developer mode a machine may lack",
+}
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
@@ -980,3 +985,88 @@ class TransientPresenceTests(DeployerTestCase):
         # A left-out file it cannot read is kept as unreadable, never deleted.
         with mock.patch.object(hashing, "left_out", side_effect=OSError("held")):
             self.assertEqual(("keep", "held"), journal.backup_disposition(self.paths, unchanged))
+
+
+class ExclusiveWriteLinkTests(DeployerTestCase):
+    """fsops' two exclusive creates, `write_file` and `open_lock_file`, refuse a symbolic link to nothing in their
+    place and never create the file it leads to, on every platform where a link can be made, Windows included, whose
+    own exclusive create follows a link."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        try:
+            (self.root / "probe").symlink_to(self.root / "missing")
+        except (OSError, NotImplementedError) as unsupported:
+            self.skipTest(f"this platform makes no symbolic link here: {unsupported}")
+        (self.root / "probe").unlink()
+        self.place = self.root / "place"
+        self.target = self.root / "elsewhere"
+
+    def test_a_link_to_nothing_in_the_place_is_refused_and_its_target_never_created(self) -> None:
+        writes: list[tuple[str, Callable[[], object]]] = [
+            ("fsops.write_file", lambda: fsops.write_file(self.place, b"staged")),
+            ("fsops.open_lock_file", lambda: fsops.open_lock_file(self.place)),
+        ]
+        for name, write in writes:
+            with self.subTest(writer=name):
+                self.place.symlink_to(self.target)
+                with self.assertRaises(FileExistsError):
+                    write()
+                self.assertTrue(self.place.is_symlink())
+                self.assertFalse(os.path.lexists(self.target))
+                self.place.unlink()
+
+    def test_a_link_put_in_the_place_after_the_look_is_refused_and_what_the_create_made_removed(self) -> None:
+        # Windows' exclusive create follows a link, emulated here on every platform: the look for an entry finds
+        # nothing, as when a link is put there just after it, and the create goes through the link.
+        self.place.symlink_to(self.target)
+        real_open, real_occupied = os.open, file_presence.is_occupied
+        looks: list[Path] = []
+
+        def look(place: Path) -> bool:
+            looks.append(place)
+            return False if len(looks) == 1 else real_occupied(place)
+
+        def create(opened: Any, flags: int, mode: int = 0o777) -> int:
+            if Path(opened) == self.place and flags & os.O_EXCL:
+                return real_open(self.target, flags, mode)
+            return real_open(opened, flags, mode)
+
+        def open_file(opened: Any, mode: str = "r", *rest: Any, **options: Any) -> Any:
+            # An exclusive open of the place in "x" mode, which reaches no os.open, follows the link too.
+            if Path(opened) == self.place and "x" in mode:
+                return real_io_open(self.target, mode, *rest, **options)
+            return real_io_open(opened, mode, *rest, **options)
+
+        real_io_open = io.open
+        with (
+            mock.patch("atomic_file.is_occupied", look),
+            mock.patch.object(os, "open", create),
+            mock.patch.object(io, "open", open_file),
+            self.assertRaises(FileExistsError),
+        ):
+            fsops.write_file(self.place, b"staged")
+        self.assertTrue(self.place.is_symlink())
+        self.assertFalse(os.path.lexists(self.target), "the file made where the link led is removed")
+        self.assertGreaterEqual(len(looks), 2, "the create looked first, and its removal looked where the link led")
+
+
+class WriteFileTests(DeployerTestCase):
+    def test_a_written_file_holds_the_bytes_as_given_with_the_mode_an_exclusive_open_gives(self) -> None:
+        # A staged file keeps every byte, a line feed never turned into a carriage return and line feed, and the
+        # permissions an open in "xb" mode gives a new file, so a deployed file's mode is as before.
+        written, opened = self.root / "written", self.root / "opened"
+        content = b"line\nnext\r\nlast\x00\xff"
+        fsops.write_file(written, content)
+        with opened.open("xb") as handle:
+            handle.write(content)
+        self.assertEqual(content, written.read_bytes())
+        self.assertEqual(stat_mode(opened), stat_mode(written))
+        with self.assertRaises(FileExistsError):
+            fsops.write_file(written, b"again")
+        self.assertEqual(content, written.read_bytes())
+
+
+def stat_mode(path: Path) -> int:
+    return path.stat().st_mode & 0o777
