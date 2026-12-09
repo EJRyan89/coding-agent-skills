@@ -175,8 +175,7 @@
       "exclude": [],
       "resources": ["docs/implementing-changes.md"],
       "when": null,
-      "shares_files": true,
-      "reads_source": true
+      "shares_files": true
     },
     {
       "id": "sibling-spellings",
