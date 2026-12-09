@@ -51,7 +51,10 @@ from typed_fields import FieldError, FieldReader, describe
 
 # The pipeline's command line, which a role's prompt names and the Copilot CLI host is started as.
 PIPELINE_SCRIPT = Path(__file__).resolve().parent / "review_pipeline.py"
-RUN_SCHEMA_VERSION = 1
+RUN_SCHEMA_VERSION = 2
+# Why a run an earlier release prepared, whose schema version is below this one's, is not read, ending with the remedy:
+# its reviewers' read logs and counts are in a form this release does not read, so its claims cannot be judged.
+EARLIER_RUN = "was prepared by an earlier release of the review pipeline; prepare the review again"
 
 
 RUN_FILE = "run.json"
@@ -140,12 +143,12 @@ class RunRole(TypedDict):
 
 
 class ReadCount(TypedDict):
-    """The distinct snapshot files a role read, their bytes, and how many times it searched the snapshot. A run
-    counted before searches were has no `searches`, which is unknown, not zero."""
+    """The distinct snapshot files a role's attempts read, each attempt's counted apart and summed, their bytes, and
+    how many times the guard allowed it a search of the snapshot."""
 
     files: int
     bytes: int
-    searches: NotRequired[int]
+    searches: int
 
 
 class Seal(TypedDict):
@@ -185,15 +188,6 @@ class RunState(TypedDict):
     snapshot: NotRequired[dict[str, Any]]
     source_repository: NotRequired[str | None]
     snapshot_stamp: NotRequired[str | None]
-    reads: NotRequired[dict[str, ReadCount]]
-    # Each role check set aside, in a run the reviewer guard holds, with the lines of its read log check left for its
-    # retry: always 0, since check moves that attempt's log off where a claim is read before it records the mark, and
-    # a larger mark, which an earlier build wrote, is refused. Counting any log of the role clears its mark; while it
-    # is marked, the role's count in `reads` shows no claim, so its retry must show its own.
-    read_marks: NotRequired[dict[str, int]]
-    # Each role its reviewer manifest holds to a source read, with the files of the source snapshot the attempt check
-    # judged read; a role set aside has none, so its retry is judged by its own reads.
-    source_reads: NotRequired[dict[str, int]]
     notes: list[str]
     patches: dict[str, dict[str, Any]]
     scope: Scope | None
@@ -356,7 +350,10 @@ def load_run(run: Path) -> RunState:
     Its read of run.json is marked `replaced`, since dispatch and the host replace the file while other steps load it.
     """
     state = READ.json_object(read_json(run / RUN_FILE, replaced=True), "run")
-    if READ.integer(state.get("schema_version"), "run.schema_version") != RUN_SCHEMA_VERSION:
+    version = READ.integer(state.get("schema_version"), "run.schema_version")
+    if version < RUN_SCHEMA_VERSION:
+        raise PipelineError(f"the run {EARLIER_RUN}")
+    if version != RUN_SCHEMA_VERSION:
         raise PipelineError(f"{run} is not a prepared review run")
     return _read_run(READ.json_object(state, "run", required=RUN_FIELDS, optional=RUN_OPTIONAL_FIELDS))
 
@@ -405,7 +402,6 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["source_repository"] = READ.optional(READ.string, state["source_repository"], "run.source_repository")
     if "snapshot_stamp" in state:
         read["snapshot_stamp"] = READ.optional(READ.string, state["snapshot_stamp"], "run.snapshot_stamp")
-    _read_reads(state, read, identities)
     if "archive_base" in state:
         read["archive_base"] = READ.json_object(state["archive_base"], "run.archive_base")
     if "documents" in state:
@@ -424,18 +420,6 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["language_guidance"] = _object_of(
             state["language_guidance"], "run.language_guidance", lambda value, path: READ.string(value, path)
         )
-
-
-def _read_reads(state: dict[str, Any], read: RunState, identities: set[str]) -> None:
-    """Add to `read` the read counts, the marks of attempts set aside, and the source reads check recorded, each once
-    it is there: a run prepared before reads were counted has none of them, and one no check set aside or held has no
-    marks or source reads."""
-    if "reads" in state:
-        read["reads"] = _by_role(state["reads"], "run.reads", identities, _read_count)
-    if "read_marks" in state:
-        read["read_marks"] = _by_role(state["read_marks"], "run.read_marks", identities, _set_aside_mark)
-    if "source_reads" in state:
-        read["source_reads"] = _by_role(state["source_reads"], "run.source_reads", identities, _attempt_count)
 
 
 def _read_adapter(value: object, path: str) -> dict[str, Any]:
@@ -510,36 +494,8 @@ def _by_role[T](
 
 
 def _attempt_count(value: object, path: str) -> int:
-    """A count of a role's attempts, its read log's lines, or the files it read: a whole number, never negative."""
+    """A count of a role's attempts: a whole number, never negative."""
     return READ.integer(value, path, minimum=0)
-
-
-# What a role's mark in `read_marks` must be, ending with the remedy for a run whose check wrote another.
-SET_ASIDE_MARK = (
-    "0 (a larger mark is an earlier build's, which kept that many lines of a set-aside attempt's read log for its "
-    "retry; the run cannot be read, so prepare the review again)"
-)
-
-
-def _set_aside_mark(value: object, path: str) -> int:
-    """A role's mark in `read_marks`: 0, as check writes it. A larger mark is one an earlier build wrote, which kept
-    that many lines of the set-aside attempt's read log where its retry's claim is read, so the run is refused rather
-    than a retry no guard claimed taken to have claimed the role on those lines."""
-    mark = _attempt_count(value, path)
-    if mark != 0:
-        raise READ.fail(path, SET_ASIDE_MARK, describe(value))
-    return mark
-
-
-def _read_count(value: object, path: str) -> ReadCount:
-    count = READ.json_object(value, path, required=("files", "bytes"), optional=("searches",))
-    read: ReadCount = {
-        "files": READ.integer(count["files"], f"{path}.files", minimum=0),
-        "bytes": READ.integer(count["bytes"], f"{path}.bytes", minimum=0),
-    }
-    if "searches" in count:
-        read["searches"] = READ.integer(count["searches"], f"{path}.searches", minimum=0)
-    return read
 
 
 def _document_places(value: object, path: str) -> list[str]:

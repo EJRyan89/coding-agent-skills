@@ -86,7 +86,6 @@ from review_dispatch import (
     check_run,
     checked_results,
     count_reads,
-    counted_aside,
     dispatch_copilot,
     guard_errors,
     guard_runs,
@@ -153,7 +152,6 @@ from review_run import (
     EXPECTED_ERRORS,
     MAX_RETRIES,
     RECORDED_FILE,
-    RUN_FILE,
     RUN_SCHEMA_VERSION,
     SOURCE_REPOSITORY,
     PipelineError,
@@ -1034,8 +1032,6 @@ def _prepare_run(
             "source_repository": str(repository_path) if lazy and repository_path is not None else None,
             # The snapshot's stamp, taken before anything untrusted ran, for the Copilot CLI host; None otherwise.
             "snapshot_stamp": stamp,
-            # Each role's distinct snapshot files read and their bytes, as check reduces the guard's read log.
-            "reads": {},
             "notes": notes,
             "patches": patches,
             "scope": scope_record,
@@ -1104,11 +1100,8 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     if errors:
         raise PipelineError("Reviewer results are invalid: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
     seconds = reviewer_seconds(state, results)
-    if counted := count_reads(run, state, [role["id"] for role in state["roles"]]):  # any log check did not reach
-        # moved off where a count reads them until run.json records them, and removed once it does: a finalize
-        # stopped before then counts them again, and one it cannot remove is never counted twice
-        with counted_aside(counted):
-            atomic_write_json(run / RUN_FILE, state)
+    # Every attempt's read log, as it stands now: nothing is recorded, so a finalize stopped part way counts the same.
+    reads = count_reads(run, state)
     request_path = Path(state["request_path"])
     result_path = Path(state["result_path"])
     if state["kind"] != "entrypoint":
@@ -1144,7 +1137,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         models=models,
         efforts=started_efforts(state),
         own_summaries=summaries,
-        reads=state.get("reads"),  # absent from runs prepared before reads were counted
+        reads=reads,
     )
     config = load_config(Path(state["config_path"]))
     canary_root = (

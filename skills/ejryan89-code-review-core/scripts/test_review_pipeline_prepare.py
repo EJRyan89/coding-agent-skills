@@ -1214,7 +1214,7 @@ WHOLE_SNAPSHOT = {**SNAPSHOT, "source": "checkout", "files": 11, "bytes": 1780}
 def state(run: str = "<root>/run", **changes: Any) -> dict[str, Any]:
     """run.json of a generic initial review of the fixture pull request; `changes` replaces entries."""
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "selector": SELECTOR,
         "mode": "initial",
         "canary": False,
@@ -1234,7 +1234,6 @@ def state(run: str = "<root>/run", **changes: Any) -> dict[str, Any]:
         "snapshot": SNAPSHOT,
         "source_repository": "<root>/checkout",
         "snapshot_stamp": None,
-        "reads": {},
         "notes": [LINK_NOTE],
         "patches": PATCHES,
         "scope": None,

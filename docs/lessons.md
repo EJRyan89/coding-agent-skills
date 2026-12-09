@@ -553,7 +553,7 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_state_files.py::ReaderTests::test_a_journal_entry_with_any_key_of_another_type_is_malformed_never_an_error`,
   which gives every key of each journal entry the deployer writes a list, an object, and a number, and
   `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::BatchTests::test_advance_refuses_each_batch_field_of_another_kind_naming_it_with_the_state_unchanged`,
-  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::ReadLogTests::test_check_refuses_a_log_line_that_is_json_of_another_shape_by_its_line_and_counts_no_log`, and
+  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::ReadLogTests::test_counting_refuses_a_log_line_that_is_json_of_another_shape_by_its_line`, and
   `tests/malformed_input/test_malformed_input.py::test_every_function_that_calls_a_shared_reader_is_held_reached_pending_or_named_no_reader`,
   which fails a function calling a shared reader that no table holds, no held reader of its own module reaches, and
   neither the pending list nor NOT_READERS, the functions named as no reader with the reason, names, passes a helper

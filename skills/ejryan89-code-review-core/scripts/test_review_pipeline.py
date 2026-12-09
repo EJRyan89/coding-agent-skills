@@ -187,12 +187,12 @@ def archived_record(archive: Path, pull_number: int) -> ReviewRecord:
 
 
 def claim(role: Mapping[str, Any]) -> None:
-    """Start the role's read log as the reviewer guard's claim of it does, where the guard runs: a role of a Claude
-    Code run whose reviewers start as native subagents, in the run its prompt sits in."""
+    """Start the read log of the role's current attempt as the reviewer guard's claim of it does, where the guard runs:
+    a role of a Claude Code run whose reviewers start as native subagents, in the run its prompt sits in."""
     run = next(folder for folder in Path(role["prompt_file"]).parents if (folder / review_run.RUN_FILE).is_file())
     state = review_run.load_run(run)
     if state["runtime"] == "claude-code" and review_run.run_dispatch(state) == "subagents":
-        log = guard.read_log(run, role["id"])
+        log = guard.read_log(run, role["id"], state["attempts"][role["id"]])
         log.parent.mkdir(exist_ok=True)
         log.touch()
 
@@ -3371,7 +3371,8 @@ INLINE_ONLY = "is reviewed inline; work its roles with next-role"
 
 
 class ReadCountTests(PipelineFixture):
-    """check reduces the reviewer guard's read log to counts, and finalize records them; no path outlives check."""
+    """finalize reduces each attempt's read log the reviewer guard wrote to counts and records them; check counts
+    nothing, and no step moves or removes a log."""
 
     @override
     def setUp(self) -> None:
@@ -3395,27 +3396,20 @@ class ReadCountTests(PipelineFixture):
             event = {"tool_name": tool, "tool_input": tool_input, "cwd": str(self.root), "agent_id": agent}
             self.assertIsNone(guard.decide(event), folder)
 
-    def test_check_counts_each_attempt_s_distinct_files_and_finalize_records_them(self) -> None:
+    def test_finalize_counts_each_attempt_s_distinct_files_and_records_them(self) -> None:
+        # Each attempt is a reviewer of its own: what it reads counts for it, whatever an attempt set aside read, and
+        # finalize sums the attempts' counts. check records no count and leaves every log where the guard wrote it.
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
-        log = guard.read_log(run, role["id"])
-        self.assertEqual({}, review_run.load_run(run)["reads"])
         self.guarded(role, "a71dab35ebc1b97eb", "app/service.py", "app/service.py")
         self.searched(role, "a71dab35ebc1b97eb", "Glob", ".")
         self.write_role_result(role, findings=[self.finding(line=1)])  # line 1 is not an added line: one retry
         self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
-        service = (run / "source" / "app" / "service.py").stat().st_size
-        self.assertEqual(
-            {role["id"]: {"files": 1, "bytes": service, "searches": 1}},
-            review_run.load_run(run)["reads"],
-            "check counts the log of a role it sets aside, so its retry's log is its own",
-        )
-        self.assertFalse(log.exists())
-        # Before its rerun's claim no log is there, so a fetch then is not counted.
-        review_source.source_file(run, role["id"], "review/rules.md")
-        self.assertFalse(log.exists(), "only a claim makes a log")
-        # The rerun is a fresh reviewer of the same role: what it reads counts for it, whatever the attempt set aside
-        # read. It fetches review/rules.md, which the lazy snapshot did not hold, and reads it.
+        self.assertNotIn("reads", json.loads((run / review_run.RUN_FILE).read_text(encoding="utf-8")))
+        self.assertTrue(guard.claimed(run, role["id"], 0), "check leaves the set-aside attempt's log where it was")
+        self.assertFalse(guard.claimed(run, role["id"], 1), "only the retry's claim starts its log")
+        # A fetch counts nothing itself: the retry fetches review/rules.md, which the lazy snapshot did not hold, and
+        # the Read of the path it prints is what counts.
         retry = self.current(ready)  # the rerun reads the retry's own prompt
         self.guarded(retry, "a73176509870d6114")
         self.assertEqual(
@@ -3426,7 +3420,7 @@ class ReadCountTests(PipelineFixture):
         self.searched(retry, "a73176509870d6114", "Grep", ".", "app")  # every search counts, each attempt's too
         # Paths that name no file of the snapshot count for nothing, and a line that is not JSON is passed over; a line
         # that is JSON of another shape is refused, as test_review_guard.py's read log tests hold.
-        with log.open("a", encoding="utf-8") as stream:
+        with guard.read_log(run, role["id"], 1).open("a", encoding="utf-8") as stream:
             stream.write('"../run.json"\n"app/missing.py"\nnot json\n')
         sizes = [
             (run / "source" / path).stat().st_size for path in ("app/service.py", "app/service.py", "review/rules.md")
@@ -3434,9 +3428,9 @@ class ReadCountTests(PipelineFixture):
         self.write_role_result(retry, findings=[self.finding()])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertEqual(
-            {role["id"]: {"files": 3, "bytes": sum(sizes), "searches": 3}}, review_run.load_run(run)["reads"]
+            {role["id"]: {"files": 3, "bytes": sum(sizes), "searches": 3}},
+            review_dispatch.count_reads(run, review_run.load_run(run)),
         )
-        self.assertFalse(log.exists(), "check keeps counts, never the paths")
 
         rp.finalize(run)
         [reviewer] = archived_record(self.archive, 12)["review"]["reviewers"]
@@ -3450,12 +3444,29 @@ class ReadCountTests(PipelineFixture):
         run, role = Path(ready["run"]), ready["roles"][0]
         self.assertTrue((run / "source" / "source-snapshot.json").is_file())
         self.guarded(role, "a71dab35ebc1b97eb", "source-snapshot.json", "app/service.py")
-        with guard.read_log(run, role["id"]).open("a", encoding="utf-8") as stream:
+        with guard.read_log(run, role["id"], 0).open("a", encoding="utf-8") as stream:
             stream.write('"./source-snapshot.json"\n"SOURCE-SNAPSHOT.JSON"\n')
         self.write_role_result(role, findings=[self.finding()])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         size = (run / "source" / "app" / "service.py").stat().st_size
-        self.assertEqual({role["id"]: {"files": 1, "bytes": size, "searches": 0}}, review_run.load_run(run)["reads"])
+        self.assertEqual(
+            {role["id"]: {"files": 1, "bytes": size, "searches": 0}},
+            review_dispatch.count_reads(run, review_run.load_run(run)),
+        )
+
+    def test_a_read_the_accepted_reviewer_makes_after_check_is_counted_at_finalize(self) -> None:
+        # The log of the attempt check accepted is still where the guard writes, so what its reviewer reads before it
+        # stops counts, as the logs stand when finalize runs.
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.guarded(role, "a71dab35ebc1b97eb")
+        self.write_role_result(role, findings=[self.finding()])
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.guarded(role, "a71dab35ebc1b97eb", "app/service.py")
+        size = (run / "source" / "app" / "service.py").stat().st_size
+        rp.finalize(run)
+        [reviewer] = archived_record(self.archive, 12)["review"]["reviewers"]
+        self.assertEqual((1, size, 0), (reviewer["files_read"], reviewer["bytes_read"], reviewer["searches"]))
 
     def test_finalize_counts_a_log_check_did_not_reach(self) -> None:
         self.configure(self.repository_reviewer("review/specialists.json"))
@@ -3472,7 +3483,7 @@ class ReadCountTests(PipelineFixture):
         idle_counts = reviewers[idle["id"]]
         self.assertEqual((0, 0, 0), (idle_counts["files_read"], idle_counts["bytes_read"], idle_counts["searches"]))
 
-    def test_a_finalize_stopped_before_it_records_the_counts_keeps_each_log_for_the_next(self) -> None:
+    def test_a_finalize_stopped_after_it_counts_counts_the_same_when_run_again(self) -> None:
         self.configure(self.repository_reviewer("review/specialists.json"))
         ready = self.prepare()
         run = Path(ready["run"])
@@ -3481,9 +3492,16 @@ class ReadCountTests(PipelineFixture):
         self.guarded(idle, "a73176509870d6114")
         for role in ready["roles"]:
             self.write_role_result(role, findings=[self.finding()] if role is reader else [], claimed=False)
-        with mock.patch.object(rp, "atomic_write_json", side_effect=OSError("stopped")), self.assertRaises(OSError):
-            rp.finalize(run)  # no check in between, so finalize counts each log and writes run.json first
-        self.assertTrue(all(guard.claimed(run, role["id"]) for role in ready["roles"]), "no log was removed")
+        summaries = review_reporting.reviewer_summaries
+
+        def stopped(*arguments: Any, **options: Any) -> Any:
+            summaries(*arguments, **options)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(rp, "reviewer_summaries", stopped), self.assertRaises(KeyboardInterrupt):
+            rp.finalize(run)  # no check in between, stopped once it has counted every log
+        self.assertTrue(all(guard.claimed(run, role["id"], 0) for role in ready["roles"]), "every log is left")
+        self.assertEqual([], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
         rp.finalize(run)
         reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
         self.assertEqual((1, 0), (reviewers[reader["id"]]["files_read"], reviewers[idle["id"]]["files_read"]))
@@ -3549,9 +3567,9 @@ UNGUARDED_CAUSES = {
 
 
 class GuardClaimTests(PipelineFixture):
-    """On Claude Code, check and finalize take a native subagent's result only once the reviewer guard claimed its
-    role: its read log, or the role's entry in run.json's reads once check counted the log of an attempt it accepted,
-    which holds only until check sets the role aside."""
+    """On Claude Code, check and finalize take a native subagent's result only once the reviewer guard claimed the
+    role's current attempt: that attempt's read log, which no step moves or removes but the one that removes the run,
+    so an attempt's log never stands for another attempt's claim."""
 
     @override
     def setUp(self) -> None:
@@ -3560,7 +3578,7 @@ class GuardClaimTests(PipelineFixture):
         claims.start()
         self.addCleanup(claims.stop)
 
-    def test_a_role_the_guard_claimed_passes_check_and_its_counted_claim_holds_for_finalize(self) -> None:
+    def test_a_role_the_guard_claimed_passes_check_and_its_claim_holds_for_finalize(self) -> None:
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         self.assertEqual(("claude-code", "subagents"), (ready["runtime"], ready["dispatch"]))
@@ -3573,8 +3591,7 @@ class GuardClaimTests(PipelineFixture):
         self.assertIsNone(guard.decide(event), "the guard claims the role at its prompt")
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
-        self.assertFalse(guard.read_log(run, role["id"]).exists(), "check counted the log and removed it")
-        self.assertEqual({role["id"]: {"files": 0, "bytes": 0, "searches": 0}}, review_run.load_run(run)["reads"])
+        self.assertTrue(guard.claimed(run, role["id"], 0), "check leaves the log where the guard wrote it")
         self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
         self.assertEqual(1, len(list_versions(pull_directory(self.archive, REPOSITORY, 12))))
 
@@ -3599,8 +3616,8 @@ class GuardClaimTests(PipelineFixture):
         self.write_role_result(retry, findings=[self.finding()], claimed=False)
         code, out, _ = self.run_main("check", "--run", str(run))
         self.assertEqual((1, f"FAILED {SELECTOR} {role['id']} {UNGUARDED}\n"), (code, out))
-        state = review_run.load_run(run)
-        self.assertEqual(({role["id"]: 1}, {}), (state["attempts"], state["reads"]))
+        self.assertEqual({role["id"]: 1}, review_run.load_run(run)["attempts"])
+        self.assertEqual([], sorted((run / "work").glob("reads-*")), "no guard ran, so no attempt has a log")
         self.assertEqual([], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
 
     def test_the_refusal_names_each_cause_of_an_unclaimed_role(self) -> None:
@@ -3624,19 +3641,18 @@ class GuardClaimTests(PipelineFixture):
         with self.assertRaises(review_run.PipelineError) as raised:
             rp.finalize(run)  # no check in between
         self.assertEqual(f"Reviewer results are invalid: {unclaimed['id']}: {UNGUARDED}", str(raised.exception))
-        self.assertTrue(guard.read_log(run, claimed["id"]).is_file(), "nothing was counted")
+        self.assertTrue(guard.read_log(run, claimed["id"], 0).is_file(), "nothing is moved or removed")
         self.assertEqual([], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
 
-    def test_a_run_that_recorded_no_reads_or_dispatch_still_refuses_a_role_with_no_log(self) -> None:
-        # The evidence of a claim never existed: a run prepared before reads or the dispatch were recorded, and no log.
+    def test_a_run_that_recorded_no_dispatch_still_refuses_a_role_with_no_log(self) -> None:
+        # The evidence of a claim never existed: a run prepared before the dispatch was recorded, and no log.
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         state = review_run.load_run(run)
-        state.pop("reads", None)
         state.pop("dispatch", None)
-        self.assertFalse(guard.claimed(run, role["id"]))
+        self.assertFalse(guard.claimed(run, role["id"], 0))
         self.assertEqual({role["id"]: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [role["id"]]))
-        self.assertFalse(review_dispatch.count_reads(run, state, [role["id"]]), "nothing was there to count")
+        self.assertEqual({}, review_dispatch.count_reads(run, state), "nothing was there to count")
 
     def claim_by_guard(self, role: dict[str, Any], agent: str, *paths: str) -> None:
         """A guarded reviewer of `role`: the guard claims it at its prompt, then logs each snapshot path it reads."""
@@ -3645,20 +3661,19 @@ class GuardClaimTests(PipelineFixture):
             event = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": str(self.root), "agent_id": agent}
             self.assertIsNone(guard.decide(event), path)
 
-    def test_an_unclaimed_retry_of_a_role_check_counted_is_refused(self) -> None:
-        # check accepted and counted the role, so its log is gone; a later set-aside and a retry no guard
-        # claimed must not pass on the earlier attempt's count.
+    def test_an_unclaimed_retry_of_a_role_check_accepted_is_refused(self) -> None:
+        # check accepted the claimed attempt, and its log stays; a later set-aside and a retry no guard claimed must
+        # not pass on the earlier attempt's log.
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         self.claim_by_guard(role, "a71dab35ebc1b97eb", "app/service.py")
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
-        self.assertIn(role["id"], review_run.load_run(run)["reads"])
         self.write_role_result(role, findings=[self.finding(line=1)], claimed=False)  # line 1 is not an added line
         code, out, _ = self.run_main("check", "--run", str(run))
         self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {role['id']} ")), out)
         self.assertNotIn(UNGUARDED, out, "the accepted attempt was claimed; it is set aside for its finding")
-        self.assertEqual({role["id"]: 0}, review_run.load_run(run).get("read_marks"), "set aside since it was counted")
+        self.assertTrue(guard.claimed(run, role["id"], 0), "the accepted attempt's log stays where it was")
         retry = self.current(ready)
         self.write_role_result(retry, findings=[self.finding()], claimed=False)
         self.assertEqual(
@@ -3667,26 +3682,22 @@ class GuardClaimTests(PipelineFixture):
         self.assertEqual([], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
 
     def test_an_unclaimed_retry_of_a_claimed_attempt_set_aside_is_refused(self) -> None:
-        # The attempt set aside was claimed and never counted: its log must not stand for its retry's claim.
+        # The attempt set aside was claimed: its log, left where it was, never stands for its retry's claim.
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
-        log = guard.read_log(run, role["id"])
         self.claim_by_guard(role, "a71dab35ebc1b97eb", "app/service.py")
         self.write_role_result(role, findings=[self.finding(line=1)], claimed=False)  # line 1 is not an added line
         code, out, _ = self.run_main("check", "--run", str(run))
         self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {role['id']} ")), out)
-        self.assertFalse(log.exists(), "check counted the set-aside attempt's log and removed it")
-        size = (run / "source" / "app" / "service.py").stat().st_size
-        state = review_run.load_run(run)
-        self.assertEqual({role["id"]: {"files": 1, "bytes": size, "searches": 0}}, state["reads"])
-        self.assertEqual({role["id"]: 0}, state.get("read_marks"))
+        self.assertEqual({role["id"]: 1}, review_run.load_run(run)["attempts"])
+        self.assertEqual((True, False), (guard.claimed(run, role["id"], 0), guard.claimed(run, role["id"], 1)))
         retry = self.current(ready)
         self.write_role_result(retry, findings=[self.finding()], claimed=False)
         self.assertEqual(
             (1, f"FAILED {SELECTOR} {role['id']} {UNGUARDED}\n", ""), self.run_main("check", "--run", str(run))
         )
 
-    def test_a_retry_its_guard_claimed_is_accepted_and_its_mark_forgotten(self) -> None:
+    def test_a_retry_its_guard_claimed_is_accepted_and_every_attempt_counted(self) -> None:
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         self.claim_by_guard(role, "a71dab35ebc1b97eb")
@@ -3696,51 +3707,59 @@ class GuardClaimTests(PipelineFixture):
         self.claim_by_guard(retry, "a73176509870d6114", "app/service.py")
         self.write_role_result(retry, findings=[self.finding()], claimed=False)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
-        state = review_run.load_run(run)
-        self.assertEqual({}, state.get("read_marks"), "the check that counts the retry's log forgets its mark")
-        self.assertEqual(1, state["reads"][role["id"]]["files"])
-        # A later check, as after another role's retry, finds the accepted role's log gone and its count held.
+        # A later check, as after another role's retry, judges the same log again.
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+        [reviewer] = archived_record(self.archive, 12)["review"]["reviewers"]
+        self.assertEqual(1, reviewer["files_read"], "the set-aside attempt read nothing, its retry one file")
 
-    def test_a_read_by_the_reviewer_set_aside_makes_no_log_for_its_retry(self) -> None:
-        # Between check removing the set-aside attempt's log and naming the retry's prompt in run.json, that reviewer
-        # is still allowed its reads; none may make the log again, which would stand for the retry's claim.
+    def test_a_reviewer_check_set_aside_is_denied_and_writes_nothing_to_its_retry_s_log(self) -> None:
+        # Once run.json names the retry's attempt, every call of the reviewer check set aside is denied, so none of its
+        # reads lands in a log, and only the retry's own claim starts the retry's.
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
-        log = guard.read_log(run, role["id"])
         self.claim_by_guard(role, "a71dab35ebc1b97eb")
-        log.unlink()  # as check leaves it once it counted the log, before run.json names the retry's prompt
-        self.claim_by_guard(role, "a71dab35ebc1b97eb", "app/service.py")  # its claim holds: no first read again
-        self.assertFalse(log.exists(), "a read appends only to a log a claim made")
+        self.write_role_result(role, findings=[self.finding(line=1)], claimed=False)  # line 1 is not an added line
+        self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
+        source = Path(role["prompt_file"]).parents[1] / "source" / "app" / "service.py"
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": str(source)},
+            "cwd": str(self.root),
+            "agent_id": "a71dab35ebc1b97eb",
+        }
+        self.assertIn("set this reviewer's role aside", guard.decide(event) or "")
+        self.assertEqual("", guard.read_log(run, role["id"], 0).read_text(encoding="utf-8"))
+        self.assertFalse(guard.claimed(run, role["id"], 1))
+        state = review_run.load_run(run)
+        self.assertEqual({role["id"]: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [role["id"]]))
 
-    def test_unguarded_roles_exempts_a_counted_role_only_until_check_sets_it_aside(self) -> None:
+    def test_unguarded_roles_judges_the_current_attempt_s_log_alone(self) -> None:
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         identity = role["id"]
-        counted = {identity: {"files": 1, "bytes": 1, "searches": 0}}
         state = review_run.load_run(run)
-        state["reads"] = counted  # type: ignore[typeddict-item]  # the counts check recorded
-        self.assertEqual({}, review_dispatch.unguarded_roles(run, state, [identity]), "counted, its log removed")
-        state["read_marks"] = {identity: 0}
-        self.assertEqual({identity: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [identity]), "set aside")
+        self.assertEqual({identity: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [identity]), "no claim")
         claim(role)
-        self.assertEqual({}, review_dispatch.unguarded_roles(run, state, [identity]), "its retry's claim")
-        guard.read_log(run, identity).unlink()
-        guard.read_log(run, identity).mkdir()
+        self.assertEqual({}, review_dispatch.unguarded_roles(run, state, [identity]), "its attempt's claim")
+        state["attempts"] = {identity: 1}
+        self.assertEqual(
+            {identity: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [identity]), "an earlier attempt's"
+        )
+        guard.read_log(run, identity, 1).mkdir()
         self.assertEqual(
             {identity: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [identity]), "a folder is no claim"
         )
-        state.pop("reads")
-        self.assertEqual({identity: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [identity]), "no counts")
+        guard.read_log(run, identity, 1).rmdir()
+        guard.read_log(run, identity, 1).touch()
+        self.assertEqual({}, review_dispatch.unguarded_roles(run, state, [identity]), "the retry's own claim")
 
     def test_a_reviewer_no_guard_holds_needs_no_claim_for_a_retry_either(self) -> None:
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
         identity = role["id"]
         state = review_run.load_run(run)
-        state["reads"] = {identity: {"files": 1, "bytes": 1, "searches": 0}}
-        state["read_marks"] = {identity: 0}
+        state["attempts"] = {identity: 1}
         for runtime, dispatch in (("codex", "subagents"), ("copilot-cli", "copilot-host"), ("claude-code", "inline")):
             with self.subTest(runtime=runtime, dispatch=dispatch):
                 state["runtime"], state["dispatch"] = runtime, dispatch  # type: ignore[typeddict-item]  # each runtime and dispatch no guard holds
@@ -3752,9 +3771,9 @@ class GuardClaimTests(PipelineFixture):
         run, role = Path(ready["run"]), ready["roles"][0]
         self.write_role_result(role, findings=[self.finding(line=1)], claimed=False)  # line 1 is not an added line
         self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
-        self.assertNotIn("read_marks", review_run.load_run(run), "no guard holds the run, so nothing is marked")
         self.write_role_result(self.current(ready), findings=[self.finding()], claimed=False)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.assertEqual([], sorted((run / "work").glob("reads-*")), "no guard holds the run, so no log is made")
 
     def prepare_claimed_pair(self) -> tuple[Path, dict[str, Any], dict[str, Any]]:
         """A run of two roles the guard claimed, each reading one snapshot file: the first's result passes check, and
@@ -3770,170 +3789,179 @@ class GuardClaimTests(PipelineFixture):
 
     def assert_judged_once(self, run: Path, accepted: dict[str, Any], aside: dict[str, Any]) -> None:
         """The check after `prepare_claimed_pair`: the first role passes on its claim and the second is retried for
-        its result alone, each counted once for the file it read, and no log stays where a claim is read."""
+        its result alone, and each attempt's log is where the guard wrote it, counted once for the file it read."""
         code, out, _ = self.run_main("check", "--run", str(run))
         self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {aside['id']} ")), out)
         self.assertNotIn(UNGUARDED, out, "both roles were claimed")
-        size = (run / "source" / "app" / "service.py").stat().st_size
         state = review_run.load_run(run)
-        count = {"files": 1, "bytes": size, "searches": 0}
-        self.assertEqual({accepted["id"]: count, aside["id"]: count}, state["reads"])
+        self.assertEqual({accepted["id"]: 0, aside["id"]: 1}, state["attempts"])
         self.assertEqual(
-            ({aside["id"]: 0}, {accepted["id"]: 0, aside["id"]: 1}), (state["read_marks"], state["attempts"])
+            sorted(guard.read_log(run, role["id"], 0) for role in (accepted, aside)),
+            sorted((run / "work").glob("reads-*")),
+            "each claimed attempt's log, and no other",
         )
-        for role in (accepted, aside):
-            self.assertFalse(guard.claimed(run, role["id"]), "check removed the log once run.json recorded it")
-        self.assertEqual([], sorted((run / "work").glob("reads-*")), "no log of an attempt is left behind")
+        size = (run / "source" / "app" / "service.py").stat().st_size
+        count = {"files": 1, "bytes": size, "searches": 0}
+        self.assertEqual({accepted["id"]: count, aside["id"]: count}, review_dispatch.count_reads(run, state))
 
-    def test_a_check_stopped_before_it_moves_a_log_judges_each_claimed_role_again(self) -> None:
+    def test_a_check_stopped_before_it_records_leaves_every_log_and_judges_the_same_again(self) -> None:
+        # Stopped after it judged each role and moved the refused result aside, before run.json names the retry: no
+        # log was moved, so there is nothing to put back, and a put-back the file system refuses cannot lose a claim.
         run, accepted, aside = self.prepare_claimed_pair()
+        replace = Path.replace
+
+        def held(path: Path, target: Any) -> Path:  # every move of a log refused, as a reader holding it on Windows
+            if path.name.startswith("reads-"):
+                raise PermissionError(13, "held open", str(path))
+            return replace(path, target)
+
         with (
-            mock.patch.object(review_dispatch, "_own_retry", side_effect=OSError("stopped")),
-            self.assertRaises(OSError),
+            mock.patch.object(Path, "replace", held),
+            mock.patch.object(review_dispatch, "atomic_write_json", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
         ):
             review_dispatch.check_run(run)
-        self.assertTrue(all(guard.claimed(run, role["id"]) for role in (accepted, aside)), "no log was removed")
+        self.assertTrue(all(guard.claimed(run, role["id"], 0) for role in (accepted, aside)), "no log was moved")
+        self.assertEqual({accepted["id"]: 0, aside["id"]: 0}, review_run.load_run(run)["attempts"])
         self.assert_judged_once(run, accepted, aside)
 
-    def test_a_check_stopped_before_it_records_puts_back_the_log_it_moved_aside(self) -> None:
+    def test_a_log_held_open_changes_nothing_check_judges_or_finalize_counts(self) -> None:
+        # A reader holding a log open on Windows refuses its move and its removal; no step moves or removes a log, so
+        # check and finalize run as they would, and each attempt's reads are counted once, through a finalize stopped
+        # once it counted and run again.
         run, accepted, aside = self.prepare_claimed_pair()
-        with (
-            mock.patch.object(review_dispatch, "atomic_write_json", side_effect=OSError("stopped")),
-            self.assertRaises(OSError),
-        ):
-            review_dispatch.check_run(run)
-        self.assertTrue(guard.claimed(run, accepted["id"]), "an accepted role's log stays until run.json records it")
-        self.assertFalse(guard.claimed(run, aside["id"]), "the set-aside attempt's log left where a claim is read")
-        self.assertTrue((run / "work" / f"reads-{aside['id']}.log.rejected-1").is_file())
-        self.assert_judged_once(run, accepted, aside)
+        replace, remove = Path.replace, Path.unlink
 
-    def test_a_log_check_cannot_remove_after_it_records_never_stands_for_a_retry_s_claim(self) -> None:
-        run, accepted, aside = self.prepare_claimed_pair()
+        def held_replace(path: Path, target: Any) -> Path:
+            if path.name.startswith("reads-"):
+                raise PermissionError(13, "held open", str(path))
+            return replace(path, target)
+
+        def held_unlink(path: Path, missing_ok: bool = False) -> None:
+            if path.name.startswith("reads-"):
+                raise PermissionError(13, "held open", str(path))
+            remove(path, missing_ok=missing_ok)
+
+        summaries = review_reporting.reviewer_summaries
+
+        def stopped(*arguments: Any, **options: Any) -> Any:
+            summaries(*arguments, **options)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(Path, "replace", held_replace), mock.patch.object(Path, "unlink", held_unlink):
+            self.assert_judged_once(run, accepted, aside)
+            retry = self.current({"run": str(run)}, 1)
+            self.claim_by_guard(retry, "c93fcd57a0de3d10a", "app/service.py")
+            self.write_role_result(retry, claimed=False)
+            self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+            size = (run / "source" / "app" / "service.py").stat().st_size
+            with mock.patch.object(rp, "reviewer_summaries", stopped), self.assertRaises(KeyboardInterrupt):
+                rp.finalize(run)
+            rp.finalize(run)
+        reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
+        self.assertEqual(
+            {accepted["id"]: (1, size), aside["id"]: (2, 2 * size)},
+            {identity: (item["files_read"], item["bytes_read"]) for identity, item in reviewers.items()},
+            "the accepted role's one read, and the read of each attempt at the retried role",
+        )
+
+    def test_an_unclaimed_retry_is_refused_whatever_a_held_open_log_refuses(self) -> None:
+        run, _, aside = self.prepare_claimed_pair()
         remove = Path.unlink
 
-        def held(path: Path, missing_ok: bool = False) -> None:  # a log a reviewer's write holds open on Windows
+        def held(path: Path, missing_ok: bool = False) -> None:
             if path.name.startswith("reads-"):
                 raise PermissionError(13, "held open", str(path))
             remove(path, missing_ok=missing_ok)
 
         with mock.patch.object(Path, "unlink", held):
             code, out, _ = self.run_main("check", "--run", str(run))
-        self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {aside['id']} ")), out)
-        for role in (accepted, aside):
-            self.assertFalse(guard.claimed(run, role["id"]), "a log check recorded left where a claim is read")
-        left = guard.read_log(run, accepted["id"])
-        self.assertTrue(left.with_name(f"{left.name}.counted").is_file(), "the accepted role's log was not removed")
-        retry = self.current({"run": str(run)}, 1)
-        self.write_role_result(retry, claimed=False)
-        code, out, _ = self.run_main("check", "--run", str(run))
-        self.assertEqual((1, f"FAILED {SELECTOR} {aside['id']} {UNGUARDED}\n"), (code, out))
-        self.assertEqual([], sorted((run / "work").glob("reads-*")), "the next check removed what was left")
-        size = (run / "source" / "app" / "service.py").stat().st_size
-        self.assertEqual(
-            {"files": 1, "bytes": size, "searches": 0},
-            review_run.load_run(run)["reads"][accepted["id"]],
-            "a log check could not remove once it recorded its count is never counted again",
-        )
-
-    def test_a_log_check_cannot_remove_after_it_records_is_counted_once_through_finalize(self) -> None:
-        run, accepted, aside = self.prepare_claimed_pair()
-        remove = Path.unlink
-
-        def held(path: Path, missing_ok: bool = False) -> None:  # the accepted role's log, held open on Windows
-            if path.name.startswith(f"reads-{accepted['id']}.log"):
-                raise PermissionError(13, "held open", str(path))
-            remove(path, missing_ok=missing_ok)
-
-        with mock.patch.object(Path, "unlink", held):
+            self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {aside['id']} ")), out)
+            self.write_role_result(self.current({"run": str(run)}, 1), claimed=False)
             code, out, _ = self.run_main("check", "--run", str(run))
-        self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {aside['id']} ")), out)
-        retry = self.current({"run": str(run)}, 1)
-        self.claim_by_guard(retry, "c93fcd57a0de3d10a", "app/service.py")
-        self.write_role_result(retry, claimed=False)
-        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
-        size = (run / "source" / "app" / "service.py").stat().st_size
-        rp.finalize(run)
-        reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
-        self.assertEqual(
-            (1, size),
-            (reviewers[accepted["id"]]["files_read"], reviewers[accepted["id"]]["bytes_read"]),
-            "the log check could not remove is counted once",
-        )
-
-    def test_a_counted_log_check_cannot_move_stops_it_before_it_records(self) -> None:
-        run, accepted, aside = self.prepare_claimed_pair()
-        move = Path.replace
-
-        def held(path: Path, target: Path) -> Path:  # the accepted role's log, held open on Windows
-            if path.name == f"reads-{accepted['id']}.log":
-                raise PermissionError(13, "held open", str(path))
-            return move(path, target)
-
-        with mock.patch.object(Path, "replace", held), self.assertRaises(PermissionError):
-            review_dispatch.check_run(run)
-        self.assertTrue(all(guard.claimed(run, role["id"]) for role in (accepted, aside)), "no log was moved")
-        self.assertNotIn(accepted["id"], review_run.load_run(run)["reads"], "run.json records no count")
-        self.assert_judged_once(run, accepted, aside)
+        self.assertEqual((1, f"FAILED {SELECTOR} {aside['id']} {UNGUARDED}\n"), (code, out))
 
     def test_a_claim_made_while_check_sets_its_role_aside_never_stands_for_the_retry_s(self) -> None:
-        run, _, aside = self.prepare_claimed_pair()
-        record = atomic_write_json
+        # A fresh reviewer reads the set-aside attempt's prompt while check records the retry: either its guard read
+        # run.json, and made its claim, before check's write, or it read run.json before the write and made the claim
+        # after. Either way the claim is of the attempt it read, whose log is not the retry's, even where the file
+        # system refuses the removal of a log, as a reader holding it open on Windows does.
+        record, roles, remove = atomic_write_json, guard._roles, Path.unlink
+        for window in ("claimed before the write", "read before the write, claimed after"):
+            with self.subTest(window):
+                self.archive = self.root / f"archive {window}"
+                claims = mock.patch.object(guard, "CLAIMS", self.root / f"claims {window}")
+                claims.start()
+                self.addCleanup(claims.stop)
+                run, _, aside = self.prepare_claimed_pair()
 
-        def claimed_meanwhile(path: Path, value: Any) -> None:  # a fresh reviewer claims the attempt being set aside
-            if path.name == review_run.RUN_FILE:
-                self.claim_by_guard(aside, "c93fcd57a0de3d10a")
-            record(path, value)
+                def held(path: Path, missing_ok: bool = False) -> None:
+                    if path.name.startswith("reads-"):
+                        raise PermissionError(13, "held open", str(path))
+                    remove(path, missing_ok=missing_ok)
 
-        with mock.patch.object(review_dispatch, "atomic_write_json", claimed_meanwhile):
-            code, out, _ = self.run_main("check", "--run", str(run))
-        self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {aside['id']} ")), out)
-        self.assertFalse(guard.claimed(run, aside["id"]), "check removed the claim made before it recorded the retry")
-        self.write_role_result(self.current({"run": str(run)}, 1), claimed=False)
-        code, out, _ = self.run_main("check", "--run", str(run))
-        self.assertEqual((1, f"FAILED {SELECTOR} {aside['id']} {UNGUARDED}\n"), (code, out))
+                def meanwhile(path: Path, value: Any, window: str = window, aside: dict[str, Any] = aside) -> None:
+                    if path.name != review_run.RUN_FILE:
+                        record(path, value)
+                    elif window == "claimed before the write":
+                        self.claim_by_guard(aside, "c93fcd57a0de3d10a")
+                        record(path, value)
+                    else:
+                        before = roles(path.parent)
+                        record(path, value)
+                        with mock.patch.object(guard, "_roles", return_value=before):
+                            self.claim_by_guard(aside, "c93fcd57a0de3d10a")
 
-    def test_check_puts_back_only_the_log_of_an_attempt_no_check_recorded_setting_aside(self) -> None:
-        # The log check moves aside is named by the attempt it sets aside, as its result is; run.json records that
-        # attempt only for a role it retries, so a moved log of a later attempt is put back only for such a role.
+                with (
+                    mock.patch.object(review_dispatch, "atomic_write_json", meanwhile),
+                    mock.patch.object(Path, "unlink", held),
+                ):
+                    code, out, _ = self.run_main("check", "--run", str(run))
+                self.assertEqual((1, True), (code, out.startswith(f"RETRY {SELECTOR} {aside['id']} ")), out)
+                self.assertFalse(guard.claimed(run, aside["id"], 1), "the claim made meanwhile is of attempt 0")
+                late = {
+                    "tool_name": "Write",
+                    "tool_input": {"file_path": str(Path(aside["result_file"]))},
+                    "cwd": str(self.root),
+                    "agent_id": "c93fcd57a0de3d10a",
+                }
+                self.assertIn("set this reviewer's role aside", guard.decide(late) or "")
+                self.write_role_result(self.current({"run": str(run)}, 1), claimed=False)
+                code, out, _ = self.run_main("check", "--run", str(run))
+                self.assertEqual((1, f"FAILED {SELECTOR} {aside['id']} {UNGUARDED}\n"), (code, out))
+
+    def test_a_source_file_fetch_by_a_reviewer_set_aside_is_never_counted_for_its_retry(self) -> None:
+        # The process the set-aside reviewer's source command starts cannot tell which attempt ran it, so it writes no
+        # log: the retry's log holds only what the retry's own reviewer did, and the set-aside reviewer's Read of the
+        # path the command printed is denied.
         ready = self.prepare()
         run, role = Path(ready["run"]), ready["roles"][0]
-        log, state = guard.read_log(run, role["id"]), review_run.load_run(run)
-
-        def moved(attempt: int) -> Path:
-            return log.with_name(f"{log.name}.rejected-{attempt}")
-
-        cases: dict[str, tuple[int, list[Any], str, bool]] = {
-            "recorded": (1, state["roles"][0]["retries"], "", False),
-            "not recorded": (0, state["roles"][0]["retries"], "", True),
-            "beyond the retries": (1, state["roles"][0]["retries"], "", False),
-            "no retry of its own": (0, [], "", False),
-            "a claim made since": (0, state["roles"][0]["retries"], "file", True),
-            "a folder where a claim is read": (0, state["roles"][0]["retries"], "folder", False),
+        self.claim_by_guard(role, "a71dab35ebc1b97eb")
+        self.write_role_result(role, findings=[self.finding(line=1)], claimed=False)  # line 1 is not an added line
+        self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
+        retry = self.current(ready)
+        self.claim_by_guard(retry, "a73176509870d6114")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = review_source.main(
+                ["source-file", "--run", str(run), "--role", role["id"], "--path=review/rules.md"]
+            )
+        fetched = run / "source" / "review" / "rules.md"
+        self.assertEqual((0, f"SOURCE_FILE {fetched}\n"), (code, out.getvalue()))
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": str(fetched)},
+            "cwd": str(self.root),
+            "agent_id": "a71dab35ebc1b97eb",
         }
-        for name, (attempts, retries, standing, restored) in cases.items():
-            with self.subTest(name):
-                attempt = attempts + 1 if name != "recorded" else 1
-                judged: Any = {**state, "attempts": {role["id"]: attempts}}
-                judged["roles"] = [{**state["roles"][0], "retries": retries}]
-                moved(attempt).write_text(json.dumps("app/service.py") + "\n", encoding="utf-8")
-                if standing == "file":
-                    log.write_text(json.dumps("README.md") + "\n", encoding="utf-8")
-                elif standing == "folder":
-                    log.mkdir()
-                review_dispatch._restore_set_aside_logs(run, judged)
-                if restored:
-                    lines = log.read_text(encoding="utf-8").splitlines()
-                    self.assertEqual(
-                        [*([json.dumps("README.md")] if standing else []), json.dumps("app/service.py")], lines
-                    )
-                    self.assertFalse(moved(attempt).exists())
-                    log.unlink()
-                elif standing == "folder":
-                    self.assertTrue(log.is_dir() and moved(attempt).is_file(), "no claim is made where a folder is")
-                    log.rmdir()
-                    moved(attempt).unlink()
-                else:
-                    self.assertFalse(log.exists() or moved(attempt).exists(), "a log run.json records is removed")
+        self.assertIn("set this reviewer's role aside", guard.decide(event) or "")
+        self.assertEqual(
+            ("", ""), tuple(guard.read_log(run, role["id"], attempt).read_text(encoding="utf-8") for attempt in (0, 1))
+        )
+        self.assertEqual(
+            {role["id"]: {"files": 0, "bytes": 0, "searches": 0}},
+            review_dispatch.count_reads(run, review_run.load_run(run)),
+        )
 
     def test_a_codex_subagent_runs_no_guard_and_needs_no_claim(self) -> None:
         # The Copilot CLI host, which runs no guard either, passes check with no claim in
@@ -4052,8 +4080,8 @@ class SourceReadHoldTests(PipelineFixture):
         self.read(held, "a71dab35ebc1b97eb", "app/service.py")
         self.results(held, generic)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
-        self.assertFalse(guard.read_log(run, held["id"]).exists(), "check counted the log and removed it")
-        # Another check, as after another role's retry, finds no log: the source read it recorded holds.
+        self.assertTrue(guard.claimed(run, held["id"], 0), "check leaves the log where the guard wrote it")
+        # Another check, as after another role's retry, reads the same log, so the source read holds.
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
         reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
@@ -4080,22 +4108,16 @@ class SourceReadHoldTests(PipelineFixture):
         self.search(held, "a71dab35ebc1b97eb")
         self.results(held, generic)
         self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
-        state = review_run.load_run(run)
-        self.assertEqual(
-            {held["id"]: 0}, state.get("read_marks"), "its log is counted and gone; the retry's is its own"
-        )
-        self.assertEqual({"files": 0, "bytes": 0, "searches": 1}, state["reads"][held["id"]], "its search, counted")
-        self.assertFalse(guard.read_log(run, held["id"]).exists())
+        self.assertEqual(1, review_run.load_run(run)["attempts"][held["id"]], "the retry is an attempt of its own")
         retry = self.current(self.ready)
         self.read(retry, "a73176509870d6114", "app/service.py")
         self.write_role_result(retry, findings=[self.finding()])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
-        self.assertEqual(
-            {}, review_run.load_run(run).get("read_marks"), "the check that counts the log forgets its mark"
-        )
         size = (run / "source" / "app" / "service.py").stat().st_size
-        counts = review_run.load_run(run)["reads"][held["id"]]
-        self.assertEqual({"files": 1, "bytes": size, "searches": 1}, counts, "files_read still counts reruns")
+        self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+        reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
+        counts = tuple(reviewers[held["id"]][key] for key in ("files_read", "bytes_read", "searches"))
+        self.assertEqual((1, size, 1), counts, "files_read still counts reruns, and the search of the set-aside one")
 
     def test_finalize_refuses_a_held_role_that_read_no_source_file_with_nothing_recorded(self) -> None:
         run, held, generic = self.held()
@@ -4112,20 +4134,21 @@ class SourceReadHoldTests(PipelineFixture):
         self.assertTrue(planned["reads_source"], "the plan carries the manifest's hold")
         self.assertTrue((run / "source" / "app" / "service.py").is_file(), "the snapshot holds the changed file")
         held = [planned]
-        log = guard.read_log(run, identity)
         refused = {identity: UNREAD_SOURCE}
 
-        def judged(lines: Sequence[str] | None, **recorded: Any) -> dict[str, str]:
+        def judged(lines: Sequence[str] | None, *, attempt: int = 0) -> dict[str, str]:
+            log = guard.read_log(run, identity, attempt)
             if log.is_file():
                 log.unlink()
             if lines is not None:
                 log.parent.mkdir(exist_ok=True)
                 log.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
             state = review_run.load_run(run)
-            state.update(recorded)  # type: ignore[typeddict-item]  # the fields a check that set it aside records
+            state["attempts"] = {**state["attempts"], identity: attempt}
             return review_dispatch.unread_source_roles(run, state, held, [identity])
 
-        self.assertEqual(refused, judged(None), "no log, and no source read a check recorded")
+        log = guard.read_log(run, identity, 0)
+        self.assertEqual(refused, judged(None), "no log")
         log.parent.mkdir(exist_ok=True)
         log.mkdir()
         self.assertEqual(refused, judged(None), "a folder where the log should be is no log")
@@ -4133,11 +4156,10 @@ class SourceReadHoldTests(PipelineFixture):
         self.assertEqual(refused, judged([]), "a claim that read nothing")
         nothing = ['"../run.json"', '"source-snapshot.json"', '"app/missing.py"', '{"search": "Grep"}', "not json"]
         self.assertEqual(refused, judged(nothing), "paths that name no file of the snapshot, a search, and junk")
-        self.assertEqual(refused, judged(None, source_reads={identity: 0}), "a recorded attempt that read nothing")
-        self.assertEqual({}, judged(['"app/service.py"'], read_marks={identity: 0}), "this attempt read it")
-        self.assertEqual({}, judged(None, source_reads={identity: 1}), "the source read check recorded holds")
+        self.assertEqual({}, judged(['"app/service.py"']), "this attempt read it")
+        self.assertEqual(refused, judged(None, attempt=1), "an earlier attempt's read is not the retry's")
         held = [{**planned, "files": []}]
-        self.assertEqual(refused, judged(None), "a role that names no file is not one the snapshot leaves out")
+        self.assertEqual(refused, judged([]), "a role that names no file is not one the snapshot leaves out")
         held = [planned]
         log.write_text('"app/service.py"\n', encoding="utf-8")
         state = review_run.load_run(run)
@@ -4159,17 +4181,15 @@ class SourceReadHoldTests(PipelineFixture):
         self.read(held, "a71dab35ebc1b97eb", "app/service.py")
         self.results(held, generic)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
-        # The accepted reviewer searches once more: only a claim makes a log, so none is made again.
+        # The accepted reviewer searches once more, and a second reviewer claims the accepted attempt's prompt, which
+        # is still current, and searches too: each search adds to the attempt's log, which still holds the read.
         self.search(held, "a71dab35ebc1b97eb")
-        self.assertFalse(guard.read_log(run, held["id"]).exists())
-        # A second reviewer claims the accepted attempt's prompt: its log holds only a search.
         self.read(held, "a73176509870d6114")
         self.search(held, "a73176509870d6114")
-        self.assertTrue(guard.read_log(run, held["id"]).is_file())
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
-        self.read(held, "a74e5b1c0d2f3a6b7")
-        self.search(held, "a74e5b1c0d2f3a6b7")
         self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+        reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
+        self.assertEqual((1, 2), (reviewers[held["id"]]["files_read"], reviewers[held["id"]]["searches"]))
 
     def test_a_held_role_set_aside_after_it_was_accepted_is_judged_by_its_retry_s_own_reads(self) -> None:
         run, held, generic = self.held()
@@ -4235,9 +4255,10 @@ class SourceReadHoldTests(PipelineFixture):
         )
 
     def test_a_folder_in_a_held_role_s_log_place_is_no_claim_and_check_retries_it(self) -> None:
-        # A folder where the read log goes is no log for check to count or remove, and no claim.
+        # A folder where the read log goes is no log for check or finalize to read, and no claim; the retry passes
+        # with a log of its own.
         run, held, generic = self.held()
-        log = guard.read_log(run, held["id"])
+        log = guard.read_log(run, held["id"], 0)
         log.parent.mkdir(exist_ok=True)
         log.mkdir()
         self.write_role_result(held, findings=[self.finding()], claimed=False)
@@ -4246,8 +4267,12 @@ class SourceReadHoldTests(PipelineFixture):
         retry = self.current(self.ready)
         self.assertEqual((1, f"RETRY {SELECTOR} {held['id']} {retry['prompt_file']} {UNGUARDED}"), (code, out.strip()))
         self.assertTrue(log.is_dir(), "the folder is left as it was")
-        state = review_run.load_run(run)
-        self.assertEqual(({held["id"]: 0}, False), (state.get("read_marks"), held["id"] in state["reads"]))
+        self.read(retry, "a73176509870d6114", "app/service.py")
+        self.write_role_result(retry, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
+        reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
+        self.assertEqual(1, reviewers[held["id"]]["files_read"])
 
     def test_a_role_no_manifest_holds_passes_with_no_source_read(self) -> None:
         self.configure(self.repository_reviewer("review/specialists.json"))
@@ -4380,7 +4405,7 @@ class InlineReviewTests(PipelineFixture):
         # No guard holds the session that works an inline role, so nothing counts what it reads.
         run = self.prepare_inline()
         self.work_inline(run)
-        self.assertEqual({}, review_run.load_run(run)["reads"])
+        self.assertEqual([], sorted((run / "work").glob("reads-*")))
         self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
         review = archived_record(self.archive, 12)["review"]
         self.assertEqual(
@@ -4689,20 +4714,20 @@ class UnstatableRunStateTests(unittest.TestCase):
 
     def test_each_run_state_it_cannot_stat_is_refused_naming_it(self) -> None:
         run = self.run_directory
-        log = guard.read_log(run, "csharp-review")
+        log = guard.read_log(run, "csharp-review", 0)
         log.parent.mkdir()
         log.write_text("", encoding="utf-8")
         (run / review_run.RECORDED_FILE).write_text("", encoding="utf-8")
         claim = new_claim(run, generation=0, now=0.0)
         write_outcome(run, claim, "dispatched", None)
 
-        state: Any = {"reads": {}}
+        state: Any = {"roles": [{"id": "csharp-review"}], "attempts": {"csharp-review": 0}}
 
         def host() -> object:
             return host_state(run, probe=lambda pid: ProcessStatus(False, None), now=0.0)
 
         readers: dict[str, tuple[Path, Callable[[], object]]] = {
-            "read log": (log, lambda: review_dispatch.count_reads(run, state, ["csharp-review"])),
+            "read log": (log, lambda: review_dispatch.count_reads(run, state)),
             "run folder": (run, lambda: review_dispatch.unfinalized_selector(run)),
             "recorded marker": (run / review_run.RECORDED_FILE, lambda: review_dispatch.unfinalized_selector(run)),
             # Read as not yet recorded, finalize would archive the run a second time.

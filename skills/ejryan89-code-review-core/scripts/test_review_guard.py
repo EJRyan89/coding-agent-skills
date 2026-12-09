@@ -91,7 +91,8 @@ def make_run(folder: Path, roles: list[str], *, entrypoint: bool = False) -> Pat
             for role in roles
         ]
     )
-    (folder / "run.json").write_text(json.dumps({"roles": entries}), encoding="utf-8")
+    attempts = {entry["id"]: 0 for entry in entries}
+    (folder / "run.json").write_text(json.dumps({"roles": entries, "attempts": attempts}), encoding="utf-8")
     # The snapshot holds the one file the tests read in it, so a read below it is a held path.
     write_manifest(folder / "source", source_hashes={"app/Service.cs": "b" * 64})
     return folder
@@ -141,6 +142,22 @@ class GuardFixture(unittest.TestCase):
     def claim(self, role: str = "csharp-review", run: Path | None = None, agent: str = AGENT) -> None:
         """The reviewer's first call: reading the prompt its task names, which binds it to that role."""
         self.assertIsNone(self.decide("Read", agent=agent, file_path=self.prompt(role, run)))
+
+    def set_aside(self, role: str = "csharp-review") -> tuple[str, str]:
+        """What check does to a role it sets aside, as the guard sees it: run.json names the retry's own prompt and
+        result file for the role, and its next attempt. Returns them."""
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        state["attempts"][role] += 1
+        work = self.run_directory / "work"
+        retry = {
+            "prompt_file": str(work / f"{role}.retry-1.prompt.md"),
+            "result_file": str(work / f"{role}.retry-1.result.json"),
+        }
+        for entry in state["roles"]:
+            if entry["id"] == role:
+                entry.update(retry)
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+        return retry["prompt_file"], retry["result_file"]
 
     def assert_no_claim(self, message: str = "a denied call claims nothing") -> None:
         """No claim file lies in the claims folder, which a call the guard got as far as judging made, empty and owner
@@ -253,7 +270,7 @@ class ReadTests(GuardFixture):
         self.assertEqual(claim, (self.claims / f"{AGENT}.json").read_bytes())
         logged = [
             json.loads(line)
-            for line in guard.read_log(self.run_directory, "csharp-review").read_text(encoding="utf-8").splitlines()
+            for line in guard.read_log(self.run_directory, "csharp-review", 0).read_text(encoding="utf-8").splitlines()
         ]
         self.assertEqual(
             [
@@ -360,7 +377,7 @@ class WithheldInputTests(GuardFixture):
         claim = {
             "run": str(self.run_directory),
             "role": "sql-review",
-            "prompt": self.prompt("sql-review", self.run_directory),
+            "attempt": 0,
         }
         (self.claims / f"{AGENT}.json").write_text(json.dumps(claim), encoding="utf-8")
         with self.assertRaises(guard.Denied) as caught:
@@ -522,7 +539,7 @@ class LeftOutPathTests(GuardFixture):
         ):
             with self.subTest(tool=tool, input=tool_input):
                 self.assertEqual(reason, self.decide(tool, **tool_input))
-        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review", 0).read_text("utf-8").splitlines())
 
     def test_a_fetchable_file_is_opened_in_its_own_spelling_alone(self) -> None:
         # A file a lazy snapshot fetches is a held path: a read of it spelled as the manifest spells it is allowed, and
@@ -590,7 +607,7 @@ class LeftOutPathTests(GuardFixture):
         ):
             with self.subTest(tool=tool, input=tool_input):
                 self.assert_denied(self.decide(tool, **tool_input))
-        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review", 0).read_text("utf-8").splitlines())
 
     def test_a_read_or_search_naming_a_left_out_path_is_denied_unlogged_and_a_held_spelling_allowed(self) -> None:
         for tool, relative, spelling in (
@@ -614,7 +631,7 @@ class LeftOutPathTests(GuardFixture):
                 pattern = {} if tool == "Read" else {"pattern": "x"}
                 reason = self.decide(tool, **{key: self.at(relative)}, **pattern)
                 self.assert_denied(reason, f"{tool} may not open {spelling}: {UNHELD}")
-        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review", 0).read_text("utf-8").splitlines())
         for tool, tool_input in (
             ("Read", {"file_path": self.at("Foo.IX.Test/.editorconfig")}),
             ("Grep", {"pattern": "x", "path": self.at("Foo.IX.Test")}),
@@ -689,7 +706,7 @@ class LeftOutPathTests(GuardFixture):
         ):
             with self.subTest(tool=tool, input=tool_input):
                 self.assert_denied(self.decide(tool, **tool_input), f"{tool} may not open {spelling}: ")
-        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review").read_text("utf-8").splitlines())
+        self.assertEqual([], guard.read_log(self.run_directory, "csharp-review", 0).read_text("utf-8").splitlines())
         for tool, tool_input in (
             ("Read", {"file_path": self.at("lib/util.py")}),
             ("Read", {"file_path": self.at("docs/na\u00efve.md")}),
@@ -865,7 +882,8 @@ class LocalPathTests(GuardFixture):
 
 
 class ReadLogTests(GuardFixture):
-    """The guard logs each snapshot file a reviewer reads to its role's read log, which only `check` reads."""
+    """The guard logs each snapshot file a reviewer reads to the read log of the attempt it claimed, which only `check`
+    and `finalize` read."""
 
     @override
     def setUp(self) -> None:
@@ -876,7 +894,14 @@ class ReadLogTests(GuardFixture):
         write_manifest(self.source, source_hashes=dict.fromkeys(("app/Service.cs", "app/Role.cs"), "b" * 64))
 
     def logged(self, role: str = "csharp-review") -> list[str]:
-        return [json.loads(line) for line in guard.read_log(self.run_directory, role).read_text("utf-8").splitlines()]
+        return [
+            json.loads(line) for line in guard.read_log(self.run_directory, role, 0).read_text("utf-8").splitlines()
+        ]
+
+    def counts(self) -> dict[str, Any]:
+        """What finalize counts of every attempt's log, for the roles and attempts run.json names."""
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        return dict(review_dispatch.count_reads(self.run_directory, state))
 
     @staticmethod
     def entry(relative: str) -> str:
@@ -884,36 +909,32 @@ class ReadLogTests(GuardFixture):
         as the snapshot's file system compares names."""
         return Path(relative).as_posix()
 
-    def test_check_skips_a_log_line_the_parser_refuses_and_counts_the_others(self) -> None:
-        log = guard.read_log(self.run_directory, "csharp-review")
+    def test_counting_skips_a_log_line_the_parser_refuses_and_counts_the_others(self) -> None:
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
         lines = [json.dumps("app/Service.cs").encode(), *UNPARSEABLE_JSON.values(), json.dumps("app/Role.cs").encode()]
         log.write_bytes(b"\n".join(lines) + b"\n")
-        state: Any = {"reads": {}}
-        self.assertTrue(review_dispatch.count_reads(self.run_directory, state, ["csharp-review"]))
         size = sum((self.source / "app" / name).stat().st_size for name in ("Service.cs", "Role.cs"))
-        self.assertEqual({"csharp-review": {"files": 2, "bytes": size, "searches": 0}}, state["reads"])
-        self.assertTrue(log.exists(), "a counted log stays until its caller records the count and removes it")
+        self.assertEqual({"csharp-review": {"files": 2, "bytes": size, "searches": 0}}, self.counts())
+        self.assertTrue(log.exists(), "counting only reads a log")
 
-    def test_check_refuses_a_log_line_that_is_json_of_another_shape_by_its_line_and_counts_no_log(self) -> None:
+    def test_counting_refuses_a_log_line_that_is_json_of_another_shape_by_its_line(self) -> None:
         # A well-formed line the guard never writes is not a write it was stopped in: counting past it would judge the
         # log whole when something else wrote to it.
-        counted = guard.read_log(self.run_directory, "csharp-review")
+        counted = guard.read_log(self.run_directory, "csharp-review", 0)
         counted.write_text(json.dumps("app/Role.cs") + "\n", encoding="utf-8")
-        log = guard.read_log(self.run_directory, "sql-review")
+        log = guard.read_log(self.run_directory, "sql-review", 0)
         # Not a search either: an object with another key, or another value, or more keys.
         shapes = ("[]", "1", "null", "true", '{"searched": "Grep"}', '{"search": 1}', '{"search": "Grep", "path": "a"}')
         for shape in shapes:
             with self.subTest(shape):
                 log.write_text(f'"app/Service.cs"\n{{"search": "Grep"}}\n{shape}\n"app/Role.cs"\n', encoding="utf-8")
-                state: Any = {"reads": {}}
                 with self.assertRaises(review_run.PipelineError) as raised:
-                    review_dispatch.count_reads(self.run_directory, state, ["csharp-review", "sql-review"])
+                    self.counts()
                 self.assertEqual(
                     f"{log} line 3 is JSON but neither a snapshot path nor a search, the only entries the reviewer "
                     "guard writes, so its reads cannot be counted",
                     str(raised.exception),
                 )
-                self.assertEqual({}, state["reads"], "no log is counted")
                 self.assertTrue(log.exists() and counted.exists(), "no log is removed")
 
     def test_a_claim_records_its_run_and_role_and_a_refused_one_leaves_no_claim(self) -> None:
@@ -932,8 +953,8 @@ class ReadLogTests(GuardFixture):
         self.assertEqual(guard.run_root(Path(self.prompt("csharp-review"))), Path(claim["run"]))
 
     def test_a_claim_starts_the_log_and_each_snapshot_file_read_is_logged(self) -> None:
-        log = guard.read_log(self.run_directory, "csharp-review")
-        self.assertEqual(self.run_directory / "work" / "reads-csharp-review.log", log)
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        self.assertEqual(self.run_directory / "work" / "reads-csharp-review.0.log", log)
         self.assertFalse(log.exists())
         self.claim()
         self.assertEqual([], self.logged(), "a claim starts an empty log, so a guarded reviewer is told from others")
@@ -978,54 +999,55 @@ class ReadLogTests(GuardFixture):
             ],
             self.logged(),
         )
-        state: Any = {"reads": {}}
-        self.assertTrue(review_dispatch.count_reads(self.run_directory, state, ["csharp-review"]))
         size = sum((self.source / "app" / name).stat().st_size for name in ("Service.cs", "Role.cs"))
-        self.assertEqual({"csharp-review": {"files": 2, "bytes": size, "searches": 5}}, state["reads"])
+        self.assertEqual({"csharp-review": {"files": 2, "bytes": size, "searches": 5}}, self.counts())
 
-    def test_check_adds_a_rerun_s_searches_and_keeps_unknown_the_searches_of_a_role_counted_before_them(self) -> None:
-        log = guard.read_log(self.run_directory, "csharp-review")
-        entries = [guard.search_entry("Grep"), "app/Service.cs", guard.search_entry("source-search")]
-        for counted in ({"files": 1, "bytes": 5, "searches": 2}, {"files": 1, "bytes": 5}):
-            with self.subTest(counted=counted):
-                log.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
-                state: Any = {"reads": {"csharp-review": counted}}
-                self.assertTrue(review_dispatch.count_reads(self.run_directory, state, ["csharp-review"]))
-                size = (self.source / "app" / "Service.cs").stat().st_size
-                expected = {"files": 2, "bytes": 5 + size, **({"searches": 4} if "searches" in counted else {})}
-                self.assertEqual({"csharp-review": expected}, state["reads"])
+    def test_counting_sums_each_attempt_s_log_each_counting_its_own_distinct_files(self) -> None:
+        # Each attempt is a reviewer of its own: a file two attempts read counts once for each, and a file one
+        # attempt read twice counts once. A log past the current attempt, which no claim makes, is never read.
+        self.claim()
+        service, role_file = (str(self.source / "app" / name) for name in ("Service.cs", "Role.cs"))
+        self.assertIsNone(self.decide("Read", file_path=service))
+        self.assertIsNone(self.decide("Grep", pattern="class", path=str(self.source)))
+        retry_prompt, _ = self.set_aside()
+        self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=retry_prompt))
+        for read in (service, service, role_file):
+            self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=read))
+        guard.read_log(self.run_directory, "csharp-review", 2).write_text('"app/Role.cs"\n', encoding="utf-8")
+        self.assertEqual([self.entry("app/Service.cs"), guard.search_entry("Grep")], self.logged())
+        sizes = {name: (self.source / "app" / name).stat().st_size for name in ("Service.cs", "Role.cs")}
+        self.assertEqual(
+            {"csharp-review": {"files": 3, "bytes": 2 * sizes["Service.cs"] + sizes["Role.cs"], "searches": 1}},
+            self.counts(),
+        )
+        self.assertEqual(self.counts(), self.counts(), "counting again gives the same counts")
 
     def test_a_read_file_it_cannot_stat_fails_the_count_and_keeps_every_log_for_the_rerun(self) -> None:
-        logs = [guard.read_log(self.run_directory, role) for role in ("csharp-review", "sql-review")]
+        logs = [guard.read_log(self.run_directory, role, 0) for role in ("csharp-review", "sql-review")]
         logs[0].write_text(json.dumps("app/Role.cs") + "\n", encoding="utf-8")
         logs[1].write_text("".join(json.dumps(entry) + "\n" for entry in ("app/Service.cs", "app")), encoding="utf-8")
-        state: Any = {"reads": {}}
         with unstatable(self.source / "app" / "Service.cs"), self.assertRaises(PermissionError) as raised:
-            review_dispatch.count_reads(self.run_directory, state, ["csharp-review", "sql-review"])
+            self.counts()
         self.assertIn("Service.cs", str(raised.exception))
-        self.assertEqual({"reads": {}}, state, "no role is counted short of a file its reviewer read")
         self.assertTrue(all(log.exists() for log in logs), "every log stays for the rerun")
-        self.assertTrue(review_dispatch.count_reads(self.run_directory, state, ["csharp-review", "sql-review"]))
         sizes = {name: (self.source / "app" / name).stat().st_size for name in ("Role.cs", "Service.cs")}
         self.assertEqual(
             {
                 "csharp-review": {"files": 1, "bytes": sizes["Role.cs"], "searches": 0},
                 "sql-review": {"files": 1, "bytes": sizes["Service.cs"], "searches": 0},
             },
-            state["reads"],
+            self.counts(),
             "the folder a log names is no file read",
         )
 
     def test_a_logged_path_holding_a_nul_counts_for_nothing_and_the_others_are_counted(self) -> None:
-        log = guard.read_log(self.run_directory, "csharp-review")
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
         log.write_text(
             "".join(json.dumps(entry) + "\n" for entry in ("app/Role.cs\0.txt", "app/Role.cs")), encoding="utf-8"
         )
-        state: Any = {"reads": {}}
-        self.assertTrue(review_dispatch.count_reads(self.run_directory, state, ["csharp-review"]))
         size = (self.source / "app" / "Role.cs").stat().st_size
-        self.assertEqual({"csharp-review": {"files": 1, "bytes": size, "searches": 0}}, state["reads"])
-        self.assertTrue(log.exists(), "a counted log stays until its caller records the count and removes it")
+        self.assertEqual({"csharp-review": {"files": 1, "bytes": size, "searches": 0}}, self.counts())
+        self.assertTrue(log.exists(), "counting only reads a log")
 
     def test_each_role_has_its_own_log(self) -> None:
         self.claim()
@@ -1035,23 +1057,56 @@ class ReadLogTests(GuardFixture):
         self.assertEqual([self.entry("app/Role.cs")], self.logged())
         self.assertEqual([self.entry("app/Service.cs")], self.logged("sql-review"))
 
-    def test_only_a_claim_makes_the_log_and_a_read_after_check_removed_it_makes_none(self) -> None:
-        # check removes a role's log once it counts it, as when it sets an attempt aside; the reviewer it set aside is
-        # still allowed its reads until run.json names the retry's prompt, and none may make the log again, which
-        # would stand for the retry's claim.
-        log = guard.read_log(self.run_directory, "csharp-review")
+    def test_only_a_claim_makes_a_log_and_a_set_aside_reviewer_never_writes_to_its_retry_s(self) -> None:
+        # A read appends only to the log of the attempt its claim names, and only while that log is there; once
+        # run.json names the next attempt, the set-aside reviewer is denied, so no read of it lands in the retry's log,
+        # which only the retry's own claim starts.
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        retry_log = guard.read_log(self.run_directory, "csharp-review", 1)
         self.claim()
-        log.unlink()
+        log.unlink()  # gone, as a log is only once its run is removed
         self.assertIsNone(self.decide("Read", file_path=str(self.source / "app" / "Service.cs")))
         self.assertIsNone(self.decide("Grep", pattern="class", path=str(self.source)))
         self.assertFalse(log.exists(), "a read or a search appends only to a log a claim made")
-        self.assertFalse(guard.claimed(self.run_directory, "csharp-review"))
-        self.claim("csharp-review", agent=OTHER_AGENT)  # a fresh reviewer's claim starts it again
+        log.touch()
+        retry_prompt, _ = self.set_aside()
+        self.assert_denied(self.decide("Read", file_path=str(self.source / "app" / "Service.cs")), "set this reviewer")
+        self.assertFalse(retry_log.exists(), "a set-aside reviewer's call starts no log of the retry")
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 1))
+        self.assertIsNone(
+            self.decide("Read", agent=OTHER_AGENT, file_path=retry_prompt)
+        )  # the retry starts its own log
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=str(self.source / "app" / "Role.cs")))
-        self.assertEqual([self.entry("app/Role.cs")], self.logged())
+        self.assertEqual([], log.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(
+            [self.entry("app/Role.cs")],
+            [json.loads(line) for line in retry_log.read_text(encoding="utf-8").splitlines()],
+        )
+
+    def test_an_allowed_source_search_is_logged_to_the_claimed_attempt_and_a_fetch_is_not(self) -> None:
+        # The process the source command starts cannot tell which attempt ran it, so the guard counts the search as
+        # it allows the command; a fetch counts through the Read of the file it prints, and a denied command counts
+        # nothing.
+        fetch, search = source_commands(self.run_directory, "csharp-review")
+        self.claim()
+        self.assertIsNone(self.decide("Bash", command=search.replace("<pattern>", "Service")))
+        self.assertIsNone(self.decide("Bash", command=fetch.replace("<path>", "app/Service.cs")))
+        other_search = source_commands(self.other_run, "csharp-review")[1].replace("<pattern>", "x")
+        self.assert_denied(self.decide("Bash", command=other_search))
+        self.assertEqual([guard.search_entry("source-search")], self.logged())
+        retry_prompt, _ = self.set_aside()
+        self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=retry_prompt))
+        self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=search.replace("<pattern>", "Role")))
+        self.assert_denied(self.decide("Bash", command=search.replace("<pattern>", "Role")), "set this reviewer")
+        retry_log = guard.read_log(self.run_directory, "csharp-review", 1)
+        self.assertEqual(
+            [guard.search_entry("source-search")],
+            [json.loads(line) for line in retry_log.read_text(encoding="utf-8").splitlines()],
+        )
+        self.assertEqual({"csharp-review": {"files": 0, "bytes": 0, "searches": 2}}, self.counts())
 
     def test_appending_to_a_read_log_never_creates_it(self) -> None:
-        log = guard.read_log(self.run_directory, "csharp-review")
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
         with self.assertRaises(FileNotFoundError):
             guard.append_to_log(log, '"app/Role.cs"\n')
         self.assertFalse(log.exists())
@@ -1065,29 +1120,32 @@ class ReadLogTests(GuardFixture):
         self.assertEqual(['"app/Service.cs"', '"app/Role.cs"'], log.read_text(encoding="utf-8").splitlines())
 
     def test_a_log_that_cannot_be_written_never_denies_a_read(self) -> None:
-        guard.read_log(self.run_directory, "csharp-review").mkdir(parents=True)  # a folder where the log should be
+        guard.read_log(self.run_directory, "csharp-review", 0).mkdir(parents=True)  # a folder where the log should be
         self.claim()
         self.assertIsNone(self.decide("Read", file_path=str(self.source / "app" / "Service.cs")))
 
     def test_a_folder_where_the_read_log_is_shows_no_claim(self) -> None:
         # Only the log the claim creates proves the guard held the role. A folder in its place, which the claim cannot
         # replace, proves nothing, so the role reads as unclaimed, never as one the guard held.
-        guard.read_log(self.run_directory, "csharp-review").mkdir(parents=True)
+        guard.read_log(self.run_directory, "csharp-review", 0).mkdir(parents=True)
         self.claim()
         self.claim("sql-review", agent=OTHER_AGENT)
         self.assertEqual(
             (False, True),
-            (guard.claimed(self.run_directory, "csharp-review"), guard.claimed(self.run_directory, "sql-review")),
+            (guard.claimed(self.run_directory, "csharp-review", 0), guard.claimed(self.run_directory, "sql-review", 0)),
         )
 
     def test_a_folder_where_the_read_log_is_counts_nothing_and_its_role_is_refused_as_unguarded(self) -> None:
-        # check and finalize read the same evidence one way: a folder is no log, so check counts nothing for its role,
-        # never failing on it, and finalize refuses the role as one no guard held.
-        log = guard.read_log(self.run_directory, "csharp-review")
+        # check and finalize read the same evidence one way: a folder is no log, so finalize counts nothing for its
+        # role, never failing on it, and check refuses the role as one no guard held.
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
         log.mkdir(parents=True)
-        state: Any = {"reads": {}, "runtime": "claude-code", "dispatch": "subagents"}
-        self.assertFalse(review_dispatch.count_reads(self.run_directory, state, ["csharp-review"]))
-        self.assertEqual({"reads": {}, "runtime": "claude-code", "dispatch": "subagents"}, state)
+        state: Any = {
+            **json.loads((self.run_directory / "run.json").read_text(encoding="utf-8")),
+            "runtime": "claude-code",
+            "dispatch": "subagents",
+        }
+        self.assertEqual({}, self.counts())
         self.assertTrue(log.is_dir(), "a folder that is no log is left as it is")
         self.assertEqual(
             {"csharp-review": guard.UNGUARDED.format(remedy=review_dispatch.UNGUARDED_REMEDY)},
@@ -1277,7 +1335,7 @@ class BashTests(GuardFixture):
             "result_file": str(run / "synthesis-result.json"),
             "self_check": check,
         }
-        (run / "run.json").write_text(json.dumps({"roles": [role]}), encoding="utf-8")
+        (run / "run.json").write_text(json.dumps({"roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8")
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=role["prompt_file"]))
         self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=f"  {check}  "))
         for bad in (
@@ -1294,6 +1352,24 @@ class BashTests(GuardFixture):
             self.decide("Bash", command=review_run.self_check_command(self.run_directory, "csharp-review"))
         )
         self.assert_denied(self.decide("Bash", command=check))
+        # Once recording spends the synthesis attempt this agent claimed, every call of it is denied as spent, and
+        # only a fresh agent claims the next attempt through the same prompt.
+        (run / "run.json").write_text(json.dumps({"roles": [role], "attempts": {"synthesis": 1}}), encoding="utf-8")
+        spent = (
+            "Code-review reviewer boundary: recording the synthesis already judged the attempt this agent claimed, so "
+            "a rerun is a fresh agent's; stop, and write nothing more."
+        )
+        for tool, tool_input in (
+            ("Bash", {"command": check}),
+            ("Write", {"file_path": role["result_file"]}),
+            ("Read", {"file_path": role["prompt_file"]}),
+        ):
+            with self.subTest(tool=tool):
+                self.assertEqual(spent, self.decide(tool, agent=OTHER_AGENT, **tool_input))
+        self.assertFalse(guard.claimed(run, "synthesis", 1), "a spent agent's call claims nothing")
+        self.assertIsNone(self.decide("Read", agent=THIRD_AGENT, file_path=role["prompt_file"]))
+        self.assertTrue(guard.claimed(run, "synthesis", 1), "a fresh agent claims the next attempt")
+        self.assertIsNone(self.decide("Write", agent=THIRD_AGENT, file_path=role["result_file"]))
 
     def test_bash_runs_both_source_commands_on_a_lazy_snapshot_and_on_one_written_whole(self) -> None:
         # The guard reads no snapshot kind: the pipeline gives every role `source-search`, and `review_source.py`
@@ -1487,7 +1563,7 @@ class BashTests(GuardFixture):
             "result_file": str(run / "synthesis-result.json"),
             "self_check": check,
         }
-        (run / "run.json").write_text(json.dumps({"roles": [role]}), encoding="utf-8")
+        (run / "run.json").write_text(json.dumps({"roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8")
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=role["prompt_file"]))
         self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=f"\t{check}\n"))
         for kept in self.KEPT_BY_BASH:
@@ -1501,9 +1577,7 @@ class ClaimTests(GuardFixture):
             with self.subTest(winner=winner):
                 claims = self.root / f"race-{winner.name}"
                 winning_role = "sql-review" if allowed else "csharp-review"
-                winning_claim = json.dumps(
-                    {"run": str(winner), "role": winning_role, "prompt": self.prompt(winning_role, winner)}
-                )
+                winning_claim = json.dumps({"run": str(winner), "role": winning_role, "attempt": 0})
 
                 def racing_link(
                     copy: Path,
@@ -1551,7 +1625,7 @@ class ClaimTests(GuardFixture):
             {
                 "run": str(self.run_directory),
                 "role": "csharp-review",
-                "prompt": self.prompt("csharp-review", self.run_directory),
+                "attempt": 0,
             },
             json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
         )
@@ -1562,21 +1636,6 @@ class ClaimTests(GuardFixture):
                 command = review_run.self_check_command(nested, "csharp-review")
                 self.assert_denied(self.decide("Bash", command=command), "sits inside the review run")
 
-    def set_aside(self, role: str = "csharp-review") -> tuple[str, str]:
-        """What check does to a role it sets aside, as the guard sees it: run.json names the retry's own prompt and
-        result file for the role. Returns them."""
-        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
-        work = self.run_directory / "work"
-        retry = {
-            "prompt_file": str(work / f"{role}.retry-1.prompt.md"),
-            "result_file": str(work / f"{role}.retry-1.result.json"),
-        }
-        for entry in state["roles"]:
-            if entry["id"] == role:
-                entry.update(retry)
-        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
-        return retry["prompt_file"], retry["result_file"]
-
     def test_a_reviewer_whose_role_check_set_aside_is_denied_every_call_and_its_retry_writes_its_own_result(
         self,
     ) -> None:
@@ -1585,7 +1644,7 @@ class ClaimTests(GuardFixture):
         self_check = review_run.self_check_command(self.run_directory, "csharp-review")
         self.claim()
         self.assertEqual(
-            {"run": str(self.run_directory), "role": "csharp-review", "prompt": self.prompt()},
+            {"run": str(self.run_directory), "role": "csharp-review", "attempt": 0},
             json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
         )
         self.assertIsNone(self.decide("Write", file_path=self.result()))
@@ -1618,15 +1677,42 @@ class ClaimTests(GuardFixture):
         self.assertIsNone(self.decide("Read", agent=THIRD_AGENT, file_path=self.prompt("sql-review")))
         self.assertIsNone(self.decide("Write", agent=THIRD_AGENT, file_path=self.result("sql-review")))
 
-    def test_a_claim_that_names_no_prompt_as_an_older_guards_did_denies_every_call_as_unreadable(self) -> None:
+    def test_a_claim_an_earlier_release_made_which_names_no_attempt_denies_every_call_naming_why(self) -> None:
+        # An earlier guard bound a claim to the prompt it read, or, before that, to nothing: neither names an attempt,
+        # so no call can be judged against it, and the reviewer is told to stop while the role runs again.
+        earlier = (
+            "Code-review reviewer boundary: an earlier release of the reviewer guard made this reviewer's claim; stop, "
+            "and write nothing more: the role runs again with a fresh reviewer."
+        )
         self.claims.mkdir()
-        older = {"run": str(self.run_directory), "role": "csharp-review"}
-        (self.claims / f"{AGENT}.json").write_text(json.dumps(older), encoding="utf-8")
-        self.assertEqual(UNREADABLE_CLAIM, self.decide("Write", file_path=self.result()))
-        self.assertEqual(UNREADABLE_CLAIM, self.decide("Read", file_path=self.prompt()))
-        older["prompt"] = self.prompt()
-        (self.claims / f"{AGENT}.json").write_text(json.dumps(older), encoding="utf-8")
+        for older in (
+            {"run": str(self.run_directory), "role": "csharp-review"},
+            {"run": str(self.run_directory), "role": "csharp-review", "prompt": self.prompt()},
+        ):
+            (self.claims / f"{AGENT}.json").write_text(json.dumps(older), encoding="utf-8")
+            with self.subTest(claim=sorted(older)):
+                self.assertEqual(earlier, self.decide("Write", file_path=self.result()))
+                self.assertEqual(earlier, self.decide("Read", file_path=self.prompt()))
+                self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "an earlier claim logs nothing")
+        for attempt in (-1, True, "0", None, 0.0):
+            claim = {"run": str(self.run_directory), "role": "csharp-review", "attempt": attempt}
+            (self.claims / f"{AGENT}.json").write_text(json.dumps(claim), encoding="utf-8")
+            with self.subTest(attempt=attempt):
+                self.assertEqual(UNREADABLE_CLAIM, self.decide("Write", file_path=self.result()))
+        claim = {"run": str(self.run_directory), "role": "csharp-review", "attempt": 0}
+        (self.claims / f"{AGENT}.json").write_text(json.dumps(claim), encoding="utf-8")
         self.assertIsNone(self.decide("Write", file_path=self.result()))
+
+    def test_a_claim_of_an_attempt_the_run_has_not_reached_is_denied_as_set_aside(self) -> None:
+        # Only the attempt run.json names counts: a claim naming a later one, as no guard makes, holds nothing either.
+        self.claims.mkdir()
+        claim = {"run": str(self.run_directory), "role": "csharp-review", "attempt": 1}
+        (self.claims / f"{AGENT}.json").write_text(json.dumps(claim), encoding="utf-8")
+        self.assertEqual(
+            "Code-review reviewer boundary: check set this reviewer's role aside and handed it to a fresh reviewer "
+            "with a prompt of its own; stop, and write nothing more.",
+            self.decide("Write", file_path=self.result()),
+        )
 
     def test_a_run_is_found_only_under_the_temporary_directory(self) -> None:
         # The fixture's runs sit in a folder of the temporary directory; held to another one, they are no runs.
@@ -1662,7 +1748,7 @@ class ClaimTests(GuardFixture):
             {
                 "run": str(self.run_directory),
                 "role": "csharp-review",
-                "prompt": self.prompt("csharp-review", self.run_directory),
+                "attempt": 0,
             },
             claim,
         )
@@ -1708,7 +1794,7 @@ class ClaimTests(GuardFixture):
         claim = {
             "run": str(self.run_directory),
             "role": "csharp-review",
-            "prompt": self.prompt("csharp-review", self.run_directory),
+            "attempt": 0,
         }
         for fault, patches in (
             ("after the create", self.full_disk_after_the_create()),
@@ -1726,11 +1812,11 @@ class ClaimTests(GuardFixture):
                     reason,
                 )
                 self.assertFalse((self.claims / f"{AGENT}.json").exists(), "a failed write leaves no claim")
-                self.assertFalse(guard.claimed(self.run_directory, "csharp-review"))
+                self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0))
                 self.claim()
                 self.assertEqual(claim, json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")))
-                self.assertTrue(guard.claimed(self.run_directory, "csharp-review"))
-                guard.read_log(self.run_directory, "csharp-review").unlink()
+                self.assertTrue(guard.claimed(self.run_directory, "csharp-review", 0))
+                guard.read_log(self.run_directory, "csharp-review", 0).unlink()
 
     def full_disk_after_the_create(self) -> list[Any]:
         """os.open creating a file in the claims folder other than the prune's lock, then failing as a full disk does,
@@ -1781,7 +1867,7 @@ class ClaimTests(GuardFixture):
         claim = {
             "run": str(self.run_directory),
             "role": "csharp-review",
-            "prompt": self.prompt("csharp-review", self.run_directory),
+            "attempt": 0,
         }
         ran: list[str] = []
         for step in ("open", "fdopen", "write", "fsync", "link"):
@@ -1836,20 +1922,20 @@ class ClaimTests(GuardFixture):
                 self.decide("Read", file_path=self.prompt()),
             )
         self.assert_no_claim("a claim not made is no claim")
-        self.assertFalse(guard.claimed(self.run_directory, "csharp-review"))
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0))
         with mock.patch.object(atomic_file, "create_bytes", unfinished(made=True, failure=KeyboardInterrupt())):
             self.assertEqual(
                 "Code-review reviewer boundary: this reviewer's claim is made, but the copy it was written through is "
                 "left; read the prompt file your task names first.",
                 self.decide("Read", file_path=self.prompt()),
             )
-        self.assertTrue(guard.claimed(self.run_directory, "csharp-review"), "the claim holds, so its log is started")
+        self.assertTrue(guard.claimed(self.run_directory, "csharp-review", 0), "the claim holds, so its log is started")
         self.assertIsNone(self.decide("Read", file_path=self.prompt()))
         self.assertIsNone(self.decide("Write", file_path=self.result()))
         self.assert_denied(self.decide("Write", file_path=self.result("sql-review")), "write only your own result file")
         with mock.patch.object(atomic_file, "create_bytes", unfinished(made=True)):
             self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt("sql-review")))
-        self.assertTrue(guard.claimed(self.run_directory, "sql-review"), "the claim holds, so its log is started")
+        self.assertTrue(guard.claimed(self.run_directory, "sql-review", 0), "the claim holds, so its log is started")
         self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=self.result("sql-review")))
         self.assert_denied(self.decide("Write", agent=OTHER_AGENT, file_path=self.result()), "write only your own")
 
@@ -1897,12 +1983,12 @@ class ClaimTests(GuardFixture):
         claim = {
             "run": str(self.run_directory),
             "role": "csharp-review",
-            "prompt": self.prompt("csharp-review", self.run_directory),
+            "attempt": 0,
         }
         self.assertEqual(claim, json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")))
         for copy in copies:
             self.assertTrue(copy.is_file(), "the copy is left for the prune of leftover copies")
-        self.assertTrue(guard.claimed(self.run_directory, "csharp-review"), "the claim's read log is started")
+        self.assertTrue(guard.claimed(self.run_directory, "csharp-review", 0), "the claim's read log is started")
         self.assertIsNone(self.decide("Read", file_path=self.prompt()))
         self.assertIsNone(self.decide("Write", file_path=self.result()))
         self.assert_denied(self.decide("Write", file_path=self.result("sql-review")), "write only your own result file")
@@ -1919,7 +2005,7 @@ class ClaimTests(GuardFixture):
             {
                 "run": str(self.run_directory),
                 "role": "csharp-review",
-                "prompt": self.prompt("csharp-review", self.run_directory),
+                "attempt": 0,
             }
         ).encode()
         for content in (b"", whole[: len(whole) // 2]):
@@ -1958,7 +2044,7 @@ class ClaimTests(GuardFixture):
                 {
                     "run": str(self.root / "code-review-run-gone"),
                     "role": "x",
-                    "prompt": self.prompt("x", self.root / "code-review-run-gone"),
+                    "attempt": 0,
                 }
             ),
             encoding="utf-8",
@@ -1969,7 +2055,7 @@ class ClaimTests(GuardFixture):
                 {
                     "run": str(self.other_run),
                     "role": "csharp-review",
-                    "prompt": self.prompt("csharp-review", self.other_run),
+                    "attempt": 0,
                 }
             ),
             encoding="utf-8",
@@ -1986,7 +2072,7 @@ class ClaimTests(GuardFixture):
                 {
                     "run": str(self.other_run),
                     "role": "csharp-review",
-                    "prompt": self.prompt("csharp-review", self.other_run),
+                    "attempt": 0,
                 }
             ),
             encoding="utf-8",
@@ -2031,9 +2117,7 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         self.claims.mkdir()
         live = self.claims / "a000000000000000f.json"
         live.write_text(
-            json.dumps(
-                {"run": str(self.other_run), "role": "csharp-review", "prompt": self.prompt(run=self.other_run)}
-            ),
+            json.dumps({"run": str(self.other_run), "role": "csharp-review", "attempt": 0}),
             encoding="utf-8",
         )
         with hidden_for_a_moment(self.other_run / "run.json", 2) as waits:
@@ -2049,7 +2133,7 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         for index, run in enumerate(gone):
             claim = self.claims / f"a{index:016x}.json"
             claim.write_text(
-                json.dumps({"run": str(run), "role": "csharp-review", "prompt": self.prompt(run=run)}),
+                json.dumps({"run": str(run), "role": "csharp-review", "attempt": 0}),
                 encoding="utf-8",
             )
         self.assertEqual(len(gone), len(list(self.claims.glob("a*.json"))), "each planted claim is there to prune")
@@ -2066,7 +2150,7 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         not_a_run.write_text("", encoding="utf-8")
         stale = self.claims / "a000000000000000f.json"
         stale.write_text(
-            json.dumps({"run": str(not_a_run), "role": "csharp-review", "prompt": self.prompt(run=not_a_run)}),
+            json.dumps({"run": str(not_a_run), "role": "csharp-review", "attempt": 0}),
             encoding="utf-8",
         )
         self.assertTrue(stale.is_file(), "the planted claim is there to prune")
@@ -2079,9 +2163,7 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         self.claims.mkdir()
         stale = self.claims / "a000000000000000f.json"
         stale.write_text(
-            json.dumps(
-                {"run": str(self.other_run), "role": "csharp-review", "prompt": self.prompt(run=self.other_run)}
-            ),
+            json.dumps({"run": str(self.other_run), "role": "csharp-review", "attempt": 0}),
             encoding="utf-8",
         )
         with hidden_for_a_moment(self.other_run / "run.json", None) as waits:
@@ -2110,7 +2192,7 @@ class PruneTests(GuardFixture):
             return stale, UNREADABLE_CLAIM
         gone = self.root / "code-review-run-gone"
         stale.write_text(
-            json.dumps({"run": str(gone), "role": "csharp-review", "prompt": self.prompt("csharp-review", gone)}),
+            json.dumps({"run": str(gone), "role": "csharp-review", "attempt": 0}),
             encoding="utf-8",
         )
         return stale, (
@@ -2148,7 +2230,7 @@ class PruneTests(GuardFixture):
                     {
                         "run": str(self.run_directory),
                         "role": "sql-review",
-                        "prompt": self.prompt("sql-review", self.run_directory),
+                        "attempt": 0,
                     },
                     json.loads(stale.read_text(encoding="utf-8")),
                 )
@@ -2183,7 +2265,7 @@ class PruneTests(GuardFixture):
                     {
                         "run": str(self.run_directory),
                         "role": "sql-review",
-                        "prompt": self.prompt("sql-review", self.run_directory),
+                        "attempt": 0,
                     },
                     json.loads(stale.read_text(encoding="utf-8")),
                     "the claim X's read was let through on holds",
@@ -2236,7 +2318,7 @@ class PruneTests(GuardFixture):
                 {
                     "run": str(self.other_run),
                     "role": "csharp-review",
-                    "prompt": self.prompt("csharp-review", self.other_run),
+                    "attempt": 0,
                 }
             ),
             encoding="utf-8",
@@ -2270,7 +2352,7 @@ class PruneTests(GuardFixture):
             {
                 "run": str(self.other_run),
                 "role": "csharp-review",
-                "prompt": self.prompt("csharp-review", self.other_run),
+                "attempt": 0,
             },
             json.loads(claim.read_text(encoding="utf-8")),
         )
@@ -2296,7 +2378,7 @@ class PruneTests(GuardFixture):
             {
                 "run": str(self.run_directory),
                 "role": "csharp-review",
-                "prompt": self.prompt("csharp-review", self.run_directory),
+                "attempt": 0,
             },
             json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
         )
@@ -2324,7 +2406,7 @@ class PruneTests(GuardFixture):
                     reason,
                 )
                 self.assert_no_claim("no claim and no copy is left")
-                self.assertFalse(guard.claimed(self.run_directory, "csharp-review"))
+                self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0))
 
         # The same errno raised naming another path than the claim, such as the claims folder, is no refusal of the
         # claim's link, so it names its error alone.
@@ -2412,7 +2494,7 @@ class ClaimsFolderTests(GuardFixture):
                 {
                     "run": str(self.run_directory),
                     "role": "csharp-review",
-                    "prompt": self.prompt("csharp-review", self.run_directory),
+                    "attempt": 0,
                 }
             ),
             encoding="utf-8",
@@ -2783,9 +2865,9 @@ def test_a_read_in_a_run_reached_through_a_link_is_logged_by_its_place_in_the_sn
     (real / "work").mkdir()
     link = tmp_path / "linked run"
     link_folder(real, link)
-    guard._start_log(link, "csharp-review")  # as the claim does: a read appends only to a log that is there
-    guard._log_read("Read", read.resolve(), (link, {"id": "csharp-review"}))
-    assert guard.read_log(link, "csharp-review").read_text(encoding="utf-8").splitlines() == ['"src/a.py"']
+    guard._start_log(link, "csharp-review", 0)  # as the claim does: a read appends only to a log that is there
+    guard._log_read("Read", read.resolve(), (link, {"id": "csharp-review", "attempt": 0}))
+    assert guard.read_log(link, "csharp-review", 0).read_text(encoding="utf-8").splitlines() == ['"src/a.py"']
 
 
 # Windows drops a name's trailing dots and spaces when it makes a path absolute; the guard and the read count judge a
@@ -2799,13 +2881,13 @@ def test_a_trusted_folder_keeps_its_spelling_where_windows_would_drop_a_trailing
 
 
 def counted_reads(run: Path, lines: list[str]) -> dict[str, int]:
-    """The read counts `check` gives a role whose log names `lines`, relative to the run's snapshot."""
-    log = guard.read_log(run, "csharp-review")
+    """The read counts `finalize` gives a role whose one attempt's log names `lines`, relative to the run's snapshot."""
+    log = guard.read_log(run, "csharp-review", 0)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
-    state: Any = {"reads": {}}
-    review_dispatch.count_reads(run, state, ["csharp-review"])
-    return dict(state["reads"]["csharp-review"])
+    state: Any = {"roles": [{"id": "csharp-review"}], "attempts": {"csharp-review": 0}}
+    count = review_dispatch.count_reads(run, state)["csharp-review"]
+    return {"files": count["files"], "bytes": count["bytes"], "searches": count["searches"]}
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows drops a name's trailing dots")
