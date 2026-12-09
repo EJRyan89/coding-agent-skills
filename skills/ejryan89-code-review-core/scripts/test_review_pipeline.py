@@ -4308,8 +4308,10 @@ class SourceReadHoldTests(PipelineFixture):
         run, role = self.re_reviewed("incremental", unread_source_lines=1)
         scope = review_run.load_run(run)["scope"]
         self.assertEqual("incremental", scope["used"] if scope else None)
-        # It sees only the lines changed since the last review, which can leave it nothing to read, so its prompt is
-        # not told its result is refused.
+        # It reviews a file a reviewer already saw, by the operator's choice of an incremental pass, so prepare records
+        # it exempt and its prompt is not told its result is refused.
+        (planned,) = [item for item in review_dispatch.read_plan(run)["roles"] if item["id"] == role["id"]]
+        self.assertIs(True, planned["source_read_exempt"])
         self.assertNotIn("Where the reviewer guard counts your reads", Path(role["prompt_file"]).read_text("utf-8"))
         self.read(role, "incremental-held")  # its prompt alone
         self.write_role_result(role)
@@ -4323,6 +4325,72 @@ class SourceReadHoldTests(PipelineFixture):
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
         report = Path(recorded.split(" ", 7)[7]).read_text(encoding="utf-8")
         self.assertIn(f"> **No source read:** reviewer `{role['id']}` read no file of the source", report)
+
+    def test_an_incremental_pass_holds_a_role_that_reviews_a_file_no_reviewer_has_seen(self) -> None:
+        # Version 1 leaves CLAUDE.md to no reviewer, its held specialist's condition closed; version 2's small push
+        # opens it, and the incremental pass gives that specialist CLAUDE.md, which no reviewer has seen.
+        held = {
+            "id": "instructions-review",
+            "category": "Instructions",
+            "profile": ".claude/agents/python-reviewer.md",
+            "include": [r"^CLAUDE\.md$"],
+            "exclude": [],
+            "resources": [],
+            "when": "window",
+            "shares_files": True,
+            "reads_source": True,
+        }
+        python = {**held, "id": "python-review", "category": "Python", "include": [r"\.py$"], "when": None}
+        del python["shares_files"]
+        manifest = self.local_manifest(specialists=[python, held], uncovered="ignore")
+        self.configure(self.skill_reviewer(".claude/agents/team-review.md", manifest=str(manifest)))
+        self.push({"app/service.py": "def total(items):\n    return sum(items) or 0\n"})
+        first = self.prepare()
+        self.assertEqual(["python-review"], [role["id"] for role in first["roles"]])
+        (role,) = first["roles"]
+        self.read(role, "initial-python", "app/service.py")
+        self.write_role_result(role)
+        rp.finalize(Path(first["run"]))
+        self.assertEqual(["CLAUDE.md"], archived_record(self.archive, 12)["review"]["coverage"]["uncovered_files"])
+        self.push({"app/service.py": "def total(items):\n    if not items:\n        return 0\n    return sum(items)\n"})
+        ready = self.prepare(re_review=True, scope="incremental")
+        self.ready = ready
+        run = Path(ready["run"])
+        scope = review_run.load_run(run)["scope"]
+        self.assertEqual("incremental", scope["used"] if scope else None)
+        self.assertEqual(
+            [("python-review", ["app/service.py"], False), ("instructions-review", ["CLAUDE.md"], False)],
+            self.planned(run),
+        )
+        recorded = {item["id"]: item["source_read_exempt"] for item in review_dispatch.read_plan(run)["roles"]}
+        self.assertEqual({"python-review": True, "instructions-review": False}, recorded)
+        rule = "Where the reviewer guard counts your reads"
+        prompts = {role["id"]: Path(role["prompt_file"]).read_text("utf-8") for role in ready["roles"]}
+        self.assertEqual((False, True), (rule in prompts["python-review"], rule in prompts["instructions-review"]))
+        for index, role in enumerate(ready["roles"]):
+            self.read(role, f"incremental-{index}")  # its prompt alone
+            self.write_role_result(role)
+        code, out, _ = self.run_main("check", "--run", str(run))
+        retry = self.current(ready, 1)
+        self.assertEqual(
+            (1, f"RETRY {SELECTOR} instructions-review {retry['prompt_file']} {UNREAD_SOURCE}"), (code, out.strip())
+        )
+
+    def test_a_plan_whose_exemption_is_absent_or_malformed_holds_the_role(self) -> None:
+        run, role = self.re_reviewed("incremental")
+        identity = role["id"]
+        (planned,) = [item for item in review_dispatch.read_plan(run)["roles"] if item["id"] == identity]
+        self.assertIs(True, planned["source_read_exempt"])
+        state = review_run.load_run(run)
+        self.read(role, "incremental-held")  # its prompt alone
+        self.assertEqual({}, review_dispatch.unread_source_roles(run, state, [planned], [identity]))
+        unrecorded = {key: value for key, value in planned.items() if key != "source_read_exempt"}
+        for malformed in (unrecorded, *({**planned, "source_read_exempt": value} for value in ("true", 1, None))):
+            with self.subTest(source_read_exempt=malformed.get("source_read_exempt", "absent")):
+                self.assertEqual(
+                    {identity: UNREAD_SOURCE},
+                    review_dispatch.unread_source_roles(run, state, [malformed], [identity]),
+                )
 
     def test_a_full_re_review_still_holds_a_role_to_a_source_read(self) -> None:
         run, role = self.re_reviewed("full")

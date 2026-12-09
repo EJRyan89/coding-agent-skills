@@ -364,10 +364,10 @@ def unread_source_roles(
     """Each of `roles` that its reviewer manifest holds to a source read (`holds_source_read`) and whose current
     attempt read no file of the source snapshot, with the reason its result is refused.
 
-    Only a full review holds a role, an initial review or a full re-review, by the scope `run.json` records: an
-    incremental re-review reviews only the lines changed since the last review, which can leave nothing to read, so it
-    refuses no role here, and finalize still counts each role's reads and the report's note names one that read none.
-    A scope `load_run` cannot read refuses the run before this is reached, so it never reads as incremental.
+    Whether a role is held is the plan's record, which prepare decided once (`source_read_exempt`): an incremental
+    re-review, whose roles review files already reviewed or a small change by the operator's choice of scope, exempts
+    each role it gives no file the previous record left unreviewed, and finalize still counts each role's reads and
+    the report's note names one that read none. A record absent or other than true holds the role.
 
     Only a run the reviewer guard holds is judged: nothing counts what an inline role, the Copilot CLI host, or a Codex
     subagent read, so their reads are unknown, as their records say. A role every one of whose files the
@@ -382,7 +382,7 @@ def unread_source_roles(
     PipelineError, never a read of nothing."""
     if not guard_runs(state["runtime"], run_dispatch(state)):
         return {}
-    held = [role for role in planned if role["id"] in roles and holds_source_read(role, state["scope"])]
+    held = [role for role in planned if role["id"] in roles and holds_source_read(role)]
     if not held:
         return {}
     configured = configured_exclusions(run / "source")
