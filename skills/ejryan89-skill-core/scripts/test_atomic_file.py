@@ -993,7 +993,9 @@ class ReservationTests(unittest.TestCase):
                     mock.patch.object(Path, "unlink", autospec=True) as unlink,
                 ):
                     create_bytes(path, REPORT, mode=0o644, allow_empty_reservation=True)
-                self.assertEqual([os.O_CREAT | os.O_EXCL | os.O_WRONLY], [flags for flags, _ in reservations])
+                # Opened in binary, as Python's own open opens a file: O_BINARY is Windows' alone, and zero elsewhere.
+                binary = getattr(os, "O_BINARY", 0)
+                self.assertEqual([os.O_CREAT | os.O_EXCL | os.O_WRONLY | binary], [flags for flags, _ in reservations])
                 self.assertEqual([b""], replaced, "the copy replaced an empty reservation")
                 self.assertEqual([], unlink.call_args_list, "the replace left no name of the copy's own to remove")
                 self.assertEqual(1, len(opened))
