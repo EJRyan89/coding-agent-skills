@@ -31,8 +31,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 from closing_references import stray_closing_lines
 from flat_text import flat_text
-from hidden_comments import without_hidden_comments
 from forms_considered import FIX_TYPE, FORMS_HEADING, FormsFault, forms_fault, is_fix_title, placeholder_forms
+from hidden_comments import without_hidden_comments
 from implementation_profile import PROFILE as PROFILE_DOC
 from markdown_sections import list_item
 from pull_request_title import head_branch

@@ -25,7 +25,9 @@ record: a bounded grid of the reader's constructs, which this module builds, and
 defects, kept in tests/fixtures/reader-outputs/forms/<module>.<function>.json as each form's name, starting with its
 issue (`#3590 a 99-term + chain`), mapped to its lines. A fix to a reader appends its reproduction there. A record is
 printable ASCII with each value as JSON writes it, and a refusal is recorded by its type, with the message only where
-the message is the repository's own: a parser's own error text differs between Python versions.
+the message is the repository's own, by the name of the reader's constant that words it where one does: a parser's own
+error text differs between Python versions. Each MOVED and STALE line names the moved forms, a past defect's
+reproduction first, up to NAMED_MOVES of them, and how many lines the record adds and removes.
 """
 
 from __future__ import annotations
@@ -123,6 +125,8 @@ PYTHON_CONSTRUCTS: dict[str, Callable[[int], str]] = {
     "nested lambdas": lambda n: "x = " + "lambda: " * n + "1\n",
     "nested blocks": lambda n: "".join("    " * level + "if x:\n" for level in range(n)) + "    " * n + "pass\n",
 }
+
+
 def python_grid() -> dict[str, str]:
     return {f"{name} of {n}": build(n) for name, build in PYTHON_CONSTRUCTS.items() for n in PYTHON_LENGTHS}
 
@@ -237,7 +241,7 @@ FRONTMATTER_VALUES = {
     "double-quoted with an escape": 'name: "a \\"b\\""',
     "single-quoted with a quote": "name: 'it''s'",
     "plain over two lines": "name: a\n  b",
-    "flow sequence": 'tags: [a, "b c", \'d\']',
+    "flow sequence": "tags: [a, \"b c\", 'd']",
     "block sequence": "tags:\n  - a\n  - b",
     "literal block": "text: |\n  a\n  b\n",
     "folded block, stripped": "text: >-\n  a\n  b\n",
@@ -261,7 +265,10 @@ def frontmatter_grid() -> dict[str, str]:
         for place, line in FRONTMATTER_PLACES.items()
     }
     forms.update(
-        {f"{blank} ending the opening delimiter": f"---{character}\nname: x\n---\n" for blank, character in FRONTMATTER_BLANKS.items()}
+        {
+            f"{blank} ending the opening delimiter": f"---{character}\nname: x\n---\n"
+            for blank, character in FRONTMATTER_BLANKS.items()
+        }
     )
     forms.update({f"value: {name}": f"---\n{line}\n---\nbody\n" for name, line in FRONTMATTER_VALUES.items()})
     return forms
@@ -274,7 +281,9 @@ def frontmatter_output(text: str) -> list[str]:
     except frontmatter.FrontmatterError as error:
         return [refused(error)]
     lines = []
-    for key in found.keys():
+    # Frontmatter lists its keys but is no mapping to iterate.
+    keys = found.keys()
+    for key in keys:
         try:
             lines.append(f"{as_json(key)}: {as_json(found.value(key))}")
         except frontmatter.FrontmatterError as error:
@@ -311,7 +320,9 @@ def reproductions(root: Path, name: str) -> dict[str, str]:
     forms: dict[str, str] = {}
     for form, lines in value.items():
         if not (REPRODUCTION_NAME.fullmatch(form) and PRINTABLE.fullmatch(form)):
-            raise OutputError(f"{relative} names a form {as_json(form)}, not `#<issue> <what it is>` in printable ASCII")
+            raise OutputError(
+                f"{relative} names a form {as_json(form)}, not `#<issue> <what it is>` in printable ASCII"
+            )
         if not (isinstance(lines, list) and all(isinstance(line, str) for line in lines)):
             raise OutputError(f"{relative}'s form {as_json(form)} is no list of lines")
         forms[form] = "".join(f"{line}\n" for line in lines)
@@ -393,7 +404,11 @@ def _recorded_text(root: Path, relative: Path) -> str | None:
 def moves(name: str, old: str, new: str) -> str:
     """Which forms a record's change moves, and how many lines it adds and removes."""
     before, after = sections(old), sections(new)
-    moved = [form for form in [*after, *(form for form in before if form not in after)] if before.get(form) != after.get(form)]
+    moved = [
+        form
+        for form in [*after, *(form for form in before if form not in after)]
+        if before.get(form) != after.get(form)
+    ]
     added = removed = 0
     for tag, first, last, start, end in difflib.SequenceMatcher(
         a=old.splitlines(), b=new.splitlines(), autojunk=False

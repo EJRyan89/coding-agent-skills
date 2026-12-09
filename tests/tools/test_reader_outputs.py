@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
+import catalogue_tests
 import file_presence
 
 from tools import reader_outputs
@@ -138,17 +139,27 @@ class ReaderOutputsTest(unittest.TestCase):
             raise KeyError(text)
 
         for run in (reader_outputs.problems, reader_outputs.write):
-            with self.subTest(run=run.__name__), self.assertRaisesRegex(OutputError, "alpha.read raised KeyError on one"):
+            with (
+                self.subTest(run=run.__name__),
+                self.assertRaisesRegex(OutputError, "alpha.read raised KeyError on one"),
+            ):
                 run(self.root, (entry(broken),))
         self.assertFalse((self.root / RECORD).exists())
 
     def test_an_output_line_that_is_not_one_printable_ascii_line_fails(self) -> None:
-        for line in ("== forged", "café", "a\tb", "a\nb"):
+        for line in ("== forged", "caf\u00e9", "a\tb", "a\nb"):
+
+            def output(text: str, line: str = line) -> list[str]:
+                return [line]
+
             with self.subTest(line=line), self.assertRaisesRegex(OutputError, "not one printable ASCII line"):
-                reader_outputs.problems(self.root, (entry(lambda text, line=line: [line]),))
+                reader_outputs.problems(self.root, (entry(output),))
 
     def test_a_record_past_the_cap_fails(self) -> None:
-        with mock.patch.object(reader_outputs, "RECORD_CAP", 20), self.assertRaisesRegex(OutputError, "passes 20 bytes"):
+        with (
+            mock.patch.object(reader_outputs, "RECORD_CAP", 20),
+            self.assertRaisesRegex(OutputError, "passes 20 bytes"),
+        ):
             reader_outputs.problems(self.root, (entry(),))
 
     def test_a_forms_file_that_cannot_be_read_fails(self) -> None:
@@ -158,7 +169,7 @@ class ReaderOutputsTest(unittest.TestCase):
             "a repeated key": (b'{"#1 a": [], "#1 a": []}', "is no JSON object"),
             "not an object": (b"[]", "is no JSON object of reproductions"),
             "a name with no issue": (b'{"no issue": []}', 'names a form "no issue"'),
-            "a name past ASCII": ('{"#1 café": []}'.encode(), "names a form"),
+            "a name past ASCII": ('{"#1 caf\u00e9": []}'.encode(), "names a form"),
             "lines that are no list": (b'{"#1 a": "x"}', "is no list of lines"),
             "a line that is no text": (b'{"#1 a": [1]}', "is no list of lines"),
         }
@@ -242,15 +253,15 @@ class MainTest(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 code, out, err = self.run_main(*arguments)
                 self.assertEqual((2, ""), (code, out))
-                self.assertRegex(err, r"\AFAILED tests/fixtures/reader-outputs/forms/alpha\.read\.json is no JSON object")
+                self.assertRegex(
+                    err, r"\AFAILED tests/fixtures/reader-outputs/forms/alpha\.read\.json is no JSON object"
+                )
 
 
 class ProjectionTest(unittest.TestCase):
     def test_python_reader_parse_records_statements_and_names_its_own_refusals(self) -> None:
         self.assertEqual(["parsed: Assign"], reader_outputs.python_output("x = " + " + ".join(["1"] * 99) + "\n"))
-        self.assertEqual(
-            ["REFUSED PythonRefused: FOLLOWED"], reader_outputs.python_output("x = " + "-" * 250 + "1\n")
-        )
+        self.assertEqual(["REFUSED PythonRefused: FOLLOWED"], reader_outputs.python_output("x = " + "-" * 250 + "1\n"))
         # The parser's own text differs between Python versions, so it is never recorded.
         self.assertEqual(["REFUSED PythonRefused"], reader_outputs.python_output("x = (\n"))
 
@@ -263,7 +274,7 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(["REFUSED PythonRefused"], reader_outputs.catalogue_output("class (\n"))
 
     def test_a_reason_no_constant_holds_is_recorded_as_its_text(self) -> None:
-        with mock.patch.object(reader_outputs.catalogue_tests, "refusal", return_value="a new reason"):
+        with mock.patch.object(catalogue_tests, "refusal", return_value="a new reason"):
             self.assertEqual(
                 ['test_x: "a new reason"', 'test_missing: "a new reason"'],
                 reader_outputs.catalogue_output("def test_x():\n    pass\n"),
@@ -271,7 +282,8 @@ class ProjectionTest(unittest.TestCase):
 
     def test_frontmatter_parse_records_each_value_and_each_refusal(self) -> None:
         self.assertEqual(
-            ['"name": "x"', '"tags": ["a", "b"]'], reader_outputs.frontmatter_output("---\nname: x\ntags: [a, b]\n---\n")
+            ['"name": "x"', '"tags": ["a", "b"]'],
+            reader_outputs.frontmatter_output("---\nname: x\ntags: [a, b]\n---\n"),
         )
         lines = reader_outputs.frontmatter_output("---\nname: &a x\n---\n")
         self.assertEqual(1, len(lines))
