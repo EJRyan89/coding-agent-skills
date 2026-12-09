@@ -25,9 +25,18 @@ Start from an issue the user hands over or a need they describe; an open issue a
 
 For a defect, find its class before planning the fix: the same pattern elsewhere, the other callers of the same reader or writer, and its twin in another shell or runtime. Fix each sibling in the same change, or file a follow-up issue for it and name that issue in the pull request. Fixing only the named instance leaves the rest to be found again.
 
+When the issue's `## Introduced` section names a fix as the change that wrote the defect, follow *Pull requests*' rule against patching on top of it, checking each fact with its command rather than from the section's prose, against the base *Pull requests* names, such as `origin/main`:
+
+- whether the base holds the fix: `git merge-base --is-ancestor '<commit>' '<base>'`, which exits 0 only when it does; a commit the base does not hold is no merged fix, so fix the defect as usual;
+- whether a release holds it: `git tag --contains '<commit>'`, which prints nothing for a fix no release holds; a fix a release holds is raised with the user, never reverted unasked;
+- what it changed: `git show --stat '<commit>'`;
+- the later commits to the defect's files: `git log --oneline '<commit>..<base>' -- '<file>'`; raise with the user a revert that would undo one.
+
+Then start the redo from the code as it stood before the fix: `git revert -n '<commit>'`, restore every file outside the defect's area with `git restore --staged --worktree -- '<file>'`, and redo the fix with both defects covered. Write the template's `Reverts` line only for a file the silent-revert check names, one whose final state equals its state before the fix.
+
 ## 4. Size gate and lessons
 
-Apply *Size gate*. A change that passes is implemented on the current model without a plan. Otherwise plan.
+Apply *Size gate*. A change that passes is implemented on the current model without a plan. Otherwise plan. A change that adds a mechanism, as *Size gate* defines one, writes the design it asks for before any code, plan or no plan: ask the user, or the session governing the work, for its one review, and write no code until the review is back and its findings are settled. Record the design in the pull request's body or the issue, as *Size gate* says.
 
 When the change resolves an issue, write its brief, giving with `--path` each file the change will touch that the issue does not name in a code span:
 
@@ -50,6 +59,7 @@ It prints a `PATTERN <catalogue>:<line> <pattern> <evidence> ...` line for each 
 Plan in the runtime's read-only planning mode, on the strongest model it offers. Read the files the change touches and their tests. Settle real design choices with the user. The deliverable is a handoff prompt that stands alone, in a fenced block:
 
 - the issue and the scope, with where it stops;
+- for a change that adds a mechanism, the design step 4 asks for and the result of its review;
 - the files to change, and the lessons patterns step 4 listed for them, with how the change keeps each, and, for an issue, the brief's path;
 - the tests to write first;
 - the validation to run, from *Validation*;

@@ -93,6 +93,51 @@ class ImplementingChangesProfileTest(unittest.TestCase):
                 self.assertIn(rule, found["Pull requests"])
         self.assertIn("`## Upgrade note`", found["Pull requests"])
 
+    def test_profile_asks_for_a_design_before_a_new_mechanism_as_the_size_gate_s_one_exception(self) -> None:
+        # A mechanism coded without a design left its unlisted cases to the next issues, so the gate
+        # itself names what a mechanism is, who reads the design, and where it is recorded.
+        gate = headings(PROFILE.read_text(encoding="utf-8"))["Size gate"]
+        self.assertIn("**Design first for a new mechanism.**", gate)
+        for kind in (
+            "a refusal",
+            "a `FAILED`",
+            "an exit code",
+            "a reader of outside",
+            "a validation policy",
+            "persists",
+        ):
+            with self.subTest(kind=kind):
+                self.assertIn(kind, gate)
+        for rule in ("before any code", "One review", "`Design` paragraph", "one exception", "plain fix", "escaped"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, gate)
+
+    def test_profile_reverts_an_unreleased_merged_fix_instead_of_patching_on_top(self) -> None:
+        # A regression patched on top of the fix that caused it broke something else, so the
+        # profile asks for the redo to start from before that fix.
+        rules = headings(PROFILE.read_text(encoding="utf-8"))["Pull requests"]
+        self.assertIn("**Revert, don't stack.**", rules)
+        for rule in ("`## Introduced`", "no release tag holds", "git revert -n", "later commits", "squash-merged"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, rules)
+        self.assertIn("``Reverts `<path>` to its state before <commit>`` line is written only for a file", rules)
+
+    def test_skill_checks_each_fact_of_a_revert_by_its_command_and_asks_for_the_design(self) -> None:
+        text = SKILL.read_text(encoding="utf-8")
+        bug_class = text.split("## 3. Bug class", 1)[1].split("## 4.", 1)[0]
+        for command in (
+            "git merge-base --is-ancestor '<commit>' '<base>'",
+            "git tag --contains '<commit>'",
+            "git show --stat '<commit>'",
+            "git log --oneline '<commit>..<base>' -- '<file>'",
+            "git revert -n '<commit>'",
+        ):
+            with self.subTest(command=command):
+                self.assertIn(f"`{command}`", bug_class)
+        gate = text.split("## 4. Size gate and lessons", 1)[1].split("## 5.", 1)[0]
+        self.assertIn("A change that adds a mechanism, as *Size gate* defines one", gate)
+        self.assertIn("write no code until the review is back", gate)
+
     def test_bug_and_enhancement_templates_ask_for_known_siblings(self) -> None:
         for name in ("bug.md", "enhancement.md"):
             with self.subTest(template=name):
