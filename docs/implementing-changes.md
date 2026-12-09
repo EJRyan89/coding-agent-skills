@@ -121,7 +121,8 @@ directly or through others, one that names a changed file or such an importer, o
 changed file sits in, and the suites `CHANGE_REACHES` in `tests/validation/job_selection.py` adds, such as the
 deployer's rendering suite for a change under `skills/` and the suites that read the floors for a change to a tool
 floor, and the suites that read the whole tree by a walk or a glob, such as the review routing suite for any change,
-the cross-skill suite for a skill's `SKILL.md`, an agent, a skill's metadata, or a validation policy, and the
+the cross-skill suite for a skill's `SKILL.md`, an agent, a skill's metadata, or a validation policy, audit-skill's
+source-tree suite for any file of a skill, its metadata, or an agent, and the
 malformed-input reader and refusal scans for a Python module in a folder they scan, and its change-places scan
 for a shipped skill's script module, a new one included. A reach no
 file name or import shows goes in that table, never in a list a contributor keeps. `-k <pattern>` instead runs only the policies and suites whose name or path matches, as when

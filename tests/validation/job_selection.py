@@ -40,14 +40,17 @@ LINT_JOB = "static lint check (ruff check)"
 # tests/malformed_input/change_scan.py's skill_modules walks; the worktrees, checkout-trust, and checkout suites read
 # the syntax tree of each module tools/ holds, the first for a command a tool starts itself, the second for a deployment
 # into a canary home, and the third for a tool's root argument, and the runner's suite imports each module beside the
-# policies to hold the runner's list of them; the runtime-needs suite runs audit-skill on every shipped skill and
-# derives each one's needs from its SKILL.md, scripts, and metadata and the agents it names; the sanction-table suite
-# reads each module the mutation gate mutates under its four folders for a *_ALLOWED table and the policies for the
-# tables they read, and the validation-module suite lists the programs directly under tests/ and the modules beside the
-# policies; the captured-sample suite lists its fixture folder, and every suite and reader table under tests/ for the
-# samples each names; the audit-skill corpus suite lists its fixture folder; and the reader-output suite runs every
-# recorded reader on its forms through tools/reader_outputs.py and reads its records and reproductions, so a change to
-# an ejryan89-skill-core module a reader imports, which the suite's own imports reach only through the tool, runs it.
+# policies to hold the runner's list of them; the runtime-needs suite runs audit-skill's tools on every shipped skill,
+# which reads every file of the skill and of each skill it depends on, and derives each one's needs from its SKILL.md,
+# scripts, and metadata and the agents it names; the source-tree audit suite runs audit-skill's scan and tools on every
+# skill this source ships or keeps, each of which reads every file of the skill, its metadata, the agents it names, and
+# its runtime prompt samples; the sanction-table suite reads each module the mutation gate mutates under its four
+# folders for a *_ALLOWED table and the policies for the tables they read, and the validation-module suite lists the
+# programs directly under tests/ and the modules beside the policies; the captured-sample suite lists its fixture
+# folder, and every suite and reader table under tests/ for the samples each names; the audit-skill corpus suite lists
+# its fixture folder; and the reader-output suite runs every recorded reader on its forms through
+# tools/reader_outputs.py and reads its records and reproductions, so a change to an ejryan89-skill-core module a reader
+# imports, which the suite's own imports reach only through the tool, runs it.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
 CROSS_SKILL_SUITE = "tests/ai-config/test_cross_skill_contracts.py"
 READER_SCAN_SUITE = "tests/malformed_input/test_malformed_input.py"
@@ -60,6 +63,7 @@ TOOLS_SCAN_SUITES = (
 )
 POLICY_LIST_SUITE = "tests/test_run_validation.py"
 RUNTIME_NEEDS_SUITE = "tests/audit-skill/test_audit_skill_runtime_needs.py"
+SOURCE_TREE_AUDIT_SUITE = "skills/audit-skill/scripts/test_skill_inventory_source_tree.py"
 SANCTION_TABLE_SUITE = "tests/tools/test_mutation_gate_sanctions.py"
 VALIDATION_MODULE_SUITE = "tests/tools/test_mutation_gate_validation_modules.py"
 CAPTURED_SAMPLE_SUITE = "tests/tools/test_captured_samples.py"
@@ -76,9 +80,9 @@ SCANNED_CODE = (
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
 # which no mutant changes. Where such a suite imports or names a mutated module, that import or name keeps it there.
-# Limit: a fixture the captured-sample or corpus suite reads, or a skill's file the runtime-needs suite derives needs
-# from, is data a suite runs its module on, so a change to it can change which of that module's mutants die, yet keeps
-# the verdict, as it did before these rows.
+# Limit: a fixture the captured-sample or corpus suite reads, or a skill's file the runtime-needs or source-tree audit
+# suite runs audit-skill on, is data a suite runs its module on, so a change to it can change which of that module's
+# mutants die, yet keeps the verdict, as it did before these rows.
 WHOLE_TREE_SUITES = (
     ROUTING_SUITE,
     CROSS_SKILL_SUITE,
@@ -88,11 +92,14 @@ WHOLE_TREE_SUITES = (
     *TOOLS_SCAN_SUITES,
     POLICY_LIST_SUITE,
     RUNTIME_NEEDS_SUITE,
+    SOURCE_TREE_AUDIT_SUITE,
     SANCTION_TABLE_SUITE,
     VALIDATION_MODULE_SUITE,
     CAPTURED_SAMPLE_SUITE,
     CORPUS_SUITE,
 )
+# The folders skills sit in: a change anywhere in a skill reaches the suites in its scripts/.
+SKILL_PARENTS = ("skills", REPOSITORY_SKILLS)
 # The review pipeline's modules the cross-skill suite reads by a name it builds, reading their source as one text.
 REVIEW_PIPELINE_MODULES = tuple(
     f"skills/ejryan89-code-review-core/scripts/{name}.py"
@@ -116,8 +123,9 @@ REVIEW_PIPELINE_MODULES = tuple(
 # every Python suite, whose git it isolates and whose shards it deals, and the development dependencies pin the pytest
 # that runs every Python suite; and a suite that reads the whole tree by a walk or a glob, such as the review routing
 # suite, the cross-skill suite, the reader, refusal, and change-places scans, the scans of tools/, the runner's suite
-# for the policy modules, the runtime-needs, sanction-table, and validation-module suites, and the captured-sample and
-# corpus suites, reads a changed file it never names. --changed adds them, so no contributor has to remember them.
+# for the policy modules, the runtime-needs, source-tree audit, sanction-table, and validation-module suites, and the
+# captured-sample and corpus suites, reads a changed file it never names. --changed adds them, so no contributor has to
+# remember them.
 CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("skills/*",), ("tests/deployer/test_rendering_locking.py",)),
     (
@@ -161,7 +169,12 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ((SKILL_SCRIPTS,), (CHANGE_SCAN_SUITE,)),
     (("tools/*.py",), TOOLS_SCAN_SUITES),
     (("tests/validation/*.py",), (POLICY_LIST_SUITE,)),
-    (("skills/*/SKILL.md", "skills/*/scripts/*", "deploy-meta/*.json", "agents/*.md"), (RUNTIME_NEEDS_SUITE,)),
+    (("skills/*", "deploy-meta/*.json", "agents/*.md"), (RUNTIME_NEEDS_SUITE,)),
+    # The folders the source-tree audit suite globs for skills are the ones skills sit in.
+    (
+        (*(f"{parent}/*" for parent in SKILL_PARENTS), "deploy-meta/*.json", "agents/*.md", "docs/runtime-prompts/*"),
+        (SOURCE_TREE_AUDIT_SUITE,),
+    ),
     (
         ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/validation/*.py"),
         (SANCTION_TABLE_SUITE,),
@@ -192,8 +205,6 @@ PRE_PUSH_WIDE_PLACES = ("deployer", "deploy.py", "skills/ejryan89-skill-core")
 PRE_PUSH_LEFT_OUT = ("tests/deployer/*", "*.py")
 PRE_PUSH_WIDE_SHARE = 0.4
 PRE_PUSH_WORKERS = 4
-# The folders skills sit in: a change anywhere in a skill reaches the suites in its scripts/.
-SKILL_PARENTS = ("skills", REPOSITORY_SKILLS)
 # What each job took on CI's runners, by platform and then by job name (a suite's path, summed over its shards, or a
 # static check's label), the median across several completed validate runs' logs. A job's cost differs between the
 # platforms by up to an order of magnitude, so each platform's legs are dealt by that platform's seconds.

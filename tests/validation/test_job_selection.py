@@ -754,6 +754,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/fixtures/audit-skill/family/case/after.md",
             "tests/fixtures/reader-outputs/alpha.read.txt",
             "tools/reader_outputs.py",
+            "docs/runtime-prompts/a/role.txt",
             "tests/test_a.py",
             "tests/tools/test_a.py",
             "tests/malformed_input/readers_a.py",
@@ -777,6 +778,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/tools/test_checkout.py",
             "tests/test_run_validation.py",
             "tests/audit-skill/test_audit_skill_runtime_needs.py",
+            "skills/audit-skill/scripts/test_skill_inventory_source_tree.py",
             "tests/tools/test_captured_samples.py",
             "tests/audit-skill/test_audit_skill_corpus.py",
             "tests/malformed_input/test_reader_output_records.py",
@@ -1044,6 +1046,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/repo-cleanup/SKILL.md",
             "skills/repo-cleanup/scripts/new_script.sh",
             "skills/repo-cleanup/scripts/new_mod.py",
+            # audit-skill's tools reads every file of the skill and of each skill it depends on for a model or effort
+            # a subagent starts on, and fails on a document that is not UTF-8 text, as the suite runs it.
+            "skills/repo-cleanup/references/new.md",
+            "skills/ejryan89-code-review-core/references/specialists.json",
             "deploy-meta/repo-cleanup.json",
             "agents/new-agent.md",
         ):
@@ -1057,15 +1063,69 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 self.assertNotIn(suite, reached_suite_patterns([path]))
 
     def test_every_file_the_runtime_needs_suite_reads_reaches_it(self) -> None:
-        # The row is held to the suite's globs and the files own_needs reads beside them, read here as they read them.
+        # The row is held to the suite's glob of shipped skills, every file of whose folders audit-skill's tools reads,
+        # and the metadata and agents it reads beside them, read here as they read them.
         suite = "tests/audit-skill/test_audit_skill_runtime_needs.py"
+        folders = [path.parent for path in (REPOSITORY_ROOT / "skills").glob("*/SKILL.md")]
         read = [
-            *(REPOSITORY_ROOT / "skills").glob("*/SKILL.md"),
-            *(path for path in (REPOSITORY_ROOT / "skills").glob("*/scripts/*") if path.is_file()),
+            *(path for folder in folders for path in folder.rglob("*") if path.is_file()),
             *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
             *(REPOSITORY_ROOT / "agents").glob("*.md"),
         ]
-        self.assertTrue(read)
+        self.assertTrue(any(path.parent.name == "references" for path in read))
+        for path in read:
+            with self.subTest(path=relative(path)):
+                self.assertIn(suite, reached_suite_patterns([relative(path)]))
+
+    def test_any_skill_file_its_metadata_an_agent_or_a_prompt_sample_selects_the_source_tree_audit_suite(self) -> None:
+        # The source-tree audit suite runs audit-skill's scan and tools on every skill this source ships or keeps,
+        # which a glob finds, so it neither imports nor names a changed reference document, data file, or script of
+        # another skill, such as a model or effort a reviewer setting in review-repository's specialists.json pins.
+        suite = "skills/audit-skill/scripts/test_skill_inventory_source_tree.py"
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path in (
+            ".claude/skills/review-repository/references/specialists.json",
+            ".claude/skills/implement-change/scripts/new_mod.py",
+            "skills/ejryan89-code-review-core/references/specialists.json",
+            "skills/repo-cleanup/SKILL.md",
+            "skills/repo-cleanup/scripts/new_mod.py",
+            "deploy-meta/repo-cleanup.json",
+            "agents/new-agent.md",
+            "docs/runtime-prompts/review-prs/new-role.txt",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertIn(suite, {relative(found) for found in direct})
+                self.assertNotIn(suite, reached_suite_patterns([path], whole_tree=False))
+        for path in ("docs/guide.md", "tools/new_tool.py", "tests/fixtures/skill-evals/review-prs/a/scenario.json"):
+            with self.subTest(path=path):
+                self.assertNotIn(suite, reached_suite_patterns([path]))
+        # The whole audit-skill suite, which held the source-tree tests before, is left to what imports or names a
+        # change, or sits in audit-skill.
+        self.assertNotIn(
+            "skills/audit-skill/scripts/test_skill_inventory.py",
+            reached_suite_patterns([".claude/skills/review-repository/references/specialists.json"]),
+        )
+
+    def test_every_file_the_source_tree_audit_suite_reads_reaches_it(self) -> None:
+        # The row is held to the suite's glob of the skills this source ships or keeps, every file of whose folders
+        # audit-skill's scan and tools read, and the metadata, agents, and prompt samples they read beside them.
+        suite = "skills/audit-skill/scripts/test_skill_inventory_source_tree.py"
+        folders = [
+            path.parent
+            for root in (REPOSITORY_ROOT / "skills", REPOSITORY_ROOT / ".claude" / "skills")
+            for path in root.glob("*/SKILL.md")
+        ]
+        read = [
+            *(path for folder in folders for path in folder.rglob("*") if path.is_file()),
+            *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
+            *(REPOSITORY_ROOT / "agents").glob("*.md"),
+            *(path for path in (REPOSITORY_ROOT / "docs" / "runtime-prompts").rglob("*") if path.is_file()),
+        ]
+        self.assertTrue(any(relative(path).startswith(".claude/skills/") for path in read))
+        self.assertTrue(any(relative(path).startswith("docs/runtime-prompts/") for path in read))
         for path in read:
             with self.subTest(path=relative(path)):
                 self.assertIn(suite, reached_suite_patterns([relative(path)]))
