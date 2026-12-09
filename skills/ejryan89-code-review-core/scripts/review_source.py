@@ -9,11 +9,13 @@ Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL:
   python -B "<this script>" source-file --run "<run>" --role "<role>" --path='<path>'
       Writes the head file at <path> into the snapshot from the commit, by the blob id the manifest lists, and
       prints `SOURCE_FILE <absolute path>` to Read; `EXCLUDED <path> <reason>` when the snapshot leaves it out; or
-      `FAILED <reason>`, as for a path the commit does not hold. The file is counted as read by the role.
+      `FAILED <reason>`, as for a path the commit does not hold. Nothing here counts the fetch: the reviewer
+      guard counts the Read of the file it prints, which is how the reviewer reaches the file's content.
   python -B "<this script>" source-search --run "<run>" --role "<role>" --pattern='<pattern>'
       Prints `MATCH <path>:<line>: <text>` for each line of the commit's files that matches the extended regular
       expression, in the paths the snapshot can hold, then `MATCHES <n>`, or `MATCHES more than <n>` when it stopped.
-      The search is counted as one search by the role.
+      The reviewer guard counts the search as one search by the role when it allows the command, so this script
+      writes no read log: it cannot tell which attempt at the role started it.
 
 The reviewer fills in <path> or <pattern> inside the single quotes, where neither Bash nor PowerShell expands
 anything, and writes each single quote of its own as review_guard's QUOTE_IN_VALUE, `'"'"'`, which both shells read
@@ -36,7 +38,6 @@ Exit status:
 from __future__ import annotations
 
 import argparse
-import contextlib
 import errno
 import os
 import sys
@@ -51,7 +52,7 @@ from console import run_main
 from executable_locator import PYTHON
 from flat_text import single_line
 from path_containment import resolved_path
-from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX, append_to_log, read_log, search_entry
+from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX, run_version_refusal
 from review_io import PersistenceError, read_json
 from review_runtime import RuntimeContractError, fetch_source_file, search_source
 from typed_fields import FieldError, FieldReader
@@ -61,14 +62,6 @@ SCRIPT = Path(__file__).resolve()
 FILE_COMMAND = PYTHON + ' -B "{script}" source-file --run "{run}" --role "{role}" --path=\'<path>\''
 SEARCH_COMMAND = PYTHON + ' -B "{script}" source-search --run "{run}" --role "{role}" --pattern=\'<pattern>\''
 PLACEHOLDERS = ("<path>", "<pattern>")
-
-
-PRESENCE_ALLOWED = {
-    "_count": (
-        "counts a read the guard already allowed; a log it cannot stat goes uncounted, as an unguarded reviewer's "
-        "reads do, and never fails the read"
-    ),
-}
 
 
 class SourceError(ValueError):
@@ -126,16 +119,19 @@ def _require_run_file(run: Path) -> None:
         raise SourceError(f"{run}'s {RUN_FILE} {found}")
 
 
-def _run(run: Path, role: str) -> tuple[Path | None, str, str, Path]:
-    """The run's source repository, None for a whole snapshot, its request's repository and head, and the role's read
-    log, once the run is a prepared review run and the role is one of its roles. Its check and read of run.json are
-    each marked `replaced`, since `check` replaces the file while a reviewer's source command reads it."""
+def _run(run: Path, role: str) -> tuple[Path | None, str, str]:
+    """The run's source repository, None for a whole snapshot, and its request's repository and head, once the run is
+    a prepared review run of this release's schema version and the role is one of its roles. Its check and read of
+    run.json are each marked `replaced`, since `check` replaces the file while a reviewer's source command reads it."""
     run = resolved_path(run)
     if not run.name.startswith(RUN_PREFIX):
         raise SourceError(f"{run} is not a review run")
     _require_run_file(run)
     try:
         state = READ.json_object(read_json(run / RUN_FILE, replaced=True), "run")
+        refusal = run_version_refusal(run, READ.integer(state.get("schema_version"), "run.schema_version"))
+        if refusal is not None:
+            raise SourceError(f"the review run {run} could not be read: {refusal}")
         request = READ.json_object(
             read_json(Path(READ.string(state.get("request_path"), "run.request_path"))), "request"
         )
@@ -156,42 +152,27 @@ def _run(run: Path, role: str) -> tuple[Path | None, str, str, Path]:
             raise SourceError(f"the run's source repository {repository} is not a directory") from None
         if not present:
             raise SourceError(f"the run's source repository {repository} does not exist")
-    return (None if repository is None else Path(repository)), name, head, read_log(run, role)
-
-
-def _count(log: Path, entry: str | dict[str, str]) -> None:
-    """Add a file or a search to the role's read log, which only a reviewer the guard holds has: an unguarded one
-    stays uncounted, as its reads do, and so does a path the JSON writer refuses. Only the guard's claim makes a log,
-    so a log check removed after its file test, as check removes the log of an attempt it sets aside, stays gone."""
-    try:
-        line = json_writer.dumps(entry) + "\n"
-    except json_writer.JsonWriteRefused:
-        return
-    if log.is_file():
-        with contextlib.suppress(OSError):
-            append_to_log(log, line)
+    return (None if repository is None else Path(repository)), name, head
 
 
 def source_file(run: Path, role: str, relative: str) -> list[str]:
-    """The file a reviewer asked for, counted by the snapshot path it prints, as the guard counts a Read of it: a
-    document held as its extracted text, as a PDF is, is held beside the path the reviewer named."""
-    repository, name, head, log = _run(run, role)
+    """The file a reviewer asked for, by the snapshot path it prints for the reviewer to Read, which the guard counts:
+    a document held as its extracted text, as a PDF is, is held beside the path the reviewer named."""
+    repository, name, head = _run(run, role)
     if repository is None:
         raise SourceError("this run's snapshot holds every file already; read it under SOURCE_ROOT")
     source = resolved_path(run) / "source"
     found = fetch_source_file(repository, source, relative, repository=name, commit=head, staging=resolved_path(run))
     if isinstance(found, str):
         return [f"EXCLUDED {json_writer.dumps(relative)} {found}"]
-    _count(log, found.relative_to(source).as_posix())
     return [f"SOURCE_FILE {found}"]
 
 
 def source_search(run: Path, role: str, pattern: str) -> list[str]:
     if not pattern or "\n" in pattern or "\r" in pattern:
         raise SourceError("the pattern must be one non-empty line")
-    repository, name, head, log = _run(run, role)
+    repository, name, head = _run(run, role)
     matches, more = search_source(repository, resolved_path(run) / "source", pattern, repository=name, commit=head)
-    _count(log, search_entry("source-search"))
     lines = [f"MATCH {path}:{number}: {text}" for path, number, text in matches]
     return [*lines, f"MATCHES more than {len(lines)}; narrow the pattern" if more else f"MATCHES {len(lines)}"]
 

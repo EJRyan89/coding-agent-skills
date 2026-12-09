@@ -280,15 +280,16 @@ def _load_config(folder: Path) -> object:
     return raised(review_config.ConfigurationError, lambda: review_config.load_config(path))
 
 
-def _log_read(folder: Path) -> object:
+def _append_entry(folder: Path) -> object:
     read = folder / review_guard.SOURCE / "read.txt"
     read.parent.mkdir()
     read.write_text("read\n", encoding="utf-8")
-    log = review_guard.read_log(folder, "reviewer")
+    log = review_guard.read_log(folder, "reviewer", 0)
     log.parent.mkdir()
     log.write_text("", encoding="utf-8")
-    # The refused line is left uncounted and the read goes on: the call returns, and the log stays empty.
-    review_guard._log_read("Read", read, (folder, {"id": "reviewer"}))
+    # The refused line is left uncounted and the read goes on: the call returns, and the log stays empty. A Read
+    # reaches the append through _log_read, as an allowed source-search does through _check_bash.
+    review_guard._log_read("Read", read, (folder, {"id": "reviewer", "attempt": 0}))
     return log.read_text(encoding="utf-8")
 
 
@@ -330,14 +331,6 @@ def _tarball(folder: Path) -> object:
             folder / "archive.tar.gz", {}, repository="owner/name", commit="0123456789ab" + "0" * 28
         ),
     )
-
-
-def _count(folder: Path) -> object:
-    log = folder / "reads.log"
-    log.write_text("", encoding="utf-8")
-    # The refused entry is left uncounted: the call returns, and the log stays empty.
-    review_source._count(log, "read.txt")
-    return log.read_text(encoding="utf-8")
 
 
 def _source_main(folder: Path) -> object:
@@ -595,7 +588,7 @@ REFUSALS: tuple[Row, ...] = (
         _reviewer_refusals,
         f"PipelineError: owner/name#1: the reviewer is not what prepare materialized: {REASON}",
     ),
-    Row("review_guard._log_read", DUMPS, _log_read, ""),
+    Row("review_guard._append_entry", DUMPS, _append_entry, ""),
     Row(
         "review_io.atomic_write_json",
         DUMPS,
@@ -610,7 +603,6 @@ REFUSALS: tuple[Row, ...] = (
         f"RuntimeContractError: GitHub's tarball of owner/name@0123456789ab cannot be checked: {REASON}; set "
         "checkout_path for this repository to snapshot it from git objects",
     ),
-    Row("review_source._count", DUMPS, _count, ""),
     Row("review_source.main", "review_source.source_file", _source_main, (1, f"FAILED {REASON}\n", "")),
     Row(
         "skill_inventory.main",

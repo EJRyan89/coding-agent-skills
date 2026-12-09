@@ -2911,7 +2911,7 @@ class Pipeline:
         for role in review_run.load_run(run)["roles"]:
             if guarded:
                 reads = [placed.get(path, path) for path in sorted(files[role["id"]])] if role["id"] in held else []
-                review_guard.read_log(run, role["id"]).write_text(
+                review_guard.read_log(run, role["id"], 0).write_text(
                     "".join(f"{json.dumps(path)}\n" for path in reads if path in snapshot["source_hashes"]),
                     encoding="utf-8",
                 )
@@ -6589,7 +6589,7 @@ class Insights:
         }
         result_file = Path(synthesis["result"])
         result_file.write_text(json.dumps(result), encoding="utf-8")
-        claim = review_guard.read_log(result_file.parent, review_synthesis.SYNTHESIS_ROLE)
+        claim = review_guard.read_log(result_file.parent, review_synthesis.SYNTHESIS_ROLE, 0)
         claim.parent.mkdir(exist_ok=True)
         claim.touch()
         arguments = ["synthesize", "--host", "claude-code", "--report", str(report), "--result", str(result_file)]

@@ -3088,7 +3088,8 @@ class ReviewerBoundaryTests(unittest.TestCase):
             }
             for role in ("python-review", "sql-review")
         ]
-        (self.run_directory / "run.json").write_text(json.dumps({"roles": roles}), encoding="utf-8")
+        state = {"schema_version": 2, "roles": roles, "attempts": {role["id"]: 0 for role in roles}}
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
         self.checkout = self.root / "GitHub" / "product"
         self.checkout.mkdir(parents=True)
         claims = mock.patch.object(guard, "CLAIMS", self.root / "claims")

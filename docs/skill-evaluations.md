@@ -305,7 +305,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
 | dotnet-dependencies | description | haiku | 3 | 2026-11-30 | agrees |
 | review-document | design-final | haiku | 1 | 2026-11-30 | agrees |
-| review-insights | synthesis | opus | 1 | 2026-12-08 | agrees |
+| review-insights | description | haiku | 1 | 2026-12-08 | agrees |
 | review-prs | planted-defects | opus | 1 | 2026-12-08 | agrees |
 | review-repository | token-respelling | haiku | 1 | 2026-12-08 | agrees |
 | update-pr-dashboard | description | opus | 1 | 2026-11-22 | agrees |

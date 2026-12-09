@@ -1080,7 +1080,7 @@ class PipelineTestCase(DocumentTestCase):
         """Write the design reviewer's result of `run`, reporting `findings`, as its guarded subagent would."""
         role = review_run.load_run(run)["roles"][0]
         result = {"model": "fixture-model", "summary": "Reviewed.", "findings": findings, "prior_dispositions": []}
-        review_guard.read_log(run, role["id"]).touch()  # the reviewer guard's claim of the role starts its log
+        review_guard.read_log(run, role["id"], 0).touch()  # the guard's claim of the first attempt starts its log
         Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
 
     def finalized(self, runs: str) -> list[Path]:
