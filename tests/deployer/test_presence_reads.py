@@ -18,7 +18,6 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import atomic_file
 import file_presence
 from harness import SOURCE_ID, DeployerTestCase, backup_entry, forward, install_entry, journal_line, make_directory_link
 
@@ -1022,7 +1021,7 @@ class ExclusiveWriteLinkTests(DeployerTestCase):
         # Windows' exclusive create follows a link, emulated here on every platform: the look for an entry finds
         # nothing, as when a link is put there just after it, and the create goes through the link.
         self.place.symlink_to(self.target)
-        real_open, real_occupied = os.open, atomic_file.is_occupied
+        real_open, real_occupied = os.open, file_presence.is_occupied
         looks: list[Path] = []
 
         def look(place: Path) -> bool:
@@ -1042,7 +1041,7 @@ class ExclusiveWriteLinkTests(DeployerTestCase):
 
         real_io_open = io.open
         with (
-            mock.patch.object(atomic_file, "is_occupied", look),
+            mock.patch("atomic_file.is_occupied", look),
             mock.patch.object(os, "open", create),
             mock.patch.object(io, "open", open_file),
             self.assertRaises(FileExistsError),
@@ -1050,6 +1049,7 @@ class ExclusiveWriteLinkTests(DeployerTestCase):
             fsops.write_file(self.place, b"staged")
         self.assertTrue(self.place.is_symlink())
         self.assertFalse(os.path.lexists(self.target), "the file made where the link led is removed")
+        self.assertGreaterEqual(len(looks), 2, "the create looked first, and its removal looked where the link led")
 
 
 class WriteFileTests(DeployerTestCase):

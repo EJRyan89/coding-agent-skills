@@ -16,8 +16,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import atomic_file
 import file_lock
+import file_presence
 
 SKIP_ALLOWED = {
     "FileLockTests.require_links": "the cases are a symbolic link in the lock file's place, which Windows makes "
@@ -226,7 +226,7 @@ class FileLockTests(unittest.TestCase):
         # own, removes it, and the open refuses the link as it refuses one already there.
         target = self.path.parent / "elsewhere"
         self.path.symlink_to(target)
-        real_open, real_occupied = os.open, atomic_file.is_occupied
+        real_open, real_occupied = os.open, file_presence.is_occupied
         looks: list[Path] = []
 
         def look(place: Path) -> bool:
@@ -239,7 +239,7 @@ class FileLockTests(unittest.TestCase):
             return real_open(opened, flags, mode)
 
         with (
-            mock.patch.object(atomic_file, "is_occupied", look),
+            mock.patch("atomic_file.is_occupied", look),
             mock.patch.object(os, "open", create),
             self.assertRaises(FileExistsError) as raised,
         ):
@@ -247,6 +247,7 @@ class FileLockTests(unittest.TestCase):
         self.assertEqual(str(self.path), raised.exception.filename)
         self.assertEqual("a symbolic link to nothing is in the lock file's place; remove it", raised.exception.strerror)
         self.assertFalse(os.path.lexists(target), "the file made where the link led is removed")
+        self.assertGreaterEqual(len(looks), 2, "the create looked first, and its removal looked where the link led")
         self.assertTrue(self.path.is_symlink(), "the link is left in place")
 
     def test_a_file_already_there_is_opened_as_it_is(self) -> None:
