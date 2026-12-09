@@ -52,6 +52,7 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass, field, replace
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -3629,6 +3630,10 @@ RAW_IMPORT = re.compile(rf"(?:^|(?<=[{JS_SPACE}]))@((?:[^{JS_SPACE}\\]|\\ )+)")
 ANY_IMPORT = re.compile(rf"(?<![^\W_])@((?:[^{JS_SPACE}\\]|\\ )+)")
 # The characters a path read past its budget may end before, each where a token may end.
 MARKUP_CHARACTERS = frozenset("*_[]()<>!`\\")
+# How many of those an unsure import is cut before, its first ones, besides the whole path: a path the file's author
+# fills with markup would otherwise give a candidate per character, each as long as the path, so the reading and the
+# INFO naming them would grow with the square of the path.
+UNSURE_CUTS = 8
 # A line that is a list marker alone, after the blockquote and list item markers that hold it: markdown_sections'
 # walk opens no item at it, where CommonMark and Claude Code's lexer open an empty one (`_unsure_code`).
 BARE_LIST_MARKER = re.compile(rf"{CONTAINER_MARKERS}{LIST_MARKER}[ \t]*")
@@ -3645,17 +3650,28 @@ LIST_MARKER_BEFORE_SPACE = re.compile(rf"{LIST_MARKER}(?=[ \t])")
 
 # The inline lexer below follows marked v15.0.0 (https://github.com/markedjs/marked), the lexer Claude Code's own
 # Markdown lexer derives from, as far as it decides where a text token starts and ends, with GitHub's extensions off.
-# marked is under the MIT License: Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/); Copyright (c)
-# 2011-2018, Christopher Jeffrey (https://github.com/chjj/). Permission is hereby granted, free of charge, to any
-# person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the
-# Software without restriction, including without limitation the rights to use, copy, modify, merge, publish,
-# distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished
-# to do so, subject to the following conditions: The above copyright notice and this permission notice shall be
-# included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY
-# OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-# PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-# DAMAGES OR OTHER_CLASS LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-# CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER_CLASS DEALINGS IN THE SOFTWARE.
+# marked's copyright and permission notice, from its LICENSE.md at v15.0.0, follows as it is written there.
+#
+# Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)
+# Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
 #
 # JavaScript's `.` stops at these line terminators, and its `\s` is JS_SPACE.
 JS_DOT = r"[^\n\r\u2028\u2029]"
@@ -4311,12 +4327,13 @@ def _inline_imports(text: str, opaque: dict[int, int], labels: frozenset[str]) -
 
 
 def _unsure_reading(text: str) -> _Reading:
-    """Every @ after no letter or digit, each with the paths it may load as, cut before each character that may end
-    its token and not cut."""
+    """Every @ after no letter or digit, each with the paths it may load as: cut before each of the first UNSURE_CUTS
+    characters that may end its token, and not cut."""
     reading = _Reading()
     for match in ANY_IMPORT.finditer(text):
         written = match.group(1)
-        cuts = [index for index, character in enumerate(written) if character in MARKUP_CHARACTERS]
+        markup = (index for index, character in enumerate(written) if character in MARKUP_CHARACTERS)
+        cuts = list(islice(markup, UNSURE_CUTS))
         paths = [path for cut in (*cuts, len(written)) if (path := _import_path(written[:cut]))]
         if paths:
             reading.unsure[match.start()] = list(dict.fromkeys(paths))

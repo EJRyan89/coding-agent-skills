@@ -6660,6 +6660,236 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         # Inside HTML, where whether any loads is unknown anyway, each such path is named with the others.
         self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("x <!-- **a* @c.md* -->\n").in_html)
 
+    def test_the_ported_lexer_keeps_marked_s_copyright_and_permission_notice_as_marked_writes_it(self) -> None:
+        # The inline lexer is ported from marked, whose MIT licence requires its notice in every copy. A rename once
+        # rewrote two of its words; the notice is held here to the text of marked's LICENSE.md at v15.0.0, written out
+        # on its own rather than read from the module.
+        marked_notice = [
+            "Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)",
+            "Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)",
+            "",
+            "Permission is hereby granted, free of charge, to any person obtaining a copy",
+            'of this software and associated documentation files (the "Software"), to deal',
+            "in the Software without restriction, including without limitation the rights",
+            "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell",
+            "copies of the Software, and to permit persons to whom the Software is",
+            "furnished to do so, subject to the following conditions:",
+            "",
+            "The above copyright notice and this permission notice shall be included in",
+            "all copies or substantial portions of the Software.",
+            "",
+            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR',
+            "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
+            "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE",
+            "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER",
+            "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,",
+            "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN",
+            "THE SOFTWARE.",
+        ]
+        source = Path(audit.__file__).read_text(encoding="utf-8").splitlines()
+        first = source.index("# " + marked_notice[0])
+        written = [line.removeprefix("#").removeprefix(" ") for line in source[first : first + len(marked_notice)]]
+        self.assertEqual(marked_notice, written)
+        self.assertEqual(1, sum(line.startswith("# Copyright (c) 2018+, MarkedJS") for line in source))
+
+    def test_every_import_in_text_holding_an_escaped_symbol_beyond_u_ffff_is_named_as_unknown(self) -> None:
+        # JavaScript counts a character beyond U+FFFF as two, so Claude Code's lexer reads a backslash before one by
+        # halves. The audit names every import in the text that holds such an escape, the line alone and the paragraph
+        # it may be part of, as unknown: the imports before the escape and after it, on its line and on the paragraph's
+        # other lines, but not in another paragraph. A letter beyond U+FFFF is no escape, so it changes nothing.
+        cases = {
+            "@a.md \\\U0001f600 @b.md\n": audit.ClaudeImports([], [], [], ["a.md", "b.md"]),
+            "@a.md\n\\\U0001f600 b\n": audit.ClaudeImports([], [], [], ["a.md"]),
+            "@a.md\n\n\\\U0001f600 b\n": audit.ClaudeImports(["a.md"], []),
+            "\\\U00010000 @a.md\n": audit.ClaudeImports(["a.md"], []),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.read_claude_imports(text))
+
+    @staticmethod
+    def _lexer(text: str, opaque: dict[int, int] | None = None) -> audit._InlineLexer:
+        """A lexer over `text` read as one call reads its source, its columns its indexes, with work enough for any
+        test."""
+        piece = audit._Piece(text, list(range(len(text))), opaque or {})
+        return audit._InlineLexer(piece, frozenset(), audit._Budget(10**9))
+
+    def test_an_inline_link_s_destination_ends_where_marked_s_expression_ends_it(self) -> None:
+        # marked's inline link expression tries an angle-bracketed destination, then the run to whitespace, then that
+        # run up to its last ), then, after whitespace, an empty one, each followed by an optional quoted or
+        # parenthesized title and a ). Each row is the link's end and its destination as written.
+        cases = {
+            "[a](<u v>)": (10, "<u v>"),
+            "[a](u)": (6, "u"),
+            "[a](u))x": (7, "u)"),
+            "[a](u(v))": (9, "u(v)"),
+            "[a](u(v)w)x)": (12, "u(v)w)x"),
+            "[a](u\\))": (8, "u\\)"),
+            '[a](u "t")': (10, "u"),
+            "[a](u 't')": (10, "u"),
+            "[a](u (t))": (10, "u"),
+            "[a]( 'x y')": (11, ""),
+            "[a]()": (5, ""),
+            "[a]( )": (6, ""),
+            "[a](  u  )": (10, "u"),
+            "![i](u)": (7, "u"),
+            "[a](<u\\>)": (9, "<u\\>"),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                head = audit.LINK_HEAD.match(text)
+                assert head is not None
+                self.assertEqual(expected, self._lexer(text)._link_end(head))
+        head = audit.LINK_HEAD.match("[a](u v)")
+        assert head is not None
+        self.assertIsNone(self._lexer("[a](u v)")._link_end(head))
+
+    def test_an_inline_link_ends_at_its_destination_s_first_unbalanced_parenthesis_and_refuses_an_open_angle(
+        self,
+    ) -> None:
+        # marked trims a destination's spaces, ends a link whose destination holds an unbalanced ) there, and reads a
+        # destination that opens with < as no link unless it closes with a > no backslash escapes. A link that ends
+        # nowhere is left to the reference link reading, which, with no labels defined, ends nothing.
+        cases = {
+            "[a](u)": 6,
+            "[a](  u  )": 10,
+            "[a](u))x": 6,
+            "[a](u(v)w)x)": 10,
+            "[a](u\\))": 8,
+            "[a](u(v))": 9,
+            "![i](u))": 7,
+            "[a](<u>)": 8,
+            "[a](<u v>)": 10,
+            "[a](<u\\\\>)": 10,
+            "[a](<u\\>)": None,
+            "[a](<u)": None,
+            "[a](u v)": None,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, self._lexer(text)._link(0))
+
+    def test_a_destination_s_closing_parenthesis_is_its_first_unbalanced_one_past_escapes(self) -> None:
+        cases = {"u": -1, "": -1, "(u)": -1, "u)": 1, "u(v))": 4, "u\\))": 3, "u(v)w)x)": 5, "\\(u)": 3}
+        for href, expected in cases.items():
+            with self.subTest(href=href):
+                self.assertEqual(expected, audit._closing_parenthesis(href))
+
+    def test_a_hard_line_break_and_an_autolink_are_tokens_of_their_own(self) -> None:
+        # Two spaces or a backslash before a line break that more text follows is a hard break; before the last line
+        # break it is text. An autolink, a URI or an email address between < and >, is one token, the @ it may hold
+        # included; text between < and > that is neither and no tag is no token.
+        cases = {
+            "a  \nb": {1: 4},
+            "a\\\nb": {1: 3},
+            "a  \n": {},
+            "<https://x.y/@c.md>": {0: 19},
+            "<a@b.co>": {0: 8},
+            "<1 b>": {},
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                lexer = self._lexer(text)
+                found = {at: end for at in range(len(text)) if (end := lexer._token(at, "")) is not None}
+                self.assertEqual(expected, found)
+        self.assertEqual(["c.md"], audit.read_claude_imports("a  \n@c.md\n").loaded)
+
+    def test_a_link_s_text_is_read_with_its_escaped_brackets_unescaped_and_its_html_spans_moved_with_it(self) -> None:
+        # The text of a link is lexed as a call of its own over the label with each \[ and \] read as the bracket
+        # alone, as marked unescapes them; each character keeps its column in the line, and an HTML span inside the
+        # label moves to where its characters now sit, while one past the label is left out.
+        text = "x [a\\]b <!-- c --> d](u) <!-- e -->"
+        comment, trailing = text.index("<!-- c"), text.index("<!-- e")
+        lexer = self._lexer(text, {comment: comment + len("<!-- c -->"), trailing: len(text)})
+        head = audit.LINK_HEAD.match(text, 2)
+        assert head is not None
+        piece = lexer._label_piece(head.start(1), head.group(1))
+        self.assertEqual("a]b <!-- c --> d", piece.text)
+        self.assertEqual([3, *range(5, 20)], piece.columns)
+        self.assertEqual({4: 14}, piece.opaque)
+        self.assertEqual(["c.md"], audit.read_claude_imports("[a\\] @c.md](u)\n").loaded)
+
+    def test_a_comment_or_declaration_ends_its_html_token_where_marked_ends_it(self) -> None:
+        # marked's comment ends at <!--> and <!---> as well as at -->, and a declaration such as <!DOCTYPE ...> at its
+        # first >; one that never closes is no token, so its text stays text.
+        cases = {
+            "<!-->x": 5,
+            "<!--->x": 6,
+            "<!-- a -->x": 10,
+            "<!DOCTYPE y>x": 12,
+            "<!DOCTYPE y x": None,
+            "<!-- a x": None,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, self._lexer(text)._token(0, ""))
+
+    def test_a_search_for_a_comment_s_end_that_found_none_is_not_repeated_for_a_later_comment(self) -> None:
+        # Each <!-- searches for its -->; once a search finds none, a later <!-- reuses that answer, so a line of
+        # unclosed comments is read in time in proportion to its length.
+        lexer = self._lexer("<!-- a <!-- b <!-- c")
+        self.assertIsNone(lexer._tag(0))
+        left = lexer.budget.left
+        self.assertIsNone(lexer._tag(7))
+        self.assertIsNone(lexer._tag(14))
+        self.assertEqual(left, lexer.budget.left)
+
+    def test_a_reference_link_is_a_token_only_to_a_defined_label(self) -> None:
+        # With a label defined, [x] and [text][x] are links whose text is read as a call of its own; an undefined
+        # label, or a ! or [ that starts no reference, is left to be read as text.
+        piece = audit._Piece("! a [y] b [x] c [t][x] d", list(range(24)))
+        lexer = audit._InlineLexer(piece, frozenset({"x"}), audit._Budget(10**9))
+        self.assertEqual({0: None, 4: None, 10: 13, 16: 22}, {at: lexer._reference(at) for at in (0, 4, 10, 16)})
+        self.assertEqual(["x", "t"], [inner.text for inner in lexer.inner])
+        self.assertEqual([11, 17], [inner.columns[0] for inner in lexer.inner])
+
+    def test_emphasis_skips_a_closing_run_whose_length_with_the_opener_s_is_a_multiple_of_three(self) -> None:
+        # CommonMark's rule of three: in *x @c**d*, the ** both opens and closes, and 1 + 2 is a multiple of three, so
+        # it closes nothing, and the emphasis runs to the last *, keeping c**d in the path.
+        lexer = self._lexer("*x @c**d*")
+        self.assertEqual(9, lexer._emphasis(0, ""))
+        self.assertEqual(["x @c**d"], [inner.text for inner in lexer.inner])
+        self.assertEqual(["c**d"], audit.read_claude_imports("*x @c**d*\n").loaded)
+
+    def test_a_code_span_starts_only_at_a_backtick_and_ends_at_the_next_run_as_long(self) -> None:
+        self.assertIsNone(self._lexer("a`b`")._code_span(0))
+        self.assertEqual(3, self._lexer("`b` c")._code_span(0))
+        self.assertEqual(8, self._lexer("``a` b``")._code_span(0))
+        self.assertIsNone(self._lexer("``a`")._code_span(0))
+
+    def test_an_unsure_import_s_paths_are_cut_at_its_first_markup_characters_only(self) -> None:
+        # An import the audit cannot place is named with the path it loads as when it ends before each character that
+        # may end it, but only before the first eight of them, and with its whole path: a path its author fills with
+        # markup would otherwise name a path per character, each as long as the path.
+        line = "\\\U0001f600 @a" + "*" * 8_000 + "\n"
+        expected = ["a" + "*" * stars for stars in range(8)] + ["a" + "*" * 8_000]
+        self.assertEqual(audit.ClaudeImports([], [], [], expected), audit.read_claude_imports(line))
+        self.assertEqual(
+            audit.ClaudeImports(
+                [],
+                [],
+                [],
+                [
+                    "a",
+                    "a*b",
+                    "a*b_c",
+                    "a*b_c[d",
+                    "a*b_c[d]e",
+                    "a*b_c[d]e(f",
+                    "a*b_c[d]e(f)g",
+                    "a*b_c[d]e(f)g<h",
+                    "a*b_c[d]e(f)g<h>i!j",
+                ],
+            ),
+            audit.read_claude_imports("\\\U0001f600 @a*b_c[d]e(f)g<h>i!j\n"),
+        )
+
+    def test_an_unsure_import_full_of_markup_is_read_in_time_in_proportion_to_its_length(self) -> None:
+        def shape(size: int) -> str:
+            return "\\\U0001f600 @a" + "*_" * size + "\n"
+
+        assert_time_in_proportion(audit.read_claude_imports, shape(4_000), shape(16_000), 8)
+
     def test_a_line_past_its_budget_of_work_has_its_imports_named_as_unknown_never_placed(self) -> None:
         # The lexer stops a line's reading when it has spent its budget, and names each import on the line as unknown
         # with every path it may load as. With no work allowed per character, the least allowance that reads the line

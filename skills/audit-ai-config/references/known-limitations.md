@@ -136,13 +136,13 @@ A `HANDSHAKE_FAILED <name> source=<files> <reason>` line is reported as that ser
 
 The audit reads the Markdown around each `@` import in a `CLAUDE.md` file as Claude Code's lexer does, from a port of
 the marked lexer it derives from, and names as unknown, in an `INFO` with each path it may load as, an import it
-cannot place. Two of those refusals depend on the line, not on how the readings agree:
+cannot place. Two of those refusals depend on the text an import is read in, a line alone or the paragraph it may be
+part of, not on how the readings agree; each names every import in that text as unknown:
 
-- A line whose inline Markdown takes more work to read than a budget in proportion to its length, as with emphasis
-  nested thousands of levels deep, has every import on it named as unknown, so the audit's reading stays in
-  proportion to the file.
-- A line holding a backslash before punctuation or a symbol beyond U+FFFF, such as an emoji, has every import on it named as
-  unknown, since JavaScript, which Claude Code's lexer runs in, counts such a character as two and reads the escape
-  by halves.
+- text whose inline Markdown takes more work to read than a budget in proportion to its length, as with emphasis
+  nested thousands of levels deep, so the audit's reading stays in proportion to the file;
+- text holding a backslash before punctuation or a symbol beyond U+FFFF, such as an emoji, since JavaScript, which
+  Claude Code's lexer runs in, counts such a character as two and reads the escape by halves. A backslash before a
+  letter or a digit beyond U+FFFF escapes nothing, so it names nothing as unknown.
 
-Neither import is examined for a missing file, and neither is named as loaded.
+Such an import's `INFO` names the path it loads as when it ends before each of the first eight characters that may end it, such as `*` or `[`, and the path it loads as written to its end; a path its author fills with more markup than that is not named at each cut. No such import is examined for a missing file, and none is named as loaded.
