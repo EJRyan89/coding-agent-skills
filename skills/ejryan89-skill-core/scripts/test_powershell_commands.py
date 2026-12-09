@@ -43,9 +43,15 @@ def unhurried_reads() -> Iterator[None]:
         yield
 
 
-@pytest.mark.parametrize("given", [None, 7.0])
+@pytest.mark.parametrize(
+    ("given", "waits"),
+    [
+        pytest.param(None, 7.0, id="the module's deadline, as it holds it at the call"),
+        pytest.param(3.0, 3.0, id="the deadline it is given, never the module's"),
+    ],
+)
 def test_a_read_waits_the_deadline_it_is_given_or_the_module_s_at_the_call_and_names_it_when_it_runs_out(
-    monkeypatch: pytest.MonkeyPatch, given: float | None
+    monkeypatch: pytest.MonkeyPatch, given: float | None, waits: float
 ) -> None:
     waited: list[float] = []
 
@@ -58,7 +64,7 @@ def test_a_read_waits_the_deadline_it_is_given_or_the_module_s_at_the_call_and_n
     monkeypatch.setattr(powershell_commands, "run_bounded", run_out)
     with pytest.raises(PowerShellUnread) as raised:
         powershell_commands.read(["git status"], given)
-    assert (str(raised.value), waited) == ("pwsh did not finish within 7 seconds", [7.0])
+    assert (str(raised.value), waited) == (f"pwsh did not finish within {waits:g} seconds", [waits])
 
 
 def unread_reason(finished: Finished) -> str:
