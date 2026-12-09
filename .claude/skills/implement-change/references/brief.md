@@ -15,7 +15,8 @@ Each rule below is held by the document it names; read that section when a rule 
   changed and what came after; raise an older fix, or a revert that would undo a later commit, with the user. Write a
   `Reverts` line only for a file the silent-revert check names (*Pull requests* in `docs/implementing-changes.md`).
 - **Reader outputs.** A change to a reader `tools/reader_outputs.py` records, or to a module it imports, runs
-  `python tools/reader_outputs.py --write`, and the body explains each record it moves on a
+  `python tools/reader_outputs.py --write`, which prints a `MOVED` line naming each moved form, and the body explains
+  each record it moves on a
   ``Reader output `<module.function>`: <why>`` line (*Pull requests* in `docs/implementing-changes.md`).
 - **Tests first.** Show each new check failing on the code before the change, then passing with it, and run each new
   regression test once more with the fix reverted.
