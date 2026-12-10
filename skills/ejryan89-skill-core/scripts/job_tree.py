@@ -16,9 +16,9 @@ A command still running that cannot join, or that cannot be let run once it has,
 would join has nothing left to hold.
 
 A command is let run from a snapshot of its own threads, never of the machine's, so its start costs no more on a busy
-machine. The suites run a Python of the machine's own architecture; under a Python whose thread capture Windows
-refuses, such as a 32-bit or an emulated one may be, every command is refused with `JobRefused`, never run outside its
-job.
+machine. The suites run on the platforms "Tested platforms" in docs/installation.md lists; under a Python whose thread
+capture Windows refuses, such as a 32-bit or an emulated one may be, every command is refused with `JobRefused`, never
+run outside its job.
 
 Leaving `hold` returns only once every process of the job has ended and Windows has let go of what it held, its
 working directory and open files among them, so a caller may remove the folder the command ran in at once. Ending a

@@ -28,6 +28,55 @@ from . import platform_support
 MINIMUM_PYTHON = (3, 12, 0)
 
 
+@dataclass(frozen=True)
+class PlatformEntry:
+    """One operating system, by its sys.platform, as a CI leg tests it: the machines it runs on, the pointer widths of
+    the Python, which runs natively on the machine, and the oldest build, () when none is declared."""
+
+    platform: str
+    machines: frozenset[str]
+    python_bits: frozenset[int]
+    build_floor: tuple[int, ...] = ()
+
+
+# The variants the CI legs run, and no others: validate.yml and deployable.yml run a native 64-bit Python on x86_64
+# Windows and Linux runners and on arm64 macOS runners, at each runner image's own build, so no build floor is claimed.
+# check warns on a machine outside these and refuses none. "Tested platforms" in docs/installation.md and the README's
+# platform rows are held to this declaration; a variant joins it only once a leg runs it and passes.
+TESTED_PLATFORMS = (
+    PlatformEntry("win32", frozenset({"x86_64"}), frozenset({64})),
+    PlatformEntry("linux", frozenset({"x86_64"}), frozenset({64})),
+    PlatformEntry("darwin", frozenset({"arm64"}), frozenset({64})),
+)
+TESTED_PLATFORMS_SECTION = '"Tested platforms" in docs/installation.md'
+
+
+def tested_platform(platform: str) -> PlatformEntry:
+    """The tested variants of a platform the deployer runs on."""
+    return next(entry for entry in TESTED_PLATFORMS if entry.platform == platform)
+
+
+def machines_text(entry: PlatformEntry) -> str:
+    """The tested machines, as the Machine cell of "Tested platforms" words them."""
+    return " or ".join(sorted(entry.machines))
+
+
+def bits_text(entry: PlatformEntry) -> str:
+    """The tested pointer widths of Python, as the Python cell words them."""
+    return " or ".join(f"{bits}-bit" for bits in sorted(entry.python_bits))
+
+
+def floor_text(entry: PlatformEntry) -> str:
+    """The build floor, as the Build floor cell words it."""
+    return format_version(entry.build_floor) if entry.build_floor else "none"
+
+
+def tested_text(entry: PlatformEntry) -> str:
+    """The tested variants in words, from the cells' own renderers, as check and the README's platform rows say them."""
+    text = f"tested natively on {machines_text(entry)} with a {bits_text(entry)} Python"
+    return f"{text}, build {floor_text(entry)} or later" if entry.build_floor else text
+
+
 # Commands whose program the commands reader cannot read, by the scope that starts them, and why.
 COMMANDS_ALLOWED = {
     "codex_sandbox_command": "builds the probe for the Codex CLI its caller located",

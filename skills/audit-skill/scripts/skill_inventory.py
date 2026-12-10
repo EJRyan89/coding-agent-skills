@@ -920,7 +920,7 @@ SETTING_KEYS = {
 MODEL_VALUE = re.compile(r"(?i)haiku|sonnet|opus|fable|claude-[\w.-]+")
 EFFORT_LEVELS = frozenset({"minimal", "low", "medium", "high", "xhigh", "max"})
 # A string key and its string value as a JSON file writes them, at every place one starts, overlapping places included,
-# so one pass over the file finds where each setting is first written. No setting's key or value holds a `"`:
+# so one pass over the file finds every place each setting is written. No setting's key or value holds a `"`:
 # SETTING_KEYS names none, and MODEL_VALUE and EFFORT_LEVELS take none, so the text between a pair's quotes is the
 # setting's key and value exactly where the file writes them without an escape.
 JSON_STRING_PAIR = re.compile(r'(?="([^"]*)"\s*:\s*"([^"]*)")')
@@ -6144,17 +6144,23 @@ def setting_kind(key: str, value: object) -> str | None:
 
 
 def json_settings(path: Path, text: str) -> list[tuple[str, Path, int, str]]:
-    """Each model or effort a JSON data file sets, such as a manifest's per-role model or a configured effort."""
+    """Each model or effort a JSON data file sets, such as a manifest's per-role model or a configured effort, at the
+    line the file writes it: a setting written for several roles is one setting for each, at each one's line."""
     try:
         data = json_reader.loads(text)
     # ValueError covers a decode error, UnicodeError, an over-long integer, and nesting json_reader refuses
     except ValueError:
         return []
     found: list[tuple[str, Path, int, str]] = []
-    # Where each key and value pair is first written, and where each line starts, counted at LF alone, read once.
-    places: dict[tuple[str, str], int] = {}
+    # Every place each key and value pair is written, in the file's order, and where each line starts, counted at LF
+    # alone, read once.
+    places: dict[tuple[str, str], list[int]] = {}
     for pair in JSON_STRING_PAIR.finditer(text):
-        places.setdefault((pair.group(1), pair.group(2)), pair.start())
+        places.setdefault((pair.group(1), pair.group(2)), []).append(pair.start())
+    # Each member that sets a pair takes the next of its places, and one left without a place, as one written with an
+    # escape, is numbered 1. json_reader refuses a key one object writes twice, so each place is one member's, and
+    # since the members that set a pair differ only in their line, the order the walk meets them in changes nothing.
+    unnumbered = {pair: iter(where) for pair, where in places.items()}
     starts = line_starts(text, LINE_FEED)
     stack: list[object] = [data]
     while stack:
@@ -6163,7 +6169,7 @@ def json_settings(path: Path, text: str) -> list[tuple[str, Path, int, str]]:
         for key, value in items:
             kind = setting_kind(key, value) if isinstance(key, str) else None
             if kind is not None and isinstance(key, str) and isinstance(value, str):
-                where = places.get((key, value))
+                where = next(unnumbered.get((key, value), iter(())), None)
                 found.append((kind, path, line_index(starts, where) + 1 if where is not None else 1, value))
             elif isinstance(value, dict | list):
                 stack.append(value)
