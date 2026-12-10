@@ -23,7 +23,8 @@ each move is right, on a line `pull_request_body.py` requires for each record it
 A reader's forms are generated, never read from the working tree, so an edit to a file no reader is about moves no
 record: a bounded grid of the reader's constructs, which this module builds, and the reproductions of the reader's past
 defects, kept in tests/fixtures/reader-outputs/forms/<module>.<function>.json as each form's name, starting with its
-issue (`#<issue> <what it is>`), mapped to its lines. A fix to a reader appends its reproduction there. A record is
+issue (`#<issue> <what it is>`), mapped to its lines, or to its text as one string where its line ends or an unended
+last line decide what the reader returns. A fix to a reader appends its reproduction there. A record is
 printable ASCII with each value as JSON writes it, and a refusal is recorded by its type, with the message only where
 the message is the repository's own: a parser's own error text differs between Python versions. Each MOVED and
 STALE line names the moved forms, a past defect's reproduction first, up to NAMED_MOVES of them, and how many lines
@@ -44,7 +45,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from skill_roots import sibling_scripts
+
+sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
+
 import atomic_file
+import audit_ai_config
 import catalogue_tests
 import file_presence
 import frontmatter
@@ -282,7 +288,54 @@ def frontmatter_output(text: str) -> list[str]:
     return lines or ["no keys"]
 
 
+# audit_ai_config.read_claude_imports: a lone tag after each kind of heading or break, a raw-text name or another, and
+# the line after it, where Claude Code's lexer starts an HTML block only for some.
+CLAUDE_IMPORT_HEADINGS = {
+    "an ATX heading": "# Title",
+    "a --- line": "---",
+    "a *** break": "***",
+    "a ___ break": "___",
+    "a setext heading underlined with =": "Title\n===",
+    "a setext heading underlined with -": "Title\n---",
+    "a level-2 ATX heading": "## T",
+}
+CLAUDE_IMPORT_TAGS = ("</pre>", "</script>", "</style>", "</textarea>", "<pre>", "</PRE>", "</prefix>", "</span>")
+CLAUDE_IMPORT_BODIES = (">@x.md", "@x.md", "> see @x.md", "- @x.md")
+
+
+def claude_imports_grid() -> dict[str, str]:
+    return {
+        f"after {heading}, {tag} then {body}": f"{line}\n{tag}\n{body}\n"
+        for heading, line in CLAUDE_IMPORT_HEADINGS.items()
+        for tag in CLAUDE_IMPORT_TAGS
+        for body in CLAUDE_IMPORT_BODIES
+    }
+
+
+def claude_imports_lines(imports: audit_ai_config.ClaudeImports, lead: str = "") -> list[str]:
+    """Each list of a reading that names a path, as `<list>: <paths>`."""
+    lists = {
+        "loaded": imports.loaded,
+        "in_html": imports.in_html,
+        "in_unsure_code": imports.in_unsure_code,
+        "in_unsure_markup": imports.in_unsure_markup,
+    }
+    return [f"{lead}{name}: {as_json(paths)}" for name, paths in lists.items() if paths]
+
+
+def claude_imports_output(text: str) -> list[str]:
+    """Each list of the paths read_claude_imports names, then, where the reading without its gates differs, that
+    reading's lists, so a move of either shows: the gates are held to change only their forms' lines."""
+    imports = audit_ai_config.read_claude_imports(text)
+    lines = claude_imports_lines(imports) or ["no imports"]
+    without = audit_ai_config.read_claude_imports(text, gated=False)
+    if without != imports:
+        lines.extend(claude_imports_lines(without, "without the gates ") or ["without the gates no imports"])
+    return lines
+
+
 RECORDED: tuple[Recorded, ...] = (
+    Recorded("audit_ai_config.read_claude_imports", claude_imports_grid, claude_imports_output),
     Recorded("catalogue_tests.refusal", catalogue_grid, catalogue_output),
     Recorded("frontmatter.parse", frontmatter_grid, frontmatter_output),
     Recorded("python_reader.parse", python_grid, python_output),
@@ -298,7 +351,8 @@ def forms_path(name: str) -> Path:
 
 
 def reproductions(root: Path, name: str) -> dict[str, str]:
-    """The reader's reproductions from its forms file: each name and the form's lines, joined and ended by LF."""
+    """The reader's reproductions from its forms file: each name and the form's lines, joined and ended by LF, or the
+    form's text as written."""
     relative = forms_path(name).as_posix()
     try:
         value = json_reader.loads((root / forms_path(name)).read_bytes())
@@ -314,9 +368,12 @@ def reproductions(root: Path, name: str) -> dict[str, str]:
             raise OutputError(
                 f"{relative} names a form {as_json(form)}, not `#<issue> <what it is>` in printable ASCII"
             )
-        if not (isinstance(lines, list) and all(isinstance(line, str) for line in lines)):
-            raise OutputError(f"{relative}'s form {as_json(form)} is no list of lines")
-        forms[form] = "".join(f"{line}\n" for line in lines)
+        if isinstance(lines, str):
+            forms[form] = lines
+        elif isinstance(lines, list) and all(isinstance(line, str) for line in lines):
+            forms[form] = "".join(f"{line}\n" for line in lines)
+        else:
+            raise OutputError(f"{relative}'s form {as_json(form)} is neither a list of lines nor a text")
     return forms
 
 

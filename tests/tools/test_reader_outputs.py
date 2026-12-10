@@ -21,6 +21,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import atomic_file
 import catalogue_tests
 import file_presence
+from skill_roots import sibling_scripts
+
+sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
+
+import audit_ai_config
 
 from tools import reader_outputs
 from tools.reader_outputs import OutputError, Recorded
@@ -170,8 +175,8 @@ class ReaderOutputsTest(unittest.TestCase):
             "not an object": (b"[]", "is no JSON object of reproductions"),
             "a name with no issue": (b'{"no issue": []}', 'names a form "no issue"'),
             "a name past ASCII": ('{"#1 caf\u00e9": []}'.encode(), "names a form"),
-            "lines that are no list": (b'{"#1 a": "x"}', "is no list of lines"),
-            "a line that is no text": (b'{"#1 a": [1]}', "is no list of lines"),
+            "a form that is neither lines nor a text": (b'{"#1 a": 1}', "is neither a list of lines nor a text"),
+            "a line that is no text": (b'{"#1 a": [1]}', "is neither a list of lines nor a text"),
         }
         for case, (content, message) in cases.items():
             with self.subTest(case=case):
@@ -181,6 +186,13 @@ class ReaderOutputsTest(unittest.TestCase):
                     (self.root / FORMS).write_bytes(content)
                 with self.assertRaisesRegex(OutputError, message):
                     reader_outputs.problems(self.root, (entry(),))
+
+    def test_a_reproduction_is_read_from_its_lines_ended_by_lf_or_from_its_text_as_written(self) -> None:
+        self.forms({"#1 by lines": ["a", "b"], "#2 by text": "a\r\nb\rc", "#3 empty": ""})
+        self.assertEqual(
+            {"#1 by lines": "a\nb\n", "#2 by text": "a\r\nb\rc", "#3 empty": ""},
+            reader_outputs.reproductions(self.root, NAME),
+        )
 
     def test_a_forms_file_of_no_recorded_reader_fails(self) -> None:
         (self.root / FORMS.with_name("gone.read.json")).write_text("{}", encoding="utf-8")
@@ -299,6 +311,26 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(1, len(whole))
         self.assertTrue(whole[0].startswith('REFUSED FrontmatterError: "'), whole[0])
         self.assertEqual(["no keys"], reader_outputs.frontmatter_output("no frontmatter\n"))
+
+    def test_read_claude_imports_records_each_list_that_names_a_path_and_the_reading_without_its_gates(self) -> None:
+        # A lone tag after a heading starts an HTML block, which only the gated reading knows.
+        self.assertEqual(
+            ['in_html: ["x.md"]', 'without the gates loaded: ["x.md"]'],
+            reader_outputs.claude_imports_output("# Heading\n<span>\n@x.md\n"),
+        )
+        self.assertEqual(['loaded: ["x.md"]'], reader_outputs.claude_imports_output("See @x.md\n"))
+        self.assertEqual(
+            ['in_unsure_markup: ["c.md", "c.md*"]'],
+            reader_outputs.claude_imports_output("[see *a] @c.md*\n\n[see *a]: /u\n"),
+        )
+        self.assertEqual(["no imports"], reader_outputs.claude_imports_output(""))
+        found, without = audit_ai_config.ClaudeImports(["x.md"], []), audit_ai_config.ClaudeImports([], [])
+        with mock.patch.object(
+            audit_ai_config, "read_claude_imports", side_effect=lambda text, gated=True: found if gated else without
+        ):
+            self.assertEqual(
+                ['loaded: ["x.md"]', "without the gates no imports"], reader_outputs.claude_imports_output("x\n")
+            )
 
     def test_every_grid_form_has_a_name_a_record_can_hold(self) -> None:
         for recorded in reader_outputs.RECORDED:
