@@ -5920,11 +5920,73 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             }
         )
         # The broad reading audit-policy.md states, which names more than Claude Code loads: a blockquote's line a list
-        # item holds is read raw, the > dropped, and so is a line after a tab item's.
+        # item holds is read raw, the > dropped.
+        self._assert_imports({"- >@x.md`a`\n": (["x.md", "x.md`a`"], [])})
+
+    def test_a_line_after_a_list_item_is_read_raw_only_where_claude_code_s_lexer_keeps_it_in_the_item(self) -> None:
+        # Claude Code's lexer keeps a line indented less than an item's text in the item only while the outermost item
+        # has had no blank line, its own first line holding text, and the line before is no indented code, fence,
+        # ATX heading, or thematic break, read from the item's text column; elsewhere the line is a paragraph of its
+        # own, read by its tokens, so a path in a code span there loads nothing. Each is as Claude Code reads it.
         self._assert_imports(
             {
-                "- >@x.md`a`\n": (["x.md", "x.md`a`"], []),
-                "-\n-\t\nRun `cat @x.md` now\n": (["x.md`"], []),
+                # An empty list item, a marker and a space or a tab, that the next line follows.
+                "- \nRun `cat @x.md` now\n": ([], []),
+                "-\nRun `cat @x.md` now\n": ([], []),
+                "-\n-\t\nRun `cat @x.md` now\n": ([], []),
+                "- \t\nRun `cat @x.md`\n": ([], []),
+                "-  \nRun `cat @x.md` now\nmore `cat @z.md`\n": ([], []),
+                "1. a\n2. \nRun `cat @x.md`\n": ([], []),
+                "> - a\n> - \n> Run `cat @x.md` now\n": ([], []),
+                # A blank line in the outermost item before the line.
+                "- a\n\n  b\nRun `cat @x.md`\n": ([], []),
+                "- a\n\n  - b\nRun `cat @x.md`\n": ([], []),
+                # A line before it that ends a paragraph, read from the item's text column.
+                "- a\n  ```\n  b\n  ```\nUse `cat @x.md`\n": ([], []),
+                "- a\n      code\nUse `cat @x.md`\n": ([], []),
+                "- a\n  ---\nUse `cat @x.md`\n": ([], []),
+                "- a\n  # h\nUse `cat @x.md`\n": ([], []),
+                "- a\nab# x\nUse `cat @x.md`\n": ([], []),
+                "- a\n  #tag\nUse `cat @x.md`\n": ([], []),
+                # A dropped line ends the item, so the line after it is no lazy line of it either.
+                "- a\n  # h\nUse `cat @y.md`\nMore `cat @x.md`\n": ([], []),
+                # A first line of four spaces and text, read unsliced, as indented code.
+                "-    a\nUse `cat @x.md`\n": ([], []),
+                # A line of only a blockquote marker is a blank one inside the quote.
+                "> - a\n>\n>   b\n> Use `cat @x.md`\n": ([], []),
+                # A heading or a tag that ends the item, which the line itself opens.
+                "- a\n#tag `cat @x.md`\n": ([], []),
+                "- a\n<b>Note</b> `cat @x.md`\n": ([], []),
+                # A line outside the blockquote holding the item that ends the quote: a heading, or a fence of
+                # backticks whose info string holds none, however many backticks open it.
+                "> - a\n# h\nUse `cat @x.md`\n": ([], []),
+                "> - a\n   #\nUse `cat @x.md`\n": ([], []),
+                "> - a\n````\nUse `cat @x.md`\n": ([], ["x.md`"]),
+                "> - a\n```\nUse `cat @x.md`\n": ([], ["x.md`"]),
+            }
+        )
+        # Where Claude Code's lexer keeps the line in an item, it is read raw: an outer item whose first line holds
+        # text keeps the line after an empty item nested in it, a line indented to an item stays in it, each item has
+        # its own blank lines, and a heading nested in an item ends no paragraph of the outer one. A heading or a
+        # thematic break further in than one column short of the item's text, or more than three columns, is no block
+        # start to marked's list rule, so the line after it stays in the item too.
+        self._assert_imports(
+            {
+                "- a\n    # h\nUse `cat @x.md`\n": (["x.md`"], []),
+                "- a\n     # h\nUse `cat @x.md`\n": (["x.md`"], []),
+                "- a\n    ***\nUse `cat @x.md`\n": (["x.md`"], []),
+                "- a\n    ---\nUse `cat @x.md`\n": (["x.md`"], []),
+                "1. a\n      # h\nUse `cat @x.md`\n": (["x.md`"], []),
+                # Nor does a line outside the item's blockquote end the quote unless it opens a block there: a heading
+                # four columns in, or a fence of backticks whose info string holds one.
+                "> - a\n    # h\nUse `cat @x.md`\n": (["x.md`"], []),
+                "> - a\n``` x`y\nUse `cat @x.md`\n": (["x.md`"], []),
+                "- a\n  - \nRun `cat @x.md` now\n": (["x.md`"], []),
+                "- a\n  - \t\nRun `cat @x.md` now\n": (["x.md`"], []),
+                "- - \nRun `cat @x.md`\n": (["x.md`"], []),
+                "- a\n- \n  Run `cat @x.md` now\n": (["x.md`"], []),
+                "- a\n\n- b\nUse `cat @x.md`\n": (["x.md`"], []),
+                "- a\n  - b\n  ===\nRun `cat @x.md`\n": (["x.md`"], []),
             }
         )
 
@@ -5946,9 +6008,72 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 "`` ``\n>=\n2. Run `cat @x.md` now\n": (["x.md`"], []),
             }
         )
-        # The broad reading audit-policy.md states: an === at a line's start after a list item's line is no underline
-        # of it, so the line is read raw where Claude Code reads a heading.
-        self._assert_imports({"\n- a\nUse `cat @x.md` here\n===\n": (["x.md`"], [])})
+
+    def test_an_underline_claude_code_s_lexer_keeps_in_a_list_item_makes_the_item_s_text_a_heading(self) -> None:
+        # An underline less indented than a list item's text, that Claude Code's lexer keeps in the item as it keeps a
+        # lazy line, makes the item's paragraph a setext heading, read by its tokens, so a path in a code span there
+        # loads nothing. Each is as Claude Code reads it.
+        self._assert_imports(
+            {
+                "- item\nUse `cat @x.md` here\n===\n": ([], []),
+                "\n- a\nUse `cat @x.md` here\n===\n": ([], []),
+                "- `cat @x.md`\n===\n": ([], []),
+                "- a\n  Use `cat @x.md`\n===\n": ([], []),
+                "- a\nUse `cat @x.md`\n--\n": ([], []),
+                "1. a\nUse `cat @x.md`\n===\n": ([], []),
+                "- a\n  - b `cat @x.md`\n===\n": ([], []),
+                "- a\n\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                "> - a\n> Use `cat @x.md`\n> ===\n": ([], []),
+                "-\tfoo\n Use `cat @x.md`\n===\n": ([], []),
+                # An underline indented to the outer item that a nested item keeps lazily, one or two levels down.
+                "- a\n  - b\n  Use `cat @x.md`\n  ===\n": ([], []),
+                "- a\n  * b `cat @x.md`\n  ===\n": ([], []),
+                "- a\n  - b\n    - c `cat @x.md`\n    ===\n": ([], []),
+            }
+        )
+        # Where Claude Code's lexer ends the item before the line, or reads it as no underline, the item's text is read
+        # raw: a thematic break or a new item ends it, a blank line in the outermost item ends it, the heading is a
+        # nested item's alone, a quote ends before the line, and a line after the heading is the item's text again.
+        self._assert_imports(
+            {
+                "- item\ncontinued `cat @x.md` here\n---\n": (["x.md`"], []),
+                "- a\nUse `cat @x.md`\n-\n": (["x.md`"], []),
+                "- a\n\n  b `cat @x.md`\n===\n": (["x.md`"], []),
+                "- a\n\n  - b `cat @y.md`\nfoo\n===\n": (["y.md`"], []),
+                "> - a\n>\n>   - b `cat @x.md`\n> foo\n> ===\n": (["x.md`"], []),
+                "- a `cat @x.md`\n  - b\n===\n": (["x.md`"], []),
+                "> - a\nUse `cat @x.md`\n===\n": (["x.md`"], []),
+                "- a\nUse `cat @x.md`\n===\nmore `cat @y.md`\n": (["y.md`"], []),
+                # marked's lheading stops at a lone tag, and at a lazy line four columns in, read as indented code.
+                "- a `cat @x.md`\n</div>\n===\n": (["x.md`"], []),
+                "1.   a `cat @x.md`\n    b\n===\n": (["x.md`"], []),
+            }
+        )
+
+    def test_a_list_form_the_reading_does_not_model_is_read_raw_as_before_reporting_more(self) -> None:
+        # The stated limit: after a line in other blockquotes than its item that no blockquote ends, a line holding two
+        # list markers, or an item a fence, a thematic break, or a comment ends, the lines up to a blank one are read
+        # raw from the line before, as they were, so a path Claude Code's lexer reads in a code span or a heading's
+        # text is named, never passed over.
+        self._assert_imports(
+            {
+                "- ***\n> Use `cat @x.md` here\n    ***\n>   =\n": (["x.md`"], []),
+                "> - # h\nb `cat @y.md` c\n<span>\na\n  ---\n": (["y.md`"], []),
+                "> - <!-- c -->\n    b `cat @y.md` c\n>   =\n": (["y.md`"], []),
+                "- - b `cat @x.md`\n===\n": (["x.md`"], []),
+                "> - a\n>   - b `cat @x.md`\n>   ===\n": (["x.md`"], []),
+                "- - \n* <!-- c -->\n*see @em.md*\n  ---\n": (["em.md", "em.md*"], []),
+                "\n- - a\n  - <span>\n  Use `cat @x.md` here\n    ---\n\n": (["x.md`"], []),
+                "- # h\n<!-- c -->\n--\n  b `cat @y.md` c\n": (["y.md`"], []),
+                "--\n-\tb `cat @y.md` c\n---\n    --\n2. <div>\n===\n": (["y.md`"], []),
+            }
+        )
+        # An HTML block a list item holds is not ended where the item ends, the HTML blocks' own stated limit, so the
+        # next item's line is read as the block's and its import named as inside HTML.
+        self.assertEqual(
+            audit.ClaudeImports([], ["x.md`"]),
+            audit.read_claude_imports("2. ***\n Use `cat @x.md` here\n\n-\t<span>\n- Use `cat @x.md` here\n"),
+        )
 
     def test_a_line_of_equals_or_dashes_underlines_text_only_in_the_text_s_own_blockquotes(self) -> None:
         # A quoted line of -, =, or --- after a list item's line was read as its setext underline whenever it stood as
@@ -6272,6 +6397,45 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             audit.ClaudeImports(["continued.md"], []), audit.read_claude_imports("Text\n<span>\n@continued.md\n")
         )
 
+    def test_a_lone_tag_of_any_name_starts_an_html_block_where_no_paragraph_is_open(self) -> None:
+        # A line holding only a tag of a name CommonMark does not list cannot interrupt a paragraph, but right after a
+        # heading, a thematic break, or a block-level comment no paragraph is open, so it starts an HTML block there
+        # that runs to a blank line, and Claude Code loads nothing from it. Each is as Claude Code reads it.
+        cases = {
+            '# Title\n<img src="logo.png">\n@AGENTS.md\n': ([], ["AGENTS.md"]),
+            "---\n<span>\n@x.md\n": ([], ["x.md"]),
+            "# Heading\n<span>\n@missed.md\n": ([], ["missed.md"]),
+            "Title\n===\n<span>\n@x.md\n": ([], ["x.md"]),
+            "Title\n---\n<span>\n@x.md\n": ([], ["x.md"]),
+            "***\n<span>\n@x.md\n": ([], ["x.md"]),
+            "_ _ _\n<span>\n@x.md\n": ([], ["x.md"]),
+            "# T\n</span>\n@x.md\n": ([], ["x.md"]),
+            "# T\n<span>\n- @x.md\n": ([], ["x.md"]),
+            '# T\n<a href="x">\n@x.md\n\n@after.md\n': (["after.md"], ["x.md"]),
+            "> # T\n<span>\n@x.md\n": ([], ["x.md"]),
+            "<!-- c -->\n<span>\n@x.md\n": ([], ["x.md"]),
+            "<!-- c --> t\n<span>\n@x.md\n": ([], ["x.md"]),
+            "Para\n<!-- c -->\n<span>\n@x.md\n": ([], ["x.md"]),
+            "<pre>x</pre>\n<span>\n@x.md\n": ([], ["x.md"]),
+            # Where a heading, an underline, or a thematic break is not one: an ATX line's underline, an indented one,
+            # a code line's, an underline of text holding a lone tag, and a break no ordered list item may open.
+            "# h\n===\n<span>\n@x.md\n": (["x.md"], []),
+            "Para\n    ===\n<span>\n@x.md\n": (["x.md"], []),
+            "Para\n    # h\n<span>\n@x.md\n": (["x.md"], []),
+            "```\nc\n```\n===\n<span>\n@x.md\n": (["x.md"], []),
+            "Text\n<span>\n===\n<span>\n@x.md\n": (["x.md"], []),
+            '===\n<img src="l.png">\n=\n<span>\n@x.md\n': (["x.md"], []),
+            "item\n2. ---\n<span>\n* <span>x</span> @s.md\n": (["s.md"], []),
+            # Where a paragraph is open, or the tag is not alone on its line, or is indented code, there is none.
+            "# Heading\n<span>x</span>\n@ok.md\n": (["ok.md"], []),
+            "# T\n    <span>\n@x.md\n": (["x.md"], []),
+            "Para\n<span>\n@x.md\n": (["x.md"], []),
+            "> a\n<span>\n@x.md\n": (["x.md"], []),
+        }
+        for text, (loaded, in_html) in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports(loaded, in_html), audit.read_claude_imports(text))
+
     def test_each_import_inside_html_is_named_in_one_line(self) -> None:
         self.assertEqual(
             [
@@ -6405,24 +6569,36 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             imports,
         )
 
+    def test_an_indented_comment_right_after_a_heading_or_a_thematic_break_is_block_level(self) -> None:
+        # No paragraph is open after a heading or a thematic break, so a comment indented up to three columns there
+        # opens an HTML block, and a list item numbered other than 1 may start right after it, its text read raw, as
+        # Claude Code reads both.
+        self._assert_imports(
+            {
+                "---\n  <!-- c -->\n2. `cat @x.md`\n": (["x.md`"], []),
+                "# T\n  <!-- c -->\n2. `cat @x.md`\n": (["x.md`"], []),
+                "# T\n  <!-- @x.md -->\n": ([], []),
+            }
+        )
+
     def test_an_html_block_the_audit_reads_wrongly_still_reports_each_import_it_holds(self) -> None:
-        # The stated limits, each way: a block CommonMark starts after a heading is read as text, so its import is
-        # named and checked as today; and a quote's HTML block is not ended where the quote ends, so the plain line
-        # after it is read as the block's and its import is named as inside HTML. Neither is passed over.
-        missed = "# Heading\n<span>\n@missed.md\n"
-        self.assertEqual(audit.ClaudeImports(["missed.md"], []), audit.read_claude_imports(missed))
+        # The stated limit: a quote's HTML block is not ended where the quote ends, so the plain line after it is read
+        # as the block's and its import is named as inside HTML, not passed over. A block a lone tag starts right after
+        # a heading is read as one, as CommonMark and Claude Code's lexer read it, so its import is named there too.
+        after_heading = "# Heading\n<span>\n@missed.md\n"
+        self.assertEqual(audit.ClaudeImports([], ["missed.md"]), audit.read_claude_imports(after_heading))
         self.assertEqual(
             [
                 (
                     "INFO",
                     "claude-memory",
                     "CLAUDE.md",
-                    "Imports @missed.md; imported files load together with this file, so they organize it without "
-                    "reducing its context cost",
-                ),
-                ("WARNING", "claude-memory", "CLAUDE.md", "Import @missed.md names no file, so nothing loads for it"),
+                    "Holds @missed.md inside HTML other than a block-level comment, where the memory page does not "
+                    "say whether an import loads, so whether each loads is unknown and it was not examined; move it "
+                    "out of the HTML to import it, or into a code span to keep it literal",
+                )
             ],
-            claude_code_rows({"CLAUDE.md": missed}),
+            claude_code_rows({"CLAUDE.md": after_heading}),
         )
         taken = "> <div>\n@plain.md\n"
         self.assertEqual(audit.ClaudeImports([], ["plain.md"]), audit.read_claude_imports(taken))
