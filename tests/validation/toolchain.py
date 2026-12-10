@@ -594,6 +594,9 @@ README_PLATFORMS_HEADING = "## Supported platforms and runtimes"
 TESTED_PLATFORMS_LINK = "([Tested platforms](docs/installation.md#tested-platforms))"
 
 
+NO_TESTED_PLATFORMS = "tools.TESTED_PLATFORMS declares no platform, so no document could be measured against it"
+
+
 def _table_cells(row: str) -> list[str]:
     """A table row's cells, for a table whose cells hold no escaped pipe, as the tested platforms' do."""
     return [cell.strip() for cell in row.strip().strip("|").split("|")]
@@ -603,6 +606,8 @@ def platform_table_problems(text: str, entries: Sequence[tools.PlatformEntry]) -
     """Each way the "Tested platforms" table of `text`, an installation guide, differs from `entries`: a header other
     than TESTED_COLUMNS, a platform with no row or with two, a cell its column's renderer words otherwise, or a row
     naming no platform the deployer runs on."""
+    if not entries:
+        return [NO_TESTED_PLATFORMS]
     section = markdown_section(text, TESTED_PLATFORMS_HEADING)
     if section is None:
         return [f"there is no {TESTED_PLATFORMS_HEADING!r} section to hold tools.TESTED_PLATFORMS"]
@@ -635,6 +640,8 @@ def platform_table_problems(text: str, entries: Sequence[tools.PlatformEntry]) -
 def readme_platform_problems(text: str, entries: Sequence[tools.PlatformEntry]) -> list[str]:
     """Each platform whose row of the README's platform table, the one row that opens with its name, does not say
     `Supported, <its tested variants> (<the link to the guide's table>)` in tools.tested_text's words."""
+    if not entries:
+        return [NO_TESTED_PLATFORMS]
     section = markdown_section(text, README_PLATFORMS_HEADING)
     if section is None:
         return [f"there is no {README_PLATFORMS_HEADING!r} section to state the tested platforms"]

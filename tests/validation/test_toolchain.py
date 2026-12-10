@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import toolchain
 from job_pool import Terminated
 from toolchain import (
+    NO_TESTED_PLATFORMS,
     PREREQUISITES,
     fence_install_problems,
     find_psscriptanalyzer,
@@ -623,6 +624,13 @@ class TestedPlatformFixtures(unittest.TestCase):
             ["the '### Tested platforms' table's columns are not Platform | Machine | Python | Build floor"],
             platform_table_problems(TESTED_GUIDE.replace("| Build floor |", "| Floor |"), TESTED_ENTRIES),
         )
+
+    def test_an_empty_declaration_is_refused_rather_than_measuring_nothing(self) -> None:
+        rows = "| Windows | x86_64 | 64-bit | none |\n| macOS | arm64 | 64-bit | none |\n"
+        for guide in (TESTED_GUIDE, TESTED_GUIDE.replace(rows, "")):
+            with self.subTest(guide=guide):
+                self.assertEqual([NO_TESTED_PLATFORMS], platform_table_problems(guide, ()))
+        self.assertEqual([NO_TESTED_PLATFORMS], readme_platform_problems(TESTED_README, ()))
 
     def test_readme_rows_that_say_the_declaration_pass(self) -> None:
         self.assertEqual([], readme_platform_problems(TESTED_README, TESTED_ENTRIES))
