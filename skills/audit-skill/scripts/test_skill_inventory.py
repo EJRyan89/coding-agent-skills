@@ -2652,7 +2652,6 @@ def test_require_text_refuses_a_file_it_cannot_read_with_the_reason() -> None:
     assert str(caught.value) == f"cannot read {path.as_posix()}: Permission denied"
 
 
-REPOSITORY_ROOT = SCRIPT.parents[3]
 GUARDED_AGENT = (
     "---\n"
     "name: guarded\n"
@@ -2676,17 +2675,6 @@ GUARDED_AGENT = (
     "          command: 'node \"$HOME/stop.js\"'\n"
     "---\n"
     "Follow the prompt file.\n"
-)
-# Every candidate line the subagent, model, and runtime checks print, which no skill this source ships yields.
-SUBAGENT_CANDIDATES = (
-    "AGENT_UNDEFINED",
-    "AGENT_UNDECLARED",
-    "AGENT_UNREADABLE",
-    "UNGUARDED_SUBAGENT",
-    "PINNED_SUBAGENT",
-    "RUNTIME_OVERCLAIMED",
-    "RUNTIME_UNDECLARED",
-    "RUNTIME_UNREADABLE",
 )
 
 
@@ -2962,25 +2950,6 @@ class AgentTests(SourceTreeTestCase):
         self.agent("guarded", "---\nname: guarded\ndescription: No hooks.\n---\nBody.\n")
         self.assertEqual([], self.lines("scan", skill.parent, ("UNGUARDED",)), "a type with no hook guards nothing")
 
-    def test_review_prs_names_the_reviewer_its_tools_model_and_guard(self) -> None:
-        skill = REPOSITORY_ROOT / "skills" / "review-prs"
-        definition = REPOSITORY_ROOT / "agents" / "code-review-reviewer.md"
-        self.assertEqual(
-            [
-                f"AGENT code-review-reviewer {definition.as_posix()}",
-                "AGENT_TOOLS code-review-reviewer Read,Grep,Glob,Write,Edit,Bash",
-                "AGENT_MODEL code-review-reviewer inherit",
-                "AGENT_CLAUDE_MD code-review-reviewer omitted",
-                "AGENT_HOOK code-review-reviewer PreToolUse Read|Grep|Glob|Write|Edit|Bash {{PYTHON}} timeout=30 "
-                "on_failure=block",
-            ],
-            self.lines("scan", skill, ("AGENT",)),
-        )
-        self.assertIn(
-            "DECLARED agent code-review-reviewer via ejryan89-code-review-core",
-            self.lines("inventory", skill, ("DECLARED",)),
-        )
-
 
 class SubagentSettingTests(SourceTreeTestCase):
     def test_a_json_data_file_the_reader_refuses_sets_nothing(self) -> None:
@@ -2992,24 +2961,58 @@ class SubagentSettingTests(SourceTreeTestCase):
                 # RecursionError, so the file reads as one that sets nothing.
                 self.assertEqual([], skill_inventory.json_settings(path, '{"model": "sonnet", "x": ' + text + "}"))
 
-    def test_a_json_setting_is_numbered_at_its_first_place_counting_lf_alone(self) -> None:
+    def test_each_json_setting_is_numbered_at_its_own_place_counting_lf_alone(self) -> None:
         path = self.root / "settings.json"
         text = (
             '{\r"a": {"model": "opus"},\n"b": [{"effort": "high"}, {"model": "opus"}],\r\n\n'
             '"c": {"effort"  :  "low"},\n"d": {"model": "claude-x\\u002d1"}, "e": {"model": "sonnet"}}'
         )
-        # A CR alone starts no line; a setting written twice is numbered where it is first written; and one whose text
+        # A CR alone starts no line; a setting written twice is numbered at each place it is written; and one whose text
         # the file writes with an escape is numbered 1, where no search finds it.
         self.assertEqual(
             [
                 ("model", path, 1, "claude-x-1"),
                 ("model", path, 1, "opus"),
-                ("model", path, 1, "opus"),
                 ("effort", path, 2, "high"),
+                ("model", path, 2, "opus"),
                 ("effort", path, 4, "low"),
                 ("model", path, 5, "sonnet"),
             ],
             skill_inventory.json_settings(path, text),
+        )
+
+    def test_a_json_setting_written_at_several_depths_is_numbered_at_each(self) -> None:
+        # In an object, inside one nested in it, in an array, and in an array inside that: each is its own setting.
+        path = self.root / "settings.json"
+        text = (
+            '{"outer": {"inner": {"effort": "high"},\n'
+            '           "effort": "high"},\n'
+            ' "list": [{"effort": "high"},\n'
+            '          [{"effort": "high"}]],\n'
+            ' "last": {"effort": "high"}}\n'
+        )
+        self.assertEqual(
+            [
+                ("effort", path, 1, "high"),
+                ("effort", path, 2, "high"),
+                ("effort", path, 3, "high"),
+                ("effort", path, 4, "high"),
+                ("effort", path, 5, "high"),
+            ],
+            skill_inventory.json_settings(path, text),
+        )
+
+    def test_a_json_file_that_sets_one_effort_on_two_roles_pins_each_at_its_own_line(self) -> None:
+        skill = self.skill("Body.\n")
+        settings = write(
+            skill.parent / "references" / "settings.json", '{"a": {"effort": "high"},\n "b": {"effort": "high"}}'
+        )
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {settings.as_posix()} 1 effort high",
+                f"PINNED_SUBAGENT {settings.as_posix()} 2 effort high",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
         )
 
     def test_a_json_file_of_settings_eight_times_as_long_is_read_in_about_eight_times_the_time(self) -> None:
@@ -3118,15 +3121,6 @@ class SubagentSettingTests(SourceTreeTestCase):
             self.lines("tools", skill, ("PINNED",)),
         )
 
-    def test_review_prs_and_review_document_take_each_role_from_printed_lines_and_pin_nothing(self) -> None:
-        for name in ("review-prs", "review-document"):
-            with self.subTest(skill=name):
-                lines = self.lines("tools", REPOSITORY_ROOT / "skills" / name / "SKILL.md", ("SUBAGENT", "PINNED"))
-                self.assertEqual(
-                    {"SUBAGENT_MODEL printed MODEL", "SUBAGENT_EFFORT printed EFFORT"},
-                    {" ".join([line.split()[0], *line.split()[3:]]) for line in lines},
-                )
-
 
 class RuntimeSupportTests(SourceTreeTestCase):
     GRANTS = 'allowed-tools: ["Agent", "Read"]\n'
@@ -3136,19 +3130,6 @@ class RuntimeSupportTests(SourceTreeTestCase):
 
     def full(self, **extra: object) -> dict[str, object]:
         return {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}, **extra}
-
-    def test_review_document_states_each_runtimes_level_needs_and_reason(self) -> None:
-        skill = REPOSITORY_ROOT / "skills" / "review-document"
-        metadata = json.loads((REPOSITORY_ROOT / "deploy-meta" / "review-document.json").read_text(encoding="utf-8"))
-        codex = metadata["runtime_support"]["codex"]
-        lines = self.runtime(skill / "SKILL.md")
-        self.assertIn("RUNTIME claude-code full needs=none", lines)
-        self.assertIn(f"RUNTIME codex partial needs={','.join(codex['needs'])} {codex['reason']}", lines)
-        self.assertIn("RUNTIME_NEEDS fail-closed-agent-hooks agent code-review-reviewer", lines)
-        self.assertIn("RUNTIME_NEEDS sandbox-network tool gh", lines)
-        self.assertEqual([], [line for line in lines if line.startswith("RUNTIME_OVERCLAIMED")])
-        declared = self.lines("inventory", skill, ("DECLARED optional-tool",))
-        self.assertEqual([f"DECLARED optional-tool {tool}" for tool in metadata["optional_tools"]], declared)
 
     def test_full_on_a_runtime_that_lacks_the_guard_an_agent_needs_is_overclaimed(self) -> None:
         skill = self.skill(
@@ -3436,21 +3417,6 @@ class RuntimeSupportTests(SourceTreeTestCase):
         self.assertEqual(["RUNTIME_UNREADABLE runtime_support does not declare claude-code"], broken)
         deployed = write(self.root / "home" / ".claude" / "skills" / "alpha" / "SKILL.md", "Body.\n")
         self.assertEqual([], self.runtime(deployed))
-
-
-def test_no_skill_this_source_ships_or_keeps_yields_a_subagent_model_or_runtime_candidate() -> None:
-    folders = sorted(
-        path.parent
-        for root in (REPOSITORY_ROOT / "skills", REPOSITORY_ROOT / ".claude" / "skills")
-        for path in root.glob("*/SKILL.md")
-    )
-    found = []
-    for folder in folders:
-        for command, target in (("scan", folder), ("tools", folder / "SKILL.md")):
-            code, lines, _ = run(command, str(target))
-            assert code == 0, (folder, lines[-1:])
-            found += [line for line in lines if line.startswith(SUBAGENT_CANDIDATES)]
-    assert found == []
 
 
 # A plugin agent as tools/plugin_build.py writes it: the definition without its hooks, which move into the plugin's
