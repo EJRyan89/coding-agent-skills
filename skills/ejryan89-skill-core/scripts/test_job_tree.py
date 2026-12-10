@@ -914,6 +914,120 @@ class SnapshotResumeTests(unittest.TestCase):
                 self.assertEqual(calls, kernel.calls)
 
 
+def interruptions() -> list[BaseException]:
+    """What may leave a call other than an OSError: a Ctrl-C at the console, which is no Exception, and a foreign
+    function refusing an argument its declaration does not take."""
+    return [KeyboardInterrupt(), ctypes.ArgumentError("argument 1: wrong type")]
+
+
+def held_command() -> mock.Mock:
+    """A command started for a tree, still running."""
+    process = mock.Mock(pid=CHILD)
+    process.poll.return_value = None
+    return process
+
+
+class InterruptedHoldTests(unittest.TestCase):
+    """What a tree lets go of when something other than the failures it refuses leaves it before the command is let
+    run, such as a Ctrl-C at the console, on every platform: the command is killed and its job or group ended, and the
+    exception leaves as it came."""
+
+    def test_a_command_interrupted_while_it_joins_its_job_is_killed(self) -> None:
+        for interruption in interruptions():
+            process = held_command()
+            with (
+                self.subTest(interruption=type(interruption).__name__),
+                mock.patch.object(job_tree, "job_holding", side_effect=interruption),
+                mock.patch.object(job_tree, "resume") as resume,
+                mock.patch.object(job_tree, "_end_job") as end_job,
+            ):
+                with self.assertRaises(type(interruption)) as raised, JobTree().hold(process):
+                    self.fail("an interrupted command is never held")
+                self.assertIs(interruption, raised.exception)
+                process.kill.assert_called_once_with()
+                resume.assert_not_called()
+                end_job.assert_not_called()  # no job was made to end
+
+    def test_a_command_interrupted_while_it_is_resumed_is_killed_with_its_job(self) -> None:
+        for interruption in interruptions():
+            process = held_command()
+            with (
+                self.subTest(interruption=type(interruption).__name__),
+                mock.patch.object(job_tree, "job_holding", return_value=HELD_JOB),
+                mock.patch.object(job_tree, "resume", side_effect=interruption),
+                mock.patch.object(job_tree, "_end_job") as end_job,
+            ):
+                with self.assertRaises(type(interruption)) as raised, JobTree().hold(process):
+                    self.fail("an interrupted command is never held")
+                self.assertIs(interruption, raised.exception)
+                process.kill.assert_called_once_with()
+                end_job.assert_called_once_with(HELD_JOB)
+
+    def test_a_refused_command_whose_kill_is_interrupted_still_has_its_job_ended(self) -> None:
+        # Ending the job kills what the interrupted kill may have left, so the command never runs outside its job.
+        for case, resumed in (
+            ("a resume that fails", OSError("no thread of process 4242 was listed")),
+            ("a resume interrupted", KeyboardInterrupt()),
+        ):
+            process = held_command()
+            process.wait.side_effect = KeyboardInterrupt()
+            with (
+                self.subTest(case=case),
+                mock.patch.object(job_tree, "job_holding", return_value=HELD_JOB),
+                mock.patch.object(job_tree, "resume", side_effect=resumed),
+                mock.patch.object(job_tree, "_end_job") as end_job,
+            ):
+                with self.assertRaises(KeyboardInterrupt), JobTree().hold(process):
+                    self.fail("an interrupted command is never held")
+                process.kill.assert_called_once_with()
+                end_job.assert_called_once_with(HELD_JOB)
+
+    def test_a_job_interrupted_while_it_takes_the_process_is_closed(self) -> None:
+        for call, interruption, closed_handles in (
+            ("SetInformationJobObject", ctypes.ArgumentError("argument 3: wrong type"), [11]),
+            ("OpenProcess", KeyboardInterrupt(), [11]),
+            ("AssignProcessToJobObject", KeyboardInterrupt(), [11, 22]),
+        ):
+            kernel32 = mock.Mock()
+            kernel32.CreateJobObjectW.return_value = 11
+            kernel32.OpenProcess.return_value = 22
+            getattr(kernel32, call).side_effect = interruption
+            with (
+                self.subTest(call=call),
+                mock.patch.object(job_tree, "_kernel32", return_value=kernel32),
+                self.assertRaises(type(interruption)) as raised,
+            ):
+                job_tree.job_holding(CHILD)
+            self.assertIs(interruption, raised.exception)
+            self.assertEqual([mock.call(handle) for handle in closed_handles], kernel32.CloseHandle.call_args_list)
+
+    def test_a_command_interrupted_while_its_group_is_read_is_killed_and_its_group_ended(self) -> None:
+        for interruption in (KeyboardInterrupt(), PermissionError(1, "Operation not permitted")):
+            process = held_command()
+            with (
+                self.subTest(interruption=type(interruption).__name__),
+                mock.patch.object(os, "getpgid", create=True, side_effect=interruption),
+                mock.patch.object(job_tree, "end_group") as end_group,
+            ):
+                with self.assertRaises(type(interruption)) as raised, GroupTree().hold(process):
+                    self.fail("an interrupted command is never held")
+                self.assertIs(interruption, raised.exception)
+                process.kill.assert_called_once_with()
+                end_group.assert_called_once_with(CHILD)
+
+    def test_a_command_whose_kill_is_interrupted_while_its_group_is_read_still_has_its_group_ended(self) -> None:
+        process = held_command()
+        process.wait.side_effect = KeyboardInterrupt()
+        with (
+            mock.patch.object(os, "getpgid", create=True, side_effect=KeyboardInterrupt()),
+            mock.patch.object(job_tree, "end_group") as end_group,
+        ):
+            with self.assertRaises(KeyboardInterrupt), GroupTree().hold(process):
+                self.fail("an interrupted command is never held")
+            process.kill.assert_called_once_with()
+            end_group.assert_called_once_with(CHILD)
+
+
 class ProcessTreeTests(unittest.TestCase):
     """What each tree asks of the command's start, and which one this platform uses, on every platform."""
 

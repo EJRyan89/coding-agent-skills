@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -759,6 +760,38 @@ REPOSITORY_SELECTING = (
     "GIT_SHALLOW_FILE",
     "GIT_WORK_TREE",
 )
+
+
+class HoldTests(unittest.TestCase):
+    """What discovery lets go of when its program's tree does not hold it, on every platform, with the tree stubbed."""
+
+    def test_a_program_its_tree_refuses_or_is_interrupted_holding_has_its_pipes_closed(self) -> None:
+        for raised, expected in (
+            (OSError("it could not join a Windows job object"), ListingError),
+            (KeyboardInterrupt(), KeyboardInterrupt),
+            (ValueError("argument 1: wrong type"), ValueError),
+        ):
+            tree = mock.Mock()
+            tree.hold.side_effect = raised
+            stdin, stdout = mock.Mock(), mock.Mock()
+            with self.subTest(raised=type(raised).__name__), contextlib.ExitStack() as held:
+                with self.assertRaises(expected) as caught:
+                    discovery._hold(held, tree, mock.Mock(), stdin, stdout)
+                if expected is ListingError:
+                    self.assertEqual(f"cannot end what it starts: {raised}", str(caught.exception))
+                else:
+                    self.assertIs(raised, caught.exception)  # anything else leaves as it came
+                stdin.close.assert_called_once_with()
+                stdout.close.assert_called_once_with()
+
+    def test_a_pipe_that_fails_to_close_leaves_the_other_closed_and_the_exception_as_it_came(self) -> None:
+        tree = mock.Mock()
+        tree.hold.side_effect = KeyboardInterrupt()
+        stdin, stdout = mock.Mock(), mock.Mock()
+        stdin.close.side_effect = OSError("bad file descriptor")
+        with contextlib.ExitStack() as held, self.assertRaises(KeyboardInterrupt):
+            discovery._hold(held, tree, mock.Mock(), stdin, stdout)
+        stdout.close.assert_called_once_with()
 
 
 class ConverseTests(DeployerTestCase):
