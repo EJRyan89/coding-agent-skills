@@ -167,8 +167,11 @@ file, where Claude Code loads nothing:
 - an empty item that follows another item or a paragraph line, as `- a`, `- `, and ``Run `cat @x.md` now``, or one
   that is indented, or followed by a line that opens otherwise.
 
-Where any recognized line in the file holds a backslash, `<`, `[`, or more than two backticks, a path only the raw
-reading finds on those lines is named as unknown.
+A path only the raw reading finds on a recognized line is left out where it stands inside the line's code span, when
+every recognized line in the file holds no backtick, or two backticks not side by side with no backslash, `<`, or
+`[`. Any other such path is named as unknown: one outside the span, one on a line with no backtick, and every one
+in a file where a recognized line holds one backtick, two side by side, more than two, or two beside a backslash,
+`<`, or `[`.
 
 The audit starts no block at a lone tag, so the imports in its lines are named, in these places:
 
@@ -176,6 +179,8 @@ The audit starts no block at a lone tag, so the imports in its lines are named, 
 - after a setext heading of more than one line, or whose line fails the list's alphabet above;
 - after a thematic break with no blank line before it;
 - right after an HTML block or a block-level comment, as `<!-- c -->`, `<span>`, and `@x.md`;
+- after a link reference definition, as `[a]: /u`, `<span>`, and `@x.md`, or on a line that opens a blockquote or
+  list item, as `Text`, `> <span>`, and `> @x.md`, or `- a`, `- <span>`, and `  @x.md`;
 - where the heading, the tag, or any line of its block holds a tab or a character that is not printable, or a block
   line holds a fence-like line or `<!--`;
 - on or before the line where a `CLAUDE.md` file's front matter ends, which Claude Code's loader takes off before it
