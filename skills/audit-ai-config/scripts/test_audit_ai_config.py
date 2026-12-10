@@ -6116,6 +6116,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 "- m\n- - \n=\n*see @em.md*\n": (["em.md", "em.md*"], []),
                 # A line right after a heading's underline, which leaves no text to underline.
                 "- Use `cat @x.md` here\n    ---\n=\nmore `cat @y.md` here\n": (["y.md`"], []),
+                # A line right after a thematic break in a nested item's text, its own marker part of the run.
+                "* Use @p.md\n  - ===\t\n    - ---\t\n=\n    - b `cat @z.md` c\n": (["p.md", "z.md`"], []),
             }
         )
         # Right after a thematic break the item holds, three columns in at most, a line starts the text an underline
@@ -6124,7 +6126,6 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             {
                 "1. Use @p1.md\n***\nTitle\n---\n*see @p2.md*\n": (["p1.md", "p2.md"], []),
                 "- a\n***\nUse `cat @x.md now`\n---\n": ([], []),
-                "- ***\n> Use `cat @x.md` here\n    ***\n>   =\n": ([], []),
             }
         )
 
@@ -6140,6 +6141,11 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 "> - # h\nb `cat @y.md` c\n<span>\na\n  ---\n": (["y.md`"], []),
                 "> - <!-- c -->\n    b `cat @y.md` c\n>   =\n": (["y.md`"], []),
                 "- - b `cat @x.md`\n===\n": (["x.md`"], []),
+                # A line after one an item whose marker a tab follows takes, read raw as before.
+                "*\t1)\t\n\n\t\t* a\n ` @w.md`\n": (["w.md`"], []),
+                # A heading whose text opens right after an item's line, read raw as Claude Code's lexer may keep it.
+                "- ***\n> Use `cat @x.md` here\n    ***\n>   =\n": (["x.md`"], []),
+                "1) ===\n> > m\n> ---\t\n1) ---\t\n*see @em.md*\n---\n": (["em.md", "em.md*"], []),
                 "> - a\n>   - b `cat @x.md`\n>   ===\n": (["x.md`"], []),
                 "- - \n* <!-- c -->\n*see @em.md*\n  ---\n": (["em.md", "em.md*"], []),
                 "\n- - a\n  - <span>\n  Use `cat @x.md` here\n    ---\n\n": (["x.md`"], []),

@@ -4285,7 +4285,8 @@ def read_claude_imports(text: str) -> ClaudeImports:
     starts = line_starts(joined)
     html_ends = {index for index in html if index + 1 not in html}
     html_ends |= {line_index(starts, end - 1) for _, end in block_comments}
-    raw = _raw_lines(lines, code | html | headings, html | headings, html_ends, lists)
+    unread = headings - _followed_headings(lists, underlines)
+    raw = _raw_lines(lines, code | html | unread, html | unread, html_ends, lists)
     readings = _readings(
         lines, _blanked(joined, block_comments), inline_comments, _paragraphs(lines, code | html, headings, unsure)
     )
@@ -4725,28 +4726,43 @@ def _ends_run(line: str) -> bool:
     return _is_heading(line) or rest.startswith("<") or FENCE_RUN.match(rest) is not None
 
 
+def _followed_headings(lists: _ListLines, underlines: dict[int, int]) -> set[int]:
+    """The lines of each setext heading whose text opens on a line `_list_lines` reads as before right after a line
+    the walk holds in a list item: Claude Code's lexer may keep that text in the item as lazy lines and read it raw,
+    so they are read raw too, whatever the rule makes of them, reporting more where it reads a heading."""
+    lines: set[int] = set()
+    for underline, first in underlines.items():
+        if first in lists.followed and first > 0 and lists.holding[first - 1] is not None:
+            lines.update(range(first, underline + 1))
+    return lines
+
+
 def _raw_lines(lines: list[str], read: set[int], stops: set[int], html_ends: set[int], lists: _ListLines) -> set[int]:
     """The lines Claude Code reads raw, outside the lines `read` already places: each a list item holds, as
     markdown_sections' walk places one, but those `_list_lines` drops; each `_tab_item_lines` gives; each `_list_lines`
     opens an item at; and each line that is not blank after one of those, up to a line of `stops` or a fence's opener,
     that Claude Code's lexer keeps in the item, a lazy line marked's list rule keeps or one indented to the item's text
     that the walk holds in no item, or that `_list_lines` reads as before. A line after one `_list_lines` judges in no
-    item, as one `_tab_item_lines` takes, is read raw as before this reading, whatever it is. Claude Code reads a list
-    item's text token as its raw text, code spans and markup included, besides its tokens. The stated limit, toward
+    item, or an indented one `_tab_item_lines` takes, is read raw as before this reading, whatever it is. Claude Code
+    reads a list item's text token as its raw text, code spans and markup included, besides its tokens. The stated
+    limit, toward
     reporting: each line `_tab_item_lines` takes is read raw. A line right after one of `html_ends`, the last line of
     an HTML block or a block-level comment, that a list item marker opens starts an item too, which markdown_sections'
     walk, reading no HTML, reads as the HTML's paragraph's, and each line after it up to a blank one that the walk
     holds in no item is read raw from it."""
     holding = lists.holding
     taken = {index for index in range(len(lines)) if holding[index] is not None} - lists.dropped
-    taken |= _tab_item_lines(lines) | lists.opened
+    tab_lines = _tab_item_lines(lines)
+    taken |= tab_lines | lists.opened
     unwalked = {
         end + 1 for end in html_ends if end + 1 < len(lines) and _last_list_marker(_container_prefix(lines[end + 1]))
     }
     taken |= unwalked
     judged = {index for index in range(len(lines)) if holding[index] is not None} | lists.followed | lists.opened
     judged |= set(lists.kept)
-    judged -= unwalked
+    # A line indented in an item whose marker a tab follows, which Claude Code's lexer may keep where the walk does
+    # not, is followed as before, whatever the list pass makes of it.
+    judged -= unwalked | {index for index in tab_lines if lines[index][:1] in (" ", "\t")}
     stops = stops | {fence.opener for fence in find_fences(lines)}
     for index in range(1, len(lines)):
         if (
@@ -4808,7 +4824,11 @@ def _heading_lines(lines: list[str], lists: _ListLines) -> tuple[set[int], dict[
     top: list[int] = []
     for index, line in enumerate(lines):
         opens = index == 0 or bool(_container_prefix(line).strip(" \t"))
-        after_break = index > 0 and index - 1 not in headings and _is_break(lines[index - 1])
+        after_break = (
+            index > 0
+            and index - 1 not in headings
+            and (_is_break(lines[index - 1]) or _held_break(lines, lists.holding[index - 1], index - 1))
+        )
         top.append(
             index if opens or is_blank(lines[index - 1]) or index - 1 in headings or after_break else top[index - 1]
         )
@@ -4981,6 +5001,21 @@ def _is_break(line: str) -> bool:
     """Whether a line is a thematic break once the blockquote and list item markers holding it, and up to three
     spaces, are read (BLOCK_END_PREFIX): a run four columns in is a lazy line's text or indented code."""
     return BREAK_RUN.fullmatch(_after(BLOCK_END_PREFIX, line)) is not None
+
+
+def _held_break(lines: list[str], item: ListItem | None, index: int) -> bool:
+    """Whether a later line of a list item no blockquote holds is a thematic break in the item's text, up to three
+    columns past where its text starts, as `- ---` is in the item `- a` holds on its next line, indented to its
+    text: Claude Code's lexer reads the run, its marker included, as the item's break, which ends a paragraph."""
+    if item is None or item.start == index or item.quotes:
+        return False
+    opening = lines[item.start][: item.after]
+    line = lines[index].replace("\t", MARKED_TAB)
+    if "\t" in opening or line[: item.after].strip(" "):
+        return False
+    rest = line[item.after :]
+    text = rest.lstrip(" ")
+    return len(rest) - len(text) <= MAX_BLOCK_INDENT and BREAK_RUN.fullmatch(text) is not None
 
 
 def _after(prefix: re.Pattern[str], line: str) -> str:
