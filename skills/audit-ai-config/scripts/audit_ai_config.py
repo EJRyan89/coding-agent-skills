@@ -3651,12 +3651,14 @@ LIST_MARKER_BEFORE_SPACE = re.compile(rf"{LIST_MARKER}(?=[ \t])")
 # The forms in which the readings above part from Claude Code's lexer, recognized only where both lexers read every
 # line of the form alike (`_gates`). Claude Code's lexer reads a list item's text raw only when the item's text does not
 # end in a setext heading, starts no list at a marker with no text after it, and starts an HTML block at a lone tag
-# right after a heading or a thematic break, where the readings above read the text raw or the block as text. A line of
-# a form opens, at the file's start or after a
-# line of spaces only, and holds only printable characters, so no tab, line separator, or JavaScript-only space can
-# read differently in either lexer. GATE_TEXT_START is how such a line's text starts: a letter, a parenthesis, an @, a
-# quote, or a backtick that opens no fence. A list item's lines in the first form are GATE_QUIET: no character that may
-# start a block or emphasis, and no run of spaces, hyphens, or underscores that may end a heading or break a line.
+# right after a heading or a thematic break, where the readings above read the text raw or the block as text. Each
+# line of a form holds only printable characters, so no tab, line separator, or JavaScript-only space can read
+# differently in either lexer, and a form's first line opens, at the file's start or after a line of spaces only: the
+# list item, the run of list markers, the thematic break, and the setext heading's text, but not an ATX heading.
+# GATE_TEXT_START is how a list form's text line, or a setext heading's, starts: a letter, a parenthesis, an @, a
+# quote, or a backtick that opens no fence. The setext item's lines, and a setext heading's text before a lone tag, are
+# GATE_QUIET too: no character that may start a block or emphasis, and no run of spaces, hyphens, or underscores that
+# may end a heading or break a line.
 GATE_TEXT_START_PATTERN = r"[A-Za-z(@\"']|`(?!``)"
 GATE_TEXT_START = re.compile(GATE_TEXT_START_PATTERN)
 GATE_ITEM = re.compile(rf"(?:[-+*]|[0-9]{{1,9}}[.)]) (?={GATE_TEXT_START_PATTERN})")
@@ -3676,6 +3678,10 @@ GATE_LONE_TAG = re.compile(
 # What no line of a lone tag's block may hold, since this reader may read a fence or comment there that Claude Code's
 # lexer, reading the block, does not.
 GATE_BLOCK_STOPS = ("```", "~~~", "<!--")
+# How far an import's path runs before any markup, escape, or character reference could end or change it: what Claude
+# Code loads for an import written there starts with this much of what is written, so a line whose @ is followed by
+# none of it may name any path (`_ImportStems`).
+IMPORT_STEM = re.compile(r"[A-Za-z0-9./~-]*")
 # The front matter Claude Code's loader takes off a CLAUDE.md before it lexes the rest, whether or not it is YAML: from
 # a --- at the file's start, after any byte order mark, to the next ---, which may stand within a line. The loader
 # takes it only when a --- stands at or past the fourth character.
@@ -4248,7 +4254,9 @@ def _claude_import_lines(text: str, *, gated: bool) -> tuple[list[ClaudeImports]
     every path the reading without the gates gives it, so a gate that fires where Claude Code's lexer reads text can
     only move an import into the INFO. A gated line of a list item's text or after empty items is not read raw: a path
     only the raw reading finds there is left out where it stands in a code span `_plain_spans` allows, and named as
-    unknown otherwise."""
+    unknown otherwise. Since the audit reports paths, not lines, a path the reading without the gates places or names
+    as unknown on a gated line, which another line of the file may name (`_ImportStems`), is named as unknown there
+    still, so a gate never takes from the report a path Claude Code loads from a line read wrongly otherwise."""
     lines = text_lines(text)
     # An empty text has no line, though splitting it gives one empty string, so it holds no import.
     if not lines:
@@ -4286,18 +4294,27 @@ def _claude_import_lines(text: str, *, gated: bool) -> tuple[list[ClaudeImports]
         readings[index].append(replace(_raw_reading(uncommented[index]), complete=True))
     ungated = _claude_import_lines(text, gated=False)[0] if gates.in_block else []
     plain_spans = _plain_spans(lines, gates.not_raw)
+    stems = _ImportStems(lines) if gates.not_raw or gates.in_block else None
     by_line: list[ClaudeImports] = []
     for index, line in enumerate(uncommented):
         # An HTML block's lines are its own, so a fence-like line it holds is no fence.
         if index in html:
             found = _all_imports(in_html_text[index])
-            if index in gates.in_block:
+            kept: list[str] = []
+            if index in gates.in_block and stems:
                 found += _added(found, _every_path(ungated[index]))
-            by_line.append(ClaudeImports([], found))
+                before = ungated[index]
+                kept = [
+                    path
+                    for path in dict.fromkeys(before.loaded + before.in_unsure_code + before.in_unsure_markup)
+                    if stems.named_elsewhere(path, index)
+                ]
+            by_line.append(ClaudeImports([], found, [], kept))
             continue
         placed, unsettled = _merged_imports(readings[index])
-        if index in gates.not_raw and index in raw and index not in unsure:
-            unsettled = unsettled + _unread_raw_imports(line, placed + unsettled, plain_spans=plain_spans)
+        if index in gates.not_raw and index in raw and index not in unsure and stems:
+            unread = _unread_raw_imports(line, placed + unsettled, plain_spans=plain_spans, stems=stems, index=index)
+            unsettled = unsettled + unread
         elif index in raw or index in unsure:
             placed += _added(placed + unsettled, _raw_imports(line))
         if index in code:
@@ -4396,19 +4413,26 @@ def _lone_tag_lines(lines: list[str], taken: set[int], after: int) -> set[int]:
     """The lines of each block that starts at a lone tag (GATE_LONE_TAG) right after a heading (`_heading_before`) and
     runs to the next line of spaces only, each printable and holding none of GATE_BLOCK_STOPS: Claude Code's lexer reads
     them as an HTML block."""
+    # Each line's next line of spaces only, and how many lines before each are taken or may not stand in a block, so
+    # each tag's block is judged in constant time; a tag inside a block already found has that block's end, so its own
+    # adds nothing.
+    ends = [len(lines)] * (len(lines) + 1)
+    for index in range(len(lines) - 1, -1, -1):
+        ends[index] = index if not lines[index].strip(" ") else ends[index + 1]
+    held, barred = [0], [0]
+    for index, line in enumerate(lines):
+        held.append(held[-1] + (index in taken))
+        barred.append(barred[-1] + (not line.isprintable() or any(stop in line for stop in GATE_BLOCK_STOPS)))
     found: set[int] = set()
     for start, line in enumerate(lines):
-        if not GATE_LONE_TAG.fullmatch(line) or not line.isprintable():
+        if start in found or not GATE_LONE_TAG.fullmatch(line) or not line.isprintable():
             continue
         heading = _heading_before(lines, start)
         if heading <= after:
             continue
-        end = next((index for index in range(start + 1, len(lines)) if not lines[index].strip(" ")), len(lines))
-        block = range(start, end)
-        if not set(range(heading, end)) & taken and all(
-            lines[index].isprintable() and not any(stop in lines[index] for stop in GATE_BLOCK_STOPS) for index in block
-        ):
-            found.update(block)
+        end = ends[start + 1]
+        if held[end] == held[heading] and barred[end] == barred[start]:
+            found.update(range(start, end))
     return found
 
 
@@ -4445,10 +4469,12 @@ def _plain_spans(lines: list[str], gated: frozenset[int]) -> bool:
     )
 
 
-def _unread_raw_imports(line: str, found: list[str], *, plain_spans: bool) -> list[str]:
-    """The paths only a raw reading of a gated line finds, beyond those `found` holds, to be named as unknown: each
-    but one whose @ stands inside the line's code span, which Claude Code's lexer reads as code, when the spans are
-    plain (`_plain_spans`)."""
+def _unread_raw_imports(
+    line: str, found: list[str], *, plain_spans: bool, stems: _ImportStems, index: int
+) -> list[str]:
+    """The paths only a raw reading of the gated line at `index` finds, beyond those `found` holds, to be named as
+    unknown: each but one whose @ stands inside the line's code span, which Claude Code's lexer reads as code, when the
+    spans are plain (`_plain_spans`) and no other line may name the path (`_ImportStems`)."""
     extra = _added(found, _raw_imports(line))
     unread: list[str] = []
     ticks = [column for column, character in enumerate(line) if character == "`"]
@@ -4457,9 +4483,36 @@ def _unread_raw_imports(line: str, found: list[str], *, plain_spans: bool) -> li
         if path is None or path not in extra:
             continue
         extra.remove(path)
-        if not (plain_spans and len(ticks) == 2 and ticks[0] < match.start(1) < ticks[1]):
+        in_span = plain_spans and len(ticks) == 2 and ticks[0] < match.start(1) < ticks[1]
+        if not in_span or stems.named_elsewhere(path, index):
             unread.append(path)
     return unread
+
+
+class _ImportStems:
+    """Where a file's lines may name each path: each @ that ANY_IMPORT finds, by what is written after it up to
+    where IMPORT_STEM stops. Claude Code loads, for an import, a path that starts with that much of what is written, so
+    a line may name a path when one of its stems starts the path's own; a stem that is empty, as after `@&` or `@*`,
+    starts every path."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self.by_line = [Counter(_stem(match.group(1)) for match in ANY_IMPORT.finditer(line)) for line in lines]
+        self.total: Counter[str] = Counter()
+        for stems in self.by_line:
+            self.total.update(stems)
+
+    def named_elsewhere(self, path: str, index: int) -> bool:
+        """Whether a line of the file other than the one at `index` may name `path`."""
+        stem = _stem(path)
+        own = self.by_line[index]
+        return any(self.total[stem[:end]] > own[stem[:end]] for end in range(len(stem) + 1))
+
+
+def _stem(written: str) -> str:
+    """How much of what is written after an @ no markup, escape, or character reference can end or change
+    (IMPORT_STEM)."""
+    match = IMPORT_STEM.match(written)
+    return match.group() if match else ""
 
 
 @dataclass

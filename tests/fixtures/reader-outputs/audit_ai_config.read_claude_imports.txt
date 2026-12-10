@@ -815,6 +815,7 @@ in_html: ["i.md"]
 without the gates loaded: ["i.md", "p.md"]
 == #3949 "---\n\n- `k`@y.md\u007c\n`cat @q.md`-->\\@z.md\n===\n\n* `cat @q.md` Run @y.md @y.md \"q\n@p.md(note\n== \n\n"
 loaded: ["y.md|", "q.md`-->", "y.md", "y.md", "p.md(note"]
+in_unsure_markup: ["q.md`"]
 without the gates loaded: ["y.md|", "q.md`-->", "y.md", "y.md", "q.md`", "p.md(note"]
 == #3949 "> q @g.md\n\n2) a (note Use\nUse [r] \\@z.md\n`cat @q.md`a\\\n====\n> q @g.md\n[r]: @ref.md\n\n###### x\n</span>\n@p.md --> </span> **s** &amp;\n"
 loaded: ["g.md", "g.md", "ref.md"]
@@ -871,6 +872,7 @@ without the gates loaded: ["hh.md", "y.md", "g.md", "y.md", "w.md`", "q.md`"]
 == #3949 "\n1. @p.md @y.md 'q 'q Use\nRun `cat @x.md`\n== \n<div>\n\n* * *\n</span>\n'q *em @e.md*\n@p.md @x.md\n"
 loaded: ["p.md", "y.md"]
 in_html: ["e.md", "e.md*", "p.md", "x.md"]
+in_unsure_markup: ["x.md`", "p.md", "x.md"]
 without the gates loaded: ["p.md", "y.md", "x.md`", "e.md", "p.md", "x.md"]
 == #3949 "* a Run\n`k`\n\"\na \\@z.md \\ [l](@l.md) &amp;\n====\n"
 no imports
@@ -969,6 +971,7 @@ no imports
 == #3949 "---\n\n- @p.md [l](@l.md)\n'\\\nUse b` _u @u.md_ `@v.md\n=== \nsee _u @u.md_ [r] x **s**\n\"q `` <!-- @c.md --> \"q `cat @x.md`\n"
 loaded: ["p.md", "v.md", "u.md", "u.md_", "x.md`"]
 in_html: ["c.md"]
+in_unsure_markup: ["u.md_"]
 without the gates loaded: ["p.md", "v.md", "u.md_", "u.md", "u.md_", "x.md`"]
 without the gates in_html: ["c.md"]
 == #3949 "999999999. Run\n\" \\@z.md `@v.md x see\n`k` b`\n=  "
@@ -1179,6 +1182,7 @@ without the gates loaded: ["y.md`", "u.md`'"]
 == #3949 "999999999. @p.md\n`k` @x.md see\n=\n[r]: @ref.md\n\n# T @hh.md\n<b> \nUse`cat @x.md`see\n@p.md *em @e.md* </span> \\`"
 loaded: ["p.md", "x.md", "ref.md", "hh.md"]
 in_html: ["x.md`see", "p.md", "e.md", "e.md*"]
+in_unsure_markup: ["p.md"]
 without the gates loaded: ["p.md", "x.md", "ref.md", "hh.md", "p.md", "e.md"]
 == #3949 "\n1. \" </span> [r] `cat @x.md` &amp;\n`k` <a href='@h.md'> <span>\na ~~ `a\n( <a href='@h.md'> <!-- [l](@l.md)\n== \n\n\n- `k` [l](@l.md) [l](@l.md) a (note\na\n===="
 loaded: ["x.md`"]
@@ -1211,6 +1215,7 @@ without the gates loaded: ["y.md"]
 == #3950 "> q @g.md\n\n2) '\n`cat @q.md`    <!-- @c.md -->\n\" @w.md` **s** [l](@l.md)\n==  \n-->\n\n- - -\n</span> \n@p.md\n@p.md-->\n"
 loaded: ["g.md", "q.md`", "w.md`"]
 in_html: ["c.md", "p.md", "p.md-->"]
+in_unsure_markup: ["p.md-->"]
 without the gates loaded: ["g.md", "q.md`", "w.md`", "p.md", "p.md-->"]
 without the gates in_html: ["c.md"]
 == #3951 "1. one\n\n1. \n`cat @q.md`\nRun      @y.md\n\"\n```\n```\n\n___\n<p2>\n(note\n\"q `c`\n\n"
@@ -1229,6 +1234,7 @@ loaded: ["p.md", "ref.md"]
 == #3950 "@e.md\n---\n<x-y>\nx \\`@n.md` y\n- a\n@e.md\n</pre>\nx *a `@q.md` b* y"
 loaded: ["e.md"]
 in_html: ["n.md`", "n.md", "e.md", "q.md`"]
+in_unsure_markup: ["e.md"]
 without the gates loaded: ["e.md", "e.md", "q.md`"]
 without the gates in_unsure_markup: ["n.md`", "n.md"]
 == #3951 "\n1. \n1. \n`k`\n( b` (note `cat @x.md`   \n`cat @q.md`  Run-->\n\n\n#\n<a href='x'> \n`cat @q.md` \\@z.md\n'q\n\n"
@@ -1331,6 +1337,7 @@ without the gates loaded: ["x.md", "w.md`", "g.md", "q.md`"]
 without the gates in_html: ["c.md"]
 == #3951 "___\n<span> \nsee @x.md\n@x.md #\n[r]: @ref.md\n\n*\nRun[l](@l.md)"
 in_html: ["x.md", "x.md", "ref.md"]
+in_unsure_markup: ["x.md", "x.md"]
 without the gates loaded: ["x.md", "x.md", "ref.md"]
 == #3950 " \r\n# T\r\n<span >\r\nx <span>`@o.md`</span>\r\n`cat @t.md` x\r\n  Run `cat @y.md` now\r\n"
 in_html: ["t.md`", "y.md`"]
@@ -1352,6 +1359,7 @@ no imports
 == #3950 "999999999. a `\n@p.md \"q `` -->\n' &amp;\nUse<!--@w.md`\n===\n`a _u @u.md_ &amp; `c` &amp;\nText @t.md\n\n***\n<p2>\n@p.md(noteUsex\n\n"
 loaded: ["p.md", "u.md_", "t.md"]
 in_html: ["p.md(noteUsex"]
+in_unsure_markup: ["p.md(noteUsex"]
 without the gates loaded: ["p.md", "u.md_", "t.md", "p.md(noteUsex"]
 == #3950 "\n---\n<a href='x'> \n@y.md *em @e.md* *em @e.md*\n@x.md#"
 in_html: ["y.md", "e.md", "e.md*", "e.md", "e.md*", "x.md"]
@@ -1412,6 +1420,7 @@ in_html: ["c.md"]
 no imports
 == #3950 "\n## T `cat @hc.md`\n</span> \n@y.md *em @e.md* <x>\n@y.md\nRun\n"
 in_html: ["y.md", "e.md", "e.md*", "y.md"]
+in_unsure_markup: ["y.md", "y.md"]
 without the gates loaded: ["y.md", "e.md", "y.md"]
 == #3950 "#\n<a href='x'> \n---\n<custom data-a=\"1\" />\n\n"
 no imports
@@ -1584,7 +1593,7 @@ without the gates loaded: ["x.md", "i.md", "w.md`"]
 == #3951 "Text @t.md\n\n# T @hh.md\n<a href='x'>\n# H @hh.md\n\n1. \n-\t\n`cat @q.md` \"q [l](@l.md) <span>\nUse \\\n"
 loaded: ["t.md", "hh.md"]
 in_html: ["hh.md"]
-in_unsure_markup: ["q.md`"]
+in_unsure_markup: ["hh.md", "q.md`"]
 without the gates loaded: ["t.md", "hh.md", "hh.md", "q.md`"]
 == #3950 "</pre>\n\n# T @hh.md\n<custom data-a=\"1\" />\nRun x @y.md `a (note\n`cat @q.md`~~*em @e.md*\n\n\"q <span> \\@z.md\n"
 loaded: ["hh.md"]
@@ -2205,3 +2214,44 @@ no imports
 no imports
 == #3975 "\t1234567890.\t\n999999999.  \n\t*\nsee @z.md\nx *a `@q.md` b* y\n`cat @t.md` x\n[l]: @d.md\n"
 loaded: ["z.md", "t.md`", "d.md"]
+== #3951 "- \nRun `cat @x.md now`\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n"
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+== #3949 "- item\nUse `cat @x.md now` here\n===\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n"
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+== #3951 "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- \nRun `cat @x.md now`\n"
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+== #3949 "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- item\nUse `cat @x.md now` here\n===\n"
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+== #3950 "# Title\n<img src=\"logo.png\">\n@x.md\n\nText\n    <div>\n@x.md\n"
+in_html: ["x.md", "x.md"]
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+without the gates in_html: ["x.md"]
+== #3950 "Text\n    <div>\n@x.md\n\n# Title\n<img src=\"logo.png\">\n@x.md\n"
+in_html: ["x.md", "x.md"]
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+without the gates in_html: ["x.md"]
+== #3950 "# T\n<span>\n@x.md\n\n<b>\n<!--\n\n@x.md\n"
+in_html: ["x.md", "x.md"]
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+without the gates in_html: ["x.md"]
+== #3975 "<b>\n<!--\n\n@x.md\n\n# T\n<span>\n@x.md\n"
+in_html: ["x.md", "x.md"]
+== #3950 "# T\n<span>\n@x.md\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n"
+in_html: ["x.md"]
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+== #3950 "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n# T\n<span>\n@x.md\n"
+in_html: ["x.md"]
+in_unsure_markup: ["x.md"]
+without the gates loaded: ["x.md"]
+== #3950 "---\n# H #\n<b a=\"x > y\">\nsee @n1.md\n \n # H\n<b  >\n<!--\n\n- @n8.md\nsee @n1.md\n"
+in_html: ["n1.md"]
+in_unsure_markup: ["n1.md"]
+without the gates loaded: ["n1.md"]

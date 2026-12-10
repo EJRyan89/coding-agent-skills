@@ -4965,6 +4965,73 @@
         "z.md",
         "d.md"
       ]
+    },
+    {
+      "text": "- \nRun `cat @x.md now`\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "- item\nUse `cat @x.md now` here\n===\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- \nRun `cat @x.md now`\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- item\nUse `cat @x.md now` here\n===\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "# Title\n<img src=\"logo.png\">\n@x.md\n\nText\n    <div>\n@x.md\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "Text\n    <div>\n@x.md\n\n# Title\n<img src=\"logo.png\">\n@x.md\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "# T\n<span>\n@x.md\n\n<b>\n<!--\n\n@x.md\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "<b>\n<!--\n\n@x.md\n\n# T\n<span>\n@x.md\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "# T\n<span>\n@x.md\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n# T\n<span>\n@x.md\n",
+      "loads": [
+        "x.md"
+      ]
+    },
+    {
+      "text": "---\n# H #\n<b a=\"x > y\">\nsee @n1.md\n \n # H\n<b  >\n<!--\n\n- @n8.md\nsee @n1.md\n",
+      "loads": [
+        "n8.md",
+        "n1.md"
+      ]
     }
   ]
 }

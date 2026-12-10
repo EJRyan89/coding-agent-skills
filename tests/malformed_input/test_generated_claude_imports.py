@@ -29,6 +29,7 @@ is always among the examples, since its reading once raised IndexError.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 from collections import Counter
@@ -184,8 +185,27 @@ def in_span(line: str) -> Counter[str]:
     )
 
 
+# How far a path runs before markup could end it, which a line naming the path writes after its @ too.
+PATH_CORE = re.compile(r"[A-Za-z0-9./~-]*")
+
+
+def lines_naming(lines: list[str], path: str) -> set[int]:
+    """The lines with an @, no letter or digit before it, followed by as much of the path as no markup could end."""
+    core = PATH_CORE.match(path)
+    assert core
+    pattern = re.compile(rf"(?<![^\W_])@{re.escape(core.group())}(?![A-Za-z0-9./~-])")
+    return {index for index, line in enumerate(lines) if pattern.search(line)}
+
+
+def loading_or_unknown(imports: audit_ai_config.ClaudeImports) -> set[str]:
+    """The paths a reading names as loading or unknown, outside the inside-HTML INFO."""
+    return set(imports.loaded + imports.in_unsure_code + imports.in_unsure_markup)
+
+
 def assert_the_gates_change_only_their_lines(text: str) -> audit_ai_config._Gates:
-    """The property, line by line, and the gates that recognized the text's forms."""
+    """The property, line by line and path by path, and the gates that recognized the text's forms. A gated line
+    names a path as unknown only where the reading without the gates names it, and must when another line names it
+    too; it loses a path only where no other line names it, so the file's report keeps every path it named."""
     by_line, gates = audit_ai_config._claude_import_lines(text, gated=True)
     without, none = audit_ai_config._claude_import_lines(text, gated=False)
     assert none == audit_ai_config._Gates()
@@ -195,15 +215,22 @@ def assert_the_gates_change_only_their_lines(text: str) -> audit_ai_config._Gate
     plain = all(plain_span_line(lines[index]) for index in gates.not_raw)
     for index, (gated, before) in enumerate(zip(by_line, without, strict=True)):
         if index in gates.in_block:
-            assert (gated.loaded, gated.in_unsure_code, gated.in_unsure_markup) == ([], [], [])
+            assert (gated.loaded, gated.in_unsure_code) == ([], [])
+            assert set(gated.in_unsure_markup) <= loading_or_unknown(before)
+            assert {path for path in loading_or_unknown(before) if lines_naming(lines, path) - {index}} <= set(
+                gated.in_unsure_markup
+            )
             assert every_path(before) - Counter(gated.in_html) == Counter()
         elif index in gates.not_raw:
             lost = every_path(before) - every_path(gated)
             assert every_path(gated) - every_path(before) == Counter()
             assert lost - in_span(lines[index]) == Counter()
             assert plain or not lost
+            assert not [path for path in lost if lines_naming(lines, path) - {index}]
         else:
             assert gated == before
+    for path in loading_or_unknown(joined(without)) - loading_or_unknown(joined(by_line)):
+        assert len(lines_naming(lines, path)) <= 1, path
     return gates
 
 
@@ -212,6 +239,9 @@ def assert_the_gates_change_only_their_lines(text: str) -> audit_ai_config._Gate
 WORDS = ("Use", "see", "run", "a", "(note)", '"q"', "'q'", "@x.md", "@y.md", "`cat @x.md`", "`b`", "here")
 TEXT_LINES = st.lists(st.sampled_from(WORDS), min_size=1, max_size=4).map(" ".join)
 LIST_MARKERS = st.sampled_from(("-", "*", "+", "1.", "2)", "999999999."))
+# A line whose one code span holds a path no other line names, which a list form's gate leaves out where the form's
+# other lines hold no backtick (`one_span`).
+SPAN_LINE = "Use `cat @s.md` here"
 # What may stand around a form, a blank line apart: front matter first, a block that ends before the blank line, and a
 # block after.
 FRONT_MATTERS = ("", "---\nk: v\n---", "---\nnote: @f.md\n---", "﻿---\nk: v\n---")
@@ -226,7 +256,19 @@ BLOCKS_BEFORE = (
     "- a\n- b @b.md",
     "    indented @k.md",
 )
-BLOCKS_AFTER = ("", "Outro @o.md", "- c @c.md", "# End")
+# The blocks after a form include lines naming @x.md again where this reader reads the line otherwise than Claude
+# Code's lexer: a numbered item after an indented comment, which it does not read raw, and an indented tag continuing a
+# paragraph, or a comment's opener in an HTML block, which it reads as HTML.
+BLOCKS_AFTER = (
+    "",
+    "Outro @o.md",
+    "- c @c.md",
+    "# End",
+    "See @x.md",
+    "# T\n  <!-- c -->\n2. Run `cat @x.md now`",
+    "Text\n    <div>\n@x.md",
+    "<b>\n<!--\n\n@x.md",
+)
 SETTINGS = st.tuples(
     st.sampled_from(FRONT_MATTERS),
     st.sampled_from(BLOCKS_BEFORE),
@@ -249,10 +291,22 @@ def placed(form: list[str], setting: tuple[str, str, str, str, bool]) -> tuple[s
 
 
 @st.composite
+def one_span(draw: st.DrawFn, lines: list[str]) -> list[str]:
+    """The lines as drawn, or, half the time, with their backticks taken out and one of them SPAN_LINE, so the gate
+    leaves its path out."""
+    if not draw(st.booleans()):
+        return lines
+    lines = [line.replace("`", "") for line in lines]
+    lines[draw(st.integers(0, len(lines) - 1))] = SPAN_LINE
+    return lines
+
+
+@st.composite
 def setext_items(draw: st.DrawFn) -> tuple[list[str], int, str]:
     """An item whose text runs on and ends in an = underline, whole or with one condition broken, the index in
     it of the first line the gate recognizes, and the condition broken."""
     lines = [f"{draw(LIST_MARKERS)} {draw(TEXT_LINES)}", *draw(st.lists(TEXT_LINES, min_size=1, max_size=3))]
+    lines = [lines[0], *draw(one_span(lines[1:]))]
     underline = "=" * draw(st.integers(1, 4)) + " " * draw(st.integers(0, 2))
     broken = draw(st.sampled_from(("", "indented", "tab", "unquiet", "no continuation", "dash underline")))
     if broken == "indented":
@@ -273,7 +327,7 @@ def empty_item_runs(draw: st.DrawFn) -> tuple[list[str], int, str]:
     """A run of list markers alone and the lines after it, whole or with one condition broken, the index in it
     of the first line the gate recognizes, and the condition broken."""
     markers = [draw(LIST_MARKERS) + draw(st.sampled_from(("", " ", "\t"))) for _ in range(draw(st.integers(1, 3)))]
-    text = draw(st.lists(TEXT_LINES, min_size=1, max_size=3))
+    text = draw(one_span(draw(st.lists(TEXT_LINES, min_size=1, max_size=3))))
     broken = draw(st.sampled_from(("", "indented", "tab", "digit start")))
     if broken == "indented":
         markers[0] = " " + markers[0]
@@ -331,13 +385,17 @@ def assert_recognized_exactly_when_whole(form: tuple[list[str], int, str], text:
 
 
 # How many whole forms of each gate a run builds at least: each condition is broken in an equal share of examples, so
-# this is a floor below the budget's share, and a strategy that stopped building whole forms fails the test.
+# this is a floor below the budget's share, and a strategy that stopped building whole forms fails the test. Of those,
+# how many lose a path on a gated line, or name it only inside HTML, at least, so the property's account of a lost path
+# is never held on too few examples to show it.
 WHOLE_FORMS = 30
+LOSING_FORMS = 8
 
 
 def assert_each_gate_holds(forms: st.SearchStrategy[tuple[list[str], int, str]], kind: str) -> None:
     """Run the gate's property over its generated forms, and hold that whole forms were among them."""
     whole: list[str] = []
+    losing: list[str] = []
 
     @GENERATED
     @given(form=forms, setting=SETTINGS)
@@ -346,9 +404,22 @@ def assert_each_gate_holds(forms: st.SearchStrategy[tuple[list[str], int, str]],
         assert_recognized_exactly_when_whole(form, text, first, kind)
         if not form[2]:
             whole.append(text)
+            if loses_a_path(text):
+                losing.append(text)
 
     holds()
     assert len(set(whole)) >= WHOLE_FORMS
+    assert len(set(losing)) >= LOSING_FORMS
+
+
+def loses_a_path(text: str) -> bool:
+    """Whether a gated line names, as loading or unknown, fewer paths than the reading without the gates gives it."""
+    by_line, gates = audit_ai_config._claude_import_lines(text, gated=True)
+    without = audit_ai_config._claude_import_lines(text, gated=False)[0]
+    return any(
+        loading_or_unknown(without[index]) - loading_or_unknown(by_line[index])
+        for index in gates.not_raw | gates.in_block
+    )
 
 
 def test_an_item_under_a_setext_underline_is_recognized_exactly_when_whole() -> None:

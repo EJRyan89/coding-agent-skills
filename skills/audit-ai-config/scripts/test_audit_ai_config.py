@@ -6059,6 +6059,15 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         for name, shape in shapes.items():
             with self.subTest(shape=name):
                 assert_time_in_proportion(audit.read_claude_imports, shape(1_000), shape(4_000), 8)
+        # Each lone tag's block was once judged anew from the tag to the file's next blank line. The rest of the
+        # reading is linear, so the shapes are long enough that the bound sits about twice from either ratio.
+        lone_tags: dict[str, Callable[[int], str]] = {
+            "lone tags after headings": lambda lines: "# T\n<b>\n" * (lines // 2),
+            "lone tags after headings, with imports": lambda lines: "# T\n<b>\n@a.md\n" * (lines // 3),
+        }
+        for name, shape in lone_tags.items():
+            with self.subTest(shape=name):
+                assert_time_in_proportion(audit.read_claude_imports, shape(2_000), shape(8_000), 8)
 
     def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
         # The memory page strips a block-level HTML comment before the file reaches the model, and Claude Code reads
@@ -7566,6 +7575,39 @@ class ClaudeImportGateTests(unittest.TestCase):
                 # A marker with no text after it starts no list, so the next line is a paragraph's.
                 "- \nRun `cat @x.md` now\n": no_imports(),
                 "-\n-\t\nRun `cat @x.md` now\n": no_imports(),
+            }
+        )
+
+    def test_a_gate_takes_no_path_from_the_report_that_another_line_may_name(self) -> None:
+        # Claude Code loads x.md from the other line, which the reading without the gates reads otherwise: as no list
+        # item after an indented comment, or as HTML. So the gated line names x.md as unknown, never leaving it out or
+        # naming it only inside HTML, in either order.
+        unknown = audit.ClaudeImports([], [], [], ["x.md"])
+        unknown_and_in_html = audit.ClaudeImports([], ["x.md", "x.md"], [], ["x.md"])
+        numbered = "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n"
+        self.assert_reads(
+            {
+                f"- \nRun `cat @x.md now`\n\n{numbered}": unknown,
+                f"- item\nUse `cat @x.md now` here\n===\n\n{numbered}": unknown,
+                f"{numbered}\n- \nRun `cat @x.md now`\n": unknown,
+                f"{numbered}\n- item\nUse `cat @x.md now` here\n===\n": unknown,
+                '# Title\n<img src="logo.png">\n@x.md\n\nText\n    <div>\n@x.md\n': unknown_and_in_html,
+                'Text\n    <div>\n@x.md\n\n# Title\n<img src="logo.png">\n@x.md\n': unknown_and_in_html,
+                "# T\n<span>\n@x.md\n\n<b>\n<!--\n\n@x.md\n": unknown_and_in_html,
+                f"# T\n<span>\n@x.md\n\n{numbered}": audit.ClaudeImports([], ["x.md"], [], ["x.md"]),
+                f"{numbered}\n# T\n<span>\n@x.md\n": audit.ClaudeImports([], ["x.md"], [], ["x.md"]),
+                '---\n# H #\n<b a="x > y">\nsee @n1.md\n \n # H\n<b  >\n<!--\n\n- @n8.md\nsee @n1.md\n': (
+                    audit.ClaudeImports([], ["n1.md"], [], ["n1.md"])
+                ),
+                # Another line may name a path when what follows its @ starts the path, up to where markup could end
+                # it: an @ markup follows may name any path, and one escape cuts the stem short.
+                "- \nRun `cat @x.md now`\n\nSee @*x.md*\n": unknown,
+                "- \nRun `cat @x.md now`\n\nSee @x\\_y.md\n": audit.ClaudeImports(["x"], [], [], ["x.md"]),
+                "- \nRun `cat @x.md now`\nand `cat @x.md now`\n": audit.ClaudeImports([], [], [], ["x.md", "x.md"]),
+                "# T\n<span>\n@x.md\n@x.md\n": audit.ClaudeImports([], ["x.md", "x.md"], [], ["x.md", "x.md"]),
+                # A path no other line may name is still left out: another path, or a longer one.
+                "- \nRun `cat @x.md now`\nsee @y.md\n": loads("y.md"),
+                "- \nRun `cat @x.md now`\n\nSee @x.md.bak\n": loads("x.md.bak"),
             }
         )
 

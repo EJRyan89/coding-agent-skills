@@ -165,17 +165,21 @@ file, where Claude Code loads nothing:
 - an item whose continuation line opens with something other than a letter, `(`, `@`, a quote, or one backtick;
 - an item with no continuation line, as ``- `cat @x.md` item`` and `===`;
 - an empty item that follows another item or a paragraph line, as `- a`, `- `, and ``Run `cat @x.md` now``, or one
-  that is indented, or followed by a line that opens otherwise.
+  that is indented, or followed by a line that opens otherwise;
+- an item, or a run of empty items, on or before the line where a `CLAUDE.md` file's front matter ends, as `---`,
+  `- item`, ``Use `cat --- @x.md` here``, and `===`.
 
 A path only the raw reading finds on a recognized line is left out where it stands inside the line's code span, when
 every recognized line in the file holds no backtick, or two backticks not side by side with no backslash, `<`, or
 `[`. Any other such path is named as unknown: one outside the span, one on a line with no backtick, and every one
 in a file where a recognized line holds one backtick, two side by side, more than two, or two beside a backslash,
-`<`, or `[`.
+`<`, or `[`. A path another line of the file may name is named as unknown too, wherever it stands, as
+`audit-policy.md` says, so the same path written again draws an `INFO` where Claude Code loads nothing.
 
 The audit starts no block at a lone tag, so the imports in its lines are named, in these places:
 
-- after a heading that is indented, or in a list item or blockquote;
+- after a heading that is indented, or in a list item or blockquote, or where the tag is indented, as `# T`,
+  `  <span>`, and `@x.md`;
 - after a setext heading of more than one line, or whose line fails the list's alphabet above;
 - after a thematic break with no blank line before it;
 - right after an HTML block or a block-level comment, as `<!-- c -->`, `<span>`, and `@x.md`;
@@ -187,4 +191,5 @@ The audit starts no block at a lone tag, so the imports in its lines are named, 
   lexes the rest.
 
 Claude Code reads such a block as HTML, and front matter not at all, so the audit names imports there that Claude
-Code does not load.
+Code does not load. In a block it recognizes, a path another line of the file may name is named as unknown as well as
+inside HTML, as `# T`, `<span>`, `@x.md`, and `@x.md` names `x.md` twice as unknown, where Claude Code loads nothing.

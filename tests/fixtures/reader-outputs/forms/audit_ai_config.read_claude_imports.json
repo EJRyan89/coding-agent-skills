@@ -678,5 +678,16 @@
   "#3975 \"[l]: @d.md\\n<div>\\nT\\n===\\n<Prefix>\\nx <span>`@o.md`</span>\\n> q\\n\"": "[l]: @d.md\n<div>\nT\n===\n<Prefix>\nx <span>`@o.md`</span>\n> q\n",
   "#3975 \"\\n1. `k`\\n`k` <!-- b` \\\"q\\nRun 'q 'q\\n==== \\n~~~\\n+ Use===`a(note*em @e.md*\\nZ Run x Run\\n'\\n`cat @q.md`\\n==\\n\\n@y.md\\n\"": "\n1. `k`\n`k` <!-- b` \"q\nRun 'q 'q\n==== \n~~~\n+ Use===`a(note*em @e.md*\nZ Run x Run\n'\n`cat @q.md`\n==\n\n@y.md\n",
   "#3975 \"~~~\\n1. \\n-\\t\\n'===---x \\n`cat @q.md`\\n```\\n\\\"q\\n\"": "~~~\n1. \n-\t\n'===---x \n`cat @q.md`\n```\n\"q\n",
-  "#3975 \"\\t1234567890.\\t\\n999999999.  \\n\\t*\\nsee @z.md\\nx *a `@q.md` b* y\\n`cat @t.md` x\\n[l]: @d.md\\n\"": "\t1234567890.\t\n999999999.  \n\t*\nsee @z.md\nx *a `@q.md` b* y\n`cat @t.md` x\n[l]: @d.md\n"
+  "#3975 \"\\t1234567890.\\t\\n999999999.  \\n\\t*\\nsee @z.md\\nx *a `@q.md` b* y\\n`cat @t.md` x\\n[l]: @d.md\\n\"": "\t1234567890.\t\n999999999.  \n\t*\nsee @z.md\nx *a `@q.md` b* y\n`cat @t.md` x\n[l]: @d.md\n",
+  "#3951 \"- \\nRun `cat @x.md now`\\n\\n# T\\n  <!-- c -->\\n2. Run `cat @x.md now`\\n\"": "- \nRun `cat @x.md now`\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
+  "#3949 \"- item\\nUse `cat @x.md now` here\\n===\\n\\n# T\\n  <!-- c -->\\n2. Run `cat @x.md now`\\n\"": "- item\nUse `cat @x.md now` here\n===\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
+  "#3951 \"# T\\n  <!-- c -->\\n2. Run `cat @x.md now`\\n\\n- \\nRun `cat @x.md now`\\n\"": "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- \nRun `cat @x.md now`\n",
+  "#3949 \"# T\\n  <!-- c -->\\n2. Run `cat @x.md now`\\n\\n- item\\nUse `cat @x.md now` here\\n===\\n\"": "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- item\nUse `cat @x.md now` here\n===\n",
+  "#3950 \"# Title\\n<img src=\\\"logo.png\\\">\\n@x.md\\n\\nText\\n    <div>\\n@x.md\\n\"": "# Title\n<img src=\"logo.png\">\n@x.md\n\nText\n    <div>\n@x.md\n",
+  "#3950 \"Text\\n    <div>\\n@x.md\\n\\n# Title\\n<img src=\\\"logo.png\\\">\\n@x.md\\n\"": "Text\n    <div>\n@x.md\n\n# Title\n<img src=\"logo.png\">\n@x.md\n",
+  "#3950 \"# T\\n<span>\\n@x.md\\n\\n<b>\\n<!--\\n\\n@x.md\\n\"": "# T\n<span>\n@x.md\n\n<b>\n<!--\n\n@x.md\n",
+  "#3975 \"<b>\\n<!--\\n\\n@x.md\\n\\n# T\\n<span>\\n@x.md\\n\"": "<b>\n<!--\n\n@x.md\n\n# T\n<span>\n@x.md\n",
+  "#3950 \"# T\\n<span>\\n@x.md\\n\\n# T\\n  <!-- c -->\\n2. Run `cat @x.md now`\\n\"": "# T\n<span>\n@x.md\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
+  "#3950 \"# T\\n  <!-- c -->\\n2. Run `cat @x.md now`\\n\\n# T\\n<span>\\n@x.md\\n\"": "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n# T\n<span>\n@x.md\n",
+  "#3950 \"---\\n# H #\\n<b a=\\\"x > y\\\">\\nsee @n1.md\\n \\n # H\\n<b  >\\n<!--\\n\\n- @n8.md\\nsee @n1.md\\n\"": "---\n# H #\n<b a=\"x > y\">\nsee @n1.md\n \n # H\n<b  >\n<!--\n\n- @n8.md\nsee @n1.md\n"
 }
