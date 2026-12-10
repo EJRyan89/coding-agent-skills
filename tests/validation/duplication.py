@@ -79,7 +79,7 @@ SANCTION_SUFFIX = "_ALLOWED"
 # several tools wait 120 seconds, so no decimal integer is compared; nor is a bit pattern written in decimal, or built
 # from others, as `A | B` is. A bit pattern is keyed by its value alone, so two unrelated ones that share a value in
 # different modules, such as two interfaces' 0x1 flags, are refused as one copy and sanctioned with
-# DUPLICATION_ALLOWED in each module; within one module, as job_tree.py's two 0x4 flags, nothing is compared.
+# DUPLICATION_ALLOWED in each module; within one module, as job_tree.py's two 0x100 flags, nothing is compared.
 BIT_PATTERN_PREFIXES = ("0x", "0o", "0b")
 # A constant's group key starts with this, so a constant and a definition never share a group.
 CONSTANT_KEY = "constant:"
