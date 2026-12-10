@@ -103,7 +103,6 @@ from markdown_sections import (
     LIST_MARKER,
     MAX_BLOCK_INDENT,
     PROSE_BLOCKS,
-    QUOTE_MARKER,
     THEMATIC_BREAK,
     ListItem,
     blocks,
@@ -3560,17 +3559,18 @@ IMPORT_START = re.compile(r"~/|/.|[a-zA-Z0-9._-]")
 # The start of an HTML block other than a comment's, after the blockquote and list item markers that hold it, as
 # CommonMark starts one, each with what ends it (`_html_block_lines`): a <script>, <pre>, <style>, or <textarea> runs
 # to the line closing it, a processing instruction to ?>, a declaration to >, and CDATA to ]]>; a block-level tag, or
-# a line holding one whole open or closing tag of any other name, runs to the next blank line. The last cannot
-# interrupt a paragraph, so it starts a block only where none is open: after a blank line, a code block's line, or at
-# the file's start, and, at a line no blockquote or list item holds by either reading, after another HTML block's last
-# line, a block-level comment's, an ATX heading, a setext heading's underline, or a thematic break (`_block_ends`).
-# The limits: a block is not ended where the blockquote or list item that holds it ends first, so a line after it is
-# read as the block's; a line four or more columns in that continues a paragraph is read as starting a block when it
-# opens with a block-level tag, as "Text\n    <div>" does, where CommonMark reads text; and a tag's attributes are read
-# as anything up to its > but < and >, so a quoted attribute value holding either is not read as part of one tag. An
-# import on a line read as the block's where it is text is reported as inside HTML, and one on a line read as text
-# where it is the block's is named as loading, so neither is passed over. A fence-like line a block holds is the
-# block's, so it opens no code block (`_html_and_code`).
+# a line holding one whole open or closing tag of another name, runs to the next blank line. The last cannot interrupt
+# a paragraph, so it starts a block only where none is open: after a blank line, a code block's line, or at the file's
+# start, and, at a line no blockquote or list item holds by either reading, after another HTML block's last line, a
+# block-level comment's, an ATX heading, a setext heading's underline, or a thematic break (`_block_ends`). There the
+# tag is read only as Claude Code's lexer reads one (CLAUDE_LONE_TAG). The limits: a block is not ended where the
+# blockquote or list item that holds it ends first, so a line after it is read as the block's; a line four or more
+# columns in that continues a paragraph is read as starting a block when it opens with a block-level tag, as
+# "Text\n    <div>" does, where CommonMark reads text; and a tag's attributes are read as anything up to its > but < and
+# >, so a quoted attribute value holding either is not read as part of one tag. An import on a line read as the
+# block's where it is text is reported as inside HTML, and one on a line read as text where it is the block's is named
+# as loading, so neither is passed over. A fence-like line a block holds is the block's, so it opens no code block
+# (`_html_and_code`).
 HTML_RAW_NAMES = "pre|script|style|textarea"
 HTML_BLOCK_NAMES = (
     "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|"
@@ -3598,6 +3598,16 @@ HTML_BLOCK_STARTS = (
         False,
     ),
 )
+# A tag alone on its line, up to three spaces in, as Claude Code's lexer starts an HTML block at one, where only that
+# lexer is read: right after a heading, a thematic break, or other HTML (`_html_block_lines`). Unlike CommonMark, it
+# starts none at a closing tag of a raw name, at a name a raw one opens, as <prefix>, or at a tab inside an open tag;
+# an attribute follows spaces, and a quoted value may hold < and >.
+HTML_ATTRIBUTE = rf""" +[A-Za-z:_][A-Za-z0-9_.:-]*(?: *= *"[^"\n]*"| *= *'[^'\n]*'| *= *[^{JS_SPACE}"'=<>`]+)?"""
+CLAUDE_LONE_TAG = re.compile(
+    rf"[ ]{{0,3}}(?:<(?!{HTML_RAW_NAMES})[A-Za-z][A-Za-z0-9_-]*(?:{HTML_ATTRIBUTE})* */?>"
+    rf"|</(?!{HTML_RAW_NAMES})[A-Za-z][A-Za-z0-9_-]*[{JS_SPACE}]*>)[ \t]*$",
+    re.IGNORECASE,
+)
 # What may stand before a block-level comment's <!-- on its line, read with each tab advancing to CommonMark's next
 # stop of TAB_STOP columns: up to three spaces, then blockquote markers, each with up to four spaces after it, its one
 # optional space and up to three of indentation, and list item markers, each with the one to four spaces that set where
@@ -3617,8 +3627,10 @@ INTERRUPTING_COMMENT_PREFIX = re.compile(
     rf"(?:[ ]{{0,3}}(?:>[ ]{{0,4}}|{CLAUDE_INTERRUPTING_MARKER}[ ]{{1,4}})*"
     rf"(?:>[ ]?|{CLAUDE_INTERRUPTING_MARKER}[ ]{{1,4}}))?"
 )
-# A line a setext heading's underline could be, after any blockquote markers and indentation, read broadly.
-SETEXT_UNDERLINE = re.compile(r"[\s>]*(?:=+|-+)\s*")
+# A line a setext heading's underline could be, after any blockquote markers and indentation, read broadly, but with
+# spaces and tabs only around its run: a character Python reads as whitespace and JavaScript does not, as U+001C, is
+# text to Claude Code's lexer.
+SETEXT_UNDERLINE = re.compile(r"[ \t>]*(?:=+|-+)[ \t]*")
 # A blockquote marker that keeps a block-level comment's later line inside the blockquote holding the comment.
 QUOTE_CONTINUATION = re.compile(r"[ ]{0,3}>[ ]?")
 # What stands before a line's heading or thematic break that may end a paragraph, read as Claude Code's lexer reads
@@ -3741,9 +3753,13 @@ WORK_ALLOWANCE = 4096
 
 # Claude Code's block lexer derives from marked as well. Where it decides which later lines a list item keeps and what
 # text a setext underline makes a heading, this reader follows marked v15.0.0's list and lheading rules (the notice
-# above), as far as Claude Code's own lexer agrees with them, which reads a list item inside a blockquote its own way
+# above), as far as Claude Code's own lexer agrees with them, and Claude Code's lexer where it does not, as read from
+# its behavior: it starts no list at a marker with one space or tab after it and nothing more (CLAUDE_NO_LIST), opens
+# an empty item where a paragraph is open (CLAUDE_EMPTY_ITEM), counts a blockquote marker only up to three spaces in
+# (MARKED_QUOTE), and trims only JavaScript's whitespace, and it reads a list item inside a blockquote its own way
 # (`_list_lines`). A list item's marker as marked reads one, up to three spaces in; a tab as marked expands it in a
-# later line, to four spaces wherever it stands; and what starts a block no lazy line continues a paragraph past, at
+# later line it keeps by its indentation, to four spaces wherever it stands, where a lazy line keeps its tabs as
+# written; and what starts a block no lazy line continues a paragraph past, at
 # most one column short of the item's text and three columns in: an ATX heading's #, whatever follows it, a fence's
 # run, whatever follows it, and a thematic break. An item ends at such a line, or at a comment, a tag opening with a
 # letter, or a list item marker, which opens the list's next item.
@@ -3766,6 +3782,18 @@ MARKED_QUOTE_END = re.compile(
 )
 # A line marked's lheading lets no setext heading's text hold: a tag alone, three columns in at most.
 MARKED_LONE_TAG = re.compile(r"<[^\n>]+>")
+# A blockquote marker as Claude Code's lexer reads one, up to three spaces in, and what it takes off with it.
+MARKED_QUOTE = re.compile(r"[ ]{0,3}>[ \t]?")
+# A setext underline a lazy line of a list item can be, after its blockquote markers: up to three spaces, the run, and
+# spaces, never a tab, since a lazy line keeps its tabs as written.
+MARKED_UNDERLINE = re.compile(r"[ ]{0,3}(?:=+|-+)[ ]*")
+# A list item marker on a line of its own with one space or tab after it, where Claude Code's lexer starts no list,
+# unlike marked, and reads the line as a paragraph's; within a list it still opens the list's next item.
+CLAUDE_NO_LIST = re.compile(r"[ ]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]")
+# An empty list item Claude Code's lexer opens where a paragraph is open, unlike CommonMark: a marker that may interrupt
+# one, a bullet other than - or the number 1, and two or more spaces or tabs after it. A - there underlines the
+# paragraph.
+CLAUDE_EMPTY_ITEM = re.compile(r"[ ]{0,3}(?:[+*]|1[.)])[ \t]{2,}")
 # How Claude Code's lexer reads a line after the lines of a list item it has kept (`_marked_verdict`).
 IN_ITEM, LAZY_LINE, NEXT_ITEM, ITEM_ENDED, READ_AS_BEFORE = "in", "lazy", "next item", "ended", "as before"
 
@@ -4415,7 +4443,8 @@ class _MarkedItem:
     """A list item as Claude Code's lexer reads the lines after its first, following marked's list rule: the line it
     opens on; the list item, if any, whose blockquotes it is read in (`unquoted`); how many blockquotes hold it; the
     column its text starts at, marked's `indent`; whether a blank line, or an empty first line, has been seen in it;
-    and the line before, as marked slices it at that column."""
+    the line before, as marked slices it at that column; and its marker's kind, its bullet or its number's delimiter,
+    which a later item of its list shares."""
 
     start: int
     holder: ListItem | None
@@ -4423,6 +4452,7 @@ class _MarkedItem:
     column: int
     saw_blank: bool
     previous: str
+    kind: str
 
     def unquoted(self, line: str) -> str:
         """A line without the blockquote markers that hold the item."""
@@ -4440,8 +4470,15 @@ def _marked_item(start: int, holder: ListItem | None, quotes: int, line: str) ->
     tabs = len(rest) - len(rest.lstrip("\t"))
     text = "   " * tabs + rest[tabs:]
     spaces = len(rest) - len(rest.lstrip(" "))
-    empty = not text.strip()
-    return _MarkedItem(start, holder, quotes, width + (1 if empty or spaces > 4 else spaces), empty, text)
+    empty = _js_blank(text)
+    kind = line[width - 1] if width else ""
+    return _MarkedItem(start, holder, quotes, width + (1 if empty or spaces > 4 else spaces), empty, text, kind)
+
+
+def _js_blank(text: str) -> bool:
+    """Whether a text is empty once JavaScript trims it, which takes off JS_SPACE but not U+001C to U+001F or U+0085,
+    as Python's strip does."""
+    return all(character in JS_SPACE_SET for character in text)
 
 
 def _marked_verdict(item: _MarkedItem, line: str) -> str:
@@ -4460,8 +4497,9 @@ def _marked_verdict(item: _MarkedItem, line: str) -> str:
         if ends.group("marker"):
             return NEXT_ITEM
         return ITEM_ENDED if raw[first] in "#<" and not raw.startswith(COMMENT_OPENER, first) else READ_AS_BEFORE
-    if not raw.strip() or _first_non_space(expanded) >= item.column:
-        item.saw_blank = item.saw_blank or not raw.strip()
+    blank = _js_blank(raw)
+    if blank or _first_non_space(expanded) >= item.column:
+        item.saw_blank = item.saw_blank or blank
         item.previous = expanded[item.column :]
         return IN_ITEM
     if item.saw_blank or not _continues(item.previous, most):
@@ -4483,13 +4521,20 @@ def _first_non_space(text: str) -> int:
 
 
 def _quote_depth(line: str) -> int:
-    """How many blockquote markers a line opens with, as markdown_sections counts them."""
+    """How many blockquote markers a line opens with, as Claude Code's lexer counts them (MARKED_QUOTE): a > after a
+    tab or four spaces is no marker."""
+    return _marked_quotes(line)[0]
+
+
+def _marked_quotes(line: str) -> tuple[int, int]:
+    """How many blockquote markers a line opens with, and where what follows them starts, each marker as MARKED_QUOTE
+    takes it off."""
     depth = 0
     position = 0
-    while marker := QUOTE_MARKER.match(line, position):
+    while marker := MARKED_QUOTE.match(line, position):
         depth += 1
         position = marker.end()
-    return depth
+    return depth, position
 
 
 def _ends_quote(line: str) -> bool:
@@ -4509,14 +4554,16 @@ class _ListLines:
     """What Claude Code's lexer keeps in list items, set beside markdown_sections' walk (`_list_lines`): the item the
     walk places each line in (`holding`); each lazy line the lexer keeps, with the line its item opens on; each line
     the walk holds in an item, out past the lexer's, that the lexer does not keep; each line read raw from the line
-    before as before this reading, as one the lexer keeps by its indentation that the walk holds in no item; and each
-    line the lexer keeps by its indentation, with its item."""
+    before as before this reading, as one the lexer keeps by its indentation that the walk holds in no item; each line
+    the lexer keeps by its indentation, with its item; and each line the walk holds in no item where the lexer opens
+    one, after an item it ended."""
 
     holding: list[ListItem | None]
     kept: dict[int, int] = field(default_factory=dict)
     dropped: set[int] = field(default_factory=set)
     followed: set[int] = field(default_factory=set)
     within: dict[int, _MarkedItem] = field(default_factory=dict)
+    opened: set[int] = field(default_factory=set)
 
 
 def _list_lines(lines: list[str]) -> _ListLines:
@@ -4524,10 +4571,18 @@ def _list_lines(lines: list[str]) -> _ListLines:
     lines after it, the outermost item at its quote depth when several open on one line, and each later line is
     judged as `_marked_verdict` reads it, so a lazy line is kept only where marked keeps it: not after a blank line in
     the item or an empty first line, nor after a line no lazy line continues. A line the walk holds in an item, out
-    past the item's text, that no carried item keeps is dropped. Where the model is not exact, every line up to the
-    next blank line is read as before, raw where it follows a raw line: after a line in fewer or more blockquotes than
-    its item that no blockquote ends, a line holding two list markers, and an item a fence, a thematic break, or a
-    comment ends. Each line is judged once and each item's outermost one found once, so the time is linear."""
+    past the item's text, that no carried item keeps is dropped. An item Claude Code's lexer starts no list at
+    (CLAUDE_NO_LIST) is not carried, nor are the lines it holds judged by it, and an item nested in it is carried as
+    the outermost. After a line that ends a carried item, up to a blank line, a heading, or a line opening with a tag
+    or a fence, a line opening with a list item marker outside any blockquote that the walk holds in no item is one
+    the lexer opens an item at, as the walk reads a paragraph there that the lexer has ended, and it is carried too.
+    Where the model is not exact, every line up to the next blank line is read as before, raw where it follows a raw
+    line: after a line in fewer or more blockquotes than its item that no blockquote ends, a line holding two list
+    markers, a quoted item CLAUDE_NO_LIST reads, and an item a fence, a thematic break, or a comment ends. A marker of
+    another kind than the carried item's that CLAUDE_NO_LIST reads ends that item, and an item the walk does not open,
+    at a marker a tab follows or at CLAUDE_EMPTY_ITEM, is carried as one opened after an ended item is. Each line is
+    judged once and each item's
+    outermost one found once, so the time is linear."""
     walk = _ListPass(lines)
     for index, line in enumerate(lines):
         if not walk.carry(index, line):
@@ -4537,18 +4592,23 @@ def _list_lines(lines: list[str]) -> _ListLines:
 
 class _ListPass:
     """The state of `_list_lines`' pass: the item carried from the line before, whether the lines since the last
-    blank one are read as before, and each walked item's outermost one and its marked reading, kept once found."""
+    blank one are read as before, whether they follow a line that ended a carried item, the items the lexer opens no
+    list at, and each walked item's outermost one and its marked reading, kept once found."""
 
     def __init__(self, lines: list[str]) -> None:
         self.lines = lines
         self.found = _ListLines(document_items(lines).holding)
         self.carried: _MarkedItem | None = None
         self.as_before = False
+        self.after_end = False
+        self.unopened: set[ListItem] = set()
         self.outermost: dict[ListItem, ListItem] = {}
         self.readings: dict[ListItem, _MarkedItem] = {}
 
     def carry(self, index: int, line: str) -> bool:
         """Whether the item carried from the line before, or the reading as before, takes `line`."""
+        if is_blank(line) or _ends_run(line):
+            self.after_end = False
         if self.as_before:
             if not is_blank(line):
                 self.found.followed.add(index)
@@ -4559,14 +4619,12 @@ class _ListPass:
             return False
         depth = _quote_depth(line)
         if depth != carried.quotes and not is_blank(line):
-            if depth < carried.quotes and _ends_quote(carried.unquoted(line)):
-                self.carried = None
-                return False
+            if depth < carried.quotes and _ends_quote(line[_marked_quotes(line)[1] :]):
+                return self._end(line)
             return self._read_as_before(index)
         verdict = _marked_verdict(carried, line)
         if verdict == ITEM_ENDED:
-            self.carried = None
-            return False
+            return self._end(line)
         if verdict == READ_AS_BEFORE:
             return self._read_as_before(index)
         if verdict == LAZY_LINE:
@@ -4575,29 +4633,52 @@ class _ListPass:
         if verdict == IN_ITEM:
             self.found.within[index] = carried
         else:
-            # Claude Code's lexer opens the list's next item there, or a new list right after this one.
-            self.carried = _marked_item(index, carried.holder, carried.quotes, carried.unquoted(line))
+            # Claude Code's lexer opens the list's next item there, or a new list right after this one, which it does
+            # not start at a marker CLAUDE_NO_LIST reads.
+            item = _marked_item(index, carried.holder, carried.quotes, carried.unquoted(line))
+            if item.kind != carried.kind and CLAUDE_NO_LIST.fullmatch(carried.unquoted(line)):
+                return self._end(line)
+            self.carried = item
         if self.found.holding[index] is None:
             self.found.followed.add(index)
         return True
 
     def hold(self, index: int, line: str) -> None:
-        """Start carrying the item the walk opens at `line`, or drop the line when the item the walk holds it in does
-        not keep it so far out."""
+        """Start carrying the item the walk opens at `line`, or one the lexer opens there after an item it ended, or
+        drop the line when the item the walk holds it in does not keep it so far out."""
         held = self.found.holding[index]
         if held is None:
+            opens = self.after_end or _tab_after_marker(line) or CLAUDE_EMPTY_ITEM.fullmatch(line) is not None
+            if opens and _quote_depth(line) == 0 and MARKED_ITEM_START.match(line):
+                self.found.opened.add(index)
+                self.carried = _marked_item(index, None, 0, line)
             return
         outer = self._outermost_of(held)
         if held.start == index:
             if outer.start == index and outer is not held:
                 self._read_as_before(index)
                 return
+            if outer is held and CLAUDE_NO_LIST.fullmatch(held.unquoted(line)):
+                # Inside a blockquote, the lexer's paragraph there may end where marked's would not.
+                if held.quotes:
+                    self._read_as_before(index)
+                else:
+                    self.unopened.add(held)
+                return
             self.carried = self._reading(outer if outer.start == index else held)
+            return
+        if outer in self.unopened:
             return
         item = self._reading(outer)
         expanded = item.unquoted(line).replace("\t", MARKED_TAB)
         if expanded.strip() and _first_non_space(expanded) < item.column:
             self.found.dropped.add(index)
+
+    def _end(self, line: str) -> bool:
+        """End the carried item at `line`, which the lexer reads outside it."""
+        self.carried = None
+        self.after_end = not _ends_run(line)
+        return False
 
     def _read_as_before(self, index: int) -> bool:
         self.carried = None
@@ -4606,13 +4687,14 @@ class _ListPass:
         return True
 
     def _outermost_of(self, item: ListItem) -> ListItem:
-        """The outermost item at `item`'s quote depth that holds it, each item on the way recorded."""
+        """The outermost item at `item`'s quote depth that holds it, below any the lexer opens no list at, each item
+        on the way recorded."""
         chain = []
         current = item
         while (known := self.outermost.get(current)) is None:
             chain.append(current)
             parent = current.parent
-            if parent is None or parent.quotes != current.quotes:
+            if parent is None or parent.quotes != current.quotes or parent in self.unopened:
                 known = current
                 break
             current = parent
@@ -4628,35 +4710,53 @@ class _ListPass:
         return reading
 
 
+def _tab_after_marker(line: str) -> bool:
+    """Whether a tab follows a line's last list item marker, as on a line `_tab_item_lines` opens an item at."""
+    prefix = _container_prefix(line)
+    marker = _last_list_marker(prefix)
+    return marker is not None and "\t" in prefix[marker.start() :]
+
+
+def _ends_run(line: str) -> bool:
+    """Whether a line ends the run of lines after an ended item in which `_list_lines` looks for an item the lexer
+    opens: an ATX heading, or a line opening with a tag or a fence's run, as `_raw_lines` stops at a heading, HTML, or
+    a fence's opener."""
+    rest = line.lstrip(" \t")
+    return _is_heading(line) or rest.startswith("<") or FENCE_RUN.match(rest) is not None
+
+
 def _raw_lines(lines: list[str], read: set[int], stops: set[int], html_ends: set[int], lists: _ListLines) -> set[int]:
     """The lines Claude Code reads raw, outside the lines `read` already places: each a list item holds, as
-    markdown_sections' walk places one, but those `_list_lines` drops; each `_tab_item_lines` gives; and each line
-    that is not blank after one of those, up to a line of `stops` or a fence's opener, that Claude Code's lexer keeps
-    in the item, a lazy line marked's list rule keeps or one indented to the item's text that the walk holds in no
-    item, or that `_list_lines` reads as before. Claude Code reads a list item's text token as its raw text, code spans
-    and markup included, besides its tokens. The stated limit, toward reporting: each line `_tab_item_lines` takes is
-    read raw. A line right after one of `html_ends`, the last line of an HTML block or a block-level comment, that a
-    list item marker opens starts an item too, which markdown_sections' walk, reading no HTML, reads as the HTML's
-    paragraph's, and each line after it up to a blank one that the walk holds in no item is read raw from it."""
+    markdown_sections' walk places one, but those `_list_lines` drops; each `_tab_item_lines` gives; each `_list_lines`
+    opens an item at; and each line that is not blank after one of those, up to a line of `stops` or a fence's opener,
+    that Claude Code's lexer keeps in the item, a lazy line marked's list rule keeps or one indented to the item's text
+    that the walk holds in no item, or that `_list_lines` reads as before. A line after one `_list_lines` judges in no
+    item, as one `_tab_item_lines` takes, is read raw as before this reading, whatever it is. Claude Code reads a list
+    item's text token as its raw text, code spans and markup included, besides its tokens. The stated limit, toward
+    reporting: each line `_tab_item_lines` takes is read raw. A line right after one of `html_ends`, the last line of
+    an HTML block or a block-level comment, that a list item marker opens starts an item too, which markdown_sections'
+    walk, reading no HTML, reads as the HTML's paragraph's, and each line after it up to a blank one that the walk
+    holds in no item is read raw from it."""
     holding = lists.holding
     taken = {index for index in range(len(lines)) if holding[index] is not None} - lists.dropped
-    taken |= _tab_item_lines(lines)
+    taken |= _tab_item_lines(lines) | lists.opened
     unwalked = {
         end + 1 for end in html_ends if end + 1 < len(lines) and _last_list_marker(_container_prefix(lines[end + 1]))
     }
     taken |= unwalked
+    judged = {index for index in range(len(lines)) if holding[index] is not None} | lists.followed | lists.opened
+    judged |= set(lists.kept)
+    judged -= unwalked
     stops = stops | {fence.opener for fence in find_fences(lines)}
     for index in range(1, len(lines)):
         if (
             index - 1 in taken
             and index not in stops
-            and (index in lists.kept or index in lists.followed or index - 1 in unwalked)
+            and (index - 1 not in judged or index in lists.kept or index in lists.followed)
             and not is_blank(lines[index - 1])
             and not is_blank(lines[index])
         ):
             taken.add(index)
-            if index - 1 in unwalked and holding[index] is None:
-                unwalked.add(index)
     return taken - read
 
 
@@ -4718,6 +4818,7 @@ def _heading_lines(lines: list[str], lists: _ListLines) -> tuple[set[int], dict[
         if (
             index == 0
             or after_break
+            or index - 1 in headings
             or not SETEXT_UNDERLINE.fullmatch(line)
             or LIST_ITEM_LINE.fullmatch(line)
             or is_blank(lines[index - 1])
@@ -4750,9 +4851,18 @@ class _SetextText:
         self.scan = _TextScan(lines, lists, -1)
 
     def underlines(self, first: int, index: int) -> bool:
-        """Whether the line at `index` underlines the text from `first`."""
+        """Whether the line at `index` underlines the text from `first`: never one Claude Code's lexer reads outside
+        the list item it keeps the line before in, where that item has ended, and, as a lazy line, only one that
+        MARKED_UNDERLINE reads as it stands in the item."""
         lines = self.lines
-        if self.lone_tags[index] > self.lone_tags[first]:
+        lists = self.lists
+        if self.lone_tags[index] > self.lone_tags[first] or _opens_with_bullet(lines[first]):
+            return False
+        if (
+            (index - 1 in lists.kept or index - 1 in lists.within)
+            and index not in lists.kept
+            and index not in lists.within
+        ):
             return False
         underline, text = _container_prefix(lines[index]), _container_prefix(lines[first])
         if underline.count(">") != text.count(">"):
@@ -4760,8 +4870,11 @@ class _SetextText:
         if len(underline.expandtabs(TAB_STOP)) >= len(text.expandtabs(TAB_STOP)):
             return True
         if self.scan.first != first:
-            self.scan = _TextScan(lines, self.lists, first)
-        lazy = self._kept_lazily(first, index) or self.scan.nested_lazy(index)
+            self.scan = _TextScan(lines, lists, first)
+        if self._kept_lazily(first, index):
+            lazy = MARKED_UNDERLINE.fullmatch(lines[index], _marked_quotes(lines[index])[1]) is not None
+        else:
+            lazy = self.scan.nested_lazy(index) and MARKED_UNDERLINE.fullmatch(self.scan.content(index)) is not None
         return lazy and not self.scan.too_indented(index)
 
     def _kept_lazily(self, first: int, index: int) -> bool:
@@ -4798,21 +4911,21 @@ class _TextScan:
         self.inner: _MarkedItem | None = None
         self.last = ""
         if self.outer is not None and self.outer.quotes == 0 and _quote_depth(lines[first]) == 0:
-            content = self._content(first)
+            content = self.content(first)
             if MARKED_ITEM_START.match(content):
                 self.inner = _marked_item(first, None, 0, content)
 
     def too_indented(self, index: int) -> bool:
         """Whether a line of the text before the one at `index`, after its first, is one marked's lheading stops at as
-        indented code: a lazy line four columns in, or another four columns past where the text's first line starts."""
+        indented code: a lazy line four columns in, or another four columns past where the text's first line starts,
+        each tab in it read as four spaces, as marked reads a line it keeps by its indentation."""
         while self.indented < index - 1:
             self.indented += 1
             line = self.lines[self.indented]
-            lead = _indent(line)
             if self.indented in self.lists.kept:
-                self.lazy_code = self.lazy_code or lead >= 4
+                self.lazy_code = self.lazy_code or _indent(line) >= 4
             else:
-                self.deepest = max(self.deepest, lead)
+                self.deepest = max(self.deepest, _first_non_space(line.replace("\t", MARKED_TAB)))
         column = len(_container_prefix(self.lines[self.first]).expandtabs(TAB_STOP))
         return self.lazy_code or self.deepest >= column + 4
 
@@ -4821,7 +4934,7 @@ class _TextScan:
         it kept, no line opening a block, and each kept by the outer item by its indentation."""
         while self.inner is not None and self.judged < index:
             self.judged += 1
-            content = self._content(self.judged)
+            content = self.content(self.judged)
             if (
                 self.lists.within.get(self.judged) is not self.outer
                 or _quote_depth(self.lines[self.judged])
@@ -4834,7 +4947,7 @@ class _TextScan:
                 self.inner = None
         return self.inner is not None and self.judged == index and self.last == LAZY_LINE
 
-    def _content(self, index: int) -> str:
+    def content(self, index: int) -> str:
         outer = self.outer
         return self.lines[index].replace("\t", MARKED_TAB)[outer.column :] if outer is not None else self.lines[index]
 
@@ -4844,6 +4957,15 @@ def _opens_block(line: str) -> bool:
     a heading's #, or a fence's run, read broadly."""
     rest = line[len(_container_prefix(line)) :].lstrip(" \t")
     return rest.startswith(("<", "#")) or FENCE_RUN.match(rest) is not None
+
+
+def _opens_with_bullet(line: str) -> bool:
+    """Whether a line is only list item markers, its last one CLAUDE_NO_LIST reads, which opens no list to Claude
+    Code's lexer, so the text of the item holding it opens with a marker and a space, which marked's lheading lets no
+    setext heading's text do."""
+    prefix = _container_prefix(line)
+    marker = _last_list_marker(prefix)
+    return prefix == line and marker is not None and CLAUDE_NO_LIST.fullmatch(prefix[marker.start() :]) is not None
 
 
 def _lone_tag(line: str) -> bool:
@@ -4856,8 +4978,9 @@ def _lone_tag(line: str) -> bool:
 
 
 def _is_break(line: str) -> bool:
-    """Whether a line is a thematic break once the blockquote and list item markers holding it are read."""
-    return THEMATIC_BREAK.fullmatch(_after(BLOCK_END_PREFIX, line)) is not None
+    """Whether a line is a thematic break once the blockquote and list item markers holding it, and up to three
+    spaces, are read (BLOCK_END_PREFIX): a run four columns in is a lazy line's text or indented code."""
+    return BREAK_RUN.fullmatch(_after(BLOCK_END_PREFIX, line)) is not None
 
 
 def _after(prefix: re.Pattern[str], line: str) -> str:
@@ -5105,7 +5228,8 @@ def _html_and_code(
         html = _html_block_lines(
             _blanked(joined, block, "-").split("\n"), code, {end + 1 for end in ends | comment_ends}, top_level
         )
-        found_block, inline = _html_comments(lines, starts, comments, html, ends)
+        html_ends = {index for index in html if index + 1 not in html}
+        found_block, inline = _html_comments(lines, starts, comments, html, ends | html_ends | comment_ends)
         found = html.union(
             *(range(line_index(starts, start), line_index(starts, end - 1) + 1) for start, end in found_block)
         )
@@ -5230,24 +5354,29 @@ def _html_block_lines(lines: list[str], code: set[int], after: set[int], top_lev
     """The indexes of the lines of each HTML block other than a comment's, as `HTML_BLOCK_STARTS` reads one, from its
     first line to the line that ends it, or the file's end. A line a code block holds starts none, and a block that does
     not run to a blank line starts only where no paragraph is open: after a blank line, a code block's line, or at the
-    file's start, and, at a line of `top_level`, at a line of `after` or right after another HTML block."""
+    file's start, and, at a line of `top_level` that CLAUDE_LONE_TAG reads, at a line of `after` or right after another
+    HTML block."""
     held: set[int] = set()
     index = 0
     while index < len(lines):
-        after_blank = (
-            index == 0
-            or is_blank(lines[index - 1])
-            or index - 1 in code
-            or (index in top_level and (index in after or index - 1 in held))
-        )
+        line = lines[index]
+        opens = index == 0 or is_blank(lines[index - 1]) or index - 1 in code
         start = next(
             (
                 (opener, closer)
                 for opener, closer, interrupts in HTML_BLOCK_STARTS
-                if (interrupts or after_blank) and opener.match(lines[index])
+                if (interrupts or opens) and opener.match(line)
             ),
             None,
         )
+        if (
+            start is None
+            and not opens
+            and index in top_level
+            and (index in after or index - 1 in held)
+            and CLAUDE_LONE_TAG.match(line)
+        ):
+            start = (CLAUDE_LONE_TAG, None)
         if start is None or index in code:
             index += 1
             continue
