@@ -396,7 +396,8 @@ class JobSecondsFixtures(unittest.TestCase):
     def test_the_policy_modules_are_the_runner_s(self) -> None:
         # Pinned against literals, not the reader of the runner's list.
         modules = job_selection.policy_modules()
-        self.assertLessEqual({"job_selection", "pull_request_title", "workflows"}, modules)
+        # The runner's first module, duplication, included: the list read is every module, from the first.
+        self.assertLessEqual({"duplication", "job_selection", "pull_request_title", "workflows"}, modules)
         self.assertNotIn("run_validation", modules)
         self.assertNotIn("test_job_selection", modules)
 

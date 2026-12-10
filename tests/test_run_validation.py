@@ -737,6 +737,20 @@ class PolicySeconds(unittest.TestCase):
         printed = io.StringIO()
         run_validation.run_policies(check_fixture(), False, printed)
         self.assertEqual({}, status_lines(printed.getvalue()))
+        # Its block is unittest's quiet report alone, a mark for each check, ending with the report's own line end.
+        self.assertRegex(printed.getvalue(), r"\APolicy checks:\n[.FE]{4}\n")
+        self.assertTrue(printed.getvalue().endswith(")\n") and not printed.getvalue().endswith("\n\n"))
+
+    def test_a_verbose_run_s_block_ends_with_unittest_s_report(self) -> None:
+        printed = io.StringIO()
+        run_validation.run_policies(check_fixture(), True, printed)
+        self.assertTrue(printed.getvalue().endswith(")\n") and not printed.getvalue().endswith("\n\n"))
+
+    def test_dash_v_and_verbose_ask_for_the_status_lines(self) -> None:
+        self.assertEqual(
+            [True, True, False],
+            [parse_arguments(argv).verbose for argv in (["-v"], ["--verbose"], [])],
+        )
 
 
 class TerminationReport(unittest.TestCase):
