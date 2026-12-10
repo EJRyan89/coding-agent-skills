@@ -6092,6 +6092,23 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 "> - a\n- b\nUse `cat @x.md`\n===\n": ([], []),
                 "> - a\n# h\n- b\nUse `cat @x.md`\n===\n": ([], []),
                 "> - a\n```\nc\n```\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                # So does each other line marked ends a blockquote at: an item numbered 1, a tilde fence, a raw-name
+                # tag, a thematic break, a quote's blank line, a comment, and a meta tag; past each, the line after is
+                # not read raw as before.
+                "> - a\n1. b\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                "> - a\n1) b\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                "> - a\n~~~\nc\n~~~\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                "> - a\n<pre>\nc\n</pre>\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                "> - a\n<script>\nc\n</script>\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                "> - a\n<style>\nc\n</style>\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                "> - a\n<textarea>\nc\n</textarea>\n- b\nUse `cat @x.md`\n===\n": ([], []),
+                "> - a\n***\nUse `cat @x.md`\n": ([], []),
+                "> - a\n---\nUse `cat @x.md`\n": ([], []),
+                "> - a\n___\nUse `cat @x.md`\n": ([], []),
+                "> > - a\n>\nUse `cat @x.md`\n": ([], []),
+                "> - a\n<!-- c -->\nUse `cat @x.md`\n": ([], []),
+                "> - a\n<meta>\nUse `cat @x.md`\n": ([], []),
+                "> - a\n</meta>\nUse `cat @x.md`\n": ([], []),
             }
         )
 

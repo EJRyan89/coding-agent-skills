@@ -3775,10 +3775,12 @@ MARKED_INDENTED_CODE = re.compile(r"(?: {0,3}\t| {4})[\t ]*[^\t ]")
 # A list item's marker as marked opens a nested item on a line of another item's text.
 MARKED_ITEM_START = re.compile(r"[ ]{0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)")
 # What ends a blockquote at a line without its marker, where a lazy line would otherwise continue its paragraph, but
-# for an ATX heading and a backtick fence, which `_ends_quote` reads through markdown_sections.
+# for an ATX heading and a backtick fence, which `_ends_quote` reads through markdown_sections. `_ends_quote` reads the
+# line after its blockquote markers, so marked's `>` is left out, and so are the block names HTML_BLOCK_STARTS reads,
+# since the HTML block they start holds each line up to the blank one that ends the reading as before too; `meta`,
+# which marked names and CommonMark does not, starts none there.
 MARKED_QUOTE_END = re.compile(
-    rf"(?: {{0,3}}(?:>|[-+*] |1[).] |~~~|{MARKED_BREAK})| *$"
-    rf"|<(?:!--|{HTML_RAW_NAMES}|/?(?:{HTML_BLOCK_NAMES}|meta)(?:[ >]|/>|$)))"
+    rf"(?: {{0,3}}(?:[-+*] |1[).] |~~~|{MARKED_BREAK})| *$|<(?:!--|{HTML_RAW_NAMES}|/?meta(?:[ >]|/>|$)))"
 )
 # A line marked's lheading lets no setext heading's text hold: a tag alone, three columns in at most.
 MARKED_LONE_TAG = re.compile(r"<[^\n>]+>")
