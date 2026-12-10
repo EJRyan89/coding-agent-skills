@@ -15,6 +15,11 @@ A command still running that cannot join, or that cannot be let run once it has,
 `JobRefused`, never run without the job: its caller relies on ending everything it starts. One already gone when it
 would join has nothing left to hold.
 
+A command is let run from a snapshot of its own threads, never of the machine's, so its start costs no more on a busy
+machine. The suites run a Python of the machine's own architecture; under a Python whose thread capture Windows
+refuses, such as a 32-bit or an emulated one may be, every command is refused with `JobRefused`, never run outside its
+job.
+
 Leaving `hold` returns only once every process of the job has ended and Windows has let go of what it held, its
 working directory and open files among them, so a caller may remove the folder the command ran in at once. Ending a
 job is asynchronous, so `hold` waits for each process, up to KILL_WAIT_SECONDS; a job whose processes it cannot list,
@@ -55,19 +60,25 @@ JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
 JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3
 SYNCHRONIZE = 0x00100000
 WAIT_OBJECT_0 = 0
+ERROR_SUCCESS = 0
 ERROR_MORE_DATA = 234
-ERROR_NO_MORE_FILES = 18
+ERROR_NO_MORE_ITEMS = 259
 # The process-creation flags this tree starts a command with, and the ones every other start of a Windows process
 # here imports: the deployer's hidden window and the review host's detached start.
 CREATE_NO_WINDOW = 0x08000000
 CREATE_SUSPENDED = 0x00000004
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 THREAD_SUSPEND_RESUME = 0x0002
-TH32CS_SNAPTHREAD = 0x00000004
+THREAD_QUERY_LIMITED_INFORMATION = 0x0800
+# The access a process's own threads are captured with, which Microsoft's pages leave unstated: the Windows suites,
+# which start every command through the real capture, are what hold it.
+PROCESS_QUERY_INFORMATION = 0x0400
+# What PssCaptureSnapshot is asked to capture, the IDs of the process's threads, and the information class that walks
+# them.
+PSS_CAPTURE_THREADS = 0x00000080
+PSS_WALK_THREADS = 3
 # What ResumeThread returns when it fails, (DWORD)-1, in place of the thread's previous suspend count.
 RESUME_FAILED = 0xFFFFFFFF
-# What CreateToolhelp32Snapshot returns when it fails, as ctypes reads a handle.
-INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 # Processes a job's first listing has room for; a longer listing is asked for again with room for all.
 LISTED_PROCESSES = 64
 # Seconds between two looks at whether a killed process group still has a process running, and at whether an ended
@@ -122,17 +133,36 @@ class _ExtendedLimitInformation(ctypes.Structure):
     ]
 
 
-class _ThreadEntry(ctypes.Structure):
-    """THREADENTRY32."""
+class _FileTime(ctypes.Structure):
+    """FILETIME, as two 32-bit halves on every platform: ctypes.wintypes gives it two C longs, which are 8 bytes on
+    Linux and macOS, where the suites pin this layout too."""
+
+    _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+
+class _PssThreadEntry(ctypes.Structure):
+    """PSS_THREAD_ENTRY, as processsnapshot.h declares it, at its natural alignment."""
 
     _fields_ = [
-        ("dwSize", ctypes.c_uint32),
-        ("cntUsage", ctypes.c_uint32),
-        ("th32ThreadID", ctypes.c_uint32),
-        ("th32OwnerProcessID", ctypes.c_uint32),
-        ("tpBasePri", ctypes.c_int32),
-        ("tpDeltaPri", ctypes.c_int32),
-        ("dwFlags", ctypes.c_uint32),
+        ("ExitStatus", ctypes.c_uint32),
+        ("TebBaseAddress", ctypes.c_void_p),
+        ("ProcessId", ctypes.c_uint32),
+        ("ThreadId", ctypes.c_uint32),
+        ("AffinityMask", ctypes.c_size_t),
+        ("Priority", ctypes.c_int),
+        ("BasePriority", ctypes.c_int),
+        ("LastSyscallFirstArgument", ctypes.c_void_p),
+        ("LastSyscallNumber", ctypes.c_uint16),
+        ("CreateTime", _FileTime),
+        ("ExitTime", _FileTime),
+        ("KernelTime", _FileTime),
+        ("UserTime", _FileTime),
+        ("Win32StartAddress", ctypes.c_void_p),
+        ("CaptureTime", _FileTime),
+        ("Flags", ctypes.c_int),
+        ("SuspendCount", ctypes.c_uint16),
+        ("SizeOfContextRecord", ctypes.c_uint16),
+        ("ContextRecord", ctypes.c_void_p),
     ]
 
 
@@ -218,14 +248,35 @@ def _kernel32() -> Any:
     ]
     kernel32.WaitForSingleObject.restype = wintypes.DWORD
     kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    kernel32.Thread32First.restype = wintypes.BOOL
-    kernel32.Thread32First.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
-    kernel32.Thread32Next.restype = wintypes.BOOL
-    kernel32.Thread32Next.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+    # The process snapshot calls return a Windows error, ERROR_SUCCESS on success, rather than setting the last one;
+    # a snapshot and a walk marker are handles.
+    kernel32.PssCaptureSnapshot.restype = wintypes.DWORD
+    kernel32.PssCaptureSnapshot.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    kernel32.PssWalkMarkerCreate.restype = wintypes.DWORD
+    kernel32.PssWalkMarkerCreate.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.HANDLE)]
+    kernel32.PssWalkSnapshot.restype = wintypes.DWORD
+    kernel32.PssWalkSnapshot.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.HANDLE,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
+    kernel32.PssWalkMarkerFree.restype = wintypes.DWORD
+    kernel32.PssWalkMarkerFree.argtypes = [wintypes.HANDLE]
+    kernel32.PssFreeSnapshot.restype = wintypes.DWORD
+    kernel32.PssFreeSnapshot.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.argtypes = []
     kernel32.OpenThread.restype = wintypes.HANDLE
     kernel32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetProcessIdOfThread.restype = wintypes.DWORD
+    kernel32.GetProcessIdOfThread.argtypes = [wintypes.HANDLE]
     kernel32.ResumeThread.restype = wintypes.DWORD
     kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
@@ -240,10 +291,12 @@ def _last_error() -> int:
     return ctypes.get_last_error()
 
 
-def _failed(call: str) -> OSError:
+def _failed(call: str, error: int | None = None) -> OSError:
+    """The failure of `call`, with the Windows error it returned, `error`, or else the one it left as the last error."""
     if sys.platform != "win32":
         raise OSError("a Windows error is read only on Windows")
-    error = _last_error()
+    if error is None:
+        error = _last_error()
     reason = ctypes.FormatError(error).strip()
     return OSError(f"{call} failed: {reason} (Windows error {error})")
 
@@ -402,37 +455,83 @@ def job_holding(pid: int, memory_limit: int | None = None) -> int:
 
 def resume(pid: int) -> None:
     """Let the process `pid`, started suspended, run: resume each of its threads, of which a process started suspended
-    has only its first. Raises OSError when a thread cannot be resumed or the process has none."""
-    kernel32 = _kernel32()
-    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
-    if not snapshot or snapshot == INVALID_HANDLE_VALUE:
-        raise _failed("CreateToolhelp32Snapshot")
-    resumed = 0
-    try:
-        entry = _ThreadEntry()
-        entry.dwSize = ctypes.sizeof(entry)
-        call = "Thread32First"
-        listed = kernel32.Thread32First(snapshot, ctypes.byref(entry))
-        while listed:
-            if entry.th32OwnerProcessID == pid:
-                _resume_thread(entry.th32ThreadID)
-                resumed += 1
-            call = "Thread32Next"
-            listed = kernel32.Thread32Next(snapshot, ctypes.byref(entry))
-        if _last_error() != ERROR_NO_MORE_FILES:
-            raise _failed(call)
-    finally:
-        kernel32.CloseHandle(snapshot)
-    if not resumed:
+    has only its first. They are listed from a snapshot of that process alone, so the cost does not grow with the
+    threads the machine runs, and resumed only once the whole snapshot has been read and let go of, so a listing that
+    fails resumes none. Raises OSError when the threads cannot be listed or one resumed, when the process has none, or
+    when one listed or opened is another process's."""
+    thread_ids = _own_thread_ids(pid)
+    if not thread_ids:
         raise OSError(f"no thread of process {pid} was listed to resume")
+    for thread_id in thread_ids:
+        _resume_thread(thread_id, pid)
 
 
-def _resume_thread(thread_id: int) -> None:
+def _own_thread_ids(pid: int) -> list[int]:
+    """The IDs of the threads of the process `pid`, from a snapshot of that process alone; raises OSError when it
+    cannot be opened, captured, or walked, or the walk lists another process's thread. The caller's Popen still holds
+    the process's handle, so its PID names no other process here."""
     kernel32 = _kernel32()
-    thread = kernel32.OpenThread(THREAD_SUSPEND_RESUME, False, thread_id)
+    process = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION, False, pid)
+    if not process:
+        raise _failed("OpenProcess")
+    try:
+        snapshot = ctypes.c_void_p()
+        status = kernel32.PssCaptureSnapshot(process, PSS_CAPTURE_THREADS, 0, ctypes.byref(snapshot))
+        if status != ERROR_SUCCESS:
+            raise _failed("PssCaptureSnapshot", status)
+        try:
+            return _walked_thread_ids(snapshot.value, pid)
+        finally:
+            # A snapshot captured by this process is freed through this process's own handle.
+            kernel32.PssFreeSnapshot(kernel32.GetCurrentProcess(), snapshot.value)
+    finally:
+        kernel32.CloseHandle(process)
+
+
+def _walked_thread_ids(snapshot: int | None, pid: int) -> list[int]:
+    """The IDs of the threads the process snapshot `snapshot` of the process `pid` lists, the snapshot's handle as
+    ctypes reads one, None for a null one; raises OSError when it cannot be walked to its end, or lists a thread of
+    another process."""
+    kernel32 = _kernel32()
+    marker = ctypes.c_void_p()
+    status = kernel32.PssWalkMarkerCreate(None, ctypes.byref(marker))
+    if status != ERROR_SUCCESS:
+        raise _failed("PssWalkMarkerCreate", status)
+    thread_ids: list[int] = []
+    try:
+        entry = _PssThreadEntry()
+        while True:
+            status = kernel32.PssWalkSnapshot(
+                snapshot, PSS_WALK_THREADS, marker.value, ctypes.byref(entry), ctypes.sizeof(entry)
+            )
+            if status != ERROR_SUCCESS:
+                break
+            if entry.ProcessId != pid:
+                raise OSError(
+                    f"PssWalkSnapshot listed thread {entry.ThreadId} of process {entry.ProcessId}, not of process {pid}"
+                )
+            thread_ids.append(int(entry.ThreadId))
+        if status != ERROR_NO_MORE_ITEMS:
+            raise _failed("PssWalkSnapshot", status)
+    finally:
+        kernel32.PssWalkMarkerFree(marker.value)
+    return thread_ids
+
+
+def _resume_thread(thread_id: int, pid: int) -> None:
+    """Resume the thread `thread_id` of the process `pid`. A thread's ID names it only while it runs, and another
+    process's thread may take it once it has ended, so the thread opened is resumed only once Windows says it is that
+    process's; raises OSError otherwise, or when it cannot be opened, asked, or resumed."""
+    kernel32 = _kernel32()
+    thread = kernel32.OpenThread(THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION, False, thread_id)
     if not thread:
         raise _failed("OpenThread")
     try:
+        owner = kernel32.GetProcessIdOfThread(thread)
+        if not owner:
+            raise _failed("GetProcessIdOfThread")
+        if owner != pid:
+            raise OSError(f"thread {thread_id} belongs to process {owner}, not to process {pid}")
         if kernel32.ResumeThread(thread) == RESUME_FAILED:
             raise _failed("ResumeThread")
     finally:
