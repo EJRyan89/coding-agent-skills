@@ -212,6 +212,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import bisect
 import contextlib
 import difflib
 import functools
@@ -863,24 +864,18 @@ def describe(original: str, mutated: str) -> tuple[int, str, str]:
 def change_of(source: str, mutated: str) -> Change:
     """The shortest change that turns a module's text into a mutant's: what lies between the longest text they start
     with and the longest they end with, which do not overlap. Each is found by halving its length, comparing whole
-    slices rather than a character at a time, so a long module's many mutants take time in their count."""
+    slices rather than a character at a time, so a long module's many mutants take time in their count.
+
+    bisect does the halving over each length from one up, the first that differs being one past the longest shared:
+    the function holds no loop of its own, so none of its mutants can run without end."""
     shortest = min(len(source), len(mutated))
-    low, high = 0, shortest
-    while low < high:
-        middle = (low + high + 1) // 2
-        if source[:middle] == mutated[:middle]:
-            low = middle
-        else:
-            high = middle - 1
-    start = low
-    low, high = 0, shortest - start
-    while low < high:
-        middle = (low + high + 1) // 2
-        if source[len(source) - middle :] == mutated[len(mutated) - middle :]:
-            low = middle
-        else:
-            high = middle - 1
-    return Change(start, len(source) - low, mutated[start : len(mutated) - low])
+    start = bisect.bisect_left(range(1, shortest + 1), True, key=lambda size: source[:size] != mutated[:size])
+    end = bisect.bisect_left(
+        range(1, shortest - start + 1),
+        True,
+        key=lambda size: source[len(source) - size :] != mutated[len(mutated) - size :],
+    )
+    return Change(start, len(source) - end, mutated[start : len(mutated) - end])
 
 
 def function_body_lines(tree: ast.Module) -> frozenset[int]:
