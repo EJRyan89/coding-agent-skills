@@ -21,9 +21,9 @@ Portable agent skills for Claude Code, Codex, and GitHub Copilot CLI, with a gua
 
 | Platform | Where it stands |
 |---|---|
-| Windows | Supported. |
-| Linux, WSL included | Supported: the whole validation suite runs there as part of the required check, the `deployable` workflow below deploys onto a fresh Ubuntu runner and checks discovery, and the maintainer's WSL2 Ubuntu ran the skills through the runtime canary in each runtime below. |
-| macOS | Supported: the whole validation suite runs there as part of the required check, the `deployable` workflow below deploys onto a fresh macOS runner and checks discovery, and the maintainer's Apple-silicon Mac ran the skills through the runtime canary in each runtime below. |
+| Windows | Supported, tested natively on x86_64 with a 64-bit Python ([Tested platforms](docs/installation.md#tested-platforms)). |
+| Linux, WSL included | Supported, tested natively on x86_64 with a 64-bit Python ([Tested platforms](docs/installation.md#tested-platforms)): the whole validation suite runs there as part of the required check, the `deployable` workflow below deploys onto a fresh Ubuntu runner and checks discovery, and the maintainer's WSL2 Ubuntu ran the skills through the runtime canary in each runtime below. |
+| macOS | Supported, tested natively on arm64 with a 64-bit Python ([Tested platforms](docs/installation.md#tested-platforms)): the whole validation suite runs there as part of the required check, the `deployable` workflow below deploys onto a fresh macOS runner and checks discovery, and the maintainer's Apple-silicon Mac ran the skills through the runtime canary in each runtime below. |
 
 Install the runtimes you use. None of them is needed to deploy, so you can use the skills from Codex or Copilot without installing Claude Code; [Runtime support](docs/skills.md#runtime-support) says which skills run there in part.
 

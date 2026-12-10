@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import toolchain
 from job_pool import Terminated
 from toolchain import (
+    NO_TESTED_PLATFORMS,
     PREREQUISITES,
     fence_install_problems,
     find_psscriptanalyzer,
@@ -33,14 +34,16 @@ from toolchain import (
     locked_requirements,
     missing_prerequisites,
     outdated_prerequisites,
+    platform_table_problems,
     powershell_json,
     read_tool_version,
+    readme_platform_problems,
     removed_install_problems,
     requirements_problems,
     tool_versions,
 )
 
-from deployer import platform_support
+from deployer import platform_support, tools
 
 # The operating-system names this module states on purpose, with the reason, which the platform policy reads.
 PLATFORM_ALLOWED = {
@@ -552,6 +555,105 @@ def run_script(result: platform_support.ToolResult) -> tuple[list[object], list[
         mock.patch.object(platform_support, "run_tool", side_effect=fake),
     ):
         return powershell_json("Get-Thing", ["a", 1], "INPUTS", "Could not run", {"FLOOR": "1.0"}), seen
+
+
+TESTED_ENTRIES = (
+    tools.PlatformEntry("win32", frozenset({"x86_64"}), frozenset({64})),
+    tools.PlatformEntry("darwin", frozenset({"arm64"}), frozenset({64})),
+)
+TESTED_GUIDE = (
+    "### Tested platforms\n\nWhat the legs test.\n\n"
+    "| Platform | Machine | Python | Build floor |\n|---|---|---|---|\n"
+    "| Windows | x86_64 | 64-bit | none |\n| macOS | arm64 | 64-bit | none |\n\nAfter the table.\n\n## Next\n"
+)
+LINK = "([Tested platforms](docs/installation.md#tested-platforms))"
+TESTED_README = (
+    "## Supported platforms and runtimes\n\n| Platform | Where it stands |\n|---|---|\n"
+    f"| Windows | Supported, tested natively on x86_64 with a 64-bit Python {LINK}. |\n"
+    f"| macOS | Supported, tested natively on arm64 with a 64-bit Python {LINK}: and more. |\n\n## Next\n"
+)
+
+
+class TestedPlatformFixtures(unittest.TestCase):
+    def test_a_table_that_is_the_declaration_passes(self) -> None:
+        self.assertEqual([], platform_table_problems(TESTED_GUIDE, TESTED_ENTRIES))
+
+    def test_each_cell_that_differs_from_its_renderer_is_named(self) -> None:
+        for wrong, problem in (
+            (
+                "| Windows | arm64 | 64-bit | none |",
+                "Windows's Machine cell says 'arm64', where tools.TESTED_PLATFORMS says 'x86_64'",
+            ),
+            (
+                "| Windows | x86_64 | 32-bit | none |",
+                "Windows's Python cell says '32-bit', where tools.TESTED_PLATFORMS says '64-bit'",
+            ),
+            (
+                "| Windows | x86_64 | 64-bit | 10.0.22000 |",
+                "Windows's Build floor cell says '10.0.22000', where tools.TESTED_PLATFORMS says 'none'",
+            ),
+            ("| Windows | x86_64 | 64-bit |", "Windows's row has 3 cells, not one per column"),
+        ):
+            with self.subTest(wrong=wrong):
+                guide = TESTED_GUIDE.replace("| Windows | x86_64 | 64-bit | none |", wrong)
+                self.assertEqual([problem], platform_table_problems(guide, TESTED_ENTRIES))
+
+    def test_a_missing_doubled_or_extra_row_is_named(self) -> None:
+        windows = "| Windows | x86_64 | 64-bit | none |\n"
+        self.assertEqual(
+            ["Windows has 0 rows in the table, where tools.TESTED_PLATFORMS declares one"],
+            platform_table_problems(TESTED_GUIDE.replace(windows, ""), TESTED_ENTRIES),
+        )
+        self.assertEqual(
+            ["Windows has 2 rows in the table, where tools.TESTED_PLATFORMS declares one"],
+            platform_table_problems(TESTED_GUIDE.replace(windows, windows * 2), TESTED_ENTRIES),
+        )
+        self.assertEqual(
+            ["the table's row for 'FreeBSD' names no platform the deployer runs on"],
+            platform_table_problems(
+                TESTED_GUIDE.replace(windows, f"{windows}| FreeBSD | x86_64 | 64-bit | none |\n"), TESTED_ENTRIES
+            ),
+        )
+
+    def test_a_guide_with_no_section_or_other_columns_fails(self) -> None:
+        self.assertEqual(
+            ["there is no '### Tested platforms' section to hold tools.TESTED_PLATFORMS"],
+            platform_table_problems(TESTED_GUIDE.replace("### Tested platforms", "### Platforms"), TESTED_ENTRIES),
+        )
+        self.assertEqual(
+            ["the '### Tested platforms' table's columns are not Platform | Machine | Python | Build floor"],
+            platform_table_problems(TESTED_GUIDE.replace("| Build floor |", "| Floor |"), TESTED_ENTRIES),
+        )
+
+    def test_an_empty_declaration_is_refused_rather_than_measuring_nothing(self) -> None:
+        rows = "| Windows | x86_64 | 64-bit | none |\n| macOS | arm64 | 64-bit | none |\n"
+        for guide in (TESTED_GUIDE, TESTED_GUIDE.replace(rows, "")):
+            with self.subTest(guide=guide):
+                self.assertEqual([NO_TESTED_PLATFORMS], platform_table_problems(guide, ()))
+        self.assertEqual([NO_TESTED_PLATFORMS], readme_platform_problems(TESTED_README, ()))
+
+    def test_readme_rows_that_say_the_declaration_pass(self) -> None:
+        self.assertEqual([], readme_platform_problems(TESTED_README, TESTED_ENTRIES))
+
+    def test_a_readme_row_that_says_another_variant_or_is_missing_is_named(self) -> None:
+        stated = f"'Supported, tested natively on x86_64 with a 64-bit Python {LINK}'"
+        for readme, problem in (
+            (
+                TESTED_README.replace("on x86_64 with", "on arm64 with"),
+                f"Windows's README row does not open with {stated}",
+            ),
+            (TESTED_README.replace(f" {LINK}.", "."), f"Windows's README row does not open with {stated}"),
+            (
+                TESTED_README.replace("| Windows |", "| Win |"),
+                "Windows has 0 rows in the README's platform table, not one",
+            ),
+            (
+                TESTED_README.replace("## Supported platforms and runtimes", "## Platforms"),
+                "there is no '## Supported platforms and runtimes' section to state the tested platforms",
+            ),
+        ):
+            with self.subTest(problem=problem):
+                self.assertEqual([problem], readme_platform_problems(readme, TESTED_ENTRIES))
 
 
 class RemovedInstallFixtures(unittest.TestCase):
