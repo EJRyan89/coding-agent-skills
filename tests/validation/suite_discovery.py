@@ -2500,7 +2500,7 @@ class SuiteDiscoveryPolicies(unittest.TestCase):
         known = {
             "tests/test_conftest.py:120",
             "tests/validation/test_suite_discovery.py:75",
-            "tests/validation/test_job_pool.py:551",
+            "tests/validation/test_job_pool.py:562",
             "tests/tools/test_python_diagnostics.py:124",
             "tests/tools/test_python_diagnostics.py:176",
             "tests/tools/test_python_diagnostics.py:201",
