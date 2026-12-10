@@ -23,6 +23,7 @@ The engine reports each limitation below that applies to the audited repository 
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
 - Some CLAUDE.md imports are named as unknown
+- Some list items and lone tags after a heading are read broadly
 
 ## Scope integrity is conditional
 
@@ -146,3 +147,39 @@ part of, not on how the readings agree; each names every import in that text as 
   letter or a digit beyond U+FFFF escapes nothing, so it names nothing as unknown.
 
 Such an import's `INFO` names the path it loads as when it ends before each of the first eight characters that may end it, such as `*` or `[`, and the path it loads as written to its end; a path its author fills with more markup than that is not named at each cut. No such import is examined for a missing file, and none is named as loaded.
+
+## Some list items and lone tags after a heading are read broadly
+
+Claude Code's lexer reads a list item's text raw unless the text ends in a setext heading, starts no list at a list
+marker with no text after it, and starts an HTML block at a lone tag right after a heading or a thematic break. The
+audit recognizes these only in the forms `audit-policy.md` gives, where both lexers read every line alike.
+
+Elsewhere an item's lines are read raw, so a path inside a code span there may be named, and checked for a missing
+file, where Claude Code loads nothing:
+
+- an item with a `===` underline that follows another item or a paragraph line, as `- a`, `- item`,
+  ``Use `cat @x.md` here``, and `===`;
+- an item whose continuation lines are indented, or one that is nested or quoted;
+- an item whose lines hold `#`, `~`, `*`, `=`, `<`, `>`, `|`, a tab, two spaces in a row, `--`, `__`, or a character
+  that is not printable;
+- an item whose continuation line opens with something other than a letter, `(`, `@`, a quote, or one backtick;
+- an item with no continuation line, as ``- `cat @x.md` item`` and `===`;
+- an empty item that follows another item or a paragraph line, as `- a`, `- `, and ``Run `cat @x.md` now``, or one
+  that is indented, or followed by a line that opens otherwise.
+
+Where any recognized line in the file holds a backslash, `<`, `[`, or more than two backticks, a path only the raw
+reading finds on those lines is named as unknown.
+
+The audit starts no block at a lone tag, so the imports in its lines are named, in these places:
+
+- after a heading that is indented, or in a list item or blockquote;
+- after a setext heading of more than one line, or whose line fails the list's alphabet above;
+- after a thematic break with no blank line before it;
+- right after an HTML block or a block-level comment, as `<!-- c -->`, `<span>`, and `@x.md`;
+- where the heading, the tag, or any line of its block holds a tab or a character that is not printable, or a block
+  line holds a fence-like line or `<!--`;
+- on or before the line where a `CLAUDE.md` file's front matter ends, which Claude Code's loader takes off before it
+  lexes the rest.
+
+Claude Code reads such a block as HTML, and front matter not at all, so the audit names imports there that Claude
+Code does not load.
