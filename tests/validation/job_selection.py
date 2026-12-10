@@ -20,7 +20,7 @@ from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
-from suite_discovery import FIXTURE_ROOT, regression_suites, suite_jobs
+from suite_discovery import FIXTURE_ROOT, policy_module_files, regression_suites, suite_jobs
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
 from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files
 
@@ -205,16 +205,17 @@ PRE_PUSH_WIDE_PLACES = ("deployer", "deploy.py", "skills/ejryan89-skill-core")
 PRE_PUSH_LEFT_OUT = ("tests/deployer/*", "*.py")
 PRE_PUSH_WIDE_SHARE = 0.4
 PRE_PUSH_WORKERS = 4
-# What each job took on CI's runners, by platform and then by job name (a suite's path, summed over its shards, or a
-# static check's label), the median across several completed validate runs' logs. A job's cost differs between the
-# platforms by up to an order of magnitude, so each platform's legs are dealt by that platform's seconds.
-# tools/record_job_seconds.py writes it, and the release procedure refreshes it, so the legs are dealt by measured
-# seconds that change only when the file does, never by a run's live timings.
+# What each job and policy check took on CI's runners, by platform and then by name (a suite's path, summed over its
+# shards, a static check's label, or a policy check's unittest ID), the median across several completed validate
+# runs' logs. A job's cost differs between the platforms by up to an order of magnitude, so each platform's legs are
+# dealt by that platform's seconds. tools/record_job_seconds.py writes it, and the release procedure refreshes it, so
+# the legs are dealt by measured seconds that change only when the file does, never by a run's live timings.
 JOB_SECONDS = Path(__file__).with_name("job_seconds.json")
 # A job the table does not name yet, such as a new suite, is dealt by its count instead: its typical tests, or for an
-# unsplit job UNSPLIT_JOB_COST of them, at TYPICAL_TEST_SECONDS each. An unsplit job's weight only starts it before
-# any shard in the pool, so dealt at that weight it would fill a leg alone. On a four-core runner the static checks
-# took 2 to 10 seconds each, and the Python suites 0.495 seconds a counted test (2026-10-10).
+# unsplit job UNSPLIT_JOB_COST of them, at TYPICAL_TEST_SECONDS each; a policy check the table does not name, such as
+# a new one or one the recorder dropped for rounding to no seconds, counts as one typical test. An unsplit job's weight
+# only starts it before any shard in the pool, so dealt at that weight it would fill a leg alone. On a four-core runner
+# the static checks took 2 to 10 seconds each, and the Python suites 0.495 seconds a counted test (2026-10-10).
 UNSPLIT_JOB_COST = 10
 TYPICAL_TEST_SECONDS = 0.5
 
@@ -482,10 +483,10 @@ def name_patterns(patterns: list[str]) -> list[str]:
 
 
 def job_seconds(path: Path = JOB_SECONDS) -> dict[str, dict[str, float]]:
-    """The measured seconds by platform and job name: a JSON object of the runs they came from and the seconds, an
-    object for each platform the deployer supports, each value a finite number above zero. A file that cannot be read,
-    is not UTF-8 JSON, nests past the parser's depth, repeats a key, or holds NaN or Infinity is refused by name, as
-    ValueError.
+    """The measured seconds by platform and by job name or policy check ID: a JSON object of the runs they came from
+    and the seconds, an object for each platform the deployer supports, each value a finite number above zero. A file
+    that cannot be read, is not UTF-8 JSON, nests past the parser's depth, repeats a key, or holds NaN or Infinity is
+    refused by name, as ValueError.
 
     A table from before the runs were several, which records one run under "run", or from before each platform had its
     own seconds, whose seconds are by job name alone, is refused rather than read: the release step that writes it
@@ -570,28 +571,50 @@ def leg_jobs(jobs: list[Job], index: int, count: int, seconds: Mapping[str, floa
     return [job for job in jobs if legs[job.label] == index]
 
 
-def leg_policies(policies: unittest.TestSuite, index: int, count: int) -> unittest.TestSuite:
-    """The policy checks leg `index` (from 0) of `count` runs: one each to the legs in turn, by test ID. They run
-    beside the pool rather than in it, so they are dealt apart from the jobs."""
+def leg_policies(
+    policies: unittest.TestSuite, index: int, count: int, seconds: Mapping[str, float] | None = None
+) -> unittest.TestSuite:
+    """The policy checks leg `index` (from 0) of `count` runs, dealt as leg_jobs deals the jobs: the heaviest first
+    onto the leg with the least so far, by test ID on a tie, each weighed by its seconds in `seconds` (when None, the
+    host platform's table in JOB_SECONDS) under its test ID, or TYPICAL_TEST_SECONDS when it has none. With none
+    recorded every check weighs alike, so they go one each to the legs in turn, by test ID. The legs run every check
+    exactly once between them. They run beside the pool rather than in it, so they are dealt apart from the jobs."""
+    measured = host_job_seconds() if seconds is None else seconds
     checks = list(flatten(policies))
-    legs = deal([check.id() for check in checks], count, {})
+    names = [check.id() for check in checks]
+    legs = deal(names, count, {name: measured.get(name, TYPICAL_TEST_SECONDS) for name in names})
     return unittest.TestSuite(check for check in checks if legs[check.id()] == index)
 
 
-def stale_job_seconds_problems(seconds: Mapping[str, Mapping[str, float]], names: set[str]) -> list[str]:
+def policy_modules(root: Path = REPOSITORY_ROOT) -> frozenset[str]:
+    """The names of the modules whose policy checks the runner runs, from POLICY_MODULES in the runner: the first part
+    of each check's ID."""
+    return frozenset(path.stem for path in policy_module_files(root)[1:])
+
+
+def stale_job_seconds_problems(
+    seconds: Mapping[str, Mapping[str, float]], names: set[str], modules: frozenset[str] = frozenset()
+) -> list[str]:
     """Report a measured entry on any platform that names no job a full run selects, such as a suite since renamed or
-    removed."""
+    removed, and is not a policy check's ID under one of the policy `modules`, as `<module>.<class>.<check>` is. A
+    policy check's ID is held to its module alone: the deal never looks a stale one up, and the next refresh, which
+    rewrites the table from main's newest run, drops a renamed check's old ID, where a refusal would fail every leg of
+    the pull request that renamed it. No job's name is under a module: a suite's is a path, and a static check's label
+    opens with "static "."""
     return [
-        f"{JOB_SECONDS.name} records {name} on {platform}, which no validation job runs; rerun "
+        f"{JOB_SECONDS.name} records {name} on {platform}, which no validation job or policy check runs; rerun "
         "tools/record_job_seconds.py on a completed main run, or remove the entry"
         for platform, jobs in sorted(seconds.items())
         for name in sorted(set(jobs) - names)
+        if name.split(".", 1)[0] not in modules or "." not in name
     ]
 
 
 class JobSelectionPolicies(unittest.TestCase):
     def test_measured_job_seconds_name_jobs_that_run(self) -> None:
-        self.assertEqual([], stale_job_seconds_problems(job_seconds(), {job.name for job in all_jobs()}))
+        self.assertEqual(
+            [], stale_job_seconds_problems(job_seconds(), {job.name for job in all_jobs()}, policy_modules())
+        )
 
     def test_each_change_reach_names_files_and_suites_that_exist(self) -> None:
         files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]

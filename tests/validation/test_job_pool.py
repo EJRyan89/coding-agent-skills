@@ -316,6 +316,17 @@ class TerminationFixtures(unittest.TestCase):
         self.assertEqual(["tests/test_a.py"], list(recorded["Linux"]))
         self.assertEqual([], stale_job_seconds_problems(recorded, {"tests/test_a.py"}))
 
+    def test_a_job_s_line_gives_the_seconds_between_its_start_and_its_end(self) -> None:
+        # A fake clock, on the time module job_pool reads, read at the job's start and at its line, so the seconds are
+        # exactly the difference of the two.
+        readings = iter([100.0, 102.5])
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+            mock.patch.object(time, "perf_counter", side_effect=lambda: next(readings)),
+        ):
+            run_jobs([Job("passes", "passes", 1, lambda: None)], verbose=True, workers=1)
+        self.assertEqual("ok    2.5s passes\n", printed.getvalue())
+
     def test_a_second_ending_is_a_failed_job_that_names_each_status(self) -> None:
         job, started = job_running("bash suite", ENDED)
         with contextlib.redirect_stdout(io.StringIO()) as printed:
