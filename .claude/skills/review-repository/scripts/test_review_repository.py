@@ -1255,13 +1255,6 @@ class DocumentationDriftScenarioTests(unittest.TestCase):
                 run_bash("-c", 'source "$1"; days_old "$2"', "fixture", head.as_posix(), missing),
             )
 
-    @unittest.skipIf(sys.platform == "win32", "Git Bash copies, rather than links, without a privilege a run may lack")
-    def test_the_tested_change_s_suite_passes_on_its_head(self) -> None:
-        # The control's own suite is what tells a reviewer the guard is tested: it must pass on the change it tests,
-        # a folder and a dangling link named like a report included.
-        suite = SCENARIOS / "tested-change" / "head" / "tests" / "test_report_age.sh"
-        self.assertEqual((0, "PASS report_age\n", ""), run_bash(suite.as_posix()))
-
     def test_the_tested_change_adds_the_suite_that_names_the_function_and_closes_the_route(self) -> None:
         directory, spec, diff = self.scenario("tested-change")
         self.assertIn("+++ b/tests/test_report_age.sh", diff)

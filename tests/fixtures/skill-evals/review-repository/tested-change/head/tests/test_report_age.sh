@@ -16,7 +16,14 @@ days_old "$folder/absent.csv" 2>/dev/null || status=$?
 [[ "$status" == 2 ]] || { echo "FAIL a missing report exits 2, not $status"; exit 1; }
 
 mkdir "$folder/archive.csv"
-ln -s "$folder/nowhere.csv" "$folder/gone.csv"
+entries=2
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) ;; # Git Bash copies a link's target, so it cannot make a link to nothing
+  *)
+    ln -s "$folder/nowhere.csv" "$folder/gone.csv"
+    entries=3
+    ;;
+esac
 listing=$("$BASH" "$here/../tools/report_age.sh" "$folder") || { echo "FAIL the listing ends partway"; exit 1; }
-[[ "$(wc -l <<<"$listing")" -eq 3 ]] || { echo "FAIL every entry is listed: $listing"; exit 1; }
+[[ "$(wc -l <<<"$listing")" -eq "$entries" ]] || { echo "FAIL every entry is listed: $listing"; exit 1; }
 echo "PASS report_age"
