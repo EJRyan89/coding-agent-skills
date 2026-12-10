@@ -4,12 +4,19 @@ The reader recognizes three forms in which Claude Code's lexer reads a line othe
 setext list item, the lines after empty items, and a lone tag after a heading), and changes only the lines of those
 forms (`_gates`). This suite holds that from three sides:
 
-- tests/fixtures/claude-imports/main-reading.json records what the reader returned before the gates, on a fixed corpus:
-  each form's reproductions, inputs a differential review against Claude Code's lexer found, and documents chosen
-  because they fire each gate or none. The reading without the gates must reproduce it exactly.
-- claude-code-loads.json records, as data, what Claude Code loads for each of those documents, read offline with its
-  own lexer and its loader's front-matter split. Every path it loads that main named as loading or unknown, the gated
-  reading names as loading or unknown, and every such path main named anywhere, the gated reading names somewhere.
+- tools/reader_outputs.py records what read_claude_imports returns, with and without its gates, on a fixed set of
+  documents: a grid of lone tags after each kind of heading and break, and in its forms file each form's
+  reproductions, inputs a differential review against Claude Code's lexer found, and documents chosen because they
+  fire each gate or none. Validation fails while the record is stale, as for every recorded reader.
+- tests/fixtures/claude-imports/claude-code-loads.json records what Claude Code loads for each of those documents. It
+  holds Claude Code's outputs only, never its code: each document was read offline with the lexer of the Claude Code
+  version it names and its loader's front-matter split, which takes a leading byte-order mark off and then the front
+  matter when another `---` stands at the fourth character or later. Every path it loads that the reading without the
+  gates names as loading or unknown, the gated reading names as loading or unknown, and every such path the reading
+  without the gates names anywhere, the gated reading names somewhere. To record it again, for another Claude Code
+  version or for documents added to the reader's forms, read every document the reader's grid and forms file hold
+  through that version's lexer the same way, and write each document's text and the paths its import reader loads,
+  with the version, in this file's shape.
 - The generated tests state the property for any text: each line no gate recognizes reads exactly as without the
   gates; a lone tag's block names inside HTML every path the reading without the gates gives it; and a recognized list
   line loses only a path that stands inside its one plain code span. Each gate's form is built directly, whole or with
@@ -33,6 +40,7 @@ from hypothesis import HealthCheck, configuration, example, given, settings
 from hypothesis import strategies as st
 from reader_table import REPOSITORY
 
+sys.path.insert(0, str(REPOSITORY))
 sys.path.insert(0, str(REPOSITORY / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
@@ -41,6 +49,8 @@ from text_lines import text_lines
 sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
 
 import audit_ai_config
+
+from tools import reader_outputs
 
 FIXTURES = REPOSITORY / "tests" / "fixtures" / "claude-imports"
 LINE_ENDS = ("\n", "\r\n", "\r")
@@ -113,36 +123,27 @@ def every_path(imports: audit_ai_config.ClaudeImports) -> Counter[str]:
     return Counter(imports.loaded + imports.in_html + imports.in_unsure_code + imports.in_unsure_markup)
 
 
-def ungated(text: str) -> audit_ai_config.ClaudeImports:
-    """The reading without the gates."""
-    return joined(audit_ai_config._claude_import_lines(text, gated=False)[0])
-
-
-MAIN_READING = recorded("main-reading.json")
 CLAUDE_CODE_LOADS = recorded("claude-code-loads.json")
-DOCUMENT_IDS = [f"document-{index}" for index in range(len(MAIN_READING))]
+DOCUMENT_IDS = [f"document-{index}" for index in range(len(CLAUDE_CODE_LOADS))]
+RECORDED_NAME = "audit_ai_config.read_claude_imports"
 
 
-@pytest.mark.parametrize("document", MAIN_READING, ids=DOCUMENT_IDS)
-def test_the_reading_without_the_gates_is_main_s(document: dict[str, object]) -> None:
-    """Each recorded document reads, without the gates, exactly as main read it."""
-    text = document["text"]
-    assert isinstance(text, str)
-    assert reading(ungated(text)) == document["reading"]
+def recorded_forms() -> dict[str, str]:
+    """The documents tools/reader_outputs.py records read_claude_imports on: its grid, then its forms file."""
+    entry = next(entry for entry in reader_outputs.RECORDED if entry.name == RECORDED_NAME)
+    return {**entry.grid(), **reader_outputs.reproductions(REPOSITORY, RECORDED_NAME)}
 
 
-@pytest.mark.parametrize(
-    ("main", "claude_code"), list(zip(MAIN_READING, CLAUDE_CODE_LOADS, strict=True)), ids=DOCUMENT_IDS
-)
-def test_the_gated_reading_names_every_path_claude_code_loads_that_main_named(
-    main: dict[str, object], claude_code: dict[str, object]
+@pytest.mark.parametrize("claude_code", CLAUDE_CODE_LOADS, ids=DOCUMENT_IDS)
+def test_the_gated_reading_names_every_path_claude_code_loads_that_the_ungated_reading_named(
+    claude_code: dict[str, object],
 ) -> None:
-    """Every path Claude Code loads that main named as loading or unknown is named so still, never moved only into the
-    INFO, and every one main named anywhere is named somewhere."""
-    text, loads, before = main["text"], claude_code["loads"], main["reading"]
+    """Every path Claude Code loads that the reading without the gates names as loading or unknown is named so still,
+    never moved only into the INFO, and every one it names anywhere is named somewhere."""
+    text, loads = claude_code["text"], claude_code["loads"]
     assert isinstance(text, str)
     assert isinstance(loads, list)
-    assert isinstance(before, dict)
+    before = reading(audit_ai_config.read_claude_imports(text, gated=False))
     after = reading(audit_ai_config.read_claude_imports(text))
     known = ("loaded", "in_unsure_code", "in_unsure_markup")
     named_before = {path for field in before.values() for path in field}
@@ -156,12 +157,13 @@ def test_the_gated_reading_names_every_path_claude_code_loads_that_main_named(
     assert [path for path in loads if path in named_before and path not in named_after] == []
 
 
-def test_the_fixtures_record_the_same_documents_once_each() -> None:
-    """Both fixtures record the same documents in the same order, none twice, and are the folder's only files."""
-    texts = [document["text"] for document in MAIN_READING]
-    assert [document["text"] for document in CLAUDE_CODE_LOADS] == texts
-    assert len(texts) == len(set(texts))
-    assert sorted(path.name for path in FIXTURES.iterdir()) == ["claude-code-loads.json", "main-reading.json"]
+def test_claude_code_s_loads_are_recorded_for_every_recorded_document_once() -> None:
+    """Claude Code's loads name each document the reader's output is recorded on, and no other, once each, and are
+    the folder's only file."""
+    texts = [text for document in CLAUDE_CODE_LOADS if isinstance(text := document["text"], str)]
+    assert len(texts) == len(set(texts)) == len(CLAUDE_CODE_LOADS)
+    assert sorted(texts) == sorted(recorded_forms().values())
+    assert sorted(path.name for path in FIXTURES.iterdir()) == ["claude-code-loads.json"]
 
 
 def plain_span_line(line: str) -> bool:

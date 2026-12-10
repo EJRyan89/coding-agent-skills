@@ -4216,11 +4216,13 @@ def claude_imports(text: str) -> list[str]:
     return read_claude_imports(text).loaded
 
 
-def read_claude_imports(text: str) -> ClaudeImports:
+def read_claude_imports(text: str, *, gated: bool = True) -> ClaudeImports:
     """The @path imports in a CLAUDE.md file, in order, skipping code blocks, code spans, and block-level HTML comments
     as Claude Code does, and setting apart those inside other HTML, those on code lines Claude Code's lexer may read
-    as text (`_unsure_code`), and those whose readings disagree, each line read as `_claude_import_lines` reads it."""
-    by_line, _ = _claude_import_lines(text, gated=True)
+    as text (`_unsure_code`), and those whose readings disagree, each line read as `_claude_import_lines` reads it.
+    Without `gated`, no form `_gates` recognizes is read as Claude Code's lexer reads it, the reading the gates are
+    held to change only on their lines, which tools/reader_outputs.py records."""
+    by_line, _ = _claude_import_lines(text, gated=gated)
     return ClaudeImports(
         [path for line in by_line for path in line.loaded],
         [path for line in by_line for path in line.in_html],

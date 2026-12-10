@@ -6274,6 +6274,13 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             audit.ClaudeImports(["continued.md"], []), audit.read_claude_imports("Text\n<span>\n@continued.md\n")
         )
 
+    def test_the_reading_without_the_gates_reads_each_form_as_before(self) -> None:
+        # tools/reader_outputs.py records this reading beside the gated one.
+        self.assertEqual(
+            audit.ClaudeImports(["x.md"], []), audit.read_claude_imports("# Heading\n<span>\n@x.md\n", gated=False)
+        )
+        self.assertEqual(audit.ClaudeImports([], ["x.md"]), audit.read_claude_imports("# Heading\n<span>\n@x.md\n"))
+
     def test_an_empty_claude_md_has_no_imports_and_draws_no_finding(self) -> None:
         # Its reading once raised IndexError, which stopped the audit.
         self.assertEqual(audit.ClaudeImports([], [], [], []), audit.read_claude_imports(""))
