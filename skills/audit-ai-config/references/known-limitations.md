@@ -23,7 +23,6 @@ The engine reports each limitation below that applies to the audited repository 
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
 - Some CLAUDE.md imports are named as unknown
-- Some CLAUDE.md list forms are read raw as before
 
 ## Scope integrity is conditional
 
@@ -147,18 +146,3 @@ part of, not on how the readings agree; each names every import in that text as 
   letter or a digit beyond U+FFFF escapes nothing, so it names nothing as unknown.
 
 Such an import's `INFO` names the path it loads as when it ends before each of the first eight characters that may end it, such as `*` or `[`, and the path it loads as written to its end; a path its author fills with more markup than that is not named at each cut. No such import is examined for a missing file, and none is named as loaded.
-
-## Some CLAUDE.md list forms are read raw as before
-
-The audit reads which lines a list item keeps by marked's list rule, which Claude Code's lexer derives from, and
-by that lexer's own reading where the two differ. In the mixtures below neither reading is modeled, so every line from
-there to the next blank line is read raw as it follows the line before, as the audit read it before it followed the
-rule: a line in fewer or more blockquotes than its list item that no blockquote ends, a line holding two list
-markers, as `- - b`, a quoted list marker with one space after it and nothing more, the lines after an item a
-fence, a thematic break, or a comment ends, and an indented line of an item whose marker a tab follows. A setext
-heading's lines there are still read as the rule reads them, unless its text opens right after a line a list item
-holds, where they are read raw too.
-
-There the audit reports more than Claude Code loads. Where Claude Code's lexer reads such a line in a code span or
-in a setext heading's text, the audit names the import the line holds and checks it for a missing file, which can
-draw a `WARNING` for a path Claude Code does not load, as for ``- - b `cat @x.md` `` followed by `===`.
