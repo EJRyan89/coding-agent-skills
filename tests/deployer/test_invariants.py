@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import time
+import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, override
@@ -27,11 +28,21 @@ from harness import (
     remove_directory_link,
     tree_state,
 )
+from test_permission_denial import can_deny_access
 
 from deployer import cli, journal, pipeline, platform_support, render
 from deployer.errors import DeployError
 from deployer.names import transient_name
 from deployer.paths import Paths
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 REFUSAL = "ERROR: synthetic refusal"
 # The Everyone group, by its well-known SID.
@@ -574,6 +585,7 @@ class RefusalBeforeTheFirstWriteTests(DeployerTestCase):
         for line in lines:
             self.assertIn(line, result.output.splitlines())
 
+    @DENIABLE
     def deny_writes(self, folder: Path) -> Callable[[], None]:
         """Take away the right to create anything in folder, as an access control or an owner that is not this account
         would, and return what gives it back, which the test's end runs too while the folder is there."""

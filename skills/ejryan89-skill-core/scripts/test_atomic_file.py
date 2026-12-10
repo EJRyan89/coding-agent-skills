@@ -42,9 +42,15 @@ from atomic_file import (
 from file_presence import is_occupied
 from flat_text import flat_text
 from path_containment import without_extended_prefix
+from test_permission_denial import can_deny_access
 from validation_notes import NOTE_MARKER, note_line
 
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
 SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
     "attached_volume": "a disk image hdiutil refuses to make or attach, as a loaded macOS runner may, leaves no volume "
     "for the checks to run on; the skip is reported as a note the validation runner prints",
     "AttachedVolumeTests.attach": "it skips nothing: it catches the skip attached_volume raises, to hold its reason",
@@ -104,6 +110,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(b"{}", path.read_bytes())
 
     @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
+    @DENIABLE
     def test_a_read_only_folder_is_refused_naming_the_file_and_keeps_nothing(self) -> None:
         # Linux and macOS: the folder's permission, not the file's, refuses the copy a replace writes beside the file.
         with tempfile.TemporaryDirectory() as temporary:

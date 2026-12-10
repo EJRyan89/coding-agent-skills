@@ -38,7 +38,7 @@ def remove_tree(path: Path) -> None:
     until they are made writable."""
 
     def writable(function: Callable[..., object], target: str, *_: object) -> None:
-        Path(target).chmod(stat.S_IWRITE)
+        Path(target).chmod(stat.S_IREAD | stat.S_IWRITE)
         function(target)
 
     shutil.rmtree(path, onexc=writable)

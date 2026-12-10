@@ -44,7 +44,17 @@ from review_flags import FlagError, add_flag, load_store, resolve_flag
 from review_io import PersistenceError, ResourceLock
 from review_records import LedgerEntry, ReviewRecord, build_record, carried_findings, validate_adapter_result
 from test_atomic_file import hidden_for_a_moment, without_waits
+from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
@@ -2199,6 +2209,7 @@ class RecordingTests(InsightFixture):
             self.flags.chmod(stat.S_IREAD | stat.S_IWRITE)
         self.assertEqual(before, self.written(*paths))
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
     def test_a_flag_store_whose_folder_takes_no_new_file_is_refused_before_the_decision_is_recorded(self) -> None:
         # Linux and macOS: the store's replace writes its copy beside it, which its folder's permission refuses, and the
@@ -2330,6 +2341,7 @@ class RecordingTests(InsightFixture):
         self.assertFalse(locks.exists())
         self.assertEqual(before, self.written(json_path, json_path.with_suffix(".md"), self.flags))
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
     def test_a_report_whose_folder_takes_no_new_file_is_refused_and_nothing_changes(self) -> None:
         # Linux and macOS: the folder's permission refuses the copy each replace writes beside the report.

@@ -37,8 +37,17 @@ import tree_reader
 from file_presence import NotAFile
 from git_client import GitClient, GitError, GitResult
 from path_containment import resolved_path
+from test_powershell_commands import unhurried
 from test_time_in_proportion import assert_time_in_proportion
 from text_lines import text_lines
+
+
+@pytest.fixture(autouse=True, scope="module")
+def unhurried_reads() -> Iterator[None]:
+    """Every pwsh read the suite makes waits as long as the runner lets the suite run, never the module's deadline."""
+    with unhurried():
+        yield
+
 
 SCRIPT = Path(__file__).resolve().parent / "skill_inventory.py"
 
@@ -3319,6 +3328,23 @@ class RuntimeSupportTests(SourceTreeTestCase):
                     str(raised.exception),
                     rf"^cannot read {re.escape(script.as_posix())}: not Bash the grammar reads \(",
                 )
+
+    def test_a_powershell_script_pwsh_does_not_read_in_time_fails_naming_the_timeout_never_the_script(self) -> None:
+        # A read that runs out of time says nothing of the script, so it is never reported as the script's refusal.
+        skill = self.skill("Body.\n", self.full())
+        write(skill.parent / "scripts" / "update.ps1", "bash -c 'git fetch; if true; then'\n")
+        with (
+            mock.patch.object(powershell_commands, "find_executable", return_value="pwsh"),
+            mock.patch.object(
+                powershell_commands, "run_bounded", side_effect=subprocess.TimeoutExpired(["pwsh"], 120.0)
+            ),
+            mock.patch.object(powershell_commands, "READ_SECONDS", 120.0),
+            self.assertRaises(skill_inventory.InputError) as raised,
+        ):
+            skill_inventory.own_needs(skill.parent)
+        self.assertEqual(
+            "cannot read a PowerShell script's commands: pwsh did not finish within 120 seconds", str(raised.exception)
+        )
 
     def test_a_powershell_script_whose_bash_shell_runs_bash_the_grammar_refuses_fails_naming_it(self) -> None:
         # The -c script a PowerShell script's Bash shell runs is read as Bash, so one the grammar refuses fails the

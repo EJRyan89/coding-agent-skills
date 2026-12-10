@@ -57,6 +57,7 @@ from fault_table import (
     Fixture,
     git_environment,
 )
+from test_permission_denial import can_deny_access
 from validation_support import parse_python, repository_files
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -93,11 +94,11 @@ def runs_of(*kinds: str) -> list[Run]:
 def holds(fault: str) -> bool:
     """Whether the user this process runs as leaves the fault anything to refuse. The unreadable fault and the read-only
     folder fault are a mode, which refuses root neither a read nor a change in a folder on Linux and macOS, so neither
-    holds there for root, as corpus.can_deny_reading reads the user; a run that cannot hold is left out, never run to a
-    verdict the fault did not make. Every other fault holds for every user. A platform where the fault refuses nothing
-    is left out by its platform condition, as test_faults_unchangeable.py leaves out the read-only folder fault on
-    Windows, never here."""
-    return fault not in MODE_FAULTS or corpus.can_deny_reading()
+    holds there for root, as ejryan89-skill-core's test_permission_denial.can_deny_access reads it; a run that cannot
+    hold is left out, never run to a verdict the fault did not make. Every other fault holds for every user. A
+    platform where the fault refuses nothing is left out by its platform condition, as test_faults_unchangeable.py
+    leaves out the read-only folder fault on Windows, never here."""
+    return fault not in MODE_FAULTS or can_deny_access()
 
 
 def run_ids(runs: list[Run]) -> list[str]:

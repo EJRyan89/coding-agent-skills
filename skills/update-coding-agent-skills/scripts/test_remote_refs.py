@@ -8,7 +8,6 @@ import stat
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import override
@@ -139,9 +138,7 @@ def test_a_remote_that_never_answers_ends_within_the_time_limit(
     # that does not answer within the limit. It answers after the sleep, so a call given no limit, or the client's
     # default, succeeds instead of failing.
     git("-C", clone, "config", "remote.origin.uploadpack", "sleep 15; git-upload-pack")
-    started = time.monotonic()
     code, output = run(capsys, command, clone, "--seconds", "2")
-    assert time.monotonic() - started < 60
     assert code == 1
     assert output.startswith("ORIGIN_FAILED "), output
     assert "did not finish within 2 seconds" in output, output

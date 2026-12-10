@@ -23,7 +23,14 @@ import python_reader
 import test_catalogue_tests
 from suite_discovery import PYTEST_ENVIRONMENT, PYTEST_INI, pytest_base, pytest_command
 from validation_support import write_fixture_tree
-from workarounds import catalogue_test_problems, later_comment_problems, not_read_problems, skip_problems
+from workarounds import (
+    catalogue_test_problems,
+    clock_problems,
+    later_comment_problems,
+    not_read_problems,
+    skip_problems,
+    user_problems,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # How long pytest may take to collect one small fixture suite.
@@ -546,3 +553,864 @@ def test_a_suite_defines_exactly_the_tests_pytest_itself_collects_but_those_it_s
         name: name in collected for name, _ in decided
     }
     assert all(catalogue_tests.refusal(tree, name) is not None for name in stricter)
+
+
+# --- A suite's outcome that reads the runner ----------------------------------------------------------------------
+
+HELPER = "tests/helpers/support.py"
+PROBE_IMPORT = "from test_permission_denial import can_deny_access\n"
+
+
+def fixture_runner(files: dict[str, str]) -> tuple[list[str], list[str]]:
+    """The clock and the user problems of a fixture tree, each named by its file and line alone."""
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "repository with spaces"
+        write_fixture_tree(root, files)
+        paths = [root / name for name in files]
+        clocks, users = clock_problems(root, paths), user_problems(root, paths)
+    return [problem.split(" ")[0] for problem in clocks], [problem.split(" ")[0] for problem in users]
+
+
+def clock_lines(source: str, path: str = SUITE) -> list[str]:
+    return fixture_runner({path: source})[0]
+
+
+def user_lines(source: str, path: str = SUITE) -> list[str]:
+    return fixture_runner({path: source})[1]
+
+
+RATIO_TIMED_BY_ITSELF = (
+    "import time\n"
+    "import unittest\n"
+    "class C(unittest.TestCase):\n"
+    "    def test_a(self) -> None:\n"
+    "        def took(text: str) -> float:\n"
+    "            started = time.perf_counter()\n"
+    "            read(text)\n"
+    "            return time.perf_counter() - started\n"
+    "        runs = [(took('a'), took('aaaa')) for _ in range(5)]\n"
+    "        self.assertLess(min(run[1] for run in runs), 8 * min(run[0] for run in runs))\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "line"),
+    [
+        pytest.param(RATIO_TIMED_BY_ITSELF, 10, id="a ratio a test times by itself"),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    read('a')\n"
+            "    small = clock() - a\n"
+            "    b = clock()\n"
+            "    read('aaaa')\n"
+            "    assert clock() - b < 8 * small\n",
+            8,
+            id="an assert statement, the clock imported under another name",
+        ),
+        pytest.param(
+            "import time as t\n"
+            "class C:\n"
+            "    def test_a(self) -> None:\n"
+            "        self.started = t.process_time()\n"
+            "        small = t.process_time() - self.started\n"
+            "        large = (t.process_time_ns() - 1) - t.process_time_ns()\n"
+            "        self.assertGreater(small, large)\n",
+            7,
+            id="two durations given to an assertion, one from an attribute",
+        ),
+        pytest.param(
+            "import datetime\n"
+            "def test_a() -> None:\n"
+            "    one = datetime.datetime.now() - datetime.datetime.now()\n"
+            "    times = {'one': one}\n"
+            "    other = datetime.datetime.now() - datetime.datetime.now()\n"
+            "    assert_bounded(times['one'] <= 2 * other)\n",
+            6,
+            id="a comparison inside an assertion call, a duration taken from a dictionary",
+        ),
+        pytest.param(
+            "import time\n"
+            "def test_a() -> None:\n"
+            "    total = 0.0\n"
+            "    for text in ('a', 'b'):\n"
+            "        start = time.perf_counter()\n"
+            "        read(text)\n"
+            "        total += time.perf_counter() - start\n"
+            "    small = time.perf_counter() - time.perf_counter()\n"
+            "    assert total < 8 * small\n",
+            9,
+            id="a duration summed by an augmented assignment",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert -(clock() - a) > -(clock() - a)\n",
+            4,
+            id="a negated duration",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a(flag: bool) -> None:\n"
+            "    a = clock()\n"
+            "    longer = (clock() - a) if flag else 5\n"
+            "    assert longer < 2 * (clock() - a)\n",
+            5,
+            id="a duration chosen by an if-expression",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert (small := clock() - a) < 2 * small\n",
+            4,
+            id="a duration bound by an assignment expression",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert max(*[clock() - a]) < min(*[clock() - a])\n",
+            4,
+            id="durations unpacked into a fold",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    small, large = clock() - a, clock() - a\n"
+            "    assert small < large\n",
+            5,
+            id="durations a tuple target unpacks",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    first, *rest = [clock() - a, clock() - a]\n"
+            "    assert first < rest[0]\n",
+            5,
+            id="durations a starred target gathers",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert (clock() - a) + (clock() - a) < 2 * (clock() - a)\n",
+            4,
+            id="a sum of two durations",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert max(clock() - a, 0.0) < 2 * (clock() - a)\n",
+            4,
+            id="a fold given a duration and then a constant",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def took(flag: bool) -> float:\n"
+            "    a = clock()\n"
+            "    if not flag:\n"
+            "        return 0.0\n"
+            "    return clock() - a\n"
+            "def test_a() -> None:\n"
+            "    assert took(True) < took(False)\n",
+            8,
+            id="a helper returning a constant on one path and a duration on its last",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    t = clock()\n"
+            "    read('a')\n"
+            "    t = clock() - t\n"
+            "    assert t < 2 * (clock() - a)\n",
+            7,
+            id="a name bound to a reading and then to a duration",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    elapsed = clock()\n"
+            "    read('a')\n"
+            "    elapsed -= clock()\n"
+            "    assert abs(elapsed) < 2 * (clock() - a)\n",
+            7,
+            id="a reading less a reading by an augmented subtraction",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a(flag: bool) -> None:\n"
+            "    a = clock()\n"
+            "    longer = 5 if flag else (clock() - a)\n"
+            "    assert longer < 2 * (clock() - a)\n",
+            5,
+            id="a duration an if-expression chooses otherwise",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    total = 0.0\n"
+            "    start = clock(); read('a'); total += clock() - start\n"
+            "    assert total < 8 * (clock() - clock())\n",
+            5,
+            id="a reading and the duration from it on one line",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    total = 0.0\n"
+            "    total += clock() - a\n"
+            "    seen = [total for total in (clock() for _ in range(3))]\n"
+            "    assert total < 2 * (clock() - a)\n",
+            7,
+            id="a comprehension rebinding a summed duration after its sum",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertLess(clock() - a, 2 * (clock() - a), 'slower than expected')\n",
+            6,
+            id="two durations given to an assertion with a message",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert (clock() - a) - (clock() - a) < 2 * (clock() - a)\n",
+            4,
+            id="a difference of two durations",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a(texts: list) -> None:\n"
+            "    took = 0.0\n"
+            "    for text in texts:\n"
+            "        previous = took\n"
+            "        a = clock()\n"
+            "        read(text)\n"
+            "        took = clock() - a\n"
+            "        assert took < 8 * previous\n",
+            9,
+            id="a duration carried to the next iteration",
+        ),
+    ],
+)
+def test_an_assertion_that_compares_one_clock_duration_with_another_fails(source: str, line: int) -> None:
+    assert clock_lines(source) == [f"{SUITE}:{line}"]
+    assert clock_lines(source, HELPER) == [f"{HELPER}:{line}"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "import time\n"
+            "def test_a() -> None:\n"
+            "    started = time.monotonic()\n"
+            "    run_killed()\n"
+            "    assert time.monotonic() - started < 30\n",
+            id="a watchdog bound",
+        ),
+        pytest.param(
+            "import time\n"
+            "class C:\n"
+            "    def test_a(self) -> None:\n"
+            "        began = time.monotonic()\n"
+            "        wait()\n"
+            "        self.assertGreaterEqual(time.monotonic() - began, 0.2)\n",
+            id="a lower bound",
+        ),
+        pytest.param(
+            "import time\n"
+            "def test_a() -> None:\n"
+            "    deadline = time.monotonic() + 5\n"
+            "    while not done() and time.monotonic() < deadline:\n"
+            "        time.sleep(0.1)\n"
+            "    assert time.monotonic() < deadline + 1\n",
+            id="a polling deadline, a reading moved by a constant",
+        ),
+        pytest.param(
+            "import time\n"
+            "class C:\n"
+            "    def test_a(self) -> None:\n"
+            "        owner = {'created': time.time(), 'pid': 1}\n"
+            "        written = [time.time() - 600]\n"
+            "        self.assertEqual(owner, read_back())\n"
+            "        self.assertEqual(written, read_times())\n",
+            id="a clock time recorded in a document and compared as the document",
+        ),
+        pytest.param(
+            "from test_time_in_proportion import assert_time_in_proportion\n"
+            "def test_a() -> None:\n"
+            "    assert_time_in_proportion(read, 'a', 'a' * 4, 8)\n",
+            id="a ratio timed by the one timer",
+        ),
+        pytest.param(
+            "import time\n"
+            "def test_a() -> None:\n"
+            "    total = 0.0\n"
+            "    for text in ('a', 'b'):\n"
+            "        start = time.perf_counter()\n"
+            "        read(text)\n"
+            "        total += time.perf_counter() - start\n"
+            "    runs = 0\n"
+            "    runs += 2\n"
+            "    assert total < 30 * runs\n",
+            id="a summed duration held to a bound an augmented count scales",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert -(clock() - a) > -30\n",
+            id="a negated duration against a negated bound",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a(flag: bool) -> None:\n"
+            "    a = clock()\n"
+            "    limit = 5 if flag else 10\n"
+            "    assert clock() - a < limit\n",
+            id="a bound chosen by an if-expression",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert (took := clock() - a) < 30\n"
+            "    assert took >= 0\n",
+            id="a duration bound by an assignment expression against a bound",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert max(*[clock() - a]) < min(*[30, 60])\n",
+            id="a duration unpacked into a fold against bounds unpacked into one",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "class C:\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertLess(clock() - a, self.limit())\n",
+            id="a duration against a bound a method returns",
+        ),
+        pytest.param(
+            "import time\n"
+            "def test_a() -> None:\n"
+            "    older = time.time() - 600\n"
+            "    newer = time.time() - 60\n"
+            "    assert older < newer\n",
+            id="two clock times moved back by constants, compared as times",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a(checks: list) -> None:\n"
+            "    a = clock()\n"
+            "    checks[0](clock() - a)\n",
+            id="a call through a subscript",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def first() -> float:\n"
+            "    return clock() - second()\n"
+            "def second() -> float:\n"
+            "    return clock() - third()\n"
+            "def third() -> float:\n"
+            "    return clock()\n"
+            "def test_a() -> None:\n"
+            "    assert first() < 30\n",
+            id="a chain of helpers whose kinds settle only after several readings",
+        ),
+    ],
+)
+def test_an_assertion_on_one_duration_or_on_no_duration_passes(source: str) -> None:
+    assert clock_lines(source) == []
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [
+        "time.time",
+        "time.time_ns",
+        "time.monotonic",
+        "time.monotonic_ns",
+        "time.perf_counter",
+        "time.perf_counter_ns",
+        "time.process_time",
+        "time.process_time_ns",
+        "time.thread_time",
+        "time.thread_time_ns",
+        "datetime.datetime.now",
+        "datetime.datetime.utcnow",
+        "datetime.datetime.today",
+        "datetime.date.today",
+        "timeit.default_timer",
+        "timeit.timeit",
+        "timeit.repeat",
+    ],
+)
+def test_each_clock_s_durations_compared_fail_and_one_against_a_bound_passes(clock: str) -> None:
+    timed = f"import {clock.split('.')[0]}\ndef test_a() -> None:\n    a = {clock}()\n    small = {clock}() - a\n"
+    assert clock_lines(timed + f"    assert {clock}() - a < 2 * small\n") == [f"{SUITE}:5"]
+    assert clock_lines(timed + "    assert small < 30\n") == []
+
+
+@pytest.mark.parametrize(
+    "folded",
+    [
+        "min([clock() - a])",
+        "max([clock() - a])",
+        "sum([clock() - a])",
+        "abs(clock() - a)",
+        "round(clock() - a, 3)",
+        "float(clock() - a)",
+        "int(clock() - a)",
+        "sorted([clock() - a])[0]",
+        "statistics.mean([clock() - a])",
+        "statistics.median([clock() - a])",
+    ],
+)
+def test_a_duration_through_each_fold_against_another_fails_and_against_a_bound_passes(folded: str) -> None:
+    timed = "import statistics\nfrom time import monotonic as clock\ndef test_a() -> None:\n    a = clock()\n"
+    assert clock_lines(timed + f"    assert {folded} < 2 * (clock() - a)\n") == [f"{SUITE}:5"]
+    assert clock_lines(timed + f"    assert {folded} < 30\n") == []
+
+
+def test_the_one_timer_compares_its_durations() -> None:
+    assert clock_lines(RATIO_TIMED_BY_ITSELF, "skills/ejryan89-skill-core/scripts/test_time_in_proportion.py") == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/validation/policy.py",
+        "tests/run_validation.py",
+        "tests/fixtures/sample/test_fixture.py",
+        "tools/timer.py",
+        "skills/a/scripts/reader.py",
+    ],
+)
+def test_a_file_that_is_no_suite_and_no_helper_of_one_is_not_read(path: str) -> None:
+    assert fixture_runner({path: RATIO_TIMED_BY_ITSELF + "import os\nUSER = os.getuid()\n"}) == ([], [])
+
+
+def test_a_file_left_unread_does_not_stop_the_reading_of_the_suites_after_it() -> None:
+    violating = RATIO_TIMED_BY_ITSELF + "import os\nUSER = os.getuid()\n"
+    files = {"tests/fixtures/sample/test_fixture.py": violating, SUITE: violating}
+    assert fixture_runner(files) == ([f"{SUITE}:10"], [f"{SUITE}:12"])
+
+
+def test_each_suite_s_problems_are_named_and_not_only_the_last_suite_s() -> None:
+    violating = RATIO_TIMED_BY_ITSELF + "import os\nUSER = os.getuid()\n"
+    other = "tests/test_other.py"
+    assert fixture_runner({SUITE: violating, other: violating}) == (
+        [f"{SUITE}:10", f"{other}:10"],
+        [f"{SUITE}:12", f"{other}:12"],
+    )
+
+
+def test_a_suite_or_helper_that_does_not_parse_is_named_by_each_runner_rule() -> None:
+    for path in (SUITE, HELPER):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository with spaces"
+            write_fixture_tree(root, {path: "def test_a(:\n"})
+            clocks, users = clock_problems(root, [root / path]), user_problems(root, [root / path])
+        assert clocks == users == [f"{path} does not parse: invalid syntax at line 1"]
+
+
+@pytest.mark.parametrize(
+    ("read", "spelled"),
+    [
+        pytest.param("import os\nEXPECTED = f'seals-{os.geteuid()}'\n", "os.geteuid", id="os.geteuid"),
+        pytest.param("from os import getuid as uid\nEXPECTED = uid()\n", "os.getuid", id="os.getuid imported"),
+        pytest.param("import getpass\nEXPECTED = getpass.getuser()\n", "getpass.getuser", id="getpass.getuser"),
+        pytest.param("import os\nEXPECTED = os.environ['USER']\n", "os.environ[USER]", id="the USER variable"),
+        pytest.param("import os\nEXPECTED = os.getenv('LOGNAME')\n", "os.getenv(LOGNAME)", id="os.getenv"),
+        pytest.param(
+            "import os\nEXPECTED = os.environ.get('USERNAME', '')\n",
+            "os.environ.get(USERNAME)",
+            id="os.environ.get",
+        ),
+        pytest.param("import os\nEXPECTED = os.getgid()\n", "os.getgid", id="os.getgid"),
+        pytest.param("import os\nEXPECTED = os.getegid()\n", "os.getegid", id="os.getegid"),
+        pytest.param("import os\nEXPECTED = os.getgroups()\n", "os.getgroups", id="os.getgroups"),
+        pytest.param("import os\nEXPECTED = os.getlogin()\n", "os.getlogin", id="os.getlogin"),
+        pytest.param("import pwd\nEXPECTED = pwd.getpwuid(0).pw_name\n", "pwd.getpwuid", id="pwd.getpwuid"),
+    ],
+)
+def test_a_read_of_the_user_fails_in_a_suite_and_in_its_helper(read: str, spelled: str) -> None:
+    for path in (SUITE, HELPER):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository with spaces"
+            write_fixture_tree(root, {path: read})
+            assert user_problems(root, [root / path]) == [
+                f"{path}:2 reads the user it runs as with {spelled}, so its outcome depends on who runs it; patch the "
+                "user, or leave the case out by test_permission_denial.can_deny_access in "
+                "skills/ejryan89-skill-core/scripts/test_permission_denial.py"
+            ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os\ndef test_a(monkeypatch):\n    monkeypatch.setattr(os, 'geteuid', lambda: 0)\n",
+        "import os\nfrom unittest import mock\nPATCH = mock.patch('os.getuid', return_value=1000)\n",
+        "import os\ndef test_a() -> None:\n    os.environ['USER'] = 'someone'\n    os.environ['HOME'] = '/elsewhere'\n",
+        "import os\nENVIRONMENT = {**os.environ, 'USER': 'someone'}\n",
+        "import os\ndef test_a(name: str) -> None:\n    assert os.getenv(name) is None\n"
+        "    assert os.environ[name] == ''\n",
+    ],
+)
+def test_a_patch_or_a_setting_of_the_user_passes(source: str) -> None:
+    assert user_lines(source) == []
+
+
+def test_the_probe_s_own_home_reads_the_user_and_sets_its_mode() -> None:
+    home = "skills/ejryan89-skill-core/scripts/test_permission_denial.py"
+    source = "import os\nfrom pathlib import Path\ndef can_deny_access():\n    return os.geteuid() != 0\n"
+    assert user_lines(source + "def test_a(p: Path):\n    p.chmod(0)\n", home) == []
+
+
+@pytest.mark.parametrize(
+    ("setting", "spelled"),
+    [
+        pytest.param("path.chmod(0)", "0", id="no permission"),
+        pytest.param("os.chmod(path, stat.S_IRUSR | stat.S_IXUSR)", "stat.S_IRUSR | stat.S_IXUSR", id="os.chmod"),
+        pytest.param("path.parent.chmod(0o555)", "365", id="a folder no one may change"),
+        pytest.param("path.chmod(stat.S_IWRITE)", "stat.S_IWRITE", id="write alone"),
+        pytest.param("path.lchmod(mode=0o300)", "192", id="by keyword, unreadable"),
+        pytest.param("path.chmod(MODE)", "MODE", id="a module constant"),
+        pytest.param("path.chmod(given)", "given", id="a parameter"),
+        pytest.param("path.chmod(stat.S_IMODE(path.stat().st_mode) & ~0o222)", "stat.S_IMODE", id="a mode read back"),
+        pytest.param("path.chmod()", "an unread mode", id="a mode it cannot find"),
+        pytest.param(
+            "path.chmod(stat.S_IFREG | stat.S_IRWXU)", "stat.S_IFREG | stat.S_IRWXU", id="a stat name no permission bit"
+        ),
+        pytest.param("path.chmod(0o700 ^ 0o400)", "448 ^ 256", id="an exclusive or that clears the read"),
+        pytest.param("mode: int = 0o500; path.chmod(mode)", "mode", id="an annotated binding"),
+        pytest.param("mode: int; path.chmod(mode)", "mode", id="an annotation with no value"),
+        pytest.param("mode = 0o700; mode = mode & ~0o222; path.chmod(mode)", "mode", id="a name bound from itself"),
+        pytest.param("a = b | 0o100; b = a & 0o700; path.chmod(a)", "a", id="two names bound from each other"),
+        pytest.param("os.lchmod(path, 0)", "0", id="os.lchmod"),
+        pytest.param("os.fchmod(path.open().fileno(), 0o300)", "192", id="os.fchmod"),
+        pytest.param("path.chmod(0o700); path.chmod(0)", "0", id="a refusing mode after a granting one"),
+        pytest.param(
+            "path.chmod(0o700 if given else 0)", "448 if given else 0", id="an if-expression refusing otherwise"
+        ),
+        pytest.param("path.chmod(~given)", "~given", id="the complement of a mode it cannot find"),
+        pytest.param(
+            "path.chmod(given if given else 0o700)",
+            "given if given else 448",
+            id="an if-expression with an unread choice",
+        ),
+        pytest.param("for mode in given_modes(): path.chmod(mode)", "mode", id="a loop over a call"),
+    ],
+)
+def test_a_mode_only_another_user_is_refused_fails_outside_a_skip_on_the_probe(setting: str, spelled: str) -> None:
+    source = (
+        "import os\nimport stat\nimport sys\nimport unittest\nfrom pathlib import Path\nMODE = 0o500\n"
+        "class C(unittest.TestCase):\n"
+        "    @unittest.skipIf(sys.platform == 'win32', 'Windows keeps no permission bits but read-only')\n"
+        f"    def test_a(self, path: Path = Path('a'), given: int = 0o700) -> None:\n        {setting}\n"
+    )
+    problems = fixture_runner({SUITE: source})[1]
+    assert problems == [f"{SUITE}:10"], problems
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "repository with spaces"
+        write_fixture_tree(root, {SUITE: source})
+        (message,) = user_problems(root, [root / SUITE])
+    assert message.startswith(f"{SUITE}:10 sets the mode {spelled}"), message
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        pytest.param("path.chmod(stat.S_IREAD)", id="a read-only mark"),
+        pytest.param("path.chmod(0o444)", id="read-only for everyone"),
+        pytest.param("path.chmod(stat.S_IREAD | stat.S_IWRITE)", id="read and write"),
+        pytest.param("os.chmod(path, 0o755 if path.is_dir() else 0o644)", id="either of two granting modes"),
+        pytest.param("for mode in (0o770, 0o707, 0o777):\n            path.chmod(mode)", id="a loop of granting modes"),
+        pytest.param("path.chmod(OWNER_ONLY)", id="a module constant"),
+        pytest.param("mode = OWNER_ONLY | stat.S_ISVTX\n        path.chmod(mode)", id="a local name"),
+        pytest.param("os.chmod(path, stat.S_IRWXU)", id="every permission for the owner"),
+        pytest.param("path.chmod(0o700 ^ 0o070)", id="an exclusive or that keeps the owner's bits"),
+        pytest.param("mode: int = 0o700; path.chmod(mode)", id="an annotated binding"),
+        pytest.param("path.chmod(0o777 & ~0o022)", id="a complement that clears others' write"),
+        pytest.param("os.chmod(path, 0o755 if path.is_dir() else OWNER_ONLY)", id="an if-expression choosing a name"),
+        pytest.param(
+            "os.chmod(path, OWNER_ONLY if path.is_dir() else 0o644)", id="an if-expression choosing a name first"
+        ),
+        pytest.param("mode: int; mode = 0o700; path.chmod(mode)", id="an annotation and then a binding"),
+    ],
+)
+def test_a_mode_every_user_is_refused_or_granted_alike_passes(setting: str) -> None:
+    source = (
+        "import os\nimport stat\nfrom pathlib import Path\nOWNER_ONLY = 0o700\n"
+        f"def test_a(path: Path) -> None:\n        {setting}\n"
+    )
+    assert user_lines(source) == []
+
+
+def choices(owners: int) -> str:
+    """A suite that sets, in one operation, every mode a loop over this many modes and eight modes granting the owner
+    everything combine."""
+    owner = ", ".join(oct(0o10 * (index % 8) + 0o1000 * (index // 8)) for index in range(owners))
+    return (
+        "from pathlib import Path\n"
+        "def test_a(path: Path) -> None:\n"
+        f"    for owner in ({owner},):\n"
+        "        for other in (0o700, 0o701, 0o702, 0o703, 0o704, 0o705, 0o706, 0o707):\n"
+        "            path.chmod(owner | other)\n"
+    )
+
+
+def looped(count: int) -> str:
+    """A suite that sets each of this many modes a loop goes over, each granting the owner everything, in one
+    operation with a single mode."""
+    modes = ", ".join(oct(0o700 + (index % 64) + 0o1000 * (index // 64)) for index in range(count))
+    return (
+        "from pathlib import Path\n"
+        "def test_a(path: Path) -> None:\n"
+        f"    for mode in ({modes},):\n"
+        "        path.chmod(mode | 0o700)\n"
+    )
+
+
+def test_a_mode_of_as_many_choices_as_the_reading_follows_is_read() -> None:
+    assert user_lines(choices(8)) == []
+    assert user_lines(looped(64)) == []
+
+
+def test_a_mode_of_more_choices_than_the_reading_follows_fails_as_unread() -> None:
+    assert user_lines(choices(9)) == [f"{SUITE}:5"]
+    assert user_lines(looped(65)) == [f"{SUITE}:4"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "S_ISUID",
+        "S_ISGID",
+        "S_ISVTX",
+        "S_IRWXU",
+        "S_IRUSR",
+        "S_IWUSR",
+        "S_IXUSR",
+        "S_IRWXG",
+        "S_IRGRP",
+        "S_IWGRP",
+        "S_IXGRP",
+        "S_IRWXO",
+        "S_IROTH",
+        "S_IWOTH",
+        "S_IXOTH",
+        "S_IREAD",
+        "S_IWRITE",
+        "S_IEXEC",
+    ],
+)
+def test_a_mode_through_each_stat_permission_bit_is_read(name: str) -> None:
+    source = "import stat\nfrom pathlib import Path\ndef test_a(path: Path) -> None:\n"
+    assert user_lines(source + f"    path.chmod(stat.S_IRWXU | stat.{name})\n") == []
+    assert user_lines(source + f"    path.chmod(stat.{name} & ~stat.S_IRUSR)\n") == [f"{SUITE}:4"]
+
+
+@pytest.mark.parametrize(
+    "bindings",
+    [
+        pytest.param("MODE = MODE & ~0o222\n", id="a module constant bound from itself"),
+        pytest.param("MODE = OTHER | 0o100\nOTHER = MODE & 0o700\n", id="two module constants bound from each other"),
+    ],
+)
+def test_a_module_constant_bound_in_terms_of_itself_is_unread_and_fails_naming_its_line(bindings: str) -> None:
+    source = "from pathlib import Path\n" + bindings + "def test_a(path: Path) -> None:\n    path.chmod(MODE)\n"
+    assert user_lines(source) == [f"{SUITE}:{source.count(chr(10))}"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            f"import unittest\n{PROBE_IMPORT}DENIABLE = unittest.skipUnless(can_deny_access(), 'root')\n"
+            "class C(unittest.TestCase):\n    @DENIABLE\n    def test_a(self) -> None:\n        PATH.chmod(0)\n",
+            id="a guard bound at module level",
+        ),
+        pytest.param(
+            f"import contextlib\nimport unittest\n{PROBE_IMPORT}"
+            "DENIABLE = unittest.skipUnless(can_deny_access(), 'root')\n"
+            "@contextlib.contextmanager\n@DENIABLE\ndef held(path):\n    path.parent.chmod(0o555)\n    yield\n",
+            id="a helper that sets it",
+        ),
+        pytest.param(
+            f"import sys\nimport unittest\n{PROBE_IMPORT}"
+            "@unittest.skipIf(sys.platform == 'win32' or not can_deny_access(), 'root')\n"
+            "class C(unittest.TestCase):\n    def test_a(self) -> None:\n        PATH.chmod(0)\n",
+            id="a class, its condition reading the platform too",
+        ),
+        pytest.param(
+            "import pytest\nimport test_permission_denial as probe\n"
+            "@pytest.mark.skipif(not probe.can_deny_access(), reason='root')\n"
+            "def test_a(tmp_path) -> None:\n    tmp_path.chmod(0)\n",
+            id="a pytest mark on a test",
+        ),
+        pytest.param(
+            "import sys\nimport unittest\n"
+            "@unittest.skipUnless(sys.platform in ('win32', 'cygwin'), 'Windows only')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a test that runs on Windows alone",
+        ),
+        pytest.param(
+            f"import unittest\n{PROBE_IMPORT}"
+            "class C(unittest.TestCase):\n"
+            "    @unittest.skipUnless(can_deny_access(), 'root')\n"
+            "    def test_a(self) -> None:\n"
+            "        def deny() -> None:\n            PATH.chmod(0)\n        deny()\n",
+            id="a function defined in a guarded test",
+        ),
+        pytest.param(
+            f"import platform\nimport unittest\n{PROBE_IMPORT}"
+            "@unittest.skipIf(platform.system() != 'Windows' and not can_deny_access(), 'root')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a condition that reads the platform through a call",
+        ),
+        pytest.param(
+            "import sys\nimport unittest\n"
+            "@unittest.skipIf(sys.platform in ('linux', 'darwin'), 'POSIX keeps permission bits')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a skip on Linux and macOS by sys.platform",
+        ),
+        pytest.param(
+            "import os\nimport unittest\n"
+            "@unittest.skipIf(os.name == 'posix', 'POSIX keeps permission bits')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a skip on Linux and macOS by os.name",
+        ),
+        pytest.param(
+            "import platform\nimport unittest\n"
+            "@unittest.skipIf(platform.system() in ('Linux', 'Darwin'), 'POSIX keeps permission bits')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a skip on Linux and macOS by platform.system",
+        ),
+        pytest.param(
+            f"import os\nimport unittest\n{PROBE_IMPORT}"
+            "@unittest.skipIf(not (os.name == 'nt') and not can_deny_access(), 'root')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a negated platform comparison",
+        ),
+        pytest.param(
+            f"import sys\nimport unittest\n{PROBE_IMPORT}"
+            "@unittest.skipUnless(can_deny_access() and sys.platform != 'win32', 'root')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a skip unless the probe and the platform both allow",
+        ),
+    ],
+)
+def test_a_mode_only_another_user_is_refused_passes_under_a_skip_on_the_probe(source: str) -> None:
+    assert user_lines(source) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            f"import unittest\n{PROBE_IMPORT}"
+            "@unittest.skipIf(can_deny_access(), 'backwards')\ndef test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a skip whose condition runs root",
+        ),
+        pytest.param(
+            f"import pytest\n{PROBE_IMPORT}"
+            "@pytest.mark.skipif(not can_deny_access(), reason='root')\ndef held(path):\n    path.chmod(0)\n",
+            id="a pytest mark on a helper, which does nothing",
+        ),
+        pytest.param(
+            f"import os\nimport unittest\n{PROBE_IMPORT}"
+            "@unittest.skipUnless(can_deny_access() and FAST, 'root')\ndef test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a condition that reads more than the platform and the probe",
+        ),
+        pytest.param(
+            "import unittest\nDENIABLE = unittest.skipUnless(True, 'never')\n"
+            "@DENIABLE\ndef test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a guard that skips nothing",
+        ),
+        pytest.param(
+            f"import unittest\n{PROBE_IMPORT}"
+            "@unittest.skipUnless(can_deny_access(), 'root')\ndef test_a() -> None:\n    pass\n"
+            "def test_b() -> None:\n    PATH.chmod(0)\n",
+            id="a guard on another test",
+        ),
+        pytest.param(
+            f"import os\nimport unittest\n{PROBE_IMPORT}"
+            "@unittest.skipIf(os.getenv('CI') == 'true' or not can_deny_access(), 'root')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a condition that compares a call given arguments",
+        ),
+        pytest.param(
+            f"import sys\nimport unittest\n{PROBE_IMPORT}"
+            "@unittest.skipUnless(sys.platform < 'win' and can_deny_access(), 'root')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a condition that orders the platform",
+        ),
+        pytest.param(
+            "import os\nfrom unittest import mock\n"
+            "@mock.patch('os.getcwd')\ndef test_a(getcwd) -> None:\n    PATH.chmod(0)\n",
+            id="a decorator that is no skip",
+        ),
+        pytest.param(
+            "import pytest\n@pytest.mark.slow\ndef test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a mark that is no call",
+        ),
+        pytest.param(
+            "import unittest\nDENIABLE = unittest.skip\n@DENIABLE\ndef test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a name bound to no call",
+        ),
+        pytest.param(
+            "import sys\nimport unittest\n"
+            "@unittest.skipIf(sys.platform == 'linux', 'Linux')\ndef test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a skip on Linux alone",
+        ),
+        pytest.param(
+            "import sys\nimport unittest\n"
+            "@unittest.skipIf(sys.platform == 'darwin', 'macOS')\ndef test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a skip on macOS alone",
+        ),
+        pytest.param(
+            f"import sys\nimport unittest\n{PROBE_IMPORT}"
+            "@unittest.skipIf(sys.platform == 'win32' and not can_deny_access(), 'root')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a skip on Windows as root alone",
+        ),
+        pytest.param(
+            "import platform\nimport unittest\n"
+            "@unittest.skipIf(platform.system(*NAMES) in ('Linux', 'Darwin'), 'POSIX')\n"
+            "def test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a platform call given arguments",
+        ),
+        pytest.param(
+            "import unittest\n@unittest.skipIf(not FAST, 'slow')\ndef test_a() -> None:\n    PATH.chmod(0)\n",
+            id="a negated condition it cannot read",
+        ),
+        pytest.param("from pathlib import Path\nPath('a').chmod(0)\n", id="a mode set at module level"),
+    ],
+)
+def test_a_mode_only_another_user_is_refused_fails_under_any_other_skip(source: str) -> None:
+    assert len(user_lines(source)) == 1
+
+
+def test_a_helper_module_is_read_for_the_user_and_not_for_the_mode_it_sets() -> None:
+    # A helper sets a mode for a case its suite selects, by the probe, at run time, which no decorator states.
+    source = "def unreadable(path):\n    path.chmod(0)\n"
+    assert user_lines(source, HELPER) == []
+    assert user_lines(source) == [f"{SUITE}:2"]

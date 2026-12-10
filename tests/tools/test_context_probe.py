@@ -34,8 +34,18 @@ from review_archive import commit_record
 from review_config import write_config
 from review_flags import add_flag
 from review_records import ReviewRecord, build_record, validate_adapter_result
+from test_permission_denial import can_deny_access
 
 from tools import context_probe
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = pytest.mark.skipif(not can_deny_access(), reason="a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 SCRIPT = CHECKOUT / "tools" / "context_probe.py"
@@ -623,6 +633,7 @@ def test_a_reader_failing_with_a_private_path_in_its_text_names_only_the_part(
     assert MARKER not in (stdout + stderr).casefold()
 
 
+@DENIABLE
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows gives a file no permission that refuses its owner a read")
 def test_a_rule_source_it_cannot_read_under_a_private_name_counts_as_unread(planted: dict[str, Path]) -> None:
     unreadable = planted["checkout"] / ".claude" / "rules" / "qzvunreadable.md"

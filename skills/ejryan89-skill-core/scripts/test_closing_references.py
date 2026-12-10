@@ -5,7 +5,6 @@ from __future__ import annotations
 import itertools
 import re
 import sys
-import time
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -26,6 +25,7 @@ from closing_references import (
     stray_closing_lines,
     title_holds_closing_reference,
 )
+from test_time_in_proportion import assert_time_in_proportion
 
 
 # Each form GitHub closes an issue by, after each keyword form, in any case, with or without a colon.
@@ -276,12 +276,19 @@ def test_only_the_first_of_a_list_that_names_its_keyword_once_is_read() -> None:
     assert closing_references("Closes #1, #2 and #3") == [ClosingReference(None, 1)]
 
 
-def test_a_long_run_between_a_keyword_and_no_reference_is_read_in_linear_time() -> None:
-    for run in ("*", " ", ":", "*:", " *"):
-        text = "fixes" + run * 50_000 + "x"
-        started = time.monotonic()
-        assert closing_references(text) == []
-        assert time.monotonic() - started < 5, repr(run)
+# How many times as long the larger run between a keyword and no reference is, and the most times as long it may take
+# to read: a linear reading takes about RUN_FACTOR times as long, and one that backtracks over the run its square.
+RUN_FACTOR = 8
+RUN_BOUND = RUN_FACTOR**1.5
+
+
+@pytest.mark.parametrize("run", ["*", " ", ":", "*:", " *"])
+def test_a_long_run_between_a_keyword_and_no_reference_is_read_in_linear_time(run: str) -> None:
+    def text(repeats: int) -> str:
+        return "fixes" + run * repeats + "x"
+
+    assert closing_references(text(50_000)) == []
+    assert_time_in_proportion(closing_references, text(50_000 // RUN_FACTOR), text(50_000), RUN_BOUND)
 
 
 def test_a_pull_request_closes_what_its_title_or_its_body_names_comments_included() -> None:

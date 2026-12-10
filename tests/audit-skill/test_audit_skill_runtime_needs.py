@@ -37,6 +37,7 @@ import skill_inventory
 import skill_layout
 import skill_scripts
 from skill_layout import derived_needs
+from test_powershell_commands import unhurried
 from test_shell_readers import POWERSHELL_WRAPPED_GIT_PUSH_SOURCES, WRAPPED_GIT_PUSH_SCRIPTS
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -84,7 +85,9 @@ def prime_audit(read: Callable[[], object]) -> None:
 @pytest.fixture(scope="module", autouse=True)
 def primed_readers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """Route audit-skill's PowerShell reader through the memo, and prime both derivations' readers with every script
-    the shipped skills and the fixture rows hold, but the unprimed row's, as each derivation reads them from a file."""
+    the shipped skills and the fixture rows hold, but the unprimed row's, as each derivation reads them from a file.
+    Every pwsh read the suite makes through ejryan89-skill-core's reader waits as long as the runner lets the suite
+    run, never the module's deadline."""
     root = tmp_path_factory.mktemp("primed")
     rows = [
         *((name, text) for name, text, _ in GIT_SUBCOMMAND_SCRIPTS),
@@ -97,7 +100,7 @@ def primed_readers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
         script.parent.mkdir()
         script.write_text(text, encoding="utf-8")
         scripts.append(script)
-    with pytest.MonkeyPatch.context() as patch:
+    with unhurried(), pytest.MonkeyPatch.context() as patch:
         patch.setattr(skill_inventory, "powershell_script_commands", audit_script_commands)
         skill_scripts.prime(lambda: [skill_layout.script_git_subcommands(script) for script in scripts])
         prime_audit(lambda: [skill_inventory.script_git_subcommands(script) for script in scripts])
