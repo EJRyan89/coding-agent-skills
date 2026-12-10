@@ -421,7 +421,9 @@ class WindowsMachineScript:
 
 class SysctlScript:
     """libc as the macOS probes call it: sysctlbyname answers each name from `answers`, as an int or as text, and
-    fails with ENOENT for a name it lacks, or with `error` for every name when it is given. Each name asked is kept."""
+    fails with ENOENT for a name it lacks, or with `error` for every name when it is given. Asked for the value, it
+    reads the room the size it is given names, and fails with ENOMEM when the answer needs more, as the kernel does.
+    Each name asked is kept."""
 
     def __init__(self, answers: dict[bytes, int | bytes], error: int | None = None) -> None:
         self.answers, self.error = answers, error
@@ -438,17 +440,22 @@ class SysctlScript:
             ctypes.set_errno(failed)
             return -1
         answer = self.answers[name]
+        needed = ctypes.sizeof(ctypes.c_int) if isinstance(answer, int) else len(answer) + 1
+        if value is None:
+            stored(size).value = needed
+            return 0
+        if stored(size).value < needed:
+            ctypes.set_errno(errno.ENOMEM)
+            return -1
         if isinstance(answer, int):
             stored(value).value = answer
-        elif value is None:
-            stored(size).value = len(answer) + 1
         else:
             value.value = answer
         return 0
 
     @staticmethod
     def assert_read_only(new: Any, new_size: int) -> None:
-        if new is not None or new_size:
+        if new is not None or new_size != 0:
             raise AssertionError("a probe only reads: it gives sysctlbyname no new value")
 
 
@@ -573,6 +580,46 @@ class MachineProbeTests(unittest.TestCase):
         libc.sysctlbyname = size_then_fail
         with mock.patch.object(process_identity, "_libc", return_value=libc):
             self.assertIsNone(process_identity.os_product_version())
+
+    def test_an_answer_of_the_limit_s_size_is_read_whole_and_an_undecodable_byte_is_replaced(self) -> None:
+        name = b"kern.osproductversion"
+        longest = "9" * (process_identity.SYSCTL_TEXT_LIMIT - 1)
+        # With its terminating NUL, the longest answer read takes the limit's bytes exactly.
+        self.assertEqual(process_identity.SYSCTL_TEXT_LIMIT, len(longest) + 1)
+        for answer, version in ((longest.encode("ascii"), longest), (b"15.2\xff", "15.2�")):
+            libc = SysctlScript({name: answer})
+            with (
+                self.subTest(answer=answer[:8]),
+                mock.patch.object(process_identity, "_libc", return_value=libc),
+            ):
+                self.assertEqual(version, process_identity.os_product_version())
+
+    def test_an_answer_of_no_bytes_is_none_and_never_read(self) -> None:
+        libc = SysctlScript({})
+
+        def no_bytes(name: bytes, value: Any, size: Any, new: Any, new_size: int) -> int:
+            libc.asked.append(name)
+            stored(size).value = 0
+            return 0
+
+        libc.sysctlbyname = no_bytes
+        with mock.patch.object(process_identity, "_libc", return_value=libc):
+            self.assertIsNone(process_identity.os_product_version())
+        self.assertEqual([b"kern.osproductversion"], libc.asked)
+
+    def test_the_scripted_library_refuses_a_size_too_small_for_its_answer(self) -> None:
+        import ctypes
+
+        libc = SysctlScript({b"sysctl.proc_translated": 1, b"kern.osproductversion": b"15.2"})
+        value, room = ctypes.c_int(0), ctypes.c_size_t(ctypes.sizeof(ctypes.c_int) - 1)
+        self.assertEqual(
+            -1, libc.sysctlbyname(b"sysctl.proc_translated", ctypes.byref(value), ctypes.byref(room), None, 0)
+        )
+        self.assertEqual(errno.ENOMEM, ctypes.get_errno())
+        answer, room = ctypes.create_string_buffer(4), ctypes.c_size_t(4)
+        self.assertEqual(-1, libc.sysctlbyname(b"kern.osproductversion", answer, ctypes.byref(room), None, 0))
+        with self.assertRaises(AssertionError):
+            libc.sysctlbyname(b"kern.osproductversion", None, ctypes.byref(room), None, None)  # type: ignore[arg-type]  # a probe passing no new size
 
     def test_the_sysctl_text_limit_is_256_bytes(self) -> None:
         self.assertEqual(256, process_identity.SYSCTL_TEXT_LIMIT)

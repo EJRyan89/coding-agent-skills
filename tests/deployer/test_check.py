@@ -37,8 +37,9 @@ from harness import DEPLOY_COMMAND, REPOSITORY_ROOT, SOURCE_ID, DeployerTestCase
 from pdf_tool import MINIMUMS, PdfIdentity, PdfToolRefused, parse_banner
 
 from deployer import platform_support, tools
-from deployer.check import _tool_line
+from deployer.check import CHECK_ACTIONS, _tool_line
 from deployer.errors import DeployError
+from deployer.report import ReportLine, print_report
 
 XPDF_4_06 = "pdftotext version 4.06\nCopyright 1996-2025 Glyph & Cog, LLC\n"
 XPDF_4_00 = "pdftotext version 4.00\nCopyright 1996-2017 Glyph & Cog, LLC\n"
@@ -1321,6 +1322,16 @@ class PlatformLineTests(DeployerTestCase):
             tools.tested_text(wide),
         )
         self.assertEqual("none", tools.floor_text(tools.tested_platform("linux")))
+
+    def test_the_report_puts_what_needs_attention_first_and_an_untested_machine_before_what_was_found(self) -> None:
+        order = ["MISSING", "OUTDATED", "UNUSABLE", "UNTESTED", "FOUND", "OPTIONAL"]
+        lines = [ReportLine(f"{action.lower()} tool", action) for action in reversed(order)]
+        self.assertNotEqual(order, [line.action for line in lines])
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            print_report("CHECK", CHECK_ACTIONS, lines)
+        headings = [line.split(" (")[0] for line in printed.getvalue().splitlines() if line.endswith("(1):")]
+        self.assertEqual(order, headings)
         self.assertEqual(
             "tested natively on x86_64 with a 64-bit Python", tools.tested_text(tools.tested_platform("linux"))
         )
