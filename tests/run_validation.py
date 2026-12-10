@@ -46,8 +46,13 @@ run; CI always passes --shard, so its legs select as they would without them.
 
 --shard 2/4 runs the second of four legs, as CI's runners do: once -k or the documentation path has selected the
 policy checks and suite jobs, tests/validation/job_selection.py deals them across the legs the same way on every leg,
-so the legs together run exactly what one run would, each once. A leg dealt no policy check and no suite job, as one
-of two legs is when -k selects a single suite job, is a usage error rather than a pass that ran nothing.
+by the seconds tests/validation/job_seconds.json records for each on the leg's platform, so the legs together run
+exactly what one run would, each once. A leg dealt no policy check and no suite job, as one of two legs is when -k
+selects a single suite job, is a usage error rather than a pass that ran nothing.
+
+-v prints a line for each suite job as it finishes and, at the head of the policy checks' report, one for each policy
+check, each `ok <seconds>s <name>` or `FAIL <seconds>s <name>`, a policy check named by its unittest ID; CI passes -v,
+and tools/record_job_seconds.py reads those lines from its logs into tests/validation/job_seconds.json.
 
 The one check that reads GitHub, whether each issue the malformed-input known failures name is open, is not run here:
 tests/known_failure_issues.py runs it alone, importing none of this runner's policy modules, and CI runs that in a job
@@ -79,7 +84,7 @@ import time
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn, TextIO, override
+from typing import Any, NamedTuple, NoReturn, TextIO, cast, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "validation"))
@@ -121,6 +126,7 @@ from job_pool import (
     PoolResult,
     append_step_summary,
     run_beside,
+    status_line,
     step_summary,
     worker_count,
 )
@@ -260,12 +266,53 @@ class PolicyLoader(unittest.TestLoader):
         return self.suiteClass([testCaseClass(name, self.pull_request) for name in names])
 
 
+class TimedPolicyResult(unittest.TextTestResult):
+    """unittest's text result, also keeping the seconds unittest measured for each check it ran, by test ID in the
+    order they finished, and which of them passed."""
+
+    def __init__(self, *arguments: Any, **options: Any) -> None:
+        # Constructed by TextTestRunner with its stream, descriptions, verbosity, and durations.
+        super().__init__(*arguments, **options)
+        self.seconds: dict[str, float] = {}
+        self.passed: set[str] = set()
+
+    @override
+    def addDuration(self, test: unittest.TestCase, elapsed: float) -> None:
+        super().addDuration(test, elapsed)
+        self.seconds[test.id()] = elapsed
+
+    @override
+    def addSuccess(self, test: unittest.TestCase) -> None:
+        super().addSuccess(test)
+        self.passed.add(test.id())
+
+
+def policy_seconds_lines(result: TimedPolicyResult) -> list[str]:
+    """A status line for each check unittest timed, in the order they finished: FAIL for one that failed, raised, had a
+    subtest fail, or passed when expected to fail, and ok for one that passed. A check that was skipped or failed as
+    expected gets none; nor does one unittest never timed, such as one a decorator skips or whose class's setUpClass
+    raised, whose report the block holds."""
+    # A failed subtest is reported under its own test case, a check never constructed under the setUpClass holder.
+    failed = {
+        getattr(test, "test_case", test).id()
+        for test in [*(test for test, _ in result.failures + result.errors), *result.unexpectedSuccesses]
+    }
+    return [
+        status_line(name in failed, seconds, name)
+        for name, seconds in result.seconds.items()
+        if name in failed or name in result.passed
+    ]
+
+
 def run_policies(policies: unittest.TestSuite, verbose: bool, out: TextIO | io.TextIOBase) -> unittest.TestResult:
-    """Run the policy checks into a buffer and print their report in one block once they finish."""
+    """Run the policy checks into a buffer and print their report in one block once they finish, opening, when
+    verbose, with each check's status line."""
     report = io.StringIO()
-    result = unittest.TextTestRunner(stream=report, verbosity=2 if verbose else 1).run(policies)
+    runner = unittest.TextTestRunner(stream=report, verbosity=2 if verbose else 1, resultclass=TimedPolicyResult)
+    result = cast(TimedPolicyResult, runner.run(policies))
+    lines = "".join(f"{line}\n" for line in policy_seconds_lines(result)) if verbose else ""
     with OUTPUT_LOCK:
-        print(f"Policy checks:\n{report.getvalue()}", end="", file=out, flush=True)
+        print(f"Policy checks:\n{lines}{report.getvalue()}", end="", file=out, flush=True)
     return result
 
 
@@ -316,7 +363,12 @@ def parse_arguments(argv: list[str] | None, errors: TextIO | None = None) -> arg
         metavar="PATTERN",
         help="run only the policy checks whose name, and the suites whose path, match; repeatable",
     )
-    parser.add_argument("-v", "--verbose", action="store_true", help="list each policy check and suite as it finishes")
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="list each suite as it finishes and each policy check with its seconds once they finish",
+    )
     reach = parser.add_mutually_exclusive_group()
     reach.add_argument("--full", action="store_true", help="run every suite even when only documentation changed")
     reach.add_argument(

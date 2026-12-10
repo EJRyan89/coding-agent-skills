@@ -1,20 +1,22 @@
-"""Record what each validation job took on CI's runners, from several completed validate runs' logs.
+"""Record what each validation job and policy check took on CI's runners, from several completed validate runs' logs.
 
 Usage:
   python tools/record_job_seconds.py [--count N] [RUN_ID ...]
 
-tests/run_validation.py deals its jobs across the validate workflow's legs on each platform by that platform's table in
-tests/validation/job_seconds.json, so each leg gets about the same seconds of work; a job's cost differs between
-platforms by up to an order of magnitude, so each platform's legs, Windows, Linux, and macOS, are dealt by their own
-platform's seconds.
+tests/run_validation.py deals its jobs and its policy checks across the validate workflow's legs on each platform by
+that platform's table in tests/validation/job_seconds.json, so each leg gets about the same seconds of work; a job's
+cost differs between platforms by up to an order of magnitude, so each platform's legs, Windows, Linux, and macOS, are
+dealt by their own platform's seconds.
 One run's job times differ a lot from the next run's, so this script rewrites that table from several runs and takes
 each job's median on each platform: it reads the logs of every leg of each run through `gh run view --log`, takes each
-`ok <seconds>s <job>` line the runner printed on a leg, with the pool's note on a job it retried left off the job's
-name, and sums a suite's shards under the suite's path. A Windows leg is read under its name or the one it had before
-the Linux job joined the required check, and a Linux leg under its name, the one it had before it was named as the
-Windows legs are, or as the one leg of the job that ran every job unsharded before Linux was dealt, and a macOS leg
-under its name, so the median spans each rename. A job a run reports more than once on a platform, as a weekly run's
-second interpreter and second validation step do, counts at its mean within that run.
+`ok <seconds>s <job>` line the runner printed on a leg, a job's from the pool and a policy check's, named by its
+unittest ID, from the policy report, with the pool's note on a job it retried left off the job's name, and sums a
+suite's shards under the suite's path. A line whose seconds round to none records nothing, so a policy check that
+took under a twentieth of a second is dealt as one with no entry. A Windows leg is read under its name or the one it
+had before the Linux job joined the required check, and a Linux leg under its name, the one it had before it was named
+as the Windows legs are, or as the one leg of the job that ran every job unsharded before Linux was dealt, and a macOS
+leg under its name, so the median spans each rename. A job a run reports more than once on a platform, as a weekly
+run's second interpreter and second validation step do, counts at its mean within that run.
 RUN_ID names the runs to read; without any, the latest successful push runs of validate.yml on main are read,
 DEFAULT_RUN_COUNT of them or --count. The newest run decides which jobs each platform's table names: a job it does not
 report, such as a suite since renamed or removed, is left out, and a job it reports that older runs lack takes the
@@ -64,7 +66,8 @@ WORKFLOW_NAME = "Validation"
 # readings of a job (a contended runner, a cold cache) while the runs stay recent enough that their logs are still held
 # and their jobs are the ones the next release runs.
 DEFAULT_RUN_COUNT = 5
-# What job_pool.py prints for each job that passed, after the timestamp gh puts before every log line: its seconds in
+# The line job_pool.status_line writes, which the pool prints for each job and the runner for each policy check, read
+# here for one that passed, after the timestamp gh puts before every log line: its seconds in
 # ASCII digits, at most SECONDS_DIGITS before the point, since a regular expression's digit class also matches every
 # Unicode decimal digit and a float of more digits than that is an infinity no JSON file can hold.
 SECONDS_DIGITS = 9
@@ -268,7 +271,7 @@ def main(arguments: list[str] | None = None, client: GitHubClient | None = None,
     atomic_file.replace_text(table, render_table(runs, seconds), mode=atomic_file.TRACKED_FILE_MODE)
     named = ", ".join(str(run) for run in sorted(runs))
     platforms = "; ".join(
-        f"{platform} {len(jobs)} jobs, {sum(jobs.values()):.1f} job-seconds"
+        f"{platform} {len(jobs)} jobs and policy checks, {sum(jobs.values()):.1f} seconds"
         for platform, jobs in sorted(seconds.items())
     )
     print(

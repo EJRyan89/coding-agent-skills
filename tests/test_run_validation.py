@@ -9,6 +9,7 @@ import contextlib
 import importlib
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "validation"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import executable_locator
+import job_selection
 import known_failures
 import workflows
 from git_client import MISSING_GIT
@@ -32,6 +34,7 @@ from validation_support import REPOSITORY_ROOT, PullRequest, PullRequestChecks
 
 from tests import run_validation
 from tests.run_validation import documentation_only, is_documentation, main, parse_arguments, shard_option
+from tools import record_job_seconds
 
 
 @contextlib.contextmanager
@@ -611,6 +614,129 @@ class PullRequestOnlySelection(unittest.TestCase):
                     self.assertLess(self.PULL_REQUEST_CHECKS, checks)
                     self.assertEqual(list(jobs), started[0])
                     self.assertNotIn("Pull request checks only", printed)
+
+
+def check_fixture() -> unittest.TestSuite:
+    """A policy check of each outcome a check that runs to a verdict has, nested as the runner loads them. A skip and an
+    expected failure, which no policy check may hold, are driven on the result directly instead."""
+
+    def fails(_: unittest.TestCase) -> None:
+        raise AssertionError("a problem")
+
+    def raises(_: unittest.TestCase) -> None:
+        raise OSError("a crash")
+
+    def subtest_fails(case: unittest.TestCase) -> None:
+        for value in (1, 2):
+            with case.subTest(value=value):
+                case.assertEqual(1, value)
+
+    def passes(_: unittest.TestCase) -> None:
+        pass
+
+    checks = {"test_fails": fails, "test_raises": raises, "test_subtest_fails": subtest_fails, "test_passes": passes}
+    case = type("Checks", (unittest.TestCase,), checks)
+    return unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromTestCase(case)])
+
+
+def status_lines(printed: str) -> dict[str, str]:
+    """Each status line's word by the method name of the check it names, from a run's output; the seconds are the
+    clock's, so only their shape is read."""
+    found = (re.fullmatch(r"(ok|FAIL) +[0-9]+\.[0-9]s (\S+)", line) for line in printed.splitlines())
+    return {match.group(2).rsplit(".", 1)[-1]: match.group(1) for match in found if match}
+
+
+class PolicySeconds(unittest.TestCase):
+    """A verbose run prints each policy check's seconds in the line the pool prints for a job, which
+    tools/record_job_seconds.py reads into tests/validation/job_seconds.json, so the legs are dealt by them."""
+
+    def test_a_verbose_run_opens_its_report_with_each_timed_check_s_status_by_its_id(self) -> None:
+        printed = io.StringIO()
+        result = run_validation.run_policies(check_fixture(), True, printed)
+        self.assertEqual(4, result.testsRun)
+        self.assertEqual(
+            {"test_fails": "FAIL", "test_raises": "FAIL", "test_subtest_fails": "FAIL", "test_passes": "ok"},
+            status_lines(printed.getvalue()),
+        )
+        lines = printed.getvalue().splitlines()
+        # The status lines open the block, each naming its check by ID, and unittest's own report follows unchanged.
+        self.assertEqual("Policy checks:", lines[0])
+        self.assertTrue(all(re.match(r"(ok|FAIL) ", line) for line in lines[1:5]), lines)
+        self.assertTrue(any(line.endswith(f" {__name__}.Checks.test_passes") for line in lines[1:5]), lines)
+        self.assertIn(f"test_passes ({__name__}.Checks.test_passes) ... ok", lines)
+
+    def test_a_skip_or_an_expected_failure_gets_no_status_line_and_an_unexpected_pass_fails(self) -> None:
+        # Driven as unittest drives a result: a check skipped by a decorator is never timed, one that skips itself or
+        # fails as expected is timed but reaches no verdict, and one that passes when expected to fail is a failure.
+        checks = {test.id().rsplit(".", 1)[-1]: test for test in flatten(check_fixture())}
+        decorated, skipped, expected, unexpected = (
+            checks[name] for name in ("test_passes", "test_fails", "test_raises", "test_subtest_fails")
+        )
+        # At verbosity 0 the result writes nothing to its stream as it records.
+        result = run_validation.TimedPolicyResult(io.StringIO(), False, 0)
+        result.addSkip(decorated, "skipped by a decorator")
+        result.addDuration(skipped, 1.0)
+        result.addSkip(skipped, "skipped itself")
+        try:
+            raise AssertionError("a known problem")
+        except AssertionError:
+            result.addDuration(expected, 2.0)
+            result.addExpectedFailure(expected, sys.exc_info())
+        result.addDuration(unexpected, 3.0)
+        result.addUnexpectedSuccess(unexpected)
+        self.assertEqual([f"FAIL    3.0s {unexpected.id()}"], run_validation.policy_seconds_lines(result))
+
+    def test_a_check_whose_class_could_not_be_set_up_gets_no_status_line(self) -> None:
+        def set_up_class(_: type) -> None:
+            raise OSError("no fixture")
+
+        def never_runs(_: unittest.TestCase) -> None:
+            pass
+
+        broken = type(
+            "Broken", (unittest.TestCase,), {"setUpClass": classmethod(set_up_class), "test_never_runs": never_runs}
+        )
+        printed = io.StringIO()
+        result = run_validation.run_policies(unittest.defaultTestLoader.loadTestsFromTestCase(broken), True, printed)
+        self.assertEqual(1, len(result.errors))
+        self.assertEqual({}, status_lines(printed.getvalue()))
+        self.assertIn("ERROR: setUpClass", printed.getvalue())
+
+    def test_every_policy_check_the_runner_loads_is_under_a_policy_module_and_named_once(self) -> None:
+        # job_selection holds a table entry to its policy module by the runner's list read as syntax; this holds that
+        # reading to the checks the runner loads, so the two never drift apart, and each check's ID names it alone.
+        loader = run_validation.PolicyLoader(PullRequest())
+        policies = unittest.TestSuite(loader.loadTestsFromModule(module) for module in run_validation.POLICY_MODULES)
+        names = [test.id() for test in flatten(policies)]
+        self.assertTrue(names)
+        self.assertEqual(len(names), len(set(names)))
+        modules = job_selection.policy_modules()
+        self.assertEqual(sorted(modules), sorted(module.__name__ for module in run_validation.POLICY_MODULES))
+        self.assertEqual([], [name for name in names if name.split(".", 1)[0] not in modules])
+
+    def test_a_policy_check_s_line_carries_the_seconds_unittest_measured(self) -> None:
+        checks = {test.id().rsplit(".", 1)[-1]: test for test in flatten(check_fixture())}
+        passes, fails = checks["test_passes"], checks["test_fails"]
+        # At verbosity 0 the result writes nothing to its stream as it records.
+        result = run_validation.TimedPolicyResult(io.StringIO(), False, 0)
+        result.addDuration(passes, 12.34)
+        result.addSuccess(passes)
+        result.addDuration(fails, 0.4)
+        try:
+            raise AssertionError("a problem")
+        except AssertionError:
+            result.addFailure(fails, sys.exc_info())
+        lines = run_validation.policy_seconds_lines(result)
+        self.assertEqual([f"ok   12.3s {passes.id()}", f"FAIL    0.4s {fails.id()}"], lines)
+        # The recorder reads the passing check's line under its ID, and the failed one's not at all.
+        leg = "Windows shard 2/6, Python 3.12\tRun repository validation\t2026-12-10T06:17:04.4226827Z "
+        log = "".join(f"{leg}{line}\n" for line in lines)
+        self.assertEqual({"Windows": {passes.id(): 12.3}}, record_job_seconds.job_seconds_from_log(log))
+
+    def test_a_quiet_run_prints_no_status_line(self) -> None:
+        printed = io.StringIO()
+        run_validation.run_policies(check_fixture(), False, printed)
+        self.assertEqual({}, status_lines(printed.getvalue()))
 
 
 class TerminationReport(unittest.TestCase):
