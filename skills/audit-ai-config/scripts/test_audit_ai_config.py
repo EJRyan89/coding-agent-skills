@@ -6275,7 +6275,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         )
 
     def test_an_empty_claude_md_has_no_imports_and_draws_no_finding(self) -> None:
-        # Its reading once raised IndexError, which stopped the audit (#3981).
+        # Its reading once raised IndexError, which stopped the audit.
         self.assertEqual(audit.ClaudeImports([], [], [], []), audit.read_claude_imports(""))
         self.assertEqual([], claude_code_rows({"CLAUDE.md": ""}))
 
@@ -7536,9 +7536,9 @@ def in_html(*paths: str) -> audit.ClaudeImports:
 
 
 class ClaudeImportGateTests(unittest.TestCase):
-    """The forms in which Claude Code's lexer reads a CLAUDE.md line otherwise than main's readings (#3949, #3950,
-    #3951), each recognized only where both lexers read every line of the form alike, and every other form read as
-    main read it. Each row reads the same in each line-end form, but where front matter decides it."""
+    """The forms in which Claude Code's lexer reads a CLAUDE.md line otherwise than main's readings, each recognized
+    only where both lexers read every line of the form alike, and every other form read as main read it. Each row
+    reads the same in each line-end form, but where front matter decides it."""
 
     def assert_reads(self, rows: dict[str, audit.ClaudeImports]) -> None:
         for text, expected in rows.items():
@@ -7549,14 +7549,14 @@ class ClaudeImportGateTests(unittest.TestCase):
     def test_the_issue_rows_read_as_claude_code_reads_them(self) -> None:
         self.assert_reads(
             {
-                # #3949: the === under an item's lazy line makes the line a heading, read by its tokens, never raw.
+                # The === under an item's lazy line makes the line a heading, read by its tokens, never raw.
                 "- item\nUse `cat @x.md` here\n===\n": no_imports(),
                 "\n- a\nUse `cat @x.md` here\n===\n": no_imports(),
-                # #3950: a lone tag right after a heading or a break starts an HTML block.
+                # A lone tag right after a heading or a break starts an HTML block.
                 '# Title\n<img src="logo.png">\n@AGENTS.md\n': in_html("AGENTS.md"),
                 "---\n<span>\n@x.md\n": in_html("x.md"),
                 "# Heading\n<span>\n@missed.md\n": in_html("missed.md"),
-                # #3951: a marker with no text after it starts no list, so the next line is a paragraph's.
+                # A marker with no text after it starts no list, so the next line is a paragraph's.
                 "- \nRun `cat @x.md` now\n": no_imports(),
                 "-\n-\t\nRun `cat @x.md` now\n": no_imports(),
             }

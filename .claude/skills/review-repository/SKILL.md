@@ -40,12 +40,12 @@ The configuration stays on each machine and never in the repository. Add this en
                "manifest_path": ".claude/skills/review-repository/references/specialists.json"},
   "checkout_path": "<hub checkout>",
   "snapshot_exclude": ["tests/fixtures/*", "tests/fixtures/audit-skill/**", "tests/fixtures/captured-output/**",
-                       "tests/fixtures/reader-outputs/**", "tests/fixtures/runtime-canary/**",
-                       "tests/fixtures/skill-evals/**"]
+                       "tests/fixtures/claude-imports/**", "tests/fixtures/reader-outputs/**",
+                       "tests/fixtures/runtime-canary/**", "tests/fixtures/skill-evals/**"]
 }
 ```
 
-`snapshot_exclude` leaves out the evaluation, canary, and captured-output fixtures, whose planted defects and own `README.md` and `docs/design.md` `source-search` would return beside the repository's. A pull request that changes one is therefore `INCOMPLETE`: its fixtures are reviewed from the diff, and `evaluate-skill` exercises them. It leaves out the reader-output records too, which record a reader's output on generated forms rather than state the repository's source: a pull request that changes one is reviewed from the diff, and `tools/reader_outputs.py` checks it against the reader. It leaves in `tests/fixtures/option-catalogues/`, the wrapper programs' option catalogues, which the `trust-boundary` reviewer holds. The snapshot also leaves out every agent instruction under `.claude/`, whatever the configuration says; "Source snapshots" in `docs/code-review-operations.md` says what it holds of a repository skill's scripts instead.
+`snapshot_exclude` leaves out the evaluation, canary, and captured-output fixtures, whose planted defects and own `README.md` and `docs/design.md` `source-search` would return beside the repository's. A pull request that changes one is therefore `INCOMPLETE`: its fixtures are reviewed from the diff, and `evaluate-skill` exercises them. It leaves out the reader-output records too, which record a reader's output on generated forms rather than state the repository's source: a pull request that changes one is reviewed from the diff, and `tools/reader_outputs.py` checks it against the reader. So it does the recorded readings of `CLAUDE.md` imports in `tests/fixtures/claude-imports/`, which `tests/malformed_input/test_generated_claude_imports.py` checks against the reader. It leaves in `tests/fixtures/option-catalogues/`, the wrapper programs' option catalogues, which the `trust-boundary` reviewer holds. The snapshot also leaves out every agent instruction under `.claude/`, whatever the configuration says; "Source snapshots" in `docs/code-review-operations.md` says what it holds of a repository skill's scripts instead.
 
 ## 2. Check
 

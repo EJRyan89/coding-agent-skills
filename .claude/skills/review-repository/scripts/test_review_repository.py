@@ -1887,6 +1887,7 @@ class RecommendedConfigurationTests(unittest.TestCase):
                 "tests/fixtures/*",
                 "tests/fixtures/audit-skill/**",
                 "tests/fixtures/captured-output/**",
+                "tests/fixtures/claude-imports/**",
                 "tests/fixtures/reader-outputs/**",
                 "tests/fixtures/runtime-canary/**",
                 "tests/fixtures/skill-evals/**",

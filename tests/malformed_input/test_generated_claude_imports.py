@@ -1,11 +1,12 @@
 """audit-ai-config's CLAUDE.md import reader, held to recorded readings and to the one property its gates must keep.
 
-The reader recognizes three forms in which Claude Code's lexer reads a line otherwise than its readings did before
-(#3949, #3950, #3951), and changes only the lines of those forms (`_gates`). This suite holds that from three sides:
+The reader recognizes three forms in which Claude Code's lexer reads a line otherwise than its readings did before (a
+setext list item, the lines after empty items, and a lone tag after a heading), and changes only the lines of those
+forms (`_gates`). This suite holds that from three sides:
 
 - tests/fixtures/claude-imports/main-reading.json records what the reader returned before the gates, on a fixed corpus:
-  the issue rows, the inputs of both gap reviews of #3978, the rows of #3977 and #3979, and documents chosen because
-  they fire each gate or none. The reading without the gates must reproduce it exactly.
+  each form's reproductions, inputs a differential review against Claude Code's lexer found, and documents chosen
+  because they fire each gate or none. The reading without the gates must reproduce it exactly.
 - claude-code-loads.json records, as data, what Claude Code loads for each of those documents, read offline with its
   own lexer and its loader's front-matter split. Every path it loads that main named as loading or unknown, the gated
   reading names as loading or unknown, and every such path main named anywhere, the gated reading names somewhere.
@@ -15,7 +16,7 @@ The reader recognizes three forms in which Claude Code's lexer reads a line othe
   one named condition broken, and the gate is held to recognize every whole form and no broken one.
 
 Every generated test runs deterministically, as "Generated tests" in docs/dependency-updates.md says. The empty text
-is always among the examples, since its reading once raised (#3981).
+is always among the examples, since its reading once raised IndexError.
 """
 
 from __future__ import annotations
@@ -247,7 +248,7 @@ def placed(form: list[str], setting: tuple[str, str, str, str, bool]) -> tuple[s
 
 @st.composite
 def setext_items(draw: st.DrawFn) -> tuple[list[str], int, str]:
-    """An item whose text runs on and ends in an = underline (#3949), whole or with one condition broken, the index in
+    """An item whose text runs on and ends in an = underline, whole or with one condition broken, the index in
     it of the first line the gate recognizes, and the condition broken."""
     lines = [f"{draw(LIST_MARKERS)} {draw(TEXT_LINES)}", *draw(st.lists(TEXT_LINES, min_size=1, max_size=3))]
     underline = "=" * draw(st.integers(1, 4)) + " " * draw(st.integers(0, 2))
@@ -267,7 +268,7 @@ def setext_items(draw: st.DrawFn) -> tuple[list[str], int, str]:
 
 @st.composite
 def empty_item_runs(draw: st.DrawFn) -> tuple[list[str], int, str]:
-    """A run of list markers alone and the lines after it (#3951), whole or with one condition broken, the index in it
+    """A run of list markers alone and the lines after it, whole or with one condition broken, the index in it
     of the first line the gate recognizes, and the condition broken."""
     markers = [draw(LIST_MARKERS) + draw(st.sampled_from(("", " ", "\t"))) for _ in range(draw(st.integers(1, 3)))]
     text = draw(st.lists(TEXT_LINES, min_size=1, max_size=3))
@@ -283,7 +284,7 @@ def empty_item_runs(draw: st.DrawFn) -> tuple[list[str], int, str]:
 
 @st.composite
 def lone_tag_blocks(draw: st.DrawFn) -> tuple[list[str], int, str]:
-    """A heading, a lone tag after it, and the lines of the block it starts (#3950), whole or with one condition
+    """A heading, a lone tag after it, and the lines of the block it starts, whole or with one condition
     broken, the index in it of the tag's line, and the condition broken."""
     heading = draw(st.sampled_from(("# T", "## Title", "***", "---", "___", "Title\n===", "Title\n---"))).split("\n")
     name = draw(st.sampled_from(("span", "img", "x-y", "x_y", "SPAN", "a")))

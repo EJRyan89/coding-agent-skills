@@ -3650,8 +3650,9 @@ LIST_MARKER_BEFORE_SPACE = re.compile(rf"{LIST_MARKER}(?=[ \t])")
 
 # The forms in which the readings above part from Claude Code's lexer, recognized only where both lexers read every
 # line of the form alike (`_gates`). Claude Code's lexer reads a list item's text raw only when the item's text does not
-# end in a setext heading (#3949), starts no list at a marker with no text after it (#3951), and starts an HTML block at
-# a lone tag right after a heading or a thematic break (#3950). A line of a form opens, at the file's start or after a
+# end in a setext heading, starts no list at a marker with no text after it, and starts an HTML block at a lone tag
+# right after a heading or a thematic break, where the readings above read the text raw or the block as text. A line of
+# a form opens, at the file's start or after a
 # line of spaces only, and holds only printable characters, so no tab, line separator, or JavaScript-only space can
 # read differently in either lexer. GATE_TEXT_START is how such a line's text starts: a letter, a parenthesis, an @, a
 # quote, or a backtick that opens no fence. A list item's lines in the first form are GATE_QUIET: no character that may
@@ -3662,7 +3663,6 @@ GATE_ITEM = re.compile(rf"(?:[-+*]|[0-9]{{1,9}}[.)]) (?={GATE_TEXT_START_PATTERN
 GATE_EMPTY_ITEM = re.compile(r"(?:[-+*]|[0-9]{1,9}[.)])[ \t]?")
 GATE_EQUALS = re.compile(r"=+ *")
 GATE_QUIET = re.compile(r"(?!.*(?:  |--|__))[^#~*=<>|\t]*")
-GATE_ATX_HEADING = re.compile(r"#{1,6}(?: .*)?")
 GATE_THEMATIC_BREAK = re.compile(r"(?:\*(?: *\*){2,}|-(?: *-){2,}|_(?: *_){2,}) *")
 GATE_TITLE_UNDERLINE = re.compile(r"(?:=+|-+) *")
 # A line Claude Code's lexer starts an HTML block of CommonMark's seventh kind at, as its grammar reads one, ASCII only
@@ -4248,7 +4248,7 @@ def _claude_import_lines(text: str, *, gated: bool) -> tuple[list[ClaudeImports]
     only the raw reading finds there is left out where it stands in a code span `_plain_spans` allows, and named as
     unknown otherwise."""
     lines = text_lines(text)
-    # An empty text has no line, though splitting it gives one empty string (#3981).
+    # An empty text has no line, though splitting it gives one empty string, so it holds no import.
     if not lines:
         return [], _Gates()
     joined = "\n".join(lines)
@@ -4356,7 +4356,7 @@ def _text_run_end(lines: list[str], start: int) -> int:
 
 def _setext_item_lines(lines: list[str], taken: set[int], after: int) -> set[int]:
     """The lines of each list item that opens, whose text continues on at least one line and ends in an = underline,
-    each line GATE_QUIET: Claude Code's lexer reads the text as a setext heading, never raw (#3949)."""
+    each line GATE_QUIET: Claude Code's lexer reads the text as a setext heading, never raw."""
     found: set[int] = set()
     for first, line in enumerate(lines):
         item = GATE_ITEM.match(line)
@@ -4376,8 +4376,7 @@ def _setext_item_lines(lines: list[str], taken: set[int], after: int) -> set[int
 
 def _empty_item_lines(lines: list[str], taken: set[int], after: int) -> set[int]:
     """The lines after a run of list markers alone that opens, while each starts as GATE_TEXT_START allows: Claude
-    Code's lexer starts no list at a marker with no text after it, so it reads them as a paragraph's, never raw
-    (#3951)."""
+    Code's lexer starts no list at a marker with no text after it, so it reads them as a paragraph's, never raw."""
     found: set[int] = set()
     for first, line in enumerate(lines):
         if first <= after or not GATE_EMPTY_ITEM.fullmatch(line) or not _opens(lines, first):
@@ -4394,7 +4393,7 @@ def _empty_item_lines(lines: list[str], taken: set[int], after: int) -> set[int]
 def _lone_tag_lines(lines: list[str], taken: set[int], after: int) -> set[int]:
     """The lines of each block that starts at a lone tag (GATE_LONE_TAG) right after a heading (`_heading_before`) and
     runs to the next line of spaces only, each printable and holding none of GATE_BLOCK_STOPS: Claude Code's lexer reads
-    them as an HTML block (#3950)."""
+    them as an HTML block."""
     found: set[int] = set()
     for start, line in enumerate(lines):
         if not GATE_LONE_TAG.fullmatch(line) or not line.isprintable():
@@ -4418,7 +4417,8 @@ def _heading_before(lines: list[str], start: int) -> int:
     if start == 0 or not lines[start - 1].isprintable():
         return -1
     before = lines[start - 1]
-    if GATE_ATX_HEADING.fullmatch(before) or (GATE_THEMATIC_BREAK.fullmatch(before) and _opens(lines, start - 1)):
+    heading = not before.startswith(" ") and starts_heading(before)
+    if heading or (GATE_THEMATIC_BREAK.fullmatch(before) and _opens(lines, start - 1)):
         return start - 1
     title = start - 2
     if (
