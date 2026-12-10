@@ -3559,9 +3559,10 @@ IMPORT_START = re.compile(r"~/|/.|[a-zA-Z0-9._-]")
 # a line holding one whole open or closing tag of any other name, runs to the next blank line. The last cannot
 # interrupt a paragraph, so it starts a block only after a blank line, a code block's line, or at the file's start.
 # The limits: a block is not ended where the blockquote or list item that holds it ends first, so a line after it is
-# read as the block's; the last condition is not met right after a heading or a thematic break, where CommonMark meets
-# it, so that block's lines are read as text; a line four or more columns in that continues a paragraph is read as
-# starting a block when it opens with a block-level tag, as "Text\n    <div>" does, where CommonMark reads text; and a
+# read as the block's; the last condition is met right after a heading or a thematic break only in the forms `_gates`
+# recognizes, and elsewhere that block's lines are read as text; a line four or more columns in that continues a
+# paragraph is read as starting a block when it opens with a block-level tag, as "Text\n    <div>" does, where
+# CommonMark reads text; and a
 # tag's attributes are read as anything up to its > but < and >, so a quoted attribute value holding either is not
 # read as part of one tag. An import on a line read as the block's where it is text is reported as inside HTML, and
 # one on a line read as text where it is the block's is named as loading, so neither is passed over. A fence-like line
@@ -3646,6 +3647,39 @@ QUOTE_MARKERS = re.compile(r"[\s>]*")
 SPACED_LIST_MARKER = re.compile(rf"{LIST_MARKER} ")
 # A list item marker a space or tab follows (`_last_list_marker`).
 LIST_MARKER_BEFORE_SPACE = re.compile(rf"{LIST_MARKER}(?=[ \t])")
+
+# The forms in which the readings above part from Claude Code's lexer, recognized only where both lexers read every
+# line of the form alike (`_gates`). Claude Code's lexer reads a list item's text raw only when the item's text does not
+# end in a setext heading (#3949), starts no list at a marker with no text after it (#3951), and starts an HTML block at
+# a lone tag right after a heading or a thematic break (#3950). A line of a form opens, at the file's start or after a
+# line of spaces only, and holds only printable characters, so no tab, line separator, or JavaScript-only space can
+# read differently in either lexer. GATE_TEXT_START is how such a line's text starts: a letter, a parenthesis, an @, a
+# quote, or a backtick that opens no fence. A list item's lines in the first form are GATE_QUIET: no character that may
+# start a block or emphasis, and no run of spaces, hyphens, or underscores that may end a heading or break a line.
+GATE_TEXT_START_PATTERN = r"[A-Za-z(@\"']|`(?!``)"
+GATE_TEXT_START = re.compile(GATE_TEXT_START_PATTERN)
+GATE_ITEM = re.compile(rf"(?:[-+*]|[0-9]{{1,9}}[.)]) (?={GATE_TEXT_START_PATTERN})")
+GATE_EMPTY_ITEM = re.compile(r"(?:[-+*]|[0-9]{1,9}[.)])[ \t]?")
+GATE_EQUALS = re.compile(r"=+ *")
+GATE_QUIET = re.compile(r"(?!.*(?:  |--|__))[^#~*=<>|\t]*")
+GATE_ATX_HEADING = re.compile(r"#{1,6}(?: .*)?")
+GATE_THEMATIC_BREAK = re.compile(r"(?:\*(?: *\*){2,}|-(?: *-){2,}|_(?: *_){2,}) *")
+GATE_TITLE_UNDERLINE = re.compile(r"(?:=+|-+) *")
+# A line Claude Code's lexer starts an HTML block of CommonMark's seventh kind at, as its grammar reads one, ASCII only
+# and case ignored: one open tag, its attributes each a name and an optional quoted or unquoted value, or one closing
+# tag, then spaces. Neither form starts one at a name that begins with a raw-text element's name, as </prefix>.
+GATE_TAG_ATTRIBUTE = r"""(?: +[a-zA-Z:_][\w.:-]*(?: *= *"[^"\n]*"| *= *'[^'\n]*'| *= *[^\s"'=<>`]+)?)"""
+GATE_LONE_TAG = re.compile(
+    rf"(?:<(?!{HTML_RAW_NAMES})[a-zA-Z][\w-]*{GATE_TAG_ATTRIBUTE}*? */?>|</(?!{HTML_RAW_NAMES})[a-zA-Z][\w-]* *>) *",
+    re.IGNORECASE | re.ASCII,
+)
+# What no line of a lone tag's block may hold, since this reader may read a fence or comment there that Claude Code's
+# lexer, reading the block, does not.
+GATE_BLOCK_STOPS = ("```", "~~~", "<!--")
+# The front matter Claude Code's loader takes off a CLAUDE.md before it lexes the rest, whether or not it is YAML: from
+# a --- at the file's start, after any byte order mark, to the next ---, which may stand within a line. The loader
+# takes it only when a --- stands at or past the fourth character.
+FRONT_MATTER = re.compile(rf"---[{JS_SPACE}]*\n[\s\S]*?---[{JS_SPACE}]*\n?")
 
 
 # The inline lexer below follows marked v15.0.0 (https://github.com/markedjs/marked), the lexer Claude Code's own
@@ -4185,27 +4219,54 @@ def claude_imports(text: str) -> list[str]:
 def read_claude_imports(text: str) -> ClaudeImports:
     """The @path imports in a CLAUDE.md file, in order, skipping code blocks, code spans, and block-level HTML comments
     as Claude Code does, and setting apart those inside other HTML, those on code lines Claude Code's lexer may read
-    as text (`_unsure_code`), and those whose readings disagree. markdown_sections reads the code blocks, fenced or
-    indented, those a blockquote or list item holds included, as CommonMark reads them; hidden_comments reads the
-    comments, which `_html_comments` sorts into block-level and inline ones; and `_html_block_lines` reads the other
-    HTML blocks, each read before the code blocks (`_html_and_code`). The inline lexer reads each line on its own and,
-    since emphasis and a code span may cross a line break inside a paragraph, each run of lines `_paragraphs` gives,
-    with the blockquote and list item markers that hold a line blanked, and again with the file's reference link
-    labels defined when it holds any (`_readings`). A line a comment ends on is also read raw, as Claude Code reads
-    the rest of a block-level comment's line. An import is placed where every reading that finds it gives the same
-    path, and named as unknown otherwise (`_merged_imports`). A line a list item holds is also read raw, as Claude
-    Code reads a list item's text token, its code spans and markup included (`_raw_lines`)."""
+    as text (`_unsure_code`), and those whose readings disagree, each line read as `_claude_import_lines` reads it."""
+    by_line, _ = _claude_import_lines(text, gated=True)
+    return ClaudeImports(
+        [path for line in by_line for path in line.loaded],
+        [path for line in by_line for path in line.in_html],
+        [path for line in by_line for path in line.in_unsure_code],
+        [path for line in by_line for path in line.in_unsure_markup],
+    )
+
+
+def _claude_import_lines(text: str, *, gated: bool) -> tuple[list[ClaudeImports], _Gates]:
+    """Each line's imports, and the lines of each form the gates recognize (`_gates`), none unless `gated`.
+    markdown_sections reads the code blocks, fenced or indented, those a blockquote or list item holds included, as
+    CommonMark reads them; hidden_comments reads the comments, which `_html_comments` sorts into block-level and inline
+    ones; and `_html_block_lines` reads the other HTML blocks, each read before the code blocks (`_html_and_code`). The
+    inline lexer reads each line on its own and, since emphasis and a code span may cross a line break inside a
+    paragraph, each run of lines `_paragraphs` gives, with the blockquote and list item markers that hold a line
+    blanked, and again with the file's reference link labels defined when it holds any (`_readings`). A line a comment
+    ends on is also read raw, as Claude Code reads the rest of a block-level comment's line. An import is placed where
+    every reading that finds it gives the same path, and named as unknown otherwise (`_merged_imports`). A line a list
+    item holds is also read raw, as Claude Code reads a list item's text token, its code spans and markup included
+    (`_raw_lines`).
+
+    A gated line of a lone tag's block is read as the block's, and its imports are named inside HTML together with
+    every path the reading without the gates gives it, so a gate that fires where Claude Code's lexer reads text can
+    only move an import into the INFO. A gated line of a list item's text or after empty items is not read raw: a path
+    only the raw reading finds there is left out where it stands in a code span `_plain_spans` allows, and named as
+    unknown otherwise."""
     lines = text_lines(text)
     joined = "\n".join(lines)
     comments = hidden_spans(joined)
     code, html, block_comments, inline_comments = _html_and_code(lines, comments)
+    starts = line_starts(joined)
+    gates = _Gates()
+    if gated:
+        comment_lines = {
+            index
+            for start, end in comments
+            for index in range(line_index(starts, start), line_index(starts, end - 1) + 1)
+        }
+        gates = _gates(text, lines, code | html | comment_lines)
+    html = html | gates.in_block
     delimiters, insides = _comment_parts(joined, inline_comments)
     uncommented = _blanked(joined, comments).split("\n")
     in_html_text = _blanked(joined, block_comments + delimiters).split("\n")
     comment_text = _blanked(joined, _between(insides, len(joined))).split("\n")
     unsure = _unsure_code(lines, code, ends_open=text[-1:] not in ("\n", "\r"))
     headings = _heading_lines(lines)
-    starts = line_starts(joined)
     html_ends = {index for index in html if index + 1 not in html}
     html_ends |= {line_index(starts, end - 1) for _, end in block_comments}
     raw = _raw_lines(lines, code | html | headings, html | headings, html_ends)
@@ -4218,26 +4279,182 @@ def read_claude_imports(text: str) -> ClaudeImports:
     for _, end in comments:
         index = line_index(starts, end - 1)
         readings[index].append(replace(_raw_reading(uncommented[index]), complete=True))
-    loaded: list[str] = []
-    in_html: list[str] = []
-    in_unsure_code: list[str] = []
-    in_unsure_markup: list[str] = []
+    ungated = _claude_import_lines(text, gated=False)[0] if gates.in_block else []
+    plain_spans = _plain_spans(lines, gates.not_raw)
+    by_line: list[ClaudeImports] = []
     for index, line in enumerate(uncommented):
         # An HTML block's lines are its own, so a fence-like line it holds is no fence.
         if index in html:
-            in_html.extend(_all_imports(in_html_text[index]))
+            found = _all_imports(in_html_text[index])
+            if index in gates.in_block:
+                found += _added(found, _every_path(ungated[index]))
+            by_line.append(ClaudeImports([], found))
             continue
         placed, unsettled = _merged_imports(readings[index])
-        if index in raw or index in unsure:
+        if index in gates.not_raw and index in raw and index not in unsure:
+            unsettled = unsettled + _unread_raw_imports(line, placed + unsettled, plain_spans=plain_spans)
+        elif index in raw or index in unsure:
             placed += _added(placed + unsettled, _raw_imports(line))
         if index in code:
-            if index in unsure:
-                in_unsure_code.extend(placed + unsettled)
+            by_line.append(ClaudeImports([], [], placed + unsettled if index in unsure else []))
             continue
-        loaded.extend(placed)
-        in_unsure_markup.extend(unsettled)
-        in_html.extend(_all_imports(comment_text[index]))
-    return ClaudeImports(loaded, in_html, in_unsure_code, in_unsure_markup)
+        by_line.append(ClaudeImports(placed, _all_imports(comment_text[index]), [], unsettled))
+    return by_line, gates
+
+
+def _every_path(imports: ClaudeImports) -> list[str]:
+    """Every path a reading names, wherever it names it."""
+    return imports.loaded + imports.in_unsure_markup + imports.in_unsure_code + imports.in_html
+
+
+@dataclass(frozen=True)
+class _Gates:
+    """The lines of the forms in which this reader's readings part from Claude Code's lexer (`_gates`): those it reads
+    raw where Claude Code's lexer does not, and those of an HTML block it reads as text."""
+
+    not_raw: frozenset[int] = frozenset()
+    in_block: frozenset[int] = frozenset()
+
+
+def _gates(text: str, lines: list[str], taken: set[int]) -> _Gates:
+    """The lines of the forms GATE_TEXT_START's comment describes, each recognized only past the front matter Claude
+    Code's loader takes off (`_front_matter_end`) and only where none of its lines is one `taken` holds, a code block's,
+    an HTML block's, or a comment's: a list item's text and its setext underline (`_setext_item_lines`), the lines after
+    a run of empty list items (`_empty_item_lines`), and a lone tag's block after a heading (`_lone_tag_lines`)."""
+    after = _front_matter_end(text)
+    return _Gates(
+        frozenset(_setext_item_lines(lines, taken, after) | _empty_item_lines(lines, taken, after)),
+        frozenset(_lone_tag_lines(lines, taken, after)),
+    )
+
+
+def _front_matter_end(text: str) -> int:
+    """The index of the last line Claude Code's loader takes off a CLAUDE.md as front matter (FRONT_MATTER) before it
+    lexes the rest, or -1 when it takes none."""
+    body = text.removeprefix("﻿")
+    match = FRONT_MATTER.match(body) if body.find("---", 3) >= 0 else None
+    if not match:
+        return -1
+    return len(text_lines(text[: len(text) - len(body) + match.end()])) - 1
+
+
+def _opens(lines: list[str], index: int) -> bool:
+    """Whether a line starts a block: the file's first, or one after a line of spaces only."""
+    return index == 0 or not lines[index - 1].strip(" ")
+
+
+def _text_run_end(lines: list[str], start: int) -> int:
+    """The index past the run of printable lines from `start` that each start as GATE_TEXT_START allows."""
+    end = start
+    while end < len(lines) and lines[end].isprintable() and GATE_TEXT_START.match(lines[end]):
+        end += 1
+    return end
+
+
+def _setext_item_lines(lines: list[str], taken: set[int], after: int) -> set[int]:
+    """The lines of each list item that opens, whose text continues on at least one line and ends in an = underline,
+    each line GATE_QUIET: Claude Code's lexer reads the text as a setext heading, never raw (#3949)."""
+    found: set[int] = set()
+    for first, line in enumerate(lines):
+        item = GATE_ITEM.match(line)
+        if first <= after or not item or not line.isprintable() or not _opens(lines, first):
+            continue
+        underline = _text_run_end(lines, first + 1)
+        held = set(range(first, underline + 1))
+        if (
+            first + 1 < underline < len(lines)
+            and GATE_EQUALS.fullmatch(lines[underline])
+            and all(GATE_QUIET.fullmatch(text) for text in [line[item.end() :], *lines[first + 1 : underline]])
+            and not held & taken
+        ):
+            found |= held
+    return found
+
+
+def _empty_item_lines(lines: list[str], taken: set[int], after: int) -> set[int]:
+    """The lines after a run of list markers alone that opens, while each starts as GATE_TEXT_START allows: Claude
+    Code's lexer starts no list at a marker with no text after it, so it reads them as a paragraph's, never raw
+    (#3951)."""
+    found: set[int] = set()
+    for first, line in enumerate(lines):
+        if first <= after or not GATE_EMPTY_ITEM.fullmatch(line) or not _opens(lines, first):
+            continue
+        last = first
+        while last + 1 < len(lines) and GATE_EMPTY_ITEM.fullmatch(lines[last + 1]):
+            last += 1
+        end = _text_run_end(lines, last + 1)
+        if end > last + 1 and not set(range(first, end)) & taken:
+            found |= set(range(last + 1, end))
+    return found
+
+
+def _lone_tag_lines(lines: list[str], taken: set[int], after: int) -> set[int]:
+    """The lines of each block that starts at a lone tag (GATE_LONE_TAG) right after a heading (`_heading_before`) and
+    runs to the next line of spaces only, each printable and holding none of GATE_BLOCK_STOPS: Claude Code's lexer reads
+    them as an HTML block (#3950)."""
+    found: set[int] = set()
+    for start, line in enumerate(lines):
+        if not GATE_LONE_TAG.fullmatch(line) or not line.isprintable():
+            continue
+        heading = _heading_before(lines, start)
+        if heading <= after:
+            continue
+        end = next((index for index in range(start + 1, len(lines)) if not lines[index].strip(" ")), len(lines))
+        block = range(start, end)
+        if not set(range(heading, end)) & taken and all(
+            lines[index].isprintable() and not any(stop in lines[index] for stop in GATE_BLOCK_STOPS) for index in block
+        ):
+            found.update(block)
+    return found
+
+
+def _heading_before(lines: list[str], start: int) -> int:
+    """The index of the first line of the heading or thematic break that ends right before `start`, or -1: an ATX
+    heading, a thematic break that opens, or a one-line setext heading whose text opens, starts as GATE_TEXT_START
+    allows, and is GATE_QUIET, each line printable."""
+    if start == 0 or not lines[start - 1].isprintable():
+        return -1
+    before = lines[start - 1]
+    if GATE_ATX_HEADING.fullmatch(before) or (GATE_THEMATIC_BREAK.fullmatch(before) and _opens(lines, start - 1)):
+        return start - 1
+    title = start - 2
+    if (
+        title >= 0
+        and GATE_TITLE_UNDERLINE.fullmatch(before)
+        and lines[title].isprintable()
+        and GATE_TEXT_START.match(lines[title])
+        and GATE_QUIET.fullmatch(lines[title])
+        and _opens(lines, title)
+    ):
+        return title
+    return -1
+
+
+def _plain_spans(lines: list[str], gated: frozenset[int]) -> bool:
+    """Whether every gated line holds no backtick, or two single ones with no backslash, <, or [ that could change
+    how they pair, so each pair is the one code span the line holds."""
+    return all(
+        lines[index].count("`") == 0
+        or (lines[index].count("`") == 2 and "``" not in lines[index] and not any(c in lines[index] for c in "\\<["))
+        for index in gated
+    )
+
+
+def _unread_raw_imports(line: str, found: list[str], *, plain_spans: bool) -> list[str]:
+    """The paths only a raw reading of a gated line finds, beyond those `found` holds, to be named as unknown: each
+    but one whose @ stands inside the line's code span, which Claude Code's lexer reads as code, when the spans are
+    plain (`_plain_spans`)."""
+    extra = _added(found, _raw_imports(line))
+    unread: list[str] = []
+    ticks = [column for column, character in enumerate(line) if character == "`"]
+    for match in RAW_IMPORT.finditer(line):
+        path = _import_path(match.group(1))
+        if path is None or path not in extra:
+            continue
+        extra.remove(path)
+        if not (plain_spans and len(ticks) == 2 and ticks[0] < match.start(1) < ticks[1]):
+            unread.append(path)
+    return unread
 
 
 @dataclass

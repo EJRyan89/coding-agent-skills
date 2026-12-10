@@ -1,28 +1,84 @@
-"""audit-ai-config's CLAUDE.md import reader, held to recorded readings.
+"""audit-ai-config's CLAUDE.md import reader, held to recorded readings and to the one property its gates must keep.
 
-tests/fixtures/claude-imports/main-reading.json records what the reader returned, before any of #3978's gates, on a
-fixed corpus: the issue rows of #3949, #3950, and #3951, the inputs of both gap reviews of #3978, the rows of #3977
-and #3979, and documents chosen because they fire each gate or none. The reading without the gates must reproduce it
-exactly, so a change meant for the gated lines cannot move any other reading.
+The reader recognizes three forms in which Claude Code's lexer reads a line otherwise than its readings did before
+(#3949, #3950, #3951), and changes only the lines of those forms (`_gates`). This suite holds that from three sides:
+
+- tests/fixtures/claude-imports/main-reading.json records what the reader returned before the gates, on a fixed corpus:
+  the issue rows, the inputs of both gap reviews of #3978, the rows of #3977 and #3979, and documents chosen because
+  they fire each gate or none. The reading without the gates must reproduce it exactly.
+- claude-code-loads.json records, as data, what Claude Code loads for each of those documents, read offline with its
+  own lexer and its loader's front-matter split. Every path it loads that main named as loading or unknown, the gated
+  reading names as loading or unknown, and every such path main named anywhere, the gated reading names somewhere.
+- The generated tests state the property for any text: each line no gate recognizes reads exactly as without the
+  gates; a lone tag's block names inside HTML every path the reading without the gates gives it; and a recognized list
+  line loses only a path that stands inside its one plain code span. Each gate's form is built directly, whole or with
+  one named condition broken, and the gate is held to recognize every whole form and no broken one.
+
+Every generated test runs deterministically, as "Generated tests" in docs/dependency-updates.md says. The empty text
+is left out of them: its reading fails on its own, which #3981 tracks.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+import tempfile
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, configuration, given, settings
+from hypothesis import strategies as st
 from reader_table import REPOSITORY
 
 sys.path.insert(0, str(REPOSITORY / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
+from text_lines import text_lines
 
 sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
 
 import audit_ai_config
 
 FIXTURES = REPOSITORY / "tests" / "fixtures" / "claude-imports"
+LINE_ENDS = ("\n", "\r\n", "\r")
+
+# The budget: examples per test, with no deadline and no too_slow health check, which fail on wall-clock time, so a slow
+# leg is never a failure; derandomize and no database, so every run tries the same examples.
+GENERATED = settings(
+    derandomize=True,
+    database=None,
+    max_examples=300,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def hypothesis_storage() -> Iterator[None]:
+    """Hypothesis's own files in a temporary folder of this suite's, never a .hypothesis folder in the checkout."""
+    checkout = REPOSITORY / ".hypothesis"
+    before = hypothesis_files(checkout)
+    with tempfile.TemporaryDirectory(prefix="hypothesis-") as folder:
+        configuration.set_hypothesis_home_dir(folder)
+        try:
+            yield
+        finally:
+            configuration.set_hypothesis_home_dir(None)
+    assert hypothesis_files(checkout) == before, "a generated test wrote into .hypothesis in the checkout"
+
+
+def hypothesis_files(folder: Path) -> dict[str, tuple[int, int]] | None:
+    """Each file in a .hypothesis folder with its size and modification time, or None when there is none: a folder an
+    earlier run outside the runner left must stay as it was, as a missing one must stay missing."""
+    if not folder.exists():
+        return None
+    return {
+        path.relative_to(folder).as_posix(): (path.stat().st_size, path.stat().st_mtime_ns)
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
 
 
 def recorded(name: str) -> list[dict[str, object]]:
@@ -41,23 +97,323 @@ def reading(imports: audit_ai_config.ClaudeImports) -> dict[str, list[str]]:
     }
 
 
+def joined(by_line: list[audit_ai_config.ClaudeImports]) -> audit_ai_config.ClaudeImports:
+    """One reading of a file from its lines' readings, each list in line order."""
+    return audit_ai_config.ClaudeImports(
+        [path for line in by_line for path in line.loaded],
+        [path for line in by_line for path in line.in_html],
+        [path for line in by_line for path in line.in_unsure_code],
+        [path for line in by_line for path in line.in_unsure_markup],
+    )
+
+
+def every_path(imports: audit_ai_config.ClaudeImports) -> Counter[str]:
+    """Every path a reading names, wherever it names it, each as often as it is named."""
+    return Counter(imports.loaded + imports.in_html + imports.in_unsure_code + imports.in_unsure_markup)
+
+
+def ungated(text: str) -> audit_ai_config.ClaudeImports:
+    """The reading without the gates."""
+    return joined(audit_ai_config._claude_import_lines(text, gated=False)[0])
+
+
 MAIN_READING = recorded("main-reading.json")
+CLAUDE_CODE_LOADS = recorded("claude-code-loads.json")
+DOCUMENT_IDS = [f"document-{index}" for index in range(len(MAIN_READING))]
 
 
-@pytest.mark.parametrize("document", MAIN_READING, ids=[f"document-{index}" for index in range(len(MAIN_READING))])
+@pytest.mark.parametrize("document", MAIN_READING, ids=DOCUMENT_IDS)
 def test_the_reading_without_the_gates_is_main_s(document: dict[str, object]) -> None:
     """Each recorded document reads, without the gates, exactly as main read it."""
     text = document["text"]
     assert isinstance(text, str)
-    assert reading(audit_ai_config.read_claude_imports(text)) == document["reading"]
+    assert reading(ungated(text)) == document["reading"]
 
 
-def test_the_fixture_folder_holds_only_the_recorded_readings() -> None:
-    """The fixtures this suite reads are the only files in their folder, so none goes unread."""
-    assert sorted(path.name for path in FIXTURES.iterdir()) == ["main-reading.json"]
+@pytest.mark.parametrize(
+    ("main", "claude_code"), list(zip(MAIN_READING, CLAUDE_CODE_LOADS, strict=True)), ids=DOCUMENT_IDS
+)
+def test_the_gated_reading_names_every_path_claude_code_loads_that_main_named(
+    main: dict[str, object], claude_code: dict[str, object]
+) -> None:
+    """Every path Claude Code loads that main named as loading or unknown is named so still, never moved only into the
+    INFO, and every one main named anywhere is named somewhere."""
+    text, loads, before = main["text"], claude_code["loads"], main["reading"]
+    assert isinstance(text, str)
+    assert isinstance(loads, list)
+    assert isinstance(before, dict)
+    after = reading(audit_ai_config.read_claude_imports(text))
+    known = ("loaded", "in_unsure_code", "in_unsure_markup")
+    named_before = {path for field in before.values() for path in field}
+    named_after = {path for field in after.values() for path in field}
+    unknown_or_loading = [
+        path
+        for path in loads
+        if any(path in before[field] for field in known) and not any(path in after[field] for field in known)
+    ]
+    assert unknown_or_loading == []
+    assert [path for path in loads if path in named_before and path not in named_after] == []
 
 
-def test_the_fixture_documents_are_distinct() -> None:
-    """No document is recorded twice, so a reading cannot be held to two different records."""
+def test_the_fixtures_record_the_same_documents_once_each() -> None:
+    """Both fixtures record the same documents in the same order, none twice, and are the folder's only files."""
     texts = [document["text"] for document in MAIN_READING]
+    assert [document["text"] for document in CLAUDE_CODE_LOADS] == texts
     assert len(texts) == len(set(texts))
+    assert sorted(path.name for path in FIXTURES.iterdir()) == ["claude-code-loads.json", "main-reading.json"]
+
+
+def plain_span_line(line: str) -> bool:
+    """Whether a line holds no backtick, or two single ones with no backslash, <, or [ to pair them otherwise."""
+    ticks = line.count("`")
+    return ticks == 0 or (ticks == 2 and "``" not in line and not any(character in line for character in "\\<["))
+
+
+def in_span(line: str) -> Counter[str]:
+    """The paths a raw reading of a line finds whose @ stands between its only two backticks."""
+    ticks = [column for column, character in enumerate(line) if character == "`"]
+    if len(ticks) != 2:
+        return Counter()
+    return Counter(
+        path
+        for match in audit_ai_config.RAW_IMPORT.finditer(line)
+        if ticks[0] < match.start(1) < ticks[1] and (path := audit_ai_config._import_path(match.group(1)))
+    )
+
+
+def assert_the_gates_change_only_their_lines(text: str) -> audit_ai_config._Gates:
+    """The property, line by line, and the gates that recognized the text's forms."""
+    by_line, gates = audit_ai_config._claude_import_lines(text, gated=True)
+    without, none = audit_ai_config._claude_import_lines(text, gated=False)
+    assert none == audit_ai_config._Gates()
+    assert audit_ai_config.read_claude_imports(text) == joined(by_line)
+    assert len(by_line) == len(without)
+    lines = text_lines(text)
+    plain = all(plain_span_line(lines[index]) for index in gates.not_raw)
+    for index, (gated, before) in enumerate(zip(by_line, without, strict=True)):
+        if index in gates.in_block:
+            assert (gated.loaded, gated.in_unsure_code, gated.in_unsure_markup) == ([], [], [])
+            assert every_path(before) - Counter(gated.in_html) == Counter()
+        elif index in gates.not_raw:
+            lost = every_path(before) - every_path(gated)
+            assert every_path(gated) - every_path(before) == Counter()
+            assert lost - in_span(lines[index]) == Counter()
+            assert plain or not lost
+        else:
+            assert gated == before
+    return gates
+
+
+# Text a recognized line may hold: words, imports, and code spans holding them, each starting as GATE_TEXT_START allows
+# and holding nothing GATE_QUIET refuses, so a line of them joined by single spaces is quiet.
+WORDS = ("Use", "see", "run", "a", "(note)", '"q"', "'q'", "@x.md", "@y.md", "`cat @x.md`", "`b`", "here")
+TEXT_LINES = st.lists(st.sampled_from(WORDS), min_size=1, max_size=4).map(" ".join)
+LIST_MARKERS = st.sampled_from(("-", "*", "+", "1.", "2)", "999999999."))
+# What may stand around a form, a blank line apart: front matter first, a block that ends before the blank line, and a
+# block after.
+FRONT_MATTERS = ("", "---\nk: v\n---", "---\nnote: @f.md\n---", "﻿---\nk: v\n---")
+BLOCKS_BEFORE = (
+    "",
+    "Intro @i.md",
+    "# Heading",
+    "```\ncode @c.md\n```",
+    "<!-- note @n.md -->",
+    "<div>\n@d.md\n</div>",
+    "> quote @q.md",
+    "- a\n- b @b.md",
+    "    indented @k.md",
+)
+BLOCKS_AFTER = ("", "Outro @o.md", "- c @c.md", "# End")
+SETTINGS = st.tuples(
+    st.sampled_from(FRONT_MATTERS),
+    st.sampled_from(BLOCKS_BEFORE),
+    st.sampled_from(BLOCKS_AFTER),
+    st.sampled_from(LINE_ENDS),
+    st.booleans(),
+)
+
+
+def placed(form: list[str], setting: tuple[str, str, str, str, bool]) -> tuple[str, int]:
+    """A file holding a form's lines between the blocks a setting draws, each a blank line apart, its lines ended as
+    the setting draws, and the index of the form's first line."""
+    front_matter, before, after, end, ends_last = setting
+    lines = [line for part in (front_matter, before) if part for line in [*part.split("\n"), ""]]
+    first = len(lines)
+    lines += form
+    if after:
+        lines += ["", *after.split("\n")]
+    return end.join(lines) + (end if ends_last else ""), first
+
+
+@st.composite
+def setext_items(draw: st.DrawFn) -> tuple[list[str], int, str]:
+    """An item whose text runs on and ends in an = underline (#3949), whole or with one condition broken, the index in
+    it of the first line the gate recognizes, and the condition broken."""
+    lines = [f"{draw(LIST_MARKERS)} {draw(TEXT_LINES)}", *draw(st.lists(TEXT_LINES, min_size=1, max_size=3))]
+    underline = "=" * draw(st.integers(1, 4)) + " " * draw(st.integers(0, 2))
+    broken = draw(st.sampled_from(("", "indented", "tab", "unquiet", "no continuation", "dash underline")))
+    if broken == "indented":
+        lines[0] = "  " + lines[0]
+    elif broken == "tab":
+        lines[-1] += "\tx"
+    elif broken == "unquiet":
+        lines[-1] += draw(st.sampled_from((" #", " ~", " *", " =", " <", " >", " |", " --", " __", "  x")))
+    elif broken == "no continuation":
+        lines = lines[:1]
+    elif broken == "dash underline":
+        underline = "---"
+    return [*lines, underline], 0, broken
+
+
+@st.composite
+def empty_item_runs(draw: st.DrawFn) -> tuple[list[str], int, str]:
+    """A run of list markers alone and the lines after it (#3951), whole or with one condition broken, the index in it
+    of the first line the gate recognizes, and the condition broken."""
+    markers = [draw(LIST_MARKERS) + draw(st.sampled_from(("", " ", "\t"))) for _ in range(draw(st.integers(1, 3)))]
+    text = draw(st.lists(TEXT_LINES, min_size=1, max_size=3))
+    broken = draw(st.sampled_from(("", "indented", "tab", "digit start")))
+    if broken == "indented":
+        markers[0] = " " + markers[0]
+    elif broken == "tab":
+        text[0] += "\tx"
+    elif broken == "digit start":
+        text[0] = "7 " + text[0]
+    return [*markers, *text], len(markers), broken
+
+
+@st.composite
+def lone_tag_blocks(draw: st.DrawFn) -> tuple[list[str], int, str]:
+    """A heading, a lone tag after it, and the lines of the block it starts (#3950), whole or with one condition
+    broken, the index in it of the tag's line, and the condition broken."""
+    heading = draw(st.sampled_from(("# T", "## Title", "***", "---", "___", "Title\n===", "Title\n---"))).split("\n")
+    name = draw(st.sampled_from(("span", "img", "x-y", "x_y", "SPAN", "a")))
+    tag = draw(
+        st.sampled_from(
+            (
+                f"<{name}>",
+                f"</{name}>",
+                f"<{name}/>",
+                f'<{name} src="logo.png">',
+                f"<{name} a='b' c=d e>",
+                f"<{name} />",
+            )
+        )
+    )
+    held = draw(st.lists(TEXT_LINES, max_size=3))
+    broken = draw(st.sampled_from(("", "no heading", "raw name", "bad attribute", "tab", "fence", "comment")))
+    if broken == "no heading":
+        heading = ["Text"]
+    elif broken == "raw name":
+        tag = draw(st.sampled_from(("</pre>", "</script>", "</style>", "</textarea>", "</prefix>", "<prefix>")))
+    elif broken == "bad attribute":
+        tag = draw(st.sampled_from(('<img src="a"alt="b">', "<span =x>", '<a href="x" / >', "<img alt='it's'>")))
+    elif broken == "tab":
+        held.append("see\t@t.md")
+    elif broken == "fence":
+        held.append("```")
+    elif broken == "comment":
+        held.append("<!-- c -->")
+    return [*heading, tag, *held], len(heading), broken
+
+
+def assert_recognized_exactly_when_whole(form: tuple[list[str], int, str], text: str, first: int, kind: str) -> None:
+    """A whole form's lines from the gated one on are all the gate's, and no line of a broken form is any gate's."""
+    lines, gated_from, broken = form
+    held = set(range(first + gated_from, first + len(lines)))
+    gates = assert_the_gates_change_only_their_lines(text)
+    if broken:
+        assert held.isdisjoint(gates.not_raw | gates.in_block), broken
+    else:
+        assert held <= getattr(gates, kind)
+
+
+# How many whole forms of each gate a run builds at least: each condition is broken in an equal share of examples, so
+# this is a floor below the budget's share, and a strategy that stopped building whole forms fails the test.
+WHOLE_FORMS = 30
+
+
+def assert_each_gate_holds(forms: st.SearchStrategy[tuple[list[str], int, str]], kind: str) -> None:
+    """Run the gate's property over its generated forms, and hold that whole forms were among them."""
+    whole: list[str] = []
+
+    @GENERATED
+    @given(form=forms, setting=SETTINGS)
+    def holds(form: tuple[list[str], int, str], setting: tuple[str, str, str, str, bool]) -> None:
+        text, first = placed(form[0], setting)
+        assert_recognized_exactly_when_whole(form, text, first, kind)
+        if not form[2]:
+            whole.append(text)
+
+    holds()
+    assert len(set(whole)) >= WHOLE_FORMS
+
+
+def test_an_item_under_a_setext_underline_is_recognized_exactly_when_whole() -> None:
+    assert_each_gate_holds(setext_items(), "not_raw")
+
+
+def test_the_lines_after_empty_items_are_recognized_exactly_when_whole() -> None:
+    assert_each_gate_holds(empty_item_runs(), "not_raw")
+
+
+def test_a_lone_tag_s_block_is_recognized_exactly_when_whole() -> None:
+    assert_each_gate_holds(lone_tag_blocks(), "in_block")
+
+
+# Lines of every kind the lexers read differently near the gates, and short runs of the characters that decide it.
+LINES = st.one_of(
+    st.sampled_from(
+        (
+            "",
+            " ",
+            "\t",
+            "- item",
+            "* item @a.md",
+            "1. Use `cat @x.md` here",
+            "-",
+            "- ",
+            "-\t",
+            "2)",
+            "Use `cat @x.md` here",
+            "see @y.md",
+            "`a` and `b` @w.md",
+            "[c](d) @e.md",
+            "Title #",
+            "# T",
+            "## T @h.md",
+            "***",
+            "---",
+            "___",
+            "===",
+            "= ",
+            "<span>",
+            "</span>",
+            '<img src="a">',
+            "</pre>",
+            "<pre>",
+            "<!-- c @c.md -->",
+            "<!--",
+            "-->",
+            "```",
+            "~~~",
+            "> quote @q.md",
+            ">@x.md",
+            "    code @k.md",
+            "\tsee @t.md",
+            "Text",
+        )
+    ),
+    st.text(alphabet="-*=#<>`@ abx.\t\\[", max_size=12),
+)
+
+
+@GENERATED
+@given(
+    lines=st.lists(LINES, min_size=1, max_size=8),
+    end=st.sampled_from(LINE_ENDS),
+    ends_last=st.booleans(),
+)
+def test_every_line_no_gate_recognizes_reads_as_without_the_gates(lines: list[str], end: str, ends_last: bool) -> None:
+    text = end.join(lines) + (end if ends_last else "")
+    if text:
+        assert_the_gates_change_only_their_lines(text)

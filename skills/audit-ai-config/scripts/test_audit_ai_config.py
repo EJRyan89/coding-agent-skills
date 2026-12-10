@@ -5920,11 +5920,12 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             }
         )
         # The broad reading audit-policy.md states, which names more than Claude Code loads: a blockquote's line a list
-        # item holds is read raw, the > dropped, and so is a line after a tab item's.
+        # item holds is read raw, the > dropped, and so is a line after an empty tab item that follows another item.
+        # After a run of empty items that opens, the line is read by its tokens (ClaudeImportGateTests).
         self._assert_imports(
             {
                 "- >@x.md`a`\n": (["x.md", "x.md`a`"], []),
-                "-\n-\t\nRun `cat @x.md` now\n": (["x.md`"], []),
+                "- a\n-\t\nRun `cat @x.md` now\n": (["x.md`"], []),
             }
         )
 
@@ -5946,9 +5947,10 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                 "`` ``\n>=\n2. Run `cat @x.md` now\n": (["x.md`"], []),
             }
         )
-        # The broad reading audit-policy.md states: an === at a line's start after a list item's line is no underline
-        # of it, so the line is read raw where Claude Code reads a heading.
-        self._assert_imports({"\n- a\nUse `cat @x.md` here\n===\n": (["x.md`"], [])})
+        # The broad reading audit-policy.md states: an === at a line's start after the line of an item that follows
+        # another item is no underline of it, so the line is read raw where Claude Code reads a heading. After an item
+        # that opens, in the form audit-policy.md gives, it is an underline (ClaudeImportGateTests).
+        self._assert_imports({"- a\n- item\nUse `cat @x.md` here\n===\n": (["x.md`"], [])})
 
     def test_a_line_of_equals_or_dashes_underlines_text_only_in_the_text_s_own_blockquotes(self) -> None:
         # A quoted line of -, =, or --- after a list item's line was read as its setext underline whenever it stood as
@@ -6406,10 +6408,25 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         )
 
     def test_an_html_block_the_audit_reads_wrongly_still_reports_each_import_it_holds(self) -> None:
-        # The stated limits, each way: a block CommonMark starts after a heading is read as text, so its import is
-        # named and checked as today; and a quote's HTML block is not ended where the quote ends, so the plain line
-        # after it is read as the block's and its import is named as inside HTML. Neither is passed over.
-        missed = "# Heading\n<span>\n@missed.md\n"
+        # The stated limits, each way: a block CommonMark starts after a break with no blank line before it is read as
+        # text, so its import is named and checked as today; and a quote's HTML block is not ended where the quote
+        # ends, so the plain line after it is read as the block's and its import is named as inside HTML. Neither is
+        # passed over. Right after a heading, the block is read as one (ClaudeImportGateTests).
+        recognized = "# Heading\n<span>\n@held.md\n"
+        self.assertEqual(
+            [
+                (
+                    "INFO",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Holds @held.md inside HTML other than a block-level comment, where the memory page does not say "
+                    "whether an import loads, so whether each loads is unknown and it was not examined; move it out "
+                    "of the HTML to import it, or into a code span to keep it literal",
+                )
+            ],
+            claude_code_rows({"CLAUDE.md": recognized}),
+        )
+        missed = "Text\n***\n<span>\n@missed.md\n"
         self.assertEqual(audit.ClaudeImports(["missed.md"], []), audit.read_claude_imports(missed))
         self.assertEqual(
             [
@@ -7493,6 +7510,221 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
 
 def skill_md(name: str, description: str = "Does a thing. Use it when asked.", extra: str = "", body: str = "") -> str:
     return f"---\nname: {name}\ndescription: {description}\n{extra}---\n\n{body}\n"
+
+
+LINE_ENDS = ("\n", "\r\n", "\r")
+
+
+def no_imports() -> audit.ClaudeImports:
+    """A reading that names no import."""
+    return audit.ClaudeImports([], [], [], [])
+
+
+def loads(*paths: str) -> audit.ClaudeImports:
+    """A reading that places each path as loading, and names nothing else."""
+    return audit.ClaudeImports(list(paths), [], [], [])
+
+
+def in_html(*paths: str) -> audit.ClaudeImports:
+    """A reading that names each path inside HTML, and nothing else."""
+    return audit.ClaudeImports([], list(paths), [], [])
+
+
+class ClaudeImportGateTests(unittest.TestCase):
+    """The forms in which Claude Code's lexer reads a CLAUDE.md line otherwise than main's readings (#3949, #3950,
+    #3951), each recognized only where both lexers read every line of the form alike, and every other form read as
+    main read it. Each row reads the same in each line-end form, but where front matter decides it."""
+
+    def assert_reads(self, rows: dict[str, audit.ClaudeImports]) -> None:
+        for text, expected in rows.items():
+            for end in LINE_ENDS:
+                with self.subTest(text=text, end=end):
+                    self.assertEqual(expected, audit.read_claude_imports(text.replace("\n", end)))
+
+    def test_the_issue_rows_read_as_claude_code_reads_them(self) -> None:
+        self.assert_reads(
+            {
+                # #3949: the === under an item's lazy line makes the line a heading, read by its tokens, never raw.
+                "- item\nUse `cat @x.md` here\n===\n": no_imports(),
+                "\n- a\nUse `cat @x.md` here\n===\n": no_imports(),
+                # #3950: a lone tag right after a heading or a break starts an HTML block.
+                '# Title\n<img src="logo.png">\n@AGENTS.md\n': in_html("AGENTS.md"),
+                "---\n<span>\n@x.md\n": in_html("x.md"),
+                "# Heading\n<span>\n@missed.md\n": in_html("missed.md"),
+                # #3951: a marker with no text after it starts no list, so the next line is a paragraph's.
+                "- \nRun `cat @x.md` now\n": no_imports(),
+                "-\n-\t\nRun `cat @x.md` now\n": no_imports(),
+            }
+        )
+
+    def test_an_item_under_a_setext_underline_is_read_by_its_tokens_after_each_marker(self) -> None:
+        self.assert_reads(
+            {
+                f"{marker} item\nUse `cat @x.md` here\n===\n": no_imports()
+                for marker in ("-", "*", "+", "1.", "2)", "999999999.")
+            }
+            | {
+                # An import outside the code span is still read, and one in the item's own span is not.
+                "- `cat @a.md` item\nsee @b.md\n= \n": loads("b.md"),
+            }
+        )
+
+    def test_a_lone_tag_after_each_kind_of_heading_starts_a_block(self) -> None:
+        self.assert_reads(
+            {f"# T\n{tag}\n@x.md\n": in_html("x.md") for tag in ("<span>", "<br/>", "</span>", "<x_y a=1>")}
+            | {
+                f"# T\n{tag}\n@x.md\n": in_html("x.md")
+                for tag in (
+                    '<img src="logo.png">',
+                    '<img src="logo.png" alt="Logo">',
+                    "<a href='x' title=y data-x>",
+                    '<SPAN CLASS="a" />',
+                )
+            }
+            | {f"{heading}\n<span>\n@x.md\n": in_html("x.md") for heading in ("## T", "***", "___", "Title\n===")}
+            | {
+                'Title\n---\n<img src="logo.png">\n@AGENTS.md\n': in_html("AGENTS.md"),
+                # The block runs to the next blank line, and the lines past it are read as before.
+                "Text\n\n***\n<span>\nsee @x.md\nand @y.md\n\n@z.md\n": audit.ClaudeImports(
+                    ["z.md"], ["x.md", "y.md"], [], []
+                ),
+                # A path after a blockquote marker the block holds is named with the block's.
+                "# T\n<span>\n>@x.md\n": in_html("x.md"),
+            }
+        )
+
+    def test_the_lines_after_a_run_of_empty_items_are_read_by_their_tokens(self) -> None:
+        self.assert_reads({"1.\n2)\t\n+\nRun `cat @x.md` now\nthen @y.md\n": loads("y.md")})
+
+    def test_an_item_outside_the_setext_form_is_read_raw_as_before(self) -> None:
+        # Each breaks one condition of the form, so the item's text is read raw, as main reads it.
+        breaks = [
+            "Text\n- item\nUse `cat @x.md` here\n===\n",
+            "  - item\nUse `cat @x.md` here\n===\n",
+            "- item\nUse `cat\t@x.md` here\n===\n",
+            "- `cat @x.md` item\n===\n",
+            "- item\nUse `cat @x.md` here\n===\t\n",
+            "- item\nUse `cat @x.md` here\n---\n",
+        ]
+        breaks += [
+            f"- item\nUse `cat @x.md` {stop} here\n===\n" for stop in ("#", "~", "*", "=", "<", ">", "|", "--", "__")
+        ]
+        breaks.append("- item\nUse `cat @x.md`  here\n===\n")
+        self.assert_reads(dict.fromkeys(breaks, loads("x.md`")))
+
+    def test_a_line_after_an_empty_item_outside_the_form_is_read_as_before(self) -> None:
+        self.assert_reads(
+            {
+                "- a\n- \nRun `cat @x.md` now\n": loads("x.md`"),
+                " - \nRun `cat @x.md` now\n": loads("x.md`"),
+                "- \n7 runs `cat @x.md` now\n": loads("x.md`"),
+                "- \nRun\t`cat @x.md` now\n": loads("x.md`"),
+                "Text\n- \nRun `cat @x.md` now\n": no_imports(),
+            }
+        )
+
+    def test_a_lone_tag_outside_the_form_is_read_as_before(self) -> None:
+        self.assert_reads(
+            {
+                "Text\n***\n<span>\n@x.md\n": loads("x.md"),
+                "Text\n<span>\n@x.md\n": loads("x.md"),
+                "  # T\n<span>\n@x.md\n": loads("x.md"),
+                "Two\nlines\n===\n<span>\n@x.md\n": loads("x.md"),
+                "Title #\n===\n<span>\n@x.md\n": loads("x.md"),
+                "# T\n<span>\n<!-- c -->\n@x.md\n": loads("x.md"),
+                "# T\n<span>\n@x.md\tsee\n": loads("x.md"),
+                "# T\n<span>\n@x.md\n\t\n@y.md\n": loads("x.md", "y.md"),
+                "# T\n<span>\n```\n@x.md\n": no_imports(),
+                "<!-- c -->\n<span>\n@x.md\n": loads("x.md"),
+            }
+        )
+
+    def test_a_tag_claude_code_does_not_read_as_one_starts_no_block(self) -> None:
+        tags = ['<img src="a"alt="b">', '<a href="x" / >', "<img alt='it's'>", "<span =x>"]
+        self.assert_reads(
+            {f"# T\n{tag}\n{line}\n": loads("x.md") for tag in tags for line in ("@x.md", ">@x.md")}
+            | {"# T\n<span @x.md>\n@y.md\n": loads("x.md>", "y.md")}
+        )
+
+    def test_a_raw_text_element_s_name_starts_no_block_after_a_heading(self) -> None:
+        # Claude Code's lexer starts no block at a tag whose name begins with pre, script, style, or textarea; an
+        # opening <pre>, <script>, <style>, or <textarea> starts the block that runs to its closing tag, as before.
+        self.assert_reads(
+            {
+                f"{heading}\n{tag}\n@x.md\n": loads("x.md")
+                for heading in ("# T", "***", "Title\n===", "Title\n---")
+                for tag in (
+                    "</pre>",
+                    "</script>",
+                    "</style>",
+                    "</textarea>",
+                    "</PRE>",
+                    "</prefix>",
+                    "<prefix>",
+                    "<scripts>",
+                )
+            }
+            | {f"# T\n{tag}\n@x.md\n": in_html("x.md") for tag in ("<pre>", "<style>")}
+        )
+
+    def test_no_form_is_recognized_on_or_before_the_line_front_matter_ends(self) -> None:
+        # Claude Code's loader takes front matter off before it lexes, so a form it ends inside is not one, and its
+        # split needs a line feed, so a file of lone carriage returns keeps its first ---.
+        rows = {
+            "---\n- item\nUse `cat --- @x.md` here\n===\n": (loads("x.md`"), loads("x.md`")),
+            "---\n\n- \nRun `cat --- @x.md` now\n": (loads("x.md`"), no_imports()),
+            "---\n\n-\t\nRun `git log --- @x.md` now\n": (loads("x.md`"), no_imports()),
+            '---\n\n# T\n<img src="logo.png">\n---\n>@x.md\n': (loads("x.md"), in_html("x.md")),
+            "---\n\n***\n<span>\n---\n@x.md\n": (loads("x.md"), in_html("x.md")),
+            "---\n<span>\n---\n@x.md\n": (loads("x.md"), in_html("x.md")),
+            # Past where it ends, each form is recognized.
+            "﻿---\nk: v\n---\n\n- \nRun `cat @x.md` now\n": (no_imports(), no_imports()),
+        }
+        for text, (with_line_feeds, with_carriage_returns) in rows.items():
+            for end, expected in (("\n", with_line_feeds), ("\r\n", with_line_feeds), ("\r", with_carriage_returns)):
+                with self.subTest(text=text, end=end):
+                    self.assertEqual(expected, audit.read_claude_imports(text.replace("\n", end)))
+
+    def test_no_form_is_recognized_in_code_html_or_a_comment(self) -> None:
+        self.assert_reads(
+            {
+                "```\n- \nRun `cat @x.md` now\n": no_imports(),
+                "<pre>\n- item\nUse `cat @x.md` here\n===\n</pre>\n": in_html("x.md`"),
+                "<!--\n# T\n<span>\n@x.md\n-->\n": no_imports(),
+                "<!-- c -->\n- \nRun `cat @x.md` now\n": loads("x.md`"),
+            }
+        )
+
+    def test_adjoining_forms_are_each_recognized(self) -> None:
+        self.assert_reads(
+            {
+                "- \nRun `cat @x.md` now\n\n- item\nUse `cat @y.md` here\n===\n": no_imports(),
+                "# T\n<span>\n@x.md\n\n- \nRun `cat @y.md` now\n": in_html("x.md"),
+            }
+        )
+
+    def test_a_path_only_the_raw_reading_finds_is_left_out_only_inside_a_plain_code_span(self) -> None:
+        unknown = audit.ClaudeImports([], [], [], ["x.md`"])
+        self.assert_reads(
+            {
+                "- \nRun @x.md now\n": loads("x.md"),
+                "- \nRun `cat` @x.md now\n": loads("x.md"),
+                "- \nRun `cat @x.md` now\nsee [c\n": no_imports(),
+                # Where a span's pairing could differ, the path is named as unknown.
+                "- \nRun `cat @x.md` now \\ ok\n": unknown,
+                "- \nRun `cat @x.md` now <b\n": unknown,
+                "- \nRun `cat @x.md` now [b\n": unknown,
+                "- \nRun `a` and `cat @x.md` now\n": unknown,
+                "- \nRun ``cat @x.md`` now\n": audit.ClaudeImports([], [], [], ["x.md``"]),
+                # Any recognized line in the file that could pair otherwise decides for every one.
+                "- \nRun `cat @x.md` now\nsee `b` [c\n": unknown,
+                "- item\nUse `cat @x.md` here\n===\n\n- \nRun `a` and `b` @y.md\n": audit.ClaudeImports(
+                    ["y.md"], [], [], ["x.md`"]
+                ),
+                # The token readings, which no gate changes, still place a path a span across lines may hold.
+                "- \nRun `cat\nnow @x.md` here\n": loads("x.md`"),
+            }
+        )
 
 
 def runtime_rows(files: dict[str, str | bytes], checks: tuple[str, ...]) -> list[tuple[str, str, str | None, str]]:
