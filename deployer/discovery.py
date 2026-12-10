@@ -184,14 +184,23 @@ def _start(
 def _hold(
     held: contextlib.ExitStack, tree: ProcessTree, process: subprocess.Popen[str], stdin: IO[str], stdout: IO[str]
 ) -> None:
-    """Hold the started program in `tree` until `held` closes; one that cannot be held is ended."""
+    """Hold the started program in `tree` until `held` closes; one that cannot be held is ended, and its pipes closed,
+    as they are when anything else, such as a Ctrl-C, leaves the tree before it holds the program."""
     try:
         held.enter_context(tree.hold(process))
     except OSError as exc:
-        for pipe in (stdin, stdout):
-            with contextlib.suppress(OSError):
-                pipe.close()
+        _close_pipes(stdin, stdout)
         raise ListingError(f"cannot end what it starts: {exc}") from exc
+    except BaseException:
+        _close_pipes(stdin, stdout)
+        raise
+
+
+def _close_pipes(stdin: IO[str], stdout: IO[str]) -> None:
+    """Close the pipes of a program that will not be talked to."""
+    for pipe in (stdin, stdout):
+        with contextlib.suppress(OSError):
+            pipe.close()
 
 
 def _read_lines(stdout: IO[str], lines: queue.Queue[str | None]) -> None:

@@ -13,7 +13,8 @@ so a Ctrl-C at the console reaches its caller alone. Neither is set unless asked
 
 A command still running that cannot join, or that cannot be let run once it has, is killed and refused with
 `JobRefused`, never run without the job: its caller relies on ending everything it starts. One already gone when it
-would join has nothing left to hold.
+would join has nothing left to hold. Anything else that leaves before the command is let run, such as a Ctrl-C at the
+console, kills the command and ends its job too, and leaves as it came, so nothing is left suspended or held.
 
 A command is let run from a snapshot of its own threads, never of the machine's, so its start costs no more on a busy
 machine. The suites run on the platforms "Tested platforms" in docs/installation.md lists; under a Python whose thread
@@ -29,9 +30,10 @@ another reason, such as access denied, is waited for until the job no longer lis
 
 A `GroupTree` starts the command as the leader of a new session, so the command and every process it starts that does
 not leave the group share one process group, which the command cannot fail to join: it leads the group before it
-runs. Leaving `hold` kills the group and returns once no process of it is running but the ones that have ended and
-wait only to be reaped, up to KILL_WAIT_SECONDS, or with `TreeNotEnded` saying they may still run. Unlike a job, the
-group does not outlive this process: a process killed outright leaves its group running.
+runs; anything that leaves `hold` before the command is held, such as a Ctrl-C, kills it and its group first. Leaving
+`hold` kills the group and returns once no process of it is running but the ones that have ended and wait only to be
+reaped, up to KILL_WAIT_SECONDS, or with `TreeNotEnded` saying they may still run. Unlike a job, the group does not
+outlive this process: a process killed outright leaves its group running.
 """
 
 from __future__ import annotations
@@ -191,26 +193,39 @@ class JobTree:
 
     @contextmanager
     def hold(self, process: subprocess.Popen[Any]) -> Iterator[None]:
-        try:
-            job: int | None = job_holding(process.pid, self.memory_limit)
-        except OSError as exc:
-            if process.poll() is None:
-                _kill(process)
-                raise JobRefused(f"it could not join a Windows job object: {exc}") from exc
-            job = None
-        if job is not None:
-            try:
-                resume(process.pid)
-            except OSError as exc:
-                if process.poll() is None:
-                    _kill(process)
-                    _end_job(job)
-                    raise JobRefused(f"it could not be resumed in its Windows job object: {exc}") from exc
+        job = self._joined(process)
         try:
             yield
         finally:
             if job is not None:
                 _end_job(job)
+
+    def _joined(self, process: subprocess.Popen[Any]) -> int | None:
+        """Join the command, started suspended, to a new job and let it run: the job, or None for a command gone before
+        it could join. A failure while the command still runs kills it, ends its job if one was made, and raises
+        `JobRefused`; anything else raised meanwhile, such as a Ctrl-C, kills it and ends its job too, and leaves as it
+        came."""
+        try:
+            job = job_holding(process.pid, self.memory_limit)
+        except OSError as exc:
+            if process.poll() is not None:
+                return None
+            _kill(process)
+            raise JobRefused(f"it could not join a Windows job object: {exc}") from exc
+        except BaseException:
+            _kill(process)
+            raise
+        try:
+            resume(process.pid)
+        except OSError as exc:
+            if process.poll() is not None:
+                return job
+            _kill_in_job(process, job)
+            raise JobRefused(f"it could not be resumed in its Windows job object: {exc}") from exc
+        except BaseException:
+            _kill_in_job(process, job)
+            raise
+        return job
 
 
 def _kill(process: subprocess.Popen[Any]) -> None:
@@ -219,6 +234,15 @@ def _kill(process: subprocess.Popen[Any]) -> None:
     process.kill()
     with suppress(subprocess.TimeoutExpired):
         process.wait(timeout=KILL_WAIT_SECONDS)
+
+
+def _kill_in_job(process: subprocess.Popen[Any], job: int) -> None:
+    """Kill a command that may not run and end the job it joined, even when the kill is interrupted, since ending the
+    job ends the command too."""
+    try:
+        _kill(process)
+    finally:
+        _end_job(job)
 
 
 @functools.cache
@@ -444,7 +468,8 @@ def job_holding(pid: int, memory_limit: int | None = None) -> int:
             raise _failed("OpenProcess")
         if not kernel32.AssignProcessToJobObject(job, process):
             raise _failed("AssignProcessToJobObject")
-    except OSError:
+    except BaseException:
+        # Whatever leaves before the job is returned, a Ctrl-C included, closes it, which ends the process if it joined.
         kernel32.CloseHandle(job)
         raise
     finally:
@@ -561,6 +586,14 @@ class GroupTree:
             leads = os.getpgid(process.pid) == process.pid  # type: ignore[attr-defined, unused-ignore]  # Unix only
         except ProcessLookupError:
             leads = True  # already reaped, so nothing of it is left to hold but what end_group finds
+        except BaseException:
+            # Anything else, a Ctrl-C included, leaves a command that already runs: it is killed, with what its group
+            # holds, before the exception leaves.
+            try:
+                _kill(process)
+            finally:
+                end_group(process.pid)
+            raise
         if not leads and process.poll() is None:
             _kill(process)
             raise JobRefused("it was not started as the leader of a process group of its own")
