@@ -6274,6 +6274,11 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             audit.ClaudeImports(["continued.md"], []), audit.read_claude_imports("Text\n<span>\n@continued.md\n")
         )
 
+    def test_an_empty_claude_md_has_no_imports_and_draws_no_finding(self) -> None:
+        # Its reading once raised IndexError, which stopped the audit (#3981).
+        self.assertEqual(audit.ClaudeImports([], [], [], []), audit.read_claude_imports(""))
+        self.assertEqual([], claude_code_rows({"CLAUDE.md": ""}))
+
     def test_each_import_inside_html_is_named_in_one_line(self) -> None:
         self.assertEqual(
             [

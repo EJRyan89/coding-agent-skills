@@ -4248,6 +4248,9 @@ def _claude_import_lines(text: str, *, gated: bool) -> tuple[list[ClaudeImports]
     only the raw reading finds there is left out where it stands in a code span `_plain_spans` allows, and named as
     unknown otherwise."""
     lines = text_lines(text)
+    # An empty text has no line, though splitting it gives one empty string (#3981).
+    if not lines:
+        return [], _Gates()
     joined = "\n".join(lines)
     comments = hidden_spans(joined)
     code, html, block_comments, inline_comments = _html_and_code(lines, comments)

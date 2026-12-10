@@ -15,7 +15,7 @@ The reader recognizes three forms in which Claude Code's lexer reads a line othe
   one named condition broken, and the gate is held to recognize every whole form and no broken one.
 
 Every generated test runs deterministically, as "Generated tests" in docs/dependency-updates.md says. The empty text
-is left out of them: its reading fails on its own, which #3981 tracks.
+is always among the examples, since its reading once raised (#3981).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, configuration, given, settings
+from hypothesis import HealthCheck, configuration, example, given, settings
 from hypothesis import strategies as st
 from reader_table import REPOSITORY
 
@@ -413,7 +413,7 @@ LINES = st.one_of(
     end=st.sampled_from(LINE_ENDS),
     ends_last=st.booleans(),
 )
+@example(lines=[""], end="\n", ends_last=False)
 def test_every_line_no_gate_recognizes_reads_as_without_the_gates(lines: list[str], end: str, ends_last: bool) -> None:
     text = end.join(lines) + (end if ends_last else "")
-    if text:
-        assert_the_gates_change_only_their_lines(text)
+    assert_the_gates_change_only_their_lines(text)
