@@ -3,10 +3,16 @@
 Each test reads files of skills other than audit-skill, which it neither imports nor names, so they sit in a suite of
 their own: tests/validation/job_selection.py's CHANGE_REACHES selects this suite for a change to any skill's files, its
 metadata, an agent, or a runtime prompt sample, without running the whole of test_skill_inventory.py for each one.
+
+The check of every skill runs `scan` without its status lines, which write no subagent, model, or runtime candidate
+and read every script of ejryan89-skill-core again for each skill, most of what the whole scan of a skill costs;
+test_status_lines_write_no_subagent_model_or_runtime_candidate holds that they write none, and the scan of review-prs
+below runs them whole.
 """
 
 from __future__ import annotations
 
+import ast
 import io
 import json
 import sys
@@ -38,6 +44,8 @@ SUBAGENT_CANDIDATES = (
     "RUNTIME_UNDECLARED",
     "RUNTIME_UNREADABLE",
 )
+# The top-level functions and classes of skill_inventory.py that write a line starting with one of SUBAGENT_CANDIDATES.
+CANDIDATE_WRITERS = {"agent_lines", "setting_lines", "runtime_lines"}
 
 
 def run(*arguments: str) -> tuple[int, list[str], str]:
@@ -59,8 +67,73 @@ def test_this_source_ships_and_keeps_skills() -> None:
     assert any(folder.parent == REPOSITORY_ROOT / "skills" for folder in SKILL_FOLDERS)
 
 
+def definitions(module: ast.Module) -> dict[str, ast.FunctionDef | ast.ClassDef]:
+    """The functions and classes `module` defines at its top level, by name."""
+    return {node.name: node for node in module.body if isinstance(node, ast.FunctionDef | ast.ClassDef)}
+
+
+def candidate_writers(module: ast.Module) -> set[str]:
+    """The top-level functions and classes of `module` holding a string, or an f-string's leading text, that is one
+    of SUBAGENT_CANDIDATES alone or followed by a space, as a line the code writes starts."""
+    found = set()
+    for name, definition in definitions(module).items():
+        for node in ast.walk(definition):
+            text = node.values[0] if isinstance(node, ast.JoinedStr) and node.values else node
+            if not isinstance(text, ast.Constant) or not isinstance(text.value, str):
+                continue
+            if any(text.value == word or text.value.startswith(f"{word} ") for word in SUBAGENT_CANDIDATES):
+                found.add(name)
+    return found
+
+
+def reached_definitions(module: ast.Module, start: str) -> set[str]:
+    """The top-level functions and classes of `module` that `start` names, or that one it names names, in turn: what
+    a call from `start` can reach by name. A name a definition binds itself, as a parameter or by assigning it, is its
+    own variable rather than the module's function or class of that name."""
+    found = definitions(module)
+    reached, pending = set(), [start]
+    while pending:
+        name = pending.pop()
+        if name in reached:
+            continue
+        reached.add(name)
+        nodes = list(ast.walk(found[name]))
+        bound = {node.arg for node in nodes if isinstance(node, ast.arg)}
+        bound |= {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+        pending += [
+            node.id for node in nodes if isinstance(node, ast.Name) and node.id in found and node.id not in bound
+        ]
+    return reached
+
+
+def test_candidate_writers_finds_a_written_candidate_and_what_a_definition_reaches() -> None:
+    module = ast.parse(
+        "def a():\n    return [f'AGENT_UNDEFINED {x}']\n"
+        "def b():\n    return ['RUNTIME_UNDECLARED']\n"
+        "def c():\n    return ['RUNTIME_UNDECLARED_LATER', 'NOT AGENT_UNDEFINED', f'{x} PINNED_SUBAGENT']\n"
+        "def d():\n    return c() + e + G().h()\n"
+        "def e():\n    return a\n"
+        "def f(a):\n    b = 1\n    return a + b\n"
+        "class G:\n    def h(self):\n        return 'UNGUARDED_SUBAGENT x'\n"
+        "CHECKS = ['PINNED_SUBAGENT']\n"
+    )
+    assert candidate_writers(module) == {"a", "b", "G"}
+    assert reached_definitions(module, "d") == {"a", "c", "d", "e", "G"}
+    assert reached_definitions(module, "f") == {"f"}
+
+
+def test_status_lines_write_no_subagent_model_or_runtime_candidate() -> None:
+    """The check of every skill below leaves out the status lines, so they must write no candidate it looks for."""
+    module = ast.parse(Path(skill_inventory.__file__).read_text(encoding="utf-8"))
+    assert candidate_writers(module) == CANDIDATE_WRITERS
+    assert reached_definitions(module, "status_lines").isdisjoint(CANDIDATE_WRITERS)
+
+
 @pytest.mark.parametrize("folder", SKILL_FOLDERS, ids=lambda folder: folder.relative_to(REPOSITORY_ROOT).as_posix())
-def test_no_skill_this_source_ships_or_keeps_yields_a_subagent_model_or_runtime_candidate(folder: Path) -> None:
+def test_no_skill_this_source_ships_or_keeps_yields_a_subagent_model_or_runtime_candidate(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(skill_inventory, "status_lines", lambda _: [])
     found = []
     for command, target in (("scan", folder), ("tools", folder / "SKILL.md")):
         code, printed, _ = run(command, str(target))
