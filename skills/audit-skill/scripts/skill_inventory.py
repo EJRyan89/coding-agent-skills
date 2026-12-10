@@ -6242,17 +6242,26 @@ def data_settings(folders: list[Path]) -> list[tuple[str, Path, int, str]]:
 
 
 def markdown_settings(path: Path, text: str) -> list[tuple[str, Path, int, str]]:
-    """The model and effort a Markdown file's frontmatter sets, such as a reviewer profile's."""
-    lines = text_lines(text)
+    """The model and effort a Markdown file's frontmatter sets, such as a reviewer profile's, each at the line the
+    frontmatter reader reads its key from: the frontmatter line its KEY pattern reads that key on, blanks before the
+    colon included, never a body line."""
     try:
-        found = frontmatter.split(lines)
-        document = frontmatter.Frontmatter(found[0] if found else [])
+        found = frontmatter.split(text_lines(text))
+        block = found[0] if found else []
+        document = frontmatter.Frontmatter(block)
         values = {key: document.string(key) for key in ("model", "effort") if key in document}
     except frontmatter.FrontmatterError:
         return []
+    # The reader refuses a key read twice, so each key read is on one line of the block, which the opening `---` is
+    # line 1 before.
+    numbers = {
+        match.group(1): index + 2
+        for index, line in enumerate(block)
+        if (match := frontmatter.KEY.match(line.rstrip("\r"))) is not None
+    }
     settings = []
     for key, value in values.items():
-        number = next((index + 1 for index, line in enumerate(lines) if line.startswith(f"{key}:")), 1)
+        number = numbers[key]
         if (kind := setting_kind(key, value)) is not None and value is not None:
             settings.append((kind, path, number, value))
     return settings

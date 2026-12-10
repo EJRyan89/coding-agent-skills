@@ -3097,6 +3097,30 @@ class SubagentSettingTests(SourceTreeTestCase):
             self.lines("tools", skill, ("SUBAGENT", "PINNED")),
         )
 
+    def test_a_frontmatter_setting_is_numbered_at_the_line_the_frontmatter_reader_reads_its_key_from(self) -> None:
+        # The frontmatter reader takes `model : haiku` for the model key, so the pin is that line's, never the
+        # opening `---` nor a body line that starts with `model:`.
+        profile = self.root / "profile.md"
+        cases = {
+            "---\nname: x\nmodel : haiku\n---\nBody.\n": [("model", profile, 3, "haiku")],
+            "---\nname: x\nmodel : haiku\n---\nBody.\nmodel: opus\n": [("model", profile, 3, "haiku")],
+            "---\neffort:\tlow\nmodel:\thaiku\n---\nmodel: opus\neffort: high\n": [
+                ("model", profile, 3, "haiku"),
+                ("effort", profile, 2, "low"),
+            ],
+            "---\r\nname: x\r\nmodel: haiku\r\n---\r\n": [("model", profile, 3, "haiku")],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, skill_inventory.markdown_settings(profile, text))
+        skill = self.skill("Body.\n")
+        written = write(
+            skill.parent / "references" / "profile.md", "---\nname: x\nmodel : haiku\n---\nBody.\nmodel: opus\n"
+        )
+        self.assertEqual(
+            [f"PINNED_SUBAGENT {written.as_posix()} 3 model haiku"], self.lines("tools", skill, ("PINNED",))
+        )
+
     def test_a_profile_a_configuration_a_script_or_a_definition_pins_a_role(self) -> None:
         skill = self.skill(
             "Start a subagent of type `cheap` for each role.\n"
