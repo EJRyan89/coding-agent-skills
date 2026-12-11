@@ -1,5 +1,5 @@
 """Tests of marked_block, the port of marked v15.0.0's block lexer, and of audit_ai_config's reading of a CLAUDE.md's
-imports through it (`_port_imports`), which read_claude_imports does not call yet.
+imports through it (`_port_imports`), which read_claude_imports returns.
 
 Each token row is marked v15.0.0's own lexing of its text, GitHub's extensions off, with its blockquote tokenizer
 stopping the lexing where it would start a blockquote. The issue rows are those of the issues this reading closes, and
@@ -231,6 +231,219 @@ TOKEN_ROWS: list[tuple[str, int | None, list[str], list[list[Any]]]] = [
         [["list", "- a\n<\u017f>\nRun `cat @x.md` now\n", [[["text", "a\n<\u017f>\nRun `cat @x.md` now"]]]]],
     ),
 ]
+
+
+def full_tree(lexed: marked_block.Lexed) -> list[Any]:
+    """Where a blockquote would start, the labels, and each token as its type, raw, text, inline source, and items,
+    each item as its raw, text, and tokens; a code, list, space, or rule token's text, which marked does not set or the
+    walk does not read, left out."""
+
+    def full(token: marked_block.Token) -> list[Any]:
+        text = None if token.type in ("code", "list", "space", "hr") else token.text
+        items = [[item.raw, item.text, [full(inner) for inner in item.tokens]] for item in token.items]
+        return [token.type, token.raw, text, token.inline.src if token.inline else None, items]
+
+    return [lexed.quote_at, sorted(lexed.labels), [full(token) for token in lexed.tokens]]
+
+
+# Each text with its tokens as marked v15.0.0 gives them whole, raw, text, inline source, and items: the shortest of the
+# recorded documents on which a mutant the mutation gate left alive parts from marked; and, where no recorded document
+# does, a heading's closing run of #, and a block tag of each line of the names interrupting a paragraph, which marked
+# reads case-sensitively there.
+FULL_TOKEN_ROWS: list[tuple[str, list[Any]]] = [
+    (
+        "-\t\ufeff\n   \t\n    \U0001f4dd \x1c",
+        [
+            None,
+            [],
+            [
+                ["list", "-", None, None, [["-", "", []]]],
+                ["code", "\t\ufeff\n   \t\n    \U0001f4dd \x1c", None, None, []],
+            ],
+        ],
+    ),
+    (
+        "- a\n      code\n",
+        [
+            None,
+            [],
+            [
+                [
+                    "list",
+                    "- a\n      code\n",
+                    None,
+                    None,
+                    [["- a\n      code", "a\n    code", [["text", "a\n\n    code", "a\ncode", "a\ncode", []]]]],
+                ]
+            ],
+        ],
+    ),
+    (
+        "- a\n  [x]: /u\n",
+        [
+            None,
+            [],
+            [
+                [
+                    "list",
+                    "- a\n  [x]: /u\n",
+                    None,
+                    None,
+                    [["- a\n  [x]: /u", "a\n[x]: /u", [["text", "a\n\n[x]: /u", "a\n[x]: /u", "a\n[x]: /u", []]]]],
+                ]
+            ],
+        ],
+    ),
+    ("#", [None, [], [["heading", "#", "", "", []]]]),
+    (
+        "\U0001d11e#\n  -   - -\t \n",
+        [
+            None,
+            [],
+            [
+                ["paragraph", "\U0001d11e#\n", "\U0001d11e#", "\U0001d11e#", []],
+                ["hr", "  -   - -\t \n", None, None, []],
+            ],
+        ],
+    ),
+    ("<!--", [None, [], [["html", "<!--", "<!--", None, []]]]),
+    ("\x1c\n===", [None, [], [["heading", "\x1c\n===", "\x1c", "\x1c", []]]]),
+    ("\x1c", [None, [], [["paragraph", "\x1c", "\x1c", "\x1c", []]]]),
+    ("-\t\ufeff", [None, [], [["list", "-", None, None, [["-", "", []]]], ["code", "\t\ufeff", None, None, []]]]),
+    (
+        "- \x1c",
+        [None, [], [["list", "- \x1c", None, None, [["- \x1c", "\x1c", [["text", "\x1c", "\x1c", "\x1c", []]]]]]]],
+    ),
+    (
+        "1. \t\n\n1. </pre>\n-\ufeff",
+        [
+            None,
+            [],
+            [
+                [
+                    "list",
+                    "1. \t\n\n1. </pre>\n-",
+                    None,
+                    None,
+                    [
+                        ["1. \t\n\n", "", []],
+                        [
+                            "1. </pre>\n-",
+                            "</pre>\n-",
+                            [["text", "</pre>\n", "</pre>", "</pre>", []], ["list", "-", None, None, [["-", "", []]]]],
+                        ],
+                    ],
+                ],
+                ["paragraph", "\ufeff", "\ufeff", "\ufeff", []],
+            ],
+        ],
+    ),
+    (
+        "- \ufeff\n\x1c",
+        [
+            None,
+            [],
+            [
+                ["list", "-", None, None, [["-", "", []]]],
+                ["paragraph", " \ufeff\n\x1c", " \ufeff\n\x1c", " \ufeff\n\x1c", []],
+            ],
+        ],
+    ),
+    (
+        "\n-\n     \n\U0001d11e- ",
+        [
+            None,
+            [],
+            [
+                ["space", "\n", None, None, []],
+                ["list", "-", None, None, [["-", "", []]]],
+                ["space", "\n     \n", None, None, []],
+                ["paragraph", "\U0001d11e- ", "\U0001d11e- ", "\U0001d11e- ", []],
+            ],
+        ],
+    ),
+    (
+        "2)   - ===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+        [
+            None,
+            [],
+            [
+                [
+                    "list",
+                    "2)   - ===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+                    None,
+                    None,
+                    [
+                        [
+                            "2)   - ===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+                            "- ===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+                            [
+                                [
+                                    "list",
+                                    "- ===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+                                    None,
+                                    None,
+                                    [
+                                        [
+                                            "- ===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+                                            "===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+                                            [
+                                                [
+                                                    "text",
+                                                    "===\n\n\U0001d11e-\t\t\n\n\U0001d11e[@a.md]",
+                                                    "===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+                                                    "===\n\U0001d11e-\t\t\n\U0001d11e[@a.md]",
+                                                    [],
+                                                ]
+                                            ],
+                                        ]
+                                    ],
+                                ]
+                            ],
+                        ]
+                    ],
+                ]
+            ],
+        ],
+    ),
+    ("# a X#", [None, [], [["heading", "# a X#", "a X#", "a X#", []]]]),
+    ("# X#", [None, [], [["heading", "# X#", "X#", "X#", []]]]),
+    (
+        "a\n<tr>\n@x.md\n",
+        [None, [], [["paragraph", "a\n", "a", "a", []], ["html", "<tr>\n@x.md\n", "<tr>\n@x.md\n", None, []]]],
+    ),
+    ("a\n<TR>\n@x.md\n", [None, [], [["paragraph", "a\n<TR>\n@x.md\n", "a\n<TR>\n@x.md", "a\n<TR>\n@x.md", []]]]),
+    (
+        "a\n<fieldset>\n@x.md\n",
+        [
+            None,
+            [],
+            [["paragraph", "a\n", "a", "a", []], ["html", "<fieldset>\n@x.md\n", "<fieldset>\n@x.md\n", None, []]],
+        ],
+    ),
+    (
+        "a\n<menuitem>\n@x.md\n",
+        [
+            None,
+            [],
+            [["paragraph", "a\n", "a", "a", []], ["html", "<menuitem>\n@x.md\n", "<menuitem>\n@x.md\n", None, []]],
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "tokens"), FULL_TOKEN_ROWS)
+def test_each_token_s_raw_text_and_inline_source_are_marked_s(text: str, tokens: list[Any]) -> None:
+    assert full_tree(marked_block.lex(text, _never)) == tokens
+
+
+def test_the_depth_falls_back_one_level_as_each_nested_lexing_ends() -> None:
+    # The second branch reaches the cap only when the first gave its depth back one level at a time.
+    text = "- a\n  - b\n    - c\n  - d\n    - e\n      - f\n"
+    with mock.patch.object(marked_block, "MAX_NESTING", 4):
+        marked_block.lex(text.removesuffix("      - f\n"), _never)
+        with pytest.raises(marked_block.Unread):
+            marked_block.lex(text, _never)
 
 
 @pytest.mark.parametrize(("text", "quote_at", "labels", "tokens"), TOKEN_ROWS)
@@ -650,6 +863,7 @@ def test_each_backtracking_form_is_found_and_a_linear_one_is_not(sources: list[s
         ("`cat @x.md`\n", audit.ClaudeImports([], [])),
         # Of an HTML block that starts as a comment, what follows the comment is read raw; any other is named.
         ("<!-- c --> @a.md\n", audit.ClaudeImports(["a.md"], [])),
+        (" <!-- c --> @a.md\n", audit.ClaudeImports(["a.md"], [])),
         ("<div>\n@x.md <!-- @y.md -->\n", audit.ClaudeImports([], ["x.md"])),
         ("a <!-- @c.md --> @d.md\n", audit.ClaudeImports(["d.md"], ["c.md"])),
         # Each import counts as often as it is written.
@@ -668,6 +882,7 @@ def test_each_backtracking_form_is_found_and_a_linear_one_is_not(sources: list[s
         # A label the blockquote's lines may define makes the bracket before them unknown.
         ("[@x.md]\n\n> q\n\n[@x.md]: /u\n", audit.ClaudeImports([], [], ["x.md", "x.md]:"], ["x.md"])),
         ("[see @x.md][r]\n\n> q\n[r]: /u\n", audit.ClaudeImports([], [], [], ["x.md][r]", "x.md"])),
+        ("[see @x.md][r s]\n\n> q\n[r s]: /u\n", audit.ClaudeImports([], [], [], ["x.md][r", "x.md"])),
         ("[x]: /u\n\n[@a.md][x]\n\n> q\n[x]: /v\n", audit.ClaudeImports(["a.md"], [])),
         # A backslash before punctuation beyond U+FFFF makes its unit's imports unknown.
         ("a \\\U0001d11e @x.md*\n", audit.ClaudeImports([], [], [], ["x.md", "x.md*"])),
@@ -676,6 +891,22 @@ def test_each_backtracking_form_is_found_and_a_linear_one_is_not(sources: list[s
 )
 def test_each_import_is_read_as_claude_code_s_walk_reads_its_token(text: str, imports: audit.ClaudeImports) -> None:
     assert audit._port_imports(text) == imports
+
+
+def test_the_second_reading_is_charged_to_the_first_reading_s_budget() -> None:
+    # A label the blockquote's lines define has the blocks before it read again, and that reading spends the one
+    # budget the file has, never one of its own.
+    budgets: list[object] = []
+
+    class Recording(audit._PortWalk):
+        def __init__(self, labels: frozenset[str], budget: audit._Budget) -> None:
+            budgets.append(budget)
+            super().__init__(labels, budget)
+
+    with mock.patch.object(audit, "_PortWalk", Recording):
+        audit._port_imports("[see @x.md][r]\n\n> q\n[r]: /u\n")
+    assert len(budgets) == 2
+    assert budgets[1] is budgets[0]
 
 
 def test_an_import_with_more_markup_than_the_cuts_is_named_unknown_never_loaded() -> None:
@@ -704,6 +935,7 @@ def test_an_import_with_more_markup_than_the_cuts_is_named_unknown_never_loaded(
         ("_a.md", ["_a.md"], False),
         ("a__b.md", ["a", "a_", "a__b.md"], False),
         ("a_\U0001d400.md", ["a", "a_\U0001d400.md"], False),
+        ("a_\U00010000.md", ["a", "a_\U00010000.md"], False),
         ("a_é.md", ["a_é.md"], True),
         ("a\\ b", ["a", "a b"], False),
     ],
@@ -818,6 +1050,7 @@ def test_each_recorded_row_is_read_as_claude_code_loads_it(
         ("a\U0001f680\U0001f680 # b", 2, "\ude80\U0001f680 # b"),
         ("a\U0001f680\U0001f680 # b", 3, "\U0001f680 # b"),
         ("\u00e9\U0001d11e", 3, ""),
+        ("\uffffa", 1, "a"),
     ],
 )
 def test_a_slice_counts_utf_16_units(text: str, start: int, sliced: str) -> None:

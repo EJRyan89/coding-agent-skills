@@ -22,8 +22,9 @@ The engine reports each limitation below that applies to the audited repository 
 - Read-only contract
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
-- Some CLAUDE.md imports are named as unknown
-- Some list items and lone tags after a heading are read broadly
+- CLAUDE.md imports from a blockquote on are named as unknown
+- Some other CLAUDE.md imports are named as unknown
+- The CLAUDE.md reading is measured against one Claude Code version
 
 ## Scope integrity is conditional
 
@@ -133,63 +134,52 @@ The engine checks suppression language, workaround rules, and quality-gate state
 
 A `HANDSHAKE_FAILED <name> source=<files> <reason>` line is reported as that server's failure, whatever its reason. `timed out waiting for a response` or `timed out sending a request` means the server did not answer, or stopped reading, within `--timeout`; `tools/list returned a nextCursor over 4096 characters` means it sent a paging cursor too long to send back; and `the server's response to <method> was refused: <reason>` means it answered `initialize` or `tools/list` with JSON the handshake does not read, such as a repeated key, `NaN`, or a lone surrogate, which the reason names.
 
-## Some CLAUDE.md imports are named as unknown
+## CLAUDE.md imports from a blockquote on are named as unknown
 
-The audit reads the Markdown around each `@` import in a `CLAUDE.md` file as Claude Code's lexer does, from a port of
-the marked lexer it derives from, and names as unknown, in an `INFO` with each path it may load as, an import it
-cannot place. Two of those refusals depend on the text an import is read in, a line alone or the paragraph it may be
-part of, not on how the readings agree; each names every import in that text as unknown:
+The audit reads a `CLAUDE.md` file as Claude Code's lexer does, with a port of the marked release it derives from, which
+the port's licence notice names, and the walk Claude Code's import reader takes over its tokens. The one place the two
+lexers part is the blockquote: Claude Code's lexer reads a blockquote's lines, and the lines after one, its own way.
+So from the first top-level block in which marked would start a blockquote, a blockquote a list item holds included,
+to the end of the file, the audit models nothing:
 
-- text whose inline Markdown takes more work to read than a budget in proportion to its length, as with emphasis
-  nested thousands of levels deep, so the audit's reading stays in proportion to the file;
-- text holding a backslash before punctuation or a symbol beyond U+FFFF, such as an emoji, since JavaScript, which
-  Claude Code's lexer runs in, counts such a character as two and reads the escape by halves. A backslash before a
-  letter or a digit beyond U+FFFF escapes nothing, so it names nothing as unknown.
+- every import there is named in an `INFO` as standing in or after the file's first blockquote, or the list that
+  holds it, never as loaded, with the path it loads as when it ends before each of the first eight characters that
+  may end it, such as `*` or `[`, and the path as written to its end, read once as written and once with each tab as
+  a space;
+- such an import is examined for a missing file only when it holds none of those characters, an `_` inside a word
+  apart, so that its whole path is the only one it may load as. A path in code is examined too, a fenced code block
+  included, such as `npm i @types/node` in a shell block after a blockquote, so until the audit models the blockquote
+  it may draw the missing-file `WARNING` though Claude Code loads nothing for it. The `WARNING` says the import stands
+  in or after the first blockquote, so whether it loads is unknown: it names an unknown, never a wrong result;
+- a link reference label the region defines may turn a bracket before the region into a link, so each paragraph before
+  the region is read with and without the labels the region may define, and an import the two readings place apart is
+  named as unknown with each path.
 
-Such an import's `INFO` names the path it loads as when it ends before each of the first eight characters that may end it, such as `*` or `[`, and the path it loads as written to its end; a path its author fills with more markup than that is not named at each cut. No such import is examined for a missing file, and none is named as loaded.
+An import above the top-level block that holds the first blockquote, such as the list a quoted list item belongs
+to, is read as Claude Code reads it. A file with no blockquote is read as Claude Code reads it throughout.
 
-## Some list items and lone tags after a heading are read broadly
+## Some other CLAUDE.md imports are named as unknown
 
-Claude Code's lexer reads a list item's text raw unless the text ends in a setext heading, starts no list at a list
-marker with no text after it, and starts an HTML block at a lone tag right after a heading or a thematic break. The
-audit recognizes these only in the forms `audit-policy.md` gives, where both lexers read every line alike.
+The audit stops reading a file and names every import in it as unknown, with each path it may load as, cut as above,
+when:
 
-Elsewhere an item's lines are read raw, so a path inside a code span there may be named, and checked for a missing
-file, where Claude Code loads nothing:
+- the file's Markdown takes more work to read than a budget in proportion to its length, as with emphasis nested
+  thousands of levels deep, so the audit's reading stays in proportion to the file;
+- its lists nest deeper than the port reads, which is far deeper than any file a person writes. A blockquote, however
+  deep, opens the region the section above names instead.
 
-- an item with a `===` underline that follows another item or a paragraph line, as `- a`, `- item`,
-  ``Use `cat @x.md` here``, and `===`;
-- an item whose continuation lines are indented, or one that is nested or quoted;
-- an item whose lines hold `#`, `~`, `*`, `=`, `<`, `>`, `|`, a tab, two spaces in a row, `--`, `__`, or a character
-  that is not printable;
-- an item whose continuation line opens with something other than a letter, `(`, `@`, a quote, or one backtick;
-- an item with no continuation line, as ``- `cat @x.md` item`` and `===`;
-- an empty item that follows another item or a paragraph line, as `- a`, `- `, and ``Run `cat @x.md` now``, or one
-  that is indented, or followed by a line that opens otherwise;
-- an item, or a run of empty items, on or before the line where a `CLAUDE.md` file's front matter ends, as `---`,
-  `- item`, ``Use `cat --- @x.md` here``, and `===`.
+A paragraph, a heading, or a list item's text that holds a backslash before punctuation or a symbol beyond U+FFFF,
+such as an emoji, has its imports named as unknown the same way, and the rest of the file is read: JavaScript, which
+Claude Code's lexer runs in, counts such a character as two and reads the escape by halves. A list item's text is
+also read raw, as Claude Code reads it, so an import there still loads. A backslash before a letter or a digit beyond
+U+FFFF escapes nothing, so it changes nothing.
 
-A path only the raw reading finds on a recognized line is left out where it stands inside the line's code span, when
-every recognized line in the file holds no backtick, or two backticks not side by side with no backslash, `<`, or
-`[`. Any other such path is named as unknown: one outside the span, one on a line with no backtick, and every one
-in a file where a recognized line holds one backtick, two side by side, more than two, or two beside a backslash,
-`<`, or `[`. A path another line of the file may name is named as unknown too, wherever it stands, as
-`audit-policy.md` says, so the same path written again draws an `INFO` where Claude Code loads nothing.
+No import named as unknown this way is examined for a missing file.
 
-The audit starts no block at a lone tag, so the imports in its lines are named, in these places:
+## The CLAUDE.md reading is measured against one Claude Code version
 
-- after a heading that is indented, or in a list item or blockquote, or where the tag is indented, as `# T`,
-  `  <span>`, and `@x.md`;
-- after a setext heading of more than one line, or whose line fails the list's alphabet above;
-- after a thematic break with no blank line before it;
-- right after an HTML block or a block-level comment, as `<!-- c -->`, `<span>`, and `@x.md`;
-- after a link reference definition, as `[a]: /u`, `<span>`, and `@x.md`, or on a line that opens a blockquote or
-  list item, as `Text`, `> <span>`, and `> @x.md`, or `- a`, `- <span>`, and `  @x.md`;
-- where the heading, the tag, or any line of its block holds a tab or a character that is not printable, or a block
-  line holds a fence-like line or `<!--`;
-- on or before the line where a `CLAUDE.md` file's front matter ends, which Claude Code's loader takes off before it
-  lexes the rest.
-
-Claude Code reads such a block as HTML, and front matter not at all, so the audit names imports there that Claude
-Code does not load. In a block it recognizes, a path another line of the file may name is named as unknown as well as
-inside HTML, as `# T`, `<span>`, `@x.md`, and `@x.md` names `x.md` twice as unknown, where Claude Code loads nothing.
+The port was compared, document by document, with what one Claude Code version's import reader loads: the version
+the README's supported-runtimes table names, which the recorded fixtures name too. So an older Claude Code the table
+supports was not measured, since its lexer cannot be compared with the measured one, and the import walk the
+comparison read was transcribed from Claude Code's behaviour and checked against recorded rows, not against a session
+loading the files.

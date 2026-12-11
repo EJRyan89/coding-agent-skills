@@ -312,24 +312,29 @@ class ProjectionTest(unittest.TestCase):
         self.assertTrue(whole[0].startswith('REFUSED FrontmatterError: "'), whole[0])
         self.assertEqual(["no keys"], reader_outputs.frontmatter_output("no frontmatter\n"))
 
-    def test_read_claude_imports_records_each_list_that_names_a_path_and_the_reading_without_its_gates(self) -> None:
-        # A lone tag after a heading starts an HTML block, which only the gated reading knows.
-        self.assertEqual(
-            ['in_html: ["x.md"]', 'without the gates loaded: ["x.md"]'],
-            reader_outputs.claude_imports_output("# Heading\n<span>\n@x.md\n"),
-        )
+    def test_read_claude_imports_records_each_list_that_names_a_path(self) -> None:
+        # A lone tag after a heading starts an HTML block.
+        self.assertEqual(['in_html: ["x.md"]'], reader_outputs.claude_imports_output("# Heading\n<span>\n@x.md\n"))
         self.assertEqual(['loaded: ["x.md"]'], reader_outputs.claude_imports_output("See @x.md\n"))
         self.assertEqual(
             ['in_unsure_markup: ["c.md", "c.md*"]'],
-            reader_outputs.claude_imports_output("[see *a] @c.md*\n\n[see *a]: /u\n"),
+            reader_outputs.claude_imports_output("[see *a] @c.md*\n\n> [see *a]: /u\n"),
+        )
+        self.assertEqual(
+            ['in_unsure_code: ["x.md"]', 'unsure_checked: ["x.md"]'], reader_outputs.claude_imports_output("> @x.md\n")
         )
         self.assertEqual(["no imports"], reader_outputs.claude_imports_output(""))
-        found, without = audit_ai_config.ClaudeImports(["x.md"], []), audit_ai_config.ClaudeImports([], [])
-        with mock.patch.object(
-            audit_ai_config, "read_claude_imports", side_effect=lambda text, gated=True: found if gated else without
-        ):
+        every = audit_ai_config.ClaudeImports(["a"], ["b"], ["c"], ["d"], ["e"])
+        with mock.patch.object(audit_ai_config, "read_claude_imports", return_value=every):
             self.assertEqual(
-                ['loaded: ["x.md"]', "without the gates no imports"], reader_outputs.claude_imports_output("x\n")
+                [
+                    'loaded: ["a"]',
+                    'in_html: ["b"]',
+                    'in_unsure_code: ["c"]',
+                    'in_unsure_markup: ["d"]',
+                    'unsure_checked: ["e"]',
+                ],
+                reader_outputs.claude_imports_output("x\n"),
             )
 
     def test_every_grid_form_has_a_name_a_record_can_hold(self) -> None:

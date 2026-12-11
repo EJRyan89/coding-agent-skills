@@ -312,26 +312,21 @@ def claude_imports_grid() -> dict[str, str]:
     }
 
 
-def claude_imports_lines(imports: audit_ai_config.ClaudeImports, lead: str = "") -> list[str]:
+def claude_imports_lines(imports: audit_ai_config.ClaudeImports) -> list[str]:
     """Each list of a reading that names a path, as `<list>: <paths>`."""
     lists = {
         "loaded": imports.loaded,
         "in_html": imports.in_html,
         "in_unsure_code": imports.in_unsure_code,
         "in_unsure_markup": imports.in_unsure_markup,
+        "unsure_checked": imports.unsure_checked,
     }
-    return [f"{lead}{name}: {as_json(paths)}" for name, paths in lists.items() if paths]
+    return [f"{name}: {as_json(paths)}" for name, paths in lists.items() if paths]
 
 
 def claude_imports_output(text: str) -> list[str]:
-    """Each list of the paths read_claude_imports names, then, where the reading without its gates differs, that
-    reading's lists, so a move of either shows: the gates are held to change only their forms' lines."""
-    imports = audit_ai_config.read_claude_imports(text)
-    lines = claude_imports_lines(imports) or ["no imports"]
-    without = audit_ai_config.read_claude_imports(text, gated=False)
-    if without != imports:
-        lines.extend(claude_imports_lines(without, "without the gates ") or ["without the gates no imports"])
-    return lines
+    """Each list of the paths read_claude_imports names."""
+    return claude_imports_lines(audit_ai_config.read_claude_imports(text)) or ["no imports"]
 
 
 RECORDED: tuple[Recorded, ...] = (
