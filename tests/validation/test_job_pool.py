@@ -38,6 +38,7 @@ from job_pool import (
 from job_selection import stale_job_seconds_problems
 from process_identity import process_status
 from suite_discovery import PYTEST_ENVIRONMENT, pytest_base, pytest_command
+from test_job_tree import SignalledTree
 from validation_support import REPOSITORY_ROOT
 
 from deployer import platform_support
@@ -57,11 +58,14 @@ FAILS_AFTER_OUTPUT = [sys.executable, "-c", "import sys; print('1 test failed', 
 PASSES = [sys.executable, "-c", "pass"]
 # A suite that prints a line, starts a grandchild that outlives it, records the grandchild's process ID in the file its
 # first argument names, and hangs.
+# Writes its grandchild's ID beside the file and renames it into place, so the file never exists without the whole ID.
 HANGS = (
-    "import subprocess, sys, time\n"
+    "import os, subprocess, sys, time\n"
     "print('started its grandchild', flush=True)\n"
     "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-    "open(sys.argv[1], 'w').write(str(grandchild.pid))\n"
+    "with open(sys.argv[1] + '.pending', 'w') as pending:\n"
+    "    pending.write(str(grandchild.pid))\n"
+    "os.replace(sys.argv[1] + '.pending', sys.argv[1])\n"
     "time.sleep(60)\n"
 )
 
@@ -222,8 +226,16 @@ class JobPoolFixtures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             recorded = Path(temporary) / "grandchild.txt"
             command = [sys.executable, "-c", HANGS, str(recorded)]
-            with mock.patch.object(job_pool, "COMMAND_TIMEOUT_SECONDS", 4), self.assertRaises(TimedOut) as raised:
+            # The limit starts once the grandchild is running, so start-up never spends it, and the first wait on the
+            # command is the one the limit ran out.
+            tree = SignalledTree(recorded)
+            with (
+                mock.patch.object(job_pool, "COMMAND_TIMEOUT_SECONDS", 4),
+                mock.patch.object(platform_support, "process_tree", return_value=tree),
+                self.assertRaises(TimedOut) as raised,
+            ):
                 run_process(command)
+            tree.assert_ran_out(self, 4)
             # The report names the whole command, not the interpreter alone, and what it printed before it hung.
             report = str(raised.exception)
             self.assertIn(

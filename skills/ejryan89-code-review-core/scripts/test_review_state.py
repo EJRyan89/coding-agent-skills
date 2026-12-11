@@ -17,6 +17,7 @@ import time
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar, override
 from unittest import mock
 
@@ -238,24 +239,21 @@ class StateAndLockTests(unittest.TestCase):
 
     BACKDATED_SECONDS = 61  # past the lock's grace period
 
-    def _backdate(self, path: Path) -> int:
-        """Move `path`'s modification time back BACKDATED_SECONDS and half a second more, so no rounding between the
-        clocks reports less, and return it in nanoseconds."""
-        old = time.time_ns() - (self.BACKDATED_SECONDS * 2 + 1) * 500_000_000
+    def _backdate(self, path: Path) -> None:
+        """Move `path`'s modification time back BACKDATED_SECONDS and half a second more, and hold the lock's wall
+        clock still at the moment it was moved back from for the rest of the test, so the age the lock reads is that
+        exactly, however long the test takes. The lock's waits keep the real clock."""
+        now = time.time_ns()
+        old = now - (self.BACKDATED_SECONDS * 2 + 1) * 500_000_000
         os.utime(path, ns=(old, old))
-        return old
+        frozen = SimpleNamespace(time=lambda: now / 1e9, monotonic=time.monotonic, sleep=time.sleep)
+        self.enterContext(mock.patch.object(review_io, "time", frozen))
 
-    def _assert_reclaimed_after(self, warning: str, path: Path, reason: str, backdated: int) -> None:
+    def _assert_reclaimed_after(self, warning: str, path: Path, reason: str) -> None:
         """`warning` is the one warning reclaiming the lock at `path` for `reason`, whose `{age}` is the age it
-        reports, and that age is at least BACKDATED_SECONDS and no more than the time since `backdated`: a bound
-        that moves with the runner's speed, never a fixed window."""
-        stated = re.escape(reason).replace(re.escape("{age}"), r"(\d+)")
-        match = re.fullmatch(rf"WARNING: Reclaimed the stale lock {re.escape(str(path))}: {stated}\.\n", warning)
-        if match is None:
-            self.fail(f"Not one warning reclaiming {path} for {reason!r}: {warning!r}")
-        elapsed = (time.time_ns() - backdated) // 1_000_000_000
-        self.assertGreaterEqual(int(match[1]), self.BACKDATED_SECONDS, warning)
-        self.assertLessEqual(int(match[1]), elapsed + 1, warning)
+        reports, BACKDATED_SECONDS: the whole seconds of the age `_backdate` gave it, on the clock it held still."""
+        stated = re.escape(reason).replace(re.escape("{age}"), str(self.BACKDATED_SECONDS))
+        self.assertRegex(warning, rf"\AWARNING: Reclaimed the stale lock {re.escape(str(path))}: {stated}\.\n\Z")
 
     def _old_lock(self, path: Path, owner: dict[str, Any]) -> None:
         path.mkdir()
@@ -330,15 +328,19 @@ class StateAndLockTests(unittest.TestCase):
             path.mkdir()
             owner = {"pid": 4242, "token": "a" * 32, "created_unix": time.time(), "start_time": 1}
             atomic_write_json(path / "owner.json", owner)
-            started = time.monotonic()
+            # The lock's clock moves only by the lock's own sleeps between tries, so it refuses only once those
+            # sleeps have used up its limit, whatever the runner's speed.
+            slept: list[float] = []
+            clock = SimpleNamespace(time=time.time, monotonic=lambda: sum(slept), sleep=slept.append)
             with (
+                mock.patch.object(review_io, "time", clock),
                 self.assertRaisesRegex(
                     PersistenceError, re.escape(f"Timed out waiting for lock {path}; delete it if no review is running")
                 ),
                 ResourceLock(path, place=PLACE, timeout_seconds=0.2, probe=reporting(ProcessStatus(True, 1))),
             ):
                 pass
-            self.assertGreaterEqual(time.monotonic() - started, 0.2)
+            self.assertGreaterEqual(sum(slept), 0.2, "the lock tried again until its limit had passed")
             self.assertEqual(owner, read_json(path / "owner.json"))
             self.assertEqual(["resource.lock"], [item.name for item in Path(temporary).iterdir()])
 
@@ -380,13 +382,11 @@ class StateAndLockTests(unittest.TestCase):
             ):
                 pass
             self.assertTrue(path.is_dir(), "a lock without an owner file is kept during the grace period")
-            backdated = self._backdate(path)
+            self._backdate(path)
             errors = io.StringIO()
             with contextlib.redirect_stderr(errors), ResourceLock(path, place=PLACE, timeout_seconds=0.5):
                 self.assertEqual(os.getpid(), read_json(path / "owner.json")["pid"])
-            self._assert_reclaimed_after(
-                errors.getvalue(), path, "it has had no owner file for {age} seconds", backdated
-            )
+            self._assert_reclaimed_after(errors.getvalue(), path, "it has had no owner file for {age} seconds")
             self.assertEqual([], list(Path(temporary).iterdir()))
 
     def test_reclaim_puts_back_a_lock_another_process_took_meanwhile(self) -> None:
@@ -545,7 +545,7 @@ class StateAndLockTests(unittest.TestCase):
                 ):
                     pass
                 self.assertEqual(content, owner.read_bytes(), "a torn owner file is kept during the grace period")
-                backdated = self._backdate(owner)
+                self._backdate(owner)
                 errors = io.StringIO()
                 with contextlib.redirect_stderr(errors), ResourceLock(path, place=PLACE, timeout_seconds=0.5):
                     self.assertEqual(os.getpid(), read_json(owner)["pid"])
@@ -553,7 +553,6 @@ class StateAndLockTests(unittest.TestCase):
                     errors.getvalue(),
                     path,
                     "its owner file has not been a valid owner record for {age} seconds",
-                    backdated,
                 )
                 self.assertEqual([], list(Path(temporary).iterdir()))
 

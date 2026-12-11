@@ -8,11 +8,13 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, override
 from unittest import mock
 
@@ -90,17 +92,17 @@ def selecting_environment() -> dict[str, str]:
     return {**os.environ, **selecting, **CONFIGURING}
 
 
-# The streaming tests read a command's first output under STARTUP_SECONDS, which covers starting interpreters on a
-# loaded machine, and only then lower the idle limit to IDLE_SECONDS, the short limit under test, so how long start-up
-# takes never decides whether the limit holds. A read that must raise may do so up to IDLE_MARGIN_SECONDS past it,
-# which covers a loaded machine scheduling the reader late, and still shows the read ended by the limit.
+# A limit a test needs not to fire is STARTUP_SECONDS, which covers starting interpreters on a loaded machine. The
+# idle limit under test, IDLE_SECONDS, is read on MovedClock, which only the test moves, so no runner's speed decides
+# whether it fires; no test hands it to a real wait. No verdict reads how long anything took: a test shows a limit fired
+# by what it raised, and that a call did not wait for something by that thing still running when the call returned.
 STARTUP_SECONDS = 60.0
 IDLE_SECONDS = 0.5
-IDLE_MARGIN_SECONDS = 10.0
-# A session timeout starts with the command, so its tests cannot wait out start-up first. Each asserts only that the
-# session ended within SESSION_SECONDS plus the stop allowance (KILL_WAIT_SECONDS) and IDLE_MARGIN_SECONDS, whether a
-# slow start-up or the command's later silence used the time up, and makes the command outlive that bound.
+# A session timeout starts with the command and is real time, so each of its tests needs it to fire, never not to: the
+# command outlives it, and a slow start-up only uses it up sooner.
 SESSION_SECONDS = 2.0
+# How long a program that waits for its release file waits at most, so one a failing test never releases still ends.
+RELEASE_CAP_SECONDS = 120
 
 # Starts a program that inherits stdout and waits until the file named by its first argument exists, then says ready
 # and exits, as a launcher does: the program holds stdout open after the command is gone.
@@ -115,26 +117,44 @@ LAUNCHER_PROGRAM = (
 # leaves running or warns that it still runs, as a launcher written in another language would leave it.
 LAUNCHER_EXIT = "import os\nos._exit(0)\n"
 SLEEPING = [sys.executable, "-c", "import time; time.sleep(120)"]
+# Waits until the file its first argument names exists, at most RELEASE_CAP_SECONDS, then creates the file its second
+# names: that file absent when a call returns shows the call did not wait for this program, however slow the runner.
+HELD_PROGRAM = (
+    "import os, sys, time\n"
+    f"for _ in range({RELEASE_CAP_SECONDS * 10}):\n"
+    "    if os.path.exists(sys.argv[1]): break\n"
+    "    time.sleep(0.1)\n"
+    "open(sys.argv[2], 'w').close()\n"
+)
 # Appended to LAUNCHER_PROGRAM, keeps the launcher running after it says ready, as a command that stalls does.
 STALL_PROGRAM = "import time\ntime.sleep(60)\n"
 # The grace a stalled command gets to exit by itself before it is killed.
 EXIT_SECONDS = 0.5
+# The status a command that exits by itself on a broken pipe gives, which no kill gives on any platform.
+EXITED_ITSELF = 7
 # Bytes more than any pipe buffers, so a write of them to a command that never reads blocks.
 UNREAD_BYTES = 1024 * 1024
 # Run as its own process, with this folder as its first argument and its case as the second, so a close or a write
 # that waits on stdin with no limit hangs that process, which the test's outer limit ends, never the suite. It starts a
 # command that never reads stdin, keeps a write to it blocked as the case says, and closes the session, then prints, as
-# JSON, how long the write and the close took, the error the write raised, and the command's exit status once closed.
-# The `session` case gives the session half a second and the idle limit thirty, so the session ends first; the others
-# give the idle limit half a second and the session none.
+# JSON, the limit each wait on a thread of bounded_process's was given, in order, the error the write raised, and the
+# command's exit status once closed. A wait given more than five seconds waits five, so a wait given too long a limit
+# is reported rather than hanging the process. The `session` case gives the session half a second and the idle limit
+# an hour, so the session ends first; the others give the idle limit half a second and the session none. Each limit
+# is one the command must run out, since it never reads.
 STDIN_HOLD_PROGRAM = """
 import json, subprocess, sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import bounded_process
+waits = []
+class Recorded(threading.Thread):
+    def join(self, timeout=None):
+        waits.append(timeout)
+        super().join(None if timeout is None else min(timeout, 5))
+bounded_process.threading = type("threading", (), {"Thread": Recorded, "Event": threading.Event})
 never_reads = [sys.executable, "-c", "import time; time.sleep(30)"]
-limits = {"idle_timeout": 30, "timeout": 0.5} if sys.argv[2] == "session" else {"idle_timeout": 0.5}
+limits = {"idle_timeout": 3600, "timeout": 0.5} if sys.argv[2] == "session" else {"idle_timeout": 0.5}
 raised = None
-wrote = None
 with bounded_process.streaming(never_reads, exit_wait=0.5, **limits) as running:
     if sys.argv[2] == "thread":
         def fill():
@@ -146,18 +166,61 @@ with bounded_process.streaming(never_reads, exit_wait=0.5, **limits) as running:
         threading.Thread(target=fill, daemon=True).start()
         time.sleep(1.0)
     else:
-        writing = time.monotonic()
         try:
             running.write(b"x" * (1024 * 1024))
         except subprocess.TimeoutExpired as error:
             raised = f"TimeoutExpired {error.timeout:g}"
-        wrote = time.monotonic() - writing
-    closing = time.monotonic()
-closed = time.monotonic() - closing
-print(json.dumps({"wrote": wrote, "closed": closed, "raised": raised, "status": running._process.poll()}))
+print(json.dumps({"waits": waits, "raised": raised, "status": running._process.poll()}))
 """
-# How long the process running STDIN_HOLD_PROGRAM may take before the test ends it as hung.
+# How long the process running STDIN_HOLD_PROGRAM may take before the test ends it as hung: a hang guard, which ends a
+# close or a write that waits on stdin with no limit, never a verdict on how long one took.
 STDIN_HOLD_LIMIT_SECONDS = 60.0
+
+
+class MovedClock:
+    """The clock `bounded_process` reads in place of the wall clock while `installed`: it moves only when the test
+    moves it, so no runner's load moves it, and it counts its readings, so a test can wait for the code to look at it
+    after a move. Each wait is a condition with STARTUP_SECONDS as the bound of a hang, never a verdict: a wait that
+    runs it out moves the clock past every limit, so a read waiting on it ends rather than hanging the suite."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.readings = 0
+        self.looked = threading.Condition()
+
+    def monotonic(self) -> float:
+        with self.looked:
+            self.readings += 1
+            self.looked.notify_all()
+            return self.now
+
+    def advance(self, seconds: float) -> int:
+        """Move the clock on, returning how many readings it had before the move."""
+        with self.looked:
+            self.now += seconds
+            return self.readings
+
+    def read_since(self, readings: int) -> bool:
+        """Wait until the clock is read again after `readings`; False, with the clock moved past every limit, when it
+        is not read within the hang bound."""
+        with self.looked:
+            if self.looked.wait_for(lambda: self.readings > readings, STARTUP_SECONDS):
+                return True
+            self.now += 1e9
+            return False
+
+    def advance_once_read(self, seconds: float) -> threading.Thread:
+        """Move the clock on by `seconds` once the code reads it after now, from a thread of its own, so a read the
+        test is about to make sets its limit first and then sees it run out."""
+        readings = self.readings
+        mover = threading.Thread(target=lambda: self.read_since(readings) and self.advance(seconds), daemon=True)
+        mover.start()
+        return mover
+
+    @contextmanager
+    def installed(self) -> Iterator[MovedClock]:
+        with mock.patch.object(bounded_process, "time", SimpleNamespace(monotonic=self.monotonic)):
+            yield self
 
 
 class RecordingTree:
@@ -181,12 +244,11 @@ class RecordingTree:
 
 class OnceWritten(RecordingTree):
     """Holds the command only once it has created `written`, so its time limit starts after its output is out and how
-    long start-up takes never decides what a timeout carries. `held_at` is when its time limit started."""
+    long start-up takes never decides what a timeout carries."""
 
     def __init__(self, written: Path) -> None:
         super().__init__({})
         self.written = written
-        self.held_at = 0.0
 
     @contextmanager
     @override
@@ -194,8 +256,27 @@ class OnceWritten(RecordingTree):
         deadline = time.monotonic() + STARTUP_SECONDS
         while not self.written.exists() and process.poll() is None and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.held_at = time.monotonic()
         yield
+
+
+@contextmanager
+def started_processes() -> Iterator[list[subprocess.Popen[bytes]]]:
+    """Each process started while inside, recorded so a test can ask whether it is still running once a call has
+    returned, and killed on leaving."""
+    started: list[subprocess.Popen[bytes]] = []
+    popen = subprocess.Popen
+
+    def recorded(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        started.append(popen(*args, **kwargs))
+        return started[-1]
+
+    try:
+        with mock.patch.object(subprocess, "Popen", side_effect=recorded):
+            yield started
+    finally:
+        for process in started:
+            process.kill()
+            process.wait()
 
 
 class BoundedProcessTests(unittest.TestCase):
@@ -249,17 +330,16 @@ class BoundedProcessTests(unittest.TestCase):
         self.assertEqual(f"{len(given)} {hashlib.sha256(given).hexdigest()} 0", finished.stdout.decode().strip())
 
     def test_a_command_that_reads_none_of_its_input_still_finishes(self) -> None:
-        started = time.monotonic()
+        # Input written to a pipe the command never reads would block past the limit, which then raises.
         finished = run_bounded([sys.executable, "-c", "pass"], 60, input_bytes=b"x" * (4 * 1024 * 1024))
         self.assertEqual(Finished(0, b"", b""), finished)
-        self.assertLess(time.monotonic() - started, 30)
 
     def test_the_time_limit_covers_a_command_given_input(self) -> None:
-        program = "import sys, time; sys.stdin.buffer.read(); time.sleep(60)"
-        started = time.monotonic()
-        with self.assertRaises(subprocess.TimeoutExpired):
-            run_bounded([sys.executable, "-c", program], 0.5, input_bytes=b"request\n")
-        self.assertLess(time.monotonic() - started, 30)
+        program = "import sys, time; sys.stdin.buffer.read(); time.sleep(600)"
+        with started_processes() as started:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_bounded([sys.executable, "-c", program], 0.5, input_bytes=b"request\n")
+            self.assertIsNotNone(started[0].poll(), "the command was killed, not waited out")
 
     def test_exit_status_and_both_streams_are_returned_as_bytes(self) -> None:
         program = "import sys; sys.stdout.buffer.write(b'out \\xff'); sys.stderr.buffer.write(b'err'); sys.exit(4)"
@@ -296,23 +376,28 @@ class BoundedProcessTests(unittest.TestCase):
             self.assertEqual(directory.resolve(), Path(finished.stdout.decode().strip()).resolve())
 
     def test_a_command_that_runs_too_long_is_killed_and_raises(self) -> None:
-        started = time.monotonic()
-        with self.assertRaises(subprocess.TimeoutExpired):
-            run_bounded([sys.executable, "-c", "import time; time.sleep(60)"], 0.5)
-        self.assertLess(time.monotonic() - started, 30)
+        with started_processes() as started:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_bounded([sys.executable, "-c", "import time; time.sleep(600)"], 0.5)
+            self.assertIsNotNone(started[0].poll(), "the command was killed, not waited out")
 
     def test_a_process_left_holding_the_output_does_not_hold_the_timeout(self) -> None:
-        # The command starts a child that inherits its output and outlives it, as git-remote-https can.
-        child = "import time; time.sleep(20)"
-        program = (
-            "import subprocess, sys, time\n"
-            f"held = subprocess.Popen([sys.executable, '-c', {child!r}])\n"
-            "time.sleep(60)\n"
-        )
-        started = time.monotonic()
-        with self.assertRaises(subprocess.TimeoutExpired):
-            run_bounded([sys.executable, "-c", program], 1)
-        self.assertLess(time.monotonic() - started, 15)
+        # The command starts a child that inherits its output and outlives it, as git-remote-https can. The child holds
+        # it until the test releases it, so a call that read the output to its end would return only once the child
+        # had gone and created its marker.
+        with tempfile.TemporaryDirectory() as temporary:
+            release, marker = Path(temporary) / "release", Path(temporary) / "marker"
+            program = (
+                "import subprocess, sys, time\n"
+                f"held = subprocess.Popen([sys.executable, '-c', {HELD_PROGRAM!r}, *{[str(release), str(marker)]!r}])\n"
+                "time.sleep(600)\n"
+            )
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    run_bounded([sys.executable, "-c", program], 1)
+                self.assertFalse(marker.exists(), "the call returned while the child still held the output")
+            finally:
+                release.touch()
 
     def test_a_missing_command_raises_file_not_found(self) -> None:
         with self.assertRaises(FileNotFoundError):
@@ -346,33 +431,21 @@ class BoundedProcessTests(unittest.TestCase):
         self.assertEqual(b"note", raised.exception.stderr)
 
     def test_a_kill_not_reported_in_time_still_raises_the_callers_limit_with_the_output(self) -> None:
-        started: list[subprocess.Popen[bytes]] = []
         popen = subprocess.Popen
-
-        def recorded(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
-            started.append(popen(*args, **kwargs))
-            return started[-1]
-
         with tempfile.TemporaryDirectory() as temporary:
             written = Path(temporary) / "written"
-            program = f"import time; print('begun', flush=True); open({str(written)!r}, 'w').close(); time.sleep(60)"
+            program = f"import time; print('begun', flush=True); open({str(written)!r}, 'w').close(); time.sleep(600)"
             command = [sys.executable, "-c", program]
-            tree = OnceWritten(written)
-            try:
+            with started_processes() as started:
                 # The kill does nothing, so the command is still running when its allowance ends.
                 with (
                     mock.patch.object(popen, "kill"),
-                    mock.patch.object(subprocess, "Popen", side_effect=recorded),
                     mock.patch.object(bounded_process, "KILL_WAIT_SECONDS", 0.2),
                     self.assertRaises(subprocess.TimeoutExpired) as raised,
                 ):
-                    run_bounded(command, 0.5, tree=tree)
-                # The limit and the allowance, not the command's minute of sleep, bound the call.
-                self.assertLess(time.monotonic() - tree.held_at, 0.5 + 0.2 + IDLE_MARGIN_SECONDS)
-            finally:
-                for process in started:
-                    process.kill()
-                    process.wait()
+                    run_bounded(command, 0.5, tree=OnceWritten(written))
+                # The limit and the allowance, not the command's ten minutes of sleep, bound the call.
+                self.assertIsNone(started[0].poll(), "the call returned while the command still ran")
         self.assertEqual(command, raised.exception.cmd)
         self.assertEqual(0.5, raised.exception.timeout)
         self.assertEqual(b"begun", raised.exception.output.strip())
@@ -622,61 +695,107 @@ class StreamingTests(unittest.TestCase):
             self.assertEqual(0, running.wait())
 
     def test_output_that_keeps_arriving_never_times_out(self) -> None:
-        # Two seconds of output in all, but never half a second without a byte.
+        # One read asks for every chunk, as a large tree or blob is read. The command answers each request with a
+        # chunk, and before each request, once the last chunk has reached the read, the test's clock moves on by part
+        # of the idle limit and the read looks at it while it waits. So the one read takes several idle limits in all
+        # but never one without a byte, whatever the runner's load. A read that kept one idle limit for the whole
+        # call, or across chunks, rather than one from each chunk, raises.
         program = (
-            "import sys, time\n"
-            "for _ in range(40):\n"
-            "    sys.stdout.buffer.write(b'x' * 4096); sys.stdout.flush(); time.sleep(0.05)\n"
+            "import sys\nfor line in sys.stdin.buffer:\n    sys.stdout.buffer.write(b'x' * 4096); sys.stdout.flush()\n"
         )
-        with bounded_process.streaming([sys.executable, "-c", program], idle_timeout=STARTUP_SECONDS) as running:
-            first = running.read(4096)
-            running.idle_timeout = IDLE_SECONDS
-            self.assertEqual(b"x" * 4096 * 40, first + running.read(4096 * 39))
-            running.idle_timeout = STARTUP_SECONDS  # the wait bounds the interpreter's exit, which is not under test
+        chunks, step = 8, IDLE_SECONDS * 0.4
+        stopped = threading.Event()
+        unseen: list[int] = []
+
+        def arrived(running: bounded_process.Streaming, size: int) -> bool:
+            # A condition, never a verdict: STARTUP_SECONDS only bounds a hang, and the read's end stops the wait.
+            deadline = time.monotonic() + STARTUP_SECONDS
+            while len(running._buffer) < size and not stopped.is_set() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return len(running._buffer) >= size
+
+        def request(running: bounded_process.Streaming, clock: MovedClock) -> None:
+            try:
+                for turn in range(chunks):
+                    if not arrived(running, 4096 * turn):
+                        return
+                    if not clock.read_since(clock.advance(step)):
+                        unseen.append(turn)
+                        return
+                    if stopped.is_set():
+                        return
+                    running.stdin.write(b"next\n")
+                    running.stdin.flush()
+            except OSError:
+                clock.advance(1e9)  # the read raises rather than waiting for a request that never comes
+                raise
+
+        with (
+            MovedClock().installed() as clock,
+            bounded_process.streaming([sys.executable, "-c", program], idle_timeout=IDLE_SECONDS) as running,
+        ):
+            requester = threading.Thread(target=request, args=(running, clock), daemon=True)
+            requester.start()
+            try:
+                read = running.read(4096 * chunks)
+            finally:
+                stopped.set()
+                clock.monotonic()  # a reading, so a requester waiting for one goes on to see the read has ended
+                requester.join(STARTUP_SECONDS)
+            self.assertEqual([], unseen, "the read looked at the clock after each move")
+            self.assertEqual(b"x" * 4096 * chunks, read)
+            self.assertGreater(clock.now, IDLE_SECONDS * 3, "the one read outlasted several idle limits")
+            # Ending the requests and the wait each hand the idle limit to a real wait, which is not under test.
+            running.idle_timeout = STARTUP_SECONDS
+            running.end_input()
             self.assertEqual(0, running.wait())
 
     def test_a_read_that_waits_too_long_raises_even_while_a_child_holds_the_pipe(self) -> None:
         # The command answers once, then stalls, and a program it started holds its stdout open until the test
         # releases it, as the program Git for Windows' git.exe launches does. Killing the command would not end the
-        # read; the idle bound does. Closing then kills the command, which is reported gone at once, and gives the
-        # reader only READER_WAIT_SECONDS: a close that waited on it for the kill allowance, here made far longer than
-        # the bound, would wait out the program.
+        # read; the idle bound does, run out on the test's clock while the program still holds the pipe. Closing then
+        # kills the command, which is reported gone at once, and gives the reader only READER_WAIT_SECONDS: a close
+        # that waited on it for the kill allowance, here made far longer, would return only once the program let go.
         with tempfile.TemporaryDirectory() as temporary:
             release = Path(temporary) / "release"
             command = [sys.executable, "-c", LAUNCHER_PROGRAM + STALL_PROGRAM, str(release)]
             try:
                 with (
                     mock.patch.object(bounded_process, "KILL_WAIT_SECONDS", 600.0),
-                    bounded_process.streaming(command, idle_timeout=STARTUP_SECONDS, exit_wait=EXIT_SECONDS) as running,
+                    MovedClock().installed() as clock,
+                    bounded_process.streaming(command, idle_timeout=IDLE_SECONDS, exit_wait=EXIT_SECONDS) as running,
                 ):
                     self.assertEqual(b"ready\n", running.readline().replace(b"\r", b""))
-                    running.idle_timeout = IDLE_SECONDS
-                    started = time.monotonic()
-                    with self.assertRaises(subprocess.TimeoutExpired):
+                    clock.advance_once_read(IDLE_SECONDS * 2)
+                    with self.assertRaises(subprocess.TimeoutExpired) as raised:
                         running.readline()
-                    self.assertLess(time.monotonic() - started, IDLE_SECONDS + IDLE_MARGIN_SECONDS)
-                    closing = time.monotonic()
-                closed = time.monotonic()
-                bound = EXIT_SECONDS + bounded_process.READER_WAIT_SECONDS + IDLE_MARGIN_SECONDS
-                self.assertLess(closed - closing, bound)
-                running.close()
-                self.assertLess(time.monotonic() - closed, IDLE_MARGIN_SECONDS, "closing again returns at once")
-                self.assertNotEqual(0, running.wait(), "the stalled command was killed")
+                    self.assertEqual(IDLE_SECONDS, raised.exception.timeout)
+                self.assertTrue(running._reader.is_alive(), "closing waited for the program holding the pipe")
+                with mock.patch.object(running._process, "wait") as waited:
+                    running.close()
+                waited.assert_not_called()  # closing again waits for nothing
+                self.assertNotEqual(0, running._process.returncode, "the stalled command was killed")
             finally:
                 release.touch()
             self.assert_nothing_left_behind(running)
 
     def test_leaving_early_lets_a_command_still_writing_exit_by_itself(self) -> None:
-        program = "import sys\nfor _ in range(64):\n    sys.stdout.buffer.write(b'y' * (1024 * 1024))\n"
-        started = time.monotonic()
-        with bounded_process.streaming([sys.executable, "-c", program], idle_timeout=60, exit_wait=30) as running:
+        # Closing stops the reader, which closes the command's stdout, so its next write fails and it exits with a
+        # status of its own; only a kill, which the long exit_wait leaves to a close that does not let it exit, gives
+        # another.
+        program = (
+            "import os, sys\ntry:\n    for _ in range(64):\n        sys.stdout.buffer.write(b'y' * (1024 * 1024))\n"
+            "except OSError:\n    os._exit(EXITED)\n"
+        ).replace("EXITED", str(EXITED_ITSELF))
+        command = [sys.executable, "-c", program]
+        with bounded_process.streaming(command, idle_timeout=STARTUP_SECONDS, exit_wait=600) as running:
             self.assertEqual(b"y" * 1024, running.read(1024))
-        self.assertLess(time.monotonic() - started, 20)  # well inside exit_wait: it ended without being killed
+        self.assertEqual(EXITED_ITSELF, running._process.returncode, "it ended without being killed")
 
     def test_an_exception_with_stdin_left_open_ends_its_requests_and_lets_the_command_exit(self) -> None:
         # Answers each request until its requests end, as `git cat-file --batch` does. Leaving the block by an
-        # exception before the caller closed stdin must end the requests, or closing waits out the whole exit_wait,
-        # here made far longer than the bound.
+        # exception before the caller closed stdin must end the requests, or closing waits out the whole exit_wait and
+        # kills the command, which the status it ends with shows.
         program = "import sys\nfor line in sys.stdin.buffer:\n    sys.stdout.buffer.write(line); sys.stdout.flush()\n"
         command = [sys.executable, "-c", program]
         with (
@@ -686,10 +805,8 @@ class StreamingTests(unittest.TestCase):
             running.stdin.write(b"request\n")
             running.stdin.flush()
             self.assertEqual(b"request\n", running.readline().replace(b"\r", b""))
-            started = time.monotonic()
             raise RuntimeError("the caller failed")
-        self.assertLess(time.monotonic() - started, IDLE_MARGIN_SECONDS)
-        self.assertEqual(0, running.wait())  # it exited by itself rather than being killed
+        self.assertEqual(0, running._process.returncode)  # it exited by itself rather than being killed
 
     def stdin_hold(self, case: str) -> dict[str, Any]:
         """STDIN_HOLD_PROGRAM's report for `case`, failing the test when it hangs past its outer limit."""
@@ -704,23 +821,22 @@ class StreamingTests(unittest.TestCase):
 
     def test_closing_kills_a_command_that_never_reads_while_another_thread_is_blocked_writing(self) -> None:
         # The writer thread holds stdin's buffer lock while its write waits for a reader that never comes, so a close
-        # that closed stdin first, before its timed wait and kill, waited on the lock for ever.
+        # that closed stdin first, before its timed wait and kill, waited on the lock for ever, past the outer limit.
         report = self.stdin_hold("thread")
-        self.assertLess(report["closed"], EXIT_SECONDS + IDLE_MARGIN_SECONDS)
+        self.assertLessEqual(report["waits"][0], 0.5, "closing stdin waited no longer than exit_wait")
         self.assertIsNotNone(report["status"], "the command was killed, not left running")
         self.assertNotEqual(0, report["status"])
 
     def test_a_write_the_command_never_reads_raises_within_the_idle_limit_and_closing_kills_it(self) -> None:
         report = self.stdin_hold("write")
         self.assertEqual("TimeoutExpired 0.5", report["raised"])
-        self.assertLess(report["closed"], EXIT_SECONDS + IDLE_MARGIN_SECONDS)
+        self.assertEqual(0.5, report["waits"][0], "the write waited the idle limit")
         self.assertIsNotNone(report["status"], "the command was killed, not left running")
 
     def test_a_write_the_session_ends_before_the_idle_limit_raises_the_sessions_limit(self) -> None:
         report = self.stdin_hold("session")
-        self.assertEqual("TimeoutExpired 0.5", report["raised"])  # the session's half second, not the idle thirty
-        self.assertLess(report["wrote"], IDLE_MARGIN_SECONDS, "the write waited past the session")
-        self.assertLess(report["closed"], EXIT_SECONDS + IDLE_MARGIN_SECONDS)
+        self.assertEqual("TimeoutExpired 0.5", report["raised"])  # the session's half second, not the idle hour
+        self.assertLessEqual(report["waits"][0], 0.5, "the write waited no longer than the session")
         self.assertIsNotNone(report["status"], "the command was killed, not left running")
 
     def test_a_write_the_command_reads_arrives_and_end_input_ends_its_requests(self) -> None:
@@ -838,26 +954,30 @@ class StreamingTests(unittest.TestCase):
         # A byte every twentieth of a second for two minutes: the idle limit never fires, the session limit must.
         program = "import sys, time\nfor _ in range(2400):\n    sys.stdout.buffer.write(b'x'); sys.stdout.flush()\n"
         program += "    time.sleep(0.05)\n"
-        started = time.monotonic()
         command = [sys.executable, "-c", program]
         with bounded_process.streaming(command, idle_timeout=STARTUP_SECONDS, timeout=SESSION_SECONDS) as running:
             with self.assertRaises(subprocess.TimeoutExpired) as raised:
                 while running.read(1):
                     pass
             self.assertEqual(SESSION_SECONDS, raised.exception.timeout)
-        bound = SESSION_SECONDS + bounded_process.KILL_WAIT_SECONDS + IDLE_MARGIN_SECONDS
-        self.assertLess(time.monotonic() - started, bound)
 
     def test_the_session_timeout_bounds_the_wait_and_kills_a_command_still_running_on_leaving(self) -> None:
-        started = time.monotonic()
-        command = [sys.executable, "-c", "import time; time.sleep(120)"]
+        # Each wait on the command is given what is left of the session: the caller's wait at most the session, and
+        # closing, once the session is over, none of exit_wait's default minute before the kill. Closing's wait is
+        # held to the session rather than to zero, since a platform's wait may return a moment before its deadline.
+        command = [sys.executable, "-c", "import time; time.sleep(600)"]
         with bounded_process.streaming(command, idle_timeout=STARTUP_SECONDS, timeout=SESSION_SECONDS) as running:
-            with self.assertRaises(subprocess.TimeoutExpired):
-                running.wait()
-            self.assertLess(time.monotonic() - started, SESSION_SECONDS + IDLE_MARGIN_SECONDS)
-        # exit_wait is a minute by default; the session's end cuts it short.
-        bound = SESSION_SECONDS + bounded_process.KILL_WAIT_SECONDS + IDLE_MARGIN_SECONDS
-        self.assertLess(time.monotonic() - started, bound)
+            wait = running._process.wait
+            with mock.patch.object(running._process, "wait", side_effect=wait) as waited:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    running.wait()
+                running.close()
+        given = [call.kwargs["timeout"] for call in waited.call_args_list]
+        self.assertLessEqual(given[0], SESSION_SECONDS, "the caller's wait took no more than the session")
+        self.assertEqual(3, len(given), "the caller's wait, closing's wait, and the wait after the kill")
+        self.assertLessEqual(given[1], SESSION_SECONDS, "closing waited no more than the session before the kill")
+        self.assertEqual(bounded_process.KILL_WAIT_SECONDS, given[2], "the kill was waited on")
+        self.assertNotEqual(0, running._process.returncode, "the command was killed")
 
     def test_closing_after_the_session_never_waits_on_a_program_holding_stdout(self) -> None:
         # The launcher exits at once while the program it started holds stdout until the test releases it. A close
@@ -866,7 +986,6 @@ class StreamingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             release = Path(temporary) / "release"
             command = [sys.executable, "-c", LAUNCHER_PROGRAM + LAUNCHER_EXIT, str(release)]
-            started = time.monotonic()
             try:
                 with (
                     mock.patch.object(bounded_process, "KILL_WAIT_SECONDS", 600.0),
@@ -878,10 +997,10 @@ class StreamingTests(unittest.TestCase):
                 ):
                     while running.readline():
                         pass
-                self.assertLess(time.monotonic() - started, SESSION_SECONDS + IDLE_MARGIN_SECONDS)
-                closed = time.monotonic()
-                running.close()
-                self.assertLess(time.monotonic() - closed, IDLE_MARGIN_SECONDS, "closing again returns at once")
+                self.assertTrue(running._reader.is_alive(), "closing waited for the program holding stdout")
+                with mock.patch.object(running._process, "wait") as waited:
+                    running.close()
+                waited.assert_not_called()  # closing again waits for nothing
             finally:
                 release.touch()
             self.assert_nothing_left_behind(running)
@@ -893,8 +1012,6 @@ class StreamingTests(unittest.TestCase):
             self.assertEqual(b"w" * 65536 * 64, running.read(65536 * 64))
             self.assertEqual(b"", running.read(1))
             self.assertEqual(0, running.wait())
-            closing = time.monotonic()
-        self.assertLess(time.monotonic() - closing, bounded_process.READER_WAIT_SECONDS + IDLE_MARGIN_SECONDS)
         self.assertFalse(running._reader.is_alive(), "the reader ended with the output")
         self.assertTrue(running._stdout.closed, "the reader closed the command's stdout")
         running.close()

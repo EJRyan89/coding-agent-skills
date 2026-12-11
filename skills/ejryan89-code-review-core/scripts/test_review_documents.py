@@ -7,22 +7,24 @@ fixture is committed. A PDF is read by a stub pdftotext the test puts first on P
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import io
 import itertools
 import json
 import lzma
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 import unittest
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar, override
 from unittest import mock
 from xml.parsers import expat
@@ -30,6 +32,7 @@ from xml.parsers import expat
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import pdf_tool
 import private_folder
 import review_dispatch
 import review_documents as documents
@@ -180,12 +183,16 @@ document = Path(arguments[-2]).read_bytes() if len(arguments) >= 2 and Path(argu
 call = {"arguments": arguments, "stdin": len(sys.stdin.buffer.read()), "document": document.hex()}
 with open(here / "calls.jsonl", "a", encoding="utf-8") as log:
     log.write(json.dumps(call) + "\\n")
+def end(status):
+    with open(here / "ended.jsonl", "a", encoding="utf-8") as log:
+        log.write(json.dumps(call) + "\\n")
+    sys.exit(status)
 if arguments == ["-v"]:
     probe = json.loads((here / "probe.json").read_text(encoding="utf-8"))
     sys.stderr.buffer.write(bytes.fromhex(probe["output"]))
     sys.stderr.buffer.flush()
     time.sleep(probe["sleep"])
-    sys.exit(probe["status"])
+    end(probe["status"])
 rules = json.loads((here / "rules.json").read_text(encoding="utf-8"))
 rule = next(rule for rule in rules if bytes.fromhex(rule["marker"]) in document)
 out = sys.stdout.buffer
@@ -194,8 +201,13 @@ out.flush()
 for _ in range(rule["repeat"]):
     out.write(b"x" * 65536)
 time.sleep(rule["sleep"])
-sys.exit(rule["status"])
+end(rule["status"])
 """
+# How long a stub that must outlast a limit sleeps: a call that waited it out would see it end, and log that it did.
+OUTLASTING_SECONDS = 600
+# The version probe's limit while a stub is first on PATH, long enough for any runner to start the stub, so no test but
+# one that sets its own needs the probe's real five seconds not to run out.
+STUB_PROBE_SECONDS = 60.0
 
 
 # The program extensions a stub's environment gives the locator, so the path it finds a stub at is known: a batch
@@ -237,7 +249,8 @@ def no_link_folder(test: unittest.TestCase) -> str:
 class StubPdftotext:
     """A `pdftotext` first on PATH for the rest of a test, which records each call and answers by `rules`: the first
     rule whose marker the document holds gives its output (its `joined` output, if any, to a call without -raw), then
-    writes 64 KiB `repeat` times, sleeps, and exits."""
+    writes 64 KiB `repeat` times, sleeps, and exits, recording that it ended by itself. While it is on PATH, the version
+    probe's limit is STUB_PROBE_SECONDS."""
 
     def __init__(self, test: unittest.TestCase, *rules: dict[str, Any], **default: Any) -> None:
         self.folder = Path(tempfile.mkdtemp(prefix="stub pdftotext "))
@@ -264,6 +277,9 @@ class StubPdftotext:
         )
         environment.start()
         test.addCleanup(environment.stop)
+        probe_limit = mock.patch.object(pdf_tool, "PROBE_SECONDS", STUB_PROBE_SECONDS)
+        probe_limit.start()
+        test.addCleanup(probe_limit.stop)
 
     def answer(self, *rules: dict[str, Any], **default: Any) -> None:
         """Answer every later call by `rules`, then by `default` for a document no rule's marker is in."""
@@ -287,8 +303,9 @@ class StubPdftotext:
             json.dumps({"output": data.hex(), "status": status, "sleep": sleep}), encoding="utf-8"
         )
 
-    def calls(self, *, probes: bool = False) -> list[dict[str, Any]]:
-        log = self.folder / "calls.jsonl"
+    def calls(self, *, probes: bool = False, ended: bool = False) -> list[dict[str, Any]]:
+        """Each call, or with `ended` each that ended by itself rather than being killed, with or without probes."""
+        log = self.folder / ("ended.jsonl" if ended else "calls.jsonl")
         if not log.is_file():
             return []
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
@@ -650,28 +667,26 @@ class PdfExtractionTests(unittest.TestCase):
         self.assertEqual(([], []), (bundled.calls(), poppler.calls()))
 
     def test_a_probe_timeout_refuses_before_writing_the_pdf(self) -> None:
-        import pdf_tool
-
         stub = StubPdftotext(self)
-        stub.version(sleep=30)
-        started = time.monotonic()
+        stub.version(sleep=OUTLASTING_SECONDS)
         with (
             mock.patch.object(pdf_tool, "PROBE_SECONDS", 2.0),
-            self.assertRaisesRegex(ExtractionRefused, "version probe.*2 seconds"),
+            self.assertRaisesRegex(ExtractionRefused, r"\(version probe did not finish within 2 seconds\); "),
         ):
             extract("pdf", PDF)
-        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual([], stub.calls(probes=True, ended=True), "the probe was stopped, not waited out")
         self.assertEqual([], stub.calls())
 
     def test_flooded_or_non_utf8_probe_output_refuses_without_document_bytes(self) -> None:
         stub = StubPdftotext(self)
-        for output in (b"x" * (256 * 1024), b"\xff"):
+        for output, reason in (
+            (b"x" * (256 * 1024), "version probe output exceeds its limit"),
+            (b"\xff", "version probe output is not UTF-8"),
+        ):
             with self.subTest(size=len(output)):
                 stub.version(output, 0)
-                started = time.monotonic()
-                with self.assertRaisesRegex(ExtractionRefused, "version probe"):
+                with self.assertRaisesRegex(ExtractionRefused, re.escape(f"({reason}); ")):
                     extract("pdf", PDF)
-                self.assertLess(time.monotonic() - started, 20)
         self.assertEqual([], stub.calls())
 
     def test_each_line_is_labelled_with_its_page_and_its_line_among_those_with_text(self) -> None:
@@ -753,18 +768,16 @@ class PdfExtractionTests(unittest.TestCase):
             self.assertRefused("pdftotext could not be started: [Errno 8] Exec format error")
 
     def test_a_pdf_the_tool_takes_too_long_over_is_refused_at_the_time_limit(self) -> None:
-        StubPdftotext(self, output="Scope\n", sleep=30)
-        started = time.monotonic()
+        stub = StubPdftotext(self, output="Scope\n", sleep=OUTLASTING_SECONDS)
         with mock.patch.object(documents, "PDF_EXTRACTION_SECONDS", 2.0):
             self.assertRefused("pdftotext did not finish within 2 seconds")
-        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual([], stub.calls(ended=True), "the tool was stopped, not waited out")
 
     def test_text_over_the_limit_is_refused_without_reading_the_rest(self) -> None:
-        StubPdftotext(self, repeat=4096)  # 256 MiB, were it all read
-        started = time.monotonic()
+        stub = StubPdftotext(self, repeat=4096)  # 256 MiB, were it all read
         with mock.patch.object(documents, "MAX_EXTRACTED_BYTES", 1024):
             self.assertRefused("its text is over 1,024 bytes")
-        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual([], stub.calls(ended=True), "the tool was stopped before it wrote the rest")
 
     def test_labelled_text_over_the_limit_is_refused(self) -> None:
         StubPdftotext(self, output="x\n" * 400)  # 800 bytes of text, 4,400 once each line is labelled
@@ -900,14 +913,33 @@ class DiffTests(unittest.TestCase):
                 self.assertEqual(expected, changed_lines(diff))
                 self.assertHunksMatch(diff, labeled(base), labeled(head))
 
+    def matched_within_its_edit(self, base: list[str], head: list[str]) -> str:
+        """The diff of two equally long texts, failing unless the shortest edit search matched them in the steps its
+        docstring promises, about the square of the lines that differ and one for each line, with no fallback to
+        difflib, whose time grows with the cube of a repeated run. A count of the search's own steps, never a clock."""
+        differing = 2 * sum(old != new for old, new in zip(base, head, strict=True))
+        searched: list[list[tuple[int, int, int]] | None] = []
+        search = documents._shortest_edit
+
+        def recorded(old: list[str], new: list[str], budget: int) -> list[tuple[int, int, int]] | None:
+            searched.append(search(old, new, budget))
+            return searched[-1]
+
+        with (
+            mock.patch.object(documents, "MATCH_STEPS", (differing + 1) ** 2 + len(base) + len(head)),
+            mock.patch.object(documents, "_shortest_edit", side_effect=recorded),
+        ):
+            diff = document_diff(self.HEADER, "docs/design.docx", "docs/design.docx", labeled(base), labeled(head))
+        self.assertTrue(searched, "the texts went to the shortest edit search")
+        self.assertNotIn(None, searched, "the search matched them within its steps, with no fallback to difflib")
+        return diff
+
     def test_a_long_table_of_identical_rows_changed_throughout_diffs_in_bounded_time(self) -> None:
         base = ["| |"] * 2_000
         head = ["| title |", *(f"| row {row} |" if row % 10 == 5 else "| |" for row in range(1, 1_999)), "| end |"]
-        started = time.monotonic()
 
-        diff = document_diff(self.HEADER, "docs/design.docx", "docs/design.docx", labeled(base), labeled(head))
+        diff = self.matched_within_its_edit(base, head)
 
-        self.assertLess(time.monotonic() - started, 20)
         self.assertHunksMatch(diff, labeled(base), labeled(head))
 
     def test_changes_at_both_ends_of_a_long_run_of_identical_paragraphs_are_those_changes_alone(self) -> None:
@@ -928,11 +960,9 @@ class DiffTests(unittest.TestCase):
         rows = range(2_000)
         base = ["| |" for _ in rows]
         head = [f"| row {row} |" if row % 10 == 9 else "| |" for row in rows]
-        started = time.monotonic()
 
-        diff = document_diff(self.HEADER, "docs/design.docx", "docs/design.docx", labeled(base), labeled(head))
+        diff = self.matched_within_its_edit(base, head)
 
-        self.assertLess(time.monotonic() - started, 20)
         expected = [
             line for row in rows if row % 10 == 9 for line in (f"-[P{row + 1}] | |", f"+[P{row + 1}] {head[row]}")
         ]
@@ -979,14 +1009,33 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(604, len(changed_lines(diff)))
         self.assertHunksMatch(diff, labeled(base), labeled(head))
 
+        # Past the search's steps, the fallback is difflib with its popular-line heuristic, never without it, which
+        # takes time that grows with the cube of a repeated run: minutes for this table.
         rows = range(20_000)
         base = ["| |" for _ in rows]
         head = [f"| row {row} |" if row % 3 == 1 else "| |" for row in rows]
-        started = time.monotonic()
+        searched: list[list[tuple[int, int, int]] | None] = []
+        search = documents._shortest_edit
 
-        diff = document_diff(self.HEADER, "docs/design.docx", "docs/design.docx", labeled(base), labeled(head))
+        def recorded(old: list[str], new: list[str], budget: int) -> list[tuple[int, int, int]] | None:
+            searched.append(search(old, new, budget))
+            return searched[-1]
 
-        self.assertLess(time.monotonic() - started, 20)
+        fallbacks: list[dict[str, Any]] = []
+
+        class Fallback(difflib.SequenceMatcher[str]):
+            def __init__(self, *arguments: Any, **options: Any) -> None:
+                fallbacks.append(options)
+                super().__init__(*arguments, **options)
+
+        with (
+            mock.patch.object(documents, "_shortest_edit", side_effect=recorded),
+            mock.patch.object(documents, "difflib", SimpleNamespace(SequenceMatcher=Fallback, Match=difflib.Match)),
+        ):
+            diff = document_diff(self.HEADER, "docs/design.docx", "docs/design.docx", labeled(base), labeled(head))
+
+        self.assertEqual([None], searched, "the search gave up past its steps")
+        self.assertEqual([{}], fallbacks, "the fallback kept difflib's popular-line heuristic")
         self.assertHunksMatch(diff, labeled(base), labeled(head))
 
     def test_the_middle_matcher_finds_a_longest_common_subsequence_of_every_small_pair(self) -> None:
