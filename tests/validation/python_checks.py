@@ -7500,18 +7500,23 @@ def _literal_text(node: ast.AST | None) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
-def _set_names(node: ast.AST) -> Iterator[tuple[str, bool]]:
+def _set_names(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> Iterator[tuple[str, bool]]:
     """Each name a node sets or deletes by its name, with whether it is an object's attribute: an attribute stored to
-    or deleted, or a name a call of an ATTRIBUTE_SETTERS function or method is given as a literal; or a name stored to
-    or deleted, a dict display's literal key, or a keyword argument's name."""
+    or deleted, or a name a call given as a literal when the call's function is an ATTRIBUTE_SETTERS function or
+    method, by its spelling or through its imports and bindings (_callees), or when one is passed to it, as to
+    functools.partial or map, beside the name; or a name stored to or deleted, a dict display's literal key, or a
+    keyword argument's name."""
     if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store | ast.Del):
         yield node.attr, True
     elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
         yield node.id, False
     elif isinstance(node, ast.Call):
-        callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-        if callee in ATTRIBUTE_SETTERS:
-            yield from ((text, True) for argument in node.args if (text := _literal_text(argument)) is not None)
+        spelled = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        given = _operands(node, resolver)
+        callees = {spelled} | _callees(node.func, resolver, aliases)
+        callees |= {_reference(operand, resolver, aliases) for operand in given}
+        if {callee.rpartition(".")[2] for callee in callees} & ATTRIBUTE_SETTERS:
+            yield from ((text, True) for argument in given if (text := _literal_text(argument)) is not None)
     elif isinstance(node, ast.Dict):
         yield from ((text, False) for key in node.keys if (text := _literal_text(key)) is not None)
     elif isinstance(node, ast.keyword) and node.arg is not None:
@@ -7670,7 +7675,7 @@ def _ctypes_product_form(node: ast.AST, resolver: CallableResolver, aliases: dic
 
 def _ctypes_owner_form(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> str:
     """What a node does that only a ctypes owner may, as the start of its refusal, or ""."""
-    for name, attribute in _set_names(node):
+    for name, attribute in _set_names(node, resolver, aliases):
         if name in LAYOUT_NAMES:
             return f"sets {name}, a ctypes structure's layout,"
         if attribute and name in FOREIGN_SETTINGS:

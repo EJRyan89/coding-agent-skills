@@ -6488,6 +6488,10 @@ def test_ctypes_policy_reads_each_form_resolved_call_follows(body: str) -> None:
             id="a member looked up on a foreign function passes",
         ),
         pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    lib.Probe(1)  # read\n    return lib.Probe\n",
+            id="a function a refused call names, held too, is reported once",
+        ),
+        pytest.param(
             "def f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe.restype, lib.Probe.argtypes\n",
             id="a declaration read passes",
         ),
@@ -9584,6 +9588,18 @@ CTYPES_OWNER_ONLY_ROWS = {
         "    kinds = (ctypes.c_int, 3)\n"
         "    return math.prod(k for k in kinds)  # read\n"
     ),
+    "a declaration set by setattr imported under another name": (
+        "from builtins import setattr as put\n\n\ndef f(fn):\n    put(fn, 'restype', None)  # read\n"
+    ),
+    "a declaration set by setattr bound to a name": (
+        "def f(fn):\n    put = setattr\n    put(fn, 'argtypes', [])  # read\n"
+    ),
+    "a declaration set by setattr in a partial": (
+        "import functools\n\n\ndef f(fn):\n    return functools.partial(setattr, fn, 'argtypes')  # read\n"
+    ),
+    "a declaration deleted by delattr mapped": (
+        "def f(fn):\n    return list(map(delattr, [fn], ['errcheck']))  # read\n"
+    ),
     "an array by __mul__": "def f():\n    return ctypes.c_int.__mul__(3)  # read\n",
     "an array by __rmul__": "def f():\n    return ctypes.c_int.__rmul__(3)  # read\n",
     "an array maker bound": "def f():\n    make = ctypes.c_int.__mul__  # read\n    return make(3)\n",
@@ -9654,6 +9670,10 @@ CTYPES_OWNER_ONLY_ROWS = {
         "def f(t, c):\n"
         "    m = operator.mul if c else operator.add\n"
         "    return m(ctypes.sizeof(t), 3), math.prod(k for k in (2, 3))\n"
+    ),
+    "setattr passed or renamed for another name": (
+        "import functools\nfrom builtins import setattr as put\n\n\n"
+        "def f(obj):\n    put(obj, 'name', 1)\n    return functools.partial(setattr, obj, 'name')\n"
     ),
     "a plain __mul__": "def f(t):\n    return t.__mul__(2), (2).__rmul__(t)\n",
     "a size times a count": "def f(t, n):\n    return ctypes.sizeof(t) * n\n",
