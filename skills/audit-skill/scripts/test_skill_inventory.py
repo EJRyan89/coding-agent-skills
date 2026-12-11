@@ -3292,6 +3292,57 @@ class SubagentSettingTests(SourceTreeTestCase):
             self.lines("tools", skill, ("PINNED",)),
         )
 
+    def test_a_definition_the_frontmatter_reader_refuses_whole_keeps_its_path(self) -> None:
+        # An unreadable definition carries the path setting_lines names it by: read_agent keeps the path of one whose
+        # file it cannot read or decode, or whose frontmatter the reader refuses whole, as of one whose value it
+        # refuses.
+        agents = self.root / "agents"
+        cases = {
+            "missing": None,
+            "latin": "---\nname: latin\ndescription: caf\xe9\n---\n".encode("cp1252"),
+            "control": "---\nname: control\ndescription: a\x1bb\n---\n",
+            "repeated": "---\nname: repeated\ndescription: R.\nmodel: haiku\nmodel: opus\n---\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                path = agents / f"{name}.md" if text is None else write(agents / f"{name}.md", text)
+                definition = skill_inventory.read_agent(path, name)
+                self.assertIsInstance(definition, skill_inventory.UnreadableAgent)
+                self.assertEqual(path, definition.path)
+
+    def test_a_data_file_of_another_kind_leaves_the_pins_of_the_files_after_it_printed(self) -> None:
+        skill = self.skill("Body.\n")
+        references = skill.parent / "references"
+        # Each file sorts before the one after it, so a walk that stopped at a file neither JSON nor Python would
+        # leave the later files' pins unprinted.
+        write(references / "a-notes.txt", "model: opus\n")
+        config = write(references / "b-config.json", '{"model": "haiku"}\n')
+        write(references / "c-notes.yaml", "effort: high\n")
+        script = write(references / "d-roles.py", 'ROLE = {"effort": "low"}\n')
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {config.as_posix()} 1 model haiku",
+                f"PINNED_SUBAGENT {script.as_posix()} 1 effort low",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
+        )
+
+    def test_a_started_definition_s_pins_are_printed_beside_the_pins_the_skill_states(self) -> None:
+        skill = self.skill(
+            "Start a subagent of type `cheap` for each role.\n"  # 4
+            "Run the review subagent on opus.\n",  # 5
+            {"agent_deps": ["cheap"]},
+        )
+        cheap = self.agent("cheap", "---\nname: cheap\ndescription: Cheap.\nmodel: haiku\neffort: low\n---\nBody.\n")
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {skill.as_posix()} 5 model opus",
+                f"PINNED_SUBAGENT {cheap.as_posix()} 4 model haiku",
+                f"PINNED_SUBAGENT {cheap.as_posix()} 5 effort low",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
+        )
+
 
 class RuntimeSupportTests(SourceTreeTestCase):
     GRANTS = 'allowed-tools: ["Agent", "Read"]\n'
