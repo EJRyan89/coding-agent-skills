@@ -342,6 +342,62 @@ class OpenFailureTests(unittest.TestCase):
                 kernel32.CloseHandle.assert_not_called()
 
 
+class ExitCodeTests(unittest.TestCase):
+    """A process Windows opens is judged by its exit code, on every platform, through a scripted kernel32."""
+
+    HANDLE = 7
+    # The creation time GetProcessTimes gives below, high half 1 and low half 5, as one FILETIME count.
+    CREATED = 4294967301
+
+    @override
+    def setUp(self) -> None:
+        fake_platform(self, "win32")
+
+    def scripted(self, exit_code: int | None) -> mock.MagicMock:
+        """kernel32 answering GetExitCodeProcess with `exit_code`, or, when None, failing it with the code unwritten."""
+        kernel32 = mock.MagicMock()
+        kernel32.OpenProcess.return_value = self.HANDLE
+
+        def get_exit_code_process(handle: int, code: Any) -> int:
+            if exit_code is None:
+                return 0
+            code._obj.value = exit_code
+            return 1
+
+        def get_process_times(handle: int, creation: Any, *_: Any) -> int:
+            creation._obj.dwHighDateTime, creation._obj.dwLowDateTime = 1, 5
+            return 1
+
+        kernel32.GetExitCodeProcess.side_effect = get_exit_code_process
+        kernel32.GetProcessTimes.side_effect = get_process_times
+        return kernel32
+
+    def status(self, kernel32: mock.MagicMock) -> ProcessStatus:
+        with mock.patch.object(process_identity, "_kernel32", return_value=kernel32):
+            status = process_status(4262)
+        kernel32.OpenProcess.assert_called_once_with(0x1000, False, 4262)
+        kernel32.CloseHandle.assert_called_once_with(self.HANDLE)
+        return status
+
+    def test_259_is_still_active_and_reads_the_creation_time(self) -> None:
+        kernel32 = self.scripted(259)
+        self.assertEqual(ProcessStatus(True, self.CREATED), self.status(kernel32))
+        kernel32.GetProcessTimes.assert_called_once()
+
+    def test_any_other_exit_code_is_a_process_that_exited(self) -> None:
+        for code in (0, 1, 258, 260, 0xFFFFFFFF):
+            with self.subTest(code=code):
+                kernel32 = self.scripted(code)
+                self.assertEqual(ProcessStatus(False, None), self.status(kernel32))
+                kernel32.GetProcessTimes.assert_not_called()
+
+    def test_a_failed_get_exit_code_process_is_alive_and_unread(self) -> None:
+        # The code is left 0, which read as an exit code would report the process gone.
+        kernel32 = self.scripted(None)
+        self.assertEqual(ProcessStatus(True, None), self.status(kernel32))
+        kernel32.GetProcessTimes.assert_not_called()
+
+
 class Kernel32Tests(unittest.TestCase):
     """Every kernel32 function the probe calls is declared, so a pointer-sized handle passes whole."""
 
