@@ -166,7 +166,7 @@ The code-review configuration file, validated by `validate_config` in `review_co
 | `reviewer_effort` | string or null | no | One of `low`, `medium`, `high`, `xhigh`, or `max`. Reasoning effort for reviewers the Workflow tool starts, the native reviewer subagents Claude Code and Codex start, and the Copilot CLI host; null or absent keeps the session's effort. |
 | `reviewer_model` | string or null | no | One of `sonnet`, `opus`, `haiku`, `fable`, or `inherit`. The model of every reviewer whose specialist names none, where a reviewer starts on a model alias; null, absent, or `inherit` keeps the session's model. A specialist's own `model` wins. |
 | `re_review_scope` | object | no | When an `auto` re-review reviews in full; see [re-review scope](#re-review-scope-configre_review_scope). |
-| `unread_source_lines` | integer | no | A report notes each reviewer whose record shows it read no file of the source snapshot, whatever it searched, when the pull request changes more than this many lines. Positive; defaults to `200`. The note changes no verdict. |
+| `unread_source_lines` | integer | no | A report notes each reviewer whose record shows it read no file of the source snapshot, whatever it searched, on a change of any size, and calls a pull request that changes at most this many lines a small change in that note. Positive; defaults to `200`. The note changes no verdict. |
 | `model_names` | object | no | Keyed by a model identifier reviewers report, a trimmed single line of at most 200 characters. Each value is the non-empty single-line name of at most 100 characters that a report's Reviewers table shows instead. |
 | `dashboard` | object | no | How the tracker section is marked and shown; see [dashboard](#dashboard-configdashboard). |
 

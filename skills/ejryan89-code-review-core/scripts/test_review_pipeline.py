@@ -3517,8 +3517,9 @@ class ReadCountTests(PipelineFixture):
         reviewers = {item["id"]: item for item in archived_record(self.archive, 12)["review"]["reviewers"]}
         self.assertEqual((1, 0), (reviewers[reader["id"]]["files_read"], reviewers[idle["id"]]["files_read"]))
 
-    def test_the_report_notes_each_reviewer_that_read_no_source_file_of_a_change_above_the_setting(self) -> None:
-        for threshold, noted in ((1, True), (None, False)):  # the fixture's change is under the default
+    def test_the_report_notes_each_reviewer_that_read_no_source_file_of_a_change_of_any_size(self) -> None:
+        # The fixture's change is under the default, so the setting only decides whether the note calls it small.
+        for threshold, size in ((1, ""), (None, "small "), (100000, "small ")):
             with self.subTest(threshold=threshold):
                 self.archive = self.root / f"archive {threshold}"
                 setting: dict[str, Any] = {} if threshold is None else {"unread_source_lines": threshold}
@@ -3538,10 +3539,9 @@ class ReadCountTests(PipelineFixture):
                 # The searcher read no file either: a search shows matching lines, not a file it read.
                 note = (
                     f"> **No source read:** reviewers `{searcher['id']}` (1 search), `{idle['id']}` read no file of "
-                    f"the source beyond the diff of this {lines}-line change.\n"
+                    f"the source beyond the diff of this {size}{lines}-line change.\n"
                 )
-                self.assertEqual(noted, note in report, report)
-                self.assertEqual(noted, "No source read" in report)
+                self.assertIn(note, report)
 
     def test_a_reviewer_no_guard_held_has_unknown_reads_not_zero(self) -> None:
         # A Codex reviewer runs with no guard, so it has no log and its counts are unknown.

@@ -369,7 +369,7 @@ class ReviewOperationTests(unittest.TestCase):
                     "source_hashes": {"SKILL.md": "d" * 64},
                 },
                 base=archive_base(None, []),
-                # A reviewer that read and searched nothing of a large change: without report inputs, no note.
+                # A reviewer that read and searched nothing: without report inputs, the note does not call it small.
                 reviewers=[
                     {
                         "id": "generic",
@@ -388,7 +388,11 @@ class ReviewOperationTests(unittest.TestCase):
             self.assertTrue(json_path.is_file())
             self.assertTrue(markdown_path.is_file())
             self.assertEqual("F001", persisted["findings"][0]["id"])
-            self.assertNotIn("No source read", markdown_path.read_text(encoding="utf-8"))
+            self.assertIn(
+                "> **No source read:** reviewer `generic` read no file of the source beyond the diff of this "
+                "5000-line change.\n",
+                markdown_path.read_text(encoding="utf-8"),
+            )
 
     def test_archive_retry_reuses_validated_pending_local_record(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
