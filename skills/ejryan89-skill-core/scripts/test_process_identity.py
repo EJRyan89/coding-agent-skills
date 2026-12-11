@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
@@ -9,15 +10,18 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import override
+from types import SimpleNamespace
+from typing import Any, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bounded_process
+import ctypes_bindings
 import job_tree
 import process_identity
 from process_identity import ProcessStatus, proc_status, process_status, ps_status, read_pid, stat_fields
+from test_ctypes_bindings import KERNEL32, fake_platform, fake_windows
 from typed_fields import FieldError, FieldReader
 
 # Seconds a started child gets to come up, and an ended one to be reported as ended, on a loaded machine.
@@ -318,24 +322,80 @@ class OpenFailureTests(unittest.TestCase):
             with self.subTest(error=error):
                 self.assertEqual(ProcessStatus(True, None), process_identity.open_failure_status(error))
 
-    if sys.platform == "win32":
-
-        def test_a_failed_open_process_is_judged_by_its_error(self) -> None:
-            for error, expected in (
-                (self.NAMES_NO_PROCESS, ProcessStatus(False, None)),
-                *((error, ProcessStatus(True, None)) for error in self.UNREADABLE),
+    def test_a_failed_open_process_is_judged_by_its_error(self) -> None:
+        # On every platform: kernel32 is scripted, and the error OpenProcess leaves is read as Windows would give it.
+        fake_platform(self, "win32")
+        for error, expected in (
+            (self.NAMES_NO_PROCESS, ProcessStatus(False, None)),
+            *((error, ProcessStatus(True, None)) for error in self.UNREADABLE),
+        ):
+            kernel32 = mock.MagicMock()
+            kernel32.OpenProcess.return_value = None
+            with (
+                self.subTest(error=error),
+                mock.patch.object(process_identity, "_kernel32", return_value=kernel32),
+                mock.patch("ctypes.get_last_error", return_value=error, create=True),
             ):
-                kernel32 = mock.MagicMock()
-                kernel32.OpenProcess.return_value = None
-                with (
-                    self.subTest(error=error),
-                    mock.patch.object(process_identity, "_kernel32", return_value=kernel32),
-                    mock.patch("ctypes.get_last_error", return_value=error),
-                ):
-                    self.assertEqual(expected, process_status(4252))
-                kernel32.OpenProcess.assert_called_once_with(0x1000, False, 4252)
-                kernel32.GetExitCodeProcess.assert_not_called()
-                kernel32.CloseHandle.assert_not_called()
+                self.assertEqual(expected, process_status(4252))
+            kernel32.OpenProcess.assert_called_once_with(0x1000, False, 4252)
+            kernel32.GetExitCodeProcess.assert_not_called()
+            kernel32.CloseHandle.assert_not_called()
+
+
+class ExitCodeTests(unittest.TestCase):
+    """A process Windows opens is judged by its exit code, on every platform, through a scripted kernel32."""
+
+    HANDLE = 7
+    # The creation time GetProcessTimes gives below, high half 1 and low half 5, as one FILETIME count.
+    CREATED = 4294967301
+
+    @override
+    def setUp(self) -> None:
+        fake_platform(self, "win32")
+
+    def scripted(self, exit_code: int | None) -> mock.MagicMock:
+        """kernel32 answering GetExitCodeProcess with `exit_code`, or, when None, failing it with the code unwritten."""
+        kernel32 = mock.MagicMock()
+        kernel32.OpenProcess.return_value = self.HANDLE
+
+        def get_exit_code_process(handle: int, code: Any) -> int:
+            if exit_code is None:
+                return 0
+            code._obj.value = exit_code
+            return 1
+
+        def get_process_times(handle: int, creation: Any, *_: Any) -> int:
+            creation._obj.dwHighDateTime, creation._obj.dwLowDateTime = 1, 5
+            return 1
+
+        kernel32.GetExitCodeProcess.side_effect = get_exit_code_process
+        kernel32.GetProcessTimes.side_effect = get_process_times
+        return kernel32
+
+    def status(self, kernel32: mock.MagicMock) -> ProcessStatus:
+        with mock.patch.object(process_identity, "_kernel32", return_value=kernel32):
+            status = process_status(4262)
+        kernel32.OpenProcess.assert_called_once_with(0x1000, False, 4262)
+        kernel32.CloseHandle.assert_called_once_with(self.HANDLE)
+        return status
+
+    def test_259_is_still_active_and_reads_the_creation_time(self) -> None:
+        kernel32 = self.scripted(259)
+        self.assertEqual(ProcessStatus(True, self.CREATED), self.status(kernel32))
+        kernel32.GetProcessTimes.assert_called_once()
+
+    def test_any_other_exit_code_is_a_process_that_exited(self) -> None:
+        for code in (0, 1, 258, 260, 0xFFFFFFFF):
+            with self.subTest(code=code):
+                kernel32 = self.scripted(code)
+                self.assertEqual(ProcessStatus(False, None), self.status(kernel32))
+                kernel32.GetProcessTimes.assert_not_called()
+
+    def test_a_failed_get_exit_code_process_is_alive_and_unread(self) -> None:
+        # The code is left 0, which read as an exit code would report the process gone.
+        kernel32 = self.scripted(None)
+        self.assertEqual(ProcessStatus(True, None), self.status(kernel32))
+        kernel32.GetProcessTimes.assert_not_called()
 
 
 class Kernel32Tests(unittest.TestCase):
@@ -345,13 +405,12 @@ class Kernel32Tests(unittest.TestCase):
 
         def test_every_function_the_probe_calls_is_declared(self) -> None:
             import ctypes
-            from ctypes import wintypes
 
             handle = ctypes.c_void_p
             dword = ctypes.c_ulong
             boolean = ctypes.c_long
-            filetime = ctypes.POINTER(wintypes.FILETIME)
-            kernel32 = process_identity._kernel32()
+            filetime = ctypes.POINTER(ctypes_bindings.FileTime)
+            kernel32 = ctypes_bindings.kernel32()
             for name, argtypes, restype in (
                 ("OpenProcess", [dword, boolean, dword], handle),
                 ("GetExitCodeProcess", [handle, ctypes.POINTER(dword)], boolean),
@@ -368,17 +427,267 @@ class Kernel32Tests(unittest.TestCase):
 
             exit_code = wintypes.DWORD()
             # No such handle exists, so the call fails as Windows fails it rather than in ctypes' conversion.
-            self.assertFalse(process_identity._kernel32().GetExitCodeProcess(2**40, ctypes.byref(exit_code)))
+            self.assertFalse(ctypes_bindings.kernel32().GetExitCodeProcess(2**40, ctypes.byref(exit_code)))
 
         def test_kernel32_is_loaded_once_for_every_probe(self) -> None:
             import ctypes
 
-            process_identity._kernel32.cache_clear()
-            self.addCleanup(process_identity._kernel32.cache_clear)
+            fake_platform(self, "win32")
             with mock.patch("ctypes.WinDLL", wraps=ctypes.WinDLL) as load:
                 process_status(os.getpid())
                 process_status(os.getpid())
             load.assert_called_once_with("kernel32", use_last_error=True)
+
+
+# The machine codes IsWow64Process2 answers with, as Windows' IMAGE_FILE_MACHINE_* constants define them.
+AMD64 = 0x8664
+ARM64 = 0xAA64
+I386 = 0x014C
+# The pseudo-handle GetCurrentProcess returns for the calling process.
+CURRENT_PROCESS = 2**64 - 1
+
+
+def stored(argument: Any) -> Any:
+    """The ctypes value a ctypes.byref argument points at, which a scripted call writes its answer into."""
+    return argument._obj
+
+
+class WindowsMachineScript:
+    """kernel32 as native_machine_code calls it: GetCurrentProcess, then IsWow64Process2, which writes the process's
+    and the native machine's codes, or fails. Each call is kept in order."""
+
+    def __init__(self, process: int, native: int, *, succeeds: bool = True) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.IsWow64Process2 = self._is_wow64_process2
+        self.GetCurrentProcess = self._get_current_process
+        self.process, self.native, self.succeeds = process, native, succeeds
+
+    def _get_current_process(self) -> int:
+        self.calls.append(("GetCurrentProcess",))
+        return CURRENT_PROCESS
+
+    def _is_wow64_process2(self, handle: int, process: Any, native: Any) -> int:
+        self.calls.append(("IsWow64Process2", handle))
+        if not self.succeeds:
+            return 0
+        stored(process).value = self.process
+        stored(native).value = self.native
+        return 1
+
+
+class SysctlScript:
+    """libc as the macOS probes call it: sysctlbyname answers each name from `answers`, as an int or as text, and
+    fails with ENOENT for a name it lacks, or with `error` for every name when it is given. Asked for the value, it
+    reads the room the size it is given names, and fails with ENOMEM when the answer needs more, as the kernel does.
+    Each name asked is kept."""
+
+    def __init__(self, answers: dict[bytes, int | bytes], error: int | None = None) -> None:
+        self.answers, self.error = answers, error
+        self.asked: list[bytes] = []
+        self.sysctlbyname = self._sysctlbyname
+
+    def _sysctlbyname(self, name: bytes, value: Any, size: Any, new: Any, new_size: int) -> int:
+        import ctypes
+
+        self.asked.append(name)
+        self.assert_read_only(new, new_size)
+        failed = self.error if self.error is not None else (None if name in self.answers else errno.ENOENT)
+        if failed is not None:
+            ctypes.set_errno(failed)
+            return -1
+        answer = self.answers[name]
+        needed = ctypes.sizeof(ctypes.c_int) if isinstance(answer, int) else len(answer) + 1
+        if value is None:
+            stored(size).value = needed
+            return 0
+        if stored(size).value < needed:
+            ctypes.set_errno(errno.ENOMEM)
+            return -1
+        if isinstance(answer, int):
+            stored(value).value = answer
+        else:
+            value.value = answer
+        return 0
+
+    @staticmethod
+    def assert_read_only(new: Any, new_size: int) -> None:
+        if new is not None or new_size != 0:
+            raise AssertionError("a probe only reads: it gives sysctlbyname no new value")
+
+
+def declared_library(*present: str) -> SimpleNamespace:
+    """A loaded library holding the named functions, each of whose declarations an accessor assigns; any other name
+    is absent, as an export the library lacks is."""
+    return SimpleNamespace(**{name: SimpleNamespace(argtypes=None, restype=None) for name in present})
+
+
+class MachineProbeTests(unittest.TestCase):
+    """The machine probes: Windows' native machine and macOS's Rosetta and version, from scripted libraries on every
+    platform, and from the real ones on their own."""
+
+    def test_the_native_machine_is_the_one_is_wow64_process2_names_for_this_process(self) -> None:
+        for process, native in ((0, AMD64), (I386, AMD64), (0, ARM64), (I386, ARM64)):
+            kernel = WindowsMachineScript(process, native)
+            with self.subTest(process=hex(process), native=hex(native)):
+                with mock.patch.object(process_identity, "_machine_kernel32", return_value=kernel):
+                    self.assertEqual(native, process_identity.native_machine_code())
+                self.assertEqual([("GetCurrentProcess",), ("IsWow64Process2", CURRENT_PROCESS)], kernel.calls)
+
+    def test_no_native_machine_without_is_wow64_process2_or_when_it_fails(self) -> None:
+        with mock.patch.object(process_identity, "_machine_kernel32", return_value=None):
+            self.assertIsNone(process_identity.native_machine_code())
+        kernel = WindowsMachineScript(0, AMD64, succeeds=False)
+        with mock.patch.object(process_identity, "_machine_kernel32", return_value=kernel):
+            self.assertIsNone(process_identity.native_machine_code())
+
+    def test_the_machine_accessor_is_the_process_probe_s_kernel32_with_is_wow64_process2_declared(self) -> None:
+        import ctypes
+
+        library = declared_library(*KERNEL32)
+        fake_windows(self, library)
+        machine = process_identity._machine_kernel32()
+        self.assertIs(ctypes_bindings.kernel32(), machine)
+        assert machine is not None
+        self.assertIs(library.IsWow64Process2, machine.IsWow64Process2)
+        self.assertIs(library.GetCurrentProcess, machine.GetCurrentProcess)
+        pointer = ctypes.POINTER(ctypes.c_uint16)
+        self.assertEqual([ctypes.c_void_p, pointer, pointer], library.IsWow64Process2.argtypes)
+        self.assertIs(ctypes.c_long, library.IsWow64Process2.restype)
+        self.assertEqual([], library.GetCurrentProcess.argtypes)
+        self.assertIs(ctypes.c_void_p, library.GetCurrentProcess.restype)
+
+    def test_a_windows_without_is_wow64_process2_gives_no_machine_and_leaves_the_process_probe_whole(self) -> None:
+        fake_windows(self, declared_library(*(name for name in KERNEL32 if name != "IsWow64Process2")))
+        self.assertIsNone(process_identity._machine_kernel32())
+        self.assertIsNone(process_identity.native_machine_code())
+        self.assertIsNotNone(ctypes_bindings.kernel32().OpenProcess)
+
+    def test_the_c_library_is_the_process_s_own_with_errno_kept_and_sysctlbyname_declared(self) -> None:
+        import ctypes
+
+        library = declared_library("sysctlbyname")
+        fake_platform(self, "darwin")
+        with mock.patch("ctypes.CDLL", return_value=library) as load:
+            self.assertIs(library.sysctlbyname, ctypes_bindings.libc().sysctlbyname)
+        load.assert_called_once_with(None, use_errno=True)
+        self.assertEqual(
+            [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t],
+            library.sysctlbyname.argtypes,
+        )
+        self.assertIs(ctypes.c_int, library.sysctlbyname.restype)
+
+    def test_each_accessor_refuses_another_platform(self) -> None:
+        for accessor, other in ((process_identity._machine_kernel32, "darwin"), (ctypes_bindings.libc, "win32")):
+            with self.subTest(accessor=accessor.__name__):
+                fake_platform(self, other)
+                with self.assertRaises(OSError):
+                    accessor()
+
+    def test_rosetta_is_read_from_proc_translated_and_a_mac_without_it_runs_natively(self) -> None:
+        # Run as macOS on every leg: the C library is injected, and its errno is read only on macOS.
+        fake_platform(self, "darwin")
+        name = b"sysctl.proc_translated"
+        for libc, expected in (
+            (SysctlScript({name: 1}), True),
+            (SysctlScript({name: 0}), False),
+            # An Intel Mac has no Rosetta, so no such name: its processes run natively.
+            (SysctlScript({}), False),
+            (SysctlScript({name: 2}), None),
+            (SysctlScript({name: 1}, error=errno.EPERM), None),
+        ):
+            with self.subTest(answers=libc.answers, error=libc.error):
+                with mock.patch.object(process_identity, "_libc", return_value=libc):
+                    self.assertIs(expected, process_identity.translated())
+                self.assertEqual([name], libc.asked)
+
+    def test_the_macos_version_is_kern_osproductversion_read_at_the_size_it_gives(self) -> None:
+        name = b"kern.osproductversion"
+        libc = SysctlScript({name: b"15.2"})
+        with mock.patch.object(process_identity, "_libc", return_value=libc):
+            self.assertEqual("15.2", process_identity.os_product_version())
+        self.assertEqual([name, name], libc.asked)
+        for libc in (
+            SysctlScript({}),
+            SysctlScript({name: b"15.2"}, error=errno.EPERM),
+            SysctlScript({name: b""}),
+            SysctlScript({name: b"9" * process_identity.SYSCTL_TEXT_LIMIT}),
+        ):
+            with (
+                self.subTest(answers=libc.answers, error=libc.error),
+                mock.patch.object(process_identity, "_libc", return_value=libc),
+            ):
+                self.assertIsNone(process_identity.os_product_version())
+
+    def test_a_version_the_second_read_cannot_give_is_none(self) -> None:
+        libc = SysctlScript({b"kern.osproductversion": b"15.2"})
+        first = libc.sysctlbyname
+
+        def size_then_fail(name: bytes, value: Any, size: Any, new: Any, new_size: int) -> int:
+            if value is None:
+                return first(name, value, size, new, new_size)
+            libc.asked.append(name)
+            return -1
+
+        libc.sysctlbyname = size_then_fail
+        with mock.patch.object(process_identity, "_libc", return_value=libc):
+            self.assertIsNone(process_identity.os_product_version())
+
+    def test_an_answer_of_the_limit_s_size_is_read_whole_and_an_undecodable_byte_is_replaced(self) -> None:
+        name = b"kern.osproductversion"
+        longest = "9" * (process_identity.SYSCTL_TEXT_LIMIT - 1)
+        # With its terminating NUL, the longest answer read takes the limit's bytes exactly.
+        self.assertEqual(process_identity.SYSCTL_TEXT_LIMIT, len(longest) + 1)
+        for answer, version in ((longest.encode("ascii"), longest), (b"15.2\xff", "15.2�")):
+            libc = SysctlScript({name: answer})
+            with (
+                self.subTest(answer=answer[:8]),
+                mock.patch.object(process_identity, "_libc", return_value=libc),
+            ):
+                self.assertEqual(version, process_identity.os_product_version())
+
+    def test_an_answer_of_no_bytes_is_none_and_never_read(self) -> None:
+        libc = SysctlScript({})
+
+        def no_bytes(name: bytes, value: Any, size: Any, new: Any, new_size: int) -> int:
+            libc.asked.append(name)
+            stored(size).value = 0
+            return 0
+
+        libc.sysctlbyname = no_bytes
+        with mock.patch.object(process_identity, "_libc", return_value=libc):
+            self.assertIsNone(process_identity.os_product_version())
+        self.assertEqual([b"kern.osproductversion"], libc.asked)
+
+    def test_the_scripted_library_refuses_a_size_too_small_for_its_answer(self) -> None:
+        import ctypes
+
+        libc = SysctlScript({b"sysctl.proc_translated": 1, b"kern.osproductversion": b"15.2"})
+        value, room = ctypes.c_int(0), ctypes.c_size_t(ctypes.sizeof(ctypes.c_int) - 1)
+        self.assertEqual(
+            -1, libc.sysctlbyname(b"sysctl.proc_translated", ctypes.byref(value), ctypes.byref(room), None, 0)
+        )
+        self.assertEqual(errno.ENOMEM, ctypes.get_errno())
+        answer, room = ctypes.create_string_buffer(4), ctypes.c_size_t(4)
+        self.assertEqual(-1, libc.sysctlbyname(b"kern.osproductversion", answer, ctypes.byref(room), None, 0))
+        with self.assertRaises(AssertionError):
+            libc.sysctlbyname(b"kern.osproductversion", None, ctypes.byref(room), None, None)  # type: ignore[arg-type]  # a probe passing no new size
+
+    def test_the_sysctl_text_limit_is_256_bytes(self) -> None:
+        self.assertEqual(256, process_identity.SYSCTL_TEXT_LIMIT)
+
+    if sys.platform == "win32":
+
+        def test_this_windows_names_a_machine_the_deployer_knows(self) -> None:
+            self.assertIn(process_identity.native_machine_code(), {AMD64, ARM64, I386})
+
+    if sys.platform == "darwin":
+
+        def test_this_mac_answers_both_probes(self) -> None:
+            self.assertIn(process_identity.translated(), {True, False})
+            version = process_identity.os_product_version()
+            if version is None:
+                self.fail("this Mac gives its version")
+            self.assertRegex(version, r"^\d+\.\d+(\.\d+)?$")
 
 
 class StatFieldsTests(unittest.TestCase):

@@ -1,7 +1,8 @@
 """The Python static checks: ruff format and lint, mypy and its mypy_path, the noqa and type: ignore rules, the rule
 against issue numbers in comments and docstrings, and the policies that hold the code's universal claims: every process
 starts without git's repository-selecting variables, link_probe is the one link test, every ctypes foreign function a
-module calls is declared, no process runner's result is discarded unchecked, a handler around a shared reader
+module calls or hands out is declared, and only ctypes_bindings declares one or lays out a structure, no process
+runner's result is discarded unchecked, a handler around a shared reader
 catches the whole family of errors the reader raises on content, and no name is reached by a value: no dynamic lookup,
 no owner-only callable referenced outside its owners, and no policed call given an argument its readers cannot
 follow; no command-line option takes "" as its default or const; and no walk carries its visited set down its
@@ -3642,8 +3643,9 @@ def encoding_problems(root: Path, files: list[Path]) -> list[str]:
 
 # ctypes passes an undeclared foreign function's arguments and its result as C ints, which cuts a pointer-sized handle
 # short, so every function a module calls through a library it loads has its argtypes and restype assigned in that
-# module. A function every call gives no arguments needs no argtypes. Any other exception states why in a module-level
-# CTYPES_ALLOWED = {scope: reason}.
+# module. A function every call gives no arguments needs no argtypes; one the module hands out other than by calling it,
+# as ctypes_bindings's records hold each, needs both, since a caller anywhere may give it arguments. Any other exception
+# states why in a module-level CTYPES_ALLOWED = {scope: reason}.
 LIBRARY_LOADERS = frozenset(
     {
         "ctypes.WinDLL",
@@ -3906,10 +3908,66 @@ class _InheritedLibraries:
         }
 
 
+def _held_foreign(
+    node: ast.AST, parents: dict[int, ast.AST], resolver: CallableResolver, aliases: dict[str, str]
+) -> TypeGuard[ast.Attribute | ast.Call]:
+    """Whether a node may hand out a foreign function rather than call it or reach its declaration: an attribute
+    read, or a call, that is no call's function, no receiver of a FOREIGN_MEMBERS attribute, and not the first
+    argument of a NAME_LOOKUPS call, the builtin getattr, setattr, delattr, or hasattr read through the module's
+    imports, naming a FOREIGN_MEMBERS member by a string literal; a declaration set or read so hands nothing out."""
+    if isinstance(node, ast.Attribute):
+        if not isinstance(node.ctx, ast.Load) or node.attr in FOREIGN_MEMBERS:
+            return False
+    elif not isinstance(node, ast.Call):
+        return False
+    parent = parents.get(id(node))
+    if isinstance(parent, ast.Attribute) and parent.attr in FOREIGN_MEMBERS:
+        return False
+    if isinstance(parent, ast.Call):
+        if parent.func is node:
+            return False
+        if (
+            parent.args[:1] == [node]
+            and _literal_lookup(parent) in FOREIGN_MEMBERS
+            and _reference(parent.func, resolver, aliases) in NAME_LOOKUPS
+        ):
+            return False
+    return True
+
+
+def _referenced_undeclared(
+    tree: ast.Module,
+    libraries: _ForeignLibraries,
+    declared: dict[ForeignFunction, set[str]],
+    reported: set[ForeignFunction],
+) -> list[tuple[int, str, str]]:
+    """Each foreign function a module binds, passes, returns, or stores, which a caller anywhere may call with
+    arguments, with no argtypes or no restype assigned; one a refused call names is reported at that call alone."""
+    parents = _parents(tree)
+    aliases = import_aliases(tree)
+    found: list[tuple[int, str, str]] = []
+    for node, scope in scoped_nodes(tree.body):
+        if not _held_foreign(node, parents, libraries.resolver, aliases):
+            continue
+        for function in libraries.foreign(node):
+            missing = [name for name in FOREIGN_DECLARATIONS if name not in declared.get(function, set())]
+            if missing and function not in reported:
+                found.append(
+                    (
+                        getattr(node, "lineno", 0),
+                        scope,
+                        f"hands out {function[1]} through ctypes, which any caller may call with arguments, with no "
+                        f"{' or '.join(missing)} assigned in the module; assign both, or state why in "
+                        f"{CTYPES_ALLOWANCE}",
+                    )
+                )
+    return found
+
+
 def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
     """Each call of a ctypes foreign function whose module does not assign that library's function both argtypes and
-    restype, argtypes excepted for a function every call gives no arguments, that no CTYPES_ALLOWED entry
-    sanctions."""
+    restype, argtypes excepted for a function every call gives no arguments, and each foreign function the module hands
+    out other than by calling it without both, that no CTYPES_ALLOWED entry sanctions."""
     problems: list[str] = []
     models = [
         (name, tree, _ForeignLibraries(tree, CallableResolver(tree)))
@@ -3959,6 +4017,7 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
             and node.attr in held
             and not _read_where_bound(node, scope, libraries)
         ]
+        reported: set[ForeignFunction] = set()
         for call, scope, function in calls:
             missing = [
                 declaration
@@ -3966,6 +4025,7 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
                 if declaration not in declared.get(function, set()) and (declaration == "restype" or function in given)
             ]
             if missing:
+                reported.add(function)
                 found.append(
                     (
                         call.lineno,
@@ -3974,6 +4034,7 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
                         f"so ctypes passes it C ints; assign both, or state why in {CTYPES_ALLOWANCE}",
                     )
                 )
+        found += _referenced_undeclared(tree, libraries, declared, reported)
         problems += sanctioned_problems(name, tree, CTYPES_ALLOWANCE, found)
     return problems
 
@@ -7020,13 +7081,164 @@ def type_check_jobs() -> list[Job]:
 INDIRECTION_ALLOWANCE = "INDIRECTION_ALLOWED"
 OWNER_ONLY_ALLOWANCE = "OWNER_ONLY_ALLOWED"
 POLICED_CALL_ALLOWANCE = "POLICED_CALL_ALLOWED"
-# The modules that load a foreign library with ctypes, each declaring every function it calls.
-CTYPES_OWNERS = frozenset(
+# The one module that loads a foreign library with ctypes, declares each foreign function's types and the convention
+# its errors are read by, and lays out each structure, for both pointer widths; every other module reads them there.
+CTYPES_OWNERS = frozenset({"skills/ejryan89-skill-core/scripts/ctypes_bindings.py"})
+# What only a ctypes owner refers to, beside the loaders, each by the name the module's imports resolve it to.
+CTYPES_OWNER_ONLY = frozenset(
     {
-        "skills/ejryan89-skill-core/scripts/job_tree.py",
-        "skills/ejryan89-skill-core/scripts/process_identity.py",
-        "skills/ejryan89-code-review-core/scripts/review_io.py",
-        "skills/ejryan89-code-review-core/scripts/review_runtime.py",
+        # A structure's, a union's, or an array's type, whose subclass or call lays out memory a foreign function
+        # reads, so its layout is pinned for both pointer widths in one place.
+        "ctypes.Structure",
+        "ctypes.Union",
+        "ctypes.BigEndianStructure",
+        "ctypes.LittleEndianStructure",
+        "ctypes.BigEndianUnion",
+        "ctypes.LittleEndianUnion",
+        "ctypes.Array",
+        "ctypes.ARRAY",
+        # A function prototype, which makes a foreign function or a callback with its own declaration, and the
+        # completion of an incomplete pointer type, which lays one out.
+        "ctypes.CFUNCTYPE",
+        "ctypes.WINFUNCTYPE",
+        "ctypes.PYFUNCTYPE",
+        "ctypes.SetPointerType",
+        # The readers of a foreign call's error, which only the convention declared beside each function names.
+        "ctypes.get_last_error",
+        "ctypes.set_last_error",
+        "ctypes.get_errno",
+        "ctypes.set_errno",
+        "ctypes.FormatError",
+        "ctypes.WinError",
+        "ctypes.GetLastError",
+        # ctypes's own ways to load a library or make a foreign function's type, beside its public loaders, the flags
+        # a prototype is made with, and the caches POINTER and the prototypes answer from, a write to which redirects
+        # them for the whole process.
+        "ctypes._dlopen",
+        "ctypes._CFuncPtr",
+        "ctypes.LibraryLoader",
+        "ctypes._FUNCFLAG_CDECL",
+        "ctypes._FUNCFLAG_PYTHONAPI",
+        "ctypes._FUNCFLAG_USE_ERRNO",
+        "ctypes._FUNCFLAG_USE_LASTERROR",
+        "ctypes._FUNCFLAG_STDCALL",
+        "ctypes._pointer_type_cache",
+        "ctypes._pointer_type_cache_fallback",
+        "ctypes._PointerTypeCache",
+        "ctypes._c_functype_cache",
+        "ctypes._win_functype_cache",
+        "ctypes._reset_cache",
+    }
+)
+# The structures ctypes.wintypes lays out, and the pointers to them it defines, each referred to as
+# ctypes.wintypes.<name>: a structure from there is one ctypes_bindings does not pin.
+WINTYPES_LAYOUTS = frozenset(
+    {
+        "FILETIME",
+        "_FILETIME",
+        "MSG",
+        "tagMSG",
+        "POINT",
+        "POINTL",
+        "_POINTL",
+        "tagPOINT",
+        "RECT",
+        "RECTL",
+        "_RECTL",
+        "tagRECT",
+        "SIZE",
+        "SIZEL",
+        "tagSIZE",
+        "SMALL_RECT",
+        "_SMALL_RECT",
+        "_COORD",
+        "WIN32_FIND_DATAA",
+        "WIN32_FIND_DATAW",
+        "LPFILETIME",
+        "LPMSG",
+        "LPPOINT",
+        "LPRECT",
+        "LPRECTL",
+        "LPSIZE",
+        "LPSIZEL",
+        "LPWIN32_FIND_DATAA",
+        "LPWIN32_FIND_DATAW",
+        "PFILETIME",
+        "PMSG",
+        "PPOINT",
+        "PPOINTL",
+        "PRECT",
+        "PRECTL",
+        "PSIZE",
+        "PSIZEL",
+        "PSMALL_RECT",
+        "PWIN32_FIND_DATAA",
+        "PWIN32_FIND_DATAW",
+    }
+)
+# Each name the private _ctypes module holds, each referred to as _ctypes.<name>, judged once: owner-only, a name that
+# loads or frees a library, calls or makes a foreign function or its type, lays out memory, or reads a call's error;
+# or inert, one that measures, addresses, or converts a value. Every name a supported Python's _ctypes holds is one or
+# the other, so a name a release adds fails the fixture that reads dir(_ctypes) until it is judged here.
+CTYPES_PRIVATE_OWNER_ONLY = frozenset(
+    {
+        "Structure",
+        "Union",
+        "Array",
+        "CFuncPtr",
+        "dlopen",
+        "dlclose",
+        "dlsym",
+        "LoadLibrary",
+        "FreeLibrary",
+        "call_function",
+        "call_cdeclfunction",
+        "FUNCFLAG_CDECL",
+        "FUNCFLAG_PYTHONAPI",
+        "FUNCFLAG_USE_ERRNO",
+        "FUNCFLAG_USE_LASTERROR",
+        "FUNCFLAG_STDCALL",
+        "FUNCFLAG_HRESULT",
+        "get_errno",
+        "set_errno",
+        "get_last_error",
+        "set_last_error",
+        "FormatError",
+        "COMError",
+        "CopyComPointer",
+        "_check_HRESULT",
+        "_pointer_type_cache",
+    }
+)
+CTYPES_PRIVATE_INERT = frozenset(
+    {
+        "byref",
+        "sizeof",
+        "alignment",
+        "addressof",
+        "resize",
+        "buffer_info",
+        "POINTER",
+        "pointer",
+        "_Pointer",
+        "_SimpleCData",
+        "ArgumentError",
+        "CField",
+        "RTLD_GLOBAL",
+        "RTLD_LOCAL",
+        "SIZEOF_TIME_T",
+        "CTYPES_MAX_ARGCOUNT",
+        "PyObj_FromPtr",
+        "Py_INCREF",
+        "Py_DECREF",
+        "_unpickle",
+        "_dyld_shared_cache_contains_path",
+        "_cast_addr",
+        "_memmove_addr",
+        "_memset_addr",
+        "_string_at_addr",
+        "_wstring_at_addr",
+        "_memoryview_at_addr",
     }
 )
 # Each owner-only callable, by the name the module's imports resolve it to, with the modules that own it.
@@ -7035,7 +7247,15 @@ OWNER_ONLY_NAMES: dict[str, frozenset[str]] = {
     **dict.fromkeys(JSON_PARSERS, frozenset({JSON_READER})),
     **dict.fromkeys(PYTHON_PARSERS, frozenset({PYTHON_READER})),
     **dict.fromkeys(HOME_LOOKUPS, HOME_READERS),
-    **dict.fromkeys(LIBRARY_LOADERS | LIBRARY_NAMESPACES | LIBRARY_OBJECTS, CTYPES_OWNERS),
+    **dict.fromkeys(
+        LIBRARY_LOADERS
+        | LIBRARY_NAMESPACES
+        | LIBRARY_OBJECTS
+        | CTYPES_OWNER_ONLY
+        | {f"ctypes.wintypes.{name}" for name in WINTYPES_LAYOUTS}
+        | {f"_ctypes.{name}" for name in CTYPES_PRIVATE_OWNER_ONLY},
+        CTYPES_OWNERS,
+    ),
     **{name: frozenset({"skills/ejryan89-skill-core/scripts/path_containment.py"}) for name in COMMON_PATH_FUNCTIONS},
     # bounded_process's own runners are the way every other module starts a process, so they are no owner's alone;
     # an event loop's starts are matched by their method's name, on any receiver (_event_loop_start).
@@ -7249,9 +7469,248 @@ def indirection_problems(root: Path, files: list[Path]) -> list[str]:
     return problems
 
 
+# Only a ctypes owner sets what a foreign function's declaration or a structure's layout reads, or builds an array
+# type with `*`, so no module declares a function, lays out memory, or sizes an array apart from the one that pins
+# them for both pointer widths. Each is refused as a form, on any receiver: an attribute stored to or deleted, or
+# named as a literal to setattr, delattr, __setattr__, or __delattr__, called or passed to the call, read through its
+# imports and bindings (_set_names); for a layout name, also a name a class body or any scope stores to or deletes, a
+# dict display's literal key, and a keyword argument's name, the ways a call that makes a class is given one; and a
+# `*` whose operand may be a ctypes type. The other ways to build an array type or a foreign function's type are
+# refused too: `__mul__` or `__rmul__` read on a ctypes type, `operator.mul` or `imul` given one, and `type()` or
+# `__class__` taken of anything read from ctypes, _ctypes, or ctypes_bindings, as `type(ctypes.memmove)(address)`
+# makes a foreign function at any address; `math.prod` given a ctypes type, and `type` or any of these operators
+# passed to a call beside a ctypes value, as to map, functools.reduce, or functools.partial, likewise, a call's
+# function and operands read through _alternatives. `__pointer_type__`, the type POINTER gives for a class from Python
+# 3.14, is a setting of its own.
+FOREIGN_SETTINGS = frozenset({"argtypes", "restype", "errcheck"})
+POINTER_SETTINGS = frozenset({"__pointer_type__"})
+ARRAY_METHODS = frozenset({"__mul__", "__rmul__", "__imul__"})
+ARRAY_OPERATORS = frozenset({"operator.mul", "operator.imul", "operator.__mul__", "operator.__imul__", "math.prod"})
+TYPE_OF = frozenset({"type", "builtins.type"})
+CLASS_READS = frozenset({"__class__"})
+LAYOUT_NAMES = frozenset({"_fields_", "_pack_", "_align_", "_layout_", "_anonymous_", "_swappedbytes_"})
+ATTRIBUTE_SETTERS = frozenset({"setattr", "delattr", "__setattr__", "__delattr__"})
+# An operand of `*` that may be a ctypes type: anything ctypes, _ctypes, or ctypes_bindings holds, or a call of POINTER
+# or of anything ctypes_bindings holds, which makes one.
+CTYPES_TYPE_SOURCES = ("ctypes.", "_ctypes.", "ctypes_bindings.")
+CTYPES_TYPE_MAKERS = frozenset({"ctypes.POINTER", "_ctypes.POINTER"})
+
+
+def _literal_text(node: ast.AST | None) -> str | None:
+    """The text of a string literal, or None."""
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _set_names(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> Iterator[tuple[str, bool]]:
+    """Each name a node sets or deletes by its name, with whether it is an object's attribute: an attribute stored to
+    or deleted, or a name a call given as a literal when the call's function is an ATTRIBUTE_SETTERS function or
+    method, by its spelling or through its imports and bindings (_callees), or when one is passed to it, as to
+    functools.partial or map, beside the name; or a name stored to or deleted, a dict display's literal key, or a
+    keyword argument's name."""
+    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store | ast.Del):
+        yield node.attr, True
+    elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
+        yield node.id, False
+    elif isinstance(node, ast.Call):
+        spelled = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        given = _operands(node, resolver)
+        callees = {spelled} | _callees(node.func, resolver, aliases)
+        callees |= {_reference(operand, resolver, aliases) for operand in given}
+        if {callee.rpartition(".")[2] for callee in callees} & ATTRIBUTE_SETTERS:
+            yield from ((text, True) for argument in given if (text := _literal_text(argument)) is not None)
+    elif isinstance(node, ast.Dict):
+        yield from ((text, False) for key in node.keys if (text := _literal_text(key)) is not None)
+    elif isinstance(node, ast.keyword) and node.arg is not None:
+        yield node.arg, False
+
+
+def _ctypes_type(node: ast.expr, resolver: CallableResolver, aliases: dict[str, str]) -> bool:
+    """Whether an operand may be a ctypes type, through every binding of a name that reaches it (bound_values)."""
+    for value in bound_values(node, resolver):
+        if isinstance(value, ast.Call):
+            maker = _reference(value.func, resolver, aliases)
+            if maker in CTYPES_TYPE_MAKERS or maker.startswith(CTYPES_TYPE_SOURCES[2]):
+                return True
+        elif _reference(value, resolver, aliases).startswith(CTYPES_TYPE_SOURCES):
+            return True
+    return False
+
+
+def _ctypes_value(
+    node: ast.expr, resolver: CallableResolver, aliases: dict[str, str], seen: set[int] | None = None
+) -> bool:
+    """Whether a value may be read from ctypes, _ctypes, or ctypes_bindings: a name under one, or an attribute, call,
+    or subscript whose innermost value is one, through every binding of a name (bound_values)."""
+    seen = set() if seen is None else seen
+    for value in bound_values(node, resolver):
+        current: ast.expr = value
+        while id(current) not in seen:
+            seen.add(id(current))
+            if _reference(current, resolver, aliases).startswith(CTYPES_TYPE_SOURCES):
+                return True
+            if isinstance(current, ast.Call):
+                current = current.func
+            elif isinstance(current, ast.Attribute | ast.Subscript):
+                current = current.value
+            else:
+                # A name inside a chain stands for each value bound to it, as the chain's own value does.
+                if (
+                    current is not value
+                    and isinstance(current, ast.Name)
+                    and _ctypes_value(current, resolver, aliases, seen)
+                ):
+                    return True
+                break
+    return False
+
+
+def _alternatives(nodes: list[ast.expr], resolver: CallableResolver, *, items: bool) -> list[ast.expr]:
+    """Each expression `nodes` may stand for: itself, each value a name's bindings give it (bound_values), and each
+    value a conditional or a boolean operation may take; with `items`, also what a starred value, a display, a dict's
+    keys and values, or a comprehension's element (a dict comprehension's key and value) and iterables hold, each
+    followed the same way."""
+    found: list[ast.expr] = []
+    pending = list(nodes)
+    seen: set[int] = set()
+    while pending:
+        node = pending.pop(0)
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        found.append(node)
+        pending.extend(value for value in bound_values(node, resolver) if value is not node)
+        if isinstance(node, ast.IfExp):
+            pending += [node.body, node.orelse]
+        elif isinstance(node, ast.BoolOp):
+            pending += node.values
+        elif not items:
+            continue
+        elif isinstance(node, ast.Starred):
+            pending.append(node.value)
+        elif isinstance(node, ast.Tuple | ast.List | ast.Set):
+            pending += node.elts
+        elif isinstance(node, ast.Dict):
+            pending += [key for key in node.keys if key is not None] + node.values
+        elif isinstance(node, ast.GeneratorExp | ast.ListComp | ast.SetComp):
+            pending += [node.elt, *(generator.iter for generator in node.generators)]
+        elif isinstance(node, ast.DictComp):
+            pending += [node.key, node.value, *(generator.iter for generator in node.generators)]
+    return found
+
+
+def _callees(function: ast.expr, resolver: CallableResolver, aliases: dict[str, str]) -> set[str]:
+    """What a call's function may be, through each binding of a name and each branch of a condition (_alternatives)."""
+    return {_reference(value, resolver, aliases) for value in _alternatives([function], resolver, items=False)}
+
+
+def _operands(call: ast.Call, resolver: CallableResolver) -> list[ast.expr]:
+    """What a call's arguments and keyword values may stand for or hold (_alternatives), so a display reached through a
+    name, a starred value, or a generator is read as one written in the call is."""
+    return _alternatives([*call.args, *(keyword.value for keyword in call.keywords)], resolver, items=True)
+
+
+def _member_read(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> tuple[str, ast.expr] | None:
+    """The member a node reads and its receiver: an attribute read, or a getattr of a literal name, either spelling of
+    the NAME_LOOKUPS getattr."""
+    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+        return node.attr, node.value
+    if isinstance(node, ast.Call) and (name := _literal_lookup(node)):
+        callee = _reference(node.func, resolver, aliases)
+        if callee in NAME_LOOKUPS and callee.rpartition(".")[2] == "getattr":
+            return name, node.args[0]
+    return None
+
+
+def _augmented_operands(target: ast.expr, resolver: CallableResolver) -> list[ast.expr]:
+    """What an augmented assignment's target may hold before it: every value its scope binds the name to by an
+    assignment; any other target stands for itself."""
+    if not isinstance(target, ast.Name):
+        return [target]
+    scope = resolver.scopes.get(id(target))
+    owner = scope.owner(target.id) if scope is not None else None
+    return [value for value in owner.bindings[target.id] if isinstance(value, ast.expr)] if owner else []
+
+
+TYPE_TAKEN = "takes the type of a ctypes value, which makes a foreign function or an array of its own,"
+
+
+def _ctypes_call_form(call: ast.Call, resolver: CallableResolver, aliases: dict[str, str]) -> str:
+    """What a call does that only a ctypes owner may: take a ctypes value's type, pass type beside one, or build an
+    array type by operator.mul or its kin; or ""."""
+    callees = _callees(call.func, resolver, aliases)
+    given = _operands(call, resolver)
+    if callees & TYPE_OF and len(call.args) == 1 and _ctypes_value(call.args[0], resolver, aliases):
+        return TYPE_TAKEN
+    # type passed rather than called, as to map or functools.partial, beside a ctypes value it may be given.
+    if any(_reference(operand, resolver, aliases) in TYPE_OF for operand in given) and any(
+        _ctypes_value(operand, resolver, aliases) for operand in given
+    ):
+        return "passes type beside a ctypes value, which makes a foreign function or an array of its own,"
+    # operator.mul or its kin called, or passed as to functools.reduce, map, or functools.partial, beside a ctypes type.
+    passed = {_reference(operand, resolver, aliases) for operand in given}
+    if (operators := (callees | passed) & ARRAY_OPERATORS) and any(
+        _ctypes_type(operand, resolver, aliases) for operand in given
+    ):
+        return f"builds a ctypes array type with {min(operators)}"
+    return ""
+
+
+def _ctypes_product_form(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> str:
+    """What a `*`, a `*=`, or a member read does that only a ctypes owner may: build an array type, or take a ctypes
+    value's type by __class__; or ""."""
+    if member := _member_read(node, resolver, aliases):
+        name, receiver = member
+        if name in CLASS_READS and _ctypes_value(receiver, resolver, aliases):
+            return TYPE_TAKEN
+        if name in ARRAY_METHODS and _ctypes_type(receiver, resolver, aliases):
+            return f"builds a ctypes array type with {name}"
+    operands: tuple[ast.expr, ...] = ()
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        operands = (node.left, node.right)
+    elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Mult):
+        operands = (*_augmented_operands(node.target, resolver), node.value)
+        # A name an import binds holds what it imports.
+        if isinstance(node.target, ast.Name) and aliases.get(node.target.id, "").startswith(CTYPES_TYPE_SOURCES):
+            return "builds a ctypes array type with *"
+    if any(_ctypes_type(operand, resolver, aliases) for operand in operands):
+        return "builds a ctypes array type with *"
+    return ""
+
+
+def _ctypes_owner_form(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> str:
+    """What a node does that only a ctypes owner may, as the start of its refusal, or ""."""
+    for name, attribute in _set_names(node, resolver, aliases):
+        if name in LAYOUT_NAMES:
+            return f"sets {name}, a ctypes structure's layout,"
+        if attribute and name in FOREIGN_SETTINGS:
+            return f"sets {name}, a ctypes foreign function's declaration,"
+        if attribute and name in POINTER_SETTINGS:
+            return f"sets {name}, the type ctypes.POINTER gives,"
+    if isinstance(node, ast.Call) and (form := _ctypes_call_form(node, resolver, aliases)):
+        return form
+    return _ctypes_product_form(node, resolver, aliases)
+
+
+def _ctypes_owner_forms(
+    tree: ast.Module, resolver: CallableResolver, aliases: dict[str, str]
+) -> list[tuple[int, str, str]]:
+    """Each form only a ctypes owner may hold, in a module that is none."""
+    owners = listed(sorted(CTYPES_OWNERS), "and")
+    return [
+        (
+            getattr(node, "lineno", 0),
+            scope,
+            f"{form} outside {owners}, which declares every foreign function and lays out every structure and array "
+            f"for both pointer widths; add it there, or state why in {OWNER_ONLY_ALLOWANCE}",
+        )
+        for node, scope in scoped_nodes(tree.body)
+        if (form := _ctypes_owner_form(node, resolver, aliases))
+    ]
+
+
 def owner_only_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each reference to an OWNER_ONLY_NAMES callable outside its owners that no OWNER_ONLY_ALLOWED entry
-    sanctions."""
+    """Each reference to an OWNER_ONLY_NAMES callable outside its owners, and each form only a ctypes owner may hold
+    outside them, that no OWNER_ONLY_ALLOWED entry sanctions."""
     problems: list[str] = []
     for name, tree in _policy_trees(root, files, problems):
         resolver = CallableResolver(tree)
@@ -7276,6 +7735,8 @@ def owner_only_problems(root: Path, files: list[Path]) -> list[str]:
                         f"{refusal}; reach it through its owner, or state why in {OWNER_ONLY_ALLOWANCE}",
                     )
                 )
+        if name not in CTYPES_OWNERS:
+            found += _ctypes_owner_forms(tree, resolver, aliases)
         problems += sanctioned_problems(name, tree, OWNER_ONLY_ALLOWANCE, found)
     return problems
 

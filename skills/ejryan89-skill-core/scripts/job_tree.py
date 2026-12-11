@@ -13,7 +13,13 @@ so a Ctrl-C at the console reaches its caller alone. Neither is set unless asked
 
 A command still running that cannot join, or that cannot be let run once it has, is killed and refused with
 `JobRefused`, never run without the job: its caller relies on ending everything it starts. One already gone when it
-would join has nothing left to hold.
+would join has nothing left to hold. Anything else that leaves before the command is let run, such as a Ctrl-C at the
+console, kills the command and ends its job too, and leaves as it came, so nothing is left suspended or held.
+
+A command is let run from a snapshot of its own threads, never of the machine's, so its start costs no more on a busy
+machine. The suites run on the platforms "Tested platforms" in docs/installation.md lists; under a Python whose thread
+capture Windows refuses, such as a 32-bit or an emulated one may be, every command is refused with `JobRefused`, never
+run outside its job.
 
 Leaving `hold` returns only once every process of the job has ended and Windows has let go of what it held, its
 working directory and open files among them, so a caller may remove the folder the command ran in at once. Ending a
@@ -24,15 +30,15 @@ another reason, such as access denied, is waited for until the job no longer lis
 
 A `GroupTree` starts the command as the leader of a new session, so the command and every process it starts that does
 not leave the group share one process group, which the command cannot fail to join: it leads the group before it
-runs. Leaving `hold` kills the group and returns once no process of it is running but the ones that have ended and
-wait only to be reaped, up to KILL_WAIT_SECONDS, or with `TreeNotEnded` saying they may still run. Unlike a job, the
-group does not outlive this process: a process killed outright leaves its group running.
+runs; anything that leaves `hold` before the command is held, such as a Ctrl-C, kills it and its group first. Leaving
+`hold` kills the group and returns once no process of it is running but the ones that have ended and wait only to be
+reaped, up to KILL_WAIT_SECONDS, or with `TreeNotEnded` saying they may still run. Unlike a job, the group does not
+outlive this process: a process killed outright leaves its group running.
 """
 
 from __future__ import annotations
 
 import ctypes
-import functools
 import os
 import signal
 import subprocess
@@ -44,30 +50,42 @@ from pathlib import Path
 from typing import Any
 
 from bounded_process import KILL_WAIT_SECONDS, run_bounded
+from ctypes_bindings import (
+    ERROR_SUCCESS,
+    JOB_OBJECT_BASIC_PROCESS_ID_LIST,
+    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+    PSS_CAPTURE_THREADS,
+    PSS_WALK_THREADS,
+    RESUME_FAILED,
+    WAIT_OBJECT_0,
+    failure,
+    last_error,
+    process_id_list,
+    returned_failure,
+)
+from ctypes_bindings import ExtendedLimitInformation as _ExtendedLimitInformation
+from ctypes_bindings import PssThreadEntry as _PssThreadEntry
+from ctypes_bindings import kernel32 as _kernel32
 from process_identity import ENDED_STATES, PROC, PS_ENVIRONMENT, PS_SECONDS, open_failure_status, stat_fields
 from text_lines import program_lines
 
 PROCESS_TERMINATE = 0x0001
 PROCESS_SET_QUOTA = 0x0100
-JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
-JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3
 SYNCHRONIZE = 0x00100000
-WAIT_OBJECT_0 = 0
 ERROR_MORE_DATA = 234
-ERROR_NO_MORE_FILES = 18
+ERROR_NO_MORE_ITEMS = 259
 # The process-creation flags this tree starts a command with, and the ones every other start of a Windows process
 # here imports: the deployer's hidden window and the review host's detached start.
 CREATE_NO_WINDOW = 0x08000000
 CREATE_SUSPENDED = 0x00000004
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 THREAD_SUSPEND_RESUME = 0x0002
-TH32CS_SNAPTHREAD = 0x00000004
-# What ResumeThread returns when it fails, (DWORD)-1, in place of the thread's previous suspend count.
-RESUME_FAILED = 0xFFFFFFFF
-# What CreateToolhelp32Snapshot returns when it fails, as ctypes reads a handle.
-INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+THREAD_QUERY_LIMITED_INFORMATION = 0x0800
+# The access a process's own threads are captured with, which Microsoft's pages leave unstated: the Windows suites,
+# which start every command through the real capture, are what hold it.
+PROCESS_QUERY_INFORMATION = 0x0400
 # Processes a job's first listing has room for; a longer listing is asked for again with room for all.
 LISTED_PROCESSES = 64
 # Seconds between two looks at whether a killed process group still has a process running, and at whether an ended
@@ -91,49 +109,6 @@ class JobRefused(OSError):
 class TreeNotEnded(OSError):
     """A tree's processes could not be ended, or had not ended within KILL_WAIT_SECONDS, so they may still run: the
     command was started, unlike one refused with `JobRefused`, and the message says what failed."""
-
-
-class _BasicLimitInformation(ctypes.Structure):
-    """JOBOBJECT_BASIC_LIMIT_INFORMATION."""
-
-    _fields_ = [
-        ("PerProcessUserTimeLimit", ctypes.c_int64),
-        ("PerJobUserTimeLimit", ctypes.c_int64),
-        ("LimitFlags", ctypes.c_uint32),
-        ("MinimumWorkingSetSize", ctypes.c_size_t),
-        ("MaximumWorkingSetSize", ctypes.c_size_t),
-        ("ActiveProcessLimit", ctypes.c_uint32),
-        ("Affinity", ctypes.c_size_t),
-        ("PriorityClass", ctypes.c_uint32),
-        ("SchedulingClass", ctypes.c_uint32),
-    ]
-
-
-class _ExtendedLimitInformation(ctypes.Structure):
-    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION."""
-
-    _fields_ = [
-        ("BasicLimitInformation", _BasicLimitInformation),
-        ("IoInfo", ctypes.c_uint64 * 6),
-        ("ProcessMemoryLimit", ctypes.c_size_t),
-        ("JobMemoryLimit", ctypes.c_size_t),
-        ("PeakProcessMemoryUsed", ctypes.c_size_t),
-        ("PeakJobMemoryUsed", ctypes.c_size_t),
-    ]
-
-
-class _ThreadEntry(ctypes.Structure):
-    """THREADENTRY32."""
-
-    _fields_ = [
-        ("dwSize", ctypes.c_uint32),
-        ("cntUsage", ctypes.c_uint32),
-        ("th32ThreadID", ctypes.c_uint32),
-        ("th32OwnerProcessID", ctypes.c_uint32),
-        ("tpBasePri", ctypes.c_int32),
-        ("tpDeltaPri", ctypes.c_int32),
-        ("dwFlags", ctypes.c_uint32),
-    ]
 
 
 class JobTree:
@@ -161,26 +136,39 @@ class JobTree:
 
     @contextmanager
     def hold(self, process: subprocess.Popen[Any]) -> Iterator[None]:
-        try:
-            job: int | None = job_holding(process.pid, self.memory_limit)
-        except OSError as exc:
-            if process.poll() is None:
-                _kill(process)
-                raise JobRefused(f"it could not join a Windows job object: {exc}") from exc
-            job = None
-        if job is not None:
-            try:
-                resume(process.pid)
-            except OSError as exc:
-                if process.poll() is None:
-                    _kill(process)
-                    _end_job(job)
-                    raise JobRefused(f"it could not be resumed in its Windows job object: {exc}") from exc
+        job = self._joined(process)
         try:
             yield
         finally:
             if job is not None:
                 _end_job(job)
+
+    def _joined(self, process: subprocess.Popen[Any]) -> int | None:
+        """Join the command, started suspended, to a new job and let it run: the job, or None for a command gone before
+        it could join. A failure while the command still runs kills it, ends its job if one was made, and raises
+        `JobRefused`; anything else raised meanwhile, such as a Ctrl-C, kills it and ends its job too, and leaves as it
+        came."""
+        try:
+            job = job_holding(process.pid, self.memory_limit)
+        except OSError as exc:
+            if process.poll() is not None:
+                return None
+            _kill(process)
+            raise JobRefused(f"it could not join a Windows job object: {exc}") from exc
+        except BaseException:
+            _kill(process)
+            raise
+        try:
+            resume(process.pid)
+        except OSError as exc:
+            if process.poll() is not None:
+                return job
+            _kill_in_job(process, job)
+            raise JobRefused(f"it could not be resumed in its Windows job object: {exc}") from exc
+        except BaseException:
+            _kill_in_job(process, job)
+            raise
+        return job
 
 
 def _kill(process: subprocess.Popen[Any]) -> None:
@@ -191,61 +179,13 @@ def _kill(process: subprocess.Popen[Any]) -> None:
         process.wait(timeout=KILL_WAIT_SECONDS)
 
 
-@functools.cache
-def _kernel32() -> Any:
-    if sys.platform != "win32":
-        raise OSError("kernel32 is loaded only on Windows")
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
-    kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
-    kernel32.SetInformationJobObject.restype = wintypes.BOOL
-    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
-    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-    kernel32.TerminateJobObject.restype = wintypes.BOOL
-    kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
-    kernel32.QueryInformationJobObject.restype = wintypes.BOOL
-    kernel32.QueryInformationJobObject.argtypes = [
-        wintypes.HANDLE,
-        ctypes.c_int,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-        wintypes.LPDWORD,
-    ]
-    kernel32.WaitForSingleObject.restype = wintypes.DWORD
-    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    kernel32.Thread32First.restype = wintypes.BOOL
-    kernel32.Thread32First.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
-    kernel32.Thread32Next.restype = wintypes.BOOL
-    kernel32.Thread32Next.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
-    kernel32.OpenThread.restype = wintypes.HANDLE
-    kernel32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.ResumeThread.restype = wintypes.DWORD
-    kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    return kernel32
-
-
-def _last_error() -> int:
-    """The Windows error the calling thread's last kernel32 call set."""
-    if sys.platform != "win32":
-        raise OSError("a Windows error is read only on Windows")
-    return ctypes.get_last_error()
-
-
-def _failed(call: str) -> OSError:
-    if sys.platform != "win32":
-        raise OSError("a Windows error is read only on Windows")
-    error = _last_error()
-    reason = ctypes.FormatError(error).strip()
-    return OSError(f"{call} failed: {reason} (Windows error {error})")
+def _kill_in_job(process: subprocess.Popen[Any], job: int) -> None:
+    """Kill a command that may not run and end the job it joined, even when the kill is interrupted, since ending the
+    job ends the command too."""
+    try:
+        _kill(process)
+    finally:
+        _end_job(job)
 
 
 def _process_ids(job: int) -> list[int]:
@@ -253,23 +193,13 @@ def _process_ids(job: int) -> list[int]:
     kernel32 = _kernel32()
     room = LISTED_PROCESSES
     while True:
-
-        class Listing(ctypes.Structure):
-            """JOBOBJECT_BASIC_PROCESS_ID_LIST with room for `room` IDs."""
-
-            _fields_ = [
-                ("NumberOfAssignedProcesses", ctypes.c_uint32),
-                ("NumberOfProcessIdsInList", ctypes.c_uint32),
-                ("ProcessIdList", ctypes.c_size_t * room),
-            ]
-
-        listing = Listing()
+        listing = process_id_list(room)()
         if kernel32.QueryInformationJobObject(
             job, JOB_OBJECT_BASIC_PROCESS_ID_LIST, ctypes.byref(listing), ctypes.sizeof(listing), None
         ):
             return [int(pid) for pid in listing.ProcessIdList[: listing.NumberOfProcessIdsInList]]
-        if _last_error() != ERROR_MORE_DATA:
-            raise _failed("QueryInformationJobObject")
+        if last_error("QueryInformationJobObject") != ERROR_MORE_DATA:
+            raise failure("QueryInformationJobObject")
         room = max(room * 2, listing.NumberOfAssignedProcesses)
 
 
@@ -288,8 +218,8 @@ def _watch(job: int, watched: dict[int, int], unopened: dict[int, OSError]) -> O
         handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)
         if handle:
             watched[pid] = handle
-        elif open_failure_status(_last_error()).alive:
-            unopened[pid] = _failed("OpenProcess")
+        elif open_failure_status(last_error("OpenProcess")).alive:
+            unopened[pid] = failure("OpenProcess")
     return None
 
 
@@ -350,10 +280,10 @@ def _end_job(job: int) -> None:
         if kernel32.TerminateJobObject(job, 1):
             problem = problem or _watch(job, watched, unopened)
         else:
-            error = _failed("TerminateJobObject")
+            error = failure("TerminateJobObject")
             held = None
             if not kernel32.CloseHandle(job):
-                raise TreeNotEnded(f"The job's processes may still run: {error}; {_failed('CloseHandle')}") from error
+                raise TreeNotEnded(f"The job's processes may still run: {error}; {failure('CloseHandle')}") from error
         if problem is not None:
             raise TreeNotEnded(f"The job's processes may still run: {problem}") from problem
         _until_ended(watched, deadline)
@@ -374,7 +304,7 @@ def job_holding(pid: int, memory_limit: int | None = None) -> int:
     kernel32 = _kernel32()
     job = kernel32.CreateJobObjectW(None, None)
     if not job:
-        raise _failed("CreateJobObjectW")
+        raise failure("CreateJobObjectW")
     process = None
     try:
         limits = _ExtendedLimitInformation()
@@ -385,13 +315,14 @@ def job_holding(pid: int, memory_limit: int | None = None) -> int:
         if not kernel32.SetInformationJobObject(
             job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
         ):
-            raise _failed("SetInformationJobObject")
+            raise failure("SetInformationJobObject")
         process = kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
         if not process:
-            raise _failed("OpenProcess")
+            raise failure("OpenProcess")
         if not kernel32.AssignProcessToJobObject(job, process):
-            raise _failed("AssignProcessToJobObject")
-    except OSError:
+            raise failure("AssignProcessToJobObject")
+    except BaseException:
+        # Whatever leaves before the job is returned, a Ctrl-C included, closes it, which ends the process if it joined.
         kernel32.CloseHandle(job)
         raise
     finally:
@@ -402,39 +333,85 @@ def job_holding(pid: int, memory_limit: int | None = None) -> int:
 
 def resume(pid: int) -> None:
     """Let the process `pid`, started suspended, run: resume each of its threads, of which a process started suspended
-    has only its first. Raises OSError when a thread cannot be resumed or the process has none."""
-    kernel32 = _kernel32()
-    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
-    if not snapshot or snapshot == INVALID_HANDLE_VALUE:
-        raise _failed("CreateToolhelp32Snapshot")
-    resumed = 0
-    try:
-        entry = _ThreadEntry()
-        entry.dwSize = ctypes.sizeof(entry)
-        call = "Thread32First"
-        listed = kernel32.Thread32First(snapshot, ctypes.byref(entry))
-        while listed:
-            if entry.th32OwnerProcessID == pid:
-                _resume_thread(entry.th32ThreadID)
-                resumed += 1
-            call = "Thread32Next"
-            listed = kernel32.Thread32Next(snapshot, ctypes.byref(entry))
-        if _last_error() != ERROR_NO_MORE_FILES:
-            raise _failed(call)
-    finally:
-        kernel32.CloseHandle(snapshot)
-    if not resumed:
+    has only its first. They are listed from a snapshot of that process alone, so the cost does not grow with the
+    threads the machine runs, and resumed only once the whole snapshot has been read and let go of, so a listing that
+    fails resumes none. Raises OSError when the threads cannot be listed or one resumed, when the process has none, or
+    when one listed or opened is another process's."""
+    thread_ids = _own_thread_ids(pid)
+    if not thread_ids:
         raise OSError(f"no thread of process {pid} was listed to resume")
+    for thread_id in thread_ids:
+        _resume_thread(thread_id, pid)
 
 
-def _resume_thread(thread_id: int) -> None:
+def _own_thread_ids(pid: int) -> list[int]:
+    """The IDs of the threads of the process `pid`, from a snapshot of that process alone; raises OSError when it
+    cannot be opened, captured, or walked, or the walk lists another process's thread. The caller's Popen still holds
+    the process's handle, so its PID names no other process here."""
     kernel32 = _kernel32()
-    thread = kernel32.OpenThread(THREAD_SUSPEND_RESUME, False, thread_id)
-    if not thread:
-        raise _failed("OpenThread")
+    process = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION, False, pid)
+    if not process:
+        raise failure("OpenProcess")
     try:
+        snapshot = ctypes.c_void_p()
+        status = kernel32.PssCaptureSnapshot(process, PSS_CAPTURE_THREADS, 0, ctypes.byref(snapshot))
+        if status != ERROR_SUCCESS:
+            raise returned_failure("PssCaptureSnapshot", status)
+        try:
+            return _walked_thread_ids(snapshot.value, pid)
+        finally:
+            # A snapshot captured by this process is freed through this process's own handle.
+            kernel32.PssFreeSnapshot(kernel32.GetCurrentProcess(), snapshot.value)
+    finally:
+        kernel32.CloseHandle(process)
+
+
+def _walked_thread_ids(snapshot: int | None, pid: int) -> list[int]:
+    """The IDs of the threads the process snapshot `snapshot` of the process `pid` lists, the snapshot's handle as
+    ctypes reads one, None for a null one; raises OSError when it cannot be walked to its end, or lists a thread of
+    another process."""
+    kernel32 = _kernel32()
+    marker = ctypes.c_void_p()
+    status = kernel32.PssWalkMarkerCreate(None, ctypes.byref(marker))
+    if status != ERROR_SUCCESS:
+        raise returned_failure("PssWalkMarkerCreate", status)
+    thread_ids: list[int] = []
+    try:
+        entry = _PssThreadEntry()
+        while True:
+            status = kernel32.PssWalkSnapshot(
+                snapshot, PSS_WALK_THREADS, marker.value, ctypes.byref(entry), ctypes.sizeof(entry)
+            )
+            if status != ERROR_SUCCESS:
+                break
+            if entry.ProcessId != pid:
+                raise OSError(
+                    f"PssWalkSnapshot listed thread {entry.ThreadId} of process {entry.ProcessId}, not of process {pid}"
+                )
+            thread_ids.append(int(entry.ThreadId))
+        if status != ERROR_NO_MORE_ITEMS:
+            raise returned_failure("PssWalkSnapshot", status)
+    finally:
+        kernel32.PssWalkMarkerFree(marker.value)
+    return thread_ids
+
+
+def _resume_thread(thread_id: int, pid: int) -> None:
+    """Resume the thread `thread_id` of the process `pid`. A thread's ID names it only while it runs, and another
+    process's thread may take it once it has ended, so the thread opened is resumed only once Windows says it is that
+    process's; raises OSError otherwise, or when it cannot be opened, asked, or resumed."""
+    kernel32 = _kernel32()
+    thread = kernel32.OpenThread(THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION, False, thread_id)
+    if not thread:
+        raise failure("OpenThread")
+    try:
+        owner = kernel32.GetProcessIdOfThread(thread)
+        if not owner:
+            raise failure("GetProcessIdOfThread")
+        if owner != pid:
+            raise OSError(f"thread {thread_id} belongs to process {owner}, not to process {pid}")
         if kernel32.ResumeThread(thread) == RESUME_FAILED:
-            raise _failed("ResumeThread")
+            raise failure("ResumeThread")
     finally:
         kernel32.CloseHandle(thread)
 
@@ -462,6 +439,14 @@ class GroupTree:
             leads = os.getpgid(process.pid) == process.pid  # type: ignore[attr-defined, unused-ignore]  # Unix only
         except ProcessLookupError:
             leads = True  # already reaped, so nothing of it is left to hold but what end_group finds
+        except BaseException:
+            # Anything else, a Ctrl-C included, leaves a command that already runs: it is killed, with what its group
+            # holds, before the exception leaves.
+            try:
+                _kill(process)
+            finally:
+                end_group(process.pid)
+            raise
         if not leads and process.poll() is None:
             _kill(process)
             raise JobRefused("it was not started as the leader of a process group of its own")

@@ -42,9 +42,15 @@ from atomic_file import (
 from file_presence import is_occupied
 from flat_text import flat_text
 from path_containment import without_extended_prefix
+from test_permission_denial import can_deny_access
 from validation_notes import NOTE_MARKER, note_line
 
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
 SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
     "attached_volume": "a disk image hdiutil refuses to make or attach, as a loaded macOS runner may, leaves no volume "
     "for the checks to run on; the skip is reported as a note the validation runner prints",
     "AttachedVolumeTests.attach": "it skips nothing: it catches the skip attached_volume raises, to hold its reason",
@@ -104,6 +110,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(b"{}", path.read_bytes())
 
     @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
+    @DENIABLE
     def test_a_read_only_folder_is_refused_naming_the_file_and_keeps_nothing(self) -> None:
         # Linux and macOS: the folder's permission, not the file's, refuses the copy a replace writes beside the file.
         with tempfile.TemporaryDirectory() as temporary:
@@ -993,7 +1000,9 @@ class ReservationTests(unittest.TestCase):
                     mock.patch.object(Path, "unlink", autospec=True) as unlink,
                 ):
                     create_bytes(path, REPORT, mode=0o644, allow_empty_reservation=True)
-                self.assertEqual([os.O_CREAT | os.O_EXCL | os.O_WRONLY], [flags for flags, _ in reservations])
+                # Opened in binary, as Python's own open opens a file: O_BINARY is Windows' alone, and zero elsewhere.
+                binary = getattr(os, "O_BINARY", 0)
+                self.assertEqual([os.O_CREAT | os.O_EXCL | os.O_WRONLY | binary], [flags for flags, _ in reservations])
                 self.assertEqual([b""], replaced, "the copy replaced an empty reservation")
                 self.assertEqual([], unlink.call_args_list, "the replace left no name of the copy's own to remove")
                 self.assertEqual(1, len(opened))
@@ -1194,7 +1203,8 @@ class ReservationTests(unittest.TestCase):
                 for item in Path(temporary).iterdir():
                     real_unlink(item)
 
-    def test_a_check_of_the_reservation_that_fails_closes_and_removes_it_and_is_raised_as_it_was(self) -> None:
+    def test_a_check_of_the_reservation_that_fails_closes_it_leaves_it_and_is_raised_as_it_was(self) -> None:
+        # No removal can be held to the file the create made, so the reservation stays: it may be another's entry.
         real_open, real_fstat, real_close = os.open, os.fstat, os.close
         real_lstat = Path.lstat
         for name, raised in (
@@ -1248,7 +1258,8 @@ class ReservationTests(unittest.TestCase):
                 self.assertIs(raised, caught.exception)
                 self.assertEqual(1, len(reserved))
                 self.assertEqual(reserved, closed, "the reservation's descriptor is closed once")
-                self.assertEqual([], names_in(temporary), "no reservation at the target and no copy beside it")
+                self.assertEqual(["report.md"], names_in(temporary), "the reservation, and no copy beside it")
+                self.assertEqual(b"", path.read_bytes(), "what stays is the empty reservation")
 
     def test_an_exclusive_create_refused_while_an_entry_is_at_the_target_reads_as_already_there(self) -> None:
         # Windows refuses an exclusive create over a folder as PermissionError, not FileExistsError.
@@ -1447,6 +1458,40 @@ class LinkAtTheTargetTests(unittest.TestCase):
                 self.path.symlink_to(self.theirs)
 
         return [mock.patch.object(os, "fstat", fstat), mock.patch.object(os, "close", close)]
+
+    def test_the_platforms_own_exclusive_create_follows_a_link_to_nothing_on_windows_alone(self) -> None:
+        # The fact create_exclusive's look and check stand on: Windows' exclusive create makes the file a link to
+        # nothing leads to, where Linux and macOS refuse any entry at the path, a link included.
+        self.prepare()
+        self.path.symlink_to(self.leads_to)
+        follows = sys.platform == "win32"
+        try:
+            os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            self.assertFalse(follows, "Windows' exclusive create made nothing through the link")
+        self.assertEqual(follows, self.leads_to.exists())
+
+    def test_create_exclusive_refuses_a_link_to_nothing_and_creates_nothing_where_it_leads(self) -> None:
+        self.prepare()
+        self.path.symlink_to(self.leads_to)
+        for flags in (os.O_WRONLY, os.O_RDWR):
+            with self.subTest(flags=flags):
+                with self.assertRaises(FileExistsError) as raised:
+                    atomic_file.create_exclusive(self.path, flags)
+                self.assertEqual(str(self.path), raised.exception.filename)
+                self.assertFalse(self.leads_to.exists(), "nothing is made where the link leads")
+                self.assertTrue(self.path.is_symlink())
+
+    def test_create_exclusive_opens_what_it_made_with_the_flags_given(self) -> None:
+        self.prepare()
+        descriptor = atomic_file.create_exclusive(self.path, os.O_RDWR)
+        try:
+            os.write(descriptor, b"x")
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            self.assertEqual(b"x", os.read(descriptor, 1), "opened for reading and writing")
+        finally:
+            os.close(descriptor)
+        self.assertFalse(self.path.is_symlink())
 
     def test_a_link_put_at_the_target_is_refused_or_left_and_never_written_through_or_removed(self) -> None:
         for case in (OWN_CREATE, FOLLOWING_CREATE, RETARGETED, FOLLOWED_KEPT, LINK_REPLACES, CHECK_SWAP):

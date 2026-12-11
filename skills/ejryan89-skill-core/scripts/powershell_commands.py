@@ -39,7 +39,8 @@ from text_lines import program_lines
 
 # The environment variable naming the JSON file that holds the sources COMMANDS_RUN reads.
 SOURCES_VARIABLE = "COMMAND_SOURCES"
-# How long `read` lets pwsh take to list the commands of the sources it is given, start-up included.
+# How long `read` lets pwsh take to list the commands of the sources it is given, start-up included, read when a
+# call gives no deadline of its own.
 READ_SECONDS = 120.0
 
 # Start-Process's parameters, by name, each with whether it is a switch, which takes no value, and the aliases
@@ -689,15 +690,17 @@ def unlisted_reason(finished: Finished, lines: Sequence[str]) -> str:
     return f"{found}; its stderr: {errors}" if errors else found
 
 
-def listed(sources: Sequence[object], timeout: float = READ_SECONDS, script: str | None = None) -> list[Any]:
+def listed(sources: Sequence[object], timeout: float | None = None, script: str | None = None) -> list[Any]:
     """The JSON array `script` prints as its last line, run by pwsh with `sources` in the JSON file SOURCES_VARIABLE
     names. `script` defaults to COMMANDS_RUN, as the module holds it at the call, whose array lists each command the
     sources run, {source, name, words or arguments} or {source, unread}, read by pwsh's parser in one call for them all.
-    Raises PowerShellUnread when pwsh is not found, does not finish within `timeout` seconds, exits with a status other
-    than 0, or prints no list, naming the reason pwsh printed on one line, or its exit code when it printed none."""
+    Raises PowerShellUnread when pwsh is not found, does not finish within `timeout` seconds, READ_SECONDS as the
+    module holds it at the call when it is None, exits with a status other than 0, or prints no list, naming the
+    reason pwsh printed on one line, or its exit code when it printed none."""
     program = find_executable("pwsh")
     if program is None:
         raise PowerShellUnread("pwsh was not found")
+    seconds = READ_SECONDS if timeout is None else timeout
     with tempfile.TemporaryDirectory(
         prefix="powershell-commands-", dir=private_folder.temporary_directory()
     ) as directory:
@@ -710,13 +713,13 @@ def listed(sources: Sequence[object], timeout: float = READ_SECONDS, script: str
         try:
             finished = run_bounded(
                 [program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script or COMMANDS_RUN],
-                timeout,
+                seconds,
                 env=environment,
             )
         except OSError as exc:
             raise PowerShellUnread(f"pwsh could not start: {exc}") from exc
         except subprocess.TimeoutExpired as exc:
-            raise PowerShellUnread(f"pwsh did not finish within {timeout:g} seconds") from exc
+            raise PowerShellUnread(f"pwsh did not finish within {seconds:g} seconds") from exc
     # pwsh ends a line with "\n" or "\r\n", and a JSON string may hold U+0085 or U+2028 unescaped, which
     # str.splitlines() would break the document on, so the output is split as program_lines splits it.
     lines = [line for line in program_lines(finished.stdout.decode("utf-8", "replace")) if line.strip(" \t\r")]
@@ -729,7 +732,7 @@ def listed(sources: Sequence[object], timeout: float = READ_SECONDS, script: str
     return found
 
 
-def read(sources: Sequence[str], timeout: float = READ_SECONDS) -> list[list[list[str]]]:
+def read(sources: Sequence[str], timeout: float | None = None) -> list[list[list[str]]]:
     """The words of each external command each PowerShell source runs, as command_words gives them, read by pwsh's
     parser in one call for them all, as `listed` lists them; raises PowerShellUnread as it does, and for the first
     source that holds a form DEFINITIONS_REFUSED names, naming the source by its place among them, from 1, the form,

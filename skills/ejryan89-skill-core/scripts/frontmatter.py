@@ -165,6 +165,11 @@ class Frontmatter:
     def keys(self) -> list[str]:
         return list(self._raw)
 
+    def repeats(self, key: str) -> bool:
+        """Whether the block writes `key` on more than one key line, the refusal `value` and `lines` raise for it, told
+        apart from every other refusal without reading a value."""
+        return key in self._duplicates
+
     def value(self, key: str) -> Value:
         """The key's value, or None when the key is absent or empty."""
         if key in self._duplicates:

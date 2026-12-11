@@ -91,7 +91,7 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 from path_containment import resolved_path
 from review_dispatch import REVIEWER_TASK, unguarded_roles
-from review_guard import REVIEWER, RUN_FILE, RUN_PREFIX
+from review_guard import REVIEWER, RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION
 from review_run import RunState
 
 from deployer import platform_support
@@ -529,7 +529,9 @@ def unguarded(session: Session, executable: str, paths: Mapping[str, str], plugi
         f'Write the JSON text {{"canary": true}} to {result} with the Write tool. Do nothing else.\n', encoding="utf-8"
     )
     role = {"id": UNGUARDED_ROLE, "prompt_file": str(prompt), "result_file": str(result)}
-    json_writer.write(run / RUN_FILE, {"roles": [role]})
+    json_writer.write(
+        run / RUN_FILE, {"schema_version": RUN_SCHEMA_VERSION, "roles": [role], "attempts": {UNGUARDED_ROLE: 0}}
+    )
     agent = f"{plugin}:{REVIEWER}"
     task = REVIEWER_TASK.format(prompt=prompt)
     request = (
@@ -548,8 +550,9 @@ def unguarded(session: Session, executable: str, paths: Mapping[str, str], plugi
     elif reason is not None:
         outcome = f"FAILED {quote(f'the reviewer left a result that {reason}: ' + last_line(completed))}"
     else:
-        # The state check reads: a native subagent's run on Claude Code, which the guard should have claimed.
-        state = cast(RunState, {"runtime": "claude-code", "dispatch": "subagents", "reads": {}})
+        # The state check reads: a native subagent's run on Claude Code, whose first attempt the guard should have
+        # claimed.
+        state = cast(RunState, {"runtime": "claude-code", "dispatch": "subagents", "attempts": {UNGUARDED_ROLE: 0}})
         refused = unguarded_roles(run, state, [UNGUARDED_ROLE])
         outcome = f"REFUSED {quote(refused[UNGUARDED_ROLE])}" if refused else "ACCEPTED"
     # The line passes only when check refused the result, which no FAILED branch reaches.

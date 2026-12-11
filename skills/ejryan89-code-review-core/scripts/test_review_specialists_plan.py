@@ -380,7 +380,9 @@ OUTPUT_RULES = (
     "- `available`: a rule in an analyzer ANALYZERS_FILE lists, which its settings leave unenforced.\n"
     "  `tool` is that analyzer's name exactly as ANALYZERS_FILE gives it; `rule` is the rule ID.\n"
     "- `known`: a rule in an established analyzer ANALYZERS_FILE does not list. `tool` is its\n"
-    "  package or command name; `rule` is the rule ID. Name only rules you know exist.\n"
+    "  package or command name; `rule` is the rule ID.\n"
+    "  For either, name a rule only when its documented behavior would flag this finding's code;\n"
+    "  otherwise leave `analyzer` out, unless `custom-candidate` fits.\n"
     "- `custom-candidate`: no existing rule catches it, but a custom rule could find it mechanically.\n"
     "  `tool` is the analyzer it would be written for (such as Roslyn, ruff, ESLint, or\n"
     "  PSScriptAnalyzer); `rule` is a short lowercase kebab-case name for the pattern, at most 60\n"
@@ -577,6 +579,7 @@ def plan(
         "changed_files": changed,
         "added_lines": {path: ADDED[path] for path in changed},
         "analyzer_tools": [],
+        "analyzer_rules": ["SA1515"],
         "roles": roles,
         "notes": list(notes),
         "uncovered_files": list(uncovered),
@@ -612,7 +615,7 @@ class PlanFixture(unittest.TestCase):
         self.record("read_diff", lambda *args, **kwargs: ("diff",))
         self.record("evaluate_condition", lambda *args, **kwargs: ("condition", args[1]))
         self.record("specialist_model", lambda *args, **kwargs: ("model", args[0]["id"]))
-        self.record("inventory", lambda *args, **kwargs: ("inventory",))
+        self.record("inventory_with_rules", lambda *args, **kwargs: ("inventory",))
         self.record("atomic_write_text", self.written)
         self.record("atomic_write_json", self.written)
         self.snapshot()

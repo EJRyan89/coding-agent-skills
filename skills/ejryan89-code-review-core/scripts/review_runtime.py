@@ -23,9 +23,13 @@ from typing import IO, Any, NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import ctypes_bindings
 import file_presence
 import json_writer
 import private_folder
+from agent_configuration import HELD_TEXT_FOLDER as HELD_TEXT_FOLDER
+from agent_configuration import held_code_path as held_code_path
+from agent_configuration import is_agent_instruction_path
 from device_names import is_reserved_device_name
 from diff_paths import MAX_SEGMENT_UNITS, snapshot_path, unsafe_snapshot_name
 from executable_locator import find_executable
@@ -71,11 +75,17 @@ from review_records import (
     is_suite_profile,
 )
 from review_vocabularies import DispatchMode
+from snapshot_manifest import (
+    CONFIGURED_EXCLUSION,
+    SOURCE_SNAPSHOT_SCHEMA_VERSION,
+    _read_snapshot_metadata,
+    _snapshot_maps,
+)
 from snapshot_manifest import READ as READ
 from snapshot_manifest import SNAPSHOT_EXTRACTED as SNAPSHOT_EXTRACTED
 from snapshot_manifest import SNAPSHOT_FETCHABLE as SNAPSHOT_FETCHABLE
+from snapshot_manifest import SNAPSHOT_HELD as SNAPSHOT_HELD
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST as SOURCE_SNAPSHOT_MANIFEST
-from snapshot_manifest import SOURCE_SNAPSHOT_SCHEMA_VERSION, _read_snapshot_metadata, _snapshot_maps
 from snapshot_manifest import RuntimeContractError as RuntimeContractError
 from snapshot_manifest import RuntimeContractFieldError as RuntimeContractFieldError
 from text_lines import LINE_BREAK
@@ -93,10 +103,6 @@ DUPLICATION_ALLOWED = {
 ADAPTER_PROTOCOL_VERSION = 1
 # The record of what prepare wrote under a reviewer root, which lists every other file there.
 MATERIALIZATION_FILE = "materialization.json"
-# The folder at the snapshot's root that holds the text of a document whose own path a reviewer's file reader would
-# parse as that format: Claude Code's Read takes any file named .pdf for a PDF and refuses text there. No path of
-# the repository may be in it, as none may be the manifest.
-HELD_TEXT_FOLDER = "source-snapshot-text"
 # The formats whose text is held in HELD_TEXT_FOLDER, at the document's path with this suffix added, rather than at
 # the document's own path.
 HELD_BESIDE = {"pdf": ".txt"}
@@ -127,7 +133,7 @@ NAME_COLLISION = "name-collision"
 SNAPSHOT_EXCLUSION_REASONS = {
     "agent-instruction",
     "binary",
-    "configured",
+    CONFIGURED_EXCLUSION,
     "file-size-limit",
     NAME_COLLISION,
     "unsafe-path",
@@ -209,7 +215,10 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # reviews add more lines in all than its `added_lines`, or one of them is a new file adding more than its
 # `new_file_lines`. It names at least one threshold, and its effort ranks above the specialist's own `effort`; a
 # reviewer then starts at the higher of it and the effort it would have started at without it.
-OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs", "size_effort"}
+# `reads_source`, when true, holds the specialist to a source read: its profile cannot conclude from the diff alone,
+# so where the reviewer guard counts reads, check and finalize refuse a result whose attempt read no file of the source
+# snapshot, and its prompt says so. It is the adapter's decision, so a role whose reads are conditional leaves it out.
+OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs", "size_effort", "reads_source"}
 SIZE_EFFORT_THRESHOLDS = ("added_lines", "new_file_lines")
 MAX_SIZE_THRESHOLD = 1_000_000
 PULL_REQUEST_INPUTS = ("description", "comments", "closing-issues")
@@ -355,13 +364,10 @@ def _long_paths_enabled() -> bool:
     other platform, so a snapshot holds the paths a Windows reviewer could write wherever it is made."""
     if sys.platform != "win32":
         return False
-    import ctypes
-
     try:
-        query = ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled
-    except (AttributeError, OSError):
+        query = ctypes_bindings.ntdll().RtlAreLongPathsEnabled
+    except OSError:
         return False
-    query.restype = ctypes.c_ubyte
     return bool(query())
 
 
@@ -610,6 +616,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
         model = READ.optional(READ.one_of, specialist.get("model"), f"{path}.model", REVIEWER_MODELS)
         effort = READ.optional(READ.one_of, specialist.get("effort"), f"{path}.effort", REVIEWER_EFFORTS)
         shares = READ.optional(READ.boolean, specialist.get("shares_files"), f"{path}.shares_files")
+        reads_source = READ.optional(READ.boolean, specialist.get("reads_source"), f"{path}.reads_source")
         identity = READ.string(specialist["id"], f"{path}.id")
         if not SLUG.fullmatch(identity) or identity in seen | {GENERIC_SPECIALIST}:
             raise RuntimeContractError(f"{path}.id is invalid or duplicated")
@@ -630,6 +637,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
                 **({"model": model} if model is not None else {}),
                 **({"effort": effort} if effort is not None else {}),
                 **({"shares_files": True} if shares else {}),
+                **({"reads_source": True} if reads_source else {}),
                 **_pull_request_inputs(specialist, path, shares=bool(shares)),
                 **_size_effort(specialist.get("size_effort"), f"{path}.size_effort", effort),
             }
@@ -1329,31 +1337,6 @@ def materialize_reviewer(
     return {**hashes, **suite}
 
 
-def _is_agent_instruction_path(relative: str) -> bool:
-    path = PurePosixPath(relative)
-    parts = tuple(part.casefold() for part in path.parts)
-    if any(part in {".agents", ".claude", ".codex", ".cursor", ".windsurf"} for part in parts):
-        return True
-    if path.name.casefold() in {
-        "agents.md",
-        "agents.override.md",
-        "claude.md",
-        "claude.local.md",
-        "copilot-instructions.md",
-        "gemini.md",
-    }:
-        return True
-    # A `.github` folder at any depth holds Copilot's agents, instructions, prompts, and skills.
-    for index, part in enumerate(parts[:-1]):
-        if part != ".github":
-            continue
-        if parts[index + 1] in {"agents", "instructions", "prompts", "skills"}:
-            return True
-        if path.name.casefold().endswith(".instructions.md"):
-            return True
-    return False
-
-
 def _require_safe_snapshot_path(root: Path, target: Path) -> None:
     """Refuse `target` unless it lies in `root` as written, with no symbolic link, junction, or other reparse point on
     its way from `root`, the root and the target included, and still lies in the resolved root once resolved. Each is
@@ -1648,8 +1631,9 @@ def _verify_snapshot(
     expected_files, total_bytes = _verify_snapshot_files(tree, hashes, contents=contents)
     for relative, reason in excluded.items():
         _validate_snapshot_exclusion(relative, reason, hashes)
-    _validate_extracted(metadata.get(SNAPSHOT_EXTRACTED, {}), hashes)
-    total_bytes = _verify_fetched_files(tree, fetchable, metadata, total_bytes, contents=contents)
+    held = _validate_held(metadata.get(SNAPSHOT_HELD, {}), hashes, excluded, fetchable)
+    _validate_extracted(metadata.get(SNAPSHOT_EXTRACTED, {}), hashes, held)
+    total_bytes = _verify_fetched_files(tree, fetchable, metadata, total_bytes, held, contents=contents)
     if contents:  # the reads took time, so the file set is checked against a walk made after them
         tree = _walk_snapshot(root)
     _require_snapshot_file_set(tree, expected_files, set(fetchable))
@@ -1687,24 +1671,30 @@ def _blob_algorithm(blob: str) -> str:
 
 
 def _verify_fetched_files(
-    tree: _SnapshotTree, fetchable: dict[str, Any], metadata: dict[str, Any], total_bytes: int, *, contents: bool
+    tree: _SnapshotTree,
+    fetchable: dict[str, Any],
+    metadata: dict[str, Any],
+    total_bytes: int,
+    held: set[str],
+    *,
+    contents: bool,
 ) -> int:
     """The bytes the snapshot holds once the fetched files are added to `total_bytes`, once each fetchable path is a
     safe name the snapshot neither holds from the start, in any spelling its name key merges with one it holds, nor
-    excludes, with a blob id of the commit's hash, and each one fetched is within the per-file and total limits.
-    `contents` also compares each fetched file's blob id."""
+    excludes, nor reserves, but a held code file's path in `held`, with a blob id of the commit's hash, and each one
+    fetched is within the per-file and total limits. `contents` also compares each fetched file's blob id."""
     excluded = metadata["excluded_paths"]
-    held = {snapshot_name_key(relative) for relative in metadata["source_hashes"]}
+    kept = {snapshot_name_key(relative) for relative in metadata["source_hashes"]}
     length = len(metadata["source_commit"])
     for relative, value in fetchable.items():
         normalized = _safe_relative_path(relative, f"a key of {SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_FETCHABLE}")
         blob = READ.hex_digest(value, f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_FETCHABLE}.{relative}", length)
         if (
             normalized != relative
-            or _is_reserved_snapshot_path(relative)
-            or snapshot_name_key(relative) in held
+            or (_is_reserved_snapshot_path(relative) and relative not in held)
+            or snapshot_name_key(relative) in kept
             or relative in excluded
-            or _is_agent_instruction_path(relative)
+            or is_agent_instruction_path(relative)
             or unsafe_snapshot_name(relative)
         ):
             raise RuntimeContractError(f"Source snapshot fetchable path is invalid: {relative!r}")
@@ -1724,7 +1714,7 @@ def _snapshot_file_size(tree: _SnapshotTree, relative: str, expected_hash: Any) 
     normalized = _safe_relative_path(relative, f"a key of {SOURCE_SNAPSHOT_MANIFEST}.source_hashes")
     if normalized != relative or _is_manifest_path(relative) or unsafe_snapshot_name(relative):
         raise RuntimeContractError(f"Source snapshot path is invalid: {relative!r}")
-    if _is_agent_instruction_path(relative):
+    if is_agent_instruction_path(relative):
         raise RuntimeContractError(f"Source snapshot includes an agent-instruction path: {relative}")
     READ.hex_digest(expected_hash, f"{SOURCE_SNAPSHOT_MANIFEST}.source_hashes.{relative}", 64)
     size = tree.size(relative)
@@ -1748,10 +1738,32 @@ def _validate_snapshot_exclusion(relative: Any, reason: Any, hashes: dict[str, A
         raise RuntimeContractError(f"Source snapshot exclusion is invalid: {relative!r}")
 
 
-def _validate_extracted(extracted: Any, hashes: dict[str, Any]) -> None:
+def _validate_held(value: Any, hashes: dict[str, Any], excluded: dict[str, Any], fetchable: dict[str, Any]) -> set[str]:
+    """The paths the snapshot holds code files kept in agent-configuration folders at, once each one is exactly the
+    held path of its repository path (see `held_code_path`), so names no agent configuration; the snapshot holds it as
+    a file its manifest hashes or can fetch; no other repository path is held there; and the repository path itself is
+    not excluded. The manifest's own checks refuse that path where it hashes or fetches a file."""
+    path = f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_HELD}"
+    entries = READ.json_object(value, path)
+    targets: set[str] = set()
+    for key, target in entries.items():
+        relative = READ.repository_path(key, f"a key of {path}")
+        READ.repository_path(target, f"{path}.{relative}")
+        if (
+            held_code_path(relative) != target
+            or relative in excluded
+            or target in targets
+            or (target not in hashes and target not in fetchable)
+        ):
+            raise RuntimeContractError(f"Source snapshot held file is invalid: {relative!r}")
+        targets.add(target)
+    return targets
+
+
+def _validate_extracted(extracted: Any, hashes: dict[str, Any], held: set[str]) -> None:
     """The documents held as extracted text: each one in a format the snapshot extracts, with its text held where
     that format's text is, and, for a format held beside it, nothing held at its own path. Every file in
-    HELD_TEXT_FOLDER is one of theirs."""
+    HELD_TEXT_FOLDER is one of theirs, or a code file kept in an agent folder that `held` lists."""
     path = f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_EXTRACTED}"
     documents = READ.json_object(extracted, path)
     beside: set[str] = set()
@@ -1760,12 +1772,16 @@ def _validate_extracted(extracted: Any, hashes: dict[str, Any]) -> None:
         form = READ.one_of(value, f"{path}.{relative}", tuple(DOCUMENT_FORMATS.values()))
         if _in_held_text_folder(relative):
             raise RuntimeContractError(f"Source snapshot extracted document is invalid: {relative!r}")
-        held = held_path(relative, form)
-        if held not in hashes or (held != relative and relative in hashes):
+        text = held_path(relative, form)
+        if text not in hashes or (text != relative and relative in hashes):
             raise RuntimeContractError(f"Source snapshot extracted document is invalid: {relative!r}")
-        if held != relative:
-            beside.add(held)
-    stray = sorted(relative for relative in hashes if _in_held_text_folder(relative) and relative not in beside)
+        if text != relative:
+            beside.add(text)
+    stray = sorted(
+        relative
+        for relative in hashes
+        if _in_held_text_folder(relative) and relative not in beside and relative not in held
+    )
     if stray:
         raise RuntimeContractError(f"Source snapshot holds text of no extracted document: {stray[0]}")
 
@@ -1792,8 +1808,9 @@ def _entry_exclusion(
     diff. A symbolic link, and any other entry that is not a regular file, is excluded without being read, written,
     or followed; reviewers see a link only as diff text. Raises for a name that would leave the snapshot or name its
     root (an absolute path, or an empty, `.`, or `..` segment), which no tree git accepts holds, and for the reserved
-    manifest path and any path in HELD_TEXT_FOLDER. A regular file the repository's snapshot_exclude matches, changed
-    or not, is a `configured` exclusion.
+    manifest path and any path in HELD_TEXT_FOLDER. An agent-configuration path is an `agent-instruction` exclusion,
+    but a code file `held_code_path` holds as text at a path that fits in `room`, which is then judged as any other
+    file. A regular file the repository's snapshot_exclude matches, changed or not, is a `configured` exclusion.
     """
     if name.startswith("/") or any(segment in {"", ".", ".."} for segment in _segments(name)):
         raise RuntimeContractError(f"source snapshot member is unsafe: {name!r}")
@@ -1804,10 +1821,12 @@ def _entry_exclusion(
         raise RuntimeContractError(f"Repository contains reserved snapshot path: {relative}")
     if kind != "file":
         return relative, kind
-    if _is_agent_instruction_path(relative):
-        return relative, "agent-instruction"
+    if is_agent_instruction_path(relative):
+        held = held_code_path(relative)
+        if held is None or unsafe_path_reason(held, room) is not None:
+            return relative, "agent-instruction"
     if configured(relative):
-        return relative, "configured"
+        return relative, CONFIGURED_EXCLUSION
     limit = MAX_CHANGED_FILE_BYTES if relative in changed_paths else MAX_SOURCE_FILE_BYTES
     if size > limit:
         return relative, "file-size-limit"
@@ -1840,13 +1859,15 @@ def _in_held_text_folder(relative: str) -> bool:
 @dataclass
 class _Documents:
     """The changed documents a snapshot reads: each one it holds as extracted text, with its format, and why each
-    one it could not extract was refused. `room` is the room the snapshot leaves a path, which a document's text
-    held beside it must fit too."""
+    one it could not extract was refused; and each code file kept in an agent-configuration folder it holds as text,
+    with the path it holds it at (see `held_code_path`). `room` is the room the snapshot leaves a path, which a
+    document's text held beside it must fit too."""
 
     changed: frozenset[str]
     room: PathRoom
     extracted: dict[str, str] = field(default_factory=dict)
     refused: dict[str, str] = field(default_factory=dict)
+    held: dict[str, str] = field(default_factory=dict)
 
 
 def _kept_content(
@@ -1858,17 +1879,22 @@ def _kept_content(
     A file with a NUL byte near its start is `binary`, unless the pull request changes it and it is a document whose
     text the snapshot extracts; a PDF the pull request changes is extracted whether or not it has one. The text is
     written in the document's place, or, for a format held beside it, at its path in HELD_TEXT_FOLDER; the document
-    is `unextractable` when the extraction is refused. A path, or the path its text is held at, that a case-insensitive
-    file system would merge with one kept before it is a `name-collision` (see `_claim_name`).
+    is `unextractable` when the extraction is refused. A code file kept in an agent-configuration folder is written at
+    its held path, which `documents` records (see `held_code_path`). A path, or the path its text or its code is held
+    at, that a case-insensitive file system would merge with one kept before it is a `name-collision` (see
+    `_claim_name`).
     """
     form = document_format(relative) if relative in documents.changed else None
     binary = is_binary(content)
     if form is None or not (binary or form in EXTRACTED_WHEN_TEXT):
         if binary:
             return relative, "binary"
-        if not _claim_name(relative, written):
+        target = held_code_path(relative) or relative
+        if not _claim_name(target, written):
             return relative, NAME_COLLISION
-        return relative, content
+        if target != relative:
+            documents.held[relative] = target
+        return target, content
     held = held_path(relative, form)
     try:
         if unsafe_path_reason(held, documents.room) is not None:
@@ -1901,18 +1927,49 @@ def _claim_name(relative: str, written: dict[str, str]) -> bool:
     path recorded before it: a file of the same name in any case or normalization form, or a folder on its way, or a
     file there, spelled otherwise. The first spelling is kept, so which one is depends only on the order of the paths,
     on every platform. The key is Unicode's canonical caseless match, which merges a few names a file system keeps
-    apart, such as `ß` and `ss`: that only leaves out a file the snapshot could have held. The writer's own check of
-    each new folder and file (see `_other_name`) catches a merge it misses, such as a Windows short name."""
+    apart, such as `ß` and `ss`: that only leaves out a file the snapshot could have held. A folder is recorded with a
+    slash after it, so a file of its very name, as a held path can be, is refused too. The writer's own check of each
+    new folder and file (see `_other_name`) catches a merge it misses, such as a Windows short name."""
     # A name ending in a dot or a space, which Windows would also merge, is never kept.
+    claims = _name_claims(relative)
+    for key, spelling in claims:
+        held = written.get(key)
+        if held is not None and (held != spelling or spelling == relative):
+            return False
+    written.update(claims)
+    return True
+
+
+def _name_claims(relative: str) -> list[tuple[str, str]]:
+    """The names a kept path takes, as `_claim_name` records them: each folder on its way, spelled with a slash after
+    it, then the path itself, each with its `snapshot_name_key`."""
     parts = relative.split("/")
     prefixes = ["/".join(parts[: index + 1]) for index in range(len(parts))]
-    keys = [snapshot_name_key(prefix) for prefix in prefixes]
-    for prefix, key in zip(prefixes, keys, strict=True):
-        held = written.get(key)
-        if held is not None and (held != prefix or prefix == relative):
-            return False
-    written.update(zip(keys, prefixes, strict=True))
-    return True
+    spelled = [f"{prefix}/" for prefix in prefixes[:-1]] + [relative]
+    return [(snapshot_name_key(prefix), spelling) for prefix, spelling in zip(prefixes, spelled, strict=True)]
+
+
+def _case_twins(pending: Sequence[tuple[str, str, int]], documents: _Documents) -> set[str]:
+    """The paths of `pending` that a case-insensitive file system could merge with another, as `_claim_name` judges
+    them: two places a path may be written at that share a name key, as a file or as a folder on its way, spelled
+    otherwise or claimed by two paths. A path may be written at its own path or its held code path, and a changed
+    document at the path its text is held at too. Any other path takes names no other path takes, so its claim can
+    never fail. Each entry of `pending` counts apart."""
+    owners: dict[str, dict[str, set[int]]] = {}
+    for index, (relative, _, _) in enumerate(pending):
+        places = {held_code_path(relative) or relative}
+        form = document_format(relative) if relative in documents.changed else None
+        if form is not None:
+            places.add(held_path(relative, form))
+        for place in places:
+            for key, spelling in _name_claims(place):
+                owners.setdefault(key, {}).setdefault(spelling, set()).add(index)
+    twins: set[int] = set()
+    for spellings in owners.values():
+        shared_file = any(not spelling.endswith("/") and len(by) > 1 for spelling, by in spellings.items())
+        if len(spellings) > 1 or shared_file:
+            twins.update(*spellings.values())
+    return {pending[index][0] for index in twins}
 
 
 def _write_object_ids(stdin: IO[bytes], blobs: Sequence[str]) -> None:
@@ -2042,10 +2099,13 @@ def _commit_members(
     a file out or change a byte. A submodule has no blob here and is skipped. The count and size limits are the
     caller's to apply.
 
-    With `upfront`, the snapshot is lazy: only the changed paths and those it accepts are read, and every other path
-    the snapshot would keep by its name, kind, and size goes into `fetchable` with its blob id before the first blob
-    is yielded. Whether such a blob is binary is decided when it is fetched, so the names a case-insensitive file
-    system would merge are judged among all of them here, each later spelling a `name-collision` (see `_claim_name`).
+    With `upfront`, the snapshot is lazy: only the changed paths and those it accepts are written, and every other path
+    the snapshot would keep by its name, kind, and size goes into `fetchable` with its blob id, at its held path for a
+    code file kept in an agent folder, which `documents` records. Names are claimed once, in git's order, by the path
+    each file is written at, as in a snapshot written whole (see `_kept_content`). A path set aside to fetch is
+    claimed where git lists it. One that is a case twin (see `_case_twins`) is read first, but never written, so that
+    when it is binary it is left out as `binary` and claims no name, as a snapshot written whole leaves it out. So a
+    lazy snapshot keeps and leaves out what a whole one does, for every merge the name key states.
 
     A changed file over the size limit that `probed` accepts has only its first BINARY_PROBE_BYTES read, through
     `prefix_reader`, and is `binary` when they are (see `_size_limit_reason`).
@@ -2075,32 +2135,88 @@ def _commit_members(
             yield relative, reason
     written: dict[str, str] = {}
     documents = documents or _Documents(changed_paths, room)
+    later: dict[str, str] = fetchable if fetchable is not None else {}
+    planned = [(relative, blob, size, _WRITE) for relative, blob, size in pending]
     if upfront is not None and fetchable is not None:
-        names: dict[str, str] = {}
-        claimed: list[tuple[str, str, int]] = []
-        for listed in pending:
-            if _claim_name(listed[0], names):
-                claimed.append(listed)
-            else:
-                yield listed[0], NAME_COLLISION
-        pending = claimed
-        fetchable.update(
-            (relative, blob) for relative, blob, _ in pending if relative not in changed_paths and not upfront(relative)
-        )
-        pending = [entry for entry in pending if entry[0] not in fetchable]
-    blobs = iter(blob_reader(checkout, [blob for _, blob, _ in pending]))
+        planned = _set_aside_fetchable(pending, upfront, documents)
+    blobs = iter(blob_reader(checkout, [blob for _, blob, _, way in planned if way != _FETCH]))
     try:
-        for relative, _, length in pending:
-            content = next(blobs, None)
-            if content is None:
-                raise RuntimeContractError("git cat-file returned fewer blobs than the commit's tree lists")
-            if len(content) != length:
-                raise RuntimeContractError(f"Source blob size changed: {relative}")
-            yield _kept_content(relative, content, written, documents)
+        for relative, blob, length, way in planned:
+            member = _planned_member(relative, blob, length, way, blobs, later, written, documents)
+            if member is not None:
+                yield member
     finally:
         close = getattr(blobs, "close", None)
         if close is not None:  # a generator reader ends its git process
             close()
+
+
+# How a lazy snapshot takes a path it keeps: written now, read for its binary test and then set aside to fetch, or set
+# aside to fetch unread.
+_WRITE, _PROBE, _FETCH = "write", "probe", "fetch"
+
+
+def _planned_member(
+    relative: str,
+    blob: str,
+    length: int,
+    way: str,
+    blobs: Iterator[bytes],
+    fetchable: dict[str, str],
+    written: dict[str, str],
+    documents: _Documents,
+) -> SnapshotMember | None:
+    """One path of a snapshot's plan taken as `way` says (see `_set_aside_fetchable`): the member a path read from
+    `blobs` gives, as `_kept_content` gives it, or None for a path listed in `fetchable` instead. A case twin read for
+    its binary test alone is that member when it is binary, and otherwise is set aside, or is a `name-collision` when a
+    path before it took its name. A path set aside unread can take no name another path takes, so its claim failing
+    refuses the snapshot rather than leave out a file a snapshot written whole might hold."""
+    if way == _FETCH:
+        if not _fetch_later(relative, blob, fetchable, written, documents):
+            raise RuntimeContractError(
+                f"Source snapshot path {relative} was set aside to fetch, but a case-insensitive file system merges it "
+                "with a path the snapshot holds"
+            )
+        return None
+    content = next(blobs, None)
+    if content is None:
+        raise RuntimeContractError("git cat-file returned fewer blobs than the commit's tree lists")
+    if len(content) != length:
+        raise RuntimeContractError(f"Source blob size changed: {relative}")
+    if way == _PROBE and not is_binary(content):
+        return None if _fetch_later(relative, blob, fetchable, written, documents) else (relative, NAME_COLLISION)
+    return _kept_content(relative, content, written, documents)
+
+
+def _set_aside_fetchable(
+    pending: list[tuple[str, str, int]], upfront: Callable[[str], bool], documents: _Documents
+) -> list[tuple[str, str, int, str]]:
+    """A lazy snapshot's plan for the paths it keeps, in git's order: a changed path, or one `upfront` accepts, is
+    written now (`_WRITE`); any other is set aside to fetch (see `_fetch_later`), unread (`_FETCH`), or, when it is a
+    case twin (see `_case_twins`), read first for the binary test alone (`_PROBE`), so it claims a name only where a
+    snapshot written whole would."""
+    twins = _case_twins(pending, documents)
+    planned: list[tuple[str, str, int, str]] = []
+    for relative, blob, size in pending:
+        written_now = relative in documents.changed or upfront(relative)
+        planned.append((relative, blob, size, _WRITE if written_now else _PROBE if relative in twins else _FETCH))
+    return planned
+
+
+def _fetch_later(
+    relative: str, blob: str, fetchable: dict[str, str], written: dict[str, str], documents: _Documents
+) -> bool:
+    """Claim a path a lazy snapshot sets aside in `written`, by the path it would be written at, and list it in
+    `fetchable` with its blob id, at its held path for a code file kept in an agent folder, which `documents` records;
+    or return False, listing nothing, when a path git lists before it was claimed at a path a case-insensitive file
+    system would merge with it (see `_claim_name`), as a snapshot written whole leaves it out."""
+    target = held_code_path(relative) or relative
+    if not _claim_name(target, written):
+        return False
+    fetchable[target] = blob
+    if target != relative:
+        documents.held[relative] = target
+    return True
 
 
 def _tarball_members(
@@ -2153,13 +2269,15 @@ def _populate_snapshot(
     commit: str,
     fetchable: dict[str, str] | None = None,
     extracted: dict[str, str] | None = None,
+    held: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write the members and the manifest, which lists `fetchable` when it is given, once the members have filled it:
-    the snapshot is then lazy. It lists `extracted` too, once the members have filled it, when it names a document.
+    the snapshot is then lazy. It lists `extracted` and `held` too, once the members have filled them, when they name
+    a document or a held code file.
 
     A member the file system finds is another spelling of a folder or file already written, which `_claim_name` let
     through (a Windows short name, or a case it folds otherwise), is written nowhere and excluded as a
-    `name-collision`, a document by its own path, so nothing written before it is replaced."""
+    `name-collision`, a document or a held code file by its own path, so nothing written before it is replaced."""
     hashes: dict[str, str] = {}
     excluded: dict[str, str] = {}
     total_bytes = 0
@@ -2171,7 +2289,7 @@ def _populate_snapshot(
         if not write.result():
             del hashes[relative]
             total_bytes -= length
-            _collided(relative, excluded, extracted)
+            _collided(relative, excluded, extracted, held)
 
     # Real-time antivirus scans each new file, which costs milliseconds of latency per file but little CPU, so
     # overlapping the writes hides most of it. Directories are created and checked once, before their files.
@@ -2183,7 +2301,7 @@ def _populate_snapshot(
             folder = relative.rpartition("/")[0]
             # By name, since a Windows path equals its other spellings.
             if folder not in directories and not _made_own_folder(destination, relative):
-                _collided(relative, excluded, extracted)
+                _collided(relative, excluded, extracted, held)
                 continue
             directories.add(folder)
             if len(hashes) >= MAX_SOURCE_SNAPSHOT_FILES:
@@ -2210,6 +2328,8 @@ def _populate_snapshot(
         metadata[SNAPSHOT_FETCHABLE] = fetchable
     if extracted:
         metadata[SNAPSHOT_EXTRACTED] = dict(sorted(extracted.items()))
+    if held:
+        metadata[SNAPSHOT_HELD] = dict(sorted(held.items()))
     atomic_write_json(destination / SOURCE_SNAPSHOT_MANIFEST, metadata)
     # The hashes were computed from the bytes just written, in this process; re-reading them proves nothing more.
     return verify_source_snapshot(destination, expected_repository=repository, expected_commit=commit, contents=False)
@@ -2227,14 +2347,20 @@ def _made_own_folder(destination: Path, relative: str) -> bool:
     return True
 
 
-def _collided(relative: str, excluded: dict[str, str], extracted: dict[str, str] | None) -> None:
+def _collided(
+    relative: str, excluded: dict[str, str], extracted: dict[str, str] | None, held: dict[str, str] | None
+) -> None:
     """Exclude a member written nowhere as a `name-collision`: a document's text by the document's own path, which
-    `extracted` then no longer lists."""
+    `extracted` then no longer lists, and a held code file by its repository path, which `held` then no longer
+    lists."""
     documents = extracted if extracted is not None else {}
     document = next((path for path, form in documents.items() if held_path(path, form) == relative), None)
     if document is not None:
         del documents[document]
-    excluded[document or relative] = NAME_COLLISION
+    code = next((path for path, target in (held or {}).items() if target == relative), None)
+    if held is not None and code is not None:
+        del held[code]
+    excluded[document or code or relative] = NAME_COLLISION
 
 
 def snapshot_bytes(root: Path, metadata: dict[str, Any]) -> int:
@@ -2311,6 +2437,7 @@ def materialize_source_snapshot(
                 commit=commit,
                 fetchable=fetchable,
                 extracted=documents.extracted,
+                held=documents.held,
             )
         if refused is not None:
             refused.update(documents.refused)
@@ -2382,7 +2509,8 @@ def fetch_source_file(
     object store by the id the manifest lists, and its bytes must hash to that id. It is written through a temporary
     file in `staging`, which must be on the snapshot's volume, into a folder checked for reparse points and escape,
     and the snapshot's total size limit holds. A file already there is checked against its id instead. A document
-    held as extracted text is returned as that text, wherever the snapshot holds it.
+    held as extracted text is returned as that text, wherever the snapshot holds it, and a code file kept in an agent
+    folder, named by its repository path, as the file at its held path, fetched and checked as any other.
     """
     metadata, tree, held, _ = _verify_snapshot(
         root, expected_repository=repository, expected_commit=commit, contents=False
@@ -2391,13 +2519,15 @@ def fetch_source_file(
     if form is not None:
         _snapshot_path(root, relative)  # the document's own name is judged before its text's is joined
         return root.joinpath(*PurePosixPath(held_path(relative, form)).parts)
+    named = relative
+    relative = metadata.get(SNAPSHOT_HELD, {}).get(named, named)
     if relative in metadata["source_hashes"]:
         return _snapshot_path(root, relative)
     if relative in metadata["excluded_paths"]:
         return str(metadata["excluded_paths"][relative])
     blob = metadata.get(SNAPSHOT_FETCHABLE, {}).get(relative)
     if blob is None:
-        raise RuntimeContractError(f"The head commit has no file {json_writer.dumps(relative)} the snapshot can hold")
+        raise RuntimeContractError(f"The head commit has no file {json_writer.dumps(named)} the snapshot can hold")
     target = _snapshot_path(root, relative)
     if _other_name(root, relative) is not None:
         return NAME_COLLISION
@@ -2412,10 +2542,10 @@ def fetch_source_file(
         if close is not None:  # a generator reader ends its git process
             close()
     if content is None:
-        raise RuntimeContractError(f"The checkout did not return blob {blob} of {json_writer.dumps(relative)}")
+        raise RuntimeContractError(f"The checkout did not return blob {blob} of {json_writer.dumps(named)}")
     if not blob_matches(blob, content):
         raise RuntimeContractError(
-            f"The checkout returned content that does not hash to blob {blob} of {json_writer.dumps(relative)}"
+            f"The checkout returned content that does not hash to blob {blob} of {json_writer.dumps(named)}"
         )
     if is_binary(content):
         return "binary"
@@ -2455,10 +2585,13 @@ def search_source(
     as a match can show, so a long line of a binary file is never held whole, and its text is read as UTF-8 with
     U+FFFD for any other byte, cut at MAX_MATCH_CHARACTERS. A path the snapshot excludes, such as an agent
     instruction file, is left out, and so is a document the snapshot holds as its extracted text, wherever it holds
-    that text: the commit holds the document's own bytes, not the text a reviewer reads.
+    that text: the commit holds the document's own bytes, not the text a reviewer reads. A code file kept in an agent
+    folder is searched as the file its held path names: by its repository path in the commit, which `source-file`
+    takes, and by its held path in a snapshot that holds every file, which a reviewer reads.
     """
     metadata = _verify_snapshot(root, expected_repository=repository, expected_commit=commit, contents=False)[0]
     fetchable: dict[str, str] = metadata.get(SNAPSHOT_FETCHABLE, {}) if checkout is not None else {}
+    held: dict[str, str] = metadata.get(SNAPSHOT_HELD, {}) if checkout is not None else {}
     text = dict.fromkeys(metadata["source_hashes"], True)  # path -> whether the snapshot's test finds it text
     text.update(dict.fromkeys(metadata.get(SNAPSHOT_EXTRACTED, {}), False))
     prefix = f"{commit}:".encode("ascii") if checkout is not None else b""
@@ -2488,12 +2621,13 @@ def search_source(
                 name, _, rest = line.rstrip(b"\r\n").partition(b"\0")
                 number, cut, found = rest.partition(b"\0")
                 path = name.removeprefix(prefix).decode("utf-8", "surrogateescape")
-                if not cut or (path not in text and path not in fetchable):
+                kept = held.get(path, path)
+                if not cut or (kept not in text and kept not in fetchable):
                     continue  # a line cut before its text names a path longer than any the snapshot can hold
-                if path not in text and checkout is not None:
+                if kept not in text and checkout is not None:
                     binary = binary or processes.enter_context(_blob_binary_test(checkout))
-                    text[path] = not binary(fetchable[path])
-                if not text[path]:
+                    text[kept] = not binary(fetchable[kept])
+                if not text[kept]:
                     continue
                 if len(matches) == MAX_SEARCH_MATCHES:
                     _require_whole_search(stream)
@@ -2753,7 +2887,12 @@ def materialize_source_snapshot_from_github(
             )
             with closing(members):
                 snapshot = _populate_snapshot(
-                    members, destination, repository=repository, commit=commit, extracted=documents.extracted
+                    members,
+                    destination,
+                    repository=repository,
+                    commit=commit,
+                    extracted=documents.extracted,
+                    held=documents.held,
                 )
         if refused is not None:
             refused.update(documents.refused)

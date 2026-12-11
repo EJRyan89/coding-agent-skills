@@ -579,7 +579,7 @@ class UpgradeTests(SignalFixture):
         del report["signals"]
         json_path.write_text(json.dumps({**report, "schema_version": 8}), encoding="utf-8")
         upgraded = ri.load_report(json_path)
-        self.assertEqual((9, review_signals.empty()), (upgraded["schema_version"], upgraded["signals"]))
+        self.assertEqual((10, review_signals.empty()), (upgraded["schema_version"], upgraded["signals"]))
         json_path.write_text(json.dumps({**report, "signals": {"severity_drift": []}}), encoding="utf-8")
         with self.assertRaisesRegex(ri.InsightError, "has invalid signals"):
             ri.load_report(json_path)

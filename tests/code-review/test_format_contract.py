@@ -935,6 +935,7 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "title_types": ["fix"],
                 "inputs": ["description", "closing-issues"],
                 "size_effort": {"added_lines": 400, "new_file_lines": 150, "effort": "xhigh"},
+                "reads_source": True,
             },
         ],
         "conditions": {
@@ -961,6 +962,8 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     del plain["specialists"][1]["title_types"], plain["specialists"][1]["inputs"]
     # A specialist that reviews every change at one effort.
     del plain["specialists"][1]["size_effort"]
+    # A specialist that may conclude from the diff alone.
+    del plain["specialists"][1]["reads_source"]
     return entrypoint, [specialists, plain]
 
 
@@ -1775,6 +1778,7 @@ def report_shape(tables: list[Table]) -> str:
 REPORT_SHAPES = {
     8: "3a9bce3e9fde46c775a13037c77f33d0c52f9c244dfd33fc9b5cdba9496a9458",
     9: "bc23f98e2fa475533c57e0293cd126bbd8c14f9e0999936e95b01cbd2f0156d7",
+    10: "5096e773690ad35a23ff39d7a85e074f6491ac6f5164d891baf78637b34b3898",
 }
 
 
@@ -2227,7 +2231,7 @@ class FormatContractTest(unittest.TestCase):
         )
 
     def test_the_report_shape_is_the_one_recorded_for_its_schema_version(self) -> None:
-        self.assertEqual(9, max(REPORT_SHAPES), "a new report version records its shape here")
+        self.assertEqual(10, max(REPORT_SHAPES), "a new report version records its shape here")
         self.assertEqual(max(REPORT_SHAPES), review_insights.SCHEMA_VERSION)
         self.assertEqual(set(range(1, review_insights.SCHEMA_VERSION + 1)), review_insights.READABLE_SCHEMA_VERSIONS)
         self.assertEqual(
@@ -2258,8 +2262,8 @@ class FormatContractTest(unittest.TestCase):
             ),
             (
                 "unlisted value",
-                text.replace("| One of `9`. |", "| One of `8`. |"),
-                "schema_version has the unlisted value 9",
+                text.replace("| One of `10`. |", "| One of `9`. |"),
+                "schema_version has the unlisted value 10",
             ),
             ("unwritten row", text.replace(row.group(0), unwritten), "retired occurs in no fixture"),
         ):

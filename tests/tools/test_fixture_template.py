@@ -8,9 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -171,3 +172,18 @@ class RemoveTreeTests(Temporary):
         locked.chmod(stat.S_IREAD)
         remove_tree(folder)
         self.assertFalse(folder.exists())
+
+    def test_a_path_it_cannot_remove_is_made_readable_and_writable_by_its_owner_before_it_is_tried_again(self) -> None:
+        folder = self.folder()
+        locked = folder / "object"
+        locked.write_text("x", encoding="utf-8")
+        locked.chmod(stat.S_IREAD)
+        retried: list[int] = []
+
+        def refused_once(path: Path, onexc: Callable[[Callable[[str], object], str, BaseException], None]) -> None:
+            onexc(lambda target: retried.append(Path(target).stat().st_mode), str(locked), PermissionError(str(locked)))
+
+        with mock.patch("shutil.rmtree", refused_once):
+            remove_tree(folder)
+        (mode,) = retried
+        self.assertEqual(stat.S_IRUSR | stat.S_IWUSR, mode & (stat.S_IRUSR | stat.S_IWUSR))

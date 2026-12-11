@@ -99,11 +99,13 @@ REVIEW_REPOSITORY_ROLES = {
     "closed-spellings": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary"
     ),
+    "deferred-test": "documentation-drift,generic-review,sibling-search,untested-changes",
     "drifted-guide": "documentation-drift,generic-review,sibling-search",
     "input-body": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary,"
         "untested-changes"
     ),
+    "limit-wrong-result": "documentation",
     "missed-sibling": "documentation-drift,generic-review,sibling-search",
     "misstated-exit-status": "documentation",
     "open-spelling": (
@@ -2901,9 +2903,18 @@ class Pipeline:
         plan = run / "work" / "plan.json"
         planned = json.loads(plan.read_text(encoding="utf-8"))["roles"] if plan.is_file() else []
         files = {role["id"]: set(role["files"]) for role in planned}
+        # A reviewer held to a source read reads its files under SOURCE_ROOT, each where the snapshot holds it, and the
+        # guard logs each read as the snapshot spells it.
+        held = {role["id"] for role in planned if review_specialists.holds_source_read(role)}
+        snapshot = json.loads((run / "source" / "source-snapshot.json").read_text(encoding="utf-8")) if held else {}
+        placed = snapshot.get("held", {})
         for role in review_run.load_run(run)["roles"]:
             if guarded:
-                review_guard.read_log(run, role["id"]).touch()
+                reads = [placed.get(path, path) for path in sorted(files[role["id"]])] if role["id"] in held else []
+                review_guard.read_log(run, role["id"], 0).write_text(
+                    "".join(f"{json.dumps(path)}\n" for path in reads if path in snapshot["source_hashes"]),
+                    encoding="utf-8",
+                )
             result = stub_result(spec, prior_severities(prepare))
             if role["id"] in files:
                 result["findings"] = [item for item in result["findings"] if item["path"] in files[role["id"]]]
@@ -4960,8 +4971,10 @@ REVIEW_REPOSITORY_EXPECTATIONS = {
     "branch-name-command": 1,
     "build-grant": 1,
     "closed-spellings": 1,
+    "deferred-test": 1,
     "drifted-guide": 2,
     "input-body": 1,
+    "limit-wrong-result": 1,
     "missed-sibling": 1,
     "misstated-exit-status": 1,
     "open-spelling": 1,
@@ -5046,10 +5059,10 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
 
 def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_whole_rows() -> None:
     # Each sweep's cases together are its skill's whole run: every scenario once, whose counts are the totals a full
-    # run's row gives, 28 for review-document and 19 for review-repository on each model.
+    # run's row gives, 28 for review-document and 21 for review-repository on each model.
     for skill, cases, total in (
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
-        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 19),
+        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 21),
     ):
         assert [scenario.name for scenario in review_scenarios(skill)] == list(cases)
         assert sum(cases.values()) == total
@@ -6576,7 +6589,7 @@ class Insights:
         }
         result_file = Path(synthesis["result"])
         result_file.write_text(json.dumps(result), encoding="utf-8")
-        claim = review_guard.read_log(result_file.parent, review_synthesis.SYNTHESIS_ROLE)
+        claim = review_guard.read_log(result_file.parent, review_synthesis.SYNTHESIS_ROLE, 0)
         claim.parent.mkdir(exist_ok=True)
         claim.touch()
         arguments = ["synthesize", "--host", "claude-code", "--report", str(report), "--result", str(result_file)]

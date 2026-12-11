@@ -31,6 +31,7 @@ from review_canary import FixtureError
 from review_config import ConfigurationError, read_source_root
 from review_flags import FlagError
 from review_github import GitHubClient
+from review_guard import run_version_refusal
 from review_hosts import Runner as CopilotRunner
 from review_hosts import subprocess_runner as copilot_subprocess_runner
 from review_io import PersistenceError, atomic_write_json, read_json
@@ -51,7 +52,6 @@ from typed_fields import FieldError, FieldReader, describe
 
 # The pipeline's command line, which a role's prompt names and the Copilot CLI host is started as.
 PIPELINE_SCRIPT = Path(__file__).resolve().parent / "review_pipeline.py"
-RUN_SCHEMA_VERSION = 1
 
 
 RUN_FILE = "run.json"
@@ -140,12 +140,12 @@ class RunRole(TypedDict):
 
 
 class ReadCount(TypedDict):
-    """The distinct snapshot files a role read, their bytes, and how many times it searched the snapshot. A run
-    counted before searches were has no `searches`, which is unknown, not zero."""
+    """The distinct snapshot files a role's attempts read, each attempt's counted apart and summed, their bytes, and
+    how many times the guard allowed it a search of the snapshot."""
 
     files: int
     bytes: int
-    searches: NotRequired[int]
+    searches: int
 
 
 class Seal(TypedDict):
@@ -185,7 +185,6 @@ class RunState(TypedDict):
     snapshot: NotRequired[dict[str, Any]]
     source_repository: NotRequired[str | None]
     snapshot_stamp: NotRequired[str | None]
-    reads: NotRequired[dict[str, ReadCount]]
     notes: list[str]
     patches: dict[str, dict[str, Any]]
     scope: Scope | None
@@ -348,8 +347,9 @@ def load_run(run: Path) -> RunState:
     Its read of run.json is marked `replaced`, since dispatch and the host replace the file while other steps load it.
     """
     state = READ.json_object(read_json(run / RUN_FILE, replaced=True), "run")
-    if READ.integer(state.get("schema_version"), "run.schema_version") != RUN_SCHEMA_VERSION:
-        raise PipelineError(f"{run} is not a prepared review run")
+    refusal = run_version_refusal(run, READ.integer(state.get("schema_version"), "run.schema_version"))
+    if refusal is not None:
+        raise PipelineError(refusal)
     return _read_run(READ.json_object(state, "run", required=RUN_FIELDS, optional=RUN_OPTIONAL_FIELDS))
 
 
@@ -397,8 +397,6 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["source_repository"] = READ.optional(READ.string, state["source_repository"], "run.source_repository")
     if "snapshot_stamp" in state:
         read["snapshot_stamp"] = READ.optional(READ.string, state["snapshot_stamp"], "run.snapshot_stamp")
-    if "reads" in state:
-        read["reads"] = _by_role(state["reads"], "run.reads", identities, _read_count)
     if "archive_base" in state:
         read["archive_base"] = READ.json_object(state["archive_base"], "run.archive_base")
     if "documents" in state:
@@ -491,18 +489,8 @@ def _by_role[T](
 
 
 def _attempt_count(value: object, path: str) -> int:
+    """A count of a role's attempts: a whole number, never negative."""
     return READ.integer(value, path, minimum=0)
-
-
-def _read_count(value: object, path: str) -> ReadCount:
-    count = READ.json_object(value, path, required=("files", "bytes"), optional=("searches",))
-    read: ReadCount = {
-        "files": READ.integer(count["files"], f"{path}.files", minimum=0),
-        "bytes": READ.integer(count["bytes"], f"{path}.bytes", minimum=0),
-    }
-    if "searches" in count:
-        read["searches"] = READ.integer(count["searches"], f"{path}.searches", minimum=0)
-    return read
 
 
 def _document_places(value: object, path: str) -> list[str]:

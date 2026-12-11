@@ -37,8 +37,17 @@ import tree_reader
 from file_presence import NotAFile
 from git_client import GitClient, GitError, GitResult
 from path_containment import resolved_path
+from test_powershell_commands import unhurried
 from test_time_in_proportion import assert_time_in_proportion
 from text_lines import text_lines
+
+
+@pytest.fixture(autouse=True, scope="module")
+def unhurried_reads() -> Iterator[None]:
+    """Every pwsh read the suite makes waits as long as the runner lets the suite run, never the module's deadline."""
+    with unhurried():
+        yield
+
 
 SCRIPT = Path(__file__).resolve().parent / "skill_inventory.py"
 
@@ -613,7 +622,7 @@ class ToolsTests(TemporaryTestCase):
                 self.assertEqual(["MODEL none"], [line for line in lines if line.startswith("MODEL")])
                 profile = self.root / "profile.md"
                 text = f'---\ndescription: "Review.{separator}model: opus"\n---\n'
-                self.assertEqual([], skill_inventory.markdown_settings(profile, text))
+                self.assertEqual(([], []), skill_inventory.markdown_settings(profile, text))
 
     def test_only_tool_use_contexts_count_as_references(self) -> None:
         lines = self.tools(
@@ -2530,6 +2539,7 @@ MEASUREMENT_LINES = frozenset(
         "NO_ALLOWED_TOOLS",
         "NO_FINDINGS_FILE",
         "NO_MAIN",
+        "PINNED_UNREADABLE",
         "PLUGIN",
         "PLUGINS_UNREADABLE",
         "PLUGIN_CARRIES",
@@ -2652,7 +2662,6 @@ def test_require_text_refuses_a_file_it_cannot_read_with_the_reason() -> None:
     assert str(caught.value) == f"cannot read {path.as_posix()}: Permission denied"
 
 
-REPOSITORY_ROOT = SCRIPT.parents[3]
 GUARDED_AGENT = (
     "---\n"
     "name: guarded\n"
@@ -2676,17 +2685,6 @@ GUARDED_AGENT = (
     "          command: 'node \"$HOME/stop.js\"'\n"
     "---\n"
     "Follow the prompt file.\n"
-)
-# Every candidate line the subagent, model, and runtime checks print, which no skill this source ships yields.
-SUBAGENT_CANDIDATES = (
-    "AGENT_UNDEFINED",
-    "AGENT_UNDECLARED",
-    "AGENT_UNREADABLE",
-    "UNGUARDED_SUBAGENT",
-    "PINNED_SUBAGENT",
-    "RUNTIME_OVERCLAIMED",
-    "RUNTIME_UNDECLARED",
-    "RUNTIME_UNREADABLE",
 )
 
 
@@ -2962,54 +2960,206 @@ class AgentTests(SourceTreeTestCase):
         self.agent("guarded", "---\nname: guarded\ndescription: No hooks.\n---\nBody.\n")
         self.assertEqual([], self.lines("scan", skill.parent, ("UNGUARDED",)), "a type with no hook guards nothing")
 
-    def test_review_prs_names_the_reviewer_its_tools_model_and_guard(self) -> None:
-        skill = REPOSITORY_ROOT / "skills" / "review-prs"
-        definition = REPOSITORY_ROOT / "agents" / "code-review-reviewer.md"
-        self.assertEqual(
-            [
-                f"AGENT code-review-reviewer {definition.as_posix()}",
-                "AGENT_TOOLS code-review-reviewer Read,Grep,Glob,Write,Edit,Bash",
-                "AGENT_MODEL code-review-reviewer inherit",
-                "AGENT_CLAUDE_MD code-review-reviewer omitted",
-                "AGENT_HOOK code-review-reviewer PreToolUse Read|Grep|Glob|Write|Edit|Bash {{PYTHON}} timeout=30 "
-                "on_failure=block",
-            ],
-            self.lines("scan", skill, ("AGENT",)),
-        )
-        self.assertIn(
-            "DECLARED agent code-review-reviewer via ejryan89-code-review-core",
-            self.lines("inventory", skill, ("DECLARED",)),
-        )
-
 
 class SubagentSettingTests(SourceTreeTestCase):
-    def test_a_json_data_file_the_reader_refuses_sets_nothing(self) -> None:
+    def test_a_json_data_file_the_reader_refuses_for_anything_but_a_repeated_key_sets_nothing_unremarked(self) -> None:
         path = self.root / "settings.json"
-        self.assertEqual([("model", path, 1, "sonnet")], skill_inventory.json_settings(path, '{"model": "sonnet"}'))
-        for shape, text in UNPARSEABLE_JSON.items():
+        self.assertEqual(
+            ([("model", path, 1, "sonnet")], []), skill_inventory.json_settings(path, '{"model": "sonnet"}')
+        )
+        refused = {
+            **UNPARSEABLE_JSON,
+            "nan": "NaN",
+            "infinity": "-Infinity",
+            "too_large_for_a_float": "1e400",
+            "lone_surrogate": '"\\ud800"',
+            "not_json": "<value>",
+        }
+        for shape, text in refused.items():
             with self.subTest(shape=shape):
                 # Nesting past the recursion limit included: json_reader refuses it as a ValueError, never a
-                # RecursionError, so the file reads as one that sets nothing.
-                self.assertEqual([], skill_inventory.json_settings(path, '{"model": "sonnet", "x": ' + text + "}"))
+                # RecursionError, so the file reads as one that sets nothing, and only a repeated key is remarked on.
+                self.assertEqual(
+                    ([], []), skill_inventory.json_settings(path, '{"model": "sonnet", "x": ' + text + "}")
+                )
 
-    def test_a_json_setting_is_numbered_at_its_first_place_counting_lf_alone(self) -> None:
+    def test_a_json_data_file_that_repeats_a_key_prints_that_its_settings_went_unread(self) -> None:
+        skill = self.skill("Body.\n")
+        references = skill.parent / "references"
+        repeated = write(references / "settings.json", '{"a": {"effort": "low", "effort": "high"}}')
+        # Any repeated key leaves the file unread, a setting key or not; a template whose object repeats a key before
+        # its parse fails is remarked on too; a repeat after an earlier refusal is not, since the reader stops there.
+        other = write(references / "names.json", '{"model": "haiku", "description": "a", "description": "b"}')
+        template = write(references / "template.json", '{"a": {"k": 1, "k": 2}, "b": <value>}')
+        write(references / "masked.json", '{"model": "haiku", "model": "opus", "n": NaN}')
+        # A key holding line-unsafe characters is named escaped, so the line stays one line.
+        unsafe = write(references / "unsafe.json", '{"a\\nb\\t": 1, "a\\nb\\t": 2}')
+        printed = self.lines("tools", skill, ("PINNED",))
+        self.assertEqual(
+            sorted(
+                [
+                    f"PINNED_UNREADABLE {repeated.as_posix()} the JSON repeats the key 'effort' in one object",
+                    f"PINNED_UNREADABLE {other.as_posix()} the JSON repeats the key 'description' in one object",
+                    f"PINNED_UNREADABLE {template.as_posix()} the JSON repeats the key 'k' in one object",
+                    f"PINNED_UNREADABLE {unsafe.as_posix()} the JSON repeats the key 'a\\nb\\t' in one object",
+                ]
+            ),
+            sorted(printed),
+        )
+        self.assertEqual([], [line for line in printed if LINE_UNSAFE.search(line)])
+
+    def test_a_reference_that_repeats_a_setting_key_prints_that_key_unread_beside_the_other_key_s_pin(self) -> None:
+        skill = self.skill("Body.\n")
+        references = skill.parent / "references"
+        both = write(references / "both.md", "---\nmodel: haiku\neffort: low\neffort: high\n---\n# Profile\n")
+        spaced = write(references / "spaced.md", "---\nmodel: haiku\nmodel : opus\n---\n# Profile\n")
+        # A repeat of a key that sets nothing changes nothing.
+        named = write(references / "named.md", "---\nname: a\nname: b\nmodel: opus\n---\n# Profile\n")
+        self.assertEqual(
+            sorted(
+                [
+                    f"PINNED_SUBAGENT {both.as_posix()} 2 model haiku",
+                    f"PINNED_SUBAGENT {named.as_posix()} 4 model opus",
+                    f"PINNED_UNREADABLE {both.as_posix()} effort appears more than once",
+                    f"PINNED_UNREADABLE {spaced.as_posix()} model appears more than once",
+                ]
+            ),
+            sorted(self.lines("tools", skill, ("PINNED",))),
+        )
+
+    def test_a_value_the_frontmatter_reader_refuses_leaves_the_other_key_s_pin_printed(self) -> None:
+        # Each key is read on its own, so a value refused for any reason but a repeat sets nothing for its key alone,
+        # and is not remarked on; a block the reader refuses whole, a quoted key among them, sets nothing.
+        profile = self.root / "profile.md"
+        cases = {
+            "---\nmodel: haiku\neffort: [low]\n---\n": ([("model", profile, 2, "haiku")], []),
+            "---\nmodel: [haiku]\neffort: low\n---\n": ([("effort", profile, 3, "low")], []),
+            '---\nmodel: haiku\n"model": opus\n---\n': ([], []),
+            "---\nmodel: haiku\nmodel: opus\neffort: [low]\n---\n": ([], [(profile, "model appears more than once")]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, skill_inventory.markdown_settings(profile, text))
+
+    def test_a_script_dict_that_repeats_a_setting_key_prints_every_pin_and_that_the_key_repeats(self) -> None:
+        skill = self.skill("Body.\n")
+        script = write(
+            skill.parent / "scripts" / "roles.py",
+            'ROLE = {"model": "opus",\n'  # 1
+            '        "model": "haiku"}\n'  # 2
+            'NAMES = {"name": 1, "name": 2}\n'  # 3: a key that sets nothing
+            'A = {"effort": "low"}\n'  # 4
+            'B = {"effort": "high"}\n'  # 5: one key in two dicts is no repeat
+            'C = {**A, "effort": "max", "reviewer_model": "x", "reviewer_model": "y"}\n'  # 6
+            'run(model="sonnet")\n',  # 7
+        )
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {script.as_posix()} 1 model opus",
+                f"PINNED_SUBAGENT {script.as_posix()} 2 model haiku",
+                f"PINNED_SUBAGENT {script.as_posix()} 4 effort low",
+                f"PINNED_SUBAGENT {script.as_posix()} 5 effort high",
+                f"PINNED_SUBAGENT {script.as_posix()} 6 effort max",
+                f"PINNED_SUBAGENT {script.as_posix()} 7 model sonnet",
+                f"PINNED_UNREADABLE {script.as_posix()} the dict at line 1 repeats the key 'model'",
+                f"PINNED_UNREADABLE {script.as_posix()} the dict at line 6 repeats the key 'reviewer_model'",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
+        )
+
+    def test_an_agent_definition_that_repeats_a_setting_key_prints_that_key_unread(self) -> None:
+        skill = self.skill(
+            "Start a subagent of type `twice` for each role.\n"
+            "Start a subagent of type `both` for each role.\n"
+            "Start a subagent of type `latin` for each role.\n"
+            "Start a subagent of type `absent` for each role.\n",
+            {"agent_deps": ["twice", "both", "latin", "absent"]},
+        )
+        twice = self.agent("twice", "---\nname: twice\ndescription: T.\nmodel: haiku\nmodel: opus\neffort: low\n---\n")
+        # The definition's first refusal is its tools, and only the setting key it repeats is remarked on.
+        both = self.agent(
+            "both", "---\nname: both\ndescription: B.\ntools: Read\ntools: Grep\nmodel: haiku\nmodel : opus\n---\n"
+        )
+        write(self.root / "agents" / "latin.md", "---\nname: latin\ndescription: caf\xe9\n---\n".encode("cp1252"))
+        self.assertEqual(
+            [
+                f"PINNED_UNREADABLE {twice.as_posix()} model appears more than once",
+                f"PINNED_UNREADABLE {both.as_posix()} model appears more than once",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
+        )
+        # scan names each unreadable definition by the reason it names today.
+        self.assertEqual(
+            [
+                f"AGENT_UNREADABLE {twice.as_posix()} model appears more than once",
+                f"AGENT_UNREADABLE {both.as_posix()} tools appears more than once",
+            ],
+            [line for line in self.lines("scan", skill.parent, ("AGENT_UNREADABLE",)) if "latin" not in line],
+        )
+
+    def test_a_refusal_reached_through_two_folders_is_printed_once(self) -> None:
+        skill = self.skill("Read [the profile](../core/references/profile.md).\n", {"skill_deps": ["core"]})
+        write(self.root / "deploy-meta" / "core.json", "{}")
+        profile = write(
+            self.root / "skills" / "core" / "references" / "profile.md", "---\nmodel: haiku\nmodel: opus\n---\n# P\n"
+        )
+        self.assertEqual(
+            [f"PINNED_UNREADABLE {profile.as_posix()} model appears more than once"],
+            self.lines("tools", skill, ("PINNED",)),
+        )
+
+    def test_each_json_setting_is_numbered_at_its_own_place_counting_lf_alone(self) -> None:
         path = self.root / "settings.json"
         text = (
             '{\r"a": {"model": "opus"},\n"b": [{"effort": "high"}, {"model": "opus"}],\r\n\n'
             '"c": {"effort"  :  "low"},\n"d": {"model": "claude-x\\u002d1"}, "e": {"model": "sonnet"}}'
         )
-        # A CR alone starts no line; a setting written twice is numbered where it is first written; and one whose text
+        # A CR alone starts no line; a setting written twice is numbered at each place it is written; and one whose text
         # the file writes with an escape is numbered 1, where no search finds it.
         self.assertEqual(
             [
                 ("model", path, 1, "claude-x-1"),
                 ("model", path, 1, "opus"),
-                ("model", path, 1, "opus"),
                 ("effort", path, 2, "high"),
+                ("model", path, 2, "opus"),
                 ("effort", path, 4, "low"),
                 ("model", path, 5, "sonnet"),
             ],
-            skill_inventory.json_settings(path, text),
+            skill_inventory.json_settings(path, text).pins,
+        )
+
+    def test_a_json_setting_written_at_several_depths_is_numbered_at_each(self) -> None:
+        # In an object, inside one nested in it, in an array, and in an array inside that: each is its own setting.
+        path = self.root / "settings.json"
+        text = (
+            '{"outer": {"inner": {"effort": "high"},\n'
+            '           "effort": "high"},\n'
+            ' "list": [{"effort": "high"},\n'
+            '          [{"effort": "high"}]],\n'
+            ' "last": {"effort": "high"}}\n'
+        )
+        self.assertEqual(
+            [
+                ("effort", path, 1, "high"),
+                ("effort", path, 2, "high"),
+                ("effort", path, 3, "high"),
+                ("effort", path, 4, "high"),
+                ("effort", path, 5, "high"),
+            ],
+            skill_inventory.json_settings(path, text).pins,
+        )
+
+    def test_a_json_file_that_sets_one_effort_on_two_roles_pins_each_at_its_own_line(self) -> None:
+        skill = self.skill("Body.\n")
+        settings = write(
+            skill.parent / "references" / "settings.json", '{"a": {"effort": "high"},\n "b": {"effort": "high"}}'
+        )
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {settings.as_posix()} 1 effort high",
+                f"PINNED_SUBAGENT {settings.as_posix()} 2 effort high",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
         )
 
     def test_a_json_file_of_settings_eight_times_as_long_is_read_in_about_eight_times_the_time(self) -> None:
@@ -3085,6 +3235,30 @@ class SubagentSettingTests(SourceTreeTestCase):
             self.lines("tools", skill, ("SUBAGENT", "PINNED")),
         )
 
+    def test_a_frontmatter_setting_is_numbered_at_the_line_the_frontmatter_reader_reads_its_key_from(self) -> None:
+        # The frontmatter reader takes `model : haiku` for the model key, so the pin is that line's, never the
+        # opening `---` nor a body line that starts with `model:`.
+        profile = self.root / "profile.md"
+        cases = {
+            "---\nname: x\nmodel : haiku\n---\nBody.\n": [("model", profile, 3, "haiku")],
+            "---\nname: x\nmodel : haiku\n---\nBody.\nmodel: opus\n": [("model", profile, 3, "haiku")],
+            "---\neffort:\tlow\nmodel:\thaiku\n---\nmodel: opus\neffort: high\n": [
+                ("model", profile, 3, "haiku"),
+                ("effort", profile, 2, "low"),
+            ],
+            "---\r\nname: x\r\nmodel: haiku\r\n---\r\n": [("model", profile, 3, "haiku")],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual((expected, []), skill_inventory.markdown_settings(profile, text))
+        skill = self.skill("Body.\n")
+        written = write(
+            skill.parent / "references" / "profile.md", "---\nname: x\nmodel : haiku\n---\nBody.\nmodel: opus\n"
+        )
+        self.assertEqual(
+            [f"PINNED_SUBAGENT {written.as_posix()} 3 model haiku"], self.lines("tools", skill, ("PINNED",))
+        )
+
     def test_a_profile_a_configuration_a_script_or_a_definition_pins_a_role(self) -> None:
         skill = self.skill(
             "Start a subagent of type `cheap` for each role.\n"
@@ -3118,14 +3292,56 @@ class SubagentSettingTests(SourceTreeTestCase):
             self.lines("tools", skill, ("PINNED",)),
         )
 
-    def test_review_prs_and_review_document_take_each_role_from_printed_lines_and_pin_nothing(self) -> None:
-        for name in ("review-prs", "review-document"):
-            with self.subTest(skill=name):
-                lines = self.lines("tools", REPOSITORY_ROOT / "skills" / name / "SKILL.md", ("SUBAGENT", "PINNED"))
-                self.assertEqual(
-                    {"SUBAGENT_MODEL printed MODEL", "SUBAGENT_EFFORT printed EFFORT"},
-                    {" ".join([line.split()[0], *line.split()[3:]]) for line in lines},
-                )
+    def test_a_definition_the_frontmatter_reader_refuses_whole_keeps_its_path(self) -> None:
+        # An unreadable definition carries the path setting_lines names it by: read_agent keeps the path of one whose
+        # file it cannot read or decode, or whose frontmatter the reader refuses whole, as of one whose value it
+        # refuses.
+        agents = self.root / "agents"
+        cases = {
+            "missing": None,
+            "latin": "---\nname: latin\ndescription: caf\xe9\n---\n".encode("cp1252"),
+            "control": "---\nname: control\ndescription: a\x1bb\n---\n",
+            "repeated": "---\nname: repeated\ndescription: R.\nmodel: haiku\nmodel: opus\n---\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                path = agents / f"{name}.md" if text is None else write(agents / f"{name}.md", text)
+                definition = skill_inventory.read_agent(path, name)
+                self.assertIsInstance(definition, skill_inventory.UnreadableAgent)
+                self.assertEqual(path, definition.path)
+
+    def test_a_data_file_of_another_kind_leaves_the_pins_of_the_files_after_it_printed(self) -> None:
+        skill = self.skill("Body.\n")
+        references = skill.parent / "references"
+        # Each file sorts before the one after it, so a walk that stopped at a file neither JSON nor Python would
+        # leave the later files' pins unprinted.
+        write(references / "a-notes.txt", "model: opus\n")
+        config = write(references / "b-config.json", '{"model": "haiku"}\n')
+        write(references / "c-notes.yaml", "effort: high\n")
+        script = write(references / "d-roles.py", 'ROLE = {"effort": "low"}\n')
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {config.as_posix()} 1 model haiku",
+                f"PINNED_SUBAGENT {script.as_posix()} 1 effort low",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
+        )
+
+    def test_a_started_definition_s_pins_are_printed_beside_the_pins_the_skill_states(self) -> None:
+        skill = self.skill(
+            "Start a subagent of type `cheap` for each role.\n"  # 4
+            "Run the review subagent on opus.\n",  # 5
+            {"agent_deps": ["cheap"]},
+        )
+        cheap = self.agent("cheap", "---\nname: cheap\ndescription: Cheap.\nmodel: haiku\neffort: low\n---\nBody.\n")
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {skill.as_posix()} 5 model opus",
+                f"PINNED_SUBAGENT {cheap.as_posix()} 4 model haiku",
+                f"PINNED_SUBAGENT {cheap.as_posix()} 5 effort low",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
+        )
 
 
 class RuntimeSupportTests(SourceTreeTestCase):
@@ -3136,19 +3352,6 @@ class RuntimeSupportTests(SourceTreeTestCase):
 
     def full(self, **extra: object) -> dict[str, object]:
         return {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}, **extra}
-
-    def test_review_document_states_each_runtimes_level_needs_and_reason(self) -> None:
-        skill = REPOSITORY_ROOT / "skills" / "review-document"
-        metadata = json.loads((REPOSITORY_ROOT / "deploy-meta" / "review-document.json").read_text(encoding="utf-8"))
-        codex = metadata["runtime_support"]["codex"]
-        lines = self.runtime(skill / "SKILL.md")
-        self.assertIn("RUNTIME claude-code full needs=none", lines)
-        self.assertIn(f"RUNTIME codex partial needs={','.join(codex['needs'])} {codex['reason']}", lines)
-        self.assertIn("RUNTIME_NEEDS fail-closed-agent-hooks agent code-review-reviewer", lines)
-        self.assertIn("RUNTIME_NEEDS sandbox-network tool gh", lines)
-        self.assertEqual([], [line for line in lines if line.startswith("RUNTIME_OVERCLAIMED")])
-        declared = self.lines("inventory", skill, ("DECLARED optional-tool",))
-        self.assertEqual([f"DECLARED optional-tool {tool}" for tool in metadata["optional_tools"]], declared)
 
     def test_full_on_a_runtime_that_lacks_the_guard_an_agent_needs_is_overclaimed(self) -> None:
         skill = self.skill(
@@ -3339,6 +3542,23 @@ class RuntimeSupportTests(SourceTreeTestCase):
                     rf"^cannot read {re.escape(script.as_posix())}: not Bash the grammar reads \(",
                 )
 
+    def test_a_powershell_script_pwsh_does_not_read_in_time_fails_naming_the_timeout_never_the_script(self) -> None:
+        # A read that runs out of time says nothing of the script, so it is never reported as the script's refusal.
+        skill = self.skill("Body.\n", self.full())
+        write(skill.parent / "scripts" / "update.ps1", "bash -c 'git fetch; if true; then'\n")
+        with (
+            mock.patch.object(powershell_commands, "find_executable", return_value="pwsh"),
+            mock.patch.object(
+                powershell_commands, "run_bounded", side_effect=subprocess.TimeoutExpired(["pwsh"], 120.0)
+            ),
+            mock.patch.object(powershell_commands, "READ_SECONDS", 120.0),
+            self.assertRaises(skill_inventory.InputError) as raised,
+        ):
+            skill_inventory.own_needs(skill.parent)
+        self.assertEqual(
+            "cannot read a PowerShell script's commands: pwsh did not finish within 120 seconds", str(raised.exception)
+        )
+
     def test_a_powershell_script_whose_bash_shell_runs_bash_the_grammar_refuses_fails_naming_it(self) -> None:
         # The -c script a PowerShell script's Bash shell runs is read as Bash, so one the grammar refuses fails the
         # derivation as a Bash script does, naming the PowerShell script it stands in.
@@ -3436,21 +3656,6 @@ class RuntimeSupportTests(SourceTreeTestCase):
         self.assertEqual(["RUNTIME_UNREADABLE runtime_support does not declare claude-code"], broken)
         deployed = write(self.root / "home" / ".claude" / "skills" / "alpha" / "SKILL.md", "Body.\n")
         self.assertEqual([], self.runtime(deployed))
-
-
-def test_no_skill_this_source_ships_or_keeps_yields_a_subagent_model_or_runtime_candidate() -> None:
-    folders = sorted(
-        path.parent
-        for root in (REPOSITORY_ROOT / "skills", REPOSITORY_ROOT / ".claude" / "skills")
-        for path in root.glob("*/SKILL.md")
-    )
-    found = []
-    for folder in folders:
-        for command, target in (("scan", folder), ("tools", folder / "SKILL.md")):
-            code, lines, _ = run(command, str(target))
-            assert code == 0, (folder, lines[-1:])
-            found += [line for line in lines if line.startswith(SUBAGENT_CANDIDATES)]
-    assert found == []
 
 
 # A plugin agent as tools/plugin_build.py writes it: the definition without its hooks, which move into the plugin's

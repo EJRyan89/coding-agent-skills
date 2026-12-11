@@ -29,7 +29,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
     """A run.json as prepare writes it for an inline re-review by specialists, every optional field there, with
     `fields` in place of its own."""
     state: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "selector": "example/one#12",
         "mode": "re-review",
         "canary": False,
@@ -64,7 +64,6 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
         "snapshot": {"source": "checkout", "files": 3},
         "source_repository": None,
         "snapshot_stamp": None,
-        "reads": {"generic-review": {"files": 2, "bytes": 310}},
         "notes": ["Scope full, could not compare with v1 (requested auto: first re-review)."],
         "patches": {"app.py": {"sha256": "c" * 64, "lines": [1, 2]}},
         "scope": {
@@ -184,7 +183,6 @@ OPTIONAL_FIELDS = (
     "snapshot",
     "source_repository",
     "snapshot_stamp",
-    "reads",
     "archive_base",
     "documents",
     "restricted",
@@ -446,26 +444,6 @@ DAMAGED = [
         _set("dispatched_at", "generic-review", value="soon"),
         'run.dispatched_at.generic-review must be a finite number, found string "soon"',
         id="dispatched-at",
-    ),
-    pytest.param(
-        _set("reads", "generic-review", "files", value=-1),
-        f"run.reads.generic-review.files must be {AT_LEAST_ZERO}, found integer -1",
-        id="read-count-below-zero",
-    ),
-    pytest.param(
-        _set("reads", "generic-review", "searches", value=-1),
-        f"run.reads.generic-review.searches must be {AT_LEAST_ZERO}, found integer -1",
-        id="search-count-below-zero",
-    ),
-    pytest.param(
-        _drop("reads", "generic-review", "bytes"),
-        "run.reads.generic-review must be an object with field bytes, found an object without it",
-        id="read-count-missing",
-    ),
-    pytest.param(
-        _set("reads", "ghost", value={"files": 0, "bytes": 0}),
-        'run.reads must be an object of known fields, found unknown field "ghost"',
-        id="reads-unknown-role",
     ),
     pytest.param(_set("seal", value=[]), "run.seal must be an object, found an array", id="seal"),
     pytest.param(

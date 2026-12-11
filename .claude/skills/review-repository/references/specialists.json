@@ -9,6 +9,7 @@
     "docs/design.md",
     "docs/adding-a-skill.md",
     ".claude/skills/review-repository/scripts/conditions.py",
+    "skills/ejryan89-skill-core/scripts/agent_configuration.py",
     "skills/ejryan89-skill-core/scripts/apple_double.py",
     "skills/ejryan89-skill-core/scripts/atomic_file.py",
     "skills/ejryan89-skill-core/scripts/bash_syntax.py",
@@ -124,7 +125,7 @@
         "(?i)^skills/update-coding-agent-skills/scripts/update\\.sh$",
         "(?i)^skills/review-insights/scripts/review_(?:guidance|insights|signals|synthesis)\\.py$",
         "(?i)^skills/(?:audit-ai-config|dotnet-dependencies)/scripts/",
-        "(?i)^skills/ejryan89-skill-core/scripts/(?:analyzer_config|apple_double|bash_syntax|bounded_process|command_wrappers|device_names|diff_paths|dotnet_solution|executable_locator|file_lock|file_presence|flat_text|folders_up|gh_shorthands|git_client|git_worktrees|github_client|github_remote|hook_decision|job_tree|json_reader|json_writer|link_probe|markdown_literal|module_assignments|msbuild_xml|nesting_depth|option_reader|ordinal_case|path_containment|path_keys|pdf_tool|powershell_startup|private_folder|process_identity|python_reader|search_boundary|skill_menu|text_lines|tree_reader|typed_fields|versions|whole_number|xml_reader)\\.py$"
+        "(?i)^skills/ejryan89-skill-core/scripts/(?:agent_configuration|analyzer_config|apple_double|bash_syntax|bounded_process|command_wrappers|ctypes_bindings|device_names|diff_paths|dotnet_solution|executable_locator|file_lock|file_presence|flat_text|folders_up|gh_shorthands|git_client|git_worktrees|github_client|github_remote|hook_decision|job_tree|json_reader|json_writer|link_probe|markdown_literal|module_assignments|msbuild_xml|nesting_depth|option_reader|ordinal_case|path_containment|path_keys|pdf_tool|powershell_startup|private_folder|process_identity|python_reader|search_boundary|skill_menu|text_lines|tree_reader|typed_fields|versions|whole_number|xml_reader)\\.py$"
       ],
       "exclude": [],
       "resources": ["docs/code-review-operations-contract.md", "docs/parallel-sessions.md"],
@@ -199,7 +200,7 @@
         "(?i)^skills/update-coding-agent-skills/scripts/update\\.sh$",
         "(?i)^skills/review-insights/scripts/review_(?:guidance|insights|signals|synthesis)\\.py$",
         "(?i)^skills/(?:audit-ai-config|dotnet-dependencies)/scripts/",
-        "(?i)^skills/ejryan89-skill-core/scripts/(?:analyzer_config|apple_double|bash_syntax|bounded_process|command_wrappers|device_names|diff_paths|dotnet_solution|executable_locator|file_lock|file_presence|flat_text|folders_up|gh_shorthands|git_client|git_worktrees|github_client|github_remote|hook_decision|job_tree|json_reader|json_writer|link_probe|markdown_literal|module_assignments|msbuild_xml|nesting_depth|option_reader|ordinal_case|path_containment|path_keys|pdf_tool|powershell_startup|private_folder|process_identity|python_reader|search_boundary|skill_menu|text_lines|tree_reader|typed_fields|versions|whole_number|xml_reader)\\.py$",
+        "(?i)^skills/ejryan89-skill-core/scripts/(?:agent_configuration|analyzer_config|apple_double|bash_syntax|bounded_process|command_wrappers|ctypes_bindings|device_names|diff_paths|dotnet_solution|executable_locator|file_lock|file_presence|flat_text|folders_up|gh_shorthands|git_client|git_worktrees|github_client|github_remote|hook_decision|job_tree|json_reader|json_writer|link_probe|markdown_literal|module_assignments|msbuild_xml|nesting_depth|option_reader|ordinal_case|path_containment|path_keys|pdf_tool|powershell_startup|private_folder|process_identity|python_reader|search_boundary|skill_menu|text_lines|tree_reader|typed_fields|versions|whole_number|xml_reader)\\.py$",
         "(?i)^tests/validation/",
         "(?i)^tests/run_validation\\.py$",
         "(?i)^conftest\\.py$",

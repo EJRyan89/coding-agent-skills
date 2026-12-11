@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import random
 import sys
-import time
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -484,9 +483,11 @@ def test_every_fence_form_markdown_allows_is_read(
 @pytest.mark.parametrize("marker", [">", "*"])
 def test_a_long_run_of_container_markers_is_read_in_linear_time(marker: str) -> None:
     # A run of whitespace could once be split between two markers in exponentially many ways before a mismatch.
-    started = time.perf_counter()
-    assert find_fences([marker + f"\t\t{marker}" * 5000 + "x"]) == []
-    assert time.perf_counter() - started < 1.0
+    def line(markers: int) -> list[str]:
+        return [marker + f"\t\t{marker}" * markers + "x"]
+
+    assert find_fences(line(5000)) == []
+    assert_time_in_proportion(find_fences, line(5000 // WALK_FACTOR), line(5000), WALK_BOUND)
 
 
 @pytest.mark.parametrize(

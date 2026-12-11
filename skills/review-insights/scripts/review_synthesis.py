@@ -18,8 +18,10 @@ file, and its self-check. That is the run shape ejryan89-code-review-core's revi
 `code-review-reviewer` to, so in Claude Code the agent reads only that run, writes only its result, and runs only its
 self-check. The prompt names the input copy and the one result file the agent may write. The run is removed once its
 result is recorded or a later report stages another. On Claude Code a result from a subagent the guard never claimed
-is not recorded (`unclaimed`): the guard's claim starts the role's read log in the run, and a run with none had no
-hook holding its agent.
+is not recorded (`unclaimed`): `run.json` names the synthesis's current attempt, the guard's claim of that attempt
+starts its read log in the run, and an attempt with none had no hook holding its agent. Recording a guarded result
+spends its attempt (`spend_claim`) before it reads the result, so whatever it then decides, a rerun of the same prompt
+is a fresh agent's claim of the next attempt, never the one this record judged.
 
 A repository's guidance files are the files of its own that each repository-scoped reviewer was built from (see
 `review_guidance.py`), which a recommendation may name as the file to change. A generic reviewer is built from no
@@ -43,7 +45,7 @@ from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import file_presence
 import json_reader
@@ -55,7 +57,7 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from path_containment import resolved_path
 from review_config import safe_repository_path
-from review_guard import RUN_FILE, RUN_PREFIX, UNGUARDED, claimed
+from review_guard import RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION, UNGUARDED, claimed, synthesis_run_refusal
 from review_guidance import Guidance, is_prose
 from review_io import PersistenceError, atomic_write_text, read_json
 from review_records import (
@@ -186,10 +188,10 @@ PRESENCE_ALLOWED = {
 # The reads of the skill's own files, outside the checkout whose guidance review_guidance reads through a tree reader,
 # each with why: none is a file of a repository the skill examines.
 TREE_READ_ALLOWED = {
-    "previous_period": (
+    "recorded_periods": (
         "lists the repository set's summary folder the skill writes its reports in, and asks whether each period's "
         "report is there: the skill's own output",
-        ("review_insights:create_report",),
+        ("previous_period", "review_insights:create_report", "review_insights:period_lines"),
     ),
     "seal": (
         "reads the input and context files report wrote beside the insights report: the skill's own output",
@@ -201,9 +203,14 @@ TREE_READ_ALLOWED = {
         ("review_insights:synthesize",),
     ),
     "unclaimed": (
-        "whether the reviewer guard's log is in the run folder the skill made under the private temporary directory: "
-        "the skill's own run",
+        "whether the reviewer guard's log of each attempt is in the run folder the skill made under the private "
+        "temporary directory: the skill's own run",
         ("review_insights:synthesize",),
+    ),
+    "_run_state": (
+        "reads the run.json the skill wrote in the run folder it made under the private temporary directory, for the "
+        "synthesis's current attempt: the skill's own run",
+        ("unclaimed", "spend_claim"),
     ),
     "Staged.stage_run": (
         "resolves the new run folder the skill makes under the private temporary directory: the skill's own output"
@@ -396,25 +403,49 @@ def period_dates(name: str) -> tuple[date, date] | None:
     return (first, last) if first <= last else None
 
 
+class Period(NamedTuple):
+    """A period a report of the set is recorded for: its first and last day, and its report."""
+
+    start: date
+    end: date
+    report: Path
+
+
+def recorded_periods(set_root: Path) -> list[Period]:
+    """Every period the set has a report for, earliest first: each folder under the set's root named for a period that
+    holds an `insights.json`. A folder whose name is no period is passed over, as one that holds no report is, and a
+    set root that does not exist has none. A folder or report it cannot stat is the OSError file_presence raises, never
+    a period with no report. The check for each report is `atomic_file.present_when_replaced`'s, since a command
+    replaces a report under its lock while this check runs without it, so on Windows a report whose name is hidden for
+    a moment is never taken for no period."""
+    periods = []
+    for directory in set_root.iterdir() if file_presence.is_directory(set_root) else []:
+        period = period_dates(directory.name)
+        if period is not None and present_when_replaced(directory / "insights.json"):
+            periods.append(Period(*period, directory / "insights.json"))
+    return sorted(periods)
+
+
+def latest(periods: Sequence[Period]) -> Period | None:
+    """The period that ends last, of those that end on the same day the one that starts last."""
+    return max(periods, key=lambda period: (period.end, period.start), default=None)
+
+
 def previous_period(
     set_root: Path, start: date, load: Callable[[Path], dict[str, Any]]
 ) -> tuple[Path, dict[str, Any]] | None:
-    """The report for the period that ends within a week before this one starts, the latest such. A folder whose name
-    is no period is passed over, as one that holds no report is. A folder or report it cannot stat is the OSError
-    file_presence raises, never a period with no report. The check for each report is
-    `atomic_file.present_when_replaced`'s, since a command replaces a report under its lock while this check runs
-    without it, so on Windows a report whose name is hidden for a moment is never taken for no previous period."""
-    candidates = []
-    for directory in set_root.iterdir() if file_presence.is_directory(set_root) else []:
-        period = period_dates(directory.name)
-        if period is None or not present_when_replaced(directory / "insights.json"):
-            continue
-        end = period[1]
-        if end < start and (start - end).days <= ADJACENT_DAYS:
-            candidates.append((end, directory / "insights.json"))
-    if not candidates:
+    """The report for the period that ends within a week before this one starts, the latest such, of the periods
+    `recorded_periods` reads."""
+    found = latest(
+        [
+            period
+            for period in recorded_periods(set_root)
+            if period.end < start and (start - period.end).days <= ADJACENT_DAYS
+        ]
+    )
+    if found is None:
         return None
-    path = max(candidates)[1]
+    path = found.report
     report = load(path)
     synthesis = report.get("synthesis") or {}
     return path, {
@@ -526,7 +557,8 @@ class Staged:
                 "result_file": str(result),
                 "self_check": check_command(self.facts.script, self.facts.report_path, result),
             }
-            atomic_write_text(run / RUN_FILE, json_writer.dumps({"roles": [role]}, indent=1) + "\n")
+            state = {"schema_version": RUN_SCHEMA_VERSION, "roles": [role], "attempts": {SYNTHESIS_ROLE: 0}}
+            atomic_write_text(run / RUN_FILE, json_writer.dumps(state, indent=1) + "\n")
         except BaseException:
             self.discard_run()
             raise
@@ -547,13 +579,80 @@ class Staged:
 UNGUARDED_REMEDY = "follow the prompt yourself and record its result with --inline"
 
 
+# Why a guarded result is not recorded when recording already judged the attempt the guard claimed and no fresh
+# agent has claimed the next one: the rerun SKILL.md starts follows the same prompt as a fresh agent.
+ALREADY_JUDGED = (
+    "recording already judged the synthesis attempt the reviewer guard claimed, and no fresh agent has claimed the "
+    "next one; run the synthesis again with a fresh agent, then record its result"
+)
+
+
+class ClaimError(Exception):
+    """The synthesis run's `run.json` cannot be read or written for its attempt; its message ends with the remedy."""
+
+
 def unclaimed(synthesis: Mapping[str, Any]) -> str | None:
     """Why a pending synthesis's result, written by a subagent the reviewer guard should have held, is not recorded,
-    or None once the guard claimed its role in the run `stage_run` made."""
+    or None once the guard claimed the current attempt at its role in the run `stage_run` made, as `claimed` judges a
+    review role's: an attempt recording already judged is named as such, and a run whose attempt cannot be read, as
+    one an earlier release staged, names that, with the remedy."""
     prompt = synthesis.get("prompt")
-    if prompt and claimed(Path(prompt).parent, SYNTHESIS_ROLE):
+    if not prompt:
+        return UNGUARDED.format(remedy=UNGUARDED_REMEDY)
+    run = Path(prompt).parent
+    try:
+        attempt = _attempt(_run_state(run))
+    except ClaimError as exc:
+        return str(exc)
+    if claimed(run, SYNTHESIS_ROLE, attempt):
         return None
+    if any(claimed(run, SYNTHESIS_ROLE, earlier) for earlier in range(attempt)):
+        return ALREADY_JUDGED
     return UNGUARDED.format(remedy=UNGUARDED_REMEDY)
+
+
+def spend_claim(synthesis: Mapping[str, Any]) -> None:
+    """Move a pending synthesis's run to its next attempt, once recording found the current one claimed and before it
+    reads the result: whatever it decides, the guard denies the agent that claimed the attempt from then on, and a rerun
+    of the same prompt counts only as a fresh agent's claim of the next attempt. A `run.json` it cannot read or replace,
+    as one the guard holds open on Windows past the replace's waits, raises ClaimError and spends nothing, so the claim
+    holds for the next record of the same result."""
+    run = Path(synthesis["prompt"]).parent
+    state = _run_state(run)
+    state["attempts"][SYNTHESIS_ROLE] = _attempt(state) + 1
+    try:
+        atomic_write_text(run / RUN_FILE, json_writer.dumps(state, indent=1) + "\n")
+    except PersistenceError as exc:
+        raise ClaimError(
+            f"the synthesis run's attempt could not be recorded as judged: {exc}; record it again"
+        ) from exc
+
+
+def _run_state(run: Path) -> dict[str, Any]:
+    """The synthesis run's `run.json` as `stage_run` wrote it, read whole; one it cannot read, or one of another schema
+    version, as an earlier release staged, which the guard refuses with the same reason, raises ClaimError."""
+    try:
+        state = read_json(run / RUN_FILE, replaced=True)
+    except PersistenceError as exc:
+        raise ClaimError(f"the synthesis run {run} could not be read: {exc}; run report again") from exc
+    if not isinstance(state, dict):
+        raise ClaimError(f"the synthesis run {run} holds no run object; run report again")
+    refusal = synthesis_run_refusal(run, state)
+    if refusal is not None:
+        raise ClaimError(refusal)
+    return state
+
+
+def _attempt(state: Mapping[str, Any]) -> int:
+    """The synthesis's current attempt in its run's `run.json`: a whole number, never negative. A run with none, as an
+    earlier release staged, raises ClaimError, as one with another value does."""
+    attempts = state.get("attempts")
+    attempt = attempts.get(SYNTHESIS_ROLE) if isinstance(attempts, dict) else None
+    if type(attempt) is not int or attempt < 0:
+        raise ClaimError(
+            "the synthesis run names no attempt of the synthesis, as one an earlier release staged; run report again"
+        )
+    return attempt
 
 
 def remove_run(synthesis: dict[str, Any] | None) -> None:

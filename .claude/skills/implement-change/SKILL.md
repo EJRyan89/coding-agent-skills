@@ -25,9 +25,18 @@ Start from an issue the user hands over or a need they describe; an open issue a
 
 For a defect, find its class before planning the fix: the same pattern elsewhere, the other callers of the same reader or writer, and its twin in another shell or runtime. Fix each sibling in the same change, or file a follow-up issue for it and name that issue in the pull request. Fixing only the named instance leaves the rest to be found again.
 
+When the issue's `## Introduced` section names a fix as the change that wrote the defect, follow *Pull requests*' rule against patching on top of it, checking each fact with its command rather than from the section's prose, against the base *Pull requests* names, such as `origin/main`; no command needs another's result, so run them in one turn:
+
+- whether the base holds the fix: `git merge-base --is-ancestor '<commit>' '<base>'`, which exits 0 only when it does; a commit the base does not hold is no merged fix, so fix the defect as usual;
+- whether a release holds it: `git tag --contains '<commit>'`, which prints nothing for a fix no release holds; a fix a release holds is raised with the user, never reverted unasked;
+- what it changed: `git show --stat '<commit>'`;
+- the later commits to the defect's files: `git log --oneline '<commit>..<base>' -- '<file>'`; raise with the user a revert that would undo one.
+
+Then start the redo from the code as it stood before the fix: `git revert -n '<commit>'`, restore every file outside the defect's area with `git restore --staged --worktree -- '<file>'`, and redo the fix with both defects covered. Write the template's `Reverts` line only for a file the silent-revert check names, one whose final state equals its state before the fix.
+
 ## 4. Size gate and lessons
 
-Apply *Size gate*. A change that passes is implemented on the current model without a plan. Otherwise plan.
+Apply *Size gate*. A change that passes is implemented on the current model without a plan. Otherwise plan. A change that adds a mechanism, as *Size gate* defines one, writes the design it asks for before any code, plan or no plan: ask the user, or the session governing the work, for its one review, and write no code until the review is back and its findings are settled. Record the design in the pull request's body or the issue, as *Size gate* says.
 
 When the change resolves an issue, write its brief, giving with `--path` each file the change will touch that the issue does not name in a code span:
 
@@ -50,6 +59,7 @@ It prints a `PATTERN <catalogue>:<line> <pattern> <evidence> ...` line for each 
 Plan in the runtime's read-only planning mode, on the strongest model it offers. Read the files the change touches and their tests. Settle real design choices with the user. The deliverable is a handoff prompt that stands alone, in a fenced block:
 
 - the issue and the scope, with where it stops;
+- for a change that adds a mechanism, the design step 4 asks for and the result of its review;
 - the files to change, and the lessons patterns step 4 listed for them, with how the change keeps each, and, for an issue, the brief's path;
 - the tests to write first;
 - the validation to run, from *Validation*;
@@ -74,7 +84,7 @@ The user approves the plan and the model together, then chooses how to continue.
 
 ## 7. Implement
 
-Work test first: write the failing test, then make it pass. Update *Documentation* in the same change. Run the local checks *Validation* names for the files the change touches, in full only where it says the change's reach warrants it, and get them green without skipping, weakening, or suppressing a check; rerun them after anything that changes the tree. Continuous integration runs the full gate; the gates *Validation* names as calling a model are yours to run. Read the whole diff once more for personal paths, credentials, and generated artifacts, and leave no scratch file or background command behind.
+Work test first: write the failing test, then make it pass. Update *Documentation* in the same change. A gap the change itself makes, such as a line a script newly prints that its `SKILL.md` does not name, a document its rename leaves stale, or a test its new branch lacks, is fixed here, even when that costs a gate that calls a model; only a finding outside the change's own reach becomes an issue. A limit you state describes only a case where the step refuses or fails closed: a wrong result on the real inputs the step exists to judge, such as a double count or a result accepted that should be refused, is a defect to fix or file as a bug, never a limit, and no test asserts it, while a check's miss of a crafted form no repository code writes stays a stated limit (*Pull requests*). Run the local checks *Validation* names for the files the change touches, in full only where it says the change's reach warrants it, and get them green without skipping, weakening, or suppressing a check; rerun them after anything that changes the tree. Continuous integration runs the full gate; the gates *Validation* names as calling a model are yours to run. Read the whole diff once more for personal paths, credentials, and generated artifacts, and leave no scratch file or background command behind.
 
 Where *Validation* names the type checks of a changed Python file, this prints them, from the files changed since the base *Pull requests* names, committed, uncommitted, or untracked:
 
@@ -107,7 +117,7 @@ It prints `BASE <base> <commit>`, then a `STATEMENT <file>:<line> <kind> <text> 
    python -B .claude/skills/implement-change/scripts/pull_request.py draft --closes '<number>'
    ```
 
-   It prints `TEMPLATE "<file>"`, the template it read, a `CLOSES <number>` line for each issue, and the `BODY` and `TITLE` files. Write the title, as *Pull requests* says, on one line in the `TITLE` file it names, and fill the `BODY` file: replace each template comment and empty item with what it asks for, and state the upgrade note when the change owes one.
+   It prints `TEMPLATE "<file>"`, the template it read, a `CLOSES <number>` line for each issue, and the `BODY` and `TITLE` files. Write the title, as *Pull requests* says, on one line in the `TITLE` file it names, and fill the `BODY` file: replace each template comment and empty item with what it asks for, state the upgrade note when the change owes one, and write a `Reader output` line for each record under `tests/fixtures/reader-outputs/` the change moves, as *Pull requests* says.
 2. Bring the branch up to date with its base as *Pull requests* says; continuous integration validates the result, so it needs no local rerun.
 3. Check both files and the branch against the base *Pull requests* names, such as `origin/main`, then run *Validation*'s title and body checks on the same files. It prints the `TITLE` it read, a `CLOSES` line for each issue of the base's repository that the title or the body closes by any closing reference GitHub reads, never one another repository's name or URL names, and only one that names no repository when the base's remote names no GitHub repository, and `BASE <base> <commit>`, the base's tip after its fetch, then a line for each problem: `TITLE_EMPTY` or `TITLE_LINES <count>` for a title file that holds no title or more than one line; `TITLE_CLOSES <title>` for a title holding a closing reference, which the squash commit carries, so name that issue in the body's `Closes #<number>` line instead; `PLACEHOLDER <line> <what>`, `CLOSES_LINE <line> <text>`, or `HEADING_MISSING <heading>` for a template comment or empty item left in the body, a line holding a closing reference, anywhere, inside a comment you wrote too, and in any form GitHub reads, that is not a `Closes #<number>` line of its own, or a template heading the body dropped; `CLOSES_HIDDEN <line> <text>` for a `Closes #<number>` line inside a comment you wrote or a code block, which closes its issue on merge without GitHub linking it, so move it where the body shows it or delete it; `FORMS_CONSIDERED <fault>`, `missing`, `placeholder`, or `empty`, for a `fix` title whose body leaves the template's `## Forms considered` section unwritten, so write the forms *Pull requests* asks for there; `BEHIND <base> <commit>` for a branch to bring up to date (step 2); `NO_COMMITS <base>` for a branch with nothing to open; and `UNCOMMITTED <count>` for changed or untracked files the pull request would leave out. Fix what each line names and rerun until it prints `READY`:
 

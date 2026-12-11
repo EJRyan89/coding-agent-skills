@@ -133,7 +133,9 @@ MODEL_MAXIMUM_LENGTH = 200
 # has but does not enforce, a rule in an established analyzer it does not use, or a pattern no rule covers yet.
 ANALYZER_COVERAGES = ("available", "known", "custom-candidate")
 ANALYZER_FIELDS = frozenset({"coverage", "tool", "rule"})
-ANALYZER_NAME = re.compile(r"[^\s`|<>]{1,100}")
+# The longest analyzer tool or rule name a finding may give.
+ANALYZER_NAME_LENGTH = 100
+ANALYZER_NAME = re.compile(rf"[^\s`|<>]{{1,{ANALYZER_NAME_LENGTH}}}")
 CUSTOM_RULE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # A custom rule's name shares the kebab-case grammar of a skill name, but the Agent Skills specification that owns
 # that grammar does not govern it, so it keeps its own copy.
@@ -520,7 +522,9 @@ class RecordFieldError(FieldError, RecordError):
 READ = FieldReader(RecordFieldError)
 
 
-ANALYZER_NAME_KIND = "a name of at most 100 characters without whitespace, backticks, pipes, or angle brackets"
+ANALYZER_NAME_KIND = (
+    f"a name of at most {ANALYZER_NAME_LENGTH} characters without whitespace, backticks, pipes, or angle brackets"
+)
 
 
 CUSTOM_RULE_KIND = f"a lowercase kebab-case pattern name of at most {CUSTOM_RULE_MAXIMUM_LENGTH} characters"
@@ -1340,26 +1344,36 @@ def _searches(reviewer: ReviewerRun) -> str:
 
 
 def _unread_source(review: Review, threshold: int | None) -> list[str]:
-    """The note naming each reviewer that read no file of the source snapshot and searched it not once, on a change of
-    more than `threshold` lines. A count that was not measured is unknown, so it gives no note; nor does a reviewer
-    that only gave dispositions, which reviews nothing new; nor a record without patches, whose size is not known."""
+    """The note naming each reviewer that read no file of the source snapshot, on a change of more than `threshold`
+    lines, each with its searches of it: a search shows matching lines, not a file read, so a reviewer that only
+    searched is named too, and one whose searches were not counted says so. A count of files read that was not
+    measured is unknown, so it gives no note; nor does a reviewer that only gave dispositions, which reviews nothing
+    new; nor a record without patches, whose size is not known."""
     patches = review.get("patches")
     if threshold is None or patches is None:
         return []
     changed = sum(patch["lines"] for patch in patches.values())
     unread = [
-        reviewer["id"]
+        _code(reviewer["id"]) + _searched(reviewer.get("searches"))
         for reviewer in review.get("reviewers", [])
-        if not reviewer["dispositions_only"] and reviewer.get("files_read") == 0 and reviewer.get("searches") == 0
+        if not reviewer["dispositions_only"] and reviewer.get("files_read") == 0
     ]
     if changed <= threshold or not unread:
         return []
     return [
-        f"> **No source read:** {'reviewer' if len(unread) == 1 else 'reviewers'} "
-        f"{', '.join(_code(identifier) for identifier in unread)} read and searched no file of the source beyond the "
-        f"diff of this {changed}-line change.",
+        f"> **No source read:** {'reviewer' if len(unread) == 1 else 'reviewers'} {', '.join(unread)} read no file of "
+        f"the source beyond the diff of this {changed}-line change.",
         "",
     ]
+
+
+def _searched(searches: int | None) -> str:
+    """What the No source read note says beside a reviewer of its searches: nothing for none."""
+    if searches is None:
+        return " (searches not counted)"
+    if searches == 0:
+        return ""
+    return f" ({searches} {'search' if searches == 1 else 'searches'})"
 
 
 def snapshot_seconds(seconds: dict[str, float]) -> dict[str, float]:
@@ -2515,7 +2529,7 @@ def render_markdown(
     """The Markdown report. Its findings are the ledger's open and unverified entries, each shown from the record
     that raised it, so a re-review needs the pull request's earlier records. `model_names` maps a reviewer's model
     identifier to the name the Reviewers table shows, and `flags` are the flag store's flags. With
-    `unread_source_lines`, a change of more lines notes each reviewer that read and searched no source."""
+    `unread_source_lines`, a change of more lines notes each reviewer that read no file of the source."""
     pull = record["pull_request"]
     review = record["review"]
     adapter = review["adapter"]

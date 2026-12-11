@@ -2267,15 +2267,16 @@ class JudgementTest(FixtureTestCase):
 class SourceTest(unittest.TestCase):
     """The runner's report wording and the workflow's step names the script reads, held to their sources."""
 
-    def runner_log(self) -> str:
-        """A leg's log of the runner's own report: a failed policy check, a failed suite, and the closing line."""
+    def runner_log(self, verbose: bool = False) -> str:
+        """A leg's log of the runner's own report: a failed policy check, a failed suite, and the closing line, as a
+        run with -v, which every CI leg passes, prints it when verbose."""
 
         class Policy(unittest.TestCase):
             def test_policy(self) -> None:
                 self.fail("a policy failed")
 
         out = io.StringIO()
-        result = run_validation.run_policies(unittest.TestSuite([Policy("test_policy")]), False, out)
+        result = run_validation.run_policies(unittest.TestSuite([Policy("test_policy")]), verbose, out)
         suite = job_pool.Job("tests/x.py", "tests/x.py", 1, lambda: None)
         failures = [job_pool.Failure(suite, "Command failed with exit code 1: python -B tests/x.py\nE   boom")]
         run = run_validation.Run("Full run.", "1/4", {}, 1.0)
@@ -2283,12 +2284,16 @@ class SourceTest(unittest.TestCase):
         return "".join(PREFIX + line + "\n" for line in out.getvalue().split("\n"))
 
     def test_the_runner_s_report_is_read_as_the_script_reads_it(self) -> None:
-        lines = shepherd.log_lines(self.runner_log())
-        self.assertEqual("test_policy", shepherd.first_failing_check(lines))
-        blocks = shepherd.failure_blocks(lines)
-        self.assertEqual(["tests/x.py"], [label for label, _ in blocks])
-        self.assertEqual("E   boom", [line for line in blocks[0][1] if line][-1])
-        self.assertTrue(any(shepherd.CLOSING.search(line) for line in lines), lines)
+        for verbose in (False, True):
+            with self.subTest(verbose=verbose):
+                lines = shepherd.log_lines(self.runner_log(verbose))
+                # A verbose run's status line for the failed check, `FAIL <seconds>s <id>`, is not its failure header.
+                self.assertEqual(verbose, any(line.startswith("FAIL ") and "test_policy" in line for line in lines))
+                self.assertEqual("test_policy", shepherd.first_failing_check(lines))
+                blocks = shepherd.failure_blocks(lines)
+                self.assertEqual(["tests/x.py"], [label for label, _ in blocks])
+                self.assertEqual("E   boom", [line for line in blocks[0][1] if line][-1])
+                self.assertTrue(any(shepherd.CLOSING.search(line) for line in lines), lines)
 
     def test_a_passing_job_s_noted_block_is_never_read_as_a_failure(self) -> None:
         # The runner prints a passing job's notes between rules too, under NOTED, before any failed job's block.

@@ -84,6 +84,26 @@ def fixture_job(label: str, weight: float) -> Job:
     return Job(label, label.split(" [")[0], weight, lambda: None)
 
 
+def policy_fixture(names: str) -> unittest.TestSuite:
+    """A policy check named test_<letter> for each letter, nested as the runner loads them: a suite per module holding
+    a suite per class."""
+    checks = {f"test_{name}": lambda self: None for name in names}
+    return unittest.TestSuite(
+        [unittest.defaultTestLoader.loadTestsFromTestCase(type("Policies", (unittest.TestCase,), checks))]
+    )
+
+
+def policy_names(leg: unittest.TestSuite) -> list[str]:
+    """The method names of a leg's policy checks, in name order."""
+    return sorted(test.id().rsplit(".", 1)[-1] for test in job_selection.flatten(leg))
+
+
+def policy_id(policies: unittest.TestSuite, name: str) -> str:
+    """The ID the runner prints and the table records for the fixture's check of that method name."""
+    (found,) = [test.id() for test in job_selection.flatten(policies) if test.id().endswith(f".{name}")]
+    return found
+
+
 # job_selection.python_imports as the module defines it, which checkout_imports calls for every read it makes.
 READ_PYTHON_IMPORTS = job_selection.python_imports
 # What READ_PYTHON_IMPORTS returned for this checkout, by the names it was asked for, in this process.
@@ -257,23 +277,67 @@ class LegFixtures(unittest.TestCase):
             legs({"skills/a/scripts/test_a.sh": 30.0, "tests/test_six.py": 4.0}),
         )
 
-    def test_policy_checks_are_dealt_one_each_in_turn_by_id(self) -> None:
-        checks = {f"test_{name}": lambda self: None for name in "edcba"}
-        # Nested as the runner loads them, a suite per module holding a suite per class.
-        policies = unittest.TestSuite(
-            [unittest.defaultTestLoader.loadTestsFromTestCase(type("Policies", (unittest.TestCase,), checks))]
-        )
-        legs = [
-            [
-                test.id().rsplit(".", 1)[-1]
-                for test in leg_policies(policies, index, 2)
-                if isinstance(test, unittest.TestCase)
-            ]
-            for index in range(2)
-        ]
+    def test_policy_checks_with_nothing_recorded_are_dealt_one_each_in_turn_by_id(self) -> None:
+        policies = policy_fixture("edcba")
+        legs = [policy_names(leg_policies(policies, index, 2, {})) for index in range(2)]
         self.assertEqual([["test_a", "test_c", "test_e"], ["test_b", "test_d"]], legs)
-        self.assertEqual([3, 2], [leg_policies(policies, index, 2).countTestCases() for index in range(2)])
-        self.assertEqual([], list(leg_policies(policies, 5, 6)))
+        self.assertEqual([3, 2], [leg_policies(policies, index, 2, {}).countTestCases() for index in range(2)])
+        self.assertEqual([], list(leg_policies(policies, 5, 6, {})))
+
+    def test_the_legs_together_run_every_policy_check_once_at_every_count(self) -> None:
+        policies = policy_fixture("abcdefg")
+        names = [f"test_{name}" for name in "abcdefg"]
+        # Some recorded, heavy and light, and some not, so every weight the deal reads is in play.
+        recorded = {policy_id(policies, "test_b"): 40.0, policy_id(policies, "test_e"): 0.1}
+        for count in range(1, len(names) + 3):
+            for seconds in ({}, recorded):
+                with self.subTest(count=count, recorded=bool(seconds)):
+                    legs = [policy_names(leg_policies(policies, index, count, seconds)) for index in range(count)]
+                    self.assertEqual(names, sorted(name for leg in legs for name in leg))
+                    # Every leg deals alike from the checks in any order, so the legs agree on the deal.
+                    reordered = unittest.TestSuite(reversed(list(job_selection.flatten(policies))))
+                    self.assertEqual(
+                        legs, [policy_names(leg_policies(reordered, index, count, seconds)) for index in range(count)]
+                    )
+
+    def test_a_recorded_heavy_policy_check_moves_to_a_lighter_leg(self) -> None:
+        policies = policy_fixture("abcdef")
+        # Unrecorded, the two heavy checks a and c fall to the same leg by turn.
+        self.assertEqual(
+            [["test_a", "test_c", "test_e"], ["test_b", "test_d", "test_f"]],
+            [policy_names(leg_policies(policies, index, 2, {})) for index in range(2)],
+        )
+        # Recorded, the heaviest goes first onto a leg of its own, the next onto the other, and each light check onto
+        # the lighter leg, so c leaves a's leg.
+        seconds = {policy_id(policies, "test_a"): 60.0, policy_id(policies, "test_c"): 50.0}
+        self.assertEqual(
+            [["test_a"], ["test_b", "test_c", "test_d", "test_e", "test_f"]],
+            [policy_names(leg_policies(policies, index, 2, seconds)) for index in range(2)],
+        )
+
+    def test_an_unrecorded_policy_check_is_still_dealt_at_one_typical_test(self) -> None:
+        policies = policy_fixture("abc")
+        seconds = {policy_id(policies, "test_a"): 0.2, policy_id(policies, "test_b"): 0.3}
+        # c, unrecorded, weighs half a second, more than either recorded check, so it goes first onto a leg alone.
+        self.assertEqual(
+            [["test_c"], ["test_a", "test_b"]],
+            [policy_names(leg_policies(policies, index, 2, seconds)) for index in range(2)],
+        )
+
+    def test_policy_checks_left_to_the_table_deal_by_their_own_platform_s_seconds(self) -> None:
+        policies = policy_fixture("abc")
+        table = {
+            "Windows": {policy_id(policies, "test_b"): 90.0},
+            "Linux": {policy_id(policies, "test_c"): 90.0},
+        }
+        expected = {"Windows": [["test_b"], ["test_a", "test_c"]], "Linux": [["test_c"], ["test_a", "test_b"]]}
+        for platform, legs in expected.items():
+            with (
+                self.subTest(platform=platform),
+                mock.patch.object(job_selection, "recorded_job_seconds", return_value=table),
+                mock.patch.object(platform_support, "PLATFORM_NAME", platform),
+            ):
+                self.assertEqual(legs, [policy_names(leg_policies(policies, index, 2)) for index in range(2)])
 
 
 class JobSecondsFixtures(unittest.TestCase):
@@ -328,6 +392,34 @@ class JobSecondsFixtures(unittest.TestCase):
         self.assertIn("tools/record_job_seconds.py", problems[0])
         kept = {"Windows": {"tests/test_kept.py": 3.0}, "Linux": {"tests/test_kept.py": 1.0}}
         self.assertEqual([], stale_job_seconds_problems(kept, {"tests/test_kept.py"}))
+
+    def test_the_policy_modules_are_the_runner_s(self) -> None:
+        # Pinned against literals, not the reader of the runner's list.
+        modules = job_selection.policy_modules()
+        # The runner's first module, duplication, included: the list read is every module, from the first.
+        self.assertLessEqual({"duplication", "job_selection", "pull_request_title", "workflows"}, modules)
+        self.assertNotIn("run_validation", modules)
+        self.assertNotIn("test_job_selection", modules)
+
+    def test_a_policy_check_s_entry_is_held_to_its_module(self) -> None:
+        modules = frozenset({"job_selection", "workflows"})
+        current = "job_selection.JobSelectionPolicies.test_measured_job_seconds_name_jobs_that_run"
+        # A check since renamed is never looked up by the deal, and the next refresh drops it, so it passes.
+        renamed = "workflows.WorkflowPolicies.test_renamed"
+        # A module the runner no longer runs, and a name with no module part at all, are stale.
+        gone = "removed_module.Policies.test_x"
+        bare = "job_selection"
+        seconds = {"Linux": {current: 2.0, renamed: 3.0, gone: 4.0, bare: 1.0}, "Windows": {}, "macOS": {}}
+        self.assertEqual(
+            [
+                f"job_seconds.json records {name} on Linux, which no validation job or policy check runs; rerun "
+                "tools/record_job_seconds.py on a completed main run, or remove the entry"
+                for name in (bare, gone)
+            ],
+            stale_job_seconds_problems(seconds, {"tests/test_kept.py"}, modules),
+        )
+        # Without the policy modules every one of them is stale, as before policy checks were recorded.
+        self.assertEqual(4, len(stale_job_seconds_problems(seconds, {"tests/test_kept.py"})))
 
 
 @pytest.mark.parametrize(
@@ -752,6 +844,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
             ".claude/skills/b/scripts/b.py",
             "tests/fixtures/captured-output/codex/sample.json",
             "tests/fixtures/audit-skill/family/case/after.md",
+            "tests/fixtures/reader-outputs/alpha.read.txt",
+            "tools/reader_outputs.py",
+            "docs/runtime-prompts/a/role.txt",
             "tests/test_a.py",
             "tests/tools/test_a.py",
             "tests/malformed_input/readers_a.py",
@@ -775,8 +870,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/tools/test_checkout.py",
             "tests/test_run_validation.py",
             "tests/audit-skill/test_audit_skill_runtime_needs.py",
+            "skills/audit-skill/scripts/test_skill_inventory_source_tree.py",
             "tests/tools/test_captured_samples.py",
             "tests/audit-skill/test_audit_skill_corpus.py",
+            "tests/malformed_input/test_reader_output_records.py",
             "tests/tools/test_mutation_gate_sanctions.py",
             "tests/tools/test_mutation_gate_validation_modules.py",
         ]
@@ -1041,6 +1138,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/repo-cleanup/SKILL.md",
             "skills/repo-cleanup/scripts/new_script.sh",
             "skills/repo-cleanup/scripts/new_mod.py",
+            # audit-skill's tools reads every file of the skill and of each skill it depends on for a model or effort
+            # a subagent starts on, and fails on a document that is not UTF-8 text, as the suite runs it.
+            "skills/repo-cleanup/references/new.md",
+            "skills/ejryan89-code-review-core/references/specialists.json",
             "deploy-meta/repo-cleanup.json",
             "agents/new-agent.md",
         ):
@@ -1054,15 +1155,69 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 self.assertNotIn(suite, reached_suite_patterns([path]))
 
     def test_every_file_the_runtime_needs_suite_reads_reaches_it(self) -> None:
-        # The row is held to the suite's globs and the files own_needs reads beside them, read here as they read them.
+        # The row is held to the suite's glob of shipped skills, every file of whose folders audit-skill's tools reads,
+        # and the metadata and agents it reads beside them, read here as they read them.
         suite = "tests/audit-skill/test_audit_skill_runtime_needs.py"
+        folders = [path.parent for path in (REPOSITORY_ROOT / "skills").glob("*/SKILL.md")]
         read = [
-            *(REPOSITORY_ROOT / "skills").glob("*/SKILL.md"),
-            *(path for path in (REPOSITORY_ROOT / "skills").glob("*/scripts/*") if path.is_file()),
+            *(path for folder in folders for path in folder.rglob("*") if path.is_file()),
             *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
             *(REPOSITORY_ROOT / "agents").glob("*.md"),
         ]
-        self.assertTrue(read)
+        self.assertTrue(any(path.parent.name == "references" for path in read))
+        for path in read:
+            with self.subTest(path=relative(path)):
+                self.assertIn(suite, reached_suite_patterns([relative(path)]))
+
+    def test_any_skill_file_its_metadata_an_agent_or_a_prompt_sample_selects_the_source_tree_audit_suite(self) -> None:
+        # The source-tree audit suite runs audit-skill's scan and tools on every skill this source ships or keeps,
+        # which a glob finds, so it neither imports nor names a changed reference document, data file, or script of
+        # another skill, such as a model or effort a reviewer setting in review-repository's specialists.json pins.
+        suite = "skills/audit-skill/scripts/test_skill_inventory_source_tree.py"
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path in (
+            ".claude/skills/review-repository/references/specialists.json",
+            ".claude/skills/implement-change/scripts/new_mod.py",
+            "skills/ejryan89-code-review-core/references/specialists.json",
+            "skills/repo-cleanup/SKILL.md",
+            "skills/repo-cleanup/scripts/new_mod.py",
+            "deploy-meta/repo-cleanup.json",
+            "agents/new-agent.md",
+            "docs/runtime-prompts/review-prs/new-role.txt",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertIn(suite, {relative(found) for found in direct})
+                self.assertNotIn(suite, reached_suite_patterns([path], whole_tree=False))
+        for path in ("docs/guide.md", "tools/new_tool.py", "tests/fixtures/skill-evals/review-prs/a/scenario.json"):
+            with self.subTest(path=path):
+                self.assertNotIn(suite, reached_suite_patterns([path]))
+        # The whole audit-skill suite, which held the source-tree tests before, is left to what imports or names a
+        # change, or sits in audit-skill.
+        self.assertNotIn(
+            "skills/audit-skill/scripts/test_skill_inventory.py",
+            reached_suite_patterns([".claude/skills/review-repository/references/specialists.json"]),
+        )
+
+    def test_every_file_the_source_tree_audit_suite_reads_reaches_it(self) -> None:
+        # The row is held to the suite's glob of the skills this source ships or keeps, every file of whose folders
+        # audit-skill's scan and tools read, and the metadata, agents, and prompt samples they read beside them.
+        suite = "skills/audit-skill/scripts/test_skill_inventory_source_tree.py"
+        folders = [
+            path.parent
+            for root in (REPOSITORY_ROOT / "skills", REPOSITORY_ROOT / ".claude" / "skills")
+            for path in root.glob("*/SKILL.md")
+        ]
+        read = [
+            *(path for folder in folders for path in folder.rglob("*") if path.is_file()),
+            *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
+            *(REPOSITORY_ROOT / "agents").glob("*.md"),
+            *(path for path in (REPOSITORY_ROOT / "docs" / "runtime-prompts").rglob("*") if path.is_file()),
+        ]
+        self.assertTrue(any(relative(path).startswith(".claude/skills/") for path in read))
+        self.assertTrue(any(relative(path).startswith("docs/runtime-prompts/") for path in read))
         for path in read:
             with self.subTest(path=relative(path)):
                 self.assertIn(suite, reached_suite_patterns([relative(path)]))

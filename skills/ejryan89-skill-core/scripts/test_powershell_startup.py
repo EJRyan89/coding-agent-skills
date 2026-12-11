@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import functools
 import sys
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import powershell_commands
 import powershell_startup
 from powershell_startup import StartupCommand, UnknownWord, parameter_kind, parameter_name, startup_command
+from test_powershell_commands import unhurried
+
+
+@pytest.fixture(autouse=True, scope="module")
+def unhurried_reads() -> Iterator[None]:
+    """Every pwsh read the suite makes waits as long as the runner lets the suite run, never the module's deadline."""
+    with unhurried():
+        yield
 
 
 @pytest.mark.parametrize(

@@ -22,6 +22,8 @@ The engine reports each limitation below that applies to the audited repository 
 - Read-only contract
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
+- Some CLAUDE.md imports are named as unknown
+- Some list items and lone tags after a heading are read broadly
 
 ## Scope integrity is conditional
 
@@ -130,3 +132,64 @@ The engine checks suppression language, workaround rules, and quality-gate state
 `scripts/mcp_handshake.py` starts stdio and `local` servers only and skips remote transports, which would need network access and often credentials. It starts each server as a client does: a `command` with a directory part, such as `./server.cmd`, is resolved against the configured `cwd` under the repository root, and a bare name is looked up on `PATH`. A `cwd` that leads out of the root, through `..`, an absolute path, or a link, and a relative command that does, judged by the root's tree reader from the path's text and each link's text, so nothing outside is looked at, are refused with `CONFIG_ERROR <file> Server '<name>': cwd '<cwd>' is outside the repository` (or `command '<command>' is outside the repository`) in each file that declares the server, which is then `SKIPPED`; an absolute command runs as configured. An absolute `cwd` that names a folder in the root through another spelling of the root, such as macOS's `/tmp` for `/private/tmp`, is refused as one outside it, since the reader judges it by its text. Every name, command, type, and reason it prints is flattened onto its line. It passes configured `env` values literally, so placeholders such as `${input:token}` or `${env:NAME}` are not expanded and can make a server fail its handshake. It never calls a tool, so a server that fails only on tool invocation still passes. It checks the shape of the initialize and `tools/list` results against the MCP schema and accepts only the protocol revisions 2024-11-05, 2025-03-26, and 2025-06-18; the script requests 2025-06-18, so only a server that no longer supports it and answers with a later revision fails. `--timeout` bounds each server from its start to its stop, but stopping a server ends only the process its command started: a program that a launcher such as a `.cmd` file starts and leaves running is not stopped, though the run no longer waits for it.
 
 A `HANDSHAKE_FAILED <name> source=<files> <reason>` line is reported as that server's failure, whatever its reason. `timed out waiting for a response` or `timed out sending a request` means the server did not answer, or stopped reading, within `--timeout`; `tools/list returned a nextCursor over 4096 characters` means it sent a paging cursor too long to send back; and `the server's response to <method> was refused: <reason>` means it answered `initialize` or `tools/list` with JSON the handshake does not read, such as a repeated key, `NaN`, or a lone surrogate, which the reason names.
+
+## Some CLAUDE.md imports are named as unknown
+
+The audit reads the Markdown around each `@` import in a `CLAUDE.md` file as Claude Code's lexer does, from a port of
+the marked lexer it derives from, and names as unknown, in an `INFO` with each path it may load as, an import it
+cannot place. Two of those refusals depend on the text an import is read in, a line alone or the paragraph it may be
+part of, not on how the readings agree; each names every import in that text as unknown:
+
+- text whose inline Markdown takes more work to read than a budget in proportion to its length, as with emphasis
+  nested thousands of levels deep, so the audit's reading stays in proportion to the file;
+- text holding a backslash before punctuation or a symbol beyond U+FFFF, such as an emoji, since JavaScript, which
+  Claude Code's lexer runs in, counts such a character as two and reads the escape by halves. A backslash before a
+  letter or a digit beyond U+FFFF escapes nothing, so it names nothing as unknown.
+
+Such an import's `INFO` names the path it loads as when it ends before each of the first eight characters that may end it, such as `*` or `[`, and the path it loads as written to its end; a path its author fills with more markup than that is not named at each cut. No such import is examined for a missing file, and none is named as loaded.
+
+## Some list items and lone tags after a heading are read broadly
+
+Claude Code's lexer reads a list item's text raw unless the text ends in a setext heading, starts no list at a list
+marker with no text after it, and starts an HTML block at a lone tag right after a heading or a thematic break. The
+audit recognizes these only in the forms `audit-policy.md` gives, where both lexers read every line alike.
+
+Elsewhere an item's lines are read raw, so a path inside a code span there may be named, and checked for a missing
+file, where Claude Code loads nothing:
+
+- an item with a `===` underline that follows another item or a paragraph line, as `- a`, `- item`,
+  ``Use `cat @x.md` here``, and `===`;
+- an item whose continuation lines are indented, or one that is nested or quoted;
+- an item whose lines hold `#`, `~`, `*`, `=`, `<`, `>`, `|`, a tab, two spaces in a row, `--`, `__`, or a character
+  that is not printable;
+- an item whose continuation line opens with something other than a letter, `(`, `@`, a quote, or one backtick;
+- an item with no continuation line, as ``- `cat @x.md` item`` and `===`;
+- an empty item that follows another item or a paragraph line, as `- a`, `- `, and ``Run `cat @x.md` now``, or one
+  that is indented, or followed by a line that opens otherwise;
+- an item, or a run of empty items, on or before the line where a `CLAUDE.md` file's front matter ends, as `---`,
+  `- item`, ``Use `cat --- @x.md` here``, and `===`.
+
+A path only the raw reading finds on a recognized line is left out where it stands inside the line's code span, when
+every recognized line in the file holds no backtick, or two backticks not side by side with no backslash, `<`, or
+`[`. Any other such path is named as unknown: one outside the span, one on a line with no backtick, and every one
+in a file where a recognized line holds one backtick, two side by side, more than two, or two beside a backslash,
+`<`, or `[`. A path another line of the file may name is named as unknown too, wherever it stands, as
+`audit-policy.md` says, so the same path written again draws an `INFO` where Claude Code loads nothing.
+
+The audit starts no block at a lone tag, so the imports in its lines are named, in these places:
+
+- after a heading that is indented, or in a list item or blockquote, or where the tag is indented, as `# T`,
+  `  <span>`, and `@x.md`;
+- after a setext heading of more than one line, or whose line fails the list's alphabet above;
+- after a thematic break with no blank line before it;
+- right after an HTML block or a block-level comment, as `<!-- c -->`, `<span>`, and `@x.md`;
+- after a link reference definition, as `[a]: /u`, `<span>`, and `@x.md`, or on a line that opens a blockquote or
+  list item, as `Text`, `> <span>`, and `> @x.md`, or `- a`, `- <span>`, and `  @x.md`;
+- where the heading, the tag, or any line of its block holds a tab or a character that is not printable, or a block
+  line holds a fence-like line or `<!--`;
+- on or before the line where a `CLAUDE.md` file's front matter ends, which Claude Code's loader takes off before it
+  lexes the rest.
+
+Claude Code reads such a block as HTML, and front matter not at all, so the audit names imports there that Claude
+Code does not load. In a block it recognizes, a path another line of the file may name is named as unknown as well as
+inside HTML, as `# T`, `<span>`, `@x.md`, and `@x.md` names `x.md` twice as unknown, where Claude Code loads nothing.

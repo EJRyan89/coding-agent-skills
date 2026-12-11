@@ -7,8 +7,10 @@ import os
 import re
 import signal
 import stat
+import struct
 import sys
-from collections.abc import Mapping, Sequence
+import sysconfig
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
@@ -20,6 +22,7 @@ import job_tree
 import link_probe
 import path_keys
 import process_identity
+import versions
 from bounded_process import ProcessTree, run_bounded, without_repository_variables
 from flat_text import flat_text
 from git_client import output_line
@@ -125,6 +128,142 @@ def ensure_supported() -> None:
             f"ERROR: The deployer runs on {', '.join(others)}, and {last} only (detected platform: {sys.platform}).",
             "Deploy from a checkout on one of those.",
         )
+
+
+# Each name an operating system gives a machine, folded to the one deployer/tools.py's TESTED_PLATFORMS uses; a name
+# not here is kept as read, lowercased, and is no tested machine.
+MACHINE_NAMES = {
+    "amd64": "x86_64",
+    "x86_64": "x86_64",
+    "x64": "x86_64",
+    "arm64": "arm64",
+    "aarch64": "arm64",
+    "x86": "x86",
+    "i386": "x86",
+    "i686": "x86",
+}
+# The IMAGE_FILE_MACHINE_* codes IsWow64Process2 names Windows' own machine by; another code is printed in hex.
+WINDOWS_MACHINE_CODES = {0x8664: "x86_64", 0xAA64: "arm64", 0x014C: "x86"}
+# What sysconfig.get_platform() names the running Python's build by on Windows, compiled into the interpreter.
+WINDOWS_PYTHON_PLATFORMS = {"win-amd64": "x86_64", "win32": "x86", "win-arm64": "arm64"}
+# The instruction set each machine runs: a Python built for another set than the machine's is emulated, while a
+# 32-bit x86 Python on an x86_64 machine runs natively, its width the only difference.
+INSTRUCTION_SETS = {"x86_64": "x86", "x86": "x86", "arm64": "arm"}
+# What a reading may raise when this machine will not tell it, which leaves that fact unread rather than stopping check.
+FACT_ERRORS = (OSError, ValueError, LookupError, TypeError, AttributeError)
+
+
+@dataclass(frozen=True)
+class MachineFacts:
+    """What check reports of the machine: the operating system by its sys.platform, its build as read, the machine
+    underneath any emulation, the machine the running Python executes as, its pointer width, and whether it is
+    emulated. Each is None where it could not be read; on Linux, which shows no emulation to a process, emulated is
+    always None."""
+
+    platform: str
+    build_text: str | None
+    machine: str | None
+    python_machine: str | None
+    python_bits: int
+    emulated: bool | None
+
+    @property
+    def build(self) -> tuple[int, ...] | None:
+        """The build's leading numbers, as ejryan89-skill-core's versions reads them, or None."""
+        return None if self.build_text is None else versions.find(self.build_text)
+
+
+def machine_name(raw: str) -> str:
+    """A machine's name as TESTED_PLATFORMS names it."""
+    return MACHINE_NAMES.get(raw.lower(), raw.lower())
+
+
+def _emulated(machine: str | None, python_machine: str | None) -> bool | None:
+    native = INSTRUCTION_SETS.get(machine or "")
+    running = INSTRUCTION_SETS.get(python_machine or "")
+    return None if native is None or running is None else native != running
+
+
+def facts_from_readings(
+    platform: str,
+    python_bits: int,
+    build_text: str | None,
+    *,
+    uname_machine: str | None = None,
+    native_code: int | None = None,
+    python_platform: str | None = None,
+    translated: bool | None = None,
+) -> MachineFacts:
+    """The facts from what each platform's readings gave, None for a reading that failed: on Windows the native
+    machine's code and the Python's build platform; on macOS uname's machine, which is the translated one under
+    Rosetta, and whether Rosetta translates the process; on Linux uname's machine alone."""
+    if platform == "win32":
+        machine = None if native_code is None else WINDOWS_MACHINE_CODES.get(native_code, hex(native_code))
+        python_machine = (
+            None if python_platform is None else WINDOWS_PYTHON_PLATFORMS.get(python_platform, python_platform)
+        )
+        emulated = _emulated(machine, python_machine)
+        return MachineFacts(platform, build_text, machine, python_machine, python_bits, emulated)
+    running = None if uname_machine is None else machine_name(uname_machine)
+    if platform == "darwin":
+        native = None if translated is None or running is None else "arm64" if translated else running
+        return MachineFacts(platform, build_text, native, running, python_bits, translated)
+    return MachineFacts(platform, build_text, running, running, python_bits, None)
+
+
+def _read[T](reading: Callable[[], T]) -> T | None:
+    """A reading's answer, or None when the machine will not give it; Ctrl+C still cancels."""
+    try:
+        return reading()
+    except FACT_ERRORS:
+        return None
+
+
+def machine_facts() -> MachineFacts:
+    """This machine's facts, read with the standard library and never raising for one that cannot be read: the Python's
+    pointer width everywhere; on Windows its build, the native machine IsWow64Process2 names, and the Python's build
+    platform; on macOS its version, uname's machine, and Rosetta's sysctl.proc_translated; on Linux uname's release and
+    machine. No environment variable is read, since a user sets those."""
+    bits = struct.calcsize("P") * 8
+    if sys.platform == "win32":
+        return facts_from_readings(
+            "win32",
+            bits,
+            _read(_windows_build),
+            native_code=_read(process_identity.native_machine_code),
+            python_platform=_read(sysconfig.get_platform),
+        )
+    if sys.platform == "darwin":
+        return facts_from_readings(
+            "darwin",
+            bits,
+            _read(process_identity.os_product_version),
+            uname_machine=_read(_uname_machine),
+            translated=_read(process_identity.translated),
+        )
+    return facts_from_readings(sys.platform, bits, _read(_uname_release), uname_machine=_read(_uname_machine))
+
+
+def _windows_build() -> str:
+    """Windows' version and build, such as 10.0.26100, which python.exe's manifest lets Windows 11 report truly."""
+    if sys.platform != "win32":
+        raise OSError("Windows' build is read only on Windows")
+    version = sys.getwindowsversion()
+    return f"{version.major}.{version.minor}.{version.build}"
+
+
+def _uname_machine() -> str:
+    """uname's machine: the kernel's on Linux, and on macOS the one this process runs as, x86_64 under Rosetta."""
+    if sys.platform == "win32":
+        raise OSError("uname is read only on Linux and macOS")
+    return os.uname().machine
+
+
+def _uname_release() -> str:
+    """The kernel's release, Linux's build."""
+    if sys.platform == "win32":
+        raise OSError("uname is read only on Linux and macOS")
+    return os.uname().release
 
 
 def normalize(path: str | os.PathLike[str]) -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 import json_writer
 from pdf_tool import skipped_text
@@ -11,9 +12,12 @@ from . import manifest, platform_support, source, source_commit, tools
 from .arguments import CHECK_COMMAND, parse_command
 from .errors import DeployError, debug_requested, fail, os_error
 from .paths import Paths
-from .report import ReportLine, currently_chosen, print_report, warn_ignored_home
+from .report import ReportLine, currently_chosen, paragraph, print_report, warn_ignored_home
 
-CHECK_ACTIONS = ("MISSING", "OUTDATED", "UNUSABLE", "FOUND", "OPTIONAL")
+# UNTESTED marks a machine outside tools.TESTED_PLATFORMS: a warning, never a reason check exits 1.
+CHECK_ACTIONS = ("MISSING", "OUTDATED", "UNUSABLE", "UNTESTED", "FOUND", "OPTIONAL")
+# What check says of Linux, which shows a process no emulation, so a tested-looking machine may be emulated.
+LINUX_EMULATION = "Linux does not show whether a Python runs under emulation"
 NEEDED_TO_DEPLOY = "needed to deploy"
 CODEX_SANDBOX_SECTION = '"Windows sandbox mode" in docs/codex-support.md'
 PYTHON_ALIAS_SECTION = '"Python app execution aliases" in docs/codex-support.md'
@@ -39,6 +43,51 @@ def _version_text(probe: tools.Probe) -> str:
     if probe.pdf_identity is not None:
         return f" {probe.pdf_identity.provider} {probe.pdf_identity.version_text}"
     return f" {tools.format_version(probe.version)}" if probe.version else ""
+
+
+def platform_line(facts: platform_support.MachineFacts) -> ReportLine:
+    """The machine's line: its operating system and build, its machine, and its Python, FOUND on a platform
+    tools.TESTED_PLATFORMS declares, and UNTESTED, naming each fact outside it and what is tested, elsewhere. Only where
+    every fact was read is it called a tested platform: Linux shows no emulation, so there it says what is tested."""
+    entry = tools.tested_platform(facts.platform)
+    name = platform_support.SUPPORTED_PLATFORMS[facts.platform]
+    build = facts.build_text or "unknown"
+    system = f"Windows build {build}" if facts.platform == "win32" else f"{name} {build}"
+    python = f"{facts.python_bits}-bit Python"
+    if facts.python_machine is not None and facts.python_machine != facts.machine:
+        python = f"{facts.python_machine} {python}"
+    if facts.emulated:
+        python = f"{python} under emulation"
+    label = f"Platform {system}, {facts.machine or 'machine unknown'}, {python}"
+    reasons = _untested_reasons(facts, entry)
+    if reasons:
+        detail = f"{'; '.join(reasons)}; {name} is {tools.tested_text(entry)}; see {tools.TESTED_PLATFORMS_SECTION}"
+        return ReportLine(label, "UNTESTED", detail)
+    if facts.platform == "linux":
+        return ReportLine(label, "FOUND", f"{tools.tested_text(entry)}; {LINUX_EMULATION}")
+    return ReportLine(label, "FOUND", "a tested platform")
+
+
+def _untested_reasons(facts: platform_support.MachineFacts, entry: tools.PlatformEntry) -> list[str]:
+    """Each fact that puts the machine outside its platform's tested variants, or that could not be read where it
+    should have been."""
+    reasons: list[str] = []
+    if facts.machine is None:
+        reasons.append("its machine could not be read")
+    elif facts.machine not in entry.machines:
+        reasons.append(f"{facts.machine} is untested")
+    if facts.python_bits not in entry.python_bits:
+        reasons.append(f"a {facts.python_bits}-bit Python is untested")
+    if facts.emulated:
+        reasons.append("an emulated Python is untested")
+    elif facts.emulated is None and facts.platform != "linux":
+        reasons.append("whether its Python runs under emulation could not be read")
+    build = facts.build
+    if entry.build_floor and build is None:
+        reasons.append("its build could not be read")
+    elif entry.build_floor and build is not None and build < entry.build_floor:
+        reasons.append(f"builds before {tools.floor_text(entry)} are untested")
+    return reasons
 
 
 def _git_deploy_line() -> ReportLine:
@@ -239,8 +288,12 @@ def run(arguments: list[str], paths: Paths) -> int:
 
 def execute(namespace: argparse.Namespace, paths: Paths) -> int:
     debug = debug_requested(namespace.debug)
+    machine: ReportLine | None = None
     try:
         platform_support.ensure_supported()
+        # Read before any program starts, so a machine whose every command is refused, as an emulated or 32-bit Python
+        # on Windows may be, still learns why below.
+        machine = platform_line(platform_support.machine_facts())
         source_id = source.load_source_id(paths)
         src = source.discover(paths, source_id)
         recorded = manifest.load(paths.manifest_file)
@@ -248,9 +301,13 @@ def execute(namespace: argparse.Namespace, paths: Paths) -> int:
         deployed = source_commit.describe(paths.source_dir, recorded.source_commit(source_id))
         pinned = recorded.source_ref(source_id)
         checkout = source_commit.is_checkout(paths.source_dir)
-        deploy_lines = _deploy_lines(checkout)
+        deploy_lines = [machine, *_deploy_lines(checkout)]
         skill_lines = [*_skill_lines(src, owned, checkout), *_setting_lines()]
     except (DeployError, OSError, json_writer.JsonWriteRefused, KeyboardInterrupt) as exc:
+        if machine is not None and machine.action == "UNTESTED":
+            # The refusal may be the machine's own doing, so it is named beside it, flushed first to stay in order.
+            sys.stdout.flush()
+            print(paragraph(f"UNTESTED: {machine.text}"), file=sys.stderr)
         return fail(exc, debug, "finish the check")
     print("")
     print(f"Source: {source.label(src.source_id, src.name)}")

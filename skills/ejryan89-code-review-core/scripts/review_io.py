@@ -20,6 +20,7 @@ from typing import IO, Any, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import ctypes_bindings
 import file_lock
 import file_presence
 import json_reader
@@ -188,35 +189,21 @@ def open_shared(path: Path) -> IO[bytes]:
     """
     if sys.platform != "win32":
         return path.open("rb")
-    import ctypes
     import msvcrt
-    from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateFileW.restype = wintypes.HANDLE
-    kernel32.CreateFileW.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.HANDLE,
-    ]
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32 = ctypes_bindings.kernel32()
     generic_read = 0x80000000
     share_read_write_delete = 0x1 | 0x2 | 0x4
     open_existing = 3
     normal = 0x80
     handle = kernel32.CreateFileW(str(path), generic_read, share_read_write_delete, None, open_existing, normal, None)
-    if handle is None or handle == wintypes.HANDLE(-1).value:
-        code = ctypes.get_last_error()
-        raise OSError(None, ctypes.FormatError(code), str(path), code)
+    if handle is None or handle == ctypes_bindings.INVALID_HANDLE_VALUE:
+        code = ctypes_bindings.last_error("CreateFileW")
+        raise OSError(None, ctypes_bindings.error_text(code), str(path), code)
     try:
         descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY)
     except OSError:
-        kernel32.CloseHandle(wintypes.HANDLE(handle))
+        kernel32.CloseHandle(handle)
         raise
     return os.fdopen(descriptor, "rb")
 

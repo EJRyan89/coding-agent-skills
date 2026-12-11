@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import time
 import unittest
 from pathlib import Path
 
@@ -11,6 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import versions
 import whole_number
+from test_time_in_proportion import assert_time_in_proportion
+
+# How many times as long the larger run of digits is, and the most times as long it may take to search: a linear
+# search takes about RUN_FACTOR times as long, and one that backtracked over the rest of the run its square.
+RUN_FACTOR = 8
+RUN_BOUND = RUN_FACTOR**1.5
 
 
 class FindTests(unittest.TestCase):
@@ -53,11 +58,16 @@ class FindTests(unittest.TestCase):
     def test_a_long_run_of_digits_is_searched_in_linear_time(self) -> None:
         # A search from each digit of the run once backtracked over the rest of it: about ten seconds at 30,000.
         run = "1" * 100_000
-        started = time.perf_counter()
         self.assertIsNone(versions.find(f"x{run}y"))
         self.assertEqual((1, 2, 3), versions.find(f"x{run}y 1.2.3"))
         self.assertIsNone(versions.find(f"1.{run}y", least=3))
-        self.assertLess(time.perf_counter() - started, 1.0)
+
+        def searched(digits: str) -> None:
+            versions.find(f"x{digits}y")
+            versions.find(f"x{digits}y 1.2.3")
+            versions.find(f"1.{digits}y", least=3)
+
+        assert_time_in_proportion(searched, run[: len(run) // RUN_FACTOR], run, RUN_BOUND)
 
     def test_a_version_after_digits_and_letters_is_read_from_the_start_of_its_run(self) -> None:
         self.assertEqual((12, 3), versions.find("abc12.3"))

@@ -762,7 +762,9 @@ CONTRACT_RULES = (
     "- `available`: a rule in an analyzer ANALYZERS_FILE lists, which its settings leave unenforced.\n"
     "  `tool` is that analyzer's name exactly as ANALYZERS_FILE gives it; `rule` is the rule ID.\n"
     "- `known`: a rule in an established analyzer ANALYZERS_FILE does not list. `tool` is its\n"
-    "  package or command name; `rule` is the rule ID. Name only rules you know exist.\n"
+    "  package or command name; `rule` is the rule ID.\n"
+    "  For either, name a rule only when its documented behavior would flag this finding's code;\n"
+    "  otherwise leave `analyzer` out, unless `custom-candidate` fits.\n"
     "- `custom-candidate`: no existing rule catches it, but a custom rule could find it mechanically.\n"
     "  `tool` is the analyzer it would be written for (such as Roslyn, ruff, ESLint, or\n"
     "  PSScriptAnalyzer); `rule` is a short lowercase kebab-case name for the pattern, at most 60\n"
@@ -1037,10 +1039,11 @@ def entrypoint_prompt(
         "\n"
         "Give a finding `analyzer` only when a diagnostic analyzer could catch that kind of issue without\n"
         "a reviewer: `available` for a rule of an analyzer the repository has but leaves unenforced,\n"
-        "`known` for a rule of an established analyzer it does not use (name only rules you know exist),\n"
-        "or `custom-candidate` for a pattern no rule catches that a custom rule could find mechanically,\n"
-        "whose `rule` is a short lowercase kebab-case name of at most 60 characters. `tool` and `rule`\n"
-        "never contain spaces.\n"
+        "`known` for a rule of an established analyzer it does not use, or `custom-candidate` for a\n"
+        "pattern no rule catches that a custom rule could find mechanically, whose `rule` is a short\n"
+        "lowercase kebab-case name of at most 60 characters. Name an `available` or `known` rule only when\n"
+        "its documented behavior would flag this finding's code; otherwise leave `analyzer` out, unless\n"
+        "`custom-candidate` fits. `tool` and `rule` never contain spaces.\n"
         "Before replying, check RESULT_FILE with this command, "
         + self_check_count(lazy)
         + f'{PYTHON} -B "<core>/scripts/review_pipeline.py" validate-result --run "{run}" --role "{role}"\n'
@@ -1211,7 +1214,7 @@ WHOLE_SNAPSHOT = {**SNAPSHOT, "source": "checkout", "files": 11, "bytes": 1780}
 def state(run: str = "<root>/run", **changes: Any) -> dict[str, Any]:
     """run.json of a generic initial review of the fixture pull request; `changes` replaces entries."""
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "selector": SELECTOR,
         "mode": "initial",
         "canary": False,
@@ -1231,7 +1234,6 @@ def state(run: str = "<root>/run", **changes: Any) -> dict[str, Any]:
         "snapshot": SNAPSHOT,
         "source_repository": "<root>/checkout",
         "snapshot_stamp": None,
-        "reads": {},
         "notes": [LINK_NOTE],
         "patches": PATCHES,
         "scope": None,
@@ -1341,6 +1343,7 @@ def plan(roles: list[dict[str, Any]], *, run: str = "<root>/run", **changes: Any
         "changed_files": CHANGED,
         "added_lines": ADDED_LINES,
         "analyzer_tools": [],
+        "analyzer_rules": [],
         "roles": roles,
         "notes": [],
         "uncovered_files": [],

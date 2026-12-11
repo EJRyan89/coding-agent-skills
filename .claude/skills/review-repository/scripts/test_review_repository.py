@@ -13,6 +13,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, override
+from unittest import mock
 
 import pytest
 
@@ -25,12 +26,20 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 import conditions
 import doc_passages
 import module_closure
+import review_reviewer_setup
 import review_specialists
 import untested_functions
 from git_client import GitClient
 from markdown_sections import markdown_section
+from review_run import Services
 from review_runtime import configured_exclusion, declared_reviewer_files, glob_matcher, validate_adapter_manifest
-from review_specialists import INPUTS, route, uncovered
+from review_specialists import INPUTS, route, split_unified_diff, uncovered
+
+# The repository's top, for the deployer's Bash lookup.
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+
+# The one Git Bash lookup. This folder's type check runs mypy from the folder, where the deployer is no package.
+from deployer import platform_support  # type: ignore[import-not-found]  # checked from this folder: no deployer
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 SKILL = ".claude/skills/review-repository"
@@ -147,10 +156,12 @@ TRUST_BOUNDARY_SCRIPTS = (
     # The merge shepherd's admission of a pull request whose head branch is in this repository.
     ".claude/skills/shepherd-pull-requests/scripts/shepherd_pull_requests.py",
     ".claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py",
+    f"{SKILL_CORE}/agent_configuration.py",
     f"{SKILL_CORE}/analyzer_config.py",
     f"{SKILL_CORE}/apple_double.py",
     f"{SKILL_CORE}/bounded_process.py",
     f"{SKILL_CORE}/command_wrappers.py",
+    f"{SKILL_CORE}/ctypes_bindings.py",
     f"{SKILL_CORE}/device_names.py",
     f"{SKILL_CORE}/diff_paths.py",
     f"{SKILL_CORE}/dotnet_solution.py",
@@ -456,10 +467,91 @@ def reached(paths: list[str]) -> dict[str, set[str]]:
     return found
 
 
+# A script every code route reads, trust-boundary's and sibling-spellings' among them, and a document beside it.
+SIZED_SCRIPT = f"{PIPELINE_SCRIPTS}/review_dispatch.py"
+SIZED_DOCUMENT = "docs/design.md"
+
+
+def sized_change(added: int) -> str:
+    """A pull request's diff that adds this many lines to SIZED_SCRIPT and one to SIZED_DOCUMENT, as git writes it."""
+    return (
+        f"diff --git a/{SIZED_SCRIPT} b/{SIZED_SCRIPT}\nindex 1111111..2222222 100644\n--- a/{SIZED_SCRIPT}\n"
+        f"+++ b/{SIZED_SCRIPT}\n@@ -10,0 +11,{added} @@\n"
+        + "".join(f"+VALUE_{number} = {number}\n" for number in range(added))
+        + f"diff --git a/{SIZED_DOCUMENT} b/{SIZED_DOCUMENT}\nindex 3333333..4444444 100644\n--- a/{SIZED_DOCUMENT}\n"
+        f"+++ b/{SIZED_DOCUMENT}\n@@ -1,0 +2 @@\n+A line.\n"
+    )
+
+
+def validated_routes(added: int, reviewer_effort: str | None = "medium") -> list[str]:
+    """The ROUTE lines validate-reviewer prints for a fix adding this many lines to one script, under this configured
+    reviewer_effort, through the function it prints them from, with this manifest and every condition open."""
+    diff, unsafe = split_unified_diff(sized_change(added))
+    assert not unsafe, unsafe
+    with tempfile.TemporaryDirectory() as temporary:
+        routing = review_reviewer_setup._Routing(
+            checkout=REPOSITORY,
+            repository="EJRyan89/coding-agent-skills",
+            head="2" * 40,
+            reviewer_root=REPOSITORY,
+            scratch=Path(temporary),
+            target=0,
+            diff_file=Path(temporary) / "diff.patch",
+            services=Services(),
+            exclude=[],
+            default_effort=reviewer_effort,
+            default_model=None,
+            title="fix(code-review-core): a sized change",
+            diff=diff,
+            omitted={},
+        )
+        with mock.patch.object(review_reviewer_setup, "_route_condition", return_value=True):
+            lines = review_reviewer_setup._routing_lines(MANIFEST, list(diff), {}, routing)
+    return [line for line in lines if line.startswith(("ROUTE ", "NOTE "))]
+
+
+def sized_routes(effort: str) -> list[str]:
+    """The ROUTE lines expected for sized_change, every route at this effort."""
+    return [
+        f"ROUTE skill-scripts files=1 effort={effort}",
+        f"ROUTE trust-boundary files=1 effort={effort}",
+        f"ROUTE documentation files=1 effort={effort}",
+        f"ROUTE documentation-drift files=1 effort={effort}",
+        f"ROUTE untested-changes files=1 effort={effort}",
+        f"ROUTE sibling-search files=1 effort={effort}",
+        f"ROUTE sibling-spellings files=1 effort={effort}",
+        f"ROUTE workflow-token files=2 effort={effort}",
+    ]
+
+
 class ManifestTests(unittest.TestCase):
     def test_every_file_the_manifest_declares_is_in_the_repository(self) -> None:
         files = set(tracked_files())
         self.assertEqual([], [path for path in declared_reviewer_files(MANIFEST) if path not in files])
+
+    def test_no_route_is_held_to_a_source_read(self) -> None:
+        # The held trust-boundary, untested-changes, sibling-spellings, and sibling-search reviewers concluded from the
+        # diff and searches, so the hold failed the reviews that routed them; the report's No source read note shows
+        # such a reviewer without failing its review, so no route sets reads_source.
+        self.assertEqual([], [item["id"] for item in MANIFEST["specialists"] if "reads_source" in item])
+
+    def test_no_route_sets_an_effort_or_a_size_effort(self) -> None:
+        # Every route runs at the configuration's reviewer_effort whatever the change's size: no review record yet
+        # compares efforts, and this repository pins no subagent effort without such a comparison of real runs.
+        self.assertEqual(
+            {},
+            {
+                item["id"]: {key: item[key] for key in ("effort", "size_effort") if item.get(key) is not None}
+                for item in MANIFEST["specialists"]
+                if item.get("effort") is not None or item.get("size_effort") is not None
+            },
+        )
+
+    def test_validate_reviewer_routes_a_large_change_at_the_configured_effort_on_every_route(self) -> None:
+        # A fix adding two thousand lines to one script reaches every code route, each at reviewer_effort as given.
+        for configured in ("medium", "high"):
+            with self.subTest(reviewer_effort=configured):
+                self.assertEqual(sized_routes(configured), validated_routes(2000, configured))
 
     def test_the_upgrade_notes_route_reads_the_body_by_the_input_every_prompt_names_and_no_condition_decides_it(
         self,
@@ -870,6 +962,18 @@ def run_condition(script: Path, source: Path, diff: str, scratch: Path) -> tuple
     return finished.returncode, finished.stdout.decode("utf-8"), written
 
 
+def run_bash(*arguments: str) -> tuple[int, str, str]:
+    """The exit status, stdout, and stderr of the Bash validation requires, Git Bash on Windows, started as its own
+    process with `arguments`."""
+    bash = platform_support.find_bash()
+    if bash is None:
+        raise AssertionError(f"{platform_support.BASH_MISSING} Bash runs the evaluation fixtures' report script")
+    finished = subprocess.run(
+        [bash, *arguments], capture_output=True, text=True, encoding="utf-8", check=False, timeout=120
+    )
+    return finished.returncode, finished.stdout, finished.stderr
+
+
 def tree_diff(base: Path, head: Path) -> str:
     """A unified diff from one tree to the other, with git's file headers."""
     paths = sorted(
@@ -967,6 +1071,7 @@ class DocumentationDriftTests(unittest.TestCase):
         self.assertEqual(
             {
                 f"{SKILL}/scripts/conditions.py",
+                f"{SKILL_CORE}/agent_configuration.py",
                 f"{SKILL_CORE}/apple_double.py",
                 f"{SKILL_CORE}/atomic_file.py",
                 f"{SKILL_CORE}/bash_syntax.py",
@@ -1118,6 +1223,38 @@ class DocumentationDriftScenarioTests(unittest.TestCase):
             _, _, diff = self.scenario(name)
             self.assertIn("@@ -4,6 +4,10 @@", diff)
             self.assertNotIn('age=$(days_old "$path")', diff, "main is context, not part of the change")
+
+    def test_the_report_guard_refuses_only_a_report_that_is_gone_so_main_lists_every_other_entry(self) -> None:
+        # The clean control's change must leave a reviewer nothing to flag, or the control fails on its fixture. A
+        # guard that refused anything but a regular file ended the listing, under set -e, at a folder or a dangling
+        # link named like a report, where the base listed it, which a reviewer fairly flagged: so the guard refuses
+        # only what its MISSING names, a path that is not there.
+        head = SCENARIOS / "tested-change" / "head" / "tools" / "report_age.sh"
+        for name in ("untested-change", "deferred-test"):
+            with self.subTest(scenario=name):
+                self.assertEqual(
+                    head.read_bytes(),
+                    (SCENARIOS / name / "head" / "tools" / "report_age.sh").read_bytes(),
+                    "each scenario reviews the same change",
+                )
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "today.csv").write_bytes(b"")
+            (folder / "archive.csv").mkdir()
+            entries = ["archive.csv", "today.csv"]
+            if sys.platform != "win32":  # a symbolic link needs a privilege on Windows
+                (folder / "gone.csv").symlink_to(folder / "nowhere.csv")
+                entries.append("gone.csv")
+            code, out, err = run_bash("-c", 'source "$1"; main "$2"', "fixture", head.as_posix(), folder.as_posix())
+            self.assertEqual((0, ""), (code, err), out)
+            listed = [line.split(" ", 1) for line in out.splitlines()]
+            self.assertEqual(sorted(entries), sorted(Path(path).name for _, path in listed))
+            self.assertEqual([], [age for age, _ in listed if not age.isdigit()])
+            missing = f"{folder.as_posix()}/absent.csv"
+            self.assertEqual(
+                (2, "", f"MISSING {missing}\n"),
+                run_bash("-c", 'source "$1"; days_old "$2"', "fixture", head.as_posix(), missing),
+            )
 
     def test_the_tested_change_adds_the_suite_that_names_the_function_and_closes_the_route(self) -> None:
         directory, spec, diff = self.scenario("tested-change")
@@ -1667,21 +1804,35 @@ class SnapshotTests(unittest.TestCase):
     def test_a_changed_script_the_snapshot_excludes_opens_the_route_with_its_reason_and_the_rest_still_run(
         self,
     ) -> None:
-        self.commit({self.SCRIPT: "def days():\n    return 30\n", "tools/sweep.py": "def weeks():\n    return 4\n"})
-        head = self.commit(
-            {self.SCRIPT: "def days():\n    return 7\n", "tools/sweep.py": "def weeks():\n    return 2\n"}
-        )
-        source = self.snapshot(head, [self.SCRIPT, "tools/sweep.py"])
-        self.assertFalse((source / self.SCRIPT).exists(), "the snapshot leaves out every agent-instruction path")
+        # A Copilot skill's folder is agent configuration the snapshot leaves out whatever a file's suffix.
+        script = ".github/skills/demo/scripts/demo.py"
+        self.commit({script: "def days():\n    return 30\n", "tools/sweep.py": "def weeks():\n    return 4\n"})
+        head = self.commit({script: "def days():\n    return 7\n", "tools/sweep.py": "def weeks():\n    return 2\n"})
+        source = self.snapshot(head, [script, "tools/sweep.py"])
+        self.assertFalse((source / script).exists(), "the snapshot leaves out every agent-instruction path")
         diff = self.git.output(["diff", "HEAD~1", "HEAD"], directory=self.checkout)
         code, out, written = run_condition(self.reviewer / UNTESTED, source, diff, self.scratch)
         self.assertEqual((0, "UNTESTED 2 given=2\n"), (code, out))
         self.assertIn(
-            f"EXCLUDED {self.SCRIPT}: the snapshot leaves it out (agent-instruction), so no definition in it was "
+            f"EXCLUDED {script}: the snapshot leaves it out (agent-instruction), so no definition in it was "
             "read; review its hunks from the diff, hunks @@ -1,2 +1,2 @@\n@@ -1,2 +1,2 @@\n def days():\n",
             written,
         )
         self.assertIn("UNTESTED tools/sweep.py:1 function weeks, added lines 2, ", written)
+
+    def test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them(self) -> None:
+        # A code file under .claude is held at a path naming no agent folder, the suite fetched up front as the route
+        # reads it, so the function its suite names is tested and the route closes; .claude itself is never written.
+        suite = ".claude/skills/demo/scripts/test_demo.py"
+        self.commit({self.SCRIPT: "def days():\n    return 30\n", suite: "import demo\n\nassert demo.days()\n"})
+        head = self.commit({self.SCRIPT: "def days():\n    return 7\n"})
+        source = self.snapshot(head, [self.SCRIPT])
+        self.assertFalse((source / ".claude").exists())
+        self.assertTrue((source / "source-snapshot-text" / "dot-claude" / "skills" / "demo" / "scripts").is_dir())
+        diff = self.git.output(["diff", "HEAD~1", "HEAD"], directory=self.checkout)
+        self.assertEqual(
+            (1, "UNTESTED 0 given=0\n", ""), run_condition(self.reviewer / UNTESTED, source, diff, self.scratch)
+        )
 
     def test_a_changed_script_the_snapshot_lacks_with_no_recorded_exclusion_still_fails_the_review(self) -> None:
         self.commit({"tools/sweep.py": "def weeks():\n    return 4\n"})
@@ -1737,6 +1888,8 @@ class RecommendedConfigurationTests(unittest.TestCase):
                 "tests/fixtures/*",
                 "tests/fixtures/audit-skill/**",
                 "tests/fixtures/captured-output/**",
+                "tests/fixtures/claude-imports/**",
+                "tests/fixtures/reader-outputs/**",
                 "tests/fixtures/runtime-canary/**",
                 "tests/fixtures/skill-evals/**",
             ],

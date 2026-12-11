@@ -21,7 +21,10 @@ analyzer recommendation covers the findings reviewers said one diagnostic analyz
 analyzer the repository already has but does not enforce (available), a rule in an established analyzer it does not
 use (known), or a pattern no rule covers yet (custom-candidate). Analyzer recommendations are ranked in that order,
 because enforcing a rule the repository already has is the cheapest way to stop a recurring finding. A finding with
-analyzer coverage belongs to its category recommendation and to its analyzer recommendation.
+analyzer coverage belongs to its category recommendation and to its analyzer recommendation. An available or known
+rule is one recommendation by its rule ID, whatever coverage and tool its findings named, shown under the cheapest
+coverage they gave and the tool most of those named, with its findings counted by coverage and tool; a custom-candidate
+is one by its tool and pattern.
 
 A finding is counted once across the reviews that carry it, by its ledger entry: a finding a review linked as a
 repeat counts with the finding it repeats, from the earliest review in range that carries either.
@@ -62,7 +65,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -134,8 +137,11 @@ from typed_fields import FieldError
 # Version 8 adds next_recommendation_number, the first REC- number the report has never given, so a subject a
 # regeneration drops never has its ID given to another; an earlier report gains the number after every ID it holds.
 # Version 9 adds the report's signals; an earlier report has none until it is regenerated.
-SCHEMA_VERSION = 9
-READABLE_SCHEMA_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9}
+# Version 10 groups the analyzer recommendations of an `available` or `known` rule by its rule ID alone and adds
+# each analyzer recommendation's tools, its findings counted by coverage and tool; an earlier one counts all of its
+# findings under its own coverage and tool, and a regeneration folds the earlier recommendations of one rule into one.
+SCHEMA_VERSION = 10
+READABLE_SCHEMA_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 UNKNOWN_MODEL = "unknown"
 # The reads outside the checkout whose guidance review_guidance reads through a tree reader, each with why: none reads a
 # file of a repository the skill examines. The code-review pipeline's own store, never a checkout under review, is read
@@ -144,6 +150,11 @@ UNKNOWN_MODEL = "unknown"
 # flag store (CODE_REVIEW_FLAGS, else its file in the home's code-review folder, whatever the configuration says). The
 # tree reader is bound to a checkout's guidance, which none of them lies in.
 TREE_READ_ALLOWED = {
+    "named_scope": (
+        "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
+        "places it: the pipeline's own store",
+        ("main",),
+    ),
     "working_scope": (
         "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
         "places it: the pipeline's own store",
@@ -169,7 +180,7 @@ TREE_READ_ALLOWED = {
     "report_from_config": (
         "reads the code-review configuration the user names with --config, else where CODE_REVIEW_CONFIG or the home "
         "places it, and the flag store where CODE_REVIEW_FLAGS or the home places it: the pipeline's own store",
-        ("main",),
+        ("_run_report",),
     ),
     "_open_flags": (
         "reads the flag store where CODE_REVIEW_FLAGS places it, else in the home's code-review folder, for the flags "
@@ -307,15 +318,65 @@ def current_repository(config: dict[str, Any], services: Services) -> str | None
     return max(matches)[1] if matches else None
 
 
+def report_set_name(
+    config: dict[str, Any], *, repositories: list[str] | None, repository_set: str | None
+) -> tuple[str, list[str]]:
+    """The name of the folder a report of this scope is written under, and the repositories it covers, resolved and
+    refused as `report` resolves and refuses them. An explicit repository list is summarized under a stable digest of
+    the list, so it never shares a set's directory and decision history."""
+    selected = resolve_repositories(
+        config, explicit=repositories, repository_set=repository_set, operation="review-insights"
+    )
+    name = (
+        "repositories-" + hashlib.sha256(",".join(sorted(selected)).encode("utf-8")).hexdigest()[:12]
+        if repositories is not None
+        else selected_repository_set(config, repository_set=repository_set, operation="review-insights")
+    )
+    return name, selected
+
+
+def report_set_root(summary_root: Path, repository_set: str) -> Path:
+    """The folder under `summary_root` the set's reports are written in, one per period."""
+    if not SET_NAME.fullmatch(repository_set):
+        raise InsightError("Repository-set name is invalid")
+    return outside_skill_directories(summary_root) / repository_set
+
+
+def period_lines(config: dict[str, Any], repository_set: str, choice: str) -> list[str]:
+    """`LAST_PERIOD <choice> <start> <end>`, the latest period the set has a report for, and `NEXT_START <choice>
+    <date>`, the day after it where there is one; or `NO_PERIOD <choice>` when it has none."""
+    found = synthesis_stage.latest(
+        synthesis_stage.recorded_periods(report_set_root(Path(config["summary_root"]), repository_set))
+    )
+    if found is None:
+        return [f"NO_PERIOD {choice}"]
+    lines = [f"LAST_PERIOD {choice} {found.start.isoformat()} {found.end.isoformat()}"]
+    if found.end < date.max:
+        lines.append(f"NEXT_START {choice} {(found.end + timedelta(days=1)).isoformat()}")
+    return lines
+
+
+def named_scope(config_path: Path | None, *, repositories: list[str] | None, repository_set: str | None) -> list[str]:
+    """`scope` given the scope a report will name: only that scope's period lines, as the choice `named`."""
+    config = load_config(config_path)
+    name, _ = report_set_name(config, repositories=repositories, repository_set=repository_set)
+    return period_lines(config, name, "named")
+
+
 def working_scope(config_path: Path | None, services: Services) -> list[str]:
     """`scope`: the repository the working directory suggests, and the set a report uses when none is named, each
-    followed by a `SCOPE_ARGUMENTS` line with the `report` arguments that choose it. A repository identity and a set
-    name hold no character a shell expands, so each passes as printed."""
+    followed by a `SCOPE_ARGUMENTS` line with the `report` arguments that choose it and the lines of `period_lines`
+    for the folder that report is written under. A repository identity and a set name hold no character a shell
+    expands, so each passes as printed."""
     config = load_config(config_path)
     name = selected_repository_set(config, repository_set=None, operation="review-insights")
     members = resolve_repositories(config, explicit=None, repository_set=None, operation="review-insights")
     current = current_repository(config, services)
-    default = [f"DEFAULT_SET {name} {','.join(members)}", f'SCOPE_ARGUMENTS default --repository-set "{name}"']
+    default = [
+        f"DEFAULT_SET {name} {','.join(members)}",
+        f'SCOPE_ARGUMENTS default --repository-set "{name}"',
+        *period_lines(config, name, "default"),
+    ]
     if current is None:
         return ["NO_CURRENT_REPOSITORY", *default]
     # A set of just this repository keeps its reports, and their decisions, where that set's reports already are;
@@ -326,9 +387,15 @@ def working_scope(config_path: Path | None, services: Services) -> list[str]:
         if [item.lower() for item in repositories] == [current.lower()]
     )
     chosen = f'--repository-set "{alone[0][1]}"' if alone else f'--repository "{current}"'
+    folder, _ = (
+        report_set_name(config, repositories=None, repository_set=alone[0][1])
+        if alone
+        else report_set_name(config, repositories=[current], repository_set=None)
+    )
     return [
         f"CURRENT_REPOSITORY {current} set={alone[0][1] if alone else 'none'}",
         f"SCOPE_ARGUMENTS current {chosen}",
+        *period_lines(config, folder, "current"),
         *default,
     ]
 
@@ -475,13 +542,55 @@ def reviewer_breakdown(
 
 
 def subject_key(item: dict[str, Any]) -> tuple[str, ...]:
-    """What a recommendation is about, so a regenerated report keeps its ID, decision, and history. Analyzer names
-    are matched without regard to case, as reviewers are."""
+    """What a recommendation is about, so a regenerated report keeps its ID, decision, and history. An `available` or
+    `known` analyzer rule is its rule ID alone, whatever coverage or tool its findings named, so one rule is one
+    decision; a custom-candidate is its tool and pattern, since the pattern is a name a reviewer gave it, not a rule
+    ID, and the same name under two tools is two proposals. Analyzer names are matched without regard to case, as
+    reviewers are."""
     if item.get("kind", "category") == "category":
         return ("category", item["category"])
     if item["kind"] == "synthesized":
         return ("synthesized", item["title"].casefold())
-    return ("analyzer", item["coverage"], item["tool"].casefold(), item["rule"].casefold())
+    if item["coverage"] == "custom-candidate":
+        return ("analyzer", "custom-candidate", item["tool"].casefold(), item["rule"].casefold())
+    return ("analyzer", "rule", item["rule"].casefold())
+
+
+def printed_subject(item: dict[str, Any]) -> tuple[str, ...]:
+    """A recommendation's subject as its lines name it, which a decision must name: an analyzer recommendation's
+    coverage, tool, and rule, though its rule alone is what it is about (see subject_key), so a regeneration that moved
+    the tool or coverage it is shown under asks for the report again."""
+    if item.get("kind") == "analyzer":
+        return ("analyzer", item["coverage"], item["tool"].casefold(), item["rule"].casefold())
+    return subject_key(item)
+
+
+def carried(items: Iterable[dict[str, Any]]) -> dict[tuple[str, ...], dict[str, Any]]:
+    """An earlier report's recommendations by subject, for a regeneration to carry. Recommendations that are now one
+    subject, as a report written before rules were grouped holds one rule under several tools, are folded into one:
+    the lowest ID, the decision they all had or else `deferred`, so it is asked again, and every decision either
+    recorded, oldest first. An ID folded away is never given again (see next_rec_number)."""
+    subjects: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    for item in items:
+        subjects.setdefault(subject_key(item), []).append(item)
+    folded = {}
+    for key, group in subjects.items():
+        if len(group) == 1:
+            folded[key] = group[0]
+            continue
+        numbers = [_rec_number(item) for item in group]
+        first = group[numbers.index(min(numbers, key=lambda number: (number is None, number or 0)))]
+        decisions = {item["decision"] for item in group}
+        # Every decision time is the UTC clock's isoformat, so its text sorts as its time does.
+        history = sorted(
+            (entry for item in group for entry in item["decision_history"]), key=lambda entry: entry["decided_at"]
+        )
+        folded[key] = {
+            **first,
+            "decision": decisions.pop() if len(decisions) == 1 else "deferred",
+            "decision_history": history,
+        }
+    return folded
 
 
 def describe(item: dict[str, Any]) -> str:
@@ -532,12 +641,52 @@ def _evidence(record: ReviewRecord, finding: Finding) -> dict[str, Any]:
     }
 
 
+def _rec_number(item: dict[str, Any]) -> int | None:
+    """A recommendation's `REC-` number, or None for an ID of another form."""
+    refused = InsightError(f"a recommendation ID's number is not at most {whole_number.DIGIT_LIMIT} ASCII digits")
+    match = REC_ID.fullmatch(str(item.get("id", "")))
+    return whole_number.read(match.group(1), refused) if match else None
+
+
 def next_rec_number(items: Iterable[dict[str, Any]]) -> int:
     """The first `REC-` number after every one these recommendations use, so no ID is ever given twice."""
-    refused = InsightError(f"a recommendation ID's number is not at most {whole_number.DIGIT_LIMIT} ASCII digits")
-    found = (REC_ID.fullmatch(str(item.get("id", ""))) for item in items)
-    used = [whole_number.read(match.group(1), refused) for match in found if match]
+    used = [number for number in map(_rec_number, items) if number is not None]
     return max(used, default=0) + 1
+
+
+@dataclass
+class AnalyzerTools:
+    """The coverages and tools one analyzer rule's findings named, each by its first spelling in review order with how
+    many findings named it, and the rule by its first spelling, so a report reads the same when regenerated."""
+
+    rule: str
+    # Each coverage and casefolded tool's spelling, how many findings named it, and its place in review order.
+    counts: dict[tuple[str, str], tuple[str, int, int]] = field(default_factory=dict)
+
+    def add(self, analyzer: Analyzer) -> None:
+        key = (analyzer["coverage"], analyzer["tool"].casefold())
+        spelling, count, place = self.counts.get(key, (analyzer["tool"], 0, len(self.counts)))
+        self.counts[key] = (spelling, count + 1, place)
+
+    def headline(self) -> tuple[str, str]:
+        """The coverage and tool the recommendation is shown under: the cheapest coverage any finding gave, since one
+        said the repository already has the rule, and the tool most of those findings named, ties to the first named.
+        """
+        coverage = min((key[0] for key in self.counts), key=ANALYZER_COVERAGES.index)
+        spelling, _, _ = min(
+            (value for key, value in self.counts.items() if key[0] == coverage), key=lambda value: (-value[1], value[2])
+        )
+        return coverage, spelling
+
+    def rows(self) -> list[dict[str, Any]]:
+        """Its findings counted by coverage and tool: cheapest coverage first, then most findings, then by tool."""
+        ordered = sorted(
+            self.counts.items(), key=lambda item: (ANALYZER_COVERAGES.index(item[0][0]), -item[1][1], item[0][1])
+        )
+        return [
+            {"coverage": coverage, "tool": spelling, "findings": count}
+            for (coverage, _), (spelling, count, _) in ordered
+        ]
 
 
 def counted_pairs(records: list[tuple[Path, ReviewRecord]], ledgers: Ledgers) -> list[Pair]:
@@ -570,17 +719,16 @@ def analyze(
     category_counts: Counter[str] = Counter()
     severity_counts: Counter[str] = Counter()
     groups: dict[tuple[str, ...], list[Pair]] = {}
-    spellings: dict[tuple[str, ...], Analyzer] = {}
+    rules: dict[tuple[str, ...], AnalyzerTools] = {}
     for record, finding, entry in counted_pairs(records, ledgers):
         category_counts[finding["category"]] += 1
         severity_counts[finding["severity"]] += 1
         groups.setdefault(("category", finding["category"]), []).append((record, finding, entry))
         analyzer = finding.get("analyzer")
         if analyzer is not None and valid_analyzer(analyzer):
-            # The first spelling in review order names the rule, so a report reads the same when regenerated.
             key = subject_key({"kind": "analyzer", **analyzer})
             groups.setdefault(key, []).append((record, finding, entry))
-            spellings.setdefault(key, analyzer)
+            rules.setdefault(key, AnalyzerTools(analyzer["rule"])).add(analyzer)
     linked = flags_by_entry(flags or [], ledgers)
     flagged = set(linked)
     earlier = previous or {}
@@ -592,7 +740,12 @@ def analyze(
     )
     analyzers = sorted(
         (key for key in groups if key[0] == "analyzer"),
-        key=lambda key: (ANALYZER_COVERAGES.index(key[1]), -len(groups[key]), key[2], key[3]),
+        key=lambda key: (
+            ANALYZER_COVERAGES.index(rules[key].headline()[0]),
+            -len(groups[key]),
+            rules[key].rule.casefold(),
+            rules[key].headline()[1].casefold(),
+        ),
     )
     recommendations = []
     for key in [*categories, *analyzers]:
@@ -622,20 +775,20 @@ def analyze(
                 }
             )
             continue
-        spelling = spellings[key]
+        tools = rules[key]
+        coverage, tool = tools.headline()
         repositories = sorted({record["repository"].lower() for record, _, _ in pairs})
         recommendations.append(
             {
                 "id": identifier,
                 "kind": "analyzer",
-                "coverage": spelling["coverage"],
-                "tool": spelling["tool"],
-                "rule": spelling["rule"],
+                "coverage": coverage,
+                "tool": tool,
+                "rule": tools.rule,
                 "repositories": repositories,
-                "recommendation": _analyzer_recommendation(
-                    spelling["coverage"], spelling["tool"], spelling["rule"], repositories
-                ),
+                "recommendation": _analyzer_recommendation(coverage, tool, tools.rule, repositories),
                 **common,
+                "tools": tools.rows(),
                 "evidence": [_evidence(record, finding) for record, finding, _ in pairs],
             }
         )
@@ -664,6 +817,10 @@ def _render_recommendation(item: dict[str, Any], heading: str, report: dict[str,
     lines = [f"### {item['id']} — {heading}", "", f"Finding count: {item['finding_count']}"]
     if item["kind"] == "analyzer":
         lines.append(f"Repositories: {', '.join(item['repositories'])}")
+        tools = "; ".join(
+            f"{markdown_line(row['tool'])} ({row['coverage']}, {row['findings']})" for row in item["tools"]
+        )
+        lines.append(f"Tools: {tools}")
     lines.extend([f"Decision: {item['decision']}", f"Linked flags: {', '.join(item['linked_flags']) or 'none'}", ""])
     # A recorded synthesis's topics replace the generic sentence of a category recommendation.
     entry = synthesis_stage.category_entry(report, item["category"]) if item["kind"] == "category" else None
@@ -864,6 +1021,37 @@ def _upgrade_recommendation(item: Any, version: int, path: Path) -> None:
             if isinstance(row, dict):
                 row.update({outcome: row.get(outcome) for outcome in OUTCOMES})
     _validate_reviewers(item.get("reviewers"), item["id"])
+    if item["kind"] == "analyzer":
+        if version < 10:
+            item.setdefault("tools", [{"coverage": item["coverage"], "tool": item["tool"], "findings": count}])
+        _validate_tools(item)
+
+
+def _validate_tools(item: dict[str, Any]) -> None:
+    """An analyzer recommendation's tools: its findings counted by coverage and tool, each counted once, none empty,
+    together all of its findings, and among them the coverage and tool it is shown under."""
+    rows: Any = item.get("tools")
+    valid = (
+        isinstance(rows, list)
+        and bool(rows)
+        and all(
+            isinstance(row, dict)
+            and set(row) == {"coverage", "tool", "findings"}
+            and valid_analyzer({"coverage": row["coverage"], "tool": row["tool"], "rule": item["rule"]})
+            and type(row["findings"]) is int
+            and row["findings"] >= 1
+            for row in rows
+        )
+    )
+    if valid:
+        keys = [(row["coverage"], row["tool"].casefold()) for row in rows]
+        valid = (
+            len(set(keys)) == len(keys)
+            and sum(row["findings"] for row in rows) == item["finding_count"]
+            and (item["coverage"], item["tool"].casefold()) in keys
+        )
+    if not valid:
+        raise InsightError(f"{item['id']}.tools must be its findings counted by coverage and tool")
 
 
 def _validate_header(report: dict[str, Any], path: Path) -> None:
@@ -1040,15 +1228,16 @@ def create_report(
     checkouts: dict[str, Path] | None = None,
     services: Services | None = None,
     notices: list[str] | None = None,
+    synthesis_notices: list[str] | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
     """Write insights for the range and the input of its synthesis. Regenerating keeps each subject's decision and
     decision history, and a recorded synthesis while its input is unchanged; a changed input supersedes it.
-    `checkouts` gives each repository's checkout, lowercase, from which its guidance text is read; `notices` gains a
-    fact line for each guidance file whose working-tree copy could not be read."""
+    `checkouts` gives each repository's checkout, lowercase, from which its guidance text is read; `notices` gains the
+    `GAP` line of `period_gap`, then a fact line for each guidance file whose working-tree copy could not be read; and
+    `synthesis_notices` the `NO_PREVIOUS_PERIOD` line of `no_previous_period` when the synthesis is staged without an
+    earlier period to compare."""
     services = services or Services()
-    if not SET_NAME.fullmatch(repository_set):
-        raise InsightError("Repository-set name is invalid")
-    set_root = outside_skill_directories(summary_root) / repository_set
+    set_root = report_set_root(summary_root, repository_set)
     json_path = set_root / f"{start.isoformat()}--{end.isoformat()}" / "insights.json"
     pairs = RecordPairs()
     records = collect_records(archive_root, repositories, start, end, pairs)
@@ -1058,7 +1247,7 @@ def create_report(
     with services.report_lock(json_path):
         # A report it cannot stat fails here, never read as no report and its decisions written over.
         earlier = load_report(json_path) if file_presence.is_present(json_path) else None
-        previous = {subject_key(item): item for item in earlier["recommendations"]} if earlier else {}
+        previous = carried(earlier["recommendations"]) if earlier else {}
         # A superseded recommendation keeps its ID, so no later subject is given it.
         prior_synthesis = earlier["synthesis"] if earlier else None
         for run in prior_synthesis["superseded"] if prior_synthesis else []:
@@ -1083,11 +1272,13 @@ def create_report(
                 for path, record in records
             ],
         }
+        periods = synthesis_stage.recorded_periods(set_root)
         guidance = review_guidance.read_guidance(
             report["repositories"], pairs.validated, checkouts or {}, services.guidance_reader
         )
         budget = review_guidance.CANDIDATE_BUDGET
         if notices is not None:
+            notices += period_gap(periods, start)
             notices += guidance.unreadable
             notices += [f"GUIDANCE_SEARCH_STOPPED {repository} pairs={budget}" for repository in guidance.stopped]
         analyzed = synthesis_stage.Analyzed(
@@ -1118,14 +1309,42 @@ def create_report(
             analyzed,
             flags=flags or [],
             guidance=guidance,
-            previous=synthesis_stage.previous_period(set_root, start, load_report),
+            previous=(previous_report := synthesis_stage.previous_period(set_root, start, load_report)),
             script=SCRIPT,
         )
         _carry_synthesis(report, staged.synthesis, earlier)
+        if synthesis_notices is not None and previous_report is None and report["synthesis"]["status"] == "pending":
+            synthesis_notices.append(no_previous_period(periods, start))
         markdown_path = write_report(json_path, report, staged)
         if prior_synthesis is not None and prior_synthesis["status"] == "pending":
             synthesis_stage.remove_run(prior_synthesis)  # the fresh synthesis has a run of its own
         return json_path, markdown_path, report
+
+
+def period_gap(periods: list[synthesis_stage.Period], start: date) -> list[str]:
+    """`GAP <first> <last>`: the days just before `start` that no recorded period covers, back to the latest day one
+    does, where any period starting before `start` covers its days, an overlapping one included. A set with no period
+    starting before `start` has covered no day, so it has no gap."""
+    covered = [period.end for period in periods if period.start < start]
+    if not covered:
+        return []
+    day_before = start - timedelta(days=1)
+    last_covered = min(max(covered), day_before)
+    if last_covered == day_before:
+        return []
+    return [f"GAP {(last_covered + timedelta(days=1)).isoformat()} {day_before.isoformat()}"]
+
+
+def no_previous_period(periods: list[synthesis_stage.Period], start: date) -> str:
+    """`NO_PREVIOUS_PERIOD <reason>`, why a synthesis is staged with no earlier period to compare: none ends before
+    `start`, or the latest that does ends more than `ADJACENT_DAYS` before it."""
+    found = synthesis_stage.latest([period for period in periods if period.end < start])
+    if found is None:
+        return "NO_PREVIOUS_PERIOD no earlier period is recorded"
+    return (
+        f"NO_PREVIOUS_PERIOD the latest earlier period ends {found.end.isoformat()}, more than "
+        f"{synthesis_stage.ADJACENT_DAYS} days before {start.isoformat()}"
+    )
 
 
 def _carry_synthesis(report: dict[str, Any], fresh: dict[str, Any], earlier: dict[str, Any] | None) -> None:
@@ -1156,19 +1375,11 @@ def report_from_config(
     config_path: Path | None = None,
     services: Services | None = None,
     notices: list[str] | None = None,
+    synthesis_notices: list[str] | None = None,
 ) -> tuple[Path, Path, dict[str, Any]]:
     services = services or Services()
     config = load_config(config_path)
-    selected = resolve_repositories(
-        config, explicit=repositories, repository_set=repository_set, operation="review-insights"
-    )
-    # An explicit repository list is summarized under a stable digest of the list, so it never shares a set's
-    # directory and decision history.
-    name = (
-        "repositories-" + hashlib.sha256(",".join(sorted(selected)).encode("utf-8")).hexdigest()[:12]
-        if repositories is not None
-        else selected_repository_set(config, repository_set=repository_set, operation="review-insights")
-    )
+    name, selected = report_set_name(config, repositories=repositories, repository_set=repository_set)
     return create_report(
         archive_root=Path(config["archive_root"]),
         summary_root=Path(config["summary_root"]),
@@ -1184,6 +1395,7 @@ def report_from_config(
         },
         services=services,
         notices=notices,
+        synthesis_notices=synthesis_notices,
     )
 
 
@@ -1199,7 +1411,12 @@ def synthesize(
     recommendations it adds. A result is refused, and the report left unchanged, unless the report's synthesis is
     still pending, it is the result file the report named, its input is still what the report sealed, and it passes
     every check. A `guarded` result, one a Claude Code subagent wrote, is recorded only once the reviewer guard claimed
-    its role; the self-check, `check`, is the agent's own and leaves that to recording."""
+    the synthesis run's current attempt; the self-check, `check`, is the agent's own and leaves that to recording.
+    Recording a guarded result spends that attempt before it reads the result, so every refusal from there on, a
+    result that is not there, not JSON, past the size bound, or with problems, a read the file system refused, or a
+    report it cannot write, leaves the rerun SKILL.md starts of the same prompt to claim the next attempt as a fresh
+    agent. A refusal before the spend, such as a wrong result path or a spend it cannot write, keeps the claim for the
+    next record."""
     services = services or Services()
     # The self-check writes nothing, so a report it could not replace is left for recording to refuse.
     with _existing_report_lock(report_path, services, writes=not check):
@@ -1213,14 +1430,24 @@ def synthesize(
             raise InsightError(f"The synthesis result must be {synthesis['result']}")
         try:
             context = synthesis_stage.load_context(synthesis)
+        except PersistenceError as exc:
+            raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
+        if guarded and not check:
+            # The attempt the guard claimed is judged once: spent before the result is read, so a refusal from here on,
+            # whatever its cause, leaves a rerun to claim the next attempt as a fresh agent.
+            reason = synthesis_stage.unclaimed(synthesis)
+            if reason is not None:
+                raise InsightError(reason)
+            try:
+                synthesis_stage.spend_claim(synthesis)
+            except synthesis_stage.ClaimError as exc:
+                raise InsightError(f"Cannot record the synthesis: {exc}") from exc
+        try:
             result = synthesis_stage.check_result(read_json(result_path), context, synthesis["input_sha256"])
         except PersistenceError as exc:
             raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
         if check:
             return []
-        reason = synthesis_stage.unclaimed(synthesis) if guarded else None
-        if reason is not None:
-            raise InsightError(reason)
         first = report["next_recommendation_number"]
         added = [
             synthesis_stage.recorded_recommendation(item, f"REC-{number:03d}")
@@ -1242,6 +1469,12 @@ def synthesize(
         write_report(report_path, report)
         synthesis_stage.remove_run(synthesis)
         return added
+
+
+def _print_notes(error: BaseException) -> None:
+    """Print each note a refusal carries as a FAILED line of its own, after the refusal's."""
+    for note in getattr(error, "__notes__", ()):
+        print(single_line(f"FAILED {note}"))
 
 
 def _existing_report_lock(
@@ -1299,7 +1532,7 @@ def decide(
             raise InsightError(f"Unknown recommendation: {recommendation_id}")
         item = matching[0]
         shown_kind, shown, wanted = _shown_subject(category, analyzer, synthesized)
-        if _as_printed(subject_key(item)) != _as_printed(wanted):
+        if _as_printed(printed_subject(item)) != _as_printed(wanted):
             raise InsightError(
                 f"{recommendation_id} is now {item['kind']} {describe(item)!r}, not {shown_kind} {shown!r}; run "
                 "report again and confirm the decision with the user"
@@ -1493,24 +1726,27 @@ def decide_arguments(item: dict[str, Any]) -> str:
 def _shown_subject(
     category: str | None, analyzer: tuple[str, str, str] | None, synthesized: str | None
 ) -> tuple[str, str, tuple[str, ...]]:
-    """The subject the user was shown: its kind, how to name it, and its subject key."""
+    """The subject the user was shown: its kind, how to name it, and its key as printed_subject gives it."""
     if category is not None:
         return "category", category, ("category", category)
     if analyzer is not None:
         coverage, tool, rule = analyzer
-        key = subject_key({"kind": "analyzer", "coverage": coverage, "tool": tool, "rule": rule})
+        key = printed_subject({"kind": "analyzer", "coverage": coverage, "tool": tool, "rule": rule})
         return "analyzer", f"{coverage} {tool} {rule}", key
     if synthesized is not None:
         return "synthesized", synthesized, subject_key({"kind": "synthesized", "title": synthesized})
     raise InsightError("Name exactly one subject: a category, an analyzer, or a synthesized title")
 
 
-def _print_synthesis(report: dict[str, Any]) -> None:
+def _print_synthesis(report: dict[str, Any], notices: Iterable[str] = ()) -> None:
+    """The synthesis state; `notices` are the lines that precede the prompt of a pending synthesis."""
     synthesis = report["synthesis"]
     if synthesis is None or synthesis["status"] == "skipped":
         print("SYNTHESIS skipped")
         return
     if synthesis["status"] == "pending":
+        for notice in notices:
+            print(single_line(notice))
         print(single_line(f"SYNTHESIS_PROMPT {synthesis['prompt']}"))
         print(single_line(f"SYNTHESIS_RESULT {synthesis['result']}"))
         return
@@ -1563,8 +1799,8 @@ def _print_custom_candidates(report: dict[str, Any]) -> None:
     print(single_line(f'DECIDE_CUSTOM --rules "{rules}" --flags "{flags}"'))
 
 
-def _print_report(report: dict[str, Any]) -> None:
-    _print_synthesis(report)
+def _print_report(report: dict[str, Any], synthesis_notices: Iterable[str] = ()) -> None:
+    _print_synthesis(report, synthesis_notices)
     for item in report["recommendations"]:
         flags = ",".join(item["linked_flags"]) or "none"
         if item["kind"] == "synthesized" or item.get("coverage") == "custom-candidate":
@@ -1589,6 +1825,14 @@ def _print_report(report: dict[str, Any]) -> None:
                     f"decision={item['decision']} flags={flags}"
                 )
             )
+            # A rule its findings named under one coverage and tool is all said by its ANALYZER line.
+            for row in item["tools"] if len(item["tools"]) > 1 else []:
+                print(
+                    single_line(
+                        f"ANALYZER_TOOL {item['id']} coverage={row['coverage']} "
+                        f"tool={synthesis_stage.screened(row['tool'])} findings={row['findings']}"
+                    )
+                )
         for row in item["reviewers"]:
             print(
                 single_line(
@@ -1617,6 +1861,27 @@ def _run_decide_custom(args: argparse.Namespace, services: Services | None) -> i
     return 0
 
 
+def _run_report(args: argparse.Namespace, services: Services | None) -> int:
+    notices: list[str] = []
+    synthesis_notices: list[str] = []
+    json_path, markdown_path, report = report_from_config(
+        start=args.start,
+        end=args.end,
+        repositories=args.repositories,
+        repository_set=args.repository_set,
+        config_path=args.config,
+        services=services,
+        notices=notices,
+        synthesis_notices=synthesis_notices,
+    )
+    print(single_line(f"REPORT {json_path}"))
+    print(single_line(f"MARKDOWN {markdown_path}"))
+    for fact in [*notices, *review_signals.facts(report["signals"])]:
+        print(single_line(fact))
+    _print_report(report, synthesis_notices)
+    return 0
+
+
 def _run_synthesize(args: argparse.Namespace, services: Services | None) -> int:
     """`synthesize`: a refused result prints each problem, so the agent can fix them all before checking again.
     Recording names the runtime the session runs in: on Claude Code a result a subagent wrote, not one the session
@@ -1630,6 +1895,7 @@ def _run_synthesize(args: argparse.Namespace, services: Services | None) -> int:
         for problem in exc.problems[: synthesis_stage.PROBLEMS_SHOWN]:
             print(f"PROBLEM {flat_text(problem)}")
         print(single_line(f"FAILED {exc}"))
+        _print_notes(exc)
         return 1
     if args.check:
         print(single_line(f"VALID {args.result}"))
@@ -1678,7 +1944,10 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, help="defaults to CODE_REVIEW_CONFIG or the standard config path")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("scope")
+    scope_parser = commands.add_parser("scope")
+    named = scope_parser.add_mutually_exclusive_group()
+    named.add_argument("--repository", action="append", dest="repositories", help="the report's own --repository")
+    named.add_argument("--repository-set", help="the report's own --repository-set")
     report_parser = commands.add_parser("report")
     report_parser.add_argument("--start", required=True, type=parse_date, help="inclusive ISO date")
     report_parser.add_argument("--end", required=True, type=parse_date, help="inclusive ISO date")
@@ -1712,28 +1981,18 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     args = parser.parse_args(bound_values(sys.argv[1:] if arguments is None else arguments))
     try:
         if args.command == "report":
-            notices: list[str] = []
-            json_path, markdown_path, report = report_from_config(
-                start=args.start,
-                end=args.end,
-                repositories=args.repositories,
-                repository_set=args.repository_set,
-                config_path=args.config,
-                services=services,
-                notices=notices,
-            )
-            print(single_line(f"REPORT {json_path}"))
-            print(single_line(f"MARKDOWN {markdown_path}"))
-            for fact in [*notices, *review_signals.facts(report["signals"])]:
-                print(single_line(fact))
-            _print_report(report)
-            return 0
+            return _run_report(args, services)
         if args.command == "synthesize":
             return _run_synthesize(args, services)
         if args.command == "decide-custom":
             return _run_decide_custom(args, services)
         if args.command == "scope":
-            print("\n".join(single_line(line) for line in working_scope(args.config, services or Services())))
+            lines = (
+                named_scope(args.config, repositories=args.repositories, repository_set=args.repository_set)
+                if args.repositories is not None or args.repository_set is not None
+                else working_scope(args.config, services or Services())
+            )
+            print("\n".join(single_line(line) for line in lines))
             return 0
         shown_flags = [] if args.flags == "none" else [flag for flag in args.flags.split(",") if flag]
         resolved, skipped = decide(
@@ -1755,6 +2014,7 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
         return 0
     except EXPECTED_ERRORS as exc:
         print(single_line(f"FAILED {exc}"))
+        _print_notes(exc)
         return 1
 
 

@@ -37,8 +37,9 @@ from harness import DEPLOY_COMMAND, REPOSITORY_ROOT, SOURCE_ID, DeployerTestCase
 from pdf_tool import MINIMUMS, PdfIdentity, PdfToolRefused, parse_banner
 
 from deployer import platform_support, tools
-from deployer.check import _tool_line
+from deployer.check import CHECK_ACTIONS, _tool_line
 from deployer.errors import DeployError
+from deployer.report import ReportLine, print_report
 
 XPDF_4_06 = "pdftotext version 4.06\nCopyright 1996-2025 Glyph & Cog, LLC\n"
 XPDF_4_00 = "pdftotext version 4.00\nCopyright 1996-2017 Glyph & Cog, LLC\n"
@@ -84,6 +85,10 @@ def prompt_input(mode: str) -> str:
 
 
 GIT_VERSION = "git version 2.54.0.windows.1\n"
+# The machine every check runs on unless a test gives another: a native 64-bit Python on x64 Windows, a tested
+# platform, so no test reads the facts of the machine it runs on.
+TESTED_WINDOWS = platform_support.MachineFacts("win32", "10.0.26100", "x86_64", "x86_64", 64, False)
+TESTED_LINE = "Platform Windows build 10.0.26100, x86_64, 64-bit Python (a tested platform)"
 COMMIT = "71ad8150c0ffee5eed0123456789abcdef012345"
 
 
@@ -113,6 +118,8 @@ class Machine:
         rev_parse_failure: str | None = None,
         describe_warning: str = "",
         located: dict[str, str] | None = None,
+        *,
+        facts: platform_support.MachineFacts = TESTED_WINDOWS,
     ) -> None:
         # describe is what git describe prints for the deployed commit, which the checkout holds; None makes git answer
         # that it holds no such commit. describe_failure is what git describe prints when it fails instead, and
@@ -123,6 +130,8 @@ class Machine:
         # Codex's sandbox probe prints. statuses is the exit status of each named tool's version probe, 0 if unnamed.
         # located maps each program a test installs to what its version probe prints; Copilot CLI is then looked up
         # by ejryan89-skill-core's real locator on the test's PATH rather than at its INSTALLED path.
+        # facts is what platform_support.machine_facts reads of the machine.
+        self.facts = facts
         self.located = dict(located or {})
         self.settings = settings
         self.python_command = python_command
@@ -174,6 +183,7 @@ class Machine:
         )
         stack.enter_context(mock.patch("deployer.tools.python_version", return_value=self.python))
         stack.enter_context(mock.patch("deployer.tools.probe_pdftotext", side_effect=self.probe_pdftotext))
+        stack.enter_context(mock.patch("deployer.platform_support.machine_facts", return_value=self.facts))
         return stack
 
     def find_executables(self, name: str) -> list[str]:
@@ -252,10 +262,11 @@ class CheckCommandTests(DeployerTestCase):
             "\n"
             "=== CHECK ===\n"
             "\n"
-            "FOUND (7):\n"
+            "FOUND (8):\n"
             f"{before}"
             "  Git 2.54.0 (used by every skill)\n"
             f"{after}"
+            f"  {TESTED_LINE}\n"
             "  PowerShell 7.6.6 (needed to deploy)\n"
             "  Python 3.12.1 (needed to deploy; 3.12.0 or newer)\n"
             "  ShellCheck 0.11.0 (needed to deploy)\n"
@@ -491,6 +502,7 @@ class CheckCommandTests(DeployerTestCase):
         guide = (REPOSITORY_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
         failing = "`check` exits 1 when a tool needed to deploy is missing, outdated, or unusable"
         passing = "and 0 otherwise, also when a tool only a skill uses is missing, outdated, or unusable"
+        untested = "or when the machine is outside the tested platforms"
         refused = DeployError("ERROR: no Bash beside git", "Put right what Git reports, then retry.")
         unusable = mock.patch("deployer.platform_support.find_bash", side_effect=refused)
         for clause, machine, patch, code in (
@@ -499,6 +511,7 @@ class CheckCommandTests(DeployerTestCase):
             (failing, Machine(), unusable, 1),
             (passing, Machine(), contextlib.nullcontext(), 0),
             (passing, Machine(missing=("gh",)), contextlib.nullcontext(), 0),
+            (untested, Machine(facts=EMULATED_WINDOWS), contextlib.nullcontext(), 0),
         ):
             with self.subTest(clause=clause, machine=machine), machine.patches(), patch:
                 self.assertIn(clause, guide)
@@ -1106,6 +1119,222 @@ class CheckCommandTests(DeployerTestCase):
         result = self.check(Machine(), "--help")
         self.assertEqual(0, result.code)
         self.assertIn("List the tools the deployer and the skills need, with their versions,\n", result.output)
+
+
+EMULATED_WINDOWS = platform_support.MachineFacts("win32", "10.0.26100", "arm64", "x86_64", 64, True)
+WINDOWS_TESTED = (
+    'Windows is tested natively on x86_64 with a 64-bit Python; see "Tested platforms" in docs/installation.md'
+)
+EMULATED_LINE = (
+    "Platform Windows build 10.0.26100, arm64, x86_64 64-bit Python under emulation (arm64 is untested; an emulated "
+    f"Python is untested; {WINDOWS_TESTED})"
+)
+
+
+class PlatformLineTests(DeployerTestCase):
+    """check's Platform line: the machine's facts, injected, against tools.TESTED_PLATFORMS. A machine outside it is
+    UNTESTED, which warns and changes no exit status."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.make_source_json()
+        self.make_skill("plain", "Plain")
+
+    def platform(self, facts: platform_support.MachineFacts) -> tuple[str, str]:
+        """The action and the text of the Platform line check prints for these facts, its exit status 0."""
+        with Machine(facts=facts).patches():
+            result = self.run_cli("check")
+        self.assertEqual(0, result.code, result.output)
+        groups = self.report_groups(result.output, "CHECK")
+        [found] = [
+            (action, " ".join(line.split()))
+            for action, lines in groups.items()
+            for line in lines
+            if line.startswith("Platform ")
+        ]
+        return found
+
+    def test_a_tested_windows_and_mac_are_called_tested_platforms(self) -> None:
+        mac = platform_support.MachineFacts("darwin", "15.2", "arm64", "arm64", 64, False)
+        for facts, text in (
+            (TESTED_WINDOWS, TESTED_LINE),
+            (mac, "Platform macOS 15.2, arm64, 64-bit Python (a tested platform)"),
+        ):
+            with self.subTest(platform=facts.platform):
+                self.assertEqual(("FOUND", text), self.platform(facts))
+
+    def test_linux_says_what_is_tested_and_that_it_shows_no_emulation_never_that_it_is_tested(self) -> None:
+        facts = platform_support.MachineFacts("linux", "6.8.0-1017-azure", "x86_64", "x86_64", 64, None)
+        self.assertEqual(
+            (
+                "FOUND",
+                "Platform Linux 6.8.0-1017-azure, x86_64, 64-bit Python (tested natively on x86_64 with a 64-bit "
+                "Python; Linux does not show whether a Python runs under emulation)",
+            ),
+            self.platform(facts),
+        )
+
+    def test_each_fact_outside_the_tested_platform_is_named(self) -> None:
+        mac = 'macOS is tested natively on arm64 with a 64-bit Python; see "Tested platforms" in docs/installation.md'
+        linux = (
+            'Linux is tested natively on x86_64 with a 64-bit Python; see "Tested platforms" in docs/installation.md'
+        )
+        for facts, text in (
+            (EMULATED_WINDOWS, EMULATED_LINE),
+            (
+                platform_support.MachineFacts("win32", "10.0.26100", "x86_64", "x86", 32, False),
+                "Platform Windows build 10.0.26100, x86_64, x86 32-bit Python (a 32-bit Python is untested; "
+                f"{WINDOWS_TESTED})",
+            ),
+            (
+                platform_support.MachineFacts("win32", "10.0.26100", "arm64", "x86", 32, True),
+                "Platform Windows build 10.0.26100, arm64, x86 32-bit Python under emulation (arm64 is untested; a "
+                f"32-bit Python is untested; an emulated Python is untested; {WINDOWS_TESTED})",
+            ),
+            (
+                platform_support.MachineFacts("darwin", "15.2", "arm64", "x86_64", 64, True),
+                "Platform macOS 15.2, arm64, x86_64 64-bit Python under emulation (an emulated Python is untested; "
+                f"{mac})",
+            ),
+            (
+                platform_support.MachineFacts("darwin", "13.6", "x86_64", "x86_64", 64, False),
+                f"Platform macOS 13.6, x86_64, 64-bit Python (x86_64 is untested; {mac})",
+            ),
+            (
+                platform_support.MachineFacts("linux", "6.8.0", "arm64", "arm64", 64, None),
+                f"Platform Linux 6.8.0, arm64, 64-bit Python (arm64 is untested; {linux})",
+            ),
+            (
+                platform_support.MachineFacts("linux", "6.8.0", "x86_64", "x86_64", 32, None),
+                f"Platform Linux 6.8.0, x86_64, 32-bit Python (a 32-bit Python is untested; {linux})",
+            ),
+            (
+                platform_support.MachineFacts("win32", "10.0.26100", "0x1c4", "x86", 32, None),
+                "Platform Windows build 10.0.26100, 0x1c4, x86 32-bit Python (0x1c4 is untested; a 32-bit Python is "
+                "untested; whether its Python runs under emulation could not be read; "
+                f"{WINDOWS_TESTED})",
+            ),
+        ):
+            with self.subTest(facts=facts):
+                self.assertEqual(("UNTESTED", text), self.platform(facts))
+
+    def test_a_fact_that_could_not_be_read_is_unknown_and_never_called_tested(self) -> None:
+        mac = 'macOS is tested natively on arm64 with a 64-bit Python; see "Tested platforms" in docs/installation.md'
+        for facts, text in (
+            (
+                platform_support.MachineFacts("win32", None, None, "x86_64", 64, None),
+                "Platform Windows build unknown, machine unknown, x86_64 64-bit Python (its machine could not be "
+                f"read; whether its Python runs under emulation could not be read; {WINDOWS_TESTED})",
+            ),
+            (
+                platform_support.MachineFacts("darwin", None, None, "arm64", 64, None),
+                "Platform macOS unknown, machine unknown, arm64 64-bit Python (its machine could not be read; whether "
+                f"its Python runs under emulation could not be read; {mac})",
+            ),
+        ):
+            with self.subTest(facts=facts):
+                self.assertEqual(("UNTESTED", text), self.platform(facts))
+        # A Linux build that could not be read is unknown, and with no floor declared it is no reason.
+        facts = platform_support.MachineFacts("linux", None, "x86_64", "x86_64", 64, None)
+        self.assertEqual("FOUND", self.platform(facts)[0])
+
+    def test_a_build_floor_names_a_build_before_it_or_one_that_could_not_be_read(self) -> None:
+        floored = (tools.PlatformEntry("win32", frozenset({"x86_64"}), frozenset({64}), (10, 0, 22000)),)
+        tested = 'Windows is tested natively on x86_64 with a 64-bit Python, build 10.0.22000 or later; see "Tested'
+        for build, reason in (
+            ("10.0.19045", "builds before 10.0.22000 are untested"),
+            (None, "its build could not be read"),
+            ("10.0.22000", None),
+        ):
+            facts = platform_support.MachineFacts("win32", build, "x86_64", "x86_64", 64, False)
+            with self.subTest(build=build), mock.patch.object(tools, "TESTED_PLATFORMS", floored):
+                action, text = self.platform(facts)
+                if reason is None:
+                    self.assertEqual("FOUND", action)
+                else:
+                    self.assertEqual("UNTESTED", action)
+                    self.assertIn(f"({reason}; {tested}", text)
+
+    def test_a_refusal_on_an_untested_machine_names_the_machine_beside_it(self) -> None:
+        # Under a Python whose thread capture Windows refuses, every tool is refused before check can report.
+        refused = DeployError(
+            "ERROR: git.exe could not be run with an end to every process it starts: it could not be resumed in its "
+            "Windows job object: PssCaptureSnapshot failed: [WinError 50] The request is not supported.",
+            "The tool was C:/tools/git.exe. Check that it runs by itself, then retry.",
+        )
+        for facts, named in ((EMULATED_WINDOWS, True), (TESTED_WINDOWS, False)):
+            with self.subTest(facts=facts), Machine(facts=facts).patches():
+                with mock.patch("deployer.platform_support.run_tool", side_effect=refused):
+                    result = self.run_cli("check")
+                self.assertEqual(1, result.code, result.output)
+                self.assertIn("PssCaptureSnapshot failed", result.stderr)
+                self.assertNotIn("=== CHECK ===", result.output)
+                flat = " ".join(result.stderr.split())
+                self.assertEqual(named, f"UNTESTED: {EMULATED_LINE}" in flat, result.stderr)
+                if named:
+                    self.assertLess(flat.index("UNTESTED:"), flat.index("PssCaptureSnapshot"))
+                self.assertNotIn("Platform", result.stdout)
+
+    def test_the_machine_is_read_before_any_program_starts(self) -> None:
+        order: list[str] = []
+        machine = Machine()
+        with machine.patches():
+            real_run = platform_support.run_tool
+
+            def facts() -> platform_support.MachineFacts:
+                order.append("facts")
+                return TESTED_WINDOWS
+
+            def run(*arguments: Any, **options: Any) -> platform_support.ToolResult:
+                order.append("tool")
+                return real_run(*arguments, **options)
+
+            with (
+                mock.patch("deployer.platform_support.machine_facts", side_effect=facts),
+                mock.patch("deployer.platform_support.run_tool", side_effect=run),
+            ):
+                self.assertEqual(0, self.run_cli("check").code)
+        self.assertEqual("facts", order[0])
+        self.assertIn("tool", order)
+
+    def test_the_tested_platforms_are_the_legs_variants_and_each_supported_platform_has_one(self) -> None:
+        self.assertEqual(
+            {
+                ("win32", frozenset({"x86_64"}), frozenset({64}), ()),
+                ("linux", frozenset({"x86_64"}), frozenset({64}), ()),
+                ("darwin", frozenset({"arm64"}), frozenset({64}), ()),
+            },
+            {dataclasses.astuple(entry) for entry in tools.TESTED_PLATFORMS},
+        )
+        self.assertEqual({"win32", "linux", "darwin"}, set(platform_support.SUPPORTED_PLATFORMS))
+        self.assertEqual(
+            set(platform_support.SUPPORTED_PLATFORMS), {entry.platform for entry in tools.TESTED_PLATFORMS}
+        )
+
+    def test_each_cell_renders_on_its_own_and_the_sentence_is_built_from_them(self) -> None:
+        wide = tools.PlatformEntry("win32", frozenset({"x86_64", "arm64"}), frozenset({64, 32}), (10, 0, 22000))
+        self.assertEqual("arm64 or x86_64", tools.machines_text(wide))
+        self.assertEqual("32-bit or 64-bit", tools.bits_text(wide))
+        self.assertEqual("10.0.22000", tools.floor_text(wide))
+        self.assertEqual(
+            "tested natively on arm64 or x86_64 with a 32-bit or 64-bit Python, build 10.0.22000 or later",
+            tools.tested_text(wide),
+        )
+        self.assertEqual("none", tools.floor_text(tools.tested_platform("linux")))
+
+    def test_the_report_puts_what_needs_attention_first_and_an_untested_machine_before_what_was_found(self) -> None:
+        order = ["MISSING", "OUTDATED", "UNUSABLE", "UNTESTED", "FOUND", "OPTIONAL"]
+        lines = [ReportLine(f"{action.lower()} tool", action) for action in reversed(order)]
+        self.assertNotEqual(order, [line.action for line in lines])
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            print_report("CHECK", CHECK_ACTIONS, lines)
+        headings = [line.split(" (")[0] for line in printed.getvalue().splitlines() if line.endswith("(1):")]
+        self.assertEqual(order, headings)
+        self.assertEqual(
+            "tested natively on x86_64 with a 64-bit Python", tools.tested_text(tools.tested_platform("linux"))
+        )
 
 
 class DeployWarningTests(DeployerTestCase):

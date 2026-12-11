@@ -16,6 +16,20 @@ A change skips the plan and is implemented directly only when all of these hold:
 
 Anything else is planned first.
 
+**Design first for a new mechanism.** A change adds a mechanism when it adds any of these: a refusal, a `FAILED`
+line, an argument, a status line, or an exit code, each a contract change an upgrade note states; a reader of outside
+input, such as an issue, a pull request, a runtime's output, or a file the user writes; a validation policy; or a
+field a run persists in its state or record. Such a change starts with a short design, written before any code: the
+cases it must handle, what it refuses, what it leaves alone, and the existing callers it changes. One review, which
+the maintainer or the session governing the work chooses, reads the design, and code is written only after its
+findings are settled, so a case the design leaves out is found before the next issue finds it. The pull request records
+the design in a short `Design` paragraph of its body or a link to the reviewed design, or the issue records it. The
+design is owed even by a change that meets every condition above, so this is the gate's one exception: a change that
+adds a mechanism is designed before it is implemented, plan or no plan. A plain fix that adds none of them skips it. A
+fix still adds a reader, a policy, or another mechanism only where [Validation](#validation) allows one, for a defect
+class that has escaped at least twice or reaches a user, with the maintainer's approval; the design is how that
+proposal is written.
+
 ## Worktree
 
 A session starts in one of two places.
@@ -98,7 +112,7 @@ states one prints as `STATEMENT <file>:<line> <kind> <text> <changed file>`, and
 `UNSWEPT <path> <why>` line names a changed path the diff reader refuses, whose statements are then searched for by
 hand. A hit is the author's to judge and never changes the result: update the line, or leave history and another thing
 of the same name as they are. The `documentation-drift` reviewer is given the hits in the documents it searches, up to a
-bound, but no option or word of a changed script the snapshot leaves out, such as a `.claude/` script, so a hit left
+bound, but no option or word of a changed script the snapshot leaves out, such as one past its size limit, so a hit left
 unjudged there is judged again in review, and one of those it is not given is the author's alone.
 
 `--changed`, from the files changed since `origin/main`, committed, uncommitted, or untracked, selects the policy checks, the static checks that read the kinds of file changed (for Python, the format,
@@ -107,7 +121,9 @@ directly or through others, one that names a changed file or such an importer, o
 changed file sits in, and the suites `CHANGE_REACHES` in `tests/validation/job_selection.py` adds, such as the
 deployer's rendering suite for a change under `skills/` and the suites that read the floors for a change to a tool
 floor, and the suites that read the whole tree by a walk or a glob, such as the review routing suite for any change,
-the cross-skill suite for a skill's `SKILL.md`, an agent, a skill's metadata, or a validation policy, and the
+the cross-skill suite for a skill's `SKILL.md`, an agent, a skill's metadata, or a validation policy, audit-skill's
+source-tree suite for any file of a shipped or repository skill, a skill's metadata, an agent, or a runtime prompt
+sample under `docs/runtime-prompts/`, and the
 malformed-input reader and refusal scans for a Python module in a folder they scan, and its change-places scan
 for a shipped skill's script module, a new one included. A reach no
 file name or import shows goes in that table, never in a list a contributor keeps. `-k <pattern>` instead runs only the policies and suites whose name or path matches, as when
@@ -370,6 +386,20 @@ program's language, such as the Bash grammar, the PowerShell reader, the hub gua
 forms it reads and refuses the rest; it learns a new form only when a skill this repository ships writes that form, and
 any other crafted form is a stated limit in its contract. [Decisions](design.md#decisions) gives the reasons.
 
+A stated limit, a known gap that a contract, a docstring, or a document records, describes only a case where the step
+refuses or fails closed. A gap that gives a wrong result on the real inputs the step exists to judge, such as a double
+count, a lost or replaced line, a result accepted that should be refused, or a figure inflated or short, is a defect:
+the pull request that finds it fixes it or files it as a bug, never writes it down as a limit, and no test asserts the
+wrong value. A check's or a guard's miss of a crafted form no repository code writes stays an allowed stated limit, as
+the paragraph above says: a Bash, PowerShell, or Python form a validation policy or a command reader leaves unread, a
+command the hub guard does not see, or a closing-reference spelling `closing_references` names as one it does not see.
+
+A gap the change itself introduces or exposes, such as a line a script newly prints that its `SKILL.md` does not name,
+a document its rename leaves stale, or a test its new branch lacks, is fixed in the same pull request, even when that
+costs an `evaluate-skill` run or an audit; only a finding outside the change's own reach becomes a follow-up issue.
+`review-repository`'s reviewers flag a limit, a docstring, or a test that records or asserts a wrong result, and a
+follow-up issue the body names for a gap the change itself made. [Decisions](design.md#decisions) gives the reasons.
+
 A `fix` pull request also fills the body's `## Forms considered` section, which the template holds: the construct the
 fix corrects and the catalogue its spellings come from, such as builtins, options, binding modes, import forms,
 keywords, exit codes, or keys, with a decision for each entry, read, refused, or out of scope and why, an out-of-scope
@@ -448,6 +478,26 @@ names. A declaration is read only as a line of its own or a `-` or `*` list item
 and a line that starts with a declaration is read as one whatever follows it. The check reads the body from
 `--pr-body <file>` locally, otherwise the branch's commit messages, and the pull
 request in continuous integration.
+
+A pull request that changes a record under `tests/fixtures/reader-outputs/`, what `tools/reader_outputs.py` recorded a
+hand-written reader returning on its forms, says why each output it moves is right, on a line of the body of its own,
+optionally as a list item, outside an HTML comment and a code block, as ``Reader output `<module.function>`: <why>``,
+naming the reader the record is named for, with a reason after the colon. Validation's reader-output check, in
+`tests/validation/pull_request_body.py`, names each changed record no such line explains, comparing the branch with
+its merge base with `origin/main`, and reads the body only when one is given, from `--pr-body <file>` locally and the
+pull request in continuous integration.
+
+**Revert, don't stack.** When a defect's `## Introduced` names a fix merged into `main` that no release tag holds yet,
+the change that fixes the defect does not patch on top of that fix. It starts the redo from the code as it stood
+before the fix: `git revert -n '<commit>'`, keeping only the files the defect lies in and restoring the rest, then
+redoes the fix with both the original defect and the regression covered, since a patch on a patch is how one fix's
+regression becomes the next one's. Pull requests are squash-merged, so what counts is where the redo starts, not a
+revert commit of its own. Before reverting, list the later commits to those files, since reverting the fix must not
+undo them. A ``Reverts `<path>` to its state before <commit>`` line is written only for a file whose final state
+equals its state before the fix, which the silent-revert check above names, and is then required; any other file
+needs none. A fix a release already holds, or a revert that would undo more than the defect's area or a later commit,
+is raised with the user before anything is reverted. The `implement-change` skill names the commands that check
+each of these.
 
 A pull request that closes an issue a known failure of the malformed-input suite still names, in
 `tests/malformed_input/known_failures.json`, that `PENDING` in `tests/malformed_input/readers.py` still names for a

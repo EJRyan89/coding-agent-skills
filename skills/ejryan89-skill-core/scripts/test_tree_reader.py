@@ -227,6 +227,27 @@ class FileLinkTests(TreeReaderCase):
         self.assertEqual([], reached(touched, [], self.outside))
 
 
+class UnreadableReparsePointTests(TreeReaderCase):
+    def test_a_link_whose_text_raises_value_error_is_refused_by_every_read_and_does_not_lead_out(self) -> None:
+        # Windows' os.readlink raises ValueError for a reparse point that is no symbolic link or junction, an app
+        # execution alias or a WSL link; a real folder link whose readlink raises it stands in on every platform.
+        alias = self.link(self.root / "Lib", "Alias")
+        reason = f"{alias.as_posix()} is a link whose target cannot be read: not a symbolic link"
+        real_readlink = Path.readlink
+
+        def readlink(path: Path) -> Path:
+            if path == alias:
+                raise ValueError("not a symbolic link")
+            return real_readlink(path)
+
+        with mock.patch.object(Path, "readlink", readlink):
+            self.assertEqual(reason, self.reader.refusal(alias / "Lib.csproj"))
+            self.assertFalse(self.reader.leads_out(alias / "Lib.csproj"))
+            with self.assertRaises(TreeRefused) as raised:
+                self.reader.judged(alias / "Lib.csproj")
+        self.assertIn(reason, str(raised.exception))
+
+
 class OpensAsTests(TreeReaderCase):
     def test_a_name_in_a_folder_inside_the_tree_answers_as_the_folder_compares_names(self) -> None:
         project = self.root / "Lib" / "Lib.csproj"

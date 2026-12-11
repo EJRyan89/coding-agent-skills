@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import private_folder
 import review_dispatch
 import review_documents as documents
+import review_guard
 import review_run
 import review_runtime
 import review_snapshot
@@ -1301,7 +1302,9 @@ class PdfSnapshotTests(unittest.TestCase):
                     ),
                 )
 
-    def test_a_pdf_fetched_by_source_file_counts_as_a_read_of_the_text_held_beside_it(self) -> None:
+    def test_a_pdf_fetched_by_source_file_is_counted_by_the_read_of_the_text_held_beside_it(self) -> None:
+        # The fetch itself counts nothing: the reviewer reads the path it prints, and the guard logs that Read to the
+        # attempt it claimed, which finalize counts as a read of the text held beside the PDF.
         run = self.root / "code-review-run-pdf"
         run.mkdir()
         materialize_source_snapshot(
@@ -1315,23 +1318,28 @@ class PdfSnapshotTests(unittest.TestCase):
         request = {"repository": REPOSITORY, "pull_request": {"head_sha": self.head}}
         (run / "request.json").write_text(json.dumps(request), encoding="utf-8")
         state = {
+            "schema_version": 2,
             "request_path": str(run / "request.json"),
             "roles": [{"id": "generic-review"}],
+            "attempts": {"generic-review": 0},
             "source_repository": str(self.checkout),
         }
         (run / "run.json").write_text(json.dumps(state), encoding="utf-8")
-        log = read_log(run, "generic-review")
+        log = read_log(run, "generic-review", 0)
         log.parent.mkdir()
         log.touch()
 
         lines = review_source.source_file(run, "generic-review", "docs/spec.pdf")
 
-        self.assertEqual([f"SOURCE_FILE {run / 'source' / 'source-snapshot-text' / 'docs' / 'spec.pdf.txt'}"], lines)
+        printed = run / "source" / "source-snapshot-text" / "docs" / "spec.pdf.txt"
+        self.assertEqual([f"SOURCE_FILE {printed}"], lines)
+        self.assertEqual("", log.read_text(encoding="utf-8"))
+        review_guard._log_read("Read", printed, (run, {"id": "generic-review", "attempt": 0}))
         self.assertEqual([json.dumps(HELD)], log.read_text(encoding="utf-8").splitlines())
-        counted: Any = {"reads": {}}
-        self.assertTrue(review_dispatch.count_reads(run, counted, ["generic-review"]))
+        counted: Any = state
         self.assertEqual(
-            {"generic-review": {"files": 1, "bytes": len(HEAD_PDF_LINES), "searches": 0}}, counted["reads"]
+            {"generic-review": {"files": 1, "bytes": len(HEAD_PDF_LINES), "searches": 0}},
+            review_dispatch.count_reads(run, counted),
         )
 
     def test_source_search_leaves_out_a_held_pdf_as_it_does_a_word_document(self) -> None:

@@ -238,9 +238,9 @@ session model and the judged one. A skill with no row has not been run since its
 | audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.323 | 2026-11-22 |
 | audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.323 | 2026-11-22 |
 | audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.323 | 2026-11-22 |
-| audit-skill | haiku | claude-haiku-5-5 | none | none | 6/9 | 1 | description 6/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-05 |
-| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 7/9 | 1 | description 7/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-05 |
-| audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-05 |
+| audit-skill | haiku | claude-haiku-5-5 | none | none | 5/9 | 1 | description 5/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-10 |
+| audit-skill | sonnet | claude-sonnet-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-10 |
+| audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-10 |
 | curate-agent-memory | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.323 | 2026-11-21 |
@@ -253,15 +253,15 @@ session model and the judged one. A skill with no row has not been run since its
 | review-document | haiku | claude-haiku-5-5 | high | none | 104/108 | 3 | by-name 9/9 (3/3 runs), committed-edit 9/9 (3/3 runs), description 23/24 (2/3 runs), design-clean 3/6 (0/3 runs), design-draft 9/9 (3/3 runs), design-final 6/6 (3/3 runs), design-gaps 15/15 (3/3 runs), pdf-gaps 15/15 (3/3 runs), word-gaps 15/15 (3/3 runs) | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-11-30 |
 | review-document | sonnet | claude-sonnet-5-5 | high | none | 108/108 | 3 | by-name 9/9 (3/3 runs), committed-edit 9/9 (3/3 runs), description 24/24 (3/3 runs), design-clean 6/6 (3/3 runs), design-draft 9/9 (3/3 runs), design-final 6/6 (3/3 runs), design-gaps 15/15 (3/3 runs), pdf-gaps 15/15 (3/3 runs), word-gaps 15/15 (3/3 runs) | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-11-30 |
 | review-document | opus | claude-opus-5-5 | high | none | 108/108 | 3 | by-name 9/9 (3/3 runs), committed-edit 9/9 (3/3 runs), description 24/24 (3/3 runs), design-clean 6/6 (3/3 runs), design-draft 9/9 (3/3 runs), design-final 6/6 (3/3 runs), design-gaps 15/15 (3/3 runs), pdf-gaps 15/15 (3/3 runs), word-gaps 15/15 (3/3 runs) | claude-opus-5-5 | 2.1.332 | 2026-11-30 |
-| review-insights | haiku | claude-haiku-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-haiku-5-5, claude-opus-5-5 | 2.1.323 | 2026-11-21 |
-| review-insights | sonnet | claude-sonnet-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
-| review-insights | opus | claude-opus-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5 | 2.1.323 | 2026-11-21 |
-| review-prs | haiku | claude-haiku-5-5 | high | none | 30/32 | 1 | clean-change 2/2, description 7/7, design-clean 1/2, design-gaps 5/5, planted-defects 4/5, re-review 8/8, typescript-guidance 3/3 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-06 |
-| review-prs | sonnet | claude-sonnet-5-5 | high | none | 32/32 | 1 | clean-change 2/2, description 7/7, design-clean 2/2, design-gaps 5/5, planted-defects 5/5, re-review 8/8, typescript-guidance 3/3 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-06 |
-| review-prs | opus | claude-opus-5-5 | high | none | 32/32 | 1 | clean-change 2/2, description 7/7, design-clean 2/2, design-gaps 5/5, planted-defects 5/5, re-review 8/8, typescript-guidance 3/3 | claude-opus-5-5 | 2.1.332 | 2026-12-06 |
-| review-repository | haiku | claude-haiku-5-5 | high | none | 17/19 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, drifted-guide 2/2, input-body 0/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, tested-change 1/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-06 |
-| review-repository | sonnet | claude-sonnet-5-5 | high | none | 19/19 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, drifted-guide 2/2, input-body 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-06 |
-| review-repository | opus | claude-opus-5-5 | high | none | 18/19 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, drifted-guide 2/2, input-body 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, tested-change 1/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-06 |
+| review-insights | haiku | claude-haiku-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-08 |
+| review-insights | sonnet | claude-sonnet-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-08 |
+| review-insights | opus | claude-opus-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-08 |
+| review-prs | haiku | claude-haiku-5-5 | high | none | 30/32 | 1 | clean-change 2/2, description 7/7, design-clean 1/2, design-gaps 5/5, planted-defects 4/5, re-review 8/8, typescript-guidance 3/3 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-08 |
+| review-prs | sonnet | claude-sonnet-5-5 | high | none | 32/32 | 1 | clean-change 2/2, description 7/7, design-clean 2/2, design-gaps 5/5, planted-defects 5/5, re-review 8/8, typescript-guidance 3/3 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-08 |
+| review-prs | opus | claude-opus-5-5 | high | none | 32/32 | 1 | clean-change 2/2, description 7/7, design-clean 2/2, design-gaps 5/5, planted-defects 5/5, re-review 8/8, typescript-guidance 3/3 | claude-opus-5-5 | 2.1.332 | 2026-12-08 |
+| review-repository | haiku | claude-haiku-5-5 | high | none | 20/21 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 0/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-10 |
+| review-repository | sonnet | claude-sonnet-5-5 | high | none | 21/21 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 1/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-10 |
+| review-repository | opus | claude-opus-5-5 | high | none | 21/21 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 1/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-10 |
 | update-pr-dashboard | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.323 | 2026-11-22 |
 | update-pr-dashboard | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.323 | 2026-11-22 |
 | update-pr-dashboard | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.323 | 2026-11-22 |
@@ -301,12 +301,12 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | Skill | Scenario | Model | Run | Date | Transcript |
 | --- | --- | --- | --- | --- | --- |
 | audit-ai-config | description | sonnet | 1 | 2026-11-22 | agrees |
-| audit-skill | description | opus | 1 | 2026-12-05 | agrees |
+| audit-skill | description | sonnet | 1 | 2026-12-10 | agrees |
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
 | dotnet-dependencies | description | haiku | 3 | 2026-11-30 | agrees |
 | review-document | design-final | haiku | 1 | 2026-11-30 | agrees |
-| review-insights | synthesis | haiku | 1 | 2026-11-21 | agrees |
-| review-prs | planted-defects | sonnet | 1 | 2026-12-06 | agrees |
-| review-repository | text-read-policy | haiku | 1 | 2026-12-06 | agrees |
+| review-insights | description | haiku | 1 | 2026-12-08 | agrees |
+| review-prs | planted-defects | opus | 1 | 2026-12-08 | agrees |
+| review-repository | token-respelling | opus | 1 | 2026-12-10 | agrees |
 | update-pr-dashboard | description | opus | 1 | 2026-11-22 | agrees |
 <!-- skill-evals-samples:end -->

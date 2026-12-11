@@ -34,7 +34,13 @@ SOURCE_SNAPSHOT_FIELDS = frozenset({"schema_version", "repository", "source_comm
 SNAPSHOT_FETCHABLE = "fetchable"
 # The changed documents the snapshot holds as extracted text rather than their committed bytes, with their format.
 SNAPSHOT_EXTRACTED = "extracted"
-SNAPSHOT_OPTIONAL_FIELDS = frozenset({SNAPSHOT_FETCHABLE, SNAPSHOT_EXTRACTED})
+# The code files kept in agent-configuration folders the snapshot holds as text, each by its repository path with the
+# path it holds it at, which names no agent folder: the held path is what `source_hashes` or `fetchable` lists.
+SNAPSHOT_HELD = "held"
+SNAPSHOT_OPTIONAL_FIELDS = frozenset({SNAPSHOT_FETCHABLE, SNAPSHOT_EXTRACTED, SNAPSHOT_HELD})
+# The exclusion reason of a path the configuration's `snapshot_exclude` leaves out, the one reason the trusted
+# configuration sets rather than what a pull request changes.
+CONFIGURED_EXCLUSION = "configured"
 
 
 class RuntimeContractError(ValueError):
@@ -82,7 +88,8 @@ def snapshot_paths(root: Path) -> frozenset[str]:
     to judge a read of the snapshot by: each file `source_hashes` lists and each a lazy snapshot can fetch. A document
     held as extracted text is held where `source_hashes` lists its text, which is its own path only for a format held
     in place; a PDF's own path is never written, so it is not held, and on a case-insensitive file system it would
-    open a file the snapshot holds under another case.
+    open a file the snapshot holds under another case. A code file kept in an agent-configuration folder is held, and
+    listed, only at its held path, which names no agent folder, never at its repository path.
 
     The manifest is read as review_runtime's `verify_source_snapshot` reads it, its fields, their kinds, and its schema
     version, so it raises RuntimeContractError, naming why, for a manifest that cannot be read or holds what those
@@ -93,5 +100,17 @@ def snapshot_paths(root: Path) -> frozenset[str]:
     without being read."""
     metadata, _ = _read_snapshot_metadata(root)
     hashes, _, fetchable = _snapshot_maps(metadata)
-    READ.json_object(metadata.get(SNAPSHOT_EXTRACTED, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_EXTRACTED}")
+    for optional in (SNAPSHOT_EXTRACTED, SNAPSHOT_HELD):
+        READ.json_object(metadata.get(optional, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{optional}")
     return frozenset({*hashes, *fetchable})
+
+
+def configured_exclusions(root: Path) -> frozenset[str]:
+    """The paths the snapshot at `root` leaves out because the configuration's `snapshot_exclude` does, spelled as its
+    manifest records them, for `check` to tell a role none of whose files a trusted setting let into the snapshot. A
+    path left out for any other reason, such as its size, its kind, or its name, is left out for what the pull request
+    changes, so it is not among them. The manifest is read as `snapshot_paths` reads it, and raises
+    RuntimeContractError the same way."""
+    metadata, _ = _read_snapshot_metadata(root)
+    _, excluded, _ = _snapshot_maps(metadata)
+    return frozenset(path for path, reason in excluded.items() if reason == CONFIGURED_EXCLUSION)

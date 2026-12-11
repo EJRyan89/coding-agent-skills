@@ -31,8 +31,7 @@ def reviewer_summaries(
     snapshot, and with `own_summaries`, its own summary.
 
     A finding merged from several specialists counts for each of them. With `reads`, a reviewer it does not count, as
-    no guard held it, reads null for every count, and one counted before searches were reads null for its searches:
-    unknown, not zero.
+    no guard held it, reads null for every count: unknown, not zero.
     """
     summaries = []
     for role in roles:
@@ -61,7 +60,7 @@ def reviewer_summaries(
             counted = reads.get(role["id"])
             summaries[-1]["files_read"] = None if counted is None else counted["files"]
             summaries[-1]["bytes_read"] = None if counted is None else counted["bytes"]
-            summaries[-1]["searches"] = None if counted is None else counted.get("searches")
+            summaries[-1]["searches"] = None if counted is None else counted["searches"]
     return summaries
 
 

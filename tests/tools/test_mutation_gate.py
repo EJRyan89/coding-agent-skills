@@ -435,6 +435,46 @@ class MutantFixtures(unittest.TestCase):
                 (source, mutated),
             )
 
+    def test_a_mutants_change_over_three_letters_matches_the_shared_start_and_end_found_a_character_at_a_time(
+        self,
+    ) -> None:
+        def shared(first: str, second: str) -> int:
+            return sum(
+                1 for _ in itertools.takewhile(lambda pair: pair[0] == pair[1], zip(first, second, strict=False))
+            )
+
+        texts = ["".join(letters) for size in range(5) for letters in itertools.product("abc", repeat=size)]
+        for source, mutated in itertools.product(texts, repeat=2):
+            start = shared(source, mutated)
+            end = shared(source[start:][::-1], mutated[start:][::-1])
+            self.assertEqual(
+                Change(start, len(source) - end, mutated[start : len(mutated) - end]),
+                change_of(source, mutated),
+                (source, mutated),
+            )
+
+    def test_a_long_modules_change_is_the_shortest_wherever_it_falls(self) -> None:
+        body = "x = 1\n" * 300
+        cases = [
+            (body, body, Change(1800, 1800, "")),
+            (body, "x = 2\n" + body[6:], Change(4, 5, "2")),
+            (body, body[:900] + "z" + body[901:], Change(900, 901, "z")),
+            (body, body[:-1], Change(1799, 1800, "")),
+            (body + "y\n", body, Change(1800, 1802, "")),
+            ("a" * 999, "a" * 1000, Change(999, 999, "a")),
+            ("a" * 1000, "", Change(0, 1000, "")),
+            ("", "b" * 700, Change(0, 0, "b" * 700)),
+            # A repeated text grown in its middle shares all of itself as its start, so the change is at the end.
+            ("abab" * 250, "abab" * 125 + "ab" + "abab" * 125, Change(1000, 1000, "ab")),
+        ]
+        for source, mutated, expected in cases:
+            self.assertEqual(expected, change_of(source, mutated), (source[:12], mutated[:12]))
+
+    def test_change_of_holds_no_loop_of_its_own_so_no_mutant_of_it_runs_without_end(self) -> None:
+        function = ast.parse(inspect.getsource(change_of))
+        loops = [node.lineno for node in ast.walk(function) if isinstance(node, ast.While | ast.For | ast.AsyncFor)]
+        self.assertEqual([], loops)
+
     def test_each_kept_mutant_records_the_change_that_rebuilds_the_text_the_generator_made(self) -> None:
         source = "a = 1\nb = 2\nc = 3\n"
         made = ["a = 1\nb = 29\nc = 3\n", "a = 1\nb = 2\nc = 3\nd = 4\n", "a = 1\nc = 3\n"]
@@ -2337,9 +2377,9 @@ class SummaryFixtures(unittest.TestCase):
             "\n- On Linux, 4 workers ran for 10 of its 40 minutes; a mutant ran against the suites that executed its "
             "statement unmutated, fastest first, until one failed.\n"
             "- The Linux leg runs every module's mutants, and the Windows leg those of each module that is or imports "
-            "`deployer/platform_support.py`, `device_names`, `executable_locator`, `file_lock`, `job_tree`, "
-            "`link_probe`, `path_keys`, `pdf_tool`, or `process_identity`, holds a `PLATFORM_ALLOWED` table, or "
-            "reads a platform name in any expression, such as `sys.platform`, `msvcrt`, `creationflags`, or "
+            "`deployer/platform_support.py`, `ctypes_bindings`, `device_names`, `executable_locator`, `file_lock`, "
+            "`job_tree`, `link_probe`, `path_keys`, `pdf_tool`, or `process_identity`, holds a `PLATFORM_ALLOWED` "
+            "table, or reads a platform name in any expression, such as `sys.platform`, `msvcrt`, `creationflags`, or "
             "`os.altsep`; a mutant either leg killed counts as killed.\n\n"
             "| Module | Legs | Changed lines | Mutants | Killed | Timed out | Timed out unconfirmed | Survived "
             "| Not reached | Not run | Errored | Kill ratio |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n",

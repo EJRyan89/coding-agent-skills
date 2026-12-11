@@ -423,6 +423,17 @@ class RefusalTests(unittest.TestCase):
         with self.assertRaisesRegex(FrontmatterError, "name appears more than once"):
             document.string("name")
 
+    def test_repeats_names_a_key_read_twice_and_no_other(self) -> None:
+        # A key written twice, with a blank before its colon on one line too, as the reader takes it; a key written
+        # once, a key absent, and a key only an indented line or a sequence item names are not repeats.
+        document = parse("model: haiku\nname: a\nmodel : opus\ntools:\n  - model\nhooks:\n  model: x")
+        self.assertTrue(document.repeats("model"))
+        self.assertEqual(
+            [False, False, False, False], [document.repeats(key) for key in ("name", "tools", "hooks", "absent")]
+        )
+        # Asking reads no value, so a value the reader refuses beside it raises nothing.
+        self.assertFalse(parse("model: [haiku]").repeats("model"))
+
     def test_malformed_structure_is_refused_when_parsed(self) -> None:
         for block, message in (
             ("  indented first line", "line 1 belongs to no key"),

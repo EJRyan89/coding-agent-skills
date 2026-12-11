@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, cast
 from unittest import mock
@@ -36,6 +36,7 @@ from review_runtime import (
     write_adapter_request,
 )
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
+from test_time_in_proportion import assert_time_in_proportion
 
 DIFF = (
     "diff --git a/db/Procs.sql b/db/Procs.sql\r\n"
@@ -313,6 +314,23 @@ class ManifestTests(unittest.TestCase):
             re.escape('specialists-manifest.specialists[2].shares_files must be a boolean or null, found string "yes"'),
         ):
             validate_adapter_manifest(sharing("yes"))
+
+    def test_reads_source_is_a_boolean_kept_only_when_true(self) -> None:
+        def reading(value: object) -> dict[str, Any]:
+            given = manifest()
+            given["specialists"][2]["reads_source"] = value
+            return given
+
+        self.assertIs(True, validate_adapter_manifest(reading(True))["specialists"][2]["reads_source"])
+        for value in (False, None):
+            with self.subTest(value=value):
+                self.assertNotIn("reads_source", validate_adapter_manifest(reading(value))["specialists"][2])
+        self.assertNotIn("reads_source", validate_adapter_manifest(manifest())["specialists"][2], "absent is false")
+        with self.assertRaisesRegex(
+            RuntimeContractError,
+            re.escape("specialists-manifest.specialists[2].reads_source must be a boolean or null, found integer 1"),
+        ):
+            validate_adapter_manifest(reading(1))
 
     def test_size_effort_is_kept_only_when_given_and_a_malformed_one_is_refused(self) -> None:
         # A size effort names the effort to use above a threshold on added lines, on the longest new file, or
@@ -632,17 +650,18 @@ class TitleTypeTests(unittest.TestCase):
 
     def test_a_hostile_title_is_read_in_one_pass(self) -> None:
         # Shapes that send a backtracking pattern exponential or quadratic, at many times GitHub's 256 characters.
-        hostile = (
-            "\\" * 100_000 + "!",
-            "fix(" + "(" * 100_000,
-            "fix" * 100_000,
-            "a" * 100_000 + "(" + ")" * 100_000,
-            "fix(" + "a" * 100_000 + ")" + "!" * 100_000,
-        )
-        started = time.perf_counter()
-        for title in hostile:
-            self.assertIsNone(review_runtime.title_type(title))
-        self.assertLess(time.perf_counter() - started, 1.0)
+        hostile: dict[str, Callable[[int], str]] = {
+            "backslashes": lambda count: "\\" * count + "!",
+            "open parentheses": lambda count: "fix(" + "(" * count,
+            "repeated types": lambda count: "fix" * count,
+            "unbalanced parentheses": lambda count: "a" * count + "(" + ")" * count,
+            "a scope and marks": lambda count: "fix(" + "a" * count + ")" + "!" * count,
+        }
+        # A linear reading takes about eight times as long on eight times the title, a quadratic one about 64 times.
+        for name, title in hostile.items():
+            with self.subTest(name):
+                self.assertIsNone(review_runtime.title_type(title(100_000)))
+                assert_time_in_proportion(review_runtime.title_type, title(100_000 // 8), title(100_000), 8**1.5)
 
 
 class DiffAndRoutingTests(unittest.TestCase):
@@ -1815,6 +1834,273 @@ class SymbolicLinkPromptTests(unittest.TestCase):
                     role, request={**request, "coverage": coverage}, work=Path("C:/work"), trusted_root=None, prior=[]
                 )
                 self.assertNotIn("SOURCE_ROOT lacks", complete)
+
+    def test_only_a_role_whose_manifest_requires_a_source_read_is_told_it(self) -> None:
+        # Literal: the rule a role held to a source read (reads_source) is given, words joined by single spaces.
+        rule = (
+            "- Your instructions read files under SOURCE_ROOT before they conclude, so read there each file they "
+            "name, and never state that code is tested, guarded, or fails closed from DIFF_FILE's hunks alone. "
+            "Where the reviewer guard counts your reads, a result from a review that read no file under "
+            "SOURCE_ROOT is refused, and the role is run again once before its review fails."
+        )
+        role = {
+            "id": "python-review",
+            "profile": "review/python.md",
+            "files": ["app/service.py"],
+            "dispositions_only": False,
+            "result_file": "C:/work/result.json",
+        }
+        request = {
+            "repository": "example/one",
+            "mode": "initial",
+            "pull_request": {},
+            "source_snapshot": {"root": "C:/source"},
+            "coverage": {"unavailable_sources": []},
+        }
+
+        def prompt(**settings: Any) -> str:
+            rendered = rs.render_prompt(
+                {**role, **settings}, request=request, work=Path("C:/work"), trusted_root=None, prior=[]
+            )
+            return " ".join(rendered.split())
+
+        self.assertIn(rule, prompt(reads_source=True))
+        unheld = prompt()
+        self.assertNotIn("Where the reviewer guard counts your reads", unheld)
+        self.assertEqual(unheld, prompt(reads_source=False), "an undeclared role's prompt is unchanged")
+        self.assertNotIn(
+            "Where the reviewer guard counts your reads",
+            prompt(reads_source=True, dispositions_only=True),
+            "a role that only gives dispositions reviews nothing new, so it is not held",
+        )
+        self.assertEqual(
+            unheld,
+            prompt(reads_source=True, source_read_exempt=True),
+            "a role prepare exempted is not held, so it is not told it is",
+        )
+        for recorded in (False, "true", 1, None):
+            with self.subTest(source_read_exempt=recorded):
+                self.assertIn(rule, prompt(reads_source=True, source_read_exempt=recorded))
+
+    def test_prepare_exempts_a_role_only_in_an_incremental_pass_that_shows_it_no_file_never_reviewed(self) -> None:
+        role = {"id": "python-review", "files": ["app/service.py", "app/models.py"]}
+        incremental = {"requested": "auto", "used": "incremental"}
+        cases: list[tuple[Mapping[str, Any] | None, set[str], bool]] = [
+            (None, set(), False),  # an initial review records no scope
+            ({"requested": "auto", "used": "full"}, set(), False),
+            ({"requested": "incremental", "used": "incremental"}, set(), True),
+            (incremental, set(), True),
+            (incremental, {"CLAUDE.md"}, True),  # a file no reviewer saw, but not one of this role's
+            # A file of the role's that the previous record left unreviewed: no reviewer has seen it.
+            (incremental, {"app/models.py"}, False),
+            # A scope that names no incremental pass, as one no reader of run.json lets through, exempts nothing.
+            ({}, set(), False),
+            ({"used": "Incremental"}, set(), False),
+            ({"used": None}, set(), False),
+        ]
+        for scope, unseen, exempt in cases:
+            with self.subTest(scope=scope, unseen=unseen):
+                self.assertEqual(exempt, rs.source_read_exempt(role, scope, unseen))
+
+    def test_a_role_is_held_unless_prepare_recorded_it_exempt(self) -> None:
+        role = {"id": "python-review", "reads_source": True, "dispositions_only": False}
+        self.assertTrue(rs.holds_source_read(role), "a plan that records no decision holds the role")
+        self.assertFalse(rs.holds_source_read({**role, "source_read_exempt": True}))
+        for recorded in (False, "true", 1, None, [True]):
+            with self.subTest(source_read_exempt=recorded):
+                self.assertTrue(rs.holds_source_read({**role, "source_read_exempt": recorded}), "only true exempts")
+        for unheld in (
+            {**role, "reads_source": False},
+            {**role, "dispositions_only": True},
+            {**role, "reads_source": None},
+            {**role, "reads_source": False, "source_read_exempt": False},
+        ):
+            with self.subTest(role=unheld):
+                self.assertFalse(rs.holds_source_read(unheld))
+
+
+class AnalyzerRuleTests(unittest.TestCase):
+    """A finding's analyzer coverage judged by its rule as well as its tool, whatever tool name the reviewer gives."""
+
+    TOOLS = (
+        "Microsoft.CodeAnalysis.CSharp.CodeStyle",
+        "Microsoft.CodeAnalysis.NetAnalyzers",
+        "Contoso.CodeAnalysis.MaintainabilityAnalyzers",
+    )
+
+    def error(
+        self,
+        coverage: str,
+        tool: str,
+        rule: str,
+        tools: Sequence[str] = TOOLS,
+        rules: Sequence[str] = (),
+        *,
+        file: str = "src/A.cs",
+        truncated: bool = False,
+    ) -> str:
+        listing = rs._analyzer_listing(tools, rules, truncated=truncated)
+        return rs._analyzer_error({"coverage": coverage, "tool": tool, "rule": rule}, listing, "p", file) or ""
+
+    def test_a_listed_analyzer_s_rule_under_another_tool_name_is_never_accepted_as_known(self) -> None:
+        # The issue's reproduction: each of these was accepted as known.
+        listed = ", ".join(sorted(self.TOOLS, key=str.casefold))
+        self.assertEqual(
+            "names rule CT2020, and the repository's .editorconfig or .globalconfig configures CT2021 of its family, "
+            f"so the repository has its analyzer; use available with the listed analyzer that provides it ({listed}), "
+            "or leave analyzer out if none does",
+            self.error("known", "Contoso.Analyzers", "CT2020", rules=["CT2021", "CA2000"]),
+        )
+        for tool, rule in (("Roslyn", "IDE0072"), ("Microsoft.CodeAnalysis.CSharp", "IDE0005")):
+            with self.subTest(tool=tool):
+                self.assertEqual(
+                    f"names rule {rule}, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                    "ANALYZERS_FILE lists; use available with that tool",
+                    self.error("known", tool, rule),
+                )
+
+    def test_an_unlisted_tool_is_refused_against_the_listed_ones_in_any_case_order_or_none(self) -> None:
+        tools = ("Ruff", "bandit")
+        self.assertEqual(["Ruff", "bandit"], sorted(tools), "byte order puts the capitalized name first")
+        prefix = "names pylint, which ANALYZERS_FILE does not list; an available tool is one it lists"
+        self.assertEqual(
+            f"{prefix} (bandit, Ruff), otherwise use known", self.error("available", "pylint", "C0114", tools)
+        )
+        self.assertEqual(f"{prefix} (none), otherwise use known", self.error("available", "pylint", "C0114", ()))
+
+    def test_a_rule_two_listed_analyzers_may_own_names_both(self) -> None:
+        tools = [*self.TOOLS, "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
+        owners = "Microsoft.CodeAnalysis.CSharp.CodeStyle or Microsoft.CodeAnalysis.VisualBasic.CodeStyle"
+        self.assertEqual(
+            f"names rule IDE0005, which belongs to {owners}, an analyzer ANALYZERS_FILE lists; use available with that "
+            "tool",
+            self.error("known", "Roslyn", "IDE0005", tools),
+        )
+        self.assertEqual("", self.error("available", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle", "IDE0005", tools))
+
+    def test_a_configured_rule_is_matched_as_the_compiler_lowers_its_id_and_an_exact_one_is_named_first(self) -> None:
+        self.assertIn("configures SA1515, so", self.error("known", "x", "sa1515", rules=["SA1000", "SA1515"]))
+        self.assertIn("configures SA1000 of its family", self.error("known", "x", "SA1999", rules=["SA1515", "SA1000"]))
+        self.assertEqual(
+            "", self.error("known", "x", "A.B", rules=["a.b"]), "an ID not shaped as a rule configures none"
+        )
+        self.assertEqual("", self.error("known", "x", "SAX1000", rules=["SA1515"]), "another family")
+        self.assertEqual("", self.error("known", "x", "SA1515", rules=[]), "nothing configured")
+        self.assertIn(", or leave analyzer out", self.error("known", "x", "SA1515", tools=(), rules=["SA1515"]))
+        self.assertIn("provides it (none)", self.error("known", "x", "SA1515", tools=(), rules=["SA1515"]))
+
+    def test_a_configured_rule_refuses_only_a_finding_on_a_file_of_the_dotnet_build(self) -> None:
+        # EditorConfig's dotnet_diagnostic keys configure the .NET compiler's analyzers alone, so a Sonar S1118 there
+        # says nothing about a bandit S101 in a Python file of the same repository.
+        for file in ("src/A.cs", "src/B.VB", "views/Index.cshtml", "pages/Home.razor", "scripts/build.csx"):
+            with self.subTest(file=file):
+                self.assertIn(
+                    "configures S1118 of its family",
+                    self.error("known", "SonarAnalyzer.CSharp", "S1119", rules=["S1118"], file=file),
+                )
+        # The .NET build's own files hold the settings, NoWarn among them, so a finding on one is in scope too.
+        for file in (
+            "src/A.csproj",
+            "B.VBPROJ",
+            "Directory.Build.props",
+            "build/x.targets",
+            ".editorconfig",
+            "src/.EditorConfig",
+            "build/team.globalconfig",
+            ".globalconfig",
+            "build/StyleCop.ruleset",
+            "Directory.Build.rsp",
+        ):
+            with self.subTest(file=file):
+                self.assertIn(
+                    "configures S1118 of its family",
+                    self.error("known", "SonarAnalyzer.CSharp", "S1119", rules=["S1118"], file=file),
+                )
+        for file in (
+            "app/main.py",
+            "src/A.fs",
+            "src/A.fsproj",
+            "src/A.cs.txt",
+            "Dockerfile",
+            "src/A.cs/readme.md",
+            "editorconfig",
+            "src/A.props.md",
+        ):
+            with self.subTest(file=file):
+                self.assertEqual("", self.error("known", "bandit", "S101", rules=["S1118"], file=file))
+        self.assertEqual("", self.error("available", "ruff", "S101", [*self.TOOLS, "ruff"], ["S1118"], file="a.py"))
+        # A family the platform fixes belongs to its analyzer whatever the file.
+        self.assertIn("which belongs to", self.error("known", "Roslyn", "IDE0005", file="app/main.py"))
+
+    def test_a_configured_id_of_any_identifier_shape_is_matched_exactly_and_only_a_rule_id_by_family(self) -> None:
+        # Real analyzers name rules this way: Lindhart.Analyser.MissingAwaitWarning and Asyncify.
+        configured = ["LindhartAnalyserMissingAwaitWarning", "AsyncifyInvocation"]
+        for rule in ("LindhartAnalyserMissingAwaitWarning", "asyncifyinvocation"):
+            with self.subTest(rule=rule):
+                self.assertIn("configures ", self.error("known", "Lindhart", rule, rules=configured))
+        self.assertEqual("", self.error("known", "Lindhart", "LindhartAnalyserOther", rules=configured))
+        self.assertEqual("", self.error("known", "x", "Asyncify1", rules=configured), "no family is configured")
+
+    def test_past_the_cap_on_configured_rules_a_known_rule_on_a_dotnet_file_is_refused(self) -> None:
+        listed = ", ".join(sorted(self.TOOLS, key=str.casefold))
+        self.assertEqual(
+            "names rule RCS1018, but the repository's .editorconfig and .globalconfig files configure more rules than "
+            "the check keeps, so whether the repository has its analyzer is unknown; use available with the listed "
+            f"analyzer that provides it ({listed}), or leave analyzer out if none does",
+            self.error("known", "Roslynator.Analyzers", "RCS1018", rules=["SA1515"], truncated=True),
+        )
+        self.assertEqual("", self.error("known", "bandit", "S101", rules=["SA1515"], truncated=True, file="a.py"))
+        self.assertEqual("", self.error("available", "StyleCop", "SA1", [*self.TOOLS, "StyleCop"], truncated=True))
+        self.assertEqual("", self.error("known", "Roslynator.Analyzers", "RCS1018", rules=["SA1515"]))
+
+    def test_an_analyzer_the_platform_fixes_is_never_named_for_a_rule_of_another_family(self) -> None:
+        net, style = "Microsoft.CodeAnalysis.NetAnalyzers", "Microsoft.CodeAnalysis.CSharp.CodeStyle"
+        for coverage, tool, rule, tools, families in (
+            ("available", net, "SA1516", self.TOOLS, "CA"),
+            ("available", style, "S1135", self.TOOLS, "IDE"),
+            ("available", net, "RCS1018", self.TOOLS, "CA"),
+            # With the CodeStyle analyzer unlisted, an IDE rule has no listed owner, and is still not the SDK's.
+            ("available", net, "IDE0005", (net,), "CA"),
+            ("available", "microsoft.codeanalysis.netanalyzers", "SA1516", self.TOOLS, "CA"),
+            ("available", net, "not-a-rule", self.TOOLS, "CA"),
+            ("available", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle", "CA1801", (), "IDE"),
+            # As known too, so that following one refusal never leads to the other.
+            ("known", net, "SA1516", self.TOOLS, "CA"),
+            ("known", net, "SA1516", (), "CA"),
+        ):
+            with self.subTest(coverage=coverage, tool=tool, rule=rule, tools=tools):
+                self.assertEqual(
+                    f"names {tool} for rule {rule}, but {tool} provides only {families} rules; name the analyzer that "
+                    f"provides {rule}, or leave analyzer out",
+                    self.error(coverage, tool, rule, tools, rules=["SA1515"]),
+                )
+        for coverage, tool, rule in (
+            ("available", net, "CA1801"),
+            ("available", net, "ca1801"),
+            ("available", style, "IDE0005"),
+        ):
+            with self.subTest(coverage=coverage, tool=tool, rule=rule):
+                self.assertEqual("", self.error(coverage, tool, rule))
+
+    def test_known_under_a_listed_tool_names_the_rule_s_owner_before_the_tool(self) -> None:
+        tools = [*self.TOOLS, "StyleCop.Analyzers"]
+        owner = (
+            "names rule IDE0005, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer ANALYZERS_FILE "
+            "lists; use available with that tool"
+        )
+        self.assertEqual(owner, self.error("known", "StyleCop.Analyzers", "IDE0005", tools))
+        self.assertIn(
+            "for rule IDE0005, which belongs to", self.error("available", "StyleCop.Analyzers", "IDE0005", tools)
+        )
+        self.assertEqual(
+            "names Microsoft.CodeAnalysis.CSharp.CodeStyle, which ANALYZERS_FILE lists as "
+            "Microsoft.CodeAnalysis.CSharp.CodeStyle; use available",
+            self.error("known", "Microsoft.CodeAnalysis.CSharp.CodeStyle", "IDE0005", tools),
+        )
+        self.assertEqual(
+            "names StyleCop.Analyzers, which ANALYZERS_FILE lists as StyleCop.Analyzers; use available",
+            self.error("known", "StyleCop.Analyzers", "SA1516", tools),
+        )
 
 
 class FindingCategoryTests(unittest.TestCase):
@@ -3099,6 +3385,92 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             ],
         )
         self.assertEqual({}, rs.check(plan))
+
+    def test_a_rule_a_listed_analyzer_provides_is_refused_under_any_other_tool_or_as_known(self) -> None:
+        # The fixture lists the C# CodeStyle analyzer, the .NET analyzers, and StyleCop, and its .editorconfig
+        # configures SA1515.
+        plan = self.plan()
+        self.assertEqual(["SA1515"], plan["analyzer_rules"])
+        self.write(plan, "db-review", [])
+        comment = {"path": "src/A.cs", "line": 2, "severity": "SUGGESTION", "body": "Remove // Arrange comment"}
+        listed = "Microsoft.CodeAnalysis.CSharp.CodeStyle, Microsoft.CodeAnalysis.NetAnalyzers, StyleCop.Analyzers"
+        prefix = "csharp-review: finding 0 analyzer "
+        for analyzer, error in (
+            # A built-in IDE rule under any name but the CodeStyle analyzer's is that analyzer's rule.
+            (
+                {"coverage": "known", "tool": "Roslyn", "rule": "IDE0072"},
+                "names rule IDE0072, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                "ANALYZERS_FILE lists; use available with that tool",
+            ),
+            (
+                {"coverage": "known", "tool": "Microsoft.CodeAnalysis.CSharp", "rule": "ide0005"},
+                "names rule ide0005, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                "ANALYZERS_FILE lists; use available with that tool",
+            ),
+            (
+                {"coverage": "available", "tool": "Microsoft.CodeAnalysis.NetAnalyzers", "rule": "IDE0005"},
+                "names Microsoft.CodeAnalysis.NetAnalyzers for rule IDE0005, which belongs to "
+                "Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer ANALYZERS_FILE lists; use that tool",
+            ),
+            (
+                {"coverage": "available", "tool": "Roslyn", "rule": "CA1801"},
+                "names Roslyn for rule CA1801, which belongs to Microsoft.CodeAnalysis.NetAnalyzers, an analyzer "
+                "ANALYZERS_FILE lists; use that tool",
+            ),
+            # The owner is named first, even when the tool given is a listed one.
+            (
+                {"coverage": "known", "tool": "StyleCop.Analyzers", "rule": "IDE0005"},
+                "names rule IDE0005, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                "ANALYZERS_FILE lists; use available with that tool",
+            ),
+            # An analyzer the platform fixes provides its own family alone.
+            (
+                {"coverage": "available", "tool": "Microsoft.CodeAnalysis.NetAnalyzers", "rule": "SA1516"},
+                "names Microsoft.CodeAnalysis.NetAnalyzers for rule SA1516, but Microsoft.CodeAnalysis.NetAnalyzers "
+                "provides only CA rules; name the analyzer that provides SA1516, or leave analyzer out",
+            ),
+            # A rule whose family the repository's analyzer settings configure is a rule it already has.
+            (
+                {"coverage": "known", "tool": "StyleCop", "rule": "SA1516"},
+                "names rule SA1516, and the repository's .editorconfig or .globalconfig configures SA1515 of its "
+                f"family, so the repository has its analyzer; use available with the listed analyzer that provides it "
+                f"({listed}), or leave analyzer out if none does",
+            ),
+            (
+                {"coverage": "known", "tool": "StyleCop", "rule": "sa1515"},
+                "names rule sa1515, and the repository's .editorconfig or .globalconfig configures SA1515, so the "
+                f"repository has its analyzer; use available with the listed analyzer that provides it ({listed}), or "
+                "leave analyzer out if none does",
+            ),
+        ):
+            self.write(plan, "csharp-review", [{**comment, "analyzer": analyzer}])
+            self.assertEqual(prefix + error, rs.check(plan)["csharp-review"], analyzer)
+        # A rule of no family the platform fixes and none the settings configure is judged by its tool alone.
+        for analyzer in (
+            {"coverage": "known", "tool": "Roslynator.Analyzers", "rule": "RCS1018"},
+            {"coverage": "known", "tool": "Meziantou.Analyzer", "rule": "MA0004"},
+            {"coverage": "known", "tool": "SonarAnalyzer.CSharp", "rule": "S1234"},
+            {"coverage": "available", "tool": "StyleCop.Analyzers", "rule": "SA1516"},
+            {"coverage": "available", "tool": "Microsoft.CodeAnalysis.CSharp.CodeStyle", "rule": "ide0005"},
+            {"coverage": "available", "tool": "microsoft.codeanalysis.netanalyzers", "rule": "CA1801"},
+            {"coverage": "custom-candidate", "tool": "Roslyn", "rule": "ide0005"},
+        ):
+            self.write(plan, "csharp-review", [{**comment, "analyzer": analyzer}])
+            self.assertEqual({}, rs.check(plan), analyzer)
+        # A plan prepared before configured rules were recorded configures none; the families still hold.
+        del plan["analyzer_rules"]
+        self.write(plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": "SA1"}}])
+        self.assertEqual({}, rs.check(plan))
+        self.write(
+            plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": "IDE0072"}}]
+        )
+        self.assertIn("which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle", rs.check(plan)["csharp-review"])
+        # A plan whose configured rules were cut short refuses a known rule on a .NET file it cannot rule out.
+        plan["analyzer_rules_truncated"] = True
+        self.write(
+            plan, "csharp-review", [{**comment, "analyzer": {"coverage": "known", "tool": "x", "rule": "RCS1018"}}]
+        )
+        self.assertIn("configure more rules than the check keeps", rs.check(plan)["csharp-review"])
 
     def test_condition_script_enables_specialist(self) -> None:
         snapshot = self.request_args["source_snapshot_root"]

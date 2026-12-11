@@ -87,6 +87,7 @@ from review_dispatch import (
     checked_results,
     count_reads,
     dispatch_copilot,
+    guard_errors,
     guard_runs,
     next_role,
     read_plan,
@@ -94,7 +95,6 @@ from review_dispatch import (
     role_errors,
     run_host,
     unfinalized_selector,
-    unguarded_roles,
     validate_result,
     verify_reviewer,
     wait_for_host,
@@ -103,7 +103,7 @@ from review_dispatch import (
 )
 from review_flags import default_flags_path, load_store
 from review_github import GitHubClient
-from review_guard import RUN_PREFIX
+from review_guard import RUN_PREFIX, RUN_SCHEMA_VERSION
 from review_io import (
     PersistenceError,
     atomic_write_json,
@@ -152,8 +152,6 @@ from review_run import (
     EXPECTED_ERRORS,
     MAX_RETRIES,
     RECORDED_FILE,
-    RUN_FILE,
-    RUN_SCHEMA_VERSION,
     SOURCE_REPOSITORY,
     PipelineError,
     RunRole,
@@ -285,9 +283,15 @@ def choose_scope(
     }
     if used != "incremental" or changed is None:
         return scope, None
+    return scope, changed | unreviewed_files(previous, patches)
+
+
+def unreviewed_files(previous: ReviewRecord, patches: Mapping[str, object]) -> set[str]:
+    """Each file of the pull request, as `patches` names its files, that the previous record left unreviewed:
+    no reviewer has seen it."""
     coverage = previous["review"].get("coverage")
     unseen = coverage.get("uncovered_files", []) if coverage else []
-    return scope, changed | {path for path in unseen if path in patches}
+    return {path for path in unseen if path in patches}
 
 
 def _skip(selector: str, reason: str) -> dict[str, Any]:
@@ -430,11 +434,15 @@ class ReviewerDefaults(NamedTuple):
 
 class PlanChange(NamedTuple):
     """What the plan is given of the change beside its diff: the files a re-review reviews in full, None for every
-    file, and each changed file whose patch GitHub's files API left out, with the lines GitHub counts it adding, or
-    None where it gives no count, which a specialist's size effort counts."""
+    file; each changed file whose patch GitHub's files API left out, with the lines GitHub counts it adding, or None
+    where it gives no count, which a specialist's size effort counts; the scope `run.json` records, None for an
+    initial review; and each file of the pull request the previous record left unreviewed, empty for an initial
+    review. The plan decides with the last two, once, whether each role is held to a source read."""
 
     review_files: set[str] | None
     omitted: Mapping[str, int | None]
+    scope: Scope | None
+    unseen: set[str]
 
 
 def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
@@ -551,6 +559,8 @@ def _write_roles(
         snapshot=manifest,
         local_checkout=checkout,
         review_files=change.review_files,
+        scope=change.scope,
+        unseen=change.unseen,
         source_commands=lambda identity: _source_commands(run, identity, script, lazy),
         document_stage=document_stage,
         closing_issues=closing_issues,
@@ -983,7 +993,12 @@ def _prepare_run(
             links=links,
             checkout=checkout,
             manifest=manifest,
-            change=PlanChange(review_files, omitted),
+            change=PlanChange(
+                review_files,
+                omitted,
+                scope_record,
+                set() if review.previous is None else unreviewed_files(review.previous, patches),
+            ),
             notes=notes,
             lazy=lazy,
             document_stage=review.document_stage,
@@ -1033,8 +1048,6 @@ def _prepare_run(
             "source_repository": str(repository_path) if lazy and repository_path is not None else None,
             # The snapshot's stamp, taken before anything untrusted ran, for the Copilot CLI host; None otherwise.
             "snapshot_stamp": stamp,
-            # Each role's distinct snapshot files read and their bytes, as check reduces the guard's read log.
-            "reads": {},
             "notes": notes,
             "patches": patches,
             "scope": scope_record,
@@ -1099,12 +1112,12 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     # The copies check accepted, so a reviewer still writing its own file after check changes nothing recorded.
     results = checked_results(state)
     errors = role_errors(run, state, results)
-    errors.update(unguarded_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
+    errors.update(guard_errors(run, state, results, errors))
     if errors:
         raise PipelineError("Reviewer results are invalid: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
     seconds = reviewer_seconds(state, results)
-    if count_reads(run, state, [role["id"] for role in state["roles"]]):  # any log check did not reach
-        atomic_write_json(run / RUN_FILE, state)
+    # Every attempt's read log, as it stands now: nothing is recorded, so a finalize stopped part way counts the same.
+    reads = count_reads(run, state)
     request_path = Path(state["request_path"])
     result_path = Path(state["result_path"])
     if state["kind"] != "entrypoint":
@@ -1140,7 +1153,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         models=models,
         efforts=started_efforts(state),
         own_summaries=summaries,
-        reads=state.get("reads"),  # absent from runs prepared before reads were counted
+        reads=reads,
     )
     config = load_config(Path(state["config_path"]))
     canary_root = (

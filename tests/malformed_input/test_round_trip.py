@@ -219,12 +219,12 @@ def test_a_run_file_reads_back_as_prepare_writes_it(tmp_path: Path, dispatch: st
         ],
         attempts=dict.fromkeys(identities, 0),
         dispatched_at={},
-        reads={},
         notes=list(NOT_BLANK),
         uncovered_files=[path],
         patches={path: {"sha256": "c" * 64, "lines": []}},
         documents={path: list(TEXT)},
     )
+    # A seal is written after prepare.
     del state["seal"]
     review_run._write_run(tmp_path, cast(review_run.RunState, state))
     assert review_run.load_run(tmp_path) == state

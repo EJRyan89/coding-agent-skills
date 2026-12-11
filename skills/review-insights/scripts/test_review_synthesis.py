@@ -29,7 +29,7 @@ from json_writer import JsonWriteRefused
 from markdown_literal import markdown_line
 from review_archive import commit_record, current_ledger
 from review_flags import add_flag, load_store, resolve_flag
-from review_io import PersistenceError
+from review_io import PersistenceError, atomic_write_text
 from review_records import Finding, ReviewRecord, build_record, write_record_pair
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_review_archive import unstatable
@@ -153,6 +153,7 @@ ORDINARY_REPORT = "\n".join(
         "",
         "Finding count: 1",
         "Repositories: owner/other",
+        "Tools: Roslyn (available, 1)",
         "Decision: deferred",
         "Linked flags: none",
         "",
@@ -453,6 +454,7 @@ class InputTests(SynthesisFixture):
         self.assertEqual({rs.PROMPT_NAME, rs.INPUT_NAME, "run.json"}, {path.name for path in run.iterdir()})
         self.assertEqual(
             {
+                "schema_version": 2,
                 "roles": [
                     {
                         "id": "synthesis",
@@ -461,7 +463,8 @@ class InputTests(SynthesisFixture):
                         "self_check": f'{PYTHON} -B "{ri.SCRIPT}" synthesize --report "{json_path}" '
                         f'--result "{run / rs.RESULT_NAME}" --check',
                     }
-                ]
+                ],
+                "attempts": {"synthesis": 0},
             },
             json.loads((run / "run.json").read_text(encoding="utf-8")),
         )
@@ -1438,6 +1441,38 @@ class StageTests(unittest.TestCase):
                 rs.previous_period(set_root, date(2026, 1, 1), load)
             self.assertEqual(str(path), raised.exception.filename)
 
+    def test_a_period_ending_on_the_start_day_is_no_previous_period(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        set_root = Path(temporary.name)
+        for name in ("2025-12-20--2026-01-01", "2025-12-01--2025-12-31"):
+            (set_root / name).mkdir()
+            (set_root / name / "insights.json").write_text("{}", encoding="utf-8")
+
+        def load(path: Path) -> dict[str, Any]:
+            start, end = path.parent.name.split("--")
+            return {
+                "start_date": start,
+                "end_date": end,
+                "category_counts": {},
+                "synthesis": None,
+                "recommendations": [],
+            }
+
+        found = rs.previous_period(set_root, date(2026, 1, 1), load)
+        self.assertEqual("2025-12-31", found[1]["end"] if found else None)
+        (set_root / "2025-12-01--2025-12-31" / "insights.json").unlink()
+        self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+
+    def test_the_latest_period_is_the_one_ending_last_not_the_one_starting_last(self) -> None:
+        ends_last = rs.Period(date(2026, 1, 1), date(2026, 1, 31), Path("a"))
+        starts_last = rs.Period(date(2026, 1, 15), date(2026, 1, 20), Path("b"))
+        ties_later_start = rs.Period(date(2026, 1, 10), date(2026, 1, 31), Path("c"))
+        self.assertEqual(ends_last, rs.latest([starts_last, ends_last]))
+        self.assertEqual(ends_last, rs.latest([ends_last, starts_last]))
+        self.assertEqual(ties_later_start, rs.latest([ties_later_start, starts_last, ends_last]))
+        self.assertIsNone(rs.latest([]))
+
     def test_a_folder_whose_name_is_no_period_the_report_writes_is_passed_over(self) -> None:
         # The report names a period's folder by its start and end in ASCII ISO dates; a folder named otherwise, by
         # digits that are not ASCII, a date that does not exist, or an end before its start, is no earlier report.
@@ -1513,6 +1548,30 @@ class StageTests(unittest.TestCase):
             self.fail(f"read {path} under a set root that does not exist")
 
         self.assertIsNone(rs.previous_period(set_root, date(2026, 1, 1), load))
+
+    def test_the_recorded_periods_are_the_folders_named_for_a_period_that_hold_a_report(self) -> None:
+        # The one reader of a set's periods, which `scope`, `report`'s gap, and the previous period all read.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        set_root = Path(temporary.name)
+        self.assertEqual([], rs.recorded_periods(set_root / "never-created"))
+        for name in ("2026-01-15--2026-01-31", "2025-12-01--2025-12-31", "2026-01-01--2026-01-20", "notes"):
+            (set_root / name).mkdir()
+            (set_root / name / "insights.json").write_text("{}", encoding="utf-8")
+        (set_root / "2026-02-01--2026-02-28").mkdir()  # a period's folder holding no report
+        self.assertEqual(
+            [
+                (date(2025, 12, 1), date(2025, 12, 31), set_root / "2025-12-01--2025-12-31" / "insights.json"),
+                (date(2026, 1, 1), date(2026, 1, 20), set_root / "2026-01-01--2026-01-20" / "insights.json"),
+                (date(2026, 1, 15), date(2026, 1, 31), set_root / "2026-01-15--2026-01-31" / "insights.json"),
+            ],
+            [(period.start, period.end, period.report) for period in rs.recorded_periods(set_root)],
+        )
+        report = set_root / "2026-01-01--2026-01-20" / "insights.json"
+        for path in (set_root, report):
+            with self.subTest(path=path.name), unstatable(path), self.assertRaises(PermissionError) as raised:
+                rs.recorded_periods(set_root)
+            self.assertEqual(str(path), raised.exception.filename)
 
     def test_a_context_larger_than_synthesize_reads_is_never_written(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -2007,6 +2066,254 @@ class GuardTests(SynthesisFixture):
         code, out, err = self.synthesize(self.json_path, result, "--host", "claude-code")
         self.assertEqual((0, ""), (code, err), out)
         self.assertEqual("complete", self.synthesis(self.json_path)["status"])
+
+    # What recording says of a guarded result once it judged the attempt the guard claimed and no fresh agent claimed
+    # the next: ALREADY_JUDGED, as the session prints it.
+    ALREADY_JUDGED = (
+        "FAILED recording already judged the synthesis attempt the reviewer guard claimed, and no fresh agent has "
+        "claimed the next one; run the synthesis again with a fresh agent, then record its result"
+    )
+    # What the guard tells an agent whose attempt recording judged: SPENT, as the hook says it.
+    SPENT = (
+        "Code-review reviewer boundary: recording the synthesis already judged the attempt this agent claimed, so a "
+        "rerun is a fresh agent's; stop, and write nothing more."
+    )
+    FRESH_AGENT = "b82ebc46fcd2c08fc"
+
+    def attempt(self) -> int:
+        """The synthesis's current attempt, as the run's run.json names it."""
+        return int(json.loads((self.synthesis_run / "run.json").read_text(encoding="utf-8"))["attempts"]["synthesis"])
+
+    def fresh_claim(self) -> None:
+        """A rerun the guard holds: a fresh agent reads the same prompt and claims the run's current attempt."""
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": str(self.prompt(self.json_path))},
+            "cwd": str(self.root),
+            "agent_id": self.FRESH_AGENT,
+        }
+        self.assertIsNone(review_guard.decide(event), "a rerun the guard holds claims the next attempt")
+
+    def record(self, result: Path) -> tuple[int, list[str]]:
+        code, out, _ = self.synthesize(self.json_path, result, "--host", "claude-code")
+        return code, out.splitlines()
+
+    def test_a_rerun_of_a_synthesis_recording_refused_needs_a_claim_of_its_own(self) -> None:
+        # A refused record leaves the run, whose prompt SKILL.md hands a rerun: the refused attempt's claim must not
+        # stand for the rerun's, while the agent's own self-check, which runs before it finishes, spends nothing.
+        self.assertIsNone(self.decide("Read", file_path=str(self.prompt(self.json_path))))
+        result = self.write_result(self.json_path, {**self.valid_result(self.json_path), "input_sha256": "0" * 64})
+        self.assertEqual(1, self.synthesize(self.json_path, result, "--check")[0])
+        self.assertEqual(0, self.attempt(), "a self-check spends no attempt")
+        code, lines = self.record(result)
+        self.assertEqual((1, True), (code, lines[-1].startswith("FAILED ")), lines)
+        self.assertEqual([self.synthesis_run], self.runs(), "the run stays for the rerun")
+        self.assertEqual(1, self.attempt(), "the refused attempt is spent")
+        self.assertTrue(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE, 0), "its log stays where it was")
+        self.assertEqual(self.SPENT, self.decide("Write", file_path=str(result), content="{}"))
+        result = self.write_result(self.json_path, self.valid_result(self.json_path))  # a rerun no guard held
+        self.assertEqual((1, [self.ALREADY_JUDGED]), self.record(result))
+        self.fresh_claim()
+        code, out, err = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual("complete", self.synthesis(self.json_path)["status"])
+
+    def claimed_result(self) -> Path:
+        """The guard claims the synthesis at its prompt, and its agent writes a result recording accepts."""
+        self.assertIsNone(self.decide("Read", file_path=str(self.prompt(self.json_path))))
+        return self.write_result(self.json_path, self.valid_result(self.json_path))
+
+    def test_a_claimed_agent_that_wrote_nothing_never_stands_for_a_rerun_no_guard_held(self) -> None:
+        # The agent the guard claimed wrote no result, so recording refuses it; a rerun started with hooks off then
+        # writes a result. Its record is refused, whatever the file system does to a log, since recording judged the
+        # claimed attempt before it found no result, and moves, renames, or removes no log to say so: a log held open,
+        # as a reader on Windows holds one, changes nothing.
+        self.assertIsNone(self.decide("Read", file_path=str(self.prompt(self.json_path))))
+        result = Path(self.synthesis(self.json_path)["result"])
+        replace, remove = Path.replace, Path.unlink
+
+        def held_replace(path: Path, target: Any) -> Path:
+            if path.name.startswith("reads-"):
+                raise PermissionError(13, "held open", str(path))
+            return replace(path, target)
+
+        def held_unlink(path: Path, missing_ok: bool = False) -> None:
+            if path.name.startswith("reads-"):
+                raise PermissionError(13, "held open", str(path))
+            remove(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "replace", held_replace), mock.patch.object(Path, "unlink", held_unlink):
+            code, lines = self.record(result)
+            self.assertEqual(
+                (1, True), (code, lines[-1].startswith("FAILED Cannot read the synthesis result: ")), lines
+            )
+            self.assertEqual(1, self.attempt(), "the claimed attempt is spent though it wrote nothing")
+            self.write_result(self.json_path, self.valid_result(self.json_path))  # the rerun no guard held
+            self.assertEqual((1, [self.ALREADY_JUDGED]), self.record(result))
+            self.assertEqual((1, [self.ALREADY_JUDGED]), self.record(result), "refused again, never accepted later")
+        self.assertEqual("pending", self.synthesis(self.json_path)["status"])
+        self.fresh_claim()
+        self.assertEqual(0, self.record(result)[0])
+        self.assertEqual("complete", self.synthesis(self.json_path)["status"])
+
+    def test_a_record_refused_for_a_wrong_result_path_keeps_the_claim(self) -> None:
+        result = self.claimed_result()
+        other = result.with_name("another-result.json")
+        other.write_bytes(result.read_bytes())
+        self.assertEqual((1, [f"FAILED The synthesis result must be {result}"]), self.record(other))
+        self.assertEqual(0, self.attempt(), "no result was read")
+        code, out, err = self.synthesize(self.json_path, result, "--host", "claude-code")
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual("complete", self.synthesis(self.json_path)["status"])
+
+    def test_a_spend_that_cannot_be_written_keeps_the_claim_and_reads_no_result(self) -> None:
+        # A run.json the guard holds open on Windows past the replace's waits: nothing is judged, so the same claim
+        # holds for the next record of the same result.
+        result = self.claimed_result()
+        run_file = self.synthesis_run / "run.json"
+        write = atomic_write_text
+
+        def held(path: Path, text: str) -> None:
+            if path == run_file:
+                raise PersistenceError(f"{path} is held open")
+            write(path, text)
+
+        with mock.patch.object(rs, "atomic_write_text", held), mock.patch.object(rs, "check_result") as judged:
+            self.assertEqual(
+                (
+                    1,
+                    [
+                        "FAILED Cannot record the synthesis: the synthesis run's attempt could not be recorded as "
+                        f"judged: {run_file} is held open; record it again"
+                    ],
+                ),
+                self.record(result),
+            )
+            judged.assert_not_called()
+        self.assertEqual(0, self.attempt())
+        self.assertEqual(0, self.record(result)[0])
+
+    def test_a_record_whose_report_cannot_be_written_spends_the_attempt(self) -> None:
+        result = self.claimed_result()
+        with mock.patch.object(ri, "write_report", side_effect=OSError("the disk is full")):
+            self.assertEqual((1, ["FAILED the disk is full"]), self.record(result))
+        self.assertEqual(1, self.attempt(), "the result was read and judged")
+        self.assertEqual("pending", self.synthesis(self.json_path)["status"])
+        self.assertEqual((1, [self.ALREADY_JUDGED]), self.record(result))
+        self.fresh_claim()
+        self.assertEqual(0, self.record(result)[0])
+
+    def test_a_result_that_is_not_json_spends_its_attempt(self) -> None:
+        result = self.claimed_result()
+        result.write_text("{", encoding="utf-8")
+        code, lines = self.record(result)
+        self.assertEqual((1, True), (code, lines[0].startswith("FAILED Cannot read the synthesis result: ")), lines)
+        self.assertEqual(1, self.attempt())
+        self.assertEqual(self.SPENT, self.decide("Write", file_path=str(result), content="{}"))
+
+    def test_a_result_read_that_fails_spends_the_attempt_so_only_a_fresh_agent_s_result_is_recorded(self) -> None:
+        # Recording cannot tell a read refused for a moment from a result the agent never finished, so it judges the
+        # attempt either way, and a rerun claims the next one.
+        result = self.claimed_result()
+        read = Path.read_text
+
+        def refused(path: Path, *arguments: Any, **options: Any) -> str:  # a read another process refuses for a moment
+            if path == result:
+                raise PermissionError(13, "in use", str(path))
+            return read(path, *arguments, **options)
+
+        with mock.patch.object(Path, "read_text", refused):
+            code, lines = self.record(result)
+        self.assertEqual((1, True), (code, lines[0].startswith("FAILED Cannot read the synthesis result: ")), lines)
+        self.assertEqual(1, self.attempt())
+        self.assertEqual((1, [self.ALREADY_JUDGED]), self.record(result))
+        self.fresh_claim()
+        self.assertEqual(0, self.record(result)[0])
+
+    def test_a_synthesis_that_names_no_prompt_is_unclaimed(self) -> None:
+        # No prompt means no run was staged for it, so no guard claimed it, and nothing is spent.
+        unguarded = review_guard.UNGUARDED.format(remedy=rs.UNGUARDED_REMEDY)
+        for synthesis in ({}, {"prompt": ""}, {"prompt": None}):
+            with self.subTest(synthesis=synthesis):
+                self.assertEqual(unguarded, rs.unclaimed(synthesis))
+
+    def test_a_folder_where_the_claim_s_log_is_read_is_no_claim_and_spends_nothing(self) -> None:
+        result = self.claimed_result()
+        log = review_guard.read_log(self.synthesis_run, rs.SYNTHESIS_ROLE, 0)
+        log.unlink()
+        log.mkdir()
+        code, lines = self.record(result)
+        self.assertEqual((1, True), (code, lines[0].startswith("FAILED the reviewer ran without its guard")), lines)
+        self.assertEqual(0, self.attempt())
+        self.assertTrue(log.is_dir() and not review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE, 0))
+
+    def test_a_run_an_earlier_release_staged_or_one_it_cannot_read_is_refused_with_its_remedy(self) -> None:
+        # A run an earlier release staged names no schema version, and one of another version is no run this release
+        # judges a claim in: recording refuses each before it reads an attempt, naming the remedy, running report
+        # again, and so does the guard, which claims nothing in it. A run of this version with no whole attempt is
+        # refused the same way.
+        result = self.claimed_result()
+        run_file = self.synthesis_run / "run.json"
+        state = json.loads(run_file.read_text(encoding="utf-8"))
+        earlier = "FAILED the synthesis run was staged by an earlier release of review-insights; run report again"
+        no_attempt = (
+            "FAILED the synthesis run names no attempt of the synthesis, as one an earlier release staged; run report "
+            "again"
+        )
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": str(self.prompt(self.json_path))},
+            "cwd": str(self.root),
+            "agent_id": self.FRESH_AGENT,
+        }
+        cases: list[tuple[dict[str, Any], str]] = [
+            ({"roles": state["roles"]}, earlier),
+            ({**state, "schema_version": 1}, earlier),
+            ({**state, "schema_version": 0}, earlier),
+            ({key: value for key, value in state.items() if key != "schema_version"}, earlier),
+            (
+                {**state, "schema_version": True},
+                f"FAILED the synthesis run {self.synthesis_run} names no whole schema version; run report again",
+            ),
+            (
+                {**state, "schema_version": 3},
+                f"FAILED {self.synthesis_run} is not a synthesis run this release staged; run report again",
+            ),
+            *(
+                ({**state, "attempts": attempts}, no_attempt)
+                for attempts in ({}, {"synthesis": -1}, {"synthesis": True})
+            ),
+            ({**state, "attempts": {"synthesis": "0"}}, no_attempt),
+        ]
+        for written, line in cases:
+            run_file.write_text(json.dumps(written), encoding="utf-8")
+            with self.subTest(run=written):
+                self.assertEqual((1, [line]), self.record(result))
+                self.assertEqual(written, json.loads(run_file.read_text(encoding="utf-8")), "nothing is spent")
+                if line != no_attempt:
+                    denial = review_guard.decide(event) or ""
+                    self.assertTrue(denial.endswith(f"{line.removeprefix('FAILED ')}."), denial)
+        run_file.write_text("[]", encoding="utf-8")
+        self.assertEqual(
+            (1, [f"FAILED the synthesis run {self.synthesis_run} holds no run object; run report again"]),
+            self.record(result),
+        )
+        run_file.unlink()
+        code, lines = self.record(result)
+        self.assertEqual(1, code)
+        self.assertTrue(
+            lines[0].startswith(f"FAILED the synthesis run {self.synthesis_run} could not be read: "), lines
+        )
+        self.assertTrue(lines[0].endswith("; run report again"), lines)
+
+    def test_a_synthesis_recording_refused_inline_or_on_another_runtime_spends_nothing(self) -> None:
+        self.assertIsNone(self.decide("Read", file_path=str(self.prompt(self.json_path))))
+        result = self.write_result(self.json_path, {**self.valid_result(self.json_path), "input_sha256": "0" * 64})
+        for host in (("--host", "claude-code", "--inline"), ("--host", "codex")):
+            with self.subTest(host=host):
+                self.assertEqual(1, self.synthesize(self.json_path, result, *host)[0])
+                self.assertEqual(0, self.attempt())
+                self.assertTrue(review_guard.claimed(self.synthesis_run, rs.SYNTHESIS_ROLE, 0))
 
     def test_a_synthesis_worked_inline_or_on_another_runtime_needs_no_claim(self) -> None:
         for host in (("--host", "claude-code", "--inline"), ("--host", "codex"), ("--host", "copilot-cli")):

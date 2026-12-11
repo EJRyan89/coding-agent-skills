@@ -181,16 +181,18 @@ or removed fails validation until its pattern follows it.
 ### Evidence a store records leaving out is withheld, not missing
 
 - **Rule:** A reader of a store that records what it leaves out, and why, reads that record before calling an absent
-  file missing: a file the record names is reported with its reason and judged another way, and only a file it does
-  not name is missing.
+  file missing: a file the record names is reported with its reason and judged another way, a file it records holding
+  at another path is read there, and only a file it names neither way is missing.
 - **Why:** Without the record, a deliberate exclusion either fails the run as missing evidence or, softened to skip
   every absent file, hides a file that should have been there.
-- **Use:** `conditions:snapshot_exclusions`
+- **Use:** `conditions:snapshot_exclusions`, `conditions:snapshot_held`
 - **Guard:** `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_the_snapshot_excludes_opens_the_route_with_its_reason_and_the_rest_still_run`,
-  `.claude/skills/review-repository/scripts/test_untested_functions.py::ConditionTests::test_a_changed_script_the_snapshot_records_as_excluded_opens_the_route_for_review_from_the_diff`
+  `.claude/skills/review-repository/scripts/test_untested_functions.py::ConditionTests::test_a_changed_script_the_snapshot_records_as_excluded_opens_the_route_for_review_from_the_diff`,
+  `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them`
 - **Search for:** `rg -n "\.(is_file|exists)\(\)" .claude/skills/review-repository/scripts`, a condition testing a
   snapshot path without `snapshot_exclusions`; a glob over the snapshot for paths its exclusions always leave out, such
-  as anything under `.claude/`.
+  as an instruction or settings file under `.claude/`; a read of a code file kept in an agent folder, such as a
+  repository skill's script, at its own path rather than where `snapshot_held` places it.
 - **Examples:** #1918
 
 ### A failure is reported as itself
@@ -551,7 +553,7 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_state_files.py::ReaderTests::test_a_journal_entry_with_any_key_of_another_type_is_malformed_never_an_error`,
   which gives every key of each journal entry the deployer writes a list, an object, and a number, and
   `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::BatchTests::test_advance_refuses_each_batch_field_of_another_kind_naming_it_with_the_state_unchanged`,
-  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::ReadLogTests::test_check_refuses_a_log_line_that_is_json_of_another_shape_by_its_line_and_counts_no_log`, and
+  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::ReadLogTests::test_counting_refuses_a_log_line_that_is_json_of_another_shape_by_its_line`, and
   `tests/malformed_input/test_malformed_input.py::test_every_function_that_calls_a_shared_reader_is_held_reached_pending_or_named_no_reader`,
   which fails a function calling a shared reader that no table holds, no held reader of its own module reaches, and
   neither the pending list nor NOT_READERS, the functions named as no reader with the reason, names, passes a helper
@@ -1521,13 +1523,26 @@ or removed fails validation until its pattern follows it.
 
 ### A foreign function declares its types
 
-- **Rule:** Every foreign function a module calls through `ctypes` has its `argtypes` and `restype` set in that module.
-- **Why:** An undeclared function passes and returns a C `int`, which truncates a handle on a 64-bit process.
+- **Rule:** Every foreign function is declared, once, in `ctypes_bindings.py`, with its `argtypes`, its `restype`, and
+  the convention its error is read by, and read elsewhere only through the record it returns; every structure is laid
+  out there, in a factory built at both pointer widths.
+- **Why:** An undeclared function passes and returns a C `int`, which truncates a handle on a 64-bit process, and a
+  structure checked at one width can be a word short at the other.
+- **Use:** `ctypes_bindings:kernel32`, `ctypes_bindings:last_error`, `ctypes_bindings:failure`,
+  `ctypes_bindings:returned_failure`, `ctypes_bindings:process_id_list`
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_every_ctypes_foreign_function_called_is_declared`,
-  `tests/validation/test_python_checks.py::test_ctypes_policy_refuses_a_library_a_base_class_binds_in_another_module`
+  `tests/validation/python_checks.py::PythonChecksPolicies::test_owner_only_names_are_referenced_only_by_their_owners`,
+  `tests/validation/test_python_checks.py::test_ctypes_policy_refuses_a_library_a_base_class_binds_in_another_module`,
+  `tests/validation/test_python_checks.py::test_ctypes_policy_refuses_a_foreign_function_referenced_undeclared`,
+  `tests/validation/test_python_checks.py::test_owner_only_policy_refuses_each_reference_outside_its_owners`,
+  `tests/validation/test_python_checks.py::CtypesCatalogueFixtures`,
+  `skills/ejryan89-skill-core/scripts/test_ctypes_bindings.py::LayoutTests`,
+  `skills/ejryan89-skill-core/scripts/test_ctypes_bindings.py::DeclarationTests`
 - **Search for:** `ctypes.windll.` or `WinDLL(` in a module, with a function of it called and no `.argtypes =` or
-  `.restype =` for that function; a `self.` or `cls.` read in a class whose base is imported from a module that binds
-  a library, which the policy reads in its own module only unless the base is followed.
+  `.restype =` for that function; a field of a `ctypes_bindings` record with no declaration in `kernel32()`; a
+  `self.` or `cls.` read in a class whose base is imported from a module that binds a library, which the policy reads
+  in its own module only unless the base is followed; `type(` or `.__class__` of a ctypes value, or `__mul__` or
+  `operator.mul` given a ctypes type, outside `ctypes_bindings.py`.
 - **Examples:** #1363, #1600, #2369
 
 ### A pipe's reader never ends before its writer under `pipefail`
@@ -1625,24 +1640,30 @@ or removed fails validation until its pattern follows it.
 - **Use:** `file_presence:is_present`, `file_presence:is_directory`, `file_presence:is_there`, and
   `file_presence:refusal_reason`, which answer a link to nothing as missing; `file_presence:is_occupied`, the writer's
   question, which counts it as occupying its place and which no reader asks; `file_presence:link_to_nothing_on`,
-  which a writer asks of a path as given before it resolves it; and `atomic_file:replace_bytes`, which replaces the
-  link itself.
+  which a writer asks of a path as given before it resolves it; `atomic_file:replace_bytes`, which replaces the
+  link itself; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
+  first and checks after that the file it made is the path's own, since Windows' exclusive create follows a link to
+  nothing and creates the file it leads to (golang/go#73702).
 - **Guard:** `tests/malformed_input/test_faults_link.py::test_each_command_reads_a_link_to_nothing_as_the_file_missing_and_never_writes_through_it`,
   which places a link to nothing at each file every driven command reads and fails a run that names it as another
   kind, refuses it otherwise than a missing file, or creates the file it leads to,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::FilePresenceTests::test_a_link_to_nothing_reads_as_missing_and_occupies_its_place`,
   `tests/deployer/test_presence_reads.py::DeployerPresenceTests::test_a_link_to_nothing_reads_as_missing_and_no_write_creates_its_target`,
-  which drives each deployer write, and
-  `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests::test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created`
+  which drives each deployer write,
+  `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests::test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created`,
+  and `skills/ejryan89-skill-core/scripts/test_atomic_file.py::LinkAtTheTargetTests::test_the_platforms_own_exclusive_create_follows_a_link_to_nothing_on_windows_alone`,
+  which pins on Windows that its exclusive create follows such a link
 - **Search for:** `is_occupied(path) and not is_present(path, other_is_absent=True)`, which names a link to nothing as
   of another kind; `not path.is_file()` or `other_is_absent=True` worded as `is not a file`, which names a missing path
   so too; `.write_text(` or `open(path, "w")` after a reading of absence, or with no reading at all, which follows the
-  link; `open(path, "a")` or `os.open(` with `O_CREAT` and without `O_EXCL`, which create through it too;
+  link; `open(path, "a")` or `os.open(` with `O_CREAT` and without `O_EXCL`, which create through it too; an
+  exclusive create anywhere but `create_exclusive`, `os.open(` with `O_CREAT | O_EXCL` or `open(path, "x")` or
+  `"xb"`, which creates through it on Windows;
   `path.resolve()` or `resolved_path(` before a write or a `mkdir` that creates a missing target; a missing path handed
   to a writer that follows it, as `next_role` hands a role's result file to its reviewer; `is_occupied(` asked by a
   reader that names what is there, where `is_there(` answers; and a listing that counts an entry by its name alone, such
   as `_version_from_name(path)` in a comprehension over `iterdir()`.
-- **Examples:** #2716, #2771
+- **Examples:** #2716, #2771, #3452
 
 ### A walk of a folder a user names leaves out what the operating system writes there itself
 

@@ -44,11 +44,23 @@ from review_flags import FlagError, add_flag, load_store, resolve_flag
 from review_io import PersistenceError, ResourceLock
 from review_records import LedgerEntry, ReviewRecord, build_record, carried_findings, validate_adapter_result
 from test_atomic_file import hidden_for_a_moment, without_waits
+from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
 DECIDED_AT = datetime(2026, 2, 3, 9, 30, tzinfo=UTC)
+# How a report refuses an analyzer recommendation's per-tool counts it cannot read.
+TOOLS_REFUSED = "REC-003.tools must be its findings counted by coverage and tool"
 # Each character Python's str.splitlines breaks a line at that record text, a path a pull request named, or an older
 # flag's finding ID may hold.
 LINE_BREAKS = ("\u2028", "\u2029", "\x85", "\r", "\n")
@@ -269,8 +281,8 @@ class InsightFixture(unittest.TestCase):
 
     def report(self, *arguments: str, reviewers: bool = False, decide: bool = False) -> tuple[Path, list[str]]:
         """The report's path and its RECOMMENDATION lines, with their REVIEWER lines when `reviewers` is set and their
-        DECIDE and DECIDE_CUSTOM lines when `decide` is. The synthesis lines are left out; the synthesis tests read
-        them."""
+        DECIDE and DECIDE_CUSTOM lines when `decide` is. The synthesis lines, `NO_PREVIOUS_PERIOD` among them, are
+        left out; the synthesis and period tests read them."""
         code, out, err = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31", *arguments)
         self.assertEqual(0, code, err)
         lines = out.splitlines()
@@ -279,7 +291,7 @@ class InsightFixture(unittest.TestCase):
         return json_path, [
             line
             for line in lines[2:]
-            if not line.startswith("SYNTHESIS")
+            if not line.startswith(("SYNTHESIS", "NO_PREVIOUS_PERIOD "))
             and (reviewers or not line.startswith("REVIEWER "))
             and (decide or not line.startswith("DECIDE"))
         ]
@@ -318,7 +330,7 @@ class ReportTests(InsightFixture):
             lines,
         )
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(9, report["schema_version"])
+        self.assertEqual(10, report["schema_version"])
         self.assertEqual(3, report["record_count"], "the out-of-range review is excluded")
         self.assertEqual([], report["recommendations"][0]["decision_history"])
         markdown = json_path.with_suffix(".md").read_text(encoding="utf-8")
@@ -833,6 +845,28 @@ class ReportTests(InsightFixture):
         named, _ = self.report("--repository-set", "primary")
         self.assertEqual("primary", named.parent.parent.name)
 
+    def test_an_explicit_list_is_summarized_under_the_digest_of_its_sorted_comma_joined_identities(self) -> None:
+        # The literals are the first twelve hexadecimal digits of the SHA-256 of "owner/other,owner/repo" and of
+        # "owner/repo", worked out apart from the code: a change to how the digest is computed moves every earlier
+        # report of the list to a new folder, so it fails here.
+        self.commit("owner/repo", 7, ["Correctness"])
+        for name, arguments, expected in (
+            ("one repository", ["--repository", "owner/repo"], "repositories-65e817eec8cd"),
+            (
+                "two, in order",
+                ["--repository", "owner/other", "--repository", "owner/repo"],
+                "repositories-5a0e54342040",
+            ),
+            (
+                "two, reversed",
+                ["--repository", "owner/repo", "--repository", "owner/other"],
+                "repositories-5a0e54342040",
+            ),
+        ):
+            with self.subTest(name):
+                json_path, _ = self.report(*arguments)
+                self.assertEqual(expected, json_path.parent.parent.name)
+
     def test_invalid_scopes_and_dates_fail(self) -> None:
         for arguments, message in (
             (["--start", "2026-02-01", "--end", "2026-01-01"], "FAILED Start date must not be after end date"),
@@ -1103,7 +1137,7 @@ class DecideTests(InsightFixture):
         code, out, err = self.decide(json_path, "REC-001", "Style", "none", "accepted")
         self.assertEqual((0, "DECIDED REC-001 accepted\n"), (code, out), err)
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(9, report["schema_version"])
+        self.assertEqual(10, report["schema_version"])
         self.assertEqual([], report["recommendations"][0]["linked_flags"])
         self.assertEqual([], report["recommendations"][0]["reviewers"])
         self.assertEqual(1, len(report["recommendations"][0]["decision_history"]))
@@ -1121,7 +1155,7 @@ class DecideTests(InsightFixture):
         self.assertEqual([f"FLAG_RESOLVED {flag}", "DECIDED REC-001 accepted"], out.splitlines())
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(
-            (9, [], "category"),
+            (10, [], "category"),
             (
                 upgraded["schema_version"],
                 upgraded["recommendations"][0]["reviewers"],
@@ -1150,7 +1184,7 @@ class DecideTests(InsightFixture):
         self.assertEqual(0, code, err)
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(
-            (9, None, None),
+            (10, None, None),
             (
                 upgraded["schema_version"],
                 upgraded["recommendations"][0]["reviewers"][0]["addressed"],
@@ -1205,7 +1239,7 @@ class DecideTests(InsightFixture):
         self.assertEqual((0, f"DECIDED {recommendation} accepted\n"), (code, out), err)
         self.assertEqual({"open"}, {flag["status"] for flag in load_store(self.flags)["flags"]})
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(9, upgraded["schema_version"])
+        self.assertEqual(10, upgraded["schema_version"])
         self.assertEqual([[], []], [item["linked_flags"] for item in upgraded["recommendations"]])
 
     def test_failures_leave_report_and_flags_unchanged(self) -> None:
@@ -1645,18 +1679,273 @@ class AnalyzerTests(InsightFixture):
         self.commit_covered()
         json_path, _ = self.report()
         original = json.loads(json_path.read_text(encoding="utf-8"))
-        change: Callable[[dict[str, Any]], object]
-        for change, message in (
+        cases: tuple[tuple[Callable[[dict[str, Any]], object], str], ...] = (
             (lambda item: item.update(tool="Style Cop"), "REC-003 has an invalid analyzer subject"),
             (lambda item: item.update(repositories=[]), "REC-003 has an invalid analyzer subject"),
             (lambda item: item["evidence"][0].pop("title"), "REC-003.evidence must be a list of findings"),
             (lambda item: item.update(kind="rule"), "REC-003 has an invalid kind"),
+            (lambda item: item.pop("tools"), TOOLS_REFUSED),
+            (lambda item: item.update(tools=[]), TOOLS_REFUSED),
+            (lambda item: item.update(tools={}), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(coverage="enforced"), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(tool="Style Cop"), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(findings=True), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(findings=0), TOOLS_REFUSED),
+            (lambda item: item["tools"][0].update(findings=3), TOOLS_REFUSED),  # more findings than it covers
+            (lambda item: item["tools"][0].update(extra=1), TOOLS_REFUSED),
+            # One coverage and tool counted twice, as two spellings of one tool.
+            (
+                lambda item: item.update(
+                    tools=[
+                        {"coverage": "available", "tool": "StyleCop.Analyzers", "findings": 1},
+                        {"coverage": "available", "tool": "stylecop.analyzers", "findings": 1},
+                    ]
+                ),
+                TOOLS_REFUSED,
+            ),
+            # Rows that count every finding but not under the tool or coverage the recommendation is shown under.
+            (lambda item: item.update(tool="Other.Analyzers"), TOOLS_REFUSED),
+            (lambda item: item.update(coverage="known"), TOOLS_REFUSED),
+        )
+        for case, (change, message) in enumerate(cases):
+            with self.subTest(case=case):
+                tampered = json.loads(json.dumps(original))
+                change(tampered["recommendations"][2])
+                json_path.write_text(json.dumps(tampered), encoding="utf-8")
+                with self.assertRaisesRegex(ri.InsightError, message):
+                    ri.load_report(json_path)
+
+    def test_one_rule_under_several_tools_is_one_recommendation_with_its_tools_counted(self) -> None:
+        code_style = "Microsoft.CodeAnalysis.CSharp.CodeStyle"
+        self.commit(
+            "owner/repo",
+            7,
+            [
+                covered("known", "Roslyn", "ide0005"),  # F001: the rule under another tool, in another case
+                covered("available", code_style, "IDE0005"),  # F002
+                covered("available", code_style.lower(), "IDE0005"),  # F003: the same tool, in another case
+            ],
+        )
+        self.commit("owner/other", 3, [covered("known", "Roslyn", "IDE0005")])
+        json_path, lines = self.report()
+        self.assertEqual(
+            [
+                "RECOMMENDATION REC-001 Correctness findings=4 decision=deferred flags=none",
+                # The cheapest coverage any finding gave, under the tool most of those findings named; the rule in
+                # its first spelling in review order.
+                f"ANALYZER REC-002 coverage=available tool={code_style} rule=IDE0005 findings=4 "
+                "repositories=owner/other,owner/repo decision=deferred flags=none",
+                f"ANALYZER_TOOL REC-002 coverage=available tool={code_style} findings=2",
+                "ANALYZER_TOOL REC-002 coverage=known tool=Roslyn findings=2",
+                "EXAMPLE REC-002 owner/other#3 v1 F001 Headline 0",
+                "EXAMPLE REC-002 owner/repo#7 v1 F001 Headline 0",
+                "EXAMPLE REC-002 owner/repo#7 v1 F002 Headline 1",
+            ],
+            lines,
+        )
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        analyzer = report["recommendations"][1]
+        self.assertEqual(
+            [
+                {"coverage": "available", "tool": code_style, "findings": 2},
+                {"coverage": "known", "tool": "Roslyn", "findings": 2},
+            ],
+            analyzer["tools"],
+        )
+        self.assertEqual(4, len(analyzer["evidence"]))
+        markdown = json_path.with_suffix(".md").read_text(encoding="utf-8")
+        literal_style = code_style.replace(".", "&#46;")
+        self.assertIn(f"Tools: {literal_style} (available, 2); Roslyn (known, 2)\n", markdown)
+        self.assertEqual(1, markdown.count("— available: IDE0005"), "the rule has one section")
+
+    def test_a_rule_given_under_one_tool_prints_no_tool_lines(self) -> None:
+        self.commit("owner/repo", 7, [covered("known", "Roslyn", "IDE0005"), covered("known", "roslyn", "ide0005")])
+        json_path, lines = self.report()
+        self.assertFalse([line for line in lines if line.startswith("ANALYZER_TOOL")], lines)
+        tools = json.loads(json_path.read_text(encoding="utf-8"))["recommendations"][1]["tools"]
+        self.assertEqual([{"coverage": "known", "tool": "Roslyn", "findings": 2}], tools)
+        self.assertIn("Tools: Roslyn (known, 2)\n", json_path.with_suffix(".md").read_text(encoding="utf-8"))
+
+    def test_the_headline_tool_is_the_first_in_review_order_when_tools_tie(self) -> None:
+        self.commit("owner/repo", 7, [covered("known", "SonarAnalyzer.CSharp", "S1481")])
+        self.commit("owner/repo", 8, [covered("known", "Roslyn", "S1481")])
+        _, lines = self.report()
+        self.assertEqual(
+            [
+                "ANALYZER REC-002 coverage=known tool=SonarAnalyzer.CSharp rule=S1481 findings=2 "
+                "repositories=owner/repo decision=deferred flags=none",
+                # Rows of one coverage, most findings first, then by tool.
+                "ANALYZER_TOOL REC-002 coverage=known tool=Roslyn findings=1",
+                "ANALYZER_TOOL REC-002 coverage=known tool=SonarAnalyzer.CSharp findings=1",
+            ],
+            [line for line in lines if line.startswith("ANALYZER")],
+        )
+
+    def test_custom_candidates_stay_apart_by_tool_and_from_a_rule_id_of_the_same_name(self) -> None:
+        # A custom-candidate's rule is a pattern a reviewer named, not a rule ID: the same name under two tools is two
+        # proposals, and a rule ID spelled the same is another subject.
+        self.commit(
+            "owner/repo",
+            7,
+            [
+                covered("custom-candidate", "Roslyn", "unbounded-retry-loop"),
+                covered("custom-candidate", "ruff", "unbounded-retry-loop"),
+                covered("known", "Example.Analyzers", "unbounded-retry-loop"),
+            ],
+        )
+        json_path, lines = self.report()
+        self.assertIn("CUSTOM_CANDIDATES rules=2 findings=2 decision=deferred flags=none", lines)
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        analyzers = [item for item in report["recommendations"] if item["kind"] == "analyzer"]
+        self.assertEqual(
+            [("known", "Example.Analyzers"), ("custom-candidate", "Roslyn"), ("custom-candidate", "ruff")],
+            [(item["coverage"], item["tool"]) for item in analyzers],
+        )
+
+    def earlier_rule_report(self, roslyn: str, code_style: str) -> Path:
+        """A version-9 report of one rule as two recommendations, under two tools, decided `roslyn` (REC-002, the
+        earlier decision) and `code_style` (REC-004), as a report written before rules were grouped holds them."""
+        style = "Microsoft.CodeAnalysis.CSharp.CodeStyle"
+        self.commit("owner/repo", 7, [covered("known", "Roslyn", "IDE0005"), covered("available", style, "IDE0005")])
+        json_path, _ = self.report()
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        merged = report["recommendations"][1]
+        del merged["tools"]
+
+        def entry(decision: str, day: int) -> dict[str, Any]:
+            return {
+                "decision": decision,
+                "decided_at": f"2026-02-0{day}T00:00:00+00:00",
+                "note": None,
+                "resolved_flags": [],
+            }
+
+        rows = {
+            "REC-002": ("known", "Roslyn", roslyn, 1),
+            "REC-004": ("available", style, code_style, 2),
+        }
+        report["recommendations"][1:] = [
+            {
+                **merged,
+                "id": identifier,
+                "coverage": coverage,
+                "tool": tool,
+                "rule": "IDE0005",
+                "finding_count": 1,
+                "decision": decision,
+                "decision_history": [entry(decision, day)],
+                "evidence": merged["evidence"][day - 1 : day],
+            }
+            for identifier, (coverage, tool, decision, day) in rows.items()
+        ]
+        json_path.write_text(
+            json.dumps({**report, "schema_version": 9, "next_recommendation_number": 5}), encoding="utf-8"
+        )
+        return json_path
+
+    def test_earlier_decisions_on_one_rule_under_several_tools_carry_to_its_one_subject(self) -> None:
+        json_path = self.earlier_rule_report("accepted", "accepted")
+        upgraded = ri.load_report(json_path)
+        # Read before it is regenerated, each keeps its own subject, counted under its own tool.
+        self.assertEqual(
+            [
+                [{"coverage": "known", "tool": "Roslyn", "findings": 1}],
+                [{"coverage": "available", "tool": "Microsoft.CodeAnalysis.CSharp.CodeStyle", "findings": 1}],
+            ],
+            [item["tools"] for item in upgraded["recommendations"][1:]],
+        )
+        _, lines = self.report()
+        # One subject, under the lowest ID, keeping the decision both had and every entry of their histories.
+        self.assertEqual(
+            "ANALYZER REC-002 coverage=available tool=Microsoft.CodeAnalysis.CSharp.CodeStyle rule=IDE0005 "
+            "findings=2 repositories=owner/repo decision=accepted flags=none",
+            lines[1],
+        )
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertEqual(["REC-001", "REC-002"], [item["id"] for item in report["recommendations"]])
+        self.assertEqual(
+            [("accepted", "2026-02-01T00:00:00+00:00"), ("accepted", "2026-02-02T00:00:00+00:00")],
+            [(entry["decision"], entry["decided_at"]) for entry in report["recommendations"][1]["decision_history"]],
+        )
+        # REC-004 is never given again.
+        self.assertEqual(5, report["next_recommendation_number"])
+
+    def test_differing_earlier_decisions_on_one_rule_leave_it_deferred_with_both_in_its_history(self) -> None:
+        json_path = self.earlier_rule_report("rejected", "accepted")
+        _, lines = self.report()
+        self.assertIn("decision=deferred", lines[1])
+        report = json.loads(json_path.read_text(encoding="utf-8"))
+        merged = report["recommendations"][1]
+        self.assertEqual(
+            ("REC-002", ["rejected", "accepted"]),
+            (merged["id"], [entry["decision"] for entry in merged["decision_history"]]),
+        )
+        self.assertFailed(
+            self.run_main(
+                "decide",
+                "--report",
+                str(json_path),
+                "REC-004",
+                "--analyzer",
+                "available",
+                "Microsoft.CodeAnalysis.CSharp.CodeStyle",
+                "IDE0005",
+                "--flags",
+                "none",
+                "accepted",
+            ),
+            "Unknown recommendation: REC-004",
+        )
+
+    def test_a_fold_keeps_the_lowest_rec_number_before_an_id_of_another_form(self) -> None:
+        def item(identifier: str, tool: str) -> dict[str, Any]:
+            return {
+                "id": identifier,
+                "kind": "analyzer",
+                "coverage": "known",
+                "tool": tool,
+                "rule": "IDE0005",
+                "decision": "deferred",
+                "decision_history": [],
+            }
+
+        for order in (
+            (item("legacy", "Roslyn"), item("REC-007", "Other")),
+            (item("REC-007", "Other"), item("legacy", "Roslyn")),
         ):
-            tampered = json.loads(json.dumps(original))
-            change(tampered["recommendations"][2])
-            json_path.write_text(json.dumps(tampered), encoding="utf-8")
-            with self.assertRaisesRegex(ri.InsightError, message):
-                ri.load_report(json_path)
+            with self.subTest(first=order[0]["id"]):
+                self.assertEqual("REC-007", ri.carried(order)[("analyzer", "rule", "ide0005")]["id"])
+
+    def test_a_decision_names_the_rule_as_its_line_printed_it(self) -> None:
+        # The subject is the rule, but a decision still names the coverage, tool, and rule the user was shown, so a
+        # regeneration that moved the headline tool asks for the report again.
+        self.commit("owner/repo", 7, [covered("known", "Roslyn", "IDE0005")])
+        json_path, _ = self.report()
+
+        def decide(coverage: str, tool: str) -> tuple[int, str, str]:
+            return self.run_main(
+                "decide",
+                "--report",
+                str(json_path),
+                "REC-002",
+                "--analyzer",
+                coverage,
+                tool,
+                "IDE0005",
+                "--flags",
+                "none",
+                "rejected",
+            )
+
+        style = "Microsoft.CodeAnalysis.CSharp.CodeStyle"
+        self.commit("owner/repo", 8, [covered("available", style, "IDE0005")])
+        self.report()
+        self.assertFailed(
+            decide("known", "Roslyn"),
+            f"REC-002 is now analyzer 'available {style} IDE0005', not analyzer 'known Roslyn IDE0005'",
+        )
+        code, out, err = decide("available", style.upper())
+        self.assertEqual((0, ["DECIDED REC-002 rejected"]), (code, out.splitlines()), err)
 
     def test_evidence_of_a_kind_the_example_lines_cannot_read_is_refused(self) -> None:
         self.commit_covered()
@@ -1920,6 +2209,7 @@ class RecordingTests(InsightFixture):
             self.flags.chmod(stat.S_IREAD | stat.S_IWRITE)
         self.assertEqual(before, self.written(*paths))
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
     def test_a_flag_store_whose_folder_takes_no_new_file_is_refused_before_the_decision_is_recorded(self) -> None:
         # Linux and macOS: the store's replace writes its copy beside it, which its folder's permission refuses, and the
@@ -2051,6 +2341,7 @@ class RecordingTests(InsightFixture):
         self.assertFalse(locks.exists())
         self.assertEqual(before, self.written(json_path, json_path.with_suffix(".md"), self.flags))
 
+    @DENIABLE
     @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
     def test_a_report_whose_folder_takes_no_new_file_is_refused_and_nothing_changes(self) -> None:
         # Linux and macOS: the folder's permission refuses the copy each replace writes beside the report.
@@ -2184,7 +2475,7 @@ class RecordingTests(InsightFixture):
         json_path.write_text(json.dumps(report), encoding="utf-8")
         self.assertEqual(0, self.decide(json_path, "REC-001", "Correctness", "none")[0])
         upgraded = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual((9, 3), (upgraded["schema_version"], upgraded["next_recommendation_number"]))
+        self.assertEqual((10, 3), (upgraded["schema_version"], upgraded["next_recommendation_number"]))
         for broken in (2, "3", None):
             with self.subTest(number=broken):
                 json_path.write_text(json.dumps({**upgraded, "next_recommendation_number": broken}), encoding="utf-8")
@@ -2198,7 +2489,7 @@ class RecordingTests(InsightFixture):
         self.commit("owner/repo", 7, ["Correctness"])
         json_path, _ = self.report()
         report = json.loads(json_path.read_text(encoding="utf-8"))
-        for version in (True, False, 9.0, 8.0, 1.0, "9", [9], {"version": 9}, None, 0, 10):
+        for version in (True, False, 10.0, 9.0, 8.0, 1.0, "10", [10], {"version": 10}, None, 0, 11):
             with self.subTest(version=version):
                 json_path.write_text(json.dumps({**report, "schema_version": version}), encoding="utf-8")
                 before = json_path.read_text(encoding="utf-8")
@@ -2423,8 +2714,10 @@ class ScopeTests(InsightFixture):
             [
                 "CURRENT_REPOSITORY owner/repo set=primary",
                 'SCOPE_ARGUMENTS current --repository-set "primary"',
+                "NO_PERIOD current",
                 "DEFAULT_SET both owner/repo,owner/other",
                 'SCOPE_ARGUMENTS default --repository-set "both"',
+                "NO_PERIOD default",
             ],
             self.scope(self.checkouts / "repo" / "src"),
         )
@@ -2483,7 +2776,248 @@ class ScopeTests(InsightFixture):
                         "NO_CURRENT_REPOSITORY",
                         "DEFAULT_SET both owner/repo,owner/other",
                         'SCOPE_ARGUMENTS default --repository-set "both"',
+                        "NO_PERIOD default",
                     ],
                     self.scope(cwd),
                 )
         self.assertEqual("NO_CURRENT_REPOSITORY", self.scope(self.root, common=self.root / "bare.git")[0])
+
+    def recorded(self, set_name: str, *periods: tuple[str, str]) -> None:
+        """A report folder for each period under the set's root, as `report` names it; `scope` reads only which are
+        there."""
+        for first, last in periods:
+            folder = self.summary / set_name / f"{first}--{last}"
+            folder.mkdir(parents=True)
+            (folder / "insights.json").write_text("{}", encoding="utf-8")
+
+    def test_each_choice_prints_its_latest_recorded_period_and_the_day_after_it(self) -> None:
+        self.recorded("primary", ("2026-01-01", "2026-01-14"), ("2026-01-15", "2026-01-28"))
+        self.recorded("both", ("2025-12-01", "2025-12-31"))
+        self.assertEqual(
+            [
+                "CURRENT_REPOSITORY owner/repo set=primary",
+                'SCOPE_ARGUMENTS current --repository-set "primary"',
+                "LAST_PERIOD current 2026-01-15 2026-01-28",
+                "NEXT_START current 2026-01-29",
+                "DEFAULT_SET both owner/repo,owner/other",
+                'SCOPE_ARGUMENTS default --repository-set "both"',
+                "LAST_PERIOD default 2025-12-01 2025-12-31",
+                "NEXT_START default 2026-01-01",
+            ],
+            self.scope(self.checkouts / "repo" / "src"),
+        )
+
+    def test_the_latest_period_is_the_one_ending_last_ties_to_the_later_start(self) -> None:
+        self.recorded(
+            "both",
+            ("2026-01-01", "2026-01-31"),
+            ("2026-01-20", "2026-01-31"),
+            ("2026-01-10", "2026-01-25"),
+            ("2026-02-01", "2026-02-10"),
+        )
+        # A folder that names no period, or holds no report, is no recorded period.
+        (self.summary / "both" / "2026-03-01--2026-03-31").mkdir()
+        (self.summary / "both" / "notes").mkdir()
+        (self.summary / "both" / "notes" / "insights.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(
+            ["LAST_PERIOD default 2026-02-01 2026-02-10", "NEXT_START default 2026-02-11"],
+            self.scope(self.root / "elsewhere")[3:],
+        )
+        (self.summary / "both" / "2026-02-01--2026-02-10" / "insights.json").unlink()
+        self.assertEqual(
+            ["LAST_PERIOD default 2026-01-20 2026-01-31", "NEXT_START default 2026-02-01"],
+            self.scope(self.root / "elsewhere")[3:],
+        )
+
+    def test_a_period_starting_last_but_ending_earlier_is_not_the_latest(self) -> None:
+        self.recorded("both", ("2026-01-01", "2026-01-31"), ("2026-01-15", "2026-01-20"))
+        self.assertEqual(
+            ["LAST_PERIOD default 2026-01-01 2026-01-31", "NEXT_START default 2026-02-01"],
+            self.scope(self.root / "elsewhere")[3:],
+        )
+
+    def test_a_current_repository_no_set_holds_alone_prints_the_period_of_its_own_report(self) -> None:
+        # Its SCOPE_ARGUMENTS name it explicitly, so its period is that of the folder `report --repository` writes,
+        # apart from every set, the set of both included.
+        other = self.checkouts / "repo" / "vendor" / "other"
+        self.recorded("both", ("2026-02-01", "2026-02-28"))
+        self.assertEqual(["NO_PERIOD current"], self.scope(other)[2:3])
+        self.commit("owner/other", 7, ["Correctness"])
+        code, out, err = self.run_main(
+            "report", "--start", "2026-01-01", "--end", "2026-01-31", "--repository", "owner/other"
+        )
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual(
+            [
+                "CURRENT_REPOSITORY owner/other set=none",
+                'SCOPE_ARGUMENTS current --repository "owner/other"',
+                "LAST_PERIOD current 2026-01-01 2026-01-31",
+                "NEXT_START current 2026-02-01",
+            ],
+            self.scope(other)[:4],
+        )
+
+    def test_a_named_scope_prints_only_the_period_of_the_folder_its_report_writes(self) -> None:
+        # The repositories a report names explicitly are summarized apart from every set, so `scope` given them reads
+        # the folder that report wrote.
+        self.commit("owner/other", 7, ["Correctness"])
+        code, out, err = self.run_main(
+            "report", "--start", "2026-01-01", "--end", "2026-01-31", "--repository", "owner/other"
+        )
+        self.assertEqual((0, ""), (code, err), out)
+        self.recorded("primary", ("2025-11-01", "2025-11-30"))
+        cases = {
+            "an explicit repository": (
+                ["--repository", "owner/other"],
+                "LAST_PERIOD named 2026-01-01 2026-01-31\nNEXT_START named 2026-02-01\n",
+            ),
+            "a set": (
+                ["--repository-set", "primary"],
+                "LAST_PERIOD named 2025-11-01 2025-11-30\nNEXT_START named 2025-12-01\n",
+            ),
+            "a set with no report": (["--repository-set", "both"], "NO_PERIOD named\n"),
+            "two repositories, apart from the set of both": (
+                ["--repository", "owner/repo", "--repository", "owner/other"],
+                "NO_PERIOD named\n",
+            ),
+        }
+        for name, (arguments, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual((0, expected, ""), self.run_main("scope", *arguments))
+
+    def test_a_named_scope_is_refused_as_the_report_refuses_it(self) -> None:
+        for arguments, message in (
+            (["--repository", "not a repository"], "Invalid repository identity: 'not a repository'"),
+            (["--repository", "owner/repo", "--repository", "owner/repo"], "duplicates"),
+            (["--repository-set", "missing"], "Unknown repository set: missing"),
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertFailed(self.run_main("scope", *arguments), message)
+                report = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31", *arguments)
+                self.assertEqual(report, self.run_main("scope", *arguments))
+
+    def test_a_period_ending_on_the_last_date_there_is_has_no_next_start(self) -> None:
+        self.recorded("primary", ("9999-12-01", "9999-12-31"))
+        self.assertEqual(
+            (0, "LAST_PERIOD named 9999-12-01 9999-12-31\n", ""),
+            self.run_main("scope", "--repository-set", "primary"),
+        )
+
+    def test_a_set_root_or_report_it_cannot_stat_fails_never_read_as_no_period(self) -> None:
+        self.recorded("primary", ("2026-01-01", "2026-01-31"))
+        self.services = dataclasses.replace(
+            self.services, cwd=lambda: self.checkouts / "repo", git_common_dir=lambda _: None
+        )
+        for path in (self.summary / "primary", self.summary / "primary" / "2026-01-01--2026-01-31" / "insights.json"):
+            # The line is the refused stat's own error, which quotes its file name as Python's repr does, doubling
+            # each backslash of a Windows path.
+            refused = str(PermissionError(errno.EACCES, "Permission denied", str(path)))
+            with self.subTest(path=path.name), unstatable(path):
+                self.assertEqual((1, f"FAILED {refused}\n", ""), self.run_main("scope", "--repository-set", "primary"))
+                self.assertEqual((1, f"FAILED {refused}\n", ""), self.run_main("scope"))
+
+
+class ReportPeriodTests(InsightFixture):
+    """`report` names the days before its start that no recorded period of its set covers, and a synthesis staged with
+    no earlier period to compare."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.commit("owner/repo", 7, ["Correctness"])  # in January, so a January report stages a synthesis
+
+    def run_report(self, start: str, end: str) -> list[str]:
+        code, out, err = self.run_main("report", "--start", start, "--end", end)
+        self.assertEqual((0, ""), (code, err), out)
+        return out.splitlines()
+
+    def periods(self, lines: list[str]) -> list[str]:
+        """The period lines, each with the line beside it: `GAP` follows `MARKDOWN`, and `NO_PREVIOUS_PERIOD`
+        precedes `SYNTHESIS_PROMPT`."""
+        shown = []
+        for index, line in enumerate(lines):
+            if line.startswith("GAP "):
+                shown.append(f"{lines[index - 1].split(' ', 1)[0]} -> {line}")
+            if line.startswith("NO_PREVIOUS_PERIOD "):
+                shown.append(f"{line} -> {lines[index + 1].split(' ', 1)[0]}")
+        return shown
+
+    def test_the_first_report_of_a_set_has_no_gap_and_says_it_has_no_earlier_period(self) -> None:
+        for run in ("first", "its own period written again, which is no earlier one"):
+            with self.subTest(run):
+                self.assertEqual(
+                    ["NO_PREVIOUS_PERIOD no earlier period is recorded -> SYNTHESIS_PROMPT"],
+                    self.periods(self.run_report("2026-01-01", "2026-01-31")),
+                )
+
+    def test_days_no_period_covers_before_the_start_are_a_gap(self) -> None:
+        self.run_report("2025-12-01", "2025-12-10")
+        self.assertEqual(
+            [
+                "MARKDOWN -> GAP 2025-12-11 2025-12-31",
+                "NO_PREVIOUS_PERIOD the latest earlier period ends 2025-12-10, more than 7 days before 2026-01-01 "
+                "-> SYNTHESIS_PROMPT",
+            ],
+            self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+
+    def test_an_earlier_period_eight_days_before_is_not_compared_and_seven_days_before_is(self) -> None:
+        self.run_report("2025-12-01", "2025-12-24")
+        self.assertEqual(
+            [
+                "MARKDOWN -> GAP 2025-12-25 2025-12-31",
+                "NO_PREVIOUS_PERIOD the latest earlier period ends 2025-12-24, more than 7 days before 2026-01-01 "
+                "-> SYNTHESIS_PROMPT",
+            ],
+            self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+        self.run_report("2025-12-01", "2025-12-25")
+        self.assertEqual(
+            ["MARKDOWN -> GAP 2025-12-26 2025-12-31"], self.periods(self.run_report("2026-01-01", "2026-01-31"))
+        )
+
+    def test_a_start_on_the_day_after_the_latest_period_has_no_gap(self) -> None:
+        self.run_report("2025-12-01", "2025-12-31")
+        self.assertEqual([], self.periods(self.run_report("2026-01-01", "2026-01-31")))
+
+    def test_a_period_written_again_names_the_same_gap_before_it_and_none_of_its_own(self) -> None:
+        self.run_report("2025-12-01", "2025-12-10")
+        expected = [
+            "MARKDOWN -> GAP 2025-12-11 2025-12-31",
+            "NO_PREVIOUS_PERIOD the latest earlier period ends 2025-12-10, more than 7 days before 2026-01-01 "
+            "-> SYNTHESIS_PROMPT",
+        ]
+        for run in ("first", "written again over its recorded period"):
+            with self.subTest(run):
+                self.assertEqual(expected, self.periods(self.run_report("2026-01-01", "2026-01-31")))
+
+    def test_an_earlier_period_ending_on_the_start_day_covers_the_days_before_and_is_no_previous_period(self) -> None:
+        self.run_report("2025-12-20", "2026-01-01")
+        self.assertEqual(
+            ["NO_PREVIOUS_PERIOD no earlier period is recorded -> SYNTHESIS_PROMPT"],
+            self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+
+    def test_an_earlier_period_ending_two_days_before_the_start_leaves_a_one_day_gap(self) -> None:
+        self.run_report("2025-12-01", "2025-12-30")
+        self.assertEqual(
+            ["MARKDOWN -> GAP 2025-12-31 2025-12-31"], self.periods(self.run_report("2026-01-01", "2026-01-31"))
+        )
+
+    def test_a_period_overlapping_the_days_before_the_start_covers_them(self) -> None:
+        self.run_report("2025-12-01", "2025-12-10")
+        self.run_report("2025-12-20", "2026-01-05")
+        self.assertEqual(
+            [
+                "NO_PREVIOUS_PERIOD the latest earlier period ends 2025-12-10, more than 7 days before 2026-01-01 "
+                "-> SYNTHESIS_PROMPT"
+            ],
+            self.periods(self.run_report("2026-01-01", "2026-01-31")),
+        )
+
+    def test_a_skipped_synthesis_says_nothing_of_an_earlier_period(self) -> None:
+        self.run_report("2026-01-01", "2026-01-31")
+        # No finding and no flag in range: the synthesis is skipped, so no comparison was dropped.
+        lines = self.run_report("2026-03-01", "2026-03-31")
+        self.assertIn("SYNTHESIS skipped", lines)
+        self.assertEqual(["MARKDOWN -> GAP 2026-02-01 2026-02-28"], self.periods(lines))

@@ -37,13 +37,24 @@ from review_io import (
 )
 from review_state import StateError, StateFieldError, empty_state, load_state, update_state, validate_state
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
+from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
+
+# Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
+DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
+
+SKIP_ALLOWED = {
+    "<module>": "DENIABLE leaves out, for root on Linux and macOS, a test whose permission refuses root nothing "
+    "there, so that its outcome never depends on who runs it, as test_permission_denial.can_deny_access reads the "
+    "user",
+}
 
 # What the locks these tests take name as the folder to keep on a local disk; each caller names its own.
 PLACE = "the locked folder"
 
 
 @contextlib.contextmanager
+@DENIABLE
 def undeletable(path: Path) -> Iterator[None]:
     """Keep the file `path` from being deleted for the block: on Windows by holding it open, which denies its deletion,
     and elsewhere, where an open file holds nothing, by a mode on its folder that denies removing what it holds."""

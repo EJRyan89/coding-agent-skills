@@ -296,6 +296,12 @@ def _attempts(job: Job, started: float) -> tuple[Failure | Terminated | None, li
     return outcome, endings
 
 
+def status_line(failed: bool, seconds: float, label: str) -> str:
+    """The line a verbose run prints for a finished job or policy check, `ok <seconds>s <label>` or `FAIL <seconds>s
+    <label>`, which tools/record_job_seconds.py reads to record each one's seconds: the one writer of that line."""
+    return f"{'FAIL' if failed else 'ok'} {seconds:6.1f}s {label}"
+
+
 def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, list[str]]:
     """Run a job as _attempts does and return its failure, its retry, and, when it passes, the notes its last attempt's
     programs kept. A passing job with notes prints its line, as a verbose run prints every job's, and a NOTE line for
@@ -316,7 +322,7 @@ def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, lis
     if verbose or failure is not None or endings or notes:
         note = f" (retried after status {endings[0].status})" if endings else ""
         with OUTPUT_LOCK:
-            print(f"{'FAIL' if failure else 'ok'} {time.perf_counter() - started:6.1f}s {job.label}{note}", flush=True)
+            print(f"{status_line(failure is not None, time.perf_counter() - started, job.label)}{note}", flush=True)
             for kept in notes:
                 print(f"NOTE {job.label}: {kept}", flush=True)
     return failure, retry, notes

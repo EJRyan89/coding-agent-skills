@@ -11,12 +11,19 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from typing import override
+from typing import Any, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import atomic_file
 import file_lock
+import file_presence
+
+SKIP_ALLOWED = {
+    "FileLockTests.require_links": "the cases are a symbolic link in the lock file's place, which Windows makes "
+    "only with a privilege or developer mode a machine may lack",
+}
 
 # A child that takes the lock of the file its argument names, says so, and waits to be ended.
 HOLDER = (
@@ -176,8 +183,20 @@ class FileLockTests(unittest.TestCase):
             file_lock.take(missing)
         self.assertFalse(file_lock.held_elsewhere(missing))
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def require_links(self) -> None:
+        """Skip where no symbolic link can be made, as Windows without a privilege or developer mode: the link cases
+        run on every platform that makes one, Windows included, whose exclusive create follows a link, so the lock's
+        create looks for an entry first and checks after that the file it made is the path's own (atomic_file's
+        `create_exclusive`)."""
+        probe = self.path.parent / "probe"
+        try:
+            probe.symlink_to(self.path.parent / "missing")
+        except (OSError, NotImplementedError) as unsupported:
+            self.skipTest(f"this platform makes no symbolic link here: {unsupported}")
+        probe.unlink()
+
     def test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created(self) -> None:
+        self.require_links()
         target = self.path.parent / "elsewhere"
         self.path.symlink_to(target)
         with self.assertRaises(FileExistsError) as raised:
@@ -187,8 +206,8 @@ class FileLockTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(target))
         self.assertTrue(self.path.is_symlink())
 
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_link_to_nothing_in_the_files_place_is_refused_by_held_elsewhere_as_by_take(self) -> None:
+        self.require_links()
         # A preview of a take asks held_elsewhere, so the link take refuses is refused there too, never read as free.
         target = self.path.parent / "elsewhere"
         self.path.symlink_to(target)
@@ -199,6 +218,38 @@ class FileLockTests(unittest.TestCase):
         self.assertEqual("a symbolic link to nothing is in the lock file's place; remove it", raised.exception.strerror)
         self.assertFalse(os.path.lexists(target))
         self.assertTrue(self.path.is_symlink())
+
+    def test_a_link_put_in_the_files_place_after_the_look_is_refused_and_what_the_create_made_removed(self) -> None:
+        self.require_links()
+        # Windows' exclusive create follows a link, so a link put in the file's place between the create's look and
+        # the create itself has the file made where it leads. That is emulated here on every platform: the look finds
+        # nothing, and the create goes through the link. The check after the create finds the file is not the path's
+        # own, removes it, and the open refuses the link as it refuses one already there.
+        target = self.path.parent / "elsewhere"
+        self.path.symlink_to(target)
+        real_open, real_occupied = os.open, file_presence.is_occupied
+        looks: list[Path] = []
+
+        def look(place: Path) -> bool:
+            looks.append(place)
+            return False if len(looks) == 1 else real_occupied(place)
+
+        def create(opened: Any, flags: int, mode: int = 0o777) -> int:
+            if Path(opened) == self.path and flags & os.O_EXCL:
+                return real_open(target, flags, mode)
+            return real_open(opened, flags, mode)
+
+        with (
+            mock.patch("atomic_file.is_occupied", look),
+            mock.patch.object(os, "open", create),
+            self.assertRaises(FileExistsError) as raised,
+        ):
+            file_lock.open_for_lock(self.path)
+        self.assertEqual(str(self.path), raised.exception.filename)
+        self.assertEqual("a symbolic link to nothing is in the lock file's place; remove it", raised.exception.strerror)
+        self.assertFalse(os.path.lexists(target), "the file made where the link led is removed")
+        self.assertGreaterEqual(len(looks), 2, "the create looked first, and its removal looked where the link led")
+        self.assertTrue(self.path.is_symlink(), "the link is left in place")
 
     def test_a_file_already_there_is_opened_as_it_is(self) -> None:
         self.path.write_bytes(b"kept")
@@ -225,6 +276,53 @@ class FileLockTests(unittest.TestCase):
         self.assertTrue(calls.call_args.args[1] & os.O_EXCL, "the file is created again, exclusively")
         self.assertTrue(self.path.is_file())
 
+    @unittest.skipIf(sys.platform == "win32", "Windows deletes no file another handle holds open")
+    def test_another_takers_lock_file_put_in_place_before_the_check_is_never_removed(self) -> None:
+        # A release deletes the file this create made before its check looks, and another taker creates its own lock
+        # file there: the check's clean-up removes only the file this create made, so the other taker's stays, and
+        # the open then opens it, where its lock is contended as any other holder's.
+        real_lstat = Path.lstat
+        theirs: list[os.stat_result] = []
+
+        def look(path: Path) -> os.stat_result:
+            if path == self.path and not theirs:
+                self.path.unlink()
+                self.path.write_bytes(b"")
+                theirs.append(real_lstat(self.path))
+                raise FileNotFoundError(errno.ENOENT, "deleted by a release", str(path))
+            return real_lstat(path)
+
+        with mock.patch.object(Path, "lstat", look):
+            descriptor = file_lock.open_for_lock(self.path)
+        self.addCleanup(os.close, descriptor)
+        self.assertTrue(os.path.samestat(theirs[0], self.path.lstat()), "the other taker's lock file is never removed")
+        self.assertTrue(os.path.samestat(theirs[0], os.fstat(descriptor)), "the open opens the other taker's file")
+
+    @unittest.skipIf(sys.platform == "win32", "Windows deletes no file another handle holds open")
+    def test_a_file_a_release_deletes_before_its_create_is_checked_is_created_again(self) -> None:
+        # The create checks that the file it made is the one at the path; a release may delete it before the check,
+        # and the open then tries again, as it does when a release deletes the file between the create and the open.
+        real_open, real_fstat = os.open, os.fstat
+        creates: list[int] = []
+
+        def opened(path: Path, flags: int, mode: int = 0o777) -> int:
+            descriptor = real_open(path, flags, mode)
+            if flags & os.O_EXCL:
+                creates.append(descriptor)
+            return descriptor
+
+        def checked(descriptor: int) -> os.stat_result:
+            if creates == [descriptor]:
+                self.path.unlink()
+            return real_fstat(descriptor)
+
+        with mock.patch.object(os, "open", opened), mock.patch.object(os, "fstat", checked):
+            descriptor = file_lock.open_for_lock(self.path)
+        self.addCleanup(os.close, descriptor)
+        self.assertEqual(2, len(creates), "the file is created again, exclusively")
+        named, held = self.path.stat(), os.fstat(descriptor)
+        self.assertEqual((named.st_dev, named.st_ino), (held.st_dev, held.st_ino))
+
     def test_an_open_that_meets_a_release_every_time_raises_its_last_not_found(self) -> None:
         def opened(path: Path, flags: int, mode: int = 0o777) -> int:
             if flags & os.O_EXCL:
@@ -235,6 +333,19 @@ class FileLockTests(unittest.TestCase):
             file_lock.open_for_lock(self.path)
         self.assertEqual(2 * file_lock.OPEN_ATTEMPTS, calls.call_count)
         self.assertFalse(os.path.lexists(self.path))
+
+    def test_a_create_that_finds_no_folder_every_time_is_tried_three_times_and_raises_its_not_found(self) -> None:
+        missing = self.path.parent / "missing" / "resource.held"
+        with (
+            mock.patch.object(atomic_file, "create_exclusive", wraps=atomic_file.create_exclusive) as creates,
+            mock.patch.object(os, "open", wraps=os.open) as opens,
+            self.assertRaises(FileNotFoundError),
+        ):
+            file_lock.open_for_lock(missing)
+        # The attempts are pinned as a literal, never through OPEN_ATTEMPTS, so a change to the count is seen.
+        self.assertEqual(3, creates.call_count, "the create is tried once for each attempt")
+        self.assertEqual(3, opens.call_count, "nothing but the creates opens, since no file is there to open")
+        self.assertFalse(os.path.lexists(missing.parent))
 
     def test_a_release_whose_deletion_or_unlock_fails_still_lets_the_lock_go(self) -> None:
         handle = self.take()
