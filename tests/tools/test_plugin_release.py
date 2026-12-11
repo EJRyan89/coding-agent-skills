@@ -341,6 +341,22 @@ def test_a_link_at_the_marketplace_or_its_folder_is_refused_before_anything_is_r
 
 
 @pytest.mark.parametrize("command", ["build", "check"])
+@pytest.mark.parametrize("document", ["[]", '{"plugins": {}}', '{"plugins": [1]}'])
+def test_a_marketplace_listing_no_plugins_as_objects_is_refused_before_anything_is_written(
+    checkout: Path, tmp_path: Path, command: str, document: str
+) -> None:
+    # Not an object, a `plugins` that is no list, and an entry that is no object are each the same refusal.
+    write(checkout, ".claude-plugin/marketplace.json", document)
+    before = (checkout / ".claude-plugin" / "marketplace.json").read_bytes()
+    assets = tmp_path / "assets"
+    arguments = ["build", "v1.2.3", "--root", str(checkout), "--output", str(assets)]
+    code, lines = run(arguments if command == "build" else ["check", "--root", str(checkout)])
+    assert (code, lines) == (1, ["FAILED .claude-plugin/marketplace.json lists no plugins as objects"])
+    assert (checkout / ".claude-plugin" / "marketplace.json").read_bytes() == before
+    assert not assets.exists()
+
+
+@pytest.mark.parametrize("command", ["build", "check"])
 def test_a_missing_marketplace_is_refused_naming_it_missing(checkout: Path, tmp_path: Path, command: str) -> None:
     (checkout / ".claude-plugin" / "marketplace.json").unlink()
     arguments = ["build", "v1.2.3", "--root", str(checkout), "--output", str(tmp_path / "assets")]
