@@ -437,15 +437,16 @@ LINUX_LEG = "Linux"
 WINDOWS_LEG = "Windows"
 LEGS = (LINUX_LEG, WINDOWS_LEG)
 # The modules a module's behavior differs on Windows through by design: the platform seam, and the ejryan89-skill-core
-# modules CLAUDE.md names as its exceptions, which find a program, hold a process tree, probe a process, name a reserved
-# device, probe a link or a junction, key a path by asking each directory on it whether it folds case, hint how to
-# install the PDF tool, and hold a file lock.
+# modules CLAUDE.md names as its exceptions, which find a program, hold a process tree, probe a process, hold every
+# ctypes binding, name a reserved device, probe a link or a junction, key a path by asking each directory on it whether
+# it folds case, hint how to install the PDF tool, and hold a file lock.
 PLATFORM_MODULES = frozenset(
     {
         "platform_support",
         "executable_locator",
         "job_tree",
         "process_identity",
+        "ctypes_bindings",
         "device_names",
         "link_probe",
         "path_keys",

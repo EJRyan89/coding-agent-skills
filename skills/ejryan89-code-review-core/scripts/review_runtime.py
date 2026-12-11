@@ -23,6 +23,7 @@ from typing import IO, Any, NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import ctypes_bindings
 import file_presence
 import json_writer
 import private_folder
@@ -363,13 +364,10 @@ def _long_paths_enabled() -> bool:
     other platform, so a snapshot holds the paths a Windows reviewer could write wherever it is made."""
     if sys.platform != "win32":
         return False
-    import ctypes
-
     try:
-        query = ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled
-    except (AttributeError, OSError):
+        query = ctypes_bindings.ntdll().RtlAreLongPathsEnabled
+    except OSError:
         return False
-    query.restype = ctypes.c_ubyte
     return bool(query())
 
 

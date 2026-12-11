@@ -17,9 +17,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bounded_process
+import ctypes_bindings
 import job_tree
 import process_identity
 from process_identity import ProcessStatus, proc_status, process_status, ps_status, read_pid, stat_fields
+from test_ctypes_bindings import KERNEL32, fake_platform, fake_windows
 from typed_fields import FieldError, FieldReader
 
 # Seconds a started child gets to come up, and an ended one to be reported as ended, on a loaded machine.
@@ -347,13 +349,12 @@ class Kernel32Tests(unittest.TestCase):
 
         def test_every_function_the_probe_calls_is_declared(self) -> None:
             import ctypes
-            from ctypes import wintypes
 
             handle = ctypes.c_void_p
             dword = ctypes.c_ulong
             boolean = ctypes.c_long
-            filetime = ctypes.POINTER(wintypes.FILETIME)
-            kernel32 = process_identity._kernel32()
+            filetime = ctypes.POINTER(ctypes_bindings.FileTime)
+            kernel32 = ctypes_bindings.kernel32()
             for name, argtypes, restype in (
                 ("OpenProcess", [dword, boolean, dword], handle),
                 ("GetExitCodeProcess", [handle, ctypes.POINTER(dword)], boolean),
@@ -370,13 +371,12 @@ class Kernel32Tests(unittest.TestCase):
 
             exit_code = wintypes.DWORD()
             # No such handle exists, so the call fails as Windows fails it rather than in ctypes' conversion.
-            self.assertFalse(process_identity._kernel32().GetExitCodeProcess(2**40, ctypes.byref(exit_code)))
+            self.assertFalse(ctypes_bindings.kernel32().GetExitCodeProcess(2**40, ctypes.byref(exit_code)))
 
         def test_kernel32_is_loaded_once_for_every_probe(self) -> None:
             import ctypes
 
-            process_identity._kernel32.cache_clear()
-            self.addCleanup(process_identity._kernel32.cache_clear)
+            fake_platform(self, "win32")
             with mock.patch("ctypes.WinDLL", wraps=ctypes.WinDLL) as load:
                 process_status(os.getpid())
                 process_status(os.getpid())
@@ -484,40 +484,35 @@ class MachineProbeTests(unittest.TestCase):
         with mock.patch.object(process_identity, "_machine_kernel32", return_value=kernel):
             self.assertIsNone(process_identity.native_machine_code())
 
-    def test_the_machine_accessor_declares_each_function_and_leaves_the_process_probe_alone(self) -> None:
+    def test_the_machine_accessor_is_the_process_probe_s_kernel32_with_is_wow64_process2_declared(self) -> None:
         import ctypes
 
-        library = declared_library("IsWow64Process2", "GetCurrentProcess")
-        with (
-            mock.patch.object(sys, "platform", "win32"),
-            mock.patch("ctypes.WinDLL", create=True, return_value=library) as load,
-            mock.patch.object(process_identity, "_kernel32") as process_probe,
-        ):
-            self.assertIs(library, process_identity._machine_kernel32())
-        load.assert_called_once_with("kernel32", use_last_error=True)
-        process_probe.assert_not_called()
-        machine = ctypes.POINTER(ctypes.c_uint16)
-        self.assertEqual([ctypes.c_void_p, machine, machine], library.IsWow64Process2.argtypes)
-        self.assertIs(ctypes.c_int, library.IsWow64Process2.restype)
+        library = declared_library(*KERNEL32)
+        fake_windows(self, library)
+        machine = process_identity._machine_kernel32()
+        self.assertIs(ctypes_bindings.kernel32(), machine)
+        assert machine is not None
+        self.assertIs(library.IsWow64Process2, machine.IsWow64Process2)
+        self.assertIs(library.GetCurrentProcess, machine.GetCurrentProcess)
+        pointer = ctypes.POINTER(ctypes.c_uint16)
+        self.assertEqual([ctypes.c_void_p, pointer, pointer], library.IsWow64Process2.argtypes)
+        self.assertIsNotNone(library.IsWow64Process2.restype)
         self.assertEqual([], library.GetCurrentProcess.argtypes)
         self.assertIs(ctypes.c_void_p, library.GetCurrentProcess.restype)
 
-    def test_a_windows_without_is_wow64_process2_gives_no_library_rather_than_failing(self) -> None:
-        with (
-            mock.patch.object(sys, "platform", "win32"),
-            mock.patch("ctypes.WinDLL", create=True, return_value=declared_library("GetCurrentProcess")),
-        ):
-            self.assertIsNone(process_identity._machine_kernel32())
+    def test_a_windows_without_is_wow64_process2_gives_no_machine_and_leaves_the_process_probe_whole(self) -> None:
+        fake_windows(self, declared_library(*(name for name in KERNEL32 if name != "IsWow64Process2")))
+        self.assertIsNone(process_identity._machine_kernel32())
+        self.assertIsNone(process_identity.native_machine_code())
+        self.assertIsNotNone(ctypes_bindings.kernel32().OpenProcess)
 
     def test_the_c_library_is_the_process_s_own_with_errno_kept_and_sysctlbyname_declared(self) -> None:
         import ctypes
 
         library = declared_library("sysctlbyname")
-        with (
-            mock.patch.object(sys, "platform", "darwin"),
-            mock.patch("ctypes.CDLL", return_value=library) as load,
-        ):
-            self.assertIs(library, process_identity._libc())
+        fake_platform(self, "darwin")
+        with mock.patch("ctypes.CDLL", return_value=library) as load:
+            self.assertIs(library.sysctlbyname, ctypes_bindings.libc().sysctlbyname)
         load.assert_called_once_with(None, use_errno=True)
         self.assertEqual(
             [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t],
@@ -526,13 +521,11 @@ class MachineProbeTests(unittest.TestCase):
         self.assertIs(ctypes.c_int, library.sysctlbyname.restype)
 
     def test_each_accessor_refuses_another_platform(self) -> None:
-        for accessor, other in ((process_identity._machine_kernel32, "darwin"), (process_identity._libc, "win32")):
-            with (
-                self.subTest(accessor=accessor.__name__),
-                mock.patch.object(sys, "platform", other),
-                self.assertRaises(OSError),
-            ):
-                accessor()
+        for accessor, other in ((process_identity._machine_kernel32, "darwin"), (ctypes_bindings.libc, "win32")):
+            with self.subTest(accessor=accessor.__name__):
+                fake_platform(self, other)
+                with self.assertRaises(OSError):
+                    accessor()
 
     def test_rosetta_is_read_from_proc_translated_and_a_mac_without_it_runs_natively(self) -> None:
         name = b"sysctl.proc_translated"

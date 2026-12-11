@@ -13,26 +13,28 @@ truncated to another process's PID before it reaches the probe: Windows passes a
 allots none past `PID_MAX_LIMIT`, the most `/proc/sys/kernel/pid_max` may be set to, and macOS none past its
 `PID_MAX`. The probe itself reports a PID outside that range as no process.
 
-The machine this process runs on is probed here too, as only a ctypes owner may: `native_machine_code` asks Windows
-for the machine underneath any emulation, `translated` asks macOS whether Rosetta runs this process, and
-`os_product_version` asks macOS its version without reading a file. The deployer reaches them through
-`platform_support.machine_facts`, which turns each failure into an unread fact. Each loads its library apart from the
-process probe's, so a Windows without `IsWow64Process2` leaves `process_status` whole.
+The machine this process runs on is probed here too: `native_machine_code` asks Windows for the machine underneath
+any emulation, `translated` asks macOS whether Rosetta runs this process, and `os_product_version` asks macOS its
+version without reading a file, each through the libraries `ctypes_bindings` loads and declares, the one module that
+may. The deployer reaches them through `platform_support.machine_facts`, which turns each failure into an unread fact.
+The machine probe shares the process probe's kernel32, on which a Windows without `IsWow64Process2` leaves that one
+function None, so `process_status` stays whole there.
 """
 
 from __future__ import annotations
 
 import errno
-import functools
 import os
 import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from bounded_process import run_bounded
+from ctypes_bindings import STILL_ACTIVE, FileTime, Kernel32, errno_after, last_error
+from ctypes_bindings import kernel32 as _kernel32
+from ctypes_bindings import libc as _libc
 from typed_fields import FieldReader
 
 # Where Linux reports each process: /proc/<pid>/stat, whose fields after the command name, in parentheses, start with
@@ -188,27 +190,6 @@ def open_failure_status(error: int) -> ProcessStatus:
     return ProcessStatus(error != ERROR_INVALID_PARAMETER, None)
 
 
-@functools.cache
-def _kernel32() -> Any:
-    """kernel32, loaded once, with every function the probe calls declared: a handle is pointer-sized, so it passes as
-    a HANDLE, never as the C int ctypes would convert an undeclared argument to."""
-    if sys.platform != "win32":
-        raise OSError("kernel32 is loaded only on Windows")
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
-    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, wintypes.LPDWORD]
-    kernel32.GetProcessTimes.restype = wintypes.BOOL
-    kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4]
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    return kernel32
-
-
 def _windows_status(pid: int) -> ProcessStatus:
     """The process's state as Windows reports it, by a handle that may only query it."""
     if sys.platform != "win32":
@@ -218,17 +199,16 @@ def _windows_status(pid: int) -> ProcessStatus:
 
     kernel32 = _kernel32()
     query_limited_information = 0x1000
-    still_active = 259
     handle = kernel32.OpenProcess(query_limited_information, False, pid)
     if not handle:
-        return open_failure_status(ctypes.get_last_error())
+        return open_failure_status(last_error("OpenProcess"))
     try:
         exit_code = wintypes.DWORD()
         if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
             return ProcessStatus(True, None)
-        if exit_code.value != still_active:
+        if exit_code.value != STILL_ACTIVE:
             return ProcessStatus(False, None)
-        creation, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        creation, exited, kernel, user = (FileTime() for _ in range(4))
         if not kernel32.GetProcessTimes(
             handle,
             ctypes.byref(creation),
@@ -247,26 +227,11 @@ def _windows_status(pid: int) -> ProcessStatus:
 SYSCTL_TEXT_LIMIT = 256
 
 
-def _machine_kernel32() -> Any:
-    """kernel32 with IsWow64Process2 and GetCurrentProcess declared, or None on a Windows without IsWow64Process2, which
-    Windows 10 1511 added: loaded apart from _kernel32, whose functions every Windows the deployer runs on has."""
-    if sys.platform != "win32":
-        raise OSError("kernel32 is loaded only on Windows")
-    import ctypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    if not hasattr(kernel32, "IsWow64Process2"):
-        return None
-    # Each machine is an IMAGE_FILE_MACHINE_* code, a USHORT, declared by its width so the layout is Windows' own.
-    kernel32.IsWow64Process2.restype = ctypes.c_int
-    kernel32.IsWow64Process2.argtypes = [
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_uint16),
-        ctypes.POINTER(ctypes.c_uint16),
-    ]
-    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-    kernel32.GetCurrentProcess.argtypes = []
-    return kernel32
+def _machine_kernel32() -> Kernel32 | None:
+    """kernel32, when it has IsWow64Process2, which Windows 10 1511 added, or None; raises OSError off Windows or when
+    kernel32 cannot be loaded."""
+    kernel32 = _kernel32()
+    return kernel32 if kernel32.IsWow64Process2 is not None else None
 
 
 def native_machine_code() -> int | None:
@@ -276,31 +241,13 @@ def native_machine_code() -> int | None:
     import ctypes
 
     kernel32 = _machine_kernel32()
-    if kernel32 is None:
+    if kernel32 is None or kernel32.IsWow64Process2 is None:
         return None
     process = ctypes.c_uint16(0)
     native = ctypes.c_uint16(0)
     if not kernel32.IsWow64Process2(kernel32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
         return None
     return native.value
-
-
-def _libc() -> Any:
-    """The C library macOS links every process to, with sysctlbyname declared, keeping the errno each call sets."""
-    if sys.platform != "darwin":
-        raise OSError("sysctlbyname is read only on macOS")
-    import ctypes
-
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.sysctlbyname.restype = ctypes.c_int
-    libc.sysctlbyname.argtypes = [
-        ctypes.c_char_p,
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_size_t),
-        ctypes.c_void_p,
-        ctypes.c_size_t,
-    ]
-    return libc
 
 
 def translated() -> bool | None:
@@ -313,7 +260,7 @@ def translated() -> bool | None:
     value = ctypes.c_int(0)
     size = ctypes.c_size_t(ctypes.sizeof(value))
     if libc.sysctlbyname(b"sysctl.proc_translated", ctypes.byref(value), ctypes.byref(size), None, 0) != 0:
-        return False if ctypes.get_errno() == errno.ENOENT else None
+        return False if errno_after("sysctlbyname") == errno.ENOENT else None
     return {0: False, 1: True}.get(value.value)
 
 

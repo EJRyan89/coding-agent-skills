@@ -1523,13 +1523,24 @@ or removed fails validation until its pattern follows it.
 
 ### A foreign function declares its types
 
-- **Rule:** Every foreign function a module calls through `ctypes` has its `argtypes` and `restype` set in that module.
-- **Why:** An undeclared function passes and returns a C `int`, which truncates a handle on a 64-bit process.
+- **Rule:** Every foreign function is declared, once, in `ctypes_bindings.py`, with its `argtypes`, its `restype`, and
+  the convention its error is read by, and read elsewhere only through the record it returns; every structure is laid
+  out there, in a factory built at both pointer widths.
+- **Why:** An undeclared function passes and returns a C `int`, which truncates a handle on a 64-bit process, and a
+  structure checked at one width can be a word short at the other.
+- **Use:** `ctypes_bindings:kernel32`, `ctypes_bindings:last_error`, `ctypes_bindings:failure`,
+  `ctypes_bindings:returned_failure`, `ctypes_bindings:process_id_list`
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_every_ctypes_foreign_function_called_is_declared`,
-  `tests/validation/test_python_checks.py::test_ctypes_policy_refuses_a_library_a_base_class_binds_in_another_module`
+  `tests/validation/python_checks.py::PythonChecksPolicies::test_owner_only_names_are_referenced_only_by_their_owners`,
+  `tests/validation/test_python_checks.py::test_ctypes_policy_refuses_a_library_a_base_class_binds_in_another_module`,
+  `tests/validation/test_python_checks.py::test_ctypes_policy_refuses_a_foreign_function_referenced_undeclared`,
+  `tests/validation/test_python_checks.py::test_owner_only_policy_refuses_each_reference_outside_its_owners`,
+  `tests/validation/test_python_checks.py::CtypesCatalogueFixtures`,
+  `skills/ejryan89-skill-core/scripts/test_ctypes_bindings.py::LayoutTests`
 - **Search for:** `ctypes.windll.` or `WinDLL(` in a module, with a function of it called and no `.argtypes =` or
-  `.restype =` for that function; a `self.` or `cls.` read in a class whose base is imported from a module that binds
-  a library, which the policy reads in its own module only unless the base is followed.
+  `.restype =` for that function; a field of a `ctypes_bindings` record with no declaration in `kernel32()`; a
+  `self.` or `cls.` read in a class whose base is imported from a module that binds a library, which the policy reads
+  in its own module only unless the base is followed.
 - **Examples:** #1363, #1600, #2369
 
 ### A pipe's reader never ends before its writer under `pipefail`
