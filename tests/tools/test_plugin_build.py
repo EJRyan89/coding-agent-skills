@@ -936,7 +936,7 @@ def test_a_marketplace_that_is_a_fifo_is_refused_never_opened(source: Source) ->
     marketplace = source.root / ".claude-plugin" / "marketplace.json"
     content = marketplace.read_bytes()
     marketplace.unlink()
-    os.mkfifo(marketplace)
+    os.mkfifo(marketplace)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
 
     # A writer feeds the FIFO to whatever opens it, so a build that read it would read the marketplace and pass, not
     # block; the reader opened after the build lets the writer finish when the build never opened it.
@@ -954,7 +954,8 @@ def test_a_marketplace_that_is_a_fifo_is_refused_never_opened(source: Source) ->
         with pytest.raises(plugin_build.BuildError) as raised:
             plugin_build.load_catalogue(source.root)
     finally:
-        reader = os.open(marketplace, os.O_RDONLY | os.O_NONBLOCK)
+        flags = os.O_RDONLY | os.O_NONBLOCK  # type: ignore[attr-defined, unused-ignore]  # POSIX only, as os.mkfifo
+        reader = os.open(marketplace, flags)
         writer.join()
         os.close(reader)
     assert str(raised.value) == f"{marketplace} cannot be read: [Errno {errno.EINVAL}] not a file: {str(marketplace)!r}"
