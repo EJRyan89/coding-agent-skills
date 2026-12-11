@@ -9610,6 +9610,12 @@ CTYPES_OWNER_ONLY_ROWS = {
         "def f(n):\n"
         "    return math.prod({ctypes.c_int: 1 for _ in range(n)})  # read\n"
     ),
+    "math.prod over a dict comprehension of a bound display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    kinds = [ctypes.c_int]\n"
+        "    return math.prod({k: 1 for k in kinds})  # read\n"
+    ),
     "an array by __mul__": "def f():\n    return ctypes.c_int.__mul__(3)  # read\n",
     "an array by __rmul__": "def f():\n    return ctypes.c_int.__rmul__(3)  # read\n",
     "an array maker bound": "def f():\n    make = ctypes.c_int.__mul__  # read\n    return make(3)\n",
