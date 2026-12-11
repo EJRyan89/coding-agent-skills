@@ -111,6 +111,8 @@ from markdown_sections import (
     starts_heading,
     top_level_sections,
 )
+from marked_block import JS_DOT, JS_SPACE, JS_SPACE_CHARACTERS, JS_SPACE_RUN, Token, Unread
+from marked_block import lex as lex_blocks
 from module_assignments import assigned_names, sole_assignment
 from path_containment import posix_within, resolved_path
 from text_lines import line_index, line_starts, text_lines
@@ -3549,9 +3551,8 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
 # first space a backslash does not escape, to a backslash before anything else, or to its token's end. It drops what
 # follows a #, turns each "\ " into a space, and loads the path only when IMPORT_START matches it: ./, ~/, or / with
 # more after it, or an ASCII letter, digit, ".", "_", or "-". Where each text token starts and ends this reader takes
-# from its port of marked's inline lexer (_InlineLexer). JavaScript's \s, which JS_SPACE spells, is not Python's: it
-# holds U+FEFF and not U+001C to U+001F.
-JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+# from its port of marked's inline lexer (_InlineLexer). JavaScript's \s, which marked_block's JS_SPACE spells, is not
+# Python's: it holds U+FEFF and not U+001C to U+001F.
 IMPORT_START = re.compile(r"~/|/.|[a-zA-Z0-9._-]")
 # The start of an HTML block other than a comment's, after the blockquote and list item markers that hold it, as
 # CommonMark starts one, each with what ends it (`_html_block_lines`): a <script>, <pre>, <style>, or <textarea> runs
@@ -3627,6 +3628,9 @@ IMPORT_TRAILING_PUNCTUATION = re.compile(r"[^\w/-]$")
 # an @ at the start of what it scans or after a JavaScript space, its path running to the first space a backslash does
 # not escape or to a backslash before anything else.
 RAW_IMPORT = re.compile(rf"(?:^|(?<=[{JS_SPACE}]))@((?:[^{JS_SPACE}\\]|\\ )+)")
+# A comment closed by -->, and one closed or left open to the end of the text, as JavaScript's lazy match reads each.
+CLOSED_COMMENT = re.compile(r"<!--[\s\S]*?-->")
+ANY_COMMENT = re.compile(r"<!--[\s\S]*?(?:-->|\Z)")
 # Where an import may start when a unit is read past its budget (`_unsure_reading`): an @ after no letter or digit.
 ANY_IMPORT = re.compile(rf"(?<![^\W_])@((?:[^{JS_SPACE}\\]|\\ )+)")
 # The characters a path read past its budget may end before, each where a token may end.
@@ -3689,8 +3693,12 @@ FRONT_MATTER = re.compile(rf"---[{JS_SPACE}]*\n[\s\S]*?---[{JS_SPACE}]*\n?")
 
 
 # The inline lexer below follows marked v15.0.0 (https://github.com/markedjs/marked), the lexer Claude Code's own
-# Markdown lexer derives from, as far as it decides where a text token starts and ends, with GitHub's extensions off.
-# marked's copyright and permission notice, from its LICENSE.md at v15.0.0, follows as it is written there.
+# Markdown lexer derives from, as far as it decides where a text token starts and ends, with GitHub's extensions off:
+# Lexer.inlineTokens in Lexer.ts, the inline tokenizers in Tokenizer.ts, and their rules in rules.ts. marked's licence,
+# from its LICENSE.md at v15.0.0, follows as it is written there, its two sections each under its name, the second
+# rewrapped to this file's width.
+#
+# Marked:
 #
 # Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)
 # Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)
@@ -3713,8 +3721,31 @@ FRONT_MATTER = re.compile(rf"---[{JS_SPACE}]*\n[\s\S]*?---[{JS_SPACE}]*\n?")
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 #
-# JavaScript's `.` stops at these line terminators, and its `\s` is JS_SPACE.
-JS_DOT = r"[^\n\r\u2028\u2029]"
+# Markdown:
+#
+# Copyright © 2004, John Gruber
+# http://daringfireball.net/
+# All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+# following conditions are met:
+#
+# * Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+#   disclaimer.
+# * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+#   following disclaimer in the documentation and/or other materials provided with the distribution.
+# * Neither the name “Markdown” nor the names of its contributors may be used to endorse or promote products derived
+#   from this software without specific prior written permission.
+#
+# This software is provided by the copyright holders and contributors “as is” and any express or implied
+# warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular
+# purpose are disclaimed. In no event shall the copyright owner or contributors be liable for any direct, indirect,
+# incidental, special, exemplary, or consequential damages (including, but not limited to, procurement of substitute
+# goods or services; loss of use, data, or profits; or business interruption) however caused and on any theory of
+# liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out
+# of the use of this software, even if advised of the possibility of such damage.
+#
+# JavaScript's `.` and `\s` are marked_block's JS_DOT and JS_SPACE.
 INLINE_ESCAPE = re.compile(r"""\\[!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~]""")
 INLINE_BREAK = re.compile(rf"(?: {{2,}}|\\)\n(?![{JS_SPACE}]*\Z)")
 TAG_CLOSING = re.compile(rf"</[a-zA-Z][\w:-]*[{JS_SPACE}]*>", re.ASCII)
@@ -3745,9 +3776,6 @@ SHORT_LINK = re.compile(rf"!?\[({BLOCK_LABEL})\](?:\[\])?")
 REFERENCE_SEARCH = re.compile(rf"{REFERENCE_LINK.pattern}|{SHORT_LINK.pattern}(?!\()")
 # A reference link definition's label at a line's start, after the blockquote and list item markers that hold it.
 DEFINITION_LABEL = re.compile(rf"[ ]{{0,3}}\[({BLOCK_LABEL})\]:")
-JS_SPACE_RUN = re.compile(rf"[{JS_SPACE}]+")
-JS_SPACE_END = re.compile(rf"[{JS_SPACE}]+\Z")
-JS_SPACE_START = re.compile(rf"\A[{JS_SPACE}]+")
 BLOCK_SKIP = re.compile(rf"\[[^\[\]]*?\]\((?:\\{JS_DOT}|[^\\()]|\((?:\\{JS_DOT}|[^\\()])*\))*\)|`[^`]*?`|<[^<>]*?>")
 ORPHAN_STAR = re.compile(r"[^_*]*?__[^_*]*?\*[^_*]*?(?=__)")
 ORPHAN_UNDERSCORE = re.compile(r"[^_*]*?\*\*[^_*]*?_[^_*]*?(?=\*\*)")
@@ -3777,9 +3805,7 @@ def _class_of(character: str) -> int:
 
 
 # The characters JS_SPACE spells, one by one.
-JS_SPACE_SET = frozenset("\t\n\v\f\r \u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff") | {
-    chr(code) for code in range(0x2000, 0x200B)
-}
+JS_SPACE_SET = frozenset(JS_SPACE_CHARACTERS)
 
 
 @dataclass
@@ -3837,6 +3863,7 @@ class _InlineLexer:
         self.found: dict[str, tuple[int, int]] = {}
         self.parentheses: dict[int, tuple[int, int]] = {}
         self.texts: list[tuple[int, int]] = []
+        self.comments: list[tuple[int, int]] = []
         self.in_text = False
         self.inner: list[_Piece] = []
 
@@ -3882,6 +3909,8 @@ class _InlineLexer:
             end = escape.end() if escape else None
         if end is None and character == "<":
             end = self._tag(position)
+            if end is not None and text.startswith("<!--", position):
+                self.comments.append((position, end))
         if end is None and character in "![":
             end = self._link(position)
         if end is None and character in "*_":
@@ -3975,7 +4004,7 @@ class _InlineLexer:
         end, href = found
         self.budget.spend(end - position)
         raw, label = self.text[position:end], head.group(1)
-        trimmed = JS_SPACE_END.sub("", JS_SPACE_START.sub("", href))
+        trimmed = href.strip(JS_SPACE_CHARACTERS)
         if trimmed.startswith("<"):
             if not trimmed.endswith(">") or (len(trimmed) - len(trimmed[:-1].rstrip("\\"))) % 2 == 0:
                 return self._reference(position)
@@ -3983,7 +4012,7 @@ class _InlineLexer:
             closing = _closing_parenthesis(href)
             if closing > -1:
                 start = 5 if raw.startswith("!") else 4
-                raw = JS_SPACE_END.sub("", raw[: start + len(label) + closing])
+                raw = raw[: start + len(label) + closing].rstrip(JS_SPACE_CHARACTERS)
         self.inner.append(self._label_piece(head.start(1), label))
         return position + len(raw)
 
@@ -4209,12 +4238,15 @@ class ClaudeImports:
     """The @path imports a CLAUDE.md file holds, in order: those that load; those inside HTML the memory page does not
     say Claude Code reads an import from, an HTML block other than a comment's or a comment within a line; those
     on a line read as code where Claude Code's lexer may read text (`_unsure_code`); and each path an import may load
-    as where the readings of the Markdown around it disagree (`_merged_imports`)."""
+    as where the readings of the Markdown around it disagree (`_merged_imports`). The port of marked's block lexer
+    (`_port_imports`) names in `in_unsure_code` each path an import at or after a blockquote may load as, and in
+    `unsure_checked` those of them written with no markup, which are still examined for a missing file."""
 
     loaded: list[str]
     in_html: list[str]
     in_unsure_code: list[str] = field(default_factory=list)
     in_unsure_markup: list[str] = field(default_factory=list)
+    unsure_checked: list[str] = field(default_factory=list)
 
 
 def claude_imports(text: str) -> list[str]:
@@ -4576,15 +4608,26 @@ def _defined_labels(lines: list[str]) -> frozenset[str]:
     return frozenset(labels)
 
 
-def _inline_imports(text: str, opaque: dict[int, int], labels: frozenset[str]) -> _Reading:
+def _inline_imports(
+    text: str,
+    opaque: dict[int, int],
+    labels: frozenset[str],
+    *,
+    budget: _Budget | None = None,
+    comments: list[str] | None = None,
+) -> _Reading:
     """The imports Claude Code's lexer finds in a unit's inline text, by the column of each @, `opaque` holding the
     spans read as an HTML token by where each starts. Past its budget of work, or where a backslash stands before
-    punctuation beyond U+FFFF, which JavaScript's mask shortens, every @ is unsure (`_unsure_reading`)."""
+    punctuation beyond U+FFFF, which JavaScript's mask shortens, every @ is unsure (`_unsure_reading`). Given a
+    `budget`, the reading charges it and raises _OverBudget past it, for the caller to read the whole file as unsure;
+    given `comments`, the inside of each comment the lexer reads as an HTML token is added to it."""
     if "@" not in text:
         return _Reading()
     if any(_class_of(escaped) == PUNCTUATION_CLASS for escaped in ASTRAL_ESCAPE.findall(text)):
         return _unsure_reading(text)
-    budget = _Budget(WORK_PER_CHARACTER * len(text) + WORK_ALLOWANCE)
+    shared = budget is not None
+    if budget is None:
+        budget = _Budget(WORK_PER_CHARACTER * len(text) + WORK_ALLOWANCE)
     queue = [_Piece(text, list(range(len(text))), dict(opaque))]
     reading = _Reading()
     try:
@@ -4596,7 +4639,13 @@ def _inline_imports(text: str, opaque: dict[int, int], labels: frozenset[str]) -
                 for match in RAW_IMPORT.finditer(lexer.text[start:end]):
                     if path := _import_path(match.group(1)):
                         reading.placed[lexer.piece.columns[start + match.start()]] = path
+            if comments is not None:
+                comments.extend(
+                    lexer.text[start + len(COMMENT_OPENER) : end - len(COMMENT_CLOSER)] for start, end in lexer.comments
+                )
     except _OverBudget:
+        if shared:
+            raise
         return _unsure_reading(text)
     return reading
 
@@ -4613,6 +4662,164 @@ def _unsure_reading(text: str) -> _Reading:
         if paths:
             reading.unsure[match.start()] = list(dict.fromkeys(paths))
     return reading
+
+
+def _port_imports(text: str) -> ClaudeImports:
+    """The @path imports in a CLAUDE.md file as Claude Code reads them, through marked_block's port of marked's block
+    lexer and the walk Claude Code's import reader takes over its tokens (`_PortWalk`); read_claude_imports does not
+    call it yet. The lexer reads what Claude Code's loader leaves (`_lexed_body`). From the top-level block marked would
+    start a blockquote in, which marked_block does not lex, to the end of the file, Claude Code's lexer reads the lines
+    its own way, so each import there is named in `in_unsure_code` with every path it may load as, and in
+    `unsure_checked` too when written with no markup (`_region_reading`). Where those lines may define a reference link
+    label (`_defined_labels`) that the blocks before them do not, the blocks before them are read again with it
+    defined, and a path only one reading gives is named in `in_unsure_markup`. Past the reading's budget of work, past
+    marked_block's MAX_NESTING, or at a form marked's lexer refuses, every import of the file is named there instead."""
+    body = _lexed_body(text)
+    if "@" not in body:
+        return ClaudeImports([], [])
+    budget = _Budget(WORK_PER_CHARACTER * len(body) + WORK_ALLOWANCE)
+    try:
+        lexed = lex_blocks(body, budget.spend)
+        labels = frozenset(lexed.labels)
+        first = _PortWalk(labels, budget)
+        first.read(lexed.tokens)
+        if lexed.quote_at is None:
+            return ClaudeImports(first.loaded, first.in_html, [], first.unsure)
+        region = lexed.src[lexed.quote_at :]
+        loaded, unsure = first.loaded, first.unsure
+        more = _defined_labels(region.split("\n")) - labels
+        if more:
+            second = _PortWalk(labels | more, budget)
+            second.read(lexed.tokens)
+            both = set(first.loaded) & set(second.loaded)
+            loaded = [path for path in first.loaded if path in both]
+            unsure = unsure + list(dict.fromkeys(path for path in first.loaded + second.loaded if path not in both))
+    except (_OverBudget, Unread):
+        return ClaudeImports([], [], [], [path for found in _region_reading(body) for path, _ in found])
+    found = _region_reading(region)
+    in_region = [path for paths in found for path, _ in paths]
+    checked = [path for paths in found for path, plain in paths if plain]
+    return ClaudeImports(loaded, first.in_html, in_region, unsure, checked)
+
+
+def _lexed_body(text: str) -> str:
+    """What Claude Code's lexer reads of a CLAUDE.md: the text without a leading byte order mark, and without the front
+    matter its loader takes off when a --- stands at or past the fourth character (FRONT_MATTER)."""
+    body = text.removeprefix("\ufeff")
+    match = FRONT_MATTER.match(body) if body.find("---", 3) >= 0 else None
+    return body[match.end() :] if match else body
+
+
+def _without_closed_comments(raw: str) -> str:
+    """`raw` without each comment closed by `-->`, as JavaScript's replace with CLOSED_COMMENT gives it. Only the text
+    up to the last `-->` is searched: an opener after it closes nowhere, and searched, each such opener would read the
+    rest of the text again."""
+    end = raw.rfind(COMMENT_CLOSER)
+    if end == -1:
+        return raw
+    end += len(COMMENT_CLOSER)
+    return CLOSED_COMMENT.sub("", raw[:end]) + raw[end:]
+
+
+class _PortWalk:
+    """One reading of marked_block's tokens as Claude Code's import reader walks them, with `labels` defined: code is
+    skipped; of an HTML token whose raw text, trimmed at its start, starts with <!-- and holds -->, what is left once
+    its comments are taken out is read raw, and any other HTML token's imports are named as inside HTML; a text token's
+    text is read raw; and every token's inline text is read by the inline lexer (`_inline_imports`), each comment it
+    reads as HTML named as inside HTML, and a list's items are walked in turn."""
+
+    def __init__(self, labels: frozenset[str], budget: _Budget) -> None:
+        self.labels = labels
+        self.budget = budget
+        self.loaded: list[str] = []
+        self.in_html: list[str] = []
+        self.unsure: list[str] = []
+
+    def read(self, tokens: list[Token]) -> None:
+        for token in tokens:
+            if token.type == "code":
+                continue
+            if token.type == "html":
+                self._html(token.raw)
+                continue
+            raw: dict[int, str] = {}
+            if token.type == "text":
+                raw = {
+                    match.start(): path
+                    for match in RAW_IMPORT.finditer(token.text)
+                    if (path := _import_path(match.group(1)))
+                }
+            inline = self._inline(token.inline.src) if token.inline else {}
+            for column in sorted(raw.keys() | inline.keys()):
+                self.loaded.extend(dict.fromkeys(path for path in (raw.get(column), inline.get(column)) if path))
+            for item in token.items:
+                self.read(item.tokens)
+
+    def _html(self, raw: str) -> None:
+        if raw.lstrip(JS_SPACE_CHARACTERS).startswith(COMMENT_OPENER) and COMMENT_CLOSER in raw:
+            rest = _without_closed_comments(raw)
+            self.loaded.extend(path for match in RAW_IMPORT.finditer(rest) if (path := _import_path(match.group(1))))
+        else:
+            self.in_html.extend(_all_imports(ANY_COMMENT.sub("", raw)))
+
+    def _inline(self, src: str) -> dict[int, str]:
+        """The paths the inline lexer places in `src`, by the column of each @. Where a backslash stands before
+        punctuation beyond U+FFFF, every @ is unsure (`_region_reading`)."""
+        if "@" not in src:
+            return {}
+        if any(_class_of(escaped) == PUNCTUATION_CLASS for escaped in ASTRAL_ESCAPE.findall(src)):
+            self.unsure.extend(path for found in _region_reading(src) for path, _ in found)
+            return {}
+        comments: list[str] = []
+        reading = _inline_imports(src, {}, self.labels, budget=self.budget, comments=comments)
+        for inside in comments:
+            self.in_html.extend(_all_imports(inside))
+        return reading.placed
+
+
+def _region_reading(text: str) -> list[list[tuple[str, bool]]]:
+    """Each @ after no letter or digit, in order, with each path it may load as (`_cut_paths`) and whether it was
+    written with no markup, read as written and again with each tab read as a space, since Claude Code's lexer may end
+    a text token at a tab where marked does not, and read the tab as a space then."""
+    by_at: dict[int, dict[str, bool]] = {}
+    for reading in (text, text.replace("\t", " ")):
+        for match in ANY_IMPORT.finditer(reading):
+            paths, plain = _cut_paths(match.group(1))
+            known = by_at.setdefault(match.start(), {})
+            for path in paths:
+                known[path] = known.get(path, False) or plain
+    return [list(known.items()) for _, known in sorted(by_at.items()) if known]
+
+
+def _cut_paths(written: str) -> tuple[list[str], bool]:
+    """The paths an import written as `written` may load as, cut before each of its first UNSURE_CUTS markup
+    characters (MARKUP_CHARACTERS), and not cut, and whether it holds none. An _ with a letter or digit on both sides
+    is no cut, since marked's emphasis neither opens nor closes there, so Claude Code's lexer never ends a path at one,
+    and counting it would spend the cuts before the character that does end the path."""
+    cuts = list(
+        islice(
+            (
+                index
+                for index, character in enumerate(written)
+                if character in MARKUP_CHARACTERS and not _inside_word(written, index)
+            ),
+            UNSURE_CUTS,
+        )
+    )
+    paths = [path for cut in (*cuts, len(written)) if (path := _import_path(written[:cut]))]
+    return list(dict.fromkeys(paths)), not cuts
+
+
+def _inside_word(written: str, index: int) -> bool:
+    """Whether the character at `index` is an _ with a letter or digit of the Basic Multilingual Plane on both sides,
+    as JavaScript reads one string unit at a time."""
+    return (
+        written[index] == "_"
+        and 0 < index < len(written) - 1
+        and all(
+            neighbour.isalnum() and ord(neighbour) <= 0xFFFF for neighbour in (written[index - 1], written[index + 1])
+        )
+    )
 
 
 def _raw_reading(line: str) -> _Reading:
