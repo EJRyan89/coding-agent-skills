@@ -217,8 +217,11 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # reviewer then starts at the higher of it and the effort it would have started at without it.
 # `reads_source`, when true, holds the specialist to a source read: its profile cannot conclude from the diff alone,
 # so where the reviewer guard counts reads, check and finalize refuse a result whose attempt read no file of the source
-# snapshot, and its prompt says so. It is the adapter's decision, so a role whose reads are conditional leaves it out.
+# snapshot, and its prompt says so. READS_EACH_FILE holds it to reading each file it reviews that the snapshot holds,
+# which suits a narrowly routed specialist. It is the adapter's decision, so a role whose reads are conditional leaves
+# it out.
 OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs", "size_effort", "reads_source"}
+READS_EACH_FILE = "files"
 SIZE_EFFORT_THRESHOLDS = ("added_lines", "new_file_lines")
 MAX_SIZE_THRESHOLD = 1_000_000
 PULL_REQUEST_INPUTS = ("description", "comments", "closing-issues")
@@ -527,6 +530,14 @@ def title_type(title: str) -> str | None:
     return kind if rest.startswith(": ") else None
 
 
+def _reads_source(value: object, path: str) -> bool | str:
+    """A specialist's `reads_source`: true, READS_EACH_FILE, or false for null or absent. Any other value is refused,
+    as `true` never passes for `1`, so a manifest a later release writes with a hold this one does not know is never
+    taken for a weaker one."""
+    read = READ.optional(READ.one_of, value, path, (True, False, READS_EACH_FILE))
+    return read if read is not None else False
+
+
 def _pull_request_inputs(specialist: dict[str, Any], path: str, *, shares: bool) -> dict[str, Any]:
     """A specialist's `title_types` and `inputs`, each left out when the manifest leaves it out or null; each in its
     catalogue's order.
@@ -616,7 +627,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
         model = READ.optional(READ.one_of, specialist.get("model"), f"{path}.model", REVIEWER_MODELS)
         effort = READ.optional(READ.one_of, specialist.get("effort"), f"{path}.effort", REVIEWER_EFFORTS)
         shares = READ.optional(READ.boolean, specialist.get("shares_files"), f"{path}.shares_files")
-        reads_source = READ.optional(READ.boolean, specialist.get("reads_source"), f"{path}.reads_source")
+        reads_source = _reads_source(specialist.get("reads_source"), f"{path}.reads_source")
         identity = READ.string(specialist["id"], f"{path}.id")
         if not SLUG.fullmatch(identity) or identity in seen | {GENERIC_SPECIALIST}:
             raise RuntimeContractError(f"{path}.id is invalid or duplicated")
@@ -637,7 +648,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
                 **({"model": model} if model is not None else {}),
                 **({"effort": effort} if effort is not None else {}),
                 **({"shares_files": True} if shares else {}),
-                **({"reads_source": True} if reads_source else {}),
+                **({"reads_source": reads_source} if reads_source else {}),
                 **_pull_request_inputs(specialist, path, shares=bool(shares)),
                 **_size_effort(specialist.get("size_effort"), f"{path}.size_effort", effort),
             }

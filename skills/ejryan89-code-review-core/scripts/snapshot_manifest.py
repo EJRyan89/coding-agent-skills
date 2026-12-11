@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -114,3 +115,22 @@ def configured_exclusions(root: Path) -> frozenset[str]:
     metadata, _ = _read_snapshot_metadata(root)
     _, excluded, _ = _snapshot_maps(metadata)
     return frozenset(path for path, reason in excluded.items() if reason == CONFIGURED_EXCLUSION)
+
+
+def held_sources(metadata: dict[str, Any], files: Sequence[str]) -> list[str]:
+    """Where the snapshot whose manifest is `metadata` holds each of `files`, repository paths, in their order and
+    spelled as the manifest spells them: a code file kept in an agent-configuration folder at its held path, any other
+    file at its own path. A file it holds at neither, as one the pull request deletes, one left out for its size, its
+    kind, or its name, or one the configuration's `snapshot_exclude` leaves out, is left out, since no reviewer can read
+    it there. A path a lazy snapshot can fetch counts as held, as `snapshot_paths` counts it. The manifest's maps are
+    read as `snapshot_paths` reads them, so one of the wrong kind raises RuntimeContractError."""
+    hashes, _, fetchable = _snapshot_maps(metadata)
+    held = READ.json_object(metadata.get(SNAPSHOT_HELD, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_HELD}")
+    places = [held.get(path, path) for path in files]
+    return [place for place in places if place in hashes or place in fetchable]
+
+
+def snapshot_sources(root: Path, files: Sequence[str]) -> list[str]:
+    """`held_sources` of the snapshot at `root`, its manifest read as `snapshot_paths` reads it."""
+    metadata, _ = _read_snapshot_metadata(root)
+    return held_sources(metadata, files)
