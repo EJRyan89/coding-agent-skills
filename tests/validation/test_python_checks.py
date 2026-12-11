@@ -9563,6 +9563,21 @@ CTYPES_OWNER_ONLY_ROWS = {
         "    args = (ctypes.c_int, 3)\n"
         "    return operator.mul(*args)  # read\n"
     ),
+    "type chosen by a boolean operation": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(a, c):\n"
+        "    return (c or type)(ctypes.memmove)(a)  # read\n"
+    ),
+    "math.prod's start given through a dict": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        '    return math.prod([3], **{"start": ctypes.c_int})  # read\n'
+    ),
+    "math.prod over a list comprehension": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return math.prod([k for k in (ctypes.c_int, 3)])  # read\n"
+    ),
     "an array by __mul__": "def f():\n    return ctypes.c_int.__mul__(3)  # read\n",
     "an array by __rmul__": "def f():\n    return ctypes.c_int.__rmul__(3)  # read\n",
     "an array maker bound": "def f():\n    make = ctypes.c_int.__mul__  # read\n    return make(3)\n",
