@@ -322,24 +322,24 @@ class OpenFailureTests(unittest.TestCase):
             with self.subTest(error=error):
                 self.assertEqual(ProcessStatus(True, None), process_identity.open_failure_status(error))
 
-    if sys.platform == "win32":
-
-        def test_a_failed_open_process_is_judged_by_its_error(self) -> None:
-            for error, expected in (
-                (self.NAMES_NO_PROCESS, ProcessStatus(False, None)),
-                *((error, ProcessStatus(True, None)) for error in self.UNREADABLE),
+    def test_a_failed_open_process_is_judged_by_its_error(self) -> None:
+        # On every platform: kernel32 is scripted, and the error OpenProcess leaves is read as Windows would give it.
+        fake_platform(self, "win32")
+        for error, expected in (
+            (self.NAMES_NO_PROCESS, ProcessStatus(False, None)),
+            *((error, ProcessStatus(True, None)) for error in self.UNREADABLE),
+        ):
+            kernel32 = mock.MagicMock()
+            kernel32.OpenProcess.return_value = None
+            with (
+                self.subTest(error=error),
+                mock.patch.object(process_identity, "_kernel32", return_value=kernel32),
+                mock.patch("ctypes.get_last_error", return_value=error, create=True),
             ):
-                kernel32 = mock.MagicMock()
-                kernel32.OpenProcess.return_value = None
-                with (
-                    self.subTest(error=error),
-                    mock.patch.object(process_identity, "_kernel32", return_value=kernel32),
-                    mock.patch("ctypes.get_last_error", return_value=error),
-                ):
-                    self.assertEqual(expected, process_status(4252))
-                kernel32.OpenProcess.assert_called_once_with(0x1000, False, 4252)
-                kernel32.GetExitCodeProcess.assert_not_called()
-                kernel32.CloseHandle.assert_not_called()
+                self.assertEqual(expected, process_status(4252))
+            kernel32.OpenProcess.assert_called_once_with(0x1000, False, 4252)
+            kernel32.GetExitCodeProcess.assert_not_called()
+            kernel32.CloseHandle.assert_not_called()
 
 
 class ExitCodeTests(unittest.TestCase):

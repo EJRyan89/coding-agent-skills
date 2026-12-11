@@ -6495,10 +6495,22 @@ def test_ctypes_policy_reads_each_form_resolved_call_follows(body: str) -> None:
             "def f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe.restype, lib.Probe.argtypes\n",
             id="a declaration read passes",
         ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    lib.Probe = None\n    del lib.Probe\n",
+            id="a library attribute stored or deleted passes",
+        ),
     ],
 )
 def test_ctypes_policy_refuses_a_foreign_function_referenced_undeclared(body: str) -> None:
     assert resolved_rows(python_checks.ctypes_declaration_problems, body) == marked_rows(body)
+
+
+def test_ctypes_policy_names_the_declarations_a_held_function_lacks() -> None:
+    held = "import ctypes\n\n\ndef f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe\n"
+    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", held, "tests/x.py")[0] == (
+        "skills/alpha/scripts/alpha.py:6 hands out Probe through ctypes, which any caller may call with arguments, "
+        "with no argtypes or restype assigned in the module; assign both, or state why in CTYPES_ALLOWED"
+    )
 
 
 OUTPUT_IMPORTS = "import json\nimport subprocess\n\nfrom text_lines import program_lines, text_lines\n\n\n"
