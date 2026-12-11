@@ -3561,6 +3561,8 @@ LONG_HTML_OPENER = re.compile(
 )
 # The end marker of each such block but the element's, by the group of LONG_HTML_OPENER its opener matched.
 LONG_HTML_CLOSERS = {2: "-->", 3: "?>", 4: "]]>", 5: ">"}
+# What ends a comment right after its <!--, as marked reads <!--> and <!--->.
+COMMENT_SHORT_END = re.compile(r"-?>")
 # Where an import may start when a unit is read past its budget (`_unsure_reading`): an @ after no letter or digit.
 ANY_IMPORT = re.compile(rf"(?<![^\W_])@((?:[^{JS_SPACE}\\]|\\ )+)")
 # The characters a path read past its budget may end before, each where a token may end.
@@ -4387,8 +4389,8 @@ def _fenced_spans(text: str) -> list[tuple[int, int]]:
 def _long_html_end(text: str, position: int, next_line: int) -> int | None:
     """Where the HTML block a blank line does not end, opening at most three spaces into the line from `position` to
     `next_line`, ends: past its end marker, or at the end of `text` when it has none; or None when the line opens no
-    such block. An element ends only at its own closing tag, so the block is taken to run at least as far as Claude
-    Code's lexer reads it. One a blockquote or a list item holds ends with it, at the blank line before the fence."""
+    such block. Each ends as marked's HTML block ends: a comment at <!--> and <!---> too, and an element only at its
+    own closing tag. One a blockquote or a list item holds ends with it, at the blank line before the fence."""
     start = position
     while start < min(next_line, position + 3) and text[start] == " ":
         start += 1
@@ -4398,6 +4400,9 @@ def _long_html_end(text: str, position: int, next_line: int) -> int | None:
     if opener.group(1):
         closer = re.compile(f"</{opener.group(1)}>", re.IGNORECASE | re.ASCII).search(text, opener.end())
         return closer.end() if closer else len(text)
+    short = COMMENT_SHORT_END.match(text, opener.end()) if opener.group(2) else None
+    if short:
+        return short.end()
     marker = LONG_HTML_CLOSERS[opener.lastindex or 0]
     found = text.find(marker, opener.end())
     return len(text) if found == -1 else found + len(marker)

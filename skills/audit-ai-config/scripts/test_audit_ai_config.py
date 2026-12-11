@@ -6077,6 +6077,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             # An HTML block that ends before the blank line leaves the fence after it code.
             "> q\n\n<!-- c -->\n\n```\n@x.md\n```\n",
             "> q\n\n<pre>x</pre>\n\n```\n@x.md\n```\n",
+            "> q\n\n<!-->\n\n```\n@x.md\n```\n",
+            "> q\n\n<!--->\n\n```\n@x.md\n```\n",
             # A line four spaces in is indented code, and an HTML block a list item holds ends at the blank line.
             "> q\n\n    <!--\n\n```\n--> @x.md\n```\n",
             "> q\n\n- <!--\n\n```\n--> @x.md\n```\n",
@@ -6106,6 +6108,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "> q\n\n<!--\n\n```\n--> see @x.md\n@y.md\n```\n": ["x.md", "y.md"],
             "> q\n\n<script>\n\n```\n</script>\n@x.md\n```\n": ["x.md"],
             "> q\n\n<?\n\n```\n?> @x.md\n```\n": ["x.md"],
+            # The ? of <?> is the opener's, so the block runs to the next ?>.
+            "> q\n\n<?>\n\n```\n?> @x.md\n```\n": ["x.md"],
             "> q\n\n<![CDATA[\n\n```\n]]> @x.md\n```\n": ["x.md"],
             "> q\n\n<!X\n\n```\n> @x.md\n```\n": ["x.md"],
             "> q\n\n   <!--\n\n```\n--> @x.md\n```\n": ["x.md"],
