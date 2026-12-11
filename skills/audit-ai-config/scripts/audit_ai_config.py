@@ -100,7 +100,7 @@ from markdown_sections import (
     document_headings,
     top_level_sections,
 )
-from marked_block import FENCES, JS_DOT, JS_SPACE, JS_SPACE_CHARACTERS, JS_SPACE_RUN, Token, Unread
+from marked_block import JS_DOT, JS_SPACE, JS_SPACE_CHARACTERS, JS_SPACE_RUN, Token, Unread
 from marked_block import lex as lex_blocks
 from module_assignments import assigned_names, sole_assignment
 from path_containment import posix_within, resolved_path
@@ -3554,15 +3554,6 @@ RAW_IMPORT = re.compile(rf"(?:^|(?<=[{JS_SPACE}]))@((?:[^{JS_SPACE}\\]|\\ )+)")
 # A comment closed by -->, and one closed or left open to the end of the text, as JavaScript's lazy match reads each.
 CLOSED_COMMENT = re.compile(r"<!--[\s\S]*?-->")
 ANY_COMMENT = re.compile(r"<!--[\s\S]*?(?:-->|\Z)")
-# The openers of the HTML blocks marked ends only at an end marker, never at a blank line: a script, pre, style, or
-# textarea element, a comment, a processing instruction, a declaration, and a CDATA section.
-LONG_HTML_OPENER = re.compile(
-    r"<(?:(script|pre|style|textarea)(?=[\s>]|\Z)|(!--)|(\?)|(!\[CDATA\[)|(![A-Za-z]))", re.IGNORECASE | re.ASCII
-)
-# The end marker of each such block but the element's, by the group of LONG_HTML_OPENER its opener matched.
-LONG_HTML_CLOSERS = {2: "-->", 3: "?>", 4: "]]>", 5: ">"}
-# What ends a comment right after its <!--, as marked reads <!--> and <!--->.
-COMMENT_SHORT_END = re.compile(r"-?>")
 # Where an import may start when a unit is read past its budget (`_unsure_reading`): an @ after no letter or digit.
 ANY_IMPORT = re.compile(rf"(?<![^\W_])@((?:[^{JS_SPACE}\\]|\\ )+)")
 # The characters a path read past its budget may end before, each where a token may end.
@@ -4124,10 +4115,10 @@ class ClaudeImports:
     """The @path imports a CLAUDE.md file holds, in order, as `read_claude_imports` reads them: those that load; those
     inside HTML the memory page does not say Claude Code reads an import from, an HTML block other than a comment's or a
     comment within a line; each path an import in or after the first blockquote, or the list that holds it, may load as,
-    since Claude Code's lexer reads those lines its own way, with those of them written with no markup outside a fenced
-    code block, which are still examined for a missing file, in `unsure_checked` too; and each path an import may load
-    as where the reading could not finish, past its budget of work, nested past marked_block's MAX_NESTING, at a
-    backslash before a symbol beyond U+FFFF, or where a reference label is defined only after a blockquote."""
+    since Claude Code's lexer reads those lines its own way, with those of them written with no markup, which are still
+    examined for a missing file, in `unsure_checked` too; and each path an import may load as where the reading could
+    not finish, past its budget of work, nested past marked_block's MAX_NESTING, at a backslash before a symbol beyond
+    U+FFFF, or where a reference label is defined only after a blockquote."""
 
     loaded: list[str]
     in_html: list[str]
@@ -4230,10 +4221,10 @@ def _port_imports(text: str) -> ClaudeImports:
     Code's loader leaves (`_lexed_body`). From the top-level block marked would start a blockquote in, which
     marked_block does not lex, to the end of the file, Claude Code's lexer reads the lines its own way, so each import
     there is named in `in_unsure_code` with every path it may load as, and in `unsure_checked` too when written with no
-    markup outside a fenced code block (`_region_reading`, `_fenced_spans`). Where those lines may define a reference
-    link label (`_defined_labels`) that the blocks before them do not, the blocks before them are read again with it
-    defined, and a path only one reading gives is named in `in_unsure_markup`. Past the reading's budget of work, past
-    marked_block's MAX_NESTING, or at a form marked's lexer refuses, every import of the file is named there instead."""
+    markup (`_region_reading`). Where those lines may define a reference link label (`_defined_labels`) that the blocks
+    before them do not, the blocks before them are read again with it defined, and a path only one reading gives is
+    named in `in_unsure_markup`. Past the reading's budget of work, past marked_block's MAX_NESTING, or at a form
+    marked's lexer refuses, every import of the file is named there instead."""
     body = _lexed_body(text)
     if "@" not in body:
         return ClaudeImports([], [])
@@ -4256,7 +4247,7 @@ def _port_imports(text: str) -> ClaudeImports:
             unsure = unsure + list(dict.fromkeys(path for path in first.loaded + second.loaded if path not in both))
     except (_OverBudget, Unread):
         return ClaudeImports([], [], [], [path for found in _region_reading(body) for path, _ in found])
-    found = _region_reading(region, _fenced_spans(region))
+    found = _region_reading(region)
     in_region = [path for paths in found for path, _ in paths]
     checked = [path for paths in found for path, plain in paths if plain]
     return ClaudeImports(loaded, first.in_html, in_region, unsure, checked)
@@ -4337,75 +4328,18 @@ class _PortWalk:
         return reading.placed
 
 
-def _region_reading(text: str, fenced: list[tuple[int, int]] | None = None) -> list[list[tuple[str, bool]]]:
+def _region_reading(text: str) -> list[list[tuple[str, bool]]]:
     """Each @ after no letter or digit, in order, with each path it may load as (`_cut_paths`) and whether it was
-    written with no markup outside the `fenced` spans, read as written and again with each tab read as a space, since
-    Claude Code's lexer may end a text token at a tab where marked does not, and read the tab as a space then."""
+    written with no markup, read as written and again with each tab read as a space, since Claude Code's lexer may end
+    a text token at a tab where marked does not, and read the tab as a space then."""
     by_at: dict[int, dict[str, bool]] = {}
-    spans = fenced or []
-    starts = [start for start, _ in spans]
     for reading in (text, text.replace("\t", " ")):
         for match in ANY_IMPORT.finditer(reading):
             paths, plain = _cut_paths(match.group(1))
-            index = bisect_right(starts, match.start()) - 1
-            plain = plain and not (index >= 0 and match.start() < spans[index][1])
             known = by_at.setdefault(match.start(), {})
             for path in paths:
                 known[path] = known.get(path, False) or plain
     return [list(known.items()) for _, known in sorted(by_at.items()) if known]
-
-
-def _fenced_spans(text: str) -> list[tuple[int, int]]:
-    """The spans of `text` holding the lines of each fenced code block that opens at a line's first character right
-    after a blank line, from the line after its opening one up to its closing fence or the end (marked_block's
-    FENCES), in order. A blank line ends every blockquote, and no list item holds a line that starts at its first
-    character after one, so Claude Code's lexer reads those lines as code. A fence that opens otherwise, after a
-    blockquote's line or inside a list item, may hold lines Claude Code's lexer reads as text, and its opening line's
-    info string is text. No fence opens a span inside an HTML block a blank line does not end (`_long_html_end`), which
-    may hold the fence's lines and end before the lines after it."""
-    spans: list[tuple[int, int]] = []
-    position = 0
-    after_blank = False
-    while position < len(text):
-        line_end = text.find("\n", position)
-        next_line = len(text) if line_end == -1 else line_end + 1
-        fence = FENCES.match(text, position) if after_blank and text[position] in "`~" else None
-        if fence:
-            spans.append((min(next_line, fence.end()), fence.end()))
-            position = fence.end() + 1
-            after_blank = False
-            continue
-        html_end = _long_html_end(text, position, next_line)
-        if html_end is not None:
-            closer_line_end = text.find("\n", html_end)
-            position = len(text) if closer_line_end == -1 else closer_line_end + 1
-            after_blank = False
-            continue
-        after_blank = not text[position:next_line].strip(" \t\n")
-        position = next_line
-    return spans
-
-
-def _long_html_end(text: str, position: int, next_line: int) -> int | None:
-    """Where the HTML block a blank line does not end, opening at most three spaces into the line from `position` to
-    `next_line`, ends: past its end marker, or at the end of `text` when it has none; or None when the line opens no
-    such block. Each ends as marked's HTML block ends: a comment at <!--> and <!---> too, and an element only at its
-    own closing tag. One a blockquote or a list item holds ends with it, at the blank line before the fence."""
-    start = position
-    while start < min(next_line, position + 3) and text[start] == " ":
-        start += 1
-    opener = LONG_HTML_OPENER.match(text, start)
-    if not opener:
-        return None
-    if opener.group(1):
-        closer = re.compile(f"</{opener.group(1)}>", re.IGNORECASE | re.ASCII).search(text, opener.end())
-        return closer.end() if closer else len(text)
-    short = COMMENT_SHORT_END.match(text, opener.end()) if opener.group(2) else None
-    if short:
-        return short.end()
-    marker = LONG_HTML_CLOSERS[opener.lastindex or 0]
-    found = text.find(marker, opener.end())
-    return len(text) if found == -1 else found + len(marker)
 
 
 def _cut_paths(written: str) -> tuple[list[str], bool]:
@@ -4545,8 +4479,8 @@ def _claude_memory(root: Path) -> list[Finding]:
                     message=f"Holds {', '.join(_as_written(name) for name in read.in_unsure_code)} in or after the "
                     "file's first blockquote, or the list that holds it, whose lines Claude Code's lexer reads its own "
                     "way, so whether each loads is unknown and it was not examined for a missing file unless written "
-                    "with no markup outside a fenced code block; write the import above that blockquote, and outside "
-                    "any list that holds it, to import it",
+                    "with no markup; write the import above that blockquote, and outside any list that holds it, to "
+                    "import it",
                 )
             )
         if imports:

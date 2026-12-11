@@ -5896,7 +5896,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "```\n@x.md\n```\n": audit.ClaudeImports([], []),
             "- Step:\n  ```bash\n  npm i @scope/pkg\n  ```\n": audit.ClaudeImports([], []),
             "```make\nall:\n\t@echo hi\n```\n": audit.ClaudeImports([], []),
-            "> q\n\n```\n@x.md\n```\n": audit.ClaudeImports([], [], ["x.md"]),
+            "> q\n\n```\n@x.md\n```\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
             "Text\n\n    @x.md\n": audit.ClaudeImports([], []),
         }
         for text, expected in cases.items():
@@ -5908,8 +5908,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "CLAUDE.md",
             "Holds @x.md in or after the file's first blockquote, or the list that holds it, whose lines Claude Code's "
             "lexer reads its own way, so whether each loads is unknown and it was not examined for a missing file "
-            "unless written with no markup outside a fenced code block; write the import above that blockquote, and "
-            "outside any list that holds it, to import it",
+            "unless written with no markup; write the import above that blockquote, and outside any list that holds "
+            "it, to import it",
         )
         missing = (
             "WARNING",
@@ -5928,8 +5928,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                     "CLAUDE.md",
                     "Holds @x.md, @x.md* in or after the file's first blockquote, or the list that holds it, whose "
                     "lines Claude Code's lexer reads its own way, so whether each loads is unknown and it was not "
-                    "examined for a missing file unless written with no markup outside a fenced code block; write the "
-                    "import above that blockquote, and outside any list that holds it, to import it",
+                    "examined for a missing file unless written with no markup; write the import above that "
+                    "blockquote, and outside any list that holds it, to import it",
                 )
             ],
             claude_code_rows({"CLAUDE.md": "> quote\n*@x.md*\n"}),
@@ -6056,72 +6056,27 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             }
         )
 
-    def test_an_import_in_a_fenced_block_after_a_blank_line_is_not_examined_for_a_missing_file(self) -> None:
-        # From a blockquote on, an import written with no markup was examined for a missing file even inside a fenced
-        # code block, so a package or a decorator drew a WARNING where Claude Code loads nothing. A fence that opens at
-        # a line's first character after a blank line holds code wherever the blockquotes before it end, so its lines
-        # are named as unknown and not examined; a fence a blockquote's line or a list item may hold, one a space or
-        # more in included, one inside an HTML block a blank line does not end, which may end before the lines after
-        # the fence, and a line outside any fence, are still examined, and the fence's own opening line is text. A
-        # fence right after a closing fence follows no blank line; a line holding only a tab is blank.
-        def warned(text: str) -> list[str]:
-            return [row[3] for row in claude_code_rows({"CLAUDE.md": text}) if row[0] == "WARNING"]
-
-        quiet = (
-            "> **Note:** read this\n\n```sh\nnpm i @types/node\n```\n",
-            "Use pytest.\n\n> Tip\n\n```python\n@pytest.fixture\ndef f(): pass\n```\n",
-            "> q\n\n~~~\n@x.md\n~~~\n",
-            "> q\n\n```\n@x.md",
-            "> q\n\t\n```\n@x.md\n```\n",
-            "> q\n\n~~~ a`b\n@x.md\n~~~\n",
-            # An HTML block that ends before the blank line leaves the fence after it code.
-            "> q\n\n<!-- c -->\n\n```\n@x.md\n```\n",
-            "> q\n\n<pre>x</pre>\n\n```\n@x.md\n```\n",
-            "> q\n\n<!-->\n\n```\n@x.md\n```\n",
-            "> q\n\n<!--->\n\n```\n@x.md\n```\n",
-            # A line four spaces in is indented code, and an HTML block a list item holds ends at the blank line.
-            "> q\n\n    <!--\n\n```\n--> @x.md\n```\n",
-            "> q\n\n- <!--\n\n```\n--> @x.md\n```\n",
-        )
-        for text in quiet:
-            with self.subTest(text=text):
-                self.assertEqual([], warned(text))
-                self.assertEqual([], audit.read_claude_imports(text).unsure_checked)
-        examined = {
-            "> q\n\n@missing.md\n": ["missing.md"],
-            "> q\n\n> ```\n> @x.md\n> ```\n": ["x.md"],
-            "> q\n```\n@x.md\n```\n": ["x.md"],
-            "> q\n\n  ```\n@x.md\n```\n": ["x.md"],
-            "> q\n\n``` @x.md\nx\n```\n": ["x.md"],
-            "> q\n\n```\ncode\n```\n@x.md\n": ["x.md"],
-            "- a\n  > q\n\n  ```\n  @x.md\n  ```\n": ["x.md"],
-            "> q\n\n```\n@x.md\n```\n```\n@z.md\n```\n": ["z.md"],
-            "> q\n\n```\n@x.md\n````\n@y.md\n": ["y.md"],
-            "> q\r\n\r\n```\r\n@x.md\r\n```\r\n@y.md\r\n": ["y.md"],
-            # A backtick in a backtick fence's info string makes the line no fence.
-            "> q\n\n``` a`b\n@x.md\n```\n": ["x.md"],
-            # Each of these, Claude Code loads: a list item holds a fence two spaces in, and ends before the line, and
-            # an HTML block a blank line does not end holds a fence, and ends before the line.
-            "> q\n\n- a\n\n  ```\n@x.md\n```\n": ["x.md"],
-            "> q\n\n<!--\n\n```\n--> @x.md\n```\n": ["x.md"],
-            "> q\n\n<!--\n\n```\n-->\n@x.md\n```\n": ["x.md"],
-            "> q\n\n<!--\n\n```\n--> see @x.md\n@y.md\n```\n": ["x.md", "y.md"],
-            "> q\n\n<script>\n\n```\n</script>\n@x.md\n```\n": ["x.md"],
-            "> q\n\n<?\n\n```\n?> @x.md\n```\n": ["x.md"],
-            # The ? of <?> is the opener's, so the block runs to the next ?>.
-            "> q\n\n<?>\n\n```\n?> @x.md\n```\n": ["x.md"],
-            "> q\n\n<![CDATA[\n\n```\n]]> @x.md\n```\n": ["x.md"],
-            "> q\n\n<!X\n\n```\n> @x.md\n```\n": ["x.md"],
-            "> q\n\n   <!--\n\n```\n--> @x.md\n```\n": ["x.md"],
-            # A fence right after an HTML block's last line follows no blank line.
-            "> q\n\n<!-- c -->\n```\n@x.md\n```\n": ["x.md"],
+    def test_an_import_in_code_after_a_blockquote_draws_the_hedged_missing_file_warning(self) -> None:
+        # From a blockquote on, Claude Code's lexer reads the lines its own way, so a path in a fenced code block there,
+        # which Claude Code may load nothing for, is named as unknown and, written with no markup, examined for a
+        # missing file, its WARNING saying whether it loads is unknown. A model of the blockquote would remove it.
+        cases = {
+            "> **Note:** read this\n\n```sh\nnpm i @types/node\n```\n": "types/node",
+            "Use pytest.\n\n> Tip\n\n```python\n@pytest.fixture\ndef f(): pass\n```\n": "pytest.fixture",
         }
-        for text, paths in examined.items():
+        for text, path in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(paths, audit.read_claude_imports(text).unsure_checked)
-                self.assertEqual(
-                    [f"Import @{path}" for path in paths],
-                    [message.split(" stands in or after the file's first blockquote")[0] for message in warned(text)],
+                self.assertEqual(audit.ClaudeImports([], [], [path], [], [path]), audit.read_claude_imports(text))
+                self.assertIn(
+                    (
+                        "WARNING",
+                        "claude-memory",
+                        "CLAUDE.md",
+                        f"Import @{path} stands in or after the file's first blockquote, or the list that holds it, "
+                        "whose lines Claude Code's lexer reads its own way, so whether it loads is unknown; if it "
+                        "does, it names no file",
+                    ),
+                    claude_code_rows({"CLAUDE.md": text}),
                 )
 
     def test_an_import_above_a_list_that_holds_the_first_blockquote_is_named_as_unknown(self) -> None:
@@ -6284,6 +6239,9 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             '<span class="note" hidden>\n@attributes.md\n': audit.ClaudeImports([], ["attributes.md"]),
             "</span>\n@after_closing_tag.md\n": audit.ClaudeImports([], ["after_closing_tag.md"]),
             "<br/>\n@after_br.md\n": audit.ClaudeImports([], ["after_br.md"]),
+            # Each path both readings give alike comes first, then those of an import they read apart: an inline tag
+            # ends a.md's text for the inline lexer, never for the raw reading.
+            "<div>\n@a.md<b>x</b> @c.md\n</div>\n": audit.ClaudeImports([], ["c.md", "a.md", "a.md<b>x</b>"]),
             "<span> and text\n@not_alone.md\n": audit.ClaudeImports(["not_alone.md"], []),
             "<![CDATA[\n@cdata.md\n]]>\n@after.md\n": audit.ClaudeImports(["after.md"], ["cdata.md"]),
             "> <div>\n> @quoted.md\n": audit.ClaudeImports([], [], ["quoted.md"], [], ["quoted.md"]),
@@ -6556,8 +6514,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                     "CLAUDE.md",
                     "Holds @plain.md in or after the file's first blockquote, or the list that holds it, whose lines "
                     "Claude Code's lexer reads its own way, so whether each loads is unknown and it was not examined "
-                    "for a missing file unless written with no markup outside a fenced code block; write the import "
-                    "above that blockquote, and outside any list that holds it, to import it",
+                    "for a missing file unless written with no markup; write the import above that blockquote, and "
+                    "outside any list that holds it, to import it",
                 ),
                 (
                     "WARNING",

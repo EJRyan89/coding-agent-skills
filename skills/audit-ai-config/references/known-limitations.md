@@ -147,13 +147,10 @@ to the end of the file, the audit models nothing:
   may end it, such as `*` or `[`, and the path as written to its end, read once as written and once with each tab as
   a space;
 - such an import is examined for a missing file only when it holds none of those characters, an `_` inside a word
-  apart, so that its whole path is the only one it may load as, and stands on no line of a fenced code block that
-  opens at a line's first character right after a blank line, such as `npm i @types/node` in a shell block: a blank
-  line ends every blockquote and every list item a line at its first character could belong to, so Claude Code's
-  lexer reads that block's lines as code. A fenced block that opens otherwise, in a blockquote, in a list item, a
-  space or more in, or inside an HTML block a blank line does not end, such as a comment or a `<script>` element
-  opened above it, may hold lines Claude Code reads as text, so its imports are still examined. The `WARNING` says
-  the import stands in or after the first blockquote, so whether it loads is unknown;
+  apart, so that its whole path is the only one it may load as. A path in code is examined too, a fenced code block
+  included, such as `npm i @types/node` in a shell block after a blockquote, so until the audit models the blockquote
+  it may draw the missing-file `WARNING` though Claude Code loads nothing for it. The `WARNING` says the import stands
+  in or after the first blockquote, so whether it loads is unknown: it names an unknown, never a wrong result;
 - a link reference label the region defines may turn a bracket before the region into a link, so each paragraph before
   the region is read with and without the labels the region may define, and an import the two readings place apart is
   named as unknown with each path.
