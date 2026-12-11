@@ -1536,11 +1536,13 @@ or removed fails validation until its pattern follows it.
   `tests/validation/test_python_checks.py::test_ctypes_policy_refuses_a_foreign_function_referenced_undeclared`,
   `tests/validation/test_python_checks.py::test_owner_only_policy_refuses_each_reference_outside_its_owners`,
   `tests/validation/test_python_checks.py::CtypesCatalogueFixtures`,
-  `skills/ejryan89-skill-core/scripts/test_ctypes_bindings.py::LayoutTests`
+  `skills/ejryan89-skill-core/scripts/test_ctypes_bindings.py::LayoutTests`,
+  `skills/ejryan89-skill-core/scripts/test_ctypes_bindings.py::DeclarationTests`
 - **Search for:** `ctypes.windll.` or `WinDLL(` in a module, with a function of it called and no `.argtypes =` or
   `.restype =` for that function; a field of a `ctypes_bindings` record with no declaration in `kernel32()`; a
   `self.` or `cls.` read in a class whose base is imported from a module that binds a library, which the policy reads
-  in its own module only unless the base is followed.
+  in its own module only unless the base is followed; `type(` or `.__class__` of a ctypes value, or `__mul__` or
+  `operator.mul` given a ctypes type, outside `ctypes_bindings.py`.
 - **Examples:** #1363, #1600, #2369
 
 ### A pipe's reader never ends before its writer under `pipefail`

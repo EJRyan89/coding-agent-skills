@@ -496,7 +496,7 @@ class MachineProbeTests(unittest.TestCase):
         self.assertIs(library.GetCurrentProcess, machine.GetCurrentProcess)
         pointer = ctypes.POINTER(ctypes.c_uint16)
         self.assertEqual([ctypes.c_void_p, pointer, pointer], library.IsWow64Process2.argtypes)
-        self.assertIsNotNone(library.IsWow64Process2.restype)
+        self.assertIs(ctypes.c_long, library.IsWow64Process2.restype)
         self.assertEqual([], library.GetCurrentProcess.argtypes)
         self.assertIs(ctypes.c_void_p, library.GetCurrentProcess.restype)
 

@@ -189,6 +189,46 @@ def record_fields(record: type[object]) -> list[str]:
 
 KERNEL32 = record_fields(ctypes_bindings.Kernel32)
 
+# Each declared function's argtypes and restype, written in ctypes' own primitives rather than read from the module
+# under test: ctypes.wintypes' HANDLE and LPVOID are c_void_p, BOOL c_long, DWORD c_ulong, UINT c_uint, and LPCWSTR
+# c_wchar_p, on every platform. A handle is pointer-sized, so a handle declared as a DWORD or a C int, which truncates
+# it on 64-bit Windows, fails here on every leg.
+HANDLE = ctypes.c_void_p
+BOOL = ctypes.c_long
+DWORD = ctypes.c_ulong
+HANDLE_OUT = ctypes.POINTER(ctypes.c_void_p)
+DWORD_OUT = ctypes.POINTER(ctypes.c_ulong)
+FILE_TIMES = ctypes.POINTER(ctypes_bindings.FileTime)
+MACHINE_OUT = ctypes.POINTER(ctypes.c_uint16)
+DECLARATIONS: dict[str, tuple[list[Any], Any]] = {
+    "AssignProcessToJobObject": ([HANDLE, HANDLE], BOOL),
+    "CloseHandle": ([HANDLE], BOOL),
+    "CreateFileW": ([ctypes.c_wchar_p, DWORD, DWORD, ctypes.c_void_p, DWORD, DWORD, HANDLE], HANDLE),
+    "CreateJobObjectW": ([ctypes.c_void_p, ctypes.c_wchar_p], HANDLE),
+    "GetCurrentProcess": ([], HANDLE),
+    "GetExitCodeProcess": ([HANDLE, DWORD_OUT], BOOL),
+    "GetProcessIdOfThread": ([HANDLE], DWORD),
+    "GetProcessTimes": ([HANDLE, FILE_TIMES, FILE_TIMES, FILE_TIMES, FILE_TIMES], BOOL),
+    "OpenProcess": ([DWORD, BOOL, DWORD], HANDLE),
+    "OpenThread": ([DWORD, BOOL, DWORD], HANDLE),
+    "PssCaptureSnapshot": ([HANDLE, DWORD, DWORD, HANDLE_OUT], DWORD),
+    "PssFreeSnapshot": ([HANDLE, HANDLE], DWORD),
+    "PssWalkMarkerCreate": ([ctypes.c_void_p, HANDLE_OUT], DWORD),
+    "PssWalkMarkerFree": ([HANDLE], DWORD),
+    "PssWalkSnapshot": ([HANDLE, ctypes.c_int, HANDLE, ctypes.c_void_p, DWORD], DWORD),
+    "QueryInformationJobObject": ([HANDLE, ctypes.c_int, ctypes.c_void_p, DWORD, DWORD_OUT], BOOL),
+    "ResumeThread": ([HANDLE], DWORD),
+    "SetInformationJobObject": ([HANDLE, ctypes.c_int, ctypes.c_void_p, DWORD], BOOL),
+    "TerminateJobObject": ([HANDLE, ctypes.c_uint], BOOL),
+    "WaitForSingleObject": ([HANDLE, DWORD], DWORD),
+    "IsWow64Process2": ([HANDLE, MACHINE_OUT, MACHINE_OUT], BOOL),
+    "RtlAreLongPathsEnabled": ([], ctypes.c_ubyte),
+    "sysctlbyname": (
+        [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t],
+        ctypes.c_int,
+    ),
+}
+
 
 class LayoutTests(unittest.TestCase):
     """Every structure, built for each pointer width on every platform, against the tables."""
@@ -338,8 +378,16 @@ class DeclarationTests(unittest.TestCase):
                 continue
             with self.subTest(function=name):
                 self.assertIs(getattr(library, name), function)
-                self.assertIsInstance(function.argtypes, list)
-                self.assertIsNotNone(function.restype)
+                self.assert_declared_as_written(name, function)
+
+    def assert_declared_as_written(self, name: str, function: Any) -> None:
+        argtypes, restype = DECLARATIONS[name]
+        self.assertEqual(argtypes, function.argtypes)
+        self.assertIs(restype, function.restype)
+
+    def test_the_table_holds_every_function_a_record_hands_out(self) -> None:
+        records = (ctypes_bindings.Kernel32, ctypes_bindings.Ntdll, ctypes_bindings.Libc)
+        self.assertEqual(sorted(DECLARATIONS), sorted(name for record in records for name in record_fields(record)))
 
     def test_kernel32_declares_every_function_it_hands_out_and_is_loaded_once(self) -> None:
         library = declared_library(*KERNEL32)
@@ -350,11 +398,6 @@ class DeclarationTests(unittest.TestCase):
         load.assert_called_once_with("kernel32", use_last_error=True)
         self.assertIsNotNone(record.IsWow64Process2)
         self.assert_declared(record, library)
-        handle = ctypes.c_void_p
-        machine = ctypes.POINTER(ctypes.c_uint16)
-        self.assertEqual([handle, machine, machine], library.IsWow64Process2.argtypes)
-        self.assertEqual([handle, *[ctypes.POINTER(ctypes_bindings.FileTime)] * 4], library.GetProcessTimes.argtypes)
-        self.assertIs(handle, library.CreateFileW.restype)
 
     def test_a_windows_without_is_wow64_process2_leaves_that_function_none_and_the_rest_whole(self) -> None:
         library = declared_library(*(name for name in KERNEL32 if name != "IsWow64Process2"))
@@ -372,8 +415,6 @@ class DeclarationTests(unittest.TestCase):
         library = declared_library("RtlAreLongPathsEnabled")
         fake_windows(self, library)
         self.assert_declared(ctypes_bindings.ntdll(), library)
-        self.assertEqual([], library.RtlAreLongPathsEnabled.argtypes)
-        self.assertIs(ctypes.c_ubyte, library.RtlAreLongPathsEnabled.restype)
         with (
             mock.patch("ctypes.WinDLL", create=True, return_value=declared_library()),
             self.assertRaises(OSError),
@@ -423,8 +464,7 @@ class DeclarationTests(unittest.TestCase):
                 function = getattr(record, name)
                 if function is not None:
                     with self.subTest(function=name):
-                        self.assertIsInstance(function.argtypes, list)
-                        self.assertIsNotNone(function.restype)
+                        self.assert_declared_as_written(name, function)
 
         def test_a_handle_above_the_range_of_a_c_int_passes_whole(self) -> None:
             fake_platform(self, "win32")
@@ -454,8 +494,17 @@ class ErrorReaderTests(unittest.TestCase):
         )
 
     def test_errno_is_read_after_an_errno_function(self) -> None:
+        fake_platform(self, "darwin")
         with mock.patch.object(ctypes, "get_errno", return_value=2):
             self.assertEqual(2, ctypes_bindings.errno_after("sysctlbyname"))
+
+    def test_errno_is_read_only_on_the_platform_of_the_functions_that_set_it(self) -> None:
+        for other in ("win32", "linux"):
+            with self.subTest(platform=other), mock.patch.object(ctypes, "get_errno", return_value=2) as read:
+                fake_platform(self, other)
+                with self.assertRaises(OSError):
+                    ctypes_bindings.errno_after("sysctlbyname")
+                read.assert_not_called()
 
     def test_a_reader_of_another_convention_or_an_undeclared_function_is_refused(self) -> None:
         for read in (

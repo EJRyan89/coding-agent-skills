@@ -9443,6 +9443,51 @@ CTYPES_OWNER_ONLY_ROWS = {
     "a _ctypes dlopen": "import _ctypes\n\n\ndef f(t):\n    return _ctypes.dlopen(t)  # read\n",
     "a _ctypes structure subclassed": "import _ctypes\n\n\nclass S(_ctypes.Structure):  # read\n    pass\n",
     "a _ctypes call_function": "import _ctypes\n\n\ndef f(t):\n    return _ctypes.call_function(t, ())  # read\n",
+    "ctypes's pointer type cache written": "def f(t, u):\n    ctypes._pointer_type_cache[t] = u  # read\n",
+    "ctypes's pointer type cache fallback written": (
+        "def f(t, u):\n    ctypes._pointer_type_cache_fallback[t] = u  # read\n"
+    ),
+    "ctypes's pointer type cache class": "def f():\n    return ctypes._PointerTypeCache()  # read\n",
+    "ctypes's prototype cache cleared": "def f():\n    ctypes._c_functype_cache.clear()  # read\n",
+    "ctypes's Windows prototype cache cleared": "def f():\n    ctypes._win_functype_cache.clear()  # read\n",
+    "ctypes's caches reset": "def f():\n    ctypes._reset_cache()  # read\n",
+    "a ctypes prototype flag": "def f():\n    return ctypes._FUNCFLAG_CDECL | ctypes._FUNCFLAG_USE_ERRNO  # read\n",
+    "a ctypes prototype flag imported": "from ctypes import _FUNCFLAG_STDCALL\n\nFLAGS = _FUNCFLAG_STDCALL  # read\n",
+    "a pointer type redirected": "def f(t, u):\n    t.__pointer_type__ = u  # read\n",
+    "a pointer type redirected by setattr": "def f(t, u):\n    setattr(t, '__pointer_type__', u)  # read\n",
+    "a pointer type deleted": "def f(t):\n    del t.__pointer_type__  # read\n",
+    "a prototype through type": "def f(a):\n    return type(ctypes.memmove)(a)  # read\n",
+    "a prototype through builtins.type": (
+        "import builtins\n\n\ndef f(a):\n    return builtins.type(ctypes.memmove)(a)  # read\n"
+    ),
+    "a prototype of a record's function": (
+        "import ctypes_bindings\n\n\ndef f(a):\n    return type(ctypes_bindings.kernel32().CloseHandle)(a)  # read\n"
+    ),
+    "a prototype of a bound record's function": (
+        "import ctypes_bindings\n\n\ndef f(a):\n    k = ctypes_bindings.kernel32()\n"
+        "    return type(k.CloseHandle)(a)  # read\n"
+    ),
+    "a prototype of an imported function": (
+        "from ctypes import memmove\n\n\ndef f(a):\n    return type(memmove)(a)  # read\n"
+    ),
+    "a ctypes value's class": "def f():\n    return ctypes.c_int(0).__class__ * 3  # read\n",
+    "a ctypes function's class by a literal getattr": (
+        "def f(a):\n    return getattr(ctypes.memmove, '__class__')(a)  # read\n"
+    ),
+    "an array by builtins.getattr of __rmul__": (
+        "import builtins\n\n\ndef f():\n    return builtins.getattr(ctypes.c_int, '__rmul__')(3)  # read\n"
+    ),
+    "an array by __mul__": "def f():\n    return ctypes.c_int.__mul__(3)  # read\n",
+    "an array by __rmul__": "def f():\n    return ctypes.c_int.__rmul__(3)  # read\n",
+    "an array maker bound": "def f():\n    make = ctypes.c_int.__mul__  # read\n    return make(3)\n",
+    "an array by a literal getattr of __mul__": "def f():\n    return getattr(ctypes.c_int, '__mul__')(3)  # read\n",
+    "an array by operator.mul": "import operator\n\n\ndef f():\n    return operator.mul(ctypes.c_int, 3)  # read\n",
+    "an array by operator.imul imported": (
+        "from operator import imul\n\n\ndef f():\n    return imul(3, ctypes.c_int)  # read\n"
+    ),
+    "an array by operator.__mul__": (
+        "import operator\n\n\ndef f():\n    kind = ctypes.c_int\n    return operator.__mul__(kind, 3)  # read\n"
+    ),
     "an argtypes assigned": "def f(t):\n    t.argtypes = []  # read\n",
     "a restype assigned": "def f(t):\n    t.restype = None  # read\n",
     "an errcheck assigned in a chain": "def f(t, u):\n    t.errcheck = u.errcheck = None  # read\n",
@@ -9479,6 +9524,16 @@ CTYPES_OWNER_ONLY_ROWS = {
     "an array of a type ctypes_bindings makes": (
         "import ctypes_bindings\n\n\ndef f():\n    return ctypes_bindings.process_id_list(1) * 2  # read\n"
     ),
+    "a plain value's type": "def f(t):\n    return type(t), type(len(t)), t.__class__\n",
+    "a class made by type": "def f():\n    return type('S', (object,), {})\n",
+    "a class made by type from a ctypes type and named after it, as a class statement may": (
+        "def f():\n    return type(ctypes.c_int.__name__, (ctypes.c_int,), {})\n"
+    ),
+    "a ctypes number's own product": (
+        "import operator\n\n\ndef f(t, n):\n    return operator.mul(ctypes.sizeof(t), n)\n"
+    ),
+    "a ctypes value's number's __mul__": "def f(n):\n    return ctypes.c_int(3).value.__mul__(n)\n",
+    "a plain __mul__": "def f(t):\n    return t.__mul__(2), (2).__rmul__(t)\n",
     "a size times a count": "def f(t, n):\n    return ctypes.sizeof(t) * n\n",
     "a handle's value times a count": "def f(n):\n    return ctypes.c_void_p(1).value * n\n",
     "a declaration and a layout read": "def f(t):\n    return t.restype, t.argtypes, t._fields_\n",

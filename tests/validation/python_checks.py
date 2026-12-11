@@ -7107,10 +7107,23 @@ CTYPES_OWNER_ONLY = frozenset(
         "ctypes.FormatError",
         "ctypes.WinError",
         "ctypes.GetLastError",
-        # ctypes's own ways to load a library or make a foreign function's type, beside its public loaders.
+        # ctypes's own ways to load a library or make a foreign function's type, beside its public loaders, the flags
+        # a prototype is made with, and the caches POINTER and the prototypes answer from, a write to which redirects
+        # them for the whole process.
         "ctypes._dlopen",
         "ctypes._CFuncPtr",
         "ctypes.LibraryLoader",
+        "ctypes._FUNCFLAG_CDECL",
+        "ctypes._FUNCFLAG_PYTHONAPI",
+        "ctypes._FUNCFLAG_USE_ERRNO",
+        "ctypes._FUNCFLAG_USE_LASTERROR",
+        "ctypes._FUNCFLAG_STDCALL",
+        "ctypes._pointer_type_cache",
+        "ctypes._pointer_type_cache_fallback",
+        "ctypes._PointerTypeCache",
+        "ctypes._c_functype_cache",
+        "ctypes._win_functype_cache",
+        "ctypes._reset_cache",
     }
 )
 # The structures ctypes.wintypes lays out, and the pointers to them it defines, each referred to as
@@ -7457,8 +7470,17 @@ def indirection_problems(root: Path, files: list[Path]) -> list[str]:
 # both pointer widths. Each is refused as a form, on any receiver, and never followed: an attribute stored to or
 # deleted, or named as a literal to setattr, delattr, __setattr__, or __delattr__; for a layout name, also a name a
 # class body or any scope stores to or deletes, a dict display's literal key, and a keyword argument's name, the ways
-# a call that makes a class is given one; and a `*` whose operand may be a ctypes type.
+# a call that makes a class is given one; and a `*` whose operand may be a ctypes type. The other ways to build an array
+# type or a foreign function's type are refused too: `__mul__` or `__rmul__` read on a ctypes type, `operator.mul` or
+# `imul` given one, and `type()` or `__class__` taken of anything read from ctypes, _ctypes, or ctypes_bindings, as
+# `type(ctypes.memmove)(address)` makes a foreign function at any address. `__pointer_type__`, the type POINTER gives
+# for a class from Python 3.14, is a setting of its own.
 FOREIGN_SETTINGS = frozenset({"argtypes", "restype", "errcheck"})
+POINTER_SETTINGS = frozenset({"__pointer_type__"})
+ARRAY_METHODS = frozenset({"__mul__", "__rmul__", "__imul__"})
+ARRAY_OPERATORS = frozenset({"operator.mul", "operator.imul", "operator.__mul__", "operator.__imul__"})
+TYPE_OF = frozenset({"type", "builtins.type"})
+CLASS_READS = frozenset({"__class__"})
 LAYOUT_NAMES = frozenset({"_fields_", "_pack_", "_align_", "_layout_", "_anonymous_", "_swappedbytes_"})
 ATTRIBUTE_SETTERS = frozenset({"setattr", "delattr", "__setattr__", "__delattr__"})
 # An operand of `*` that may be a ctypes type: anything ctypes, _ctypes, or ctypes_bindings holds, or a call of POINTER
@@ -7502,6 +7524,46 @@ def _ctypes_type(node: ast.expr, resolver: CallableResolver, aliases: dict[str, 
     return False
 
 
+def _ctypes_value(
+    node: ast.expr, resolver: CallableResolver, aliases: dict[str, str], seen: set[int] | None = None
+) -> bool:
+    """Whether a value may be read from ctypes, _ctypes, or ctypes_bindings: a name under one, or an attribute, call,
+    or subscript whose innermost value is one, through every binding of a name (bound_values)."""
+    seen = set() if seen is None else seen
+    for value in bound_values(node, resolver):
+        current: ast.expr = value
+        while id(current) not in seen:
+            seen.add(id(current))
+            if _reference(current, resolver, aliases).startswith(CTYPES_TYPE_SOURCES):
+                return True
+            if isinstance(current, ast.Call):
+                current = current.func
+            elif isinstance(current, ast.Attribute | ast.Subscript):
+                current = current.value
+            else:
+                # A name inside a chain stands for each value bound to it, as the chain's own value does.
+                if (
+                    current is not value
+                    and isinstance(current, ast.Name)
+                    and _ctypes_value(current, resolver, aliases, seen)
+                ):
+                    return True
+                break
+    return False
+
+
+def _member_read(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> tuple[str, ast.expr] | None:
+    """The member a node reads and its receiver: an attribute read, or a getattr of a literal name, either spelling of
+    the NAME_LOOKUPS getattr."""
+    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+        return node.attr, node.value
+    if isinstance(node, ast.Call) and (name := _literal_lookup(node)):
+        callee = _reference(node.func, resolver, aliases)
+        if callee in NAME_LOOKUPS and callee.rpartition(".")[2] == "getattr":
+            return name, node.args[0]
+    return None
+
+
 def _augmented_operands(target: ast.expr, resolver: CallableResolver) -> list[ast.expr]:
     """What an augmented assignment's target may hold before it: every value its scope binds the name to by an
     assignment; any other target stands for itself."""
@@ -7519,6 +7581,20 @@ def _ctypes_owner_form(node: ast.AST, resolver: CallableResolver, aliases: dict[
             return f"sets {name}, a ctypes structure's layout,"
         if attribute and name in FOREIGN_SETTINGS:
             return f"sets {name}, a ctypes foreign function's declaration,"
+        if attribute and name in POINTER_SETTINGS:
+            return f"sets {name}, the type ctypes.POINTER gives,"
+    if isinstance(node, ast.Call):
+        callee = _reference(node.func, resolver, aliases)
+        if callee in TYPE_OF and len(node.args) == 1 and _ctypes_value(node.args[0], resolver, aliases):
+            return "takes the type of a ctypes value, which makes a foreign function or an array of its own,"
+        if callee in ARRAY_OPERATORS and any(_ctypes_type(operand, resolver, aliases) for operand in node.args):
+            return f"builds a ctypes array type with {callee}"
+    if member := _member_read(node, resolver, aliases):
+        name, receiver = member
+        if name in CLASS_READS and _ctypes_value(receiver, resolver, aliases):
+            return "takes the type of a ctypes value, which makes a foreign function or an array of its own,"
+        if name in ARRAY_METHODS and _ctypes_type(receiver, resolver, aliases):
+            return f"builds a ctypes array type with {name}"
     operands: tuple[ast.expr, ...] = ()
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
         operands = (node.left, node.right)

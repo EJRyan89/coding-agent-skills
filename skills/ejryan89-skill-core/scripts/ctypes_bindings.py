@@ -424,6 +424,9 @@ def _failure(call: str, error: int) -> OSError:
 
 
 def errno_after(call: ErrnoCall) -> int:
-    """The errno the calling thread's last call, `call`, set."""
+    """The errno the calling thread's last call, `call`, set; raises OSError off macOS, the one platform whose C library
+    `libc()` declares a function of."""
     _convention(call, ERRNO)
+    if sys.platform != "darwin":
+        raise OSError("errno is read only on macOS, after a function libc() declares")
     return ctypes.get_errno()
