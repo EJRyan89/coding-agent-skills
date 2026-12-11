@@ -25,7 +25,7 @@ line.
 
 Exit status:
   0  the command printed its facts
-  1  a STOP, UNREADABLE, or NOT_A_CHECK line, or a last line FAILED <reason>
+  1  a line starting STOP, UNREADABLE, or NOT_A_CHECK, each followed by a space, or a last line FAILED <reason>
   2  a usage error
 
 Plugins: a Claude Code plugin's root holds its manifest, its skills under skills/, its agents under agents/, and the
@@ -292,7 +292,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import dropwhile, pairwise
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, NamedTuple, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -917,6 +917,8 @@ SETTING_KEYS = {
     "reviewer_effort": "effort",
     "reviewer_model": "model",
 }
+# The setting keys an agent definition's or a reference's frontmatter sets, which read_agent reads too.
+FRONTMATTER_SETTINGS = ("model", "effort")
 MODEL_VALUE = re.compile(r"(?i)haiku|sonnet|opus|fable|claude-[\w.-]+")
 EFFORT_LEVELS = frozenset({"minimal", "low", "medium", "high", "xhigh", "max"})
 # A string key and its string value as a JSON file writes them, at every place one starts, overlapping places included,
@@ -5801,6 +5803,21 @@ class AgentDefinition:
     hooks: list[tuple[Hook, str]]
 
 
+@dataclass(frozen=True)
+class UnreadableAgent:
+    """An agent definition the audit cannot read: why, as AGENT_UNREADABLE prints it, which is its text, and the
+    frontmatter reader's refusal of each of FRONTMATTER_SETTINGS the block writes more than once, which setting_lines
+    prints as PINNED_UNREADABLE."""
+
+    path: Path
+    reason: str
+    repeated: tuple[str, ...] = ()
+
+    @override
+    def __str__(self) -> str:
+        return self.reason
+
+
 def unquoted(value: str) -> str:
     value = value.strip()
     return value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'" else value
@@ -5858,17 +5875,31 @@ def hook_field(hook: Hook, key: str, value: str) -> bool:
     return False
 
 
-def read_agent(path: Path, name: str | None = None) -> AgentDefinition | str:
-    """An agent definition, under the name a skill names it by, or why it cannot be read."""
+def frontmatter_setting(document: frontmatter.Frontmatter, key: str) -> tuple[str | None, str | None]:
+    """The value of a setting key the frontmatter writes, then None; or None, then the reader's refusal, when the block
+    writes the key more than once; or None twice when the key is absent or the reader refuses its value otherwise."""
+    try:
+        return document.string(key), None
+    except frontmatter.FrontmatterError as exc:
+        return None, str(exc) if document.repeats(key) else None
+
+
+def read_agent(path: Path, name: str | None = None) -> AgentDefinition | UnreadableAgent:
+    """An agent definition, under the name a skill names it by, or why it cannot be read, read once: a definition
+    whose frontmatter the reader takes but one of whose values it refuses also names each setting key it repeats."""
     try:
         document = frontmatter.read(path)
+    except (OSError, UnicodeError, frontmatter.FrontmatterError) as exc:
+        return UnreadableAgent(path, str(exc))
+    try:
         tools_value = document.value("tools")
         model = document.string("model")
         effort = document.string("effort")
         omits = (document.string("omitClaudeMd") or "").strip().casefold() == "true"
         hook_lines = document.lines("hooks") or []
-    except (OSError, UnicodeError, frontmatter.FrontmatterError) as exc:
-        return str(exc)
+    except frontmatter.FrontmatterError as exc:
+        settings = (frontmatter_setting(document, key)[1] for key in FRONTMATTER_SETTINGS)
+        return UnreadableAgent(path, str(exc), tuple(refusal for refusal in settings if refusal is not None))
     listed = tools_value if isinstance(tools_value, list) else re.split(r"[,\s]+", tools_value or "")
     tools = ",".join(name.strip() for name in listed if name.strip()) or "all"
     model = (model or "none").strip()
@@ -6143,14 +6174,27 @@ def setting_kind(key: str, value: object) -> str | None:
     return kind if value.strip().casefold() in EFFORT_LEVELS else None
 
 
-def json_settings(path: Path, text: str) -> list[tuple[str, Path, int, str]]:
+class SettingsRead(NamedTuple):
+    """What one file sets for a subagent: each pin, as (kind, file, line, value), and each refusal of a setting the
+    audit cannot read because a key repeats, as (file, reason), which PINNED_UNREADABLE prints beside the pins."""
+
+    pins: list[tuple[str, Path, int, str]]
+    refusals: list[tuple[Path, str]]
+
+
+def json_settings(path: Path, text: str) -> SettingsRead:
     """Each model or effort a JSON data file sets, such as a manifest's per-role model or a configured effort, at the
-    line the file writes it: a setting written for several roles is one setting for each, at each one's line."""
+    line the file writes it: a setting written for several roles is one setting for each, at each one's line. A file
+    one of whose objects repeats a key, a setting key or not, sets nothing readable, and json_reader's refusal naming
+    the key is its refusal; a file the reader refuses for anything else, or that is not JSON, such as a template, sets
+    nothing and is not remarked on."""
     try:
         data = json_reader.loads(text)
-    # ValueError covers a decode error, UnicodeError, an over-long integer, and nesting json_reader refuses
+    except json_reader.JsonRefused as exc:
+        return SettingsRead([], [(path, str(exc))] if exc.repeated_key is not None else [])
+    # ValueError covers a decode error, UnicodeError, and every other refusal json_reader makes
     except ValueError:
-        return []
+        return SettingsRead([], [])
     found: list[tuple[str, Path, int, str]] = []
     # Every place each key and value pair is written, in the file's order, and where each line starts, counted at LF
     # alone, read once.
@@ -6173,26 +6217,32 @@ def json_settings(path: Path, text: str) -> list[tuple[str, Path, int, str]]:
                 found.append((kind, path, line_index(starts, where) + 1 if where is not None else 1, value))
             elif isinstance(value, dict | list):
                 stack.append(value)
-    return sorted(found, key=lambda item: item[2])
+    return SettingsRead(sorted(found, key=lambda item: item[2]), [])
 
 
-def python_settings(path: Path, text: str) -> list[tuple[str, Path, int, str]]:
-    """Each model or effort a script sets as a literal: a dict entry or a keyword argument named for one."""
+def python_settings(path: Path, text: str) -> SettingsRead:
+    """Each model or effort a script sets as a literal: a dict entry or a keyword argument named for one. A dict
+    literal that writes a key SETTING_KEYS names more than once keeps every entry's pin, though Python keeps the last,
+    and adds a refusal naming the dict's line and the key; a script that does not parse sets nothing."""
     try:
         tree = python_reader.parse(text)
     except python_reader.CONTENT_ERRORS:
-        return []
+        return SettingsRead([], [])
     pairs: list[tuple[str, ast.expr, int]] = []
+    repeats: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict):
-            pairs += [
+            entries = [
                 (key.value, value, key.lineno)
                 for key, value in zip(node.keys, node.values, strict=True)
                 if isinstance(key, ast.Constant) and isinstance(key.value, str)
             ]
+            pairs += entries
+            counts = Counter(key for key, _, _ in entries if key in SETTING_KEYS)
+            repeats += [(node.lineno, key) for key, count in counts.items() if count > 1]
         elif isinstance(node, ast.keyword) and node.arg is not None:
             pairs.append((node.arg, node.value, node.value.lineno))
-    return sorted(
+    pins = sorted(
         (
             (kind, path, line, value.value)
             for key, value, line in pairs
@@ -6201,6 +6251,9 @@ def python_settings(path: Path, text: str) -> list[tuple[str, Path, int, str]]:
             and (kind := setting_kind(key, value.value)) is not None
         ),
         key=lambda item: item[2],
+    )
+    return SettingsRead(
+        pins, [(path, f"the dict at line {line} repeats the key {key!r}") for line, key in sorted(repeats)]
     )
 
 
@@ -6217,11 +6270,12 @@ def dependency_folders(folder: Path, markdown: list[tuple[Path, list[str]]]) -> 
     ]
 
 
-def data_settings(folders: list[Path]) -> list[tuple[str, Path, int, str]]:
+def data_settings(folders: list[Path]) -> SettingsRead:
     """The models and efforts the skill's and its dependencies' files set for a subagent: a reference's frontmatter, as
-    a reviewer profile's, a JSON data file, or a script's literal. A doc file that is not UTF-8 text fails, as the
-    skill loads it; a helper or data file that is not sets nothing, since it is measured rather than loaded."""
-    found: list[tuple[str, Path, int, str]] = []
+    a reviewer profile's, a JSON data file, or a script's literal, with each refusal of a repeated key. A doc file that
+    is not UTF-8 text fails, as the skill loads it; a helper or data file that is not sets nothing, since it is measured
+    rather than loaded."""
+    found = SettingsRead([], [])
     for folder in folders:
         reader = TreeReader(folder)
         for path in folder_files(folder):
@@ -6233,42 +6287,50 @@ def data_settings(folders: list[Path]) -> list[tuple[str, Path, int, str]]:
             if text is None:
                 continue
             if kind == "doc":
-                found += markdown_settings(path, text)
+                read = markdown_settings(path, text)
             elif path.suffix.casefold() == ".json":
-                found += json_settings(path, text)
+                read = json_settings(path, text)
             elif path.suffix.casefold() == ".py":
-                found += python_settings(path, text)
+                read = python_settings(path, text)
+            else:
+                continue
+            found.pins.extend(read.pins)
+            found.refusals.extend(read.refusals)
     return found
 
 
-def markdown_settings(path: Path, text: str) -> list[tuple[str, Path, int, str]]:
+def markdown_settings(path: Path, text: str) -> SettingsRead:
     """The model and effort a Markdown file's frontmatter sets, such as a reviewer profile's, each at the line the
     frontmatter reader reads its key from: the frontmatter line its KEY pattern reads that key on, blanks before the
-    colon included, never a body line."""
+    colon included, never a body line. Each key is read on its own: one the block writes twice is no pin but the
+    reader's refusal, and one whose value the reader refuses otherwise sets nothing, and neither keeps the other key's
+    pin from being read; a block the reader refuses whole sets nothing."""
     try:
         found = frontmatter.split(text_lines(text))
         block = found[0] if found else []
         document = frontmatter.Frontmatter(block)
-        values = {key: document.string(key) for key in ("model", "effort") if key in document}
     except frontmatter.FrontmatterError:
-        return []
-    # The reader refuses a key read twice, so each key read is on one line of the block, which the opening `---` is
-    # line 1 before.
+        return SettingsRead([], [])
+    # Each key read as a pin is on one line of the block, since a key written twice is a refusal instead; the opening
+    # `---` is line 1, before the block. text_lines keeps no line break, so a line is matched as it is.
     numbers = {
         match.group(1): index + 2
         for index, line in enumerate(block)
-        if (match := frontmatter.KEY.match(line.rstrip("\r"))) is not None
+        if (match := frontmatter.KEY.match(line)) is not None
     }
-    settings = []
-    for key, value in values.items():
-        number = numbers[key]
-        if (kind := setting_kind(key, value)) is not None and value is not None:
-            settings.append((kind, path, number, value))
-    return settings
+    read = SettingsRead([], [])
+    for key in FRONTMATTER_SETTINGS:
+        value, refusal = frontmatter_setting(document, key)
+        if refusal is not None:
+            read.refusals.append((path, refusal))
+        elif value is not None and (kind := setting_kind(key, value)) is not None:
+            read.pins.append((kind, path, numbers[key], value))
+    return read
 
 
 def setting_lines(folder: Path) -> list[str]:
-    """Where each model and effort a subagent of the skill starts on comes from, and each literal one it pins."""
+    """Where each model and effort a subagent of the skill starts on comes from, each literal one it pins, and, beside
+    those pins and never in place of one, each file whose setting the audit cannot read because a key repeats."""
     markdown = skill_markdown(folder)
     stated = stated_settings(markdown)
     output = [
@@ -6278,15 +6340,22 @@ def setting_lines(folder: Path) -> list[str]:
         for kind, path, line, value, _ in stated
     ]
     pinned = [(kind, path, line, value) for kind, path, line, value, literal in stated if literal]
+    unread: list[tuple[Path, str]] = []
     for _, _, _, definition in started_agents(folder, markdown):
+        # A readable definition repeats neither setting key, since read_agent reads both, so it has pins alone.
         if isinstance(definition, AgentDefinition):
-            pinned += markdown_settings(definition.path, required_text(definition.path, outside_bytes))
-    pinned += data_settings([folder, *dependency_folders(folder, markdown)])
+            pinned += markdown_settings(definition.path, required_text(definition.path, outside_bytes)).pins
+        elif isinstance(definition, UnreadableAgent):
+            unread += [(definition.path, refusal) for refusal in definition.repeated]
+    data = data_settings([folder, *dependency_folders(folder, markdown)])
+    pinned += data.pins
+    unread += data.refusals
     output += [
         f"PINNED_SUBAGENT {posix(path)} {line} {kind} {value}"
         for kind, path, line, value in dict.fromkeys(pinned)
         if value.strip().casefold() != "inherit"
     ]
+    output += [f"PINNED_UNREADABLE {posix(path)} {reason}" for path, reason in dict.fromkeys(unread)]
     return output
 
 
