@@ -35,6 +35,7 @@ LOADED = sorted(
                 "bounded_process",
                 "closing_references",
                 "console",
+                "ctypes_bindings",
                 "device_names",
                 "executable_locator",
                 "file_presence",
