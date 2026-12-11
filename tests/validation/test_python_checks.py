@@ -6461,6 +6461,20 @@ def test_ctypes_policy_reads_each_form_resolved_call_follows(body: str) -> None:
             id="declared both ways passes",
         ),
         pytest.param(
+            "def f(holder):\n    lib = ctypes.WinDLL('k')\n    setattr(holder, 'probe', lib.Probe)  # read\n",
+            id="stored by setattr",
+        ),
+        pytest.param(
+            "def f(holder):\n    lib = ctypes.WinDLL('k')\n    return getattr(holder, 'probe', lib.Probe)  # read\n",
+            id="a getattr's default",
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    if hasattr(lib.Probe, 'errcheck'):\n"
+            "        delattr(lib.Probe, 'errcheck')\n    setattr(lib.Probe, 'errcheck', None)\n"
+            "    return getattr(lib.Probe, 'restype')\n",
+            id="a member looked up on a foreign function passes",
+        ),
+        pytest.param(
             "def f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe.restype, lib.Probe.argtypes\n",
             id="a declaration read passes",
         ),
