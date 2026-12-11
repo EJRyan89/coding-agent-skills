@@ -9600,6 +9600,16 @@ CTYPES_OWNER_ONLY_ROWS = {
     "a declaration deleted by delattr mapped": (
         "def f(fn):\n    return list(map(delattr, [fn], ['errcheck']))  # read\n"
     ),
+    "math.prod over a dict comprehension's keys": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return math.prod({k: 1 for k in [ctypes.c_int]})  # read\n"
+    ),
+    "math.prod over a dict comprehension's key expression": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(n):\n"
+        "    return math.prod({ctypes.c_int: 1 for _ in range(n)})  # read\n"
+    ),
     "an array by __mul__": "def f():\n    return ctypes.c_int.__mul__(3)  # read\n",
     "an array by __rmul__": "def f():\n    return ctypes.c_int.__rmul__(3)  # read\n",
     "an array maker bound": "def f():\n    make = ctypes.c_int.__mul__  # read\n    return make(3)\n",

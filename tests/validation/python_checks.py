@@ -7567,7 +7567,8 @@ def _ctypes_value(
 def _alternatives(nodes: list[ast.expr], resolver: CallableResolver, *, items: bool) -> list[ast.expr]:
     """Each expression `nodes` may stand for: itself, each value a name's bindings give it (bound_values), and each
     value a conditional or a boolean operation may take; with `items`, also what a starred value, a display, a dict's
-    keys and values, or a comprehension's element and iterables hold, each followed the same way."""
+    keys and values, or a comprehension's element (a dict comprehension's key and value) and iterables hold, each
+    followed the same way."""
     found: list[ast.expr] = []
     pending = list(nodes)
     seen: set[int] = set()
@@ -7592,6 +7593,8 @@ def _alternatives(nodes: list[ast.expr], resolver: CallableResolver, *, items: b
             pending += [key for key in node.keys if key is not None] + node.values
         elif isinstance(node, ast.GeneratorExp | ast.ListComp | ast.SetComp):
             pending += [node.elt, *(generator.iter for generator in node.generators)]
+        elif isinstance(node, ast.DictComp):
+            pending += [node.key, node.value, *(generator.iter for generator in node.generators)]
     return found
 
 
