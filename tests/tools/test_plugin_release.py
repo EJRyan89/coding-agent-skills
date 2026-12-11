@@ -313,6 +313,58 @@ def test_check_of_a_marketplace_listing_no_plugin_fails_with_its_reason(checkout
     assert (code, lines) == (1, ["FAILED .claude-plugin/marketplace.json lists no plugin, so there is no pin to check"])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@pytest.mark.parametrize("command", ["build", "check"])
+@pytest.mark.parametrize("place", ["marketplace", "folder"])
+def test_a_link_at_the_marketplace_or_its_folder_is_refused_before_anything_is_read_through_it_or_pinned(
+    checkout: Path, tmp_path: Path, command: str, place: str
+) -> None:
+    # Pins read from an outside file would be written back as the checkout's marketplace, and judged by check.
+    folder = checkout / ".claude-plugin"
+    outside = tmp_path / "outside"
+    folder.rename(outside)
+    if place == "folder":
+        linked = folder
+        folder.symlink_to(outside, target_is_directory=True)
+    else:
+        folder.mkdir()
+        linked = folder / "marketplace.json"
+        linked.symlink_to(outside / "marketplace.json")
+    before = (outside / "marketplace.json").read_bytes()
+    assets = tmp_path / "assets"
+    arguments = ["build", "v1.2.3", "--root", str(checkout), "--output", str(assets)]
+    code, lines = run(arguments if command == "build" else ["check", "--root", str(checkout)])
+    assert (code, lines) == (1, [f"FAILED {linked} is a link, which the build never reads through"])
+    assert (outside / "marketplace.json").read_bytes() == before
+    assert linked.is_symlink()
+    assert not assets.exists()
+
+
+@pytest.mark.parametrize("command", ["build", "check"])
+@pytest.mark.parametrize("document", ["[]", '{"plugins": {}}', '{"plugins": [1]}'])
+def test_a_marketplace_listing_no_plugins_as_objects_is_refused_before_anything_is_written(
+    checkout: Path, tmp_path: Path, command: str, document: str
+) -> None:
+    # Not an object, a `plugins` that is no list, and an entry that is no object are each the same refusal.
+    write(checkout, ".claude-plugin/marketplace.json", document)
+    before = (checkout / ".claude-plugin" / "marketplace.json").read_bytes()
+    assets = tmp_path / "assets"
+    arguments = ["build", "v1.2.3", "--root", str(checkout), "--output", str(assets)]
+    code, lines = run(arguments if command == "build" else ["check", "--root", str(checkout)])
+    assert (code, lines) == (1, ["FAILED .claude-plugin/marketplace.json lists no plugins as objects"])
+    assert (checkout / ".claude-plugin" / "marketplace.json").read_bytes() == before
+    assert not assets.exists()
+
+
+@pytest.mark.parametrize("command", ["build", "check"])
+def test_a_missing_marketplace_is_refused_naming_it_missing(checkout: Path, tmp_path: Path, command: str) -> None:
+    (checkout / ".claude-plugin" / "marketplace.json").unlink()
+    arguments = ["build", "v1.2.3", "--root", str(checkout), "--output", str(tmp_path / "assets")]
+    code, lines = run(arguments if command == "build" else ["check", "--root", str(checkout)])
+    assert (code, lines) == (1, ["FAILED .claude-plugin/marketplace.json cannot be read: it is missing"])
+    assert not (tmp_path / "assets").exists()
+
+
 def test_each_usage_form_in_the_docstring_parses(checkout: Path, tmp_path: Path) -> None:
     forms = re.findall(r"^  python tools/plugin_release\.py (.+)$", plugin_release.__doc__ or "", re.MULTILINE)
     assert [form.split(" ", 1)[0] for form in forms] == ["build", "check"]

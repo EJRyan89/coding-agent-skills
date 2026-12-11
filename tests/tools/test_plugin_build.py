@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import zipfile
 from collections.abc import Mapping
 from contextlib import redirect_stdout
@@ -822,6 +823,40 @@ def test_an_agents_hooks_are_read_where_yaml_ends_a_line_and_each_kept_line_keep
     assert hooks == {"Stop": [{"hooks": [{"type": "command", "command": "echo two"}]}]}
 
 
+@pytest.mark.parametrize("key", ["hooks :", "hooks\t:", "hooks  \t:"])
+def test_an_agents_hooks_key_written_with_blanks_before_its_colon_is_read_from_the_line_the_frontmatter_reader_reads(
+    key: str,
+) -> None:
+    # The frontmatter reader takes the key with blanks or tabs before its colon, so the hooks move from that line,
+    # never a body line that starts with `hooks:`, and never a bare StopIteration.
+    text = (
+        f"---\nname: a\ndescription: d\n{key}\n  Stop:\n    - hooks:\n        - type: command\n"
+        "          command: echo two\nmodel: inherit\n---\n\nhooks: are not frontmatter here.\n"
+    )
+    definition, hooks = plugin_agents.plugin_agent(text)
+    assert definition == "---\nname: a\ndescription: d\nmodel: inherit\n---\n\nhooks: are not frontmatter here.\n"
+    assert hooks == {"Stop": [{"hooks": [{"type": "command", "command": "echo two"}]}]}
+
+
+@pytest.mark.parametrize(
+    "key", ["hooks : none", "hooks :\t# a comment", "hooks:", "hooks : none\n  Stop:\n    - matcher: Read"]
+)
+def test_an_agents_hooks_key_with_an_inline_value_or_no_block_below_it_is_refused_by_name(key: str) -> None:
+    text = f"---\nname: a\n{key}\nmodel: inherit\n---\n\nBody.\n"
+    with pytest.raises(plugin_agents.AgentError) as raised:
+        plugin_agents.plugin_agent(text)
+    assert str(raised.value) == "hooks: not a block mapping of event names"
+
+
+@pytest.mark.parametrize("second", ["hooks:", "hooks :"])
+def test_an_agents_hooks_key_written_twice_is_refused_rather_than_one_block_left_behind(second: str) -> None:
+    block = "\n  Stop:\n    - hooks:\n        - type: command\n          command: echo two\n"
+    text = f"---\nname: a\nhooks:{block}{second}{block}---\n\nBody.\n"
+    with pytest.raises(plugin_agents.AgentError) as raised:
+        plugin_agents.plugin_agent(text)
+    assert str(raised.value) == "hooks: written more than once, so no one block of event names can be moved"
+
+
 def test_frontmatter_closed_after_a_lone_cr_takes_the_frontmatter_words() -> None:
     content = b'---\rname: x\rdescription: Sweeps {{REPOS_ROOT}}.\r---\r\rRun "{{REPOS_ROOT}}".\r'
     assert plugin_build.render("skills/x/SKILL.md", content, ["REPOS_ROOT"]) == (
@@ -863,6 +898,89 @@ def test_a_readme_that_is_a_folder_or_cannot_be_examined_fails_the_build_never_b
     assert lines[0].startswith(f"FAILED {readme} cannot be read: ")
     assert ("Access is denied" if place == "unexamined" else "not a file") in lines[0]
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+@pytest.mark.parametrize(
+    "place", ["README.md", "marketplace.json", "README.md to nothing", "folder", "folder holding a manifest"]
+)
+def test_a_link_at_the_plugin_folder_its_readme_or_its_marketplace_fails_the_build_never_read_through(
+    source: Source, tmp_path: Path, place: str
+) -> None:
+    # A link a branch commits there would put a file from outside the checkout into every plugin built from it.
+    source.skill("alpha")
+    folder = source.root / ".claude-plugin"
+    (folder / "README.md").write_bytes(b"# Fixture\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if place.startswith("folder"):
+        linked = folder
+        if place.endswith("manifest"):
+            # Judged before the manifest's presence, which would follow the link to it.
+            (folder / "plugin.json").write_text("{}", encoding="utf-8")
+        folder.rename(outside / "plugin-folder")
+        folder.symlink_to(outside / "plugin-folder", target_is_directory=True)
+    else:
+        linked = folder / place.split(" ")[0]
+        (outside / linked.name).write_bytes(linked.read_bytes().replace(b"Fixture", b"Outside marker"))
+        linked.unlink()
+        linked.symlink_to(outside / ("nowhere" if place.endswith("nothing") else linked.name))
+    code, lines = run(["--source", str(source.root), "--output", str(tmp_path / "out")])
+    assert (code, lines) == (1, [f"FAILED {linked} is a link, which the build never reads through"])
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFO")
+def test_a_marketplace_that_is_a_fifo_is_refused_never_opened(source: Source) -> None:
+    source.skill("alpha")
+    marketplace = source.root / ".claude-plugin" / "marketplace.json"
+    content = marketplace.read_bytes()
+    marketplace.unlink()
+    os.mkfifo(marketplace)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+
+    # A writer feeds the FIFO to whatever opens it, so a build that read it would read the marketplace and pass, not
+    # block; the reader opened after the build lets the writer finish when the build never opened it.
+    def feed() -> None:
+        with contextlib.suppress(OSError):
+            descriptor = os.open(marketplace, os.O_WRONLY)
+            try:
+                os.write(descriptor, content)
+            finally:
+                os.close(descriptor)
+
+    writer = threading.Thread(target=feed, daemon=True)
+    writer.start()
+    try:
+        with pytest.raises(plugin_build.BuildError) as raised:
+            plugin_build.load_catalogue(source.root)
+    finally:
+        flags = os.O_RDONLY | os.O_NONBLOCK  # type: ignore[attr-defined, unused-ignore]  # POSIX only, as os.mkfifo
+        reader = os.open(marketplace, flags)
+        writer.join()
+        os.close(reader)
+    assert str(raised.value) == f"{marketplace} cannot be read: [Errno {errno.EINVAL}] not a file: {str(marketplace)!r}"
+
+
+@pytest.mark.parametrize("place", ["folder", "missing", "unexamined"])
+def test_a_marketplace_that_is_a_folder_missing_or_cannot_be_examined_is_refused_by_name(
+    source: Source, place: str
+) -> None:
+    marketplace = source.root / ".claude-plugin" / "marketplace.json"
+    if place != "unexamined":
+        marketplace.unlink()
+    if place == "folder":
+        marketplace.mkdir()
+    expected = {
+        "folder": f"[Errno {errno.EISDIR}] not a file: {str(marketplace)!r}",
+        "missing": "it is missing",
+        "unexamined": f"[Errno {errno.EACCES}] Access is denied: {str(marketplace)!r}",
+    }[place]
+    with (
+        stat_denied(marketplace) if place == "unexamined" else contextlib.nullcontext(),
+        pytest.raises(plugin_build.BuildError) as raised,
+    ):
+        plugin_build.load_catalogue(source.root)
+    assert str(raised.value) == f"{marketplace} cannot be read: {expected}"
 
 
 def test_audit_skill_locates_each_skill_a_built_plugin_carries_and_measures_its_hooks(

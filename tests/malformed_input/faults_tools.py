@@ -245,7 +245,6 @@ DRIVERS: list[Driver] = [
         "",
         ("--source", "{checkout}", "--output", "{work}/plugins"),
         inputs=("{checkout}/source.json", "{checkout}/.claude-plugin/marketplace.json"),
-        not_run={f"{STAT_RAISES} {{checkout}}/.claude-plugin/marketplace.json": OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(
@@ -271,7 +270,6 @@ DRIVERS: list[Driver] = [
         ("check", "--root", "{checkout}"),
         prepare=tagged_checkout,
         inputs=("{checkout}/.claude-plugin/marketplace.json",),
-        not_run={STAT_RAISES: OPENED_ONLY},
         git=True,
         from_checkout=True,
     ),

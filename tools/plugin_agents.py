@@ -1,6 +1,9 @@
 """An agent's definition as a Claude Code plugin carries it: the frontmatter without its hooks, and those hooks as
 entries of the plugin's hooks file.
 
+The `hooks` key is found on the line the frontmatter reader reads it from, a blank before its colon included, and a
+`hooks` key written twice is refused, since moving one block would leave the other in the definition unread.
+
 A plugin agent's own `hooks` are ignored, so a plugin runs them from `hooks/hooks.json`, for every matching tool call of
 every session; a hook an agent declares must therefore hold to its own agent itself, as the code-review reviewer guard
 does from the `agent_type` of each call. The hooks are read from the subset of YAML they are written in, block
@@ -146,14 +149,25 @@ def plugin_agent(text: str) -> tuple[str, dict[str, Node]]:
     # Lines end where YAML ends one, at CR, LF, and CRLF, and each kept line keeps the break it was written with.
     lines, breaks = lines_and_breaks(text)
     found = frontmatter.split(lines)
-    if found is None or HOOKS_KEY not in frontmatter.Frontmatter(found[0]):
+    if found is None:
         return text, {}
     head, _ = found
-    start = next(index for index, line in enumerate(head) if line.startswith(f"{HOOKS_KEY}:"))
+    document = frontmatter.Frontmatter(head)
+    if HOOKS_KEY not in document:
+        return text, {}
+    if document.repeats(HOOKS_KEY):
+        raise AgentError("hooks: written more than once, so no one block of event names can be moved")
+    # The hooks key's line is the one the frontmatter reader reads it from, by its own KEY pattern, which takes blanks
+    # before the colon; only a key line at column 0 matches KEY, so the reader read the key from exactly this line.
+    start, inline = next(
+        (index, match.group(2))
+        for index, line in enumerate(head)
+        if (match := frontmatter.KEY.match(line)) is not None and match.group(1) == HOOKS_KEY
+    )
     end = next(
         (index for index in range(start + 1, len(head)) if head[index] and not head[index][0].isspace()), len(head)
     )
-    if head[start].strip() != f"{HOOKS_KEY}:" or start + 1 == end:
+    if inline or start + 1 == end:
         raise AgentError("hooks: not a block mapping of event names")
     hooks = _commands(_node(head, start + 1, end))
     if not isinstance(hooks, dict):
