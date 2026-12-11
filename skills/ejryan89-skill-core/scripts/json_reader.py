@@ -33,7 +33,13 @@ NESTED = "the JSON nests deeper than the parser can read"
 
 
 class JsonRefused(ValueError):
-    """JSON the reader would not take; the message names the repeated key or the constant."""
+    """JSON the reader would not take; the message names the repeated key or the constant. `repeated_key` is the key
+    when an object repeats one, and None for every other refusal, so a caller tells a repeat apart without a type of its
+    own, whose name would change what a caller printing the type name prints."""
+
+    def __init__(self, message: str, repeated_key: str | None = None) -> None:
+        super().__init__(message)
+        self.repeated_key = repeated_key
 
 
 # What `loads`, `raw_decode`, and `read_file` raise on bad content, each a ValueError: the reader's own refusal, the
@@ -47,7 +53,7 @@ def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     found: dict[str, Any] = {}
     for key, value in pairs:
         if key in found:
-            raise JsonRefused(f"the JSON repeats the key {key!r} in one object")
+            raise JsonRefused(f"the JSON repeats the key {key!r} in one object", key)
         found[key] = value
     return found
 

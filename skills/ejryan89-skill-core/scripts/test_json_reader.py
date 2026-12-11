@@ -37,6 +37,28 @@ class RefusalTests(unittest.TestCase):
     def test_a_repeated_key_is_refused_by_name(self) -> None:
         self.assertEqual("the JSON repeats the key 'value' in one object", self.refusal('{"value": 1, "value": 2}'))
 
+    def test_a_repeated_key_s_refusal_names_the_key_and_every_other_refusal_names_none(self) -> None:
+        # The refusal stays a JsonRefused, whose type name callers print, and says which key repeats, through loads
+        # and raw_decode alike, nested or not; each other refusal leaves repeated_key None.
+        for read in (loads, lambda text: raw_decode(text)):
+            for text, key in (('{"value": 1, "value": 2}', "value"), ('{"a": {"k\\n": 1, "k\\n": 2}}', "k\n")):
+                with self.subTest(text=text), self.assertRaises(JsonRefused) as raised:
+                    read(text)
+                self.assertIs(JsonRefused, type(raised.exception))
+                self.assertEqual(key, raised.exception.repeated_key)
+        others = {
+            "NaN": '{"x": NaN}',
+            "Infinity": '{"x": -Infinity}',
+            "too large for a float": '{"x": 1e400}',
+            "too many digits": '{"x": ' + "1" * 5_000 + "}",
+            "too deep": "[" * 100_000 + "]" * 100_000,
+            "a lone surrogate": '{"x": "\\ud800"}',
+        }
+        for shape, text in others.items():
+            with self.subTest(shape=shape), self.assertRaises(JsonRefused) as raised:
+                loads(text)
+            self.assertIsNone(raised.exception.repeated_key)
+
     def test_a_key_repeated_in_a_nested_object_is_refused(self) -> None:
         self.assertEqual("the JSON repeats the key 'b' in one object", self.refusal('[{"a": {"b": 1, "b": 1}}]'))
 

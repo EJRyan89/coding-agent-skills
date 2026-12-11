@@ -622,7 +622,7 @@ class ToolsTests(TemporaryTestCase):
                 self.assertEqual(["MODEL none"], [line for line in lines if line.startswith("MODEL")])
                 profile = self.root / "profile.md"
                 text = f'---\ndescription: "Review.{separator}model: opus"\n---\n'
-                self.assertEqual([], skill_inventory.markdown_settings(profile, text))
+                self.assertEqual(([], []), skill_inventory.markdown_settings(profile, text))
 
     def test_only_tool_use_contexts_count_as_references(self) -> None:
         lines = self.tools(
@@ -2539,6 +2539,7 @@ MEASUREMENT_LINES = frozenset(
         "NO_ALLOWED_TOOLS",
         "NO_FINDINGS_FILE",
         "NO_MAIN",
+        "PINNED_UNREADABLE",
         "PLUGIN",
         "PLUGINS_UNREADABLE",
         "PLUGIN_CARRIES",
@@ -2961,14 +2962,151 @@ class AgentTests(SourceTreeTestCase):
 
 
 class SubagentSettingTests(SourceTreeTestCase):
-    def test_a_json_data_file_the_reader_refuses_sets_nothing(self) -> None:
+    def test_a_json_data_file_the_reader_refuses_for_anything_but_a_repeated_key_sets_nothing_unremarked(self) -> None:
         path = self.root / "settings.json"
-        self.assertEqual([("model", path, 1, "sonnet")], skill_inventory.json_settings(path, '{"model": "sonnet"}'))
-        for shape, text in UNPARSEABLE_JSON.items():
+        self.assertEqual(
+            ([("model", path, 1, "sonnet")], []), skill_inventory.json_settings(path, '{"model": "sonnet"}')
+        )
+        refused = {
+            **UNPARSEABLE_JSON,
+            "nan": "NaN",
+            "infinity": "-Infinity",
+            "too_large_for_a_float": "1e400",
+            "lone_surrogate": '"\\ud800"',
+            "not_json": "<value>",
+        }
+        for shape, text in refused.items():
             with self.subTest(shape=shape):
                 # Nesting past the recursion limit included: json_reader refuses it as a ValueError, never a
-                # RecursionError, so the file reads as one that sets nothing.
-                self.assertEqual([], skill_inventory.json_settings(path, '{"model": "sonnet", "x": ' + text + "}"))
+                # RecursionError, so the file reads as one that sets nothing, and only a repeated key is remarked on.
+                self.assertEqual(
+                    ([], []), skill_inventory.json_settings(path, '{"model": "sonnet", "x": ' + text + "}")
+                )
+
+    def test_a_json_data_file_that_repeats_a_key_prints_that_its_settings_went_unread(self) -> None:
+        skill = self.skill("Body.\n")
+        references = skill.parent / "references"
+        repeated = write(references / "settings.json", '{"a": {"effort": "low", "effort": "high"}}')
+        # Any repeated key leaves the file unread, a setting key or not; a template whose object repeats a key before
+        # its parse fails is remarked on too; a repeat after an earlier refusal is not, since the reader stops there.
+        other = write(references / "names.json", '{"model": "haiku", "description": "a", "description": "b"}')
+        template = write(references / "template.json", '{"a": {"k": 1, "k": 2}, "b": <value>}')
+        write(references / "masked.json", '{"model": "haiku", "model": "opus", "n": NaN}')
+        # A key holding line-unsafe characters is named escaped, so the line stays one line.
+        unsafe = write(references / "unsafe.json", '{"a\\nb\\t": 1, "a\\nb\\t": 2}')
+        printed = self.lines("tools", skill, ("PINNED",))
+        self.assertEqual(
+            sorted(
+                [
+                    f"PINNED_UNREADABLE {repeated.as_posix()} the JSON repeats the key 'effort' in one object",
+                    f"PINNED_UNREADABLE {other.as_posix()} the JSON repeats the key 'description' in one object",
+                    f"PINNED_UNREADABLE {template.as_posix()} the JSON repeats the key 'k' in one object",
+                    f"PINNED_UNREADABLE {unsafe.as_posix()} the JSON repeats the key 'a\\nb\\t' in one object",
+                ]
+            ),
+            sorted(printed),
+        )
+        self.assertEqual([], [line for line in printed if LINE_UNSAFE.search(line)])
+
+    def test_a_reference_that_repeats_a_setting_key_prints_that_key_unread_beside_the_other_key_s_pin(self) -> None:
+        skill = self.skill("Body.\n")
+        references = skill.parent / "references"
+        both = write(references / "both.md", "---\nmodel: haiku\neffort: low\neffort: high\n---\n# Profile\n")
+        spaced = write(references / "spaced.md", "---\nmodel: haiku\nmodel : opus\n---\n# Profile\n")
+        # A repeat of a key that sets nothing changes nothing.
+        named = write(references / "named.md", "---\nname: a\nname: b\nmodel: opus\n---\n# Profile\n")
+        self.assertEqual(
+            sorted(
+                [
+                    f"PINNED_SUBAGENT {both.as_posix()} 2 model haiku",
+                    f"PINNED_SUBAGENT {named.as_posix()} 4 model opus",
+                    f"PINNED_UNREADABLE {both.as_posix()} effort appears more than once",
+                    f"PINNED_UNREADABLE {spaced.as_posix()} model appears more than once",
+                ]
+            ),
+            sorted(self.lines("tools", skill, ("PINNED",))),
+        )
+
+    def test_a_value_the_frontmatter_reader_refuses_leaves_the_other_key_s_pin_printed(self) -> None:
+        # Each key is read on its own, so a value refused for any reason but a repeat sets nothing for its key alone,
+        # and is not remarked on; a block the reader refuses whole, a quoted key among them, sets nothing.
+        profile = self.root / "profile.md"
+        cases = {
+            "---\nmodel: haiku\neffort: [low]\n---\n": ([("model", profile, 2, "haiku")], []),
+            "---\nmodel: [haiku]\neffort: low\n---\n": ([("effort", profile, 3, "low")], []),
+            '---\nmodel: haiku\n"model": opus\n---\n': ([], []),
+            "---\nmodel: haiku\nmodel: opus\neffort: [low]\n---\n": ([], [(profile, "model appears more than once")]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, skill_inventory.markdown_settings(profile, text))
+
+    def test_a_script_dict_that_repeats_a_setting_key_prints_every_pin_and_that_the_key_repeats(self) -> None:
+        skill = self.skill("Body.\n")
+        script = write(
+            skill.parent / "scripts" / "roles.py",
+            'ROLE = {"model": "opus",\n'  # 1
+            '        "model": "haiku"}\n'  # 2
+            'NAMES = {"name": 1, "name": 2}\n'  # 3: a key that sets nothing
+            'A = {"effort": "low"}\n'  # 4
+            'B = {"effort": "high"}\n'  # 5: one key in two dicts is no repeat
+            'C = {**A, "effort": "max", "reviewer_model": "x", "reviewer_model": "y"}\n'  # 6
+            'run(model="sonnet")\n',  # 7
+        )
+        self.assertEqual(
+            [
+                f"PINNED_SUBAGENT {script.as_posix()} 1 model opus",
+                f"PINNED_SUBAGENT {script.as_posix()} 2 model haiku",
+                f"PINNED_SUBAGENT {script.as_posix()} 4 effort low",
+                f"PINNED_SUBAGENT {script.as_posix()} 5 effort high",
+                f"PINNED_SUBAGENT {script.as_posix()} 6 effort max",
+                f"PINNED_SUBAGENT {script.as_posix()} 7 model sonnet",
+                f"PINNED_UNREADABLE {script.as_posix()} the dict at line 1 repeats the key 'model'",
+                f"PINNED_UNREADABLE {script.as_posix()} the dict at line 6 repeats the key 'reviewer_model'",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
+        )
+
+    def test_an_agent_definition_that_repeats_a_setting_key_prints_that_key_unread(self) -> None:
+        skill = self.skill(
+            "Start a subagent of type `twice` for each role.\n"
+            "Start a subagent of type `both` for each role.\n"
+            "Start a subagent of type `latin` for each role.\n"
+            "Start a subagent of type `absent` for each role.\n",
+            {"agent_deps": ["twice", "both", "latin", "absent"]},
+        )
+        twice = self.agent("twice", "---\nname: twice\ndescription: T.\nmodel: haiku\nmodel: opus\neffort: low\n---\n")
+        # The definition's first refusal is its tools, and only the setting key it repeats is remarked on.
+        both = self.agent(
+            "both", "---\nname: both\ndescription: B.\ntools: Read\ntools: Grep\nmodel: haiku\nmodel : opus\n---\n"
+        )
+        write(self.root / "agents" / "latin.md", "---\nname: latin\ndescription: caf\xe9\n---\n".encode("cp1252"))
+        self.assertEqual(
+            [
+                f"PINNED_UNREADABLE {twice.as_posix()} model appears more than once",
+                f"PINNED_UNREADABLE {both.as_posix()} model appears more than once",
+            ],
+            self.lines("tools", skill, ("PINNED",)),
+        )
+        # scan names each unreadable definition by the reason it names today.
+        self.assertEqual(
+            [
+                f"AGENT_UNREADABLE {twice.as_posix()} model appears more than once",
+                f"AGENT_UNREADABLE {both.as_posix()} tools appears more than once",
+            ],
+            [line for line in self.lines("scan", skill.parent, ("AGENT_UNREADABLE",)) if "latin" not in line],
+        )
+
+    def test_a_refusal_reached_through_two_folders_is_printed_once(self) -> None:
+        skill = self.skill("Read [the profile](../core/references/profile.md).\n", {"skill_deps": ["core"]})
+        write(self.root / "deploy-meta" / "core.json", "{}")
+        profile = write(
+            self.root / "skills" / "core" / "references" / "profile.md", "---\nmodel: haiku\nmodel: opus\n---\n# P\n"
+        )
+        self.assertEqual(
+            [f"PINNED_UNREADABLE {profile.as_posix()} model appears more than once"],
+            self.lines("tools", skill, ("PINNED",)),
+        )
 
     def test_each_json_setting_is_numbered_at_its_own_place_counting_lf_alone(self) -> None:
         path = self.root / "settings.json"
@@ -2987,7 +3125,7 @@ class SubagentSettingTests(SourceTreeTestCase):
                 ("effort", path, 4, "low"),
                 ("model", path, 5, "sonnet"),
             ],
-            skill_inventory.json_settings(path, text),
+            skill_inventory.json_settings(path, text).pins,
         )
 
     def test_a_json_setting_written_at_several_depths_is_numbered_at_each(self) -> None:
@@ -3008,7 +3146,7 @@ class SubagentSettingTests(SourceTreeTestCase):
                 ("effort", path, 4, "high"),
                 ("effort", path, 5, "high"),
             ],
-            skill_inventory.json_settings(path, text),
+            skill_inventory.json_settings(path, text).pins,
         )
 
     def test_a_json_file_that_sets_one_effort_on_two_roles_pins_each_at_its_own_line(self) -> None:
@@ -3112,7 +3250,7 @@ class SubagentSettingTests(SourceTreeTestCase):
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(expected, skill_inventory.markdown_settings(profile, text))
+                self.assertEqual((expected, []), skill_inventory.markdown_settings(profile, text))
         skill = self.skill("Body.\n")
         written = write(
             skill.parent / "references" / "profile.md", "---\nname: x\nmodel : haiku\n---\nBody.\nmodel: opus\n"
