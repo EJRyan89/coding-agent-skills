@@ -7469,18 +7469,19 @@ def indirection_problems(root: Path, files: list[Path]) -> list[str]:
     return problems
 
 
-# Only a ctypes owner sets what a foreign function's declaration or a structure's layout reads, or builds an array type
-# with `*`, so no module declares a function, lays out memory, or sizes an array apart from the one that pins them for
-# both pointer widths. Each is refused as a form, on any receiver, and never followed: an attribute stored to or
-# deleted, or named as a literal to setattr, delattr, __setattr__, or __delattr__; for a layout name, also a name a
-# class body or any scope stores to or deletes, a dict display's literal key, and a keyword argument's name, the ways
-# a call that makes a class is given one; and a `*` whose operand may be a ctypes type. The other ways to build an array
-# type or a foreign function's type are refused too: `__mul__` or `__rmul__` read on a ctypes type, `operator.mul` or
-# `imul` given one, and `type()` or `__class__` taken of anything read from ctypes, _ctypes, or ctypes_bindings, as
-# `type(ctypes.memmove)(address)` makes a foreign function at any address; `math.prod` given a ctypes type, and
-# `type` or any of these operators passed to a call beside a ctypes value, as to map, functools.reduce, or
-# functools.partial, likewise, a call's function and operands read through _alternatives. `__pointer_type__`, the type
-# POINTER gives for a class from Python 3.14, is a setting of its own.
+# Only a ctypes owner sets what a foreign function's declaration or a structure's layout reads, or builds an array
+# type with `*`, so no module declares a function, lays out memory, or sizes an array apart from the one that pins
+# them for both pointer widths. Each is refused as a form, on any receiver: an attribute stored to or deleted, or
+# named as a literal to setattr, delattr, __setattr__, or __delattr__, called or passed to the call, read through its
+# imports and bindings (_set_names); for a layout name, also a name a class body or any scope stores to or deletes, a
+# dict display's literal key, and a keyword argument's name, the ways a call that makes a class is given one; and a
+# `*` whose operand may be a ctypes type. The other ways to build an array type or a foreign function's type are
+# refused too: `__mul__` or `__rmul__` read on a ctypes type, `operator.mul` or `imul` given one, and `type()` or
+# `__class__` taken of anything read from ctypes, _ctypes, or ctypes_bindings, as `type(ctypes.memmove)(address)`
+# makes a foreign function at any address; `math.prod` given a ctypes type, and `type` or any of these operators
+# passed to a call beside a ctypes value, as to map, functools.reduce, or functools.partial, likewise, a call's
+# function and operands read through _alternatives. `__pointer_type__`, the type POINTER gives for a class from Python
+# 3.14, is a setting of its own.
 FOREIGN_SETTINGS = frozenset({"argtypes", "restype", "errcheck"})
 POINTER_SETTINGS = frozenset({"__pointer_type__"})
 ARRAY_METHODS = frozenset({"__mul__", "__rmul__", "__imul__"})
