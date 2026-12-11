@@ -9,8 +9,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, cast
 from unittest import mock
@@ -619,8 +620,84 @@ class ManifestTests(unittest.TestCase):
                 self.assertNotIn("shares_files", validated)
 
 
+# The calls a title's reading may make: each reads the title, or a part of it, once at most.
+ONE_PASS_CALLS = (len, str.lstrip, str.startswith, str.find, str.removeprefix)
+# sys.monitoring's tool ids, of which a counter takes the first no other tool, such as coverage.py, holds.
+MONITORING_TOOLS = range(6)
+
+
+def free_monitoring_tool() -> int:
+    """The first of sys.monitoring's tool ids no tool holds."""
+    return next(each for each in MONITORING_TOOLS if sys.monitoring.get_tool(each) is None)
+
+
+def reading_steps(read: Callable[[str], object], title: str) -> tuple[int, list[object]]:
+    """The bytecode instructions `read`'s own code runs on `title`, and each callable it calls, in order: counted by
+    sys.monitoring, never timed, so neither a runner's speed nor its load changes them.
+
+    Within a step, the work an instruction does in C is not counted: a slice, an `in`, or a string's repetition by a
+    number read from the title. So the count proves a reading takes one pass only together with the calls it makes."""
+    monitoring = sys.monitoring
+    events = monitoring.events
+    code = cast(types.FunctionType, read).__code__
+    tool = free_monitoring_tool()
+    instructions = 0
+    calls: list[object] = []
+
+    def instruction(code: types.CodeType, offset: int) -> None:
+        nonlocal instructions
+        instructions += 1
+
+    def call(code: types.CodeType, offset: int, called: object, first: object) -> None:
+        calls.append(called)
+
+    monitoring.use_tool_id(tool, "reading steps")
+    try:
+        monitoring.register_callback(tool, events.INSTRUCTION, instruction)
+        monitoring.register_callback(tool, events.CALL, call)
+        monitoring.set_local_events(tool, code, events.INSTRUCTION | events.CALL)
+        read(title)
+    finally:
+        monitoring.set_local_events(tool, code, events.NO_EVENTS)
+        monitoring.register_callback(tool, events.INSTRUCTION, None)
+        monitoring.register_callback(tool, events.CALL, None)
+        monitoring.free_tool_id(tool)
+    return instructions, calls
+
+
+def scanned_by_hand(title: str) -> None:
+    """A reading that steps through the title one character at a time, with no call."""
+    for _ in title:
+        pass
+
+
+def searched_by_a_pattern(title: str) -> None:
+    """A reading by a pattern searched for at each position in turn, which on a title of `(` with no `)` scans the rest
+    of the title from each: quadratic, yet one call."""
+    re.search(r"\(+\)", title)
+
+
+def measured(title: str) -> int:
+    """A reading that calls one function."""
+    return len(title)
+
+
+def raising(title: str) -> None:
+    """A reading that raises."""
+    raise ValueError(title)
+
+
 class TitleTypeTests(unittest.TestCase):
     """A title route reads the type a pull request's title opens with, by position, with no pattern to match."""
+
+    def assert_read_in_one_pass(self, read: Callable[[str], object], short: str, long: str) -> None:
+        """Fail unless `read` runs as many instructions of its own on `long` as on `short`, and calls nothing but
+        ONE_PASS_CALLS on either: a fixed number of steps, each a single pass over the title at most."""
+        short_steps, short_calls = reading_steps(read, short)
+        long_steps, long_calls = reading_steps(read, long)
+        self.assertEqual(short_steps, long_steps, f"{len(long)} characters took more steps than {len(short)}")
+        for called in (*short_calls, *long_calls):
+            self.assertIn(called, ONE_PASS_CALLS)
 
     def test_the_type_is_the_lowercase_word_before_an_optional_scope_and_bang_and_a_colon_and_a_space(self) -> None:
         for title, kind in (
@@ -649,17 +726,53 @@ class TitleTypeTests(unittest.TestCase):
 
     def test_a_hostile_title_is_read_in_one_pass(self) -> None:
         # Shapes that send a backtracking pattern exponential or quadratic, at many times GitHub's 256 characters.
-        hostile = (
-            "\\" * 100_000 + "!",
-            "fix(" + "(" * 100_000,
-            "fix" * 100_000,
-            "a" * 100_000 + "(" + ")" * 100_000,
-            "fix(" + "a" * 100_000 + ")" + "!" * 100_000,
-        )
-        started = time.perf_counter()
-        for title in hostile:
-            self.assertIsNone(review_runtime.title_type(title))
-        self.assertLess(time.perf_counter() - started, 1.0)
+        hostile: dict[str, Callable[[int], str]] = {
+            "backslashes": lambda count: "\\" * count + "!",
+            "open parentheses": lambda count: "fix(" + "(" * count,
+            "repeated types": lambda count: "fix" * count,
+            "unbalanced parentheses": lambda count: "a" * count + "(" + ")" * count,
+            "a scope and marks": lambda count: "fix(" + "a" * count + ")" + "!" * count,
+        }
+        for name, title in hostile.items():
+            with self.subTest(name):
+                self.assertIsNone(review_runtime.title_type(title(100_000)))
+                self.assert_read_in_one_pass(review_runtime.title_type, title(256), title(100_000))
+
+    def test_a_reading_that_steps_through_the_title_or_calls_a_pattern_is_not_read_in_one_pass(self) -> None:
+        # A loop's instructions grow with the title, though it calls nothing; a pattern's call takes a fixed number of
+        # instructions, though its search grows faster than the title.
+        for read, refusal in (
+            (scanned_by_hand, "800 characters took more steps than 100"),
+            (searched_by_a_pattern, "not found in"),
+        ):
+            with self.subTest(read.__name__), self.assertRaisesRegex(self.failureException, refusal):
+                self.assert_read_in_one_pass(read, "fix(" + "(" * 96, "fix(" + "(" * 796)
+
+    def test_a_reading_s_steps_leave_the_monitoring_tool_free_with_nothing_registered_after_it_ends_or_raises(
+        self,
+    ) -> None:
+        monitoring = sys.monitoring
+        events = monitoring.events
+        for read in (measured, raising):
+            with self.subTest(read.__name__):
+                tool = free_monitoring_tool()
+                if read is raising:
+                    with self.assertRaisesRegex(ValueError, "fix"):
+                        reading_steps(read, "fix")
+                else:
+                    steps, calls = reading_steps(read, "fix")
+                    self.assertGreater(steps, 0)
+                    self.assertEqual([len], calls)
+                self.assertIsNone(monitoring.get_tool(tool))
+                monitoring.use_tool_id(tool, "checking reading steps")
+                try:
+                    self.assertEqual(
+                        events.NO_EVENTS, monitoring.get_local_events(tool, cast(types.FunctionType, read).__code__)
+                    )
+                    self.assertIsNone(monitoring.register_callback(tool, events.INSTRUCTION, None))
+                    self.assertIsNone(monitoring.register_callback(tool, events.CALL, None))
+                finally:
+                    monitoring.free_tool_id(tool)
 
 
 class DiffAndRoutingTests(unittest.TestCase):
