@@ -929,6 +929,59 @@ def held_command() -> mock.Mock:
     return process
 
 
+class ListingKernel(SnapshotKernel):
+    """kernel32 as _process_ids calls it, scripted, on every platform: QueryInformationJobObject answers with each of
+    `answers` in turn, a Windows error it fails with, saying the job holds ASSIGNED processes, or None, listing `pids`.
+    Each call is kept in `calls` with the size of the listing it was given."""
+
+    ASSIGNED = 200
+
+    def __init__(self, answers: list[int | None], pids: list[int]) -> None:
+        super().__init__([])
+        self.answers = list(answers)
+        self.pids = pids
+
+    def QueryInformationJobObject(self, job: int, kind: int, listing: Any, size: int, returned: None) -> int:
+        self.calls.append(("QueryInformationJobObject", job, kind, size, returned))
+        answer, held = self.answers.pop(0), listing._obj
+        if answer is not None:
+            self.error, held.NumberOfAssignedProcesses = answer, self.ASSIGNED
+            return 0
+        held.NumberOfAssignedProcesses = held.NumberOfProcessIdsInList = len(self.pids)
+        held.ProcessIdList[: len(self.pids)] = self.pids
+        return 1
+
+
+class ProcessListingTests(unittest.TestCase):
+    """Listing a job's processes, on every platform, with kernel32 scripted: a listing too small for the job is asked
+    again with room for every process it holds, and any other failure names the call and its error."""
+
+    JOB = 31
+
+    def sizes(self, kernel: ListingKernel) -> list[int]:
+        self.assertEqual({("QueryInformationJobObject", self.JOB, 3, None)}, {c[:3] + c[4:] for c in kernel.calls})
+        return [call[3] for call in kernel.calls]
+
+    def test_a_listing_too_small_is_asked_again_with_room_for_the_job(self) -> None:
+        kernel = ListingKernel([234, None], [41, 42])
+        with windows_calls(kernel):
+            self.assertEqual([41, 42], job_tree._process_ids(self.JOB))
+        first, second = self.sizes(kernel)
+        room = ctypes.sizeof(ctypes.c_size_t)
+        self.assertEqual((ListingKernel.ASSIGNED - job_tree.LISTED_PROCESSES) * room, second - first)
+
+    def test_any_other_failure_names_the_call_and_its_error(self) -> None:
+        kernel = ListingKernel([ACCESS_DENIED], [])
+        with (
+            windows_calls(kernel),
+            self.assertRaisesRegex(
+                OSError, r"^QueryInformationJobObject failed: Windows says 5\. \(Windows error 5\)$"
+            ),
+        ):
+            job_tree._process_ids(self.JOB)
+        self.assertEqual(1, len(self.sizes(kernel)))
+
+
 class InterruptedHoldTests(unittest.TestCase):
     """What a tree lets go of when something other than the failures it refuses leaves it before the command is let
     run, such as a Ctrl-C at the console, on every platform: the command is killed and its job or group ended, and the
