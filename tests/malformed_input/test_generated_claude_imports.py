@@ -22,6 +22,21 @@ forms (`_gates`). This suite holds that from three sides:
   line loses only a path that stands inside its one plain code span. Each gate's form is built directly, whole or with
   one named condition broken, and the gate is held to recognize every whole form and no broken one.
 
+The port of marked v15.0.0's block lexer (`_port_imports`), which read_claude_imports does not call yet, is held from
+three sides of its own:
+
+- Every document of claude-code-loads.json and of tests/fixtures/claude-imports/port-acceptance.json, which records
+  Claude Code's loads the same way for the rows of the issues the port closes, the rows its reviews asked for, the forms
+  where marked v15.0.0 and Claude Code's lexer part, each cut down to what still parts them, and a seeded sample of
+  generated documents: the port names every path Claude Code loads as loading or unknown, and loads none it does not.
+  The number of port-acceptance.json's documents is pinned, so an emptied or shortened file fails rather than passing
+  with nothing to read.
+- Both fixtures name the newest Claude Code the README's supported-runtimes table names, so a README that raises it
+  fails until both are read again through that version's lexer.
+- The generated property: any text joined from the pieces of Markdown's blocks and the characters JavaScript and Python
+  read apart lexes without raising, its top-level steps take the text in order up to a blockquote or its end, and its
+  tokens' raw text is what those steps took.
+
 Every generated test runs deterministically, as "Generated tests" in docs/dependency-updates.md says. The empty text
 is always among the examples, since its reading once raised IndexError.
 """
@@ -50,6 +65,7 @@ from text_lines import text_lines
 sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
 
 import audit_ai_config
+import marked_block
 
 from tools import reader_outputs
 
@@ -164,7 +180,7 @@ def test_claude_code_s_loads_are_recorded_for_every_recorded_document_once() -> 
     texts = [text for document in CLAUDE_CODE_LOADS if isinstance(text := document["text"], str)]
     assert len(texts) == len(set(texts)) == len(CLAUDE_CODE_LOADS)
     assert sorted(texts) == sorted(recorded_forms().values())
-    assert sorted(path.name for path in FIXTURES.iterdir()) == ["claude-code-loads.json"]
+    assert sorted(path.name for path in FIXTURES.iterdir()) == ["claude-code-loads.json", "port-acceptance.json"]
 
 
 def plain_span_line(line: str) -> bool:
@@ -491,3 +507,146 @@ LINES = st.one_of(
 def test_every_line_no_gate_recognizes_reads_as_without_the_gates(lines: list[str], end: str, ends_last: bool) -> None:
     text = end.join(lines) + (end if ends_last else "")
     assert_the_gates_change_only_their_lines(text)
+
+
+# A version as the README writes one.
+VERSION = re.compile(r"\b[0-9]+(?:\.[0-9]+)+\b")
+
+
+def port_problems(loads: list[str], imports: audit_ai_config.ClaudeImports) -> list[str]:
+    """Where a reading parts from what Claude Code loads: a path it loads that the reading names neither as loading nor
+    as unknown, and one the reading names as loading that it does not load. The inside-HTML INFO counts as neither."""
+    unknown = set(imports.in_unsure_code) | set(imports.in_unsure_markup)
+    dropped = [f"drops {path}" for path in loads if path not in imports.loaded and path not in unknown]
+    named = [f"loads {path}, which Claude Code does not" for path in dict.fromkeys(imports.loaded) if path not in loads]
+    return dropped + named
+
+
+@pytest.mark.parametrize("name", ["claude-code-loads.json", "port-acceptance.json"])
+def test_the_port_reads_every_recorded_document_as_claude_code_loads_it_or_names_it_unknown(name: str) -> None:
+    """The port of marked's block lexer (audit_ai_config._port_imports) on the recorded documents, and on those
+    port-acceptance.json records the same way: the rows of the issues it closes, the forms where marked v15.0.0 and
+    Claude Code's lexer part, each cut down to what still parts them, and a seeded sample of generated documents."""
+    problems = {}
+    for index, document in enumerate(recorded(name)):
+        text, loads = document["text"], document["loads"]
+        assert isinstance(text, str)
+        assert isinstance(loads, list)
+        if found := port_problems(loads, audit_ai_config._port_imports(text)):
+            problems[index] = found
+    assert problems == {}
+
+
+# The documents port-acceptance.json was written with, as its builder in the measurement notes printed them: the guard
+# above reads every one, so a file emptied or cut short fails here rather than passing with nothing to read.
+PORT_ACCEPTANCE_DOCUMENTS = 2195
+
+
+def test_port_acceptance_holds_every_document_it_was_written_with() -> None:
+    assert len(recorded("port-acceptance.json")) == PORT_ACCEPTANCE_DOCUMENTS
+
+
+def test_the_port_s_check_refuses_a_dropped_path_and_one_claude_code_does_not_load() -> None:
+    imports = audit_ai_config.ClaudeImports
+    assert port_problems(["a.md"], imports(["a.md"], [])) == []
+    assert port_problems(["a.md"], imports([], [], ["a.md"])) == []
+    assert port_problems(["a.md"], imports([], [], [], ["a.md"])) == []
+    assert port_problems([], imports([], [], ["b.md"], ["c.md"])) == []
+    assert port_problems(["a.md"], imports([], ["a.md"])) == ["drops a.md"]
+    assert port_problems(["a.md"], imports(["a.md", "b.md", "b.md"], [])) == ["loads b.md, which Claude Code does not"]
+
+
+def newest_claude_code(readme: str) -> str:
+    """The newest Claude Code version the README's supported-runtimes table names, in whichever column."""
+    row = next(line for line in readme.split("\n") if line.startswith("| Claude Code |"))
+    versions: list[str] = [match.group() for match in VERSION.finditer(row)]
+    return max(versions, key=lambda version: tuple(int(part) for part in version.split(".")))
+
+
+def test_claude_code_s_loads_are_recorded_with_the_newest_claude_code_the_readme_names() -> None:
+    """A README naming a newer Claude Code fails this until every document is read again through its lexer and the
+    port compared with it again."""
+    newest = newest_claude_code((REPOSITORY / "README.md").read_text(encoding="utf-8"))
+    for name in ("claude-code-loads.json", "port-acceptance.json"):
+        assert json.loads((FIXTURES / name).read_text(encoding="utf-8"))["claude_code"] == newest, name
+
+
+def test_the_newest_version_is_read_from_any_column_of_the_claude_code_row() -> None:
+    readme = "| Runtime | a | b |\n|---|---|---|\n| Claude Code | 2.1.340 | 2.1.99 |\n| Codex CLI | 9.9.9 | 9.9.9 |\n"
+    assert newest_claude_code(readme) == "2.1.340"
+
+
+# Characters JavaScript and Python read apart, and the pieces of Markdown's blocks, which a generated text joins.
+JS_APART = (
+    "\x1c",
+    "\x1f",
+    "\x85",
+    "\u00a0",
+    "\u2028",
+    "\u2029",
+    "\ufeff",
+    "\u017f",
+    "\u212a",
+    "\u0661",
+    "\r",
+    "\r\n",
+    "\v",
+    "\U0001d11e",
+    "\\\U0001d11e",
+)
+BLOCK_PIECES = (
+    "- ",
+    "* ",
+    "1. ",
+    "2) ",
+    "> ",
+    "# ",
+    "===",
+    "---",
+    "```",
+    "~~~",
+    "    ",
+    "  ",
+    "\t",
+    "<!--",
+    "-->",
+    "<div>",
+    "<pre>",
+    "</pre>",
+    "<a b='c'>",
+    "<?",
+    "<!X",
+    "[x]: /u",
+    "[x]",
+    "[@a.md]",
+    "*",
+    "_",
+    "`",
+    "\\",
+    "@a.md",
+    "@b_c.md",
+    "a",
+    " ",
+    "\n",
+    "\n\n",
+)
+
+
+@GENERATED
+@given(text=st.lists(st.sampled_from(BLOCK_PIECES + JS_APART), max_size=40).map("".join))
+@example(text="")
+def test_the_port_lexes_any_text_whole_up_to_a_blockquote_and_never_raises(text: str) -> None:
+    """The top-level steps take the text from its start to the blockquote, or its end, each where the one before it
+    stopped, so every @ stands in one token or after the blockquote; the tokens' raws are those steps' text but the
+    definitions', a space of one character after a token written as the line feed marked merges into it; and the
+    reading never raises."""
+    audit_ai_config._port_imports(text)
+    lexed = marked_block.lex(audit_ai_config._lexed_body(text), lambda work: None)
+    end = len(lexed.src) if lexed.quote_at is None else lexed.quote_at
+    assert [start for _, start, _ in lexed.consumed] == [0, *(stop for _, _, stop in lexed.consumed)][:-1]
+    assert (lexed.consumed[-1][2] if lexed.consumed else 0) == end
+    taken: list[str] = []
+    for kind, start, stop in lexed.consumed:
+        if kind != "def":
+            taken.append("\n" if kind == "space" and stop - start == 1 and taken else lexed.src[start:stop])
+    assert "".join(token.raw for token in lexed.tokens) == "".join(taken)
