@@ -7477,8 +7477,9 @@ def indirection_problems(root: Path, files: list[Path]) -> list[str]:
 # a call that makes a class is given one; and a `*` whose operand may be a ctypes type. The other ways to build an array
 # type or a foreign function's type are refused too: `__mul__` or `__rmul__` read on a ctypes type, `operator.mul` or
 # `imul` given one, and `type()` or `__class__` taken of anything read from ctypes, _ctypes, or ctypes_bindings, as
-# `type(ctypes.memmove)(address)` makes a foreign function at any address; `math.prod` given a ctypes type, and `type`
-# passed to a call beside a ctypes value, as to map or functools.partial, likewise. `__pointer_type__`, the type
+# `type(ctypes.memmove)(address)` makes a foreign function at any address; `math.prod` given a ctypes type, and
+# `type` or any of these operators passed to a call beside a ctypes value, as to map, functools.reduce, or
+# functools.partial, likewise, a call's function and operands read through _alternatives. `__pointer_type__`, the type
 # POINTER gives for a class from Python 3.14, is a setting of its own.
 FOREIGN_SETTINGS = frozenset({"argtypes", "restype", "errcheck"})
 POINTER_SETTINGS = frozenset({"__pointer_type__"})
@@ -7557,17 +7558,46 @@ def _ctypes_value(
     return False
 
 
+def _alternatives(nodes: list[ast.expr], resolver: CallableResolver, *, items: bool) -> list[ast.expr]:
+    """Each expression `nodes` may stand for: itself, each value a name's bindings give it (bound_values), and each
+    value a conditional or a boolean operation may take; with `items`, also what a starred value, a display, a dict's
+    keys and values, or a comprehension's element and iterables hold, each followed the same way."""
+    found: list[ast.expr] = []
+    pending = list(nodes)
+    seen: set[int] = set()
+    while pending:
+        node = pending.pop(0)
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        found.append(node)
+        pending.extend(value for value in bound_values(node, resolver) if value is not node)
+        if isinstance(node, ast.IfExp):
+            pending += [node.body, node.orelse]
+        elif isinstance(node, ast.BoolOp):
+            pending += node.values
+        elif not items:
+            continue
+        elif isinstance(node, ast.Starred):
+            pending.append(node.value)
+        elif isinstance(node, ast.Tuple | ast.List | ast.Set):
+            pending += node.elts
+        elif isinstance(node, ast.Dict):
+            pending += [key for key in node.keys if key is not None] + node.values
+        elif isinstance(node, ast.GeneratorExp | ast.ListComp | ast.SetComp):
+            pending += [node.elt, *(generator.iter for generator in node.generators)]
+    return found
+
+
 def _callees(function: ast.expr, resolver: CallableResolver, aliases: dict[str, str]) -> set[str]:
-    """What a call's function may be, through every binding of a name that reaches it (bound_values)."""
-    return {_reference(value, resolver, aliases) for value in bound_values(function, resolver)} | {
-        _reference(function, resolver, aliases)
-    }
+    """What a call's function may be, through each binding of a name and each branch of a condition (_alternatives)."""
+    return {_reference(value, resolver, aliases) for value in _alternatives([function], resolver, items=False)}
 
 
-def _operands(call: ast.Call) -> list[ast.expr]:
-    """A call's arguments and keyword values, and each item of one that is a literal tuple, list, or set."""
-    given = [*call.args, *(keyword.value for keyword in call.keywords)]
-    return given + [item for value in given if isinstance(value, ast.Tuple | ast.List | ast.Set) for item in value.elts]
+def _operands(call: ast.Call, resolver: CallableResolver) -> list[ast.expr]:
+    """What a call's arguments and keyword values may stand for or hold (_alternatives), so a display reached through a
+    name, a starred value, or a generator is read as one written in the call is."""
+    return _alternatives([*call.args, *(keyword.value for keyword in call.keywords)], resolver, items=True)
 
 
 def _member_read(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> tuple[str, ast.expr] | None:
@@ -7599,7 +7629,7 @@ def _ctypes_call_form(call: ast.Call, resolver: CallableResolver, aliases: dict[
     """What a call does that only a ctypes owner may: take a ctypes value's type, pass type beside one, or build an
     array type by operator.mul or its kin; or ""."""
     callees = _callees(call.func, resolver, aliases)
-    given = _operands(call)
+    given = _operands(call, resolver)
     if callees & TYPE_OF and len(call.args) == 1 and _ctypes_value(call.args[0], resolver, aliases):
         return TYPE_TAKEN
     # type passed rather than called, as to map or functools.partial, beside a ctypes value it may be given.
@@ -7607,7 +7637,11 @@ def _ctypes_call_form(call: ast.Call, resolver: CallableResolver, aliases: dict[
         _ctypes_value(operand, resolver, aliases) for operand in given
     ):
         return "passes type beside a ctypes value, which makes a foreign function or an array of its own,"
-    if (operators := callees & ARRAY_OPERATORS) and any(_ctypes_type(operand, resolver, aliases) for operand in given):
+    # operator.mul or its kin called, or passed as to functools.reduce, map, or functools.partial, beside a ctypes type.
+    passed = {_reference(operand, resolver, aliases) for operand in given}
+    if (operators := (callees | passed) & ARRAY_OPERATORS) and any(
+        _ctypes_type(operand, resolver, aliases) for operand in given
+    ):
         return f"builds a ctypes array type with {min(operators)}"
     return ""
 

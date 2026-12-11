@@ -9504,6 +9504,65 @@ CTYPES_OWNER_ONLY_ROWS = {
     "builtins.type bound to a name, then called on a ctypes function": (
         "import builtins\n\n\ndef f(a):\n    of = builtins.type\n    return of(ctypes.memmove)(a)  # read\n"
     ),
+    "operator.mul reduced over a ctypes type": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return functools.reduce(operator.mul, (ctypes.c_int, 3))  # read\n"
+    ),
+    "operator.mul mapped over a ctypes type": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return list(map(operator.mul, [ctypes.c_int], [3]))  # read\n"
+    ),
+    "operator.mul in a partial of a ctypes type": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return functools.partial(operator.mul, ctypes.c_int)(3)  # read\n"
+    ),
+    "math.prod in a partial of a ctypes type": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return functools.partial(math.prod, (ctypes.c_int, 3))()  # read\n"
+    ),
+    "math.prod over a bound display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    kinds = (ctypes.c_int, 3)\n"
+        "    return math.prod(kinds)  # read\n"
+    ),
+    "type mapped over a bound display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(a):\n"
+        "    fns = [ctypes.memmove]\n"
+        "    return list(map(type, fns))[0](a)  # read\n"
+    ),
+    "type chosen by a condition": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(a, c):\n"
+        "    return (type if c else len)(ctypes.memmove)(a)  # read\n"
+    ),
+    "operator.mul chosen by a condition": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(c):\n"
+        "    m = operator.mul if c else operator.add\n"
+        "    return m(ctypes.c_int, 3)  # read\n"
+    ),
+    "math.prod over a starred display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return math.prod(*[[ctypes.c_int, 3]])  # read\n"
+    ),
+    "math.prod over a generator": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return math.prod(k for k in (ctypes.c_int, 3))  # read\n"
+    ),
+    "operator.mul over starred bound operands": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    args = (ctypes.c_int, 3)\n"
+        "    return operator.mul(*args)  # read\n"
+    ),
     "an array by __mul__": "def f():\n    return ctypes.c_int.__mul__(3)  # read\n",
     "an array by __rmul__": "def f():\n    return ctypes.c_int.__rmul__(3)  # read\n",
     "an array maker bound": "def f():\n    make = ctypes.c_int.__mul__  # read\n    return make(3)\n",
@@ -9563,6 +9622,17 @@ CTYPES_OWNER_ONLY_ROWS = {
     "a product of numbers": "import math\n\n\ndef f(t, n):\n    return math.prod((ctypes.sizeof(t), n))\n",
     "type as a value beside no ctypes value": (
         "def f(t):\n    return isinstance(t, type), list(map(type, [t])), dict.fromkeys([type])\n"
+    ),
+    "operator.mul reduced over numbers": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(t):\n"
+        "    return functools.reduce(operator.mul, (ctypes.sizeof(t), 3))\n"
+    ),
+    "an operator chosen by a condition over numbers": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(t, c):\n"
+        "    m = operator.mul if c else operator.add\n"
+        "    return m(ctypes.sizeof(t), 3), math.prod(k for k in (2, 3))\n"
     ),
     "a plain __mul__": "def f(t):\n    return t.__mul__(2), (2).__rmul__(t)\n",
     "a size times a count": "def f(t, n):\n    return ctypes.sizeof(t) * n\n",
