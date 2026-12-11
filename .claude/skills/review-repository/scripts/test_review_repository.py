@@ -161,6 +161,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/apple_double.py",
     f"{SKILL_CORE}/bounded_process.py",
     f"{SKILL_CORE}/command_wrappers.py",
+    f"{SKILL_CORE}/ctypes_bindings.py",
     f"{SKILL_CORE}/device_names.py",
     f"{SKILL_CORE}/diff_paths.py",
     f"{SKILL_CORE}/dotnet_solution.py",
