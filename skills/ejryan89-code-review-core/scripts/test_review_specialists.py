@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, cast
 from unittest import mock
@@ -36,7 +36,6 @@ from review_runtime import (
     write_adapter_request,
 )
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
-from test_time_in_proportion import assert_time_in_proportion
 
 DIFF = (
     "diff --git a/db/Procs.sql b/db/Procs.sql\r\n"
@@ -650,18 +649,17 @@ class TitleTypeTests(unittest.TestCase):
 
     def test_a_hostile_title_is_read_in_one_pass(self) -> None:
         # Shapes that send a backtracking pattern exponential or quadratic, at many times GitHub's 256 characters.
-        hostile: dict[str, Callable[[int], str]] = {
-            "backslashes": lambda count: "\\" * count + "!",
-            "open parentheses": lambda count: "fix(" + "(" * count,
-            "repeated types": lambda count: "fix" * count,
-            "unbalanced parentheses": lambda count: "a" * count + "(" + ")" * count,
-            "a scope and marks": lambda count: "fix(" + "a" * count + ")" + "!" * count,
-        }
-        # A linear reading takes about eight times as long on eight times the title, a quadratic one about 64 times.
-        for name, title in hostile.items():
-            with self.subTest(name):
-                self.assertIsNone(review_runtime.title_type(title(100_000)))
-                assert_time_in_proportion(review_runtime.title_type, title(100_000 // 8), title(100_000), 8**1.5)
+        hostile = (
+            "\\" * 100_000 + "!",
+            "fix(" + "(" * 100_000,
+            "fix" * 100_000,
+            "a" * 100_000 + "(" + ")" * 100_000,
+            "fix(" + "a" * 100_000 + ")" + "!" * 100_000,
+        )
+        started = time.perf_counter()
+        for title in hostile:
+            self.assertIsNone(review_runtime.title_type(title))
+        self.assertLess(time.perf_counter() - started, 1.0)
 
 
 class DiffAndRoutingTests(unittest.TestCase):
