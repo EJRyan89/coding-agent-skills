@@ -528,6 +528,8 @@ class MachineProbeTests(unittest.TestCase):
                     accessor()
 
     def test_rosetta_is_read_from_proc_translated_and_a_mac_without_it_runs_natively(self) -> None:
+        # Run as macOS on every leg: the C library is injected, and its errno is read only on macOS.
+        fake_platform(self, "darwin")
         name = b"sysctl.proc_translated"
         for libc, expected in (
             (SysctlScript({name: 1}), True),
