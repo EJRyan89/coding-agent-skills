@@ -1043,6 +1043,11 @@ class Nested:
 NESTED = Nested()
 FrontmatterValue = str | list[str] | Nested
 UNREADABLE_ENTRY = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
+# A frontmatter entry's line: its key, a colon, and its value without the spaces and tabs around it. The value is read
+# greedily to its last character other than a space or a tab, and the spaces before it are taken possessively, so a run
+# of them inside or around the value is read once; a lazy value, tried one character longer at a time, read the rest of
+# the run again at each step.
+FRONTMATTER_ENTRY = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):[ \t]*+((?:.*[^ \t\n])?)[ \t]*$")
 
 
 # The line walk is kept beside ejryan89-skill-core's frontmatter.py by decision
@@ -1084,7 +1089,7 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
         # YAML reads a line as a comment only where its `#` follows spaces and tabs.
         if not line.strip() or line.lstrip(" \t").startswith("#"):
             continue
-        match = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*?)[ \t]*$", line)
+        match = FRONTMATTER_ENTRY.match(line)
         if not match:
             findings.append(Finding("ERROR", "copilot-config", rel, number, UNREADABLE_ENTRY))
             continue
@@ -3624,7 +3629,10 @@ FRONT_MATTER = re.compile(rf"---[{JS_SPACE}]*\n[\s\S]*?---[{JS_SPACE}]*\n?")
 #
 # JavaScript's `.` and `\s` are marked_block's JS_DOT and JS_SPACE.
 INLINE_ESCAPE = re.compile(r"""\\[!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~]""")
-INLINE_BREAK = re.compile(rf"(?: {{2,}}|\\)\n(?![{JS_SPACE}]*\Z)")
+# marked's br rule, less its lookahead that a character other than JavaScript's spaces follows before the end, which
+# _InlineLexer._break asks of where the text's last such character ends instead: matched at each space or backslash, the
+# lookahead read the run of spaces after each break again.
+INLINE_BREAK = re.compile(r"(?: {2,}|\\)\n")
 TAG_CLOSING = re.compile(rf"</[a-zA-Z][\w:-]*[{JS_SPACE}]*>", re.ASCII)
 TAG_OPEN = re.compile(
     rf"<[a-zA-Z][\w-]*(?:[{JS_SPACE}]+[a-zA-Z:_][\w.:-]*(?:[{JS_SPACE}]*=[{JS_SPACE}]*"
@@ -3731,6 +3739,8 @@ class _InlineLexer:
             if not (self.text.startswith("<!--", begin) and self.text.endswith("-->", 0, end))
         ]
         self.mask = _covered(_mask(self.text, links), partial)
+        # Where the text's last character other than JavaScript's spaces ends, so a break asks once whether one follows.
+        self.ink = len(self.text.rstrip(JS_SPACE_CHARACTERS))
         self.opaque_starts = sorted(piece.opaque)
         self.run = (0, 0)
         self.runs = {character: _delimiter_runs(self.mask, character) for character in "*_"}
@@ -3795,14 +3805,19 @@ class _InlineLexer:
         if end is None and character == "`":
             end = self._code_span(position)
         if end is None and character in " \\":
-            hard = INLINE_BREAK.match(text, position)
-            end = hard.end() if hard else None
+            end = self._break(position)
         if end is None and character == "<":
             autolink = AUTOLINK.match(text, position)
             end = autolink.end() if autolink else None
         if end is not None:
             self.in_text = False
         return end
+
+    def _break(self, position: int) -> int | None:
+        """The end of the hard line break that starts at `position`, or None: marked's br rule, which asks that a
+        character other than JavaScript's spaces follow its line feed before the end of the text."""
+        hard = INLINE_BREAK.match(self.text, position)
+        return hard.end() if hard is not None and hard.end() < self.ink else None
 
     def _find(self, needle: str, start: int) -> int:
         """Where `needle` first occurs at or after `start`, or -1, each search reused while later starts reach it."""
@@ -4005,7 +4020,11 @@ class _InlineLexer:
         text = self.text
         first = BACKTICK_RUN.match(text, position)
         after = first.end() if first else position + 1
-        if SPACES_BEFORE_BREAK.match(text, after):
+        # Text stops before a run of spaces a line feed follows, so a break is tried where the run starts. Text that
+        # starts at a space of such a run follows a break refused there, and each later space of the run would end the
+        # same break and be refused too, so the rest of the run is read as text at once: stopping again before each
+        # space read the rest of the run again at each.
+        if text[position] != " " and SPACES_BEFORE_BREAK.match(text, after):
             return after
         stop = TEXT_STOP.search(text, after)
         end = stop.start() if stop else len(text)

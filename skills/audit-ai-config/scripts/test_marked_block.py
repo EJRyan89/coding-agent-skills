@@ -7,8 +7,9 @@ the recorded rows those the review of the built port asked for, each with what C
 tests/malformed_input/test_generated_claude_imports.py holds the reading to every recorded document, these rows among
 them, and to generated ones. Each shape's work is pinned at two sizes, so a reading that charges more than in
 proportion to its text fails without a clock. The regular expression engine's steps are charged to no budget: a
-structural test refuses the backtracking forms in the port's patterns, a pin holds the closed comments' removal to the
-text before the last `-->`, and the rest was reviewed by hand.
+structural test refuses the backtracking forms in the patterns of the port, of audit_ai_config, and of
+markdown_sections, which it reads headings through, a pin holds the closed comments' removal to the text before the last
+`-->`, and the rest was reviewed by hand.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Any
 from unittest import mock
 
 import audit_ai_config as audit
+import markdown_sections
 import marked_block
 import pytest
 
@@ -568,13 +570,41 @@ SHAPES: dict[str, Callable[[int], str]] = {
     "spaces before a link destination cut at a parenthesis": lambda lines: (
         "[a](" + " " * (8 * lines) + "x" * (8 * lines) + ")y) @x.md\n"
     ),
+    # Each line a JavaScript space marked does not count as blank, then spaces, so the rest of the paragraph after
+    # each line's break is one run of JavaScript's spaces, which the break's rule once read again from each break.
+    "a paragraph of vertical tab lines": lambda lines: "a @x.md\n" + "\v   \n" * lines + "b\n",
+    "a paragraph of no-break space lines": lambda lines: "a @x.md\n" + "\u00a0   \n" * lines + "b\n",
+    # Each code block's neighbours, and each setext underline's text, were once read anew for every block or underline.
+    "fences between text": lambda lines: "```\n@a.md\n```\nt @b.md\n" * (lines // 4),
+    "indented code after text": lambda lines: "t\n\n    @a.md\nt\n" * (lines // 4),
+    "quoted fences": lambda lines: "> t\n> ```\n> @a\n> ```\n" * (lines // 4),
+    "code in list items": lambda lines: "- `cat @a.md` x\n" * lines,
+    "underlines after quoted text": lambda lines: "> a @x.md\n" + "b\n" * (lines // 2) + "===\n" * (lines // 2),
+    "underlines after a list item": lambda lines: "- a @x.md\n" + "  b\n" * (lines // 2) + "===\n" * (lines // 2),
+    "dashes after a quote": lambda lines: "> a @x.md\n" + "---\n" * lines,
+    # The inline lexer's shapes, which marked's own expressions read again from each delimiter, bracket, tag, or
+    # backtick run; deeply nested emphasis, which marked reads again at each level, runs out of its budget and is
+    # named as unknown.
+    "one line of star openers": lambda lines: "*a " * (8 * lines) + "@c.md\n",
+    "one line of underscore openers": lambda lines: "_a " * (8 * lines) + "@c.md\n",
+    "one long star run": lambda lines: "*" * (16 * lines) + "a @c.md\n",
+    "one line of nested emphasis": lambda lines: "*a " * (4 * lines) + "@c.md" + " a*" * (4 * lines) + "\n",
+    "one line of link openers": lambda lines: "[a](" * (8 * lines) + "@c.md\n",
+    "one line of brackets": lambda lines: "[a " * (8 * lines) + "@c.md" + "]" * (8 * lines) + "\n",
+    "one line of comment openers": lambda lines: "x" + " <!--" * (8 * lines) + " @c.md\n",
+    "one line of quoted attributes": lambda lines: "x" + ' <a b="' * (8 * lines) + " @c.md\n",
+    "one line of backtick runs": lambda lines: "x @x.md " + " ".join("`" * (run % 50 + 1) for run in range(8 * lines)),
+    "emphasis across lines": lambda lines: "*a\n" * lines + "@c.md*\n",
+    # Each lone tag's block was once judged anew from the tag to the file's next blank line.
+    "lone tags after headings": lambda lines: "# T\n<b>\n" * (lines // 2) + "@x.md\n",
+    "lone tags after headings, with imports": lambda lines: "# T\n<b>\n@a.md\n" * (lines // 3),
 }
 
 
 # The work each shape's reading charges its budget, at SHAPES' two sizes: a fixed count, so a reading that charges for
 # more than a linear share of its text, as one that read a list item's text again from each of its lines would, fails
-# here with no clock read. The regular expression engine's own steps are not charged; the test of the port's patterns
-# below, and the review of its patterns, guard those.
+# here with no clock read. The regular expression engine's own steps are not charged; the test of the patterns below,
+# and the review of the port's patterns, guard those.
 WORK = {
     "an unclosed comment": (16010, 64010),
     "an unclosed div": (32022, 128022),
@@ -606,6 +636,27 @@ WORK = {
     "closing tags on a last line with no line feed": (38046, 152046),
     "comment openers after a closed comment": (32034, 128034),
     "spaces before a link destination cut at a parenthesis": (88073, 352073),
+    "a paragraph of vertical tab lines": (17041, 68041),
+    "a paragraph of no-break space lines": (17041, 68041),
+    "fences between text": (15000, 60000),
+    "indented code after text": (7500, 30000),
+    "quoted fences": (5250, 21000),
+    "code in list items": (92984, 371984),
+    "underlines after quoted text": (3010, 12010),
+    "underlines after a list item": (20050, 80050),
+    "dashes after a quote": (4010, 16010),
+    "one line of star openers": (120022, 480022),
+    "one line of underscore openers": (120022, 480022),
+    "one long star run": (96031, 384031),
+    "one line of nested emphasis": (3077337, 12292865),
+    "one line of link openers": (200027, 800027),
+    "one line of brackets": (136023, 544023),
+    "one line of comment openers": (216034, 864034),
+    "one line of quoted attributes": (232032, 928032),
+    "one line of backtick runs": (638040, 2547504),
+    "emphasis across lines": (16033, 64033),
+    "lone tags after headings": (15517, 62017),
+    "lone tags after headings, with imports": (18308, 73308),
 }
 
 
@@ -645,7 +696,8 @@ def test_the_deepest_shapes_reach_the_nesting_cap_and_the_blockquote() -> None:
 # end, which reads that class's run again from each place the lazy repeat stops, as marked's own HTML block rule does
 # for each closing tag on a last line with no line feed; and a lookaround whose body is a repeated class anchored to the
 # end, which a pattern matched at each position reads again from each of them. A match at one position of a pattern
-# ending in a run, as BLANK_LINE's on one line, reads it once. An interpolated value is read as `X`.
+# ending in a run, as BLANK_LINE's on one line, reads it once. An interpolated value is read as `X`. The modules held to
+# it are the port's, audit_ai_config's, and markdown_sections', whose ATX_HEADING audit_ai_config reads headings with.
 END_ANCHORED_RUN = re.compile(r"(?:\]|\\[sSwWdD]|\.|X)[+*]\??(?:\\Z|\$)\)?$")
 LAZY_THEN_ANCHORED_RUN = re.compile(
     r"(?:\[\\s\\S\]|\[\^[^\]]*\]|(?<![\\\]])\.|X)[*+]\?[^|]*?(?:\[[^\]]*\]|\\s|\.)[*+]\??(?:\\n|\\Z|\$)(?![?*])"
@@ -653,12 +705,6 @@ LAZY_THEN_ANCHORED_RUN = re.compile(
 LOOKAROUND_RUN_TO_END = re.compile(r"\(\?<?[=!](?:\[[^\]]*\]|\\s|\.)[*+]\??(?:\\Z|\$)\)")
 SCANNING = frozenset({"sub", "subn", "search", "findall", "finditer", "split"})
 PATTERN_CALLS = SCANNING | {"compile", "match", "fullmatch"}
-# The forms older than the port that its walk reaches, each named in an issue to fix it: this test fails once one is
-# fixed, until its entry here goes.
-KNOWN_BACKTRACKING = {
-    r"lookaround: (?: {2,}|\\)\n(?![X]*\Z)": "INLINE_BREAK, #4007",
-    r"lazy: ^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*?)[ \t]*$": "_frontmatter's line pattern, #4007",
-}
 
 
 def _pattern_text(node: ast.expr) -> str | None:
@@ -790,17 +836,21 @@ def test_the_closed_comments_are_searched_for_only_up_to_the_last_closer() -> No
 
 
 def test_no_pattern_of_the_port_reads_a_run_again_from_each_of_its_characters() -> None:
-    sources = [Path(module.__file__).read_text(encoding="utf-8") for module in (marked_block, audit) if module.__file__]
-    assert len(sources) == 2
-    assert sorted(backtracking_forms(sources)) == sorted(KNOWN_BACKTRACKING)
+    # audit_ai_config's break and frontmatter entry patterns, and markdown_sections' ATX_HEADING, each once read a run
+    # of whitespace again from each place a lazy repeat or a match stopped, so the test reads all three modules.
+    modules = (marked_block, audit, markdown_sections)
+    sources = [Path(module.__file__).read_text(encoding="utf-8") for module in modules if module.__file__]
+    assert len(sources) == 3
+    assert backtracking_forms(sources) == []
 
 
 # The forms the test above refuses, each as a module's source: the trim the port once wrote, with its pattern compiled
 # in one module and used in another as audit_ai_config used marked_block's; the spellings `re.sub` and a pattern
 # compiled and called at once; marked's HTML block rule as the port once spelled it, and by lines with its closing tag
-# not atomic; and the break pattern matched at
-# each position. Then the forms it leaves alone: a strip, one match at a position, a run not at the end, the HTML rule
-# as the port spells it now, a lazy repeat whose anchor is optional, and a lookahead that ends at a character.
+# not atomic; the break pattern matched at each position; and the frontmatter entry and ATX heading patterns as they
+# were written. Then the forms it leaves alone: a strip, one match at a position, a run not at the end, the HTML rule
+# as the port spells it now, a lazy repeat whose anchor is optional, a lookahead that ends at a character, and the
+# break, frontmatter entry, and ATX heading patterns as they are written now.
 OLD_TRIM = r"""import re
 JS_SPACE_END = re.compile(rf"[{JS_SPACE}]+\Z")
 def js_trim(text):
@@ -820,6 +870,10 @@ BACKTRACKING_SOURCES = [
     ([OLD_HTML], [r"lazy: <(script|pre|style|textarea)[X>][\s\S]*?(?:</\1>[^\n]*\n+|\Z)"]),
     ([r"""BREAK = re.compile(rf"(?: {{2,}}|\\)\n(?![{JS_SPACE}]*\Z)")"""], [r"lookaround: (?: {2,}|\\)\n(?![X]*\Z)"]),
     ([r"""re.match(r"^(\w+):[ \t]*(.*?)[ \t]*$", line)"""], [r"lazy: ^(\w+):[ \t]*(.*?)[ \t]*$"]),
+    (
+        [r"""ATX = re.compile(r" {0,3}(?P<marks>#{1,6})[ \t]+(?P<text>.*?)(?:[ \t]+#+)?[ \t]*$")"""],
+        [r"lazy:  {0,3}(?P<marks>#{1,6})[ \t]+(?P<text>.*?)(?:[ \t]+#+)?[ \t]*$"],
+    ),
     (
         [r"""HTML = re.compile(rf"<(pre)[{S}>](?:(?:[^\n]*\n)*?(?:[^\n]*?</\1>)[^\n]*\n+|[\s\S]*\Z)")"""],
         [r"lazy: <(pre)[X>](?:(?:[^\n]*\n)*?(?:[^\n]*?</\1>)[^\n]*\n+|[\s\S]*\Z)"],
@@ -847,6 +901,17 @@ RUN.sub(" ", text)
     ),
     ([r"""FRONT_MATTER = re.compile(rf"---[{S}]*\n[\s\S]*?---[{S}]*\n?")"""], []),
     ([r"""BREAK = re.compile(r"(?: {2,}|\\)\n(?![ \t]*x)")"""], []),
+    ([r"""BREAK = re.compile(r"(?: {2,}|\\)\n")"""], []),
+    ([r"""ENTRY = re.compile(r"^(\w+):[ \t]*+((?:.*[^ \t\n])?)[ \t]*$")"""], []),
+    (
+        [
+            r"""ATX = re.compile(
+    r" {0,3}(?P<marks>#{1,6})[ \t]++(?P<text>[^\n]*[^ \t\n](?=[ \t]+#+[ \t]*$)|(?:[^\n]*[^ \t\n])?)"
+    r"(?:[ \t]+#+)?[ \t]*$"
+)"""
+        ],
+        [],
+    ),
 ]
 
 

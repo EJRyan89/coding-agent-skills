@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import sys
 import unittest
 from collections.abc import Callable, Iterator
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -530,6 +532,24 @@ def test_a_fence_closes_only_on_its_own_run_inside_what_holds_it(
 def test_an_atx_heading_is_read_as_commonmark_reads_one(line: str, expected: tuple[str, str] | None) -> None:
     heading = ATX_HEADING.match(line)
     assert expected == (None if heading is None else (heading.group("marks"), heading.group("text")))
+
+
+# ATX_HEADING as it was written before it read a run of spaces once, the oracle the new spelling is held to: its lazy
+# text, tried one character longer at a time, read the rest of a run of spaces inside it again at each step.
+QUADRATIC_ATX_HEADING = re.compile(r" {0,3}(?P<marks>#{1,6})[ \t]+(?P<text>.*?)(?:[ \t]+#+)?[ \t]*$")
+
+
+def test_an_atx_heading_is_matched_as_the_lazy_pattern_matched_it() -> None:
+    prefixes = ("", "#", " #", "##", "   #", "#######")
+    lines = (
+        prefix + "".join(rest) for prefix in prefixes for size in range(6) for rest in product(" \t#a\n\r", repeat=size)
+    )
+    for line in lines:
+        for method in ("match", "fullmatch", "search"):
+            old, new = getattr(QUADRATIC_ATX_HEADING, method)(line), getattr(ATX_HEADING, method)(line)
+            assert (new and (new.span(), new.regs, new.groupdict())) == (
+                old and (old.span(), old.regs, old.groupdict())
+            ), (method, line)
 
 
 @pytest.mark.parametrize(
