@@ -3277,7 +3277,7 @@ class RecordRefusalTests(RuntimeCanaryTestCase):
         # UTF-8 on Linux, held as a lone surrogate, is written as its escape: a path the canary cannot compare.
         self.assertIn("log.write(json.dumps(record)", runtime_canary.RECORDER)
         records = self.root / "direct.jsonl"
-        line = json.dumps({"argv": ["tool.py"], "cwd": "/home/folder\udcff", "pid": 1})
+        line = json.dumps({"argv": ["tool.py"], "cwd": "/home/you/folder\udcff", "pid": 1})
         records.write_text(line + "\n", encoding="utf-8")
         with self.assertRaises(runtime_canary.RecordRefused) as raised:
             runtime_canary.read_records(records)

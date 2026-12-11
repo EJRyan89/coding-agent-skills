@@ -16,6 +16,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validation"))
+
+from repository_hygiene import PROFILE
 
 from tools import captured_samples
 from tools.captured_samples import Sample, SampleError
@@ -24,8 +27,9 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 CAPTURED = REPOSITORY / "tests" / "fixtures" / "captured-output"
 PROVENANCE = "provenance.json"
 RUNTIMES = ("claude-code", "codex", "copilot-cli")
-# A path into a real profile or home, as a capture names it before its folders are written <temp> and <home>.
-MACHINE_PATHS = re.compile(r"[A-Za-z]:[\\/]+(?:Users|Documents and Settings)\b|(?<![\w.<>])/(?:home|Users)/\w")
+# A path into a real profile or home, as a capture names it before its folders are written <temp> and <home>: the
+# private-reference policy's own spellings of one, with no account name allowed.
+MACHINE_PATHS = re.compile(PROFILE, re.IGNORECASE)
 # A credential or an address a capture can carry: a GitHub token by its documented prefixes, an Anthropic or OpenAI
 # key, and an email address, as gh's answers name an author's or the one who armed auto-merge. Stated limits:
 # - a token right after a word character, such as `access_token_ghp_...` or `1ghp_...`, is not found, since the prefix
@@ -170,6 +174,11 @@ def test_every_sample_of_a_programs_output_records_that_programs_version_alone(p
         pytest.param('"C:\\\\Users\\\\someone"', id="windows-profile-in-json"),
         pytest.param("/home/someone/x", id="linux-home"),
         pytest.param("/Users/someone/x", id="mac-home"),
+        pytest.param("D:/Users/someone/x", id="another-drive"),
+        pytest.param("/c/Users/someone/x", id="git-bash-profile"),
+        pytest.param("/mnt/c/Users/someone/x", id="wsl-profile"),
+        pytest.param("/var/home/someone/x", id="fedora-atomic-home"),
+        pytest.param("\\\\wsl.localhost\\Ubuntu\\home\\someone", id="wsl-home-from-windows"),
     ],
 )
 def test_a_machines_profile_or_home_is_found(text: str) -> None:

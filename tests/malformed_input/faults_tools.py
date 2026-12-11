@@ -273,7 +273,7 @@ DRIVERS: list[Driver] = [
         git=True,
         from_checkout=True,
     ),
-    # The scan reads the list, then runs git grep over the checkout copy it lies in.
+    # The scan reads the list, then runs git grep over the commit HEAD names in the checkout copy it lies in.
     Driver(
         "tools/private_scan.py",
         "",

@@ -61,6 +61,7 @@ from validation_support import (
     qualified_name,
     relative_import_aliases,
     repository_files,
+    repository_paths,
     resolved_calls,
     resolved_references,
     scoped_nodes,
@@ -973,6 +974,29 @@ class RepositoryFilesFixtures(unittest.TestCase):
                     checkout / "tools" / "inner.py",
                     checkout / "tools" / "other.py",
                 ],
+                sorted(repository_files(checkout)),
+            )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_every_listed_path_is_a_repository_path_and_the_files_among_them_the_repository_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary)
+            self.repository(checkout, {"kept.txt": "kept\n", "gone.txt": "gone\n", "folder/inner.txt": "inner\n"})
+            (checkout / "gone.txt").unlink()
+            (checkout / "dangling").symlink_to(checkout / "nowhere")
+            (checkout / "to-folder").symlink_to(checkout / "folder", target_is_directory=True)
+            (checkout / "to-file").symlink_to(checkout / "kept.txt")
+            (checkout / "._kept.txt").write_bytes(SIDECAR_BYTES)
+            paths = sorted(repository_paths(checkout))
+            self.assertEqual(
+                [
+                    checkout / name
+                    for name in ("dangling", "folder/inner.txt", "gone.txt", "kept.txt", "to-file", "to-folder")
+                ],
+                paths,
+            )
+            self.assertEqual(
+                [checkout / name for name in ("folder/inner.txt", "kept.txt", "to-file")],
                 sorted(repository_files(checkout)),
             )
 

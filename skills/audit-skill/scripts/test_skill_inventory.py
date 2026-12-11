@@ -5018,7 +5018,7 @@ def test_a_link_destination_is_read_once_and_a_path_in_prose_still_counts(tmp_pa
         ("**g.md**, ${CLAUDE_SKILL_DIR}/h.md, and ./../i.md.\n", ["g.md", "${CLAUDE_SKILL_DIR}/h.md", "./../i.md"]),
         # A path holding `+`, `@`, or `~` was read from after that character; it is read whole.
         ("Read refs/v+2/a.md.\n", ["refs/v+2/a.md"]),
-        ("Read /home/a@b/x.md.\n", ["/home/a@b/x.md"]),
+        ("Read /home/you/a@b/x.md.\n", ["/home/you/a@b/x.md"]),
         ("Read `C:\\PROGRA~1\\notes\\a.md`.\n", ["C:\\PROGRA~1\\notes\\a.md"]),
         # A path after `,` or `:` was read by its tail; none is read.
         ("Read refs/a,b/x.md, C:z.md, and mailto:a@b.md.\n", []),

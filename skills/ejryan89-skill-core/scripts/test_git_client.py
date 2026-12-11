@@ -2368,28 +2368,29 @@ def test_output_line_takes_off_only_the_newline_that_ends_a_line() -> None:
 # Literal stderr of a fetch that reached the remote but failed in the local repository, as git prints it.
 LOCAL_FAILURES = {
     "stale ref lock": "error: cannot lock ref 'refs/remotes/origin/main': Unable to create "
-    "'/home/u/clone/.git/refs/remotes/origin/main.lock': File exists.\n\nAnother git process seems to be running in "
+    "'/home/you/clone/.git/refs/remotes/origin/main.lock': File exists.\n\nAnother git process seems to be running in "
     "this repository, or the lock file may be stale\n",
     "unwritable objects": "error: insufficient permission for adding an object to repository database .git/objects\n"
     "fatal: failed to write object\nfatal: unpack-objects failed\n",
     "full disk": "fatal: write error: No space left on device\nfatal: index-pack failed\n",
     "broken config": "fatal: bad config line 3 in file .git/config\n",
-    "broken global config": "fatal: bad config line 1 in file /home/u/.gitconfig\n",
+    "broken global config": "fatal: bad config line 1 in file /home/you/.gitconfig\n",
     "dubious ownership": "fatal: detected dubious ownership in repository at '/srv/clone'\n",
     "unwritable FETCH_HEAD": "error: cannot open '.git/FETCH_HEAD': Permission denied\n",
     "unwritable reflog": "error: cannot update the ref 'refs/remotes/origin/main': unable to append to "
     "'.git/logs/refs/remotes/origin/main': Permission denied\n",
-    "stale shallow lock": "fatal: Unable to create '/home/u/clone/.git/shallow.lock': File exists.\n\nAnother git "
+    "stale shallow lock": "fatal: Unable to create '/home/you/clone/.git/shallow.lock': File exists.\n\nAnother git "
     "process seems to be running in this repository, or the lock file may be stale\n",
-    "unwritable pack folder": "fatal: Unable to create temporary file '/home/u/clone/.git/objects/pack/tmp_pack_XXXXXX'"
-    ": Permission denied\nfatal: fetch-pack: invalid index-pack output\n",
-    "a Windows path": "error: cannot open 'C:\\Users\\u\\clone\\.git\\FETCH_HEAD': Permission denied\n",
-    "a path of another spelling": "error: could not open '/home/u/clone/.git/packed-refs.new' for writing: Read-only "
+    "unwritable pack folder": "fatal: Unable to create temporary file "
+    "'/home/you/clone/.git/objects/pack/tmp_pack_XXXXXX': Permission denied\nfatal: fetch-pack: invalid index-pack "
+    "output\n",
+    "a Windows path": "error: cannot open 'C:\\Users\\you\\clone\\.git\\FETCH_HEAD': Permission denied\n",
+    "a path of another spelling": "error: could not open '/home/you/clone/.git/packed-refs.new' for writing: Read-only "
     "file system\n",
     # git says `unable to access` of a local file it cannot read, as of a URL it cannot reach.
     "unreadable repository config": "warning: unable to access '.git/config': Permission denied\nfatal: unable to "
     "access '.git/config': Permission denied\n",
-    "unreadable global config": "warning: unable to access '/home/u/.gitconfig': Permission denied\nfatal: unknown "
+    "unreadable global config": "warning: unable to access '/home/you/.gitconfig': Permission denied\nfatal: unknown "
     "error occurred while reading the configuration files\n",
     # write_or_die's line for a received pack names no path, whatever the file system answered.
     "pack write, ENOSPC": "fatal: write error: No space left on device\nfatal: fetch-pack: invalid index-pack output\n",

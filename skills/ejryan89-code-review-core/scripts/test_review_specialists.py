@@ -1794,7 +1794,7 @@ class EntrypointPromptTests(unittest.TestCase):
 class SymbolicLinkPromptTests(unittest.TestCase):
     DIFF = (
         "diff --git a/tools/cache b/tools/cache\nnew file mode 120000\nindex 0000000..1111111\n--- /dev/null\n"
-        '+++ b/tools/cache\n@@ -0,0 +1 @@\n+/home/dev/"x"\n\\ No newline at end of file\n'
+        '+++ b/tools/cache\n@@ -0,0 +1 @@\n+/home/you/"x"\n\\ No newline at end of file\n'
         "diff --git a/old b/renamed\nsimilarity index 100%\nrename from old\nrename to renamed\n"
         "diff --git a/src/A.cs b/src/A.cs\n--- a/src/A.cs\n+++ b/src/A.cs\n@@ -1 +1 @@\n-a\n+b\n"
     )
@@ -1808,10 +1808,10 @@ class SymbolicLinkPromptTests(unittest.TestCase):
             "unchanged/link": "symbolic-link",
         }
         links = rs.symbolic_links(diff, excluded)
-        self.assertEqual({"tools/cache": (1, '/home/dev/"x"'), "renamed": None}, links)
+        self.assertEqual({"tools/cache": (1, '/home/you/"x"'), "renamed": None}, links)
         # The target is the pull request's text, so it is quoted rather than spliced into the prompt.
         self.assertEqual(
-            '"tools/cache" -> "/home/dev/\\"x\\"" (added line 1)', rs.describe_link("tools/cache", links["tools/cache"])
+            '"tools/cache" -> "/home/you/\\"x\\"" (added line 1)', rs.describe_link("tools/cache", links["tools/cache"])
         )
         self.assertEqual('"renamed" (its target is not in the diff)', rs.describe_link("renamed", None))
 
@@ -1822,7 +1822,7 @@ class SymbolicLinkPromptTests(unittest.TestCase):
             "pull_request": {},
             "source_snapshot": {"root": "C:/source"},
         }
-        links: dict[str, tuple[int, str] | None] = {"tools/cache": (1, "/home/dev/x")}
+        links: dict[str, tuple[int, str] | None] = {"tools/cache": (1, "/home/you/x")}
         for dispositions_only in (False, True):
             role = {
                 "id": GENERIC_SPECIALIST,

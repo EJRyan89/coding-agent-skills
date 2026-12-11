@@ -625,7 +625,7 @@ class RuntimeContractTests(unittest.TestCase):
                 {
                     b"src/A.cs": ("100644", b"class A {}\n"),
                     b"tools/run.sh": ("100755", b"echo run\n"),
-                    b"tools/cache": ("120000", b"/home/dev/.cache/tool"),
+                    b"tools/cache": ("120000", b"/home/you/.cache/tool"),
                     b"vendor/lib": ("160000", b"d" * 40),
                 },
             )
@@ -644,7 +644,7 @@ class RuntimeContractTests(unittest.TestCase):
             diff = root / "diff.patch"
             diff.write_text(
                 "diff --git a/tools/cache b/tools/cache\nnew file mode 120000\nindex 0000000..1111111\n"
-                "--- /dev/null\n+++ b/tools/cache\n@@ -0,0 +1 @@\n+/home/dev/.cache/tool\n"
+                "--- /dev/null\n+++ b/tools/cache\n@@ -0,0 +1 @@\n+/home/you/.cache/tool\n"
                 "\\ No newline at end of file\n",
                 encoding="utf-8",
             )

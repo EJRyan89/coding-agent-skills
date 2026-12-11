@@ -74,7 +74,7 @@ def misread_escapes(prefix: str, body: str, context: str) -> list[str]:
 
     Lexically, an escape is misread where a name follows it and a drive letter and its colon or a slash come before it,
     as in "C:\\temp" and "dir/\\new". \\a, \\b, and \\v, which text seldom means, are misread too wherever a word
-    character sits beside them, as in "\\bin" and "C:\\\\Users\\bin"; \\n, \\r, \\t, and \\f beside one are the
+    character sits beside them, as in "\\bin" and "C:\\\\Work\\bin"; \\n, \\r, \\t, and \\f beside one are the
     characters text means, as in "\\nNext line", "tab\\there", and the form feed that opens a PDF page's text. A
     literal that means the character, such as "\\n" alone, "line\\n" ending in it, or "name:\\n" closing a YAML key, is
     never one. A literal a path constructor takes is misread at any control escape, since no path holds one. A pattern

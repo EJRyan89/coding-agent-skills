@@ -462,7 +462,7 @@ class ParsingTests(unittest.TestCase):
         home = (
             Path("D:/Profiles/YourName/a dir/.agents/skills")
             if platform_support.WINDOWS
-            else Path("/home/a dir/.agents")
+            else Path("/home/you/a dir/.agents")
         )
         found = discovery.parse_codex_catalog(
             catalog_answer(

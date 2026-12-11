@@ -59,7 +59,7 @@ class PathFormTests(unittest.TestCase):
         )
 
     def test_a_posix_path_has_one_form(self) -> None:
-        self.assertEqual(["/home/fixture/a b"], path_forms(PurePosixPath("/home/fixture/a b")))
+        self.assertEqual(["/home/you/a b"], path_forms(PurePosixPath("/home/you/a b")))
 
 
 class RelocateTests(Temporary):
