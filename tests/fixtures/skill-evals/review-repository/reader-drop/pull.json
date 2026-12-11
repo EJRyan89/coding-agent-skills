@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "repository": "example/import-audit",
+  "number": 23,
+  "title": "refactor(audit-ai-config): read the unfenced lines through one generator",
+  "base_ref": "main",
+  "head_ref": "unfenced-lines",
+  "threads": [],
+  "body": "Moves the fence tracking out of `read_claude_imports` into `_unfenced_lines`, so the reader is one comprehension over the lines a fence does not hide, and drops the caret `match()` makes redundant. The README now says the audit flags a missing import.\n\nNo output changes: the reader returns the same paths on every input.\n\n## Upgrade note\n\nNone.\n\n## Validation\n\nRan the audit over this repository's CLAUDE.md before and after; it lists the same imports.\n",
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}

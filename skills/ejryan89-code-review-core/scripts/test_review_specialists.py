@@ -328,14 +328,14 @@ class ManifestTests(unittest.TestCase):
                 self.assertNotIn("reads_source", validate_adapter_manifest(reading(value))["specialists"][2])
         self.assertNotIn("reads_source", validate_adapter_manifest(manifest())["specialists"][2], "absent is false")
         # A hold this release does not know is refused, never taken for a weaker one.
-        for value, found in (
+        for unknown, found in (
             (1, "integer 1"),
             ("FILES", 'string "FILES"'),
             ("yes", 'string "yes"'),
             ([True], "an array"),
         ):
             with (
-                self.subTest(value=value),
+                self.subTest(value=unknown),
                 self.assertRaisesRegex(
                     RuntimeContractError,
                     re.escape(
@@ -344,7 +344,7 @@ class ManifestTests(unittest.TestCase):
                     ),
                 ),
             ):
-                validate_adapter_manifest(reading(value))
+                validate_adapter_manifest(reading(unknown))
 
     def test_size_effort_is_kept_only_when_given_and_a_malformed_one_is_refused(self) -> None:
         # A size effort names the effort to use above a threshold on added lines, on the longest new file, or

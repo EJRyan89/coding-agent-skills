@@ -1,0 +1,8 @@
+{
+  "skill": "review-prs",
+  "reviewer": "review-repository",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "skills/audit-ai-config/scripts/audit_ai_config.py", "lines": [13, 14], "severity": "SHOULD_FIX", "source": "reader-change"}
+  ]
+}

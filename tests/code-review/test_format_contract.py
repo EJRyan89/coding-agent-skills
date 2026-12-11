@@ -922,6 +922,7 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "when": "compatibility-window-open",
                 "model": "sonnet",
                 "effort": "high",
+                "reads_source": "files",
             },
             {
                 "id": "api-review",
@@ -962,7 +963,8 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     del plain["specialists"][1]["title_types"], plain["specialists"][1]["inputs"]
     # A specialist that reviews every change at one effort.
     del plain["specialists"][1]["size_effort"]
-    # A specialist that may conclude from the diff alone.
+    # Specialists that may conclude from the diff alone, one of them stating so.
+    plain["specialists"][0]["reads_source"] = False
     del plain["specialists"][1]["reads_source"]
     return entrypoint, [specialists, plain]
 

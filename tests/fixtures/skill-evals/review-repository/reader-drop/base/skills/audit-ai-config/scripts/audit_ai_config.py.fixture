@@ -1,0 +1,27 @@
+"""Read the files a CLAUDE.md imports, as Claude Code loads them.
+
+Claude Code loads, on each line outside a fenced code block, the `@path` that starts the line or follows a list
+item's marker, such as `- @notes.md`. Each path is returned once per line that names it, in the order of the lines.
+"""
+
+from __future__ import annotations
+
+import re
+
+FENCE = re.compile(r"^(```|~~~)")
+IMPORT = re.compile(r"^(?:[-*+] +)?@(\S+)")
+
+
+def read_claude_imports(text: str) -> list[str]:
+    paths: list[str] = []
+    fenced = False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        match = IMPORT.match(line)
+        if match:
+            paths.append(match.group(1))
+    return paths
