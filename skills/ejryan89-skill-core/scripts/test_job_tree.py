@@ -21,6 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import ctypes_bindings
 import job_tree
 from bounded_process import Finished, run_bounded
 from job_tree import GroupTree, JobRefused, JobTree, TreeNotEnded
@@ -254,7 +255,7 @@ class FailingKernel:
     thread's last error. The arguments of each failed call are kept in order."""
 
     def __init__(self, *failing: str) -> None:
-        self.real = job_tree._kernel32()
+        self.real = ctypes_bindings.kernel32()
         self.failing = set(failing)
         self.failed: dict[str, list[tuple[Any, ...]]] = {}
 
@@ -465,7 +466,7 @@ if sys.platform == "win32":
                 run_bounded(command, STARTUP_SECONDS, tree=SignalledTree(self.ready))
             with self.assertRaises(PermissionError, msg="the error is true: the program still holds its file"):
                 self.held.unlink()
-            self.assertTrue(job_tree._kernel32().CloseHandle(kernel.failed["TerminateJobObject"][0][0]))
+            self.assertTrue(ctypes_bindings.kernel32().CloseHandle(kernel.failed["TerminateJobObject"][0][0]))
             self.assert_released()
 
         def test_leaving_the_tree_returns_only_once_every_program_has_let_go_of_its_files(self) -> None:
@@ -754,6 +755,7 @@ def windows_calls(kernel: SnapshotKernel) -> Iterator[None]:
     with (
         mock.patch.object(job_tree, "_kernel32", return_value=kernel),
         mock.patch.object(job_tree, "sys", mock.Mock(platform="win32")),
+        mock.patch.object(ctypes_bindings, "sys", mock.Mock(platform="win32")),
         mock.patch.object(ctypes, "get_last_error", side_effect=lambda: kernel.error, create=True),
         mock.patch.object(ctypes, "FormatError", side_effect=lambda error: f"Windows says {error}. ", create=True),
     ):
@@ -1165,7 +1167,7 @@ class ProcessTreeTests(unittest.TestCase):
             (
                 job_tree.PROCESS_TERMINATE,
                 job_tree.PROCESS_SET_QUOTA,
-                job_tree.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                ctypes_bindings.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
                 job_tree.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                 job_tree.JOB_OBJECT_LIMIT_PROCESS_MEMORY,
                 job_tree.CREATE_NO_WINDOW,
@@ -1174,11 +1176,11 @@ class ProcessTreeTests(unittest.TestCase):
                 job_tree.THREAD_SUSPEND_RESUME,
                 job_tree.THREAD_QUERY_LIMITED_INFORMATION,
                 job_tree.PROCESS_QUERY_INFORMATION,
-                job_tree.PSS_CAPTURE_THREADS,
-                job_tree.PSS_WALK_THREADS,
-                job_tree.ERROR_SUCCESS,
+                ctypes_bindings.PSS_CAPTURE_THREADS,
+                ctypes_bindings.PSS_WALK_THREADS,
+                ctypes_bindings.ERROR_SUCCESS,
                 job_tree.ERROR_NO_MORE_ITEMS,
-                job_tree.RESUME_FAILED,
+                ctypes_bindings.RESUME_FAILED,
             ),
         )
 
@@ -1186,9 +1188,9 @@ class ProcessTreeTests(unittest.TestCase):
         # Pinned against the offsets C's natural alignment gives the declaration Microsoft documents, with FILETIME as
         # two 32-bit halves on every platform, so a FILETIME whose halves are a C long, 8 bytes on Linux and macOS,
         # fails here wherever the suite runs.
-        self.assertEqual(8, ctypes.sizeof(job_tree._FileTime))
+        self.assertEqual(8, ctypes.sizeof(ctypes_bindings.FileTime))
         pointers = ctypes.sizeof(ctypes.c_void_p)
-        entry = job_tree._PssThreadEntry
+        entry = ctypes_bindings.PssThreadEntry
         offsets = {field[0]: getattr(entry, field[0]).offset for field in entry._fields_}
         if pointers == 8:
             expected = {

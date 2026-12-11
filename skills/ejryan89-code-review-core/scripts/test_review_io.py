@@ -7,18 +7,21 @@ import os
 import re
 import shutil
 import stat
+import struct
 import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import ctypes_bindings
 import review_io
 import skill_roots
 from atomic_file import ReadOnlyTargetError, UnfinishedCopyError
@@ -282,6 +285,76 @@ class LockOwnerSizeTests(unittest.TestCase):
         identity = self.inspect(review_io.OWNER_MAXIMUM_BYTES + 1)
         self.assertIsNone(identity.token)
         self.assertTrue(identity.torn)
+
+
+# Read before any test patches sys.platform: OSError's own constructor follows the platform it runs on.
+RUNS_ON_WINDOWS = sys.platform == "win32"
+# CreateFileW's INVALID_HANDLE_VALUE, (HANDLE)-1, as its HANDLE restype returns it: every bit of a pointer set.
+INVALID_HANDLE = (1 << (8 * struct.calcsize("P"))) - 1
+
+
+class OpenSharedOnWindowsTests(unittest.TestCase):
+    """open_shared's Windows path, run on every platform with kernel32, its error readers, and msvcrt injected."""
+
+    @override
+    def setUp(self) -> None:
+        self.path = Path(tempfile.gettempdir()) / "owner.json"
+        self.closed: list[object] = []
+        self.handle: object = 7
+        kernel32 = SimpleNamespace(CreateFileW=self.create_file, CloseHandle=self.closed.append)
+        self.msvcrt = mock.Mock()
+        self.last_error = mock.Mock(return_value=32)
+        self.error_text = mock.Mock(return_value="The file is in use.")
+        for patcher in (
+            mock.patch.object(sys, "platform", "win32"),
+            mock.patch.dict(sys.modules, {"msvcrt": self.msvcrt}),
+            mock.patch.object(ctypes_bindings, "kernel32", return_value=kernel32),
+            mock.patch.object(ctypes_bindings, "last_error", self.last_error),
+            mock.patch.object(ctypes_bindings, "error_text", self.error_text),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def create_file(self, *arguments: object) -> object:
+        self.opened = arguments
+        return self.handle
+
+    def test_a_handle_create_file_refuses_raises_its_last_error_for_the_path(self) -> None:
+        for refused in (None, INVALID_HANDLE):
+            with self.subTest(handle=refused):
+                self.handle = refused
+                with self.assertRaises(OSError) as caught:
+                    review_io.open_shared(self.path)
+                if RUNS_ON_WINDOWS:
+                    # Windows reads the fourth argument as the Windows error and maps it: a sharing violation, 32,
+                    # is EACCES, so the error is a PermissionError.
+                    self.assertIsInstance(caught.exception, PermissionError)
+                    self.assertEqual(errno.EACCES, caught.exception.errno)
+                    self.assertEqual(32, getattr(caught.exception, "winerror", None))
+                else:
+                    self.assertIsNone(caught.exception.errno)
+                self.assertEqual("The file is in use.", caught.exception.strerror)
+                self.assertEqual(str(self.path), caught.exception.filename)
+                self.last_error.assert_called_with("CreateFileW")
+                self.error_text.assert_called_with(32)
+                self.msvcrt.open_osfhandle.assert_not_called()
+                self.assertEqual([], self.closed)
+
+    def test_the_file_is_opened_for_reading_shared_with_deletion(self) -> None:
+        self.msvcrt.open_osfhandle.side_effect = OSError(errno.EMFILE, "Too many open files")
+        with self.assertRaises(OSError):
+            review_io.open_shared(self.path)
+        self.assertEqual((str(self.path), 0x80000000, 0x7, None, 3, 0x80, None), self.opened)
+        self.last_error.assert_not_called()
+
+    def test_a_handle_no_descriptor_takes_is_closed_and_the_error_raised(self) -> None:
+        refused = OSError(errno.EMFILE, "Too many open files")
+        self.msvcrt.open_osfhandle.side_effect = refused
+        with self.assertRaises(OSError) as caught:
+            review_io.open_shared(self.path)
+        self.assertIs(refused, caught.exception)
+        self.msvcrt.open_osfhandle.assert_called_once_with(7, os.O_RDONLY)
+        self.assertEqual([7], self.closed)
 
 
 class ParallelCallTests(unittest.TestCase):

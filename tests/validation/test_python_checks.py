@@ -5247,9 +5247,9 @@ def probe(pid):
 
 
 def query():
-    enabled = ctypes.CDLL("ntdll").RtlAreLongPathsEnabled
-    enabled.restype = ctypes.c_ubyte
-    return enabled()
+    ntdll = ctypes.CDLL("ntdll")
+    ntdll.RtlAreLongPathsEnabled.restype = ctypes.c_ubyte
+    return ntdll.RtlAreLongPathsEnabled()
 
 
 def sanctioned(handle):
@@ -6425,6 +6425,79 @@ DECLARED = "    lib.CloseHandle.argtypes = [wintypes.HANDLE]\n    lib.CloseHandl
     ],
 )
 def test_ctypes_policy_reads_each_form_resolved_call_follows(body: str) -> None:
+    assert resolved_rows(python_checks.ctypes_declaration_problems, body) == marked_rows(body)
+
+
+# Each foreign function a module refers to other than by calling it, which a caller anywhere may call with arguments,
+# refused unless both its argtypes and its restype are assigned; a function a refused call names is reported there.
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("def f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe  # read\n", id="returned"),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    return dict(probe=lib.Probe)  # read\n", id="held in a record"
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    lib.Probe.restype = ctypes.c_int\n"
+            "    return lib.Probe  # read\n",
+            id="given only its restype",
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    lib.Probe.restype = ctypes.c_int\n"
+            "    probe = lib.Probe  # read\n    return probe()\n",
+            id="bound to a name and called with no arguments",
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    return getattr(lib, 'Probe')  # read\n", id="a literal getattr"
+        ),
+        pytest.param(
+            "class K:\n    def __init__(self):\n        self.lib = ctypes.WinDLL('k')\n\n"
+            "    def probe(self):\n        return self.lib.Probe  # read\n",
+            id="read off the library a class binds",
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    lib.Probe.argtypes = []\n"
+            "    lib.Probe.restype = ctypes.c_int\n    return lib.Probe\n",
+            id="declared both ways passes",
+        ),
+        pytest.param(
+            "def f(holder):\n    lib = ctypes.WinDLL('k')\n    setattr(holder, 'probe', lib.Probe)  # read\n",
+            id="stored by setattr",
+        ),
+        pytest.param(
+            "def f(holder):\n    lib = ctypes.WinDLL('k')\n    return getattr(holder, 'probe', lib.Probe)  # read\n",
+            id="a getattr's default",
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    return getattr(lib.Probe, '__call__')  # read\n",
+            id="a getattr of a member no declaration is",
+        ),
+        pytest.param(
+            "def f(x):\n    lib = ctypes.WinDLL('k')\n    return x.getattr(lib.Probe, 'restype')  # read\n",
+            id="a method named getattr on another receiver",
+        ),
+        pytest.param(
+            "import builtins\n\n\ndef f():\n    lib = ctypes.WinDLL('k')\n"
+            "    return builtins.getattr(lib.Probe, 'restype'), builtins.delattr(lib.Probe, 'errcheck')\n",
+            id="a declaration looked up through builtins passes",
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    if hasattr(lib.Probe, 'errcheck'):\n"
+            "        delattr(lib.Probe, 'errcheck')\n    setattr(lib.Probe, 'errcheck', None)\n"
+            "    return getattr(lib.Probe, 'restype')\n",
+            id="a member looked up on a foreign function passes",
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    lib.Probe(1)  # read\n    return lib.Probe\n",
+            id="a function a refused call names, held too, is reported once",
+        ),
+        pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe.restype, lib.Probe.argtypes\n",
+            id="a declaration read passes",
+        ),
+    ],
+)
+def test_ctypes_policy_refuses_a_foreign_function_referenced_undeclared(body: str) -> None:
     assert resolved_rows(python_checks.ctypes_declaration_problems, body) == marked_rows(body)
 
 
@@ -9161,6 +9234,8 @@ class PrefixedCacheTests(unittest.TestCase):
 
 # The indirection policies: each row is a module body after RESTRICTED_IMPORTS, whose lines marked `# read` are those
 # the policy refuses and no others.
+# The one module that loads a foreign library, declares a foreign function, and lays out a structure.
+CTYPES_OWNER = "skills/ejryan89-skill-core/scripts/ctypes_bindings.py"
 RESTRICTED_IMPORTS = (
     "import builtins\nimport ctypes\nimport functools\nimport importlib\nimport importlib.util\nimport inspect\n"
     "import json\nimport operator\nimport os\nimport runpy\nimport subprocess\nimport sys\n\n"
@@ -9353,6 +9428,284 @@ def test_indirection_policy_refuses_each_enumerating_attribute(body: str) -> Non
     assert refused == marked
 
 
+# Each ctypes name and form only ctypes_bindings may hold, refused anywhere else: a structure, an array, or a function
+# prototype's type, an error reader, a ctypes private that loads a library or makes a foreign function, a declaration
+# set on a foreign function, a layout name set on a class, and an array built by `*`. Each passing form is read.
+CTYPES_OWNER_ONLY_ROWS = {
+    "a ctypes Structure subclassed": "class S(ctypes.Structure):  # read\n    pass\n",
+    "a ctypes Union subclassed": "class U(ctypes.Union):  # read\n    pass\n",
+    "a big-endian structure subclassed": "class S(ctypes.BigEndianStructure):  # read\n    pass\n",
+    "a little-endian union subclassed": "class U(ctypes.LittleEndianUnion):  # read\n    pass\n",
+    "a wintypes structure": "from ctypes import wintypes\n\n\ndef f():\n    return wintypes.FILETIME()  # read\n",
+    "a wintypes structure's pointer": "from ctypes import wintypes\n\nP = wintypes.LPFILETIME  # read\n",
+    "a wintypes structure imported and called": (
+        "from ctypes.wintypes import RECT\n\n\ndef f():\n    return RECT()  # read\n"
+    ),
+    "ctypes.get_last_error called": "def f():\n    return ctypes.get_last_error()  # read\n",
+    "ctypes.set_last_error called": "def f():\n    return ctypes.set_last_error(0)  # read\n",
+    "ctypes.get_errno called": "def f():\n    return ctypes.get_errno()  # read\n",
+    "ctypes.set_errno imported and called": "from ctypes import set_errno\n\n\ndef f():\n    set_errno(0)  # read\n",
+    "ctypes.FormatError called": "def f(t):\n    return ctypes.FormatError(t)  # read\n",
+    "ctypes.WinError raised": "def f():\n    raise ctypes.WinError()  # read\n",
+    "ctypes.GetLastError called": "def f():\n    return ctypes.GetLastError()  # read\n",
+    "a CFUNCTYPE prototype": "def f():\n    return ctypes.CFUNCTYPE(ctypes.c_int)  # read\n",
+    "a WINFUNCTYPE prototype": "def f():\n    return ctypes.WINFUNCTYPE(ctypes.c_int)  # read\n",
+    "a PYFUNCTYPE prototype": "def f():\n    return ctypes.PYFUNCTYPE(ctypes.c_int)  # read\n",
+    "a pointer type completed": "def f(p, t):\n    ctypes.SetPointerType(p, t)  # read\n",
+    "ctypes.ARRAY called": "def f():\n    return ctypes.ARRAY(ctypes.c_int, 3)  # read\n",
+    "a ctypes Array subclassed": "class A(ctypes.Array):  # read\n    pass\n",
+    "ctypes's own dlopen": "def f(t):\n    return ctypes._dlopen(t)  # read\n",
+    "ctypes's own function pointer subclassed": "class F(ctypes._CFuncPtr):  # read\n    pass\n",
+    "a ctypes library loader": "def f():\n    return ctypes.LibraryLoader(object)  # read\n",
+    "a _ctypes dlopen": "import _ctypes\n\n\ndef f(t):\n    return _ctypes.dlopen(t)  # read\n",
+    "a _ctypes structure subclassed": "import _ctypes\n\n\nclass S(_ctypes.Structure):  # read\n    pass\n",
+    "a _ctypes call_function": "import _ctypes\n\n\ndef f(t):\n    return _ctypes.call_function(t, ())  # read\n",
+    "ctypes's pointer type cache written": "def f(t, u):\n    ctypes._pointer_type_cache[t] = u  # read\n",
+    "ctypes's pointer type cache fallback written": (
+        "def f(t, u):\n    ctypes._pointer_type_cache_fallback[t] = u  # read\n"
+    ),
+    "ctypes's pointer type cache class": "def f():\n    return ctypes._PointerTypeCache()  # read\n",
+    "ctypes's prototype cache cleared": "def f():\n    ctypes._c_functype_cache.clear()  # read\n",
+    "ctypes's Windows prototype cache cleared": "def f():\n    ctypes._win_functype_cache.clear()  # read\n",
+    "ctypes's caches reset": "def f():\n    ctypes._reset_cache()  # read\n",
+    "a ctypes prototype flag": "def f():\n    return ctypes._FUNCFLAG_CDECL | ctypes._FUNCFLAG_USE_ERRNO  # read\n",
+    "a ctypes prototype flag imported": "from ctypes import _FUNCFLAG_STDCALL\n\nFLAGS = _FUNCFLAG_STDCALL  # read\n",
+    "a pointer type redirected": "def f(t, u):\n    t.__pointer_type__ = u  # read\n",
+    "a pointer type redirected by setattr": "def f(t, u):\n    setattr(t, '__pointer_type__', u)  # read\n",
+    "a pointer type deleted": "def f(t):\n    del t.__pointer_type__  # read\n",
+    "a prototype through type": "def f(a):\n    return type(ctypes.memmove)(a)  # read\n",
+    "a prototype through builtins.type": (
+        "import builtins\n\n\ndef f(a):\n    return builtins.type(ctypes.memmove)(a)  # read\n"
+    ),
+    "a prototype of a record's function": (
+        "import ctypes_bindings\n\n\ndef f(a):\n    return type(ctypes_bindings.kernel32().CloseHandle)(a)  # read\n"
+    ),
+    "a prototype of a bound record's function": (
+        "import ctypes_bindings\n\n\ndef f(a):\n    k = ctypes_bindings.kernel32()\n"
+        "    return type(k.CloseHandle)(a)  # read\n"
+    ),
+    "a prototype of an imported function": (
+        "from ctypes import memmove\n\n\ndef f(a):\n    return type(memmove)(a)  # read\n"
+    ),
+    "a ctypes value's class": "def f():\n    return ctypes.c_int(0).__class__ * 3  # read\n",
+    "a ctypes function's class by a literal getattr": (
+        "def f(a):\n    return getattr(ctypes.memmove, '__class__')(a)  # read\n"
+    ),
+    "an array by builtins.getattr of __rmul__": (
+        "import builtins\n\n\ndef f():\n    return builtins.getattr(ctypes.c_int, '__rmul__')(3)  # read\n"
+    ),
+    "an array by math.prod": "import math\n\n\ndef f():\n    return math.prod((ctypes.c_int, 3))  # read\n",
+    "an array by math.prod's start": (
+        "import math\n\n\ndef f():\n    return math.prod([3], start=ctypes.c_int)  # read\n"
+    ),
+    "an array by math.prod imported, over a bound type": (
+        "from math import prod\n\n\ndef f(n):\n    kind = ctypes.c_int\n    return prod([kind, n])  # read\n"
+    ),
+    "type mapped over a ctypes function": ("def f(a):\n    return list(map(type, [ctypes.memmove]))[0](a)  # read\n"),
+    "type in a partial of a ctypes function": (
+        "import functools\n\n\ndef f(a):\n    return functools.partial(type, ctypes.memmove)()(a)  # read\n"
+    ),
+    "builtins.type bound to a name, then called on a ctypes function": (
+        "import builtins\n\n\ndef f(a):\n    of = builtins.type\n    return of(ctypes.memmove)(a)  # read\n"
+    ),
+    "operator.mul reduced over a ctypes type": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return functools.reduce(operator.mul, (ctypes.c_int, 3))  # read\n"
+    ),
+    "operator.mul mapped over a ctypes type": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return list(map(operator.mul, [ctypes.c_int], [3]))  # read\n"
+    ),
+    "operator.mul in a partial of a ctypes type": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return functools.partial(operator.mul, ctypes.c_int)(3)  # read\n"
+    ),
+    "math.prod in a partial of a ctypes type": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return functools.partial(math.prod, (ctypes.c_int, 3))()  # read\n"
+    ),
+    "math.prod over a bound display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    kinds = (ctypes.c_int, 3)\n"
+        "    return math.prod(kinds)  # read\n"
+    ),
+    "type mapped over a bound display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(a):\n"
+        "    fns = [ctypes.memmove]\n"
+        "    return list(map(type, fns))[0](a)  # read\n"
+    ),
+    "type chosen by a condition": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(a, c):\n"
+        "    return (type if c else len)(ctypes.memmove)(a)  # read\n"
+    ),
+    "operator.mul chosen by a condition": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(c):\n"
+        "    m = operator.mul if c else operator.add\n"
+        "    return m(ctypes.c_int, 3)  # read\n"
+    ),
+    "math.prod over a starred display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return math.prod(*[[ctypes.c_int, 3]])  # read\n"
+    ),
+    "math.prod over a generator": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return math.prod(k for k in (ctypes.c_int, 3))  # read\n"
+    ),
+    "operator.mul over starred bound operands": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    args = (ctypes.c_int, 3)\n"
+        "    return operator.mul(*args)  # read\n"
+    ),
+    "type chosen by a boolean operation": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(a, c):\n"
+        "    return (c or type)(ctypes.memmove)(a)  # read\n"
+    ),
+    "math.prod's start given through a dict": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        '    return math.prod([3], **{"start": ctypes.c_int})  # read\n'
+    ),
+    "math.prod over a list comprehension": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return math.prod([k for k in (ctypes.c_int, 3)])  # read\n"
+    ),
+    "math.prod over a generator of a bound display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    kinds = (ctypes.c_int, 3)\n"
+        "    return math.prod(k for k in kinds)  # read\n"
+    ),
+    "a declaration set by setattr imported under another name": (
+        "from builtins import setattr as put\n\n\ndef f(fn):\n    put(fn, 'restype', None)  # read\n"
+    ),
+    "a declaration set by setattr bound to a name": (
+        "def f(fn):\n    put = setattr\n    put(fn, 'argtypes', [])  # read\n"
+    ),
+    "a declaration set by setattr in a partial": (
+        "import functools\n\n\ndef f(fn):\n    return functools.partial(setattr, fn, 'argtypes')  # read\n"
+    ),
+    "a declaration deleted by delattr mapped": (
+        "def f(fn):\n    return list(map(delattr, [fn], ['errcheck']))  # read\n"
+    ),
+    "math.prod over a dict comprehension's keys": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    return math.prod({k: 1 for k in [ctypes.c_int]})  # read\n"
+    ),
+    "math.prod over a dict comprehension's key expression": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(n):\n"
+        "    return math.prod({ctypes.c_int: 1 for _ in range(n)})  # read\n"
+    ),
+    "math.prod over a dict comprehension of a bound display": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f():\n"
+        "    kinds = [ctypes.c_int]\n"
+        "    return math.prod({k: 1 for k in kinds})  # read\n"
+    ),
+    "an array by __mul__": "def f():\n    return ctypes.c_int.__mul__(3)  # read\n",
+    "an array by __rmul__": "def f():\n    return ctypes.c_int.__rmul__(3)  # read\n",
+    "an array maker bound": "def f():\n    make = ctypes.c_int.__mul__  # read\n    return make(3)\n",
+    "an array by a literal getattr of __mul__": "def f():\n    return getattr(ctypes.c_int, '__mul__')(3)  # read\n",
+    "an array by operator.mul": "import operator\n\n\ndef f():\n    return operator.mul(ctypes.c_int, 3)  # read\n",
+    "an array by operator.imul imported": (
+        "from operator import imul\n\n\ndef f():\n    return imul(3, ctypes.c_int)  # read\n"
+    ),
+    "an array by operator.__mul__": (
+        "import operator\n\n\ndef f():\n    kind = ctypes.c_int\n    return operator.__mul__(kind, 3)  # read\n"
+    ),
+    "an argtypes assigned": "def f(t):\n    t.argtypes = []  # read\n",
+    "a restype assigned": "def f(t):\n    t.restype = None  # read\n",
+    "an errcheck assigned in a chain": "def f(t, u):\n    t.errcheck = u.errcheck = None  # read\n",
+    "a restype assigned unpacked": "def f(t):\n    t.restype, t.argtypes = None, []  # read\n",
+    "an errcheck deleted": "def f(t):\n    del t.errcheck  # read\n",
+    "a restype by setattr": "def f(t):\n    setattr(t, 'restype', None)  # read\n",
+    "an argtypes by delattr": "def f(t):\n    delattr(t, 'argtypes')  # read\n",
+    "an errcheck by object.__setattr__": "def f(t):\n    object.__setattr__(t, 'errcheck', None)  # read\n",
+    "an argtypes by a bound __setattr__": "def f(t):\n    t.__setattr__('argtypes', [])  # read\n",
+    "a restype by a bound __delattr__": "def f(t):\n    t.__delattr__('restype')  # read\n",
+    **{
+        f"a class body's {name}": f"class S:\n    {name} = []  # read\n"
+        for name in ("_fields_", "_pack_", "_align_", "_layout_", "_anonymous_", "_swappedbytes_")
+    },
+    "an annotated _fields_": "class S:\n    _fields_: list = []  # read\n",
+    "a _fields_ assigned to a class": "class S:\n    pass\n\n\nS._fields_ = []  # read\n",
+    "a _pack_ deleted": "def f(t):\n    del t._pack_  # read\n",
+    "a _fields_ by setattr": "def f(t):\n    setattr(t, '_fields_', [])  # read\n",
+    "a _fields_ by delattr": "def f(t):\n    delattr(t, '_fields_')  # read\n",
+    "a _fields_ as a dict display's key": "def f(t):\n    return type('S', (t,), {'_fields_': []})  # read\n",
+    "a _fields_ as a keyword": "def f(t):\n    return type('S', (t,), dict(_fields_=[]))  # read\n",
+    "an array of a ctypes type": "def f():\n    return ctypes.c_uint64 * 6  # read\n",
+    "an array with its count first": "def f():\n    return 6 * ctypes.c_uint64  # read\n",
+    "an array of a type bound to a name": "def f(n):\n    kind = ctypes.c_int\n    return kind * n  # read\n",
+    "an array of a pointer type": "def f():\n    return ctypes.POINTER(ctypes.c_int) * 2  # read\n",
+    "an array built in place": "def f():\n    kind = ctypes.c_int\n    kind *= 3  # read\n    return kind\n",
+    "an array of a wintypes type": "from ctypes import wintypes\n\n\ndef f():\n    return wintypes.DWORD * 2  # read\n",
+    "an array built in place from an imported type": (
+        "from ctypes import c_int\n\n\ndef f():\n    global c_int\n    c_int *= 3  # read\n"
+    ),
+    "an array of a ctypes_bindings structure": (
+        "import ctypes_bindings\n\n\ndef f():\n    return ctypes_bindings.FileTime * 2  # read\n"
+    ),
+    "an array of a type ctypes_bindings makes": (
+        "import ctypes_bindings\n\n\ndef f():\n    return ctypes_bindings.process_id_list(1) * 2  # read\n"
+    ),
+    "a plain value's type": "def f(t):\n    return type(t), type(len(t)), t.__class__\n",
+    "a class made by type": "def f():\n    return type('S', (object,), {})\n",
+    "a class made by type from a ctypes type and named after it, as a class statement may": (
+        "def f():\n    return type(ctypes.c_int.__name__, (ctypes.c_int,), {})\n"
+    ),
+    "a ctypes number's own product": (
+        "import operator\n\n\ndef f(t, n):\n    return operator.mul(ctypes.sizeof(t), n)\n"
+    ),
+    "a ctypes value's number's __mul__": "def f(n):\n    return ctypes.c_int(3).value.__mul__(n)\n",
+    "a product of numbers": "import math\n\n\ndef f(t, n):\n    return math.prod((ctypes.sizeof(t), n))\n",
+    "type as a value beside no ctypes value": (
+        "def f(t):\n    return isinstance(t, type), list(map(type, [t])), dict.fromkeys([type])\n"
+    ),
+    "operator.mul reduced over numbers": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(t):\n"
+        "    return functools.reduce(operator.mul, (ctypes.sizeof(t), 3))\n"
+    ),
+    "an operator chosen by a condition over numbers": (
+        "import functools\nimport math\nimport operator\n\n\n"
+        "def f(t, c):\n"
+        "    m = operator.mul if c else operator.add\n"
+        "    return m(ctypes.sizeof(t), 3), math.prod(k for k in (2, 3))\n"
+    ),
+    "setattr passed or renamed for another name": (
+        "import functools\nfrom builtins import setattr as put\n\n\n"
+        "def f(obj):\n    put(obj, 'name', 1)\n    return functools.partial(setattr, obj, 'name')\n"
+    ),
+    "a plain __mul__": "def f(t):\n    return t.__mul__(2), (2).__rmul__(t)\n",
+    "a size times a count": "def f(t, n):\n    return ctypes.sizeof(t) * n\n",
+    "a handle's value times a count": "def f(n):\n    return ctypes.c_void_p(1).value * n\n",
+    "a declaration and a layout read": "def f(t):\n    return t.restype, t.argtypes, t._fields_\n",
+    "a local named like a declaration": "def f():\n    argtypes = []\n    return argtypes\n",
+    "a byref and a sizeof": (
+        "def f():\n    handle = ctypes.c_void_p()\n    return ctypes.byref(handle), ctypes.sizeof(handle)\n"
+    ),
+    "a ctypes_bindings record read": (
+        "import ctypes_bindings\n\n\ndef f():\n"
+        "    return ctypes_bindings.kernel32().CloseHandle, ctypes_bindings.FileTime()\n"
+    ),
+}
+
+
 # Each owner-only callable referenced outside its owners, refused, and each form the rule leaves alone, read.
 OWNER_ONLY_ROWS = {
     "json.dumps bound to a name": "def f(t):\n    write = json.dumps  # read\n    return write(t)  # read\n",
@@ -9406,6 +9759,7 @@ OWNER_ONLY_ROWS = {
         "PROCESS: subprocess.Popen[str] | None = None\n\n\ndef f():\n"
         "    local: subprocess.Popen[bytes] | None = None\n    return local\n"
     ),
+    **CTYPES_OWNER_ONLY_ROWS,
 }
 
 
@@ -9413,6 +9767,46 @@ OWNER_ONLY_ROWS = {
 def test_owner_only_policy_refuses_each_reference_outside_its_owners(body: str) -> None:
     refused, marked = restricted_rows(python_checks.owner_only_problems, body)
     assert refused == marked
+
+
+@pytest.mark.parametrize("body", CTYPES_OWNER_ONLY_ROWS.values(), ids=CTYPES_OWNER_ONLY_ROWS.keys())
+def test_owner_only_policy_reads_each_ctypes_form_as_free_in_ctypes_bindings(body: str) -> None:
+    refused, _ = restricted_rows(python_checks.owner_only_problems, body, CTYPES_OWNER)
+    assert refused == []
+
+
+class CtypesCatalogueFixtures(unittest.TestCase):
+    """The ctypes names the owner-only policy judges, read from the ctypes this Python has; each test imports ctypes
+    itself, as a test case may name a platform's module (fsops_platform)."""
+
+    def test_every_ctypes_private_is_owner_only_or_inert(self) -> None:
+        import _ctypes
+
+        # A name _ctypes gains in a release is neither until it is judged: one that loads a library, makes a foreign
+        # function or a layout, or reads an error is owner-only, and any other is inert.
+        owned, inert = python_checks.CTYPES_PRIVATE_OWNER_ONLY, python_checks.CTYPES_PRIVATE_INERT
+        self.assertFalse(owned & inert)
+        self.assertLessEqual({name for name in dir(_ctypes) if not name.startswith("__")}, owned | inert)
+        self.assertLessEqual({"dlopen", "LoadLibrary", "Structure", "Array", "CFuncPtr", "get_errno"}, owned)
+        self.assertLessEqual({"byref", "sizeof", "addressof", "ArgumentError"}, inert)
+
+    def test_every_wintypes_structure_and_its_pointers_is_owner_only(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        def layout(kind: object) -> bool:
+            return isinstance(kind, type) and issubclass(kind, ctypes.Structure | ctypes.Union)
+
+        found = {name for name, kind in vars(wintypes).items() if layout(kind)}
+        found |= {
+            name
+            for name, kind in vars(wintypes).items()
+            if isinstance(kind, type) and issubclass(kind, ctypes._Pointer) and layout(getattr(kind, "_type_", None))
+        }
+        self.assertEqual(found, set(python_checks.WINTYPES_LAYOUTS))
+        owners = python_checks.OWNER_ONLY_NAMES
+        for name in found:
+            self.assertEqual({CTYPES_OWNER}, set(owners[f"ctypes.wintypes.{name}"]), name)
 
 
 @pytest.mark.parametrize(
@@ -9433,9 +9827,7 @@ def test_owner_only_policy_refuses_each_reference_outside_its_owners(body: str) 
         pytest.param(
             "deployer/platform_support.py", "from pathlib import Path\n\nHOME = Path.home\n", id="platform seam"
         ),
-        pytest.param(
-            "skills/ejryan89-skill-core/scripts/job_tree.py", "LIB = ctypes.WinDLL('kernel32')\n", id="a ctypes owner"
-        ),
+        pytest.param(CTYPES_OWNER, "LIB = ctypes.WinDLL('kernel32')\n", id="a ctypes owner"),
         pytest.param(
             "skills/ejryan89-skill-core/scripts/bounded_process.py", "RUN = subprocess.Popen\n", id="bounded_process"
         ),
@@ -9586,7 +9978,6 @@ def crossed_rows(body: str, path: str) -> dict[str, tuple[list[str], list[str]]]
 
 
 SCRIPT = "skills/alpha/scripts/alpha.py"
-CTYPES_OWNER = "skills/ejryan89-skill-core/scripts/job_tree.py"
 # Each spelling found that the shared resolver did not follow, and each form the review of its fix found,
 # through every policy it crosses, so no policy reading the call needs to follow it: each is refused at the source by
 # the policy its line names, and passes every other.
@@ -10254,13 +10645,22 @@ def test_indirection_catalogues_hold_each_construct() -> None:
         "entry_points",
     } == set(validation_support.INDIRECTION_ATTRIBUTES)
     assert {"__getattr__", "__getattribute__"} == set(validation_support.LOOKUP_HOOKS)
-    assert {
-        "skills/ejryan89-skill-core/scripts/job_tree.py",
-        "skills/ejryan89-skill-core/scripts/process_identity.py",
-        "skills/ejryan89-code-review-core/scripts/review_io.py",
-        "skills/ejryan89-code-review-core/scripts/review_runtime.py",
-    } == set(python_checks.CTYPES_OWNERS)
+    assert {"skills/ejryan89-skill-core/scripts/ctypes_bindings.py"} == set(python_checks.CTYPES_OWNERS)
     owners = python_checks.OWNER_ONLY_NAMES
+    bindings = {"skills/ejryan89-skill-core/scripts/ctypes_bindings.py"}
+    for name in (
+        "ctypes.WinDLL",
+        "ctypes.Structure",
+        "ctypes.wintypes.FILETIME",
+        "ctypes.wintypes.LPFILETIME",
+        "ctypes.get_last_error",
+        "ctypes.FormatError",
+        "ctypes.CFUNCTYPE",
+        "ctypes.ARRAY",
+        "_ctypes.dlopen",
+        "_ctypes.Structure",
+    ):
+        assert bindings == set(owners[name]), name
     assert (
         {"skills/ejryan89-skill-core/scripts/json_writer.py"} == set(owners["json.dumps"]) == set(owners["json.dump"])
     )
