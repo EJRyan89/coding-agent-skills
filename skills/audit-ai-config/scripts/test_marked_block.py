@@ -543,6 +543,22 @@ def test_the_closed_comments_are_taken_out_as_javascript_s_replace_takes_them(ra
     assert audit._without_closed_comments(raw) == audit.CLOSED_COMMENT.sub("", raw)
 
 
+# An HTML block's comments are taken out with nothing in their place, so the text right after one still starts an
+# import; and an _ with a letter on both sides is no cut of a path, read where the readings may disagree, even when it
+# stands second to last.
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        ("<div>\n<!-- a -->@x.md\n", audit.ClaudeImports([], ["x.md"])),
+        ("> @a_b\n", audit.ClaudeImports([], [], ["a_b"], [], ["a_b"])),
+    ],
+)
+def test_a_comment_leaves_no_trace_and_an_underscore_inside_a_word_is_no_cut(
+    text: str, read: audit.ClaudeImports
+) -> None:
+    assert audit._port_imports(text) == read
+
+
 def test_the_closed_comments_are_searched_for_only_up_to_the_last_closer() -> None:
     # The removal's text, recorded as the walk hands it over, ends at the last -->: the openers after it, which the
     # substitution would read again from each of them, are never searched.
