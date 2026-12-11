@@ -3908,15 +3908,13 @@ class _InheritedLibraries:
         }
 
 
-# The calls that read a foreign function's member by its name, given the function first: a declaration set or read
-# this way is no reference to the function.
-MEMBER_LOOKUPS = frozenset({"getattr", "hasattr", "setattr", "delattr"})
-
-
-def _held_foreign(node: ast.AST, parents: dict[int, ast.AST]) -> TypeGuard[ast.Attribute | ast.Call]:
+def _held_foreign(
+    node: ast.AST, parents: dict[int, ast.AST], resolver: CallableResolver, aliases: dict[str, str]
+) -> TypeGuard[ast.Attribute | ast.Call]:
     """Whether a node may hand out a foreign function rather than call it or reach its declaration: an attribute
-    read, or a call, that is no call's function, no receiver of a FOREIGN_MEMBERS attribute, and no first argument
-    of a MEMBER_LOOKUPS call."""
+    read, or a call, that is no call's function, no receiver of a FOREIGN_MEMBERS attribute, and not the first
+    argument of a NAME_LOOKUPS call, the builtin getattr, setattr, delattr, or hasattr read through the module's
+    imports, naming a FOREIGN_MEMBERS member by a string literal; a declaration set or read so hands nothing out."""
     if isinstance(node, ast.Attribute):
         if not isinstance(node.ctx, ast.Load) or node.attr in FOREIGN_MEMBERS:
             return False
@@ -3926,8 +3924,13 @@ def _held_foreign(node: ast.AST, parents: dict[int, ast.AST]) -> TypeGuard[ast.A
     if isinstance(parent, ast.Attribute) and parent.attr in FOREIGN_MEMBERS:
         return False
     if isinstance(parent, ast.Call):
-        callee = parent.func.attr if isinstance(parent.func, ast.Attribute) else getattr(parent.func, "id", "")
-        if parent.func is node or (callee in MEMBER_LOOKUPS and parent.args[:1] == [node]):
+        if parent.func is node:
+            return False
+        if (
+            parent.args[:1] == [node]
+            and _literal_lookup(parent) in FOREIGN_MEMBERS
+            and _reference(parent.func, resolver, aliases) in NAME_LOOKUPS
+        ):
             return False
     return True
 
@@ -3941,9 +3944,10 @@ def _referenced_undeclared(
     """Each foreign function a module binds, passes, returns, or stores, which a caller anywhere may call with
     arguments, with no argtypes or no restype assigned; one a refused call names is reported at that call alone."""
     parents = _parents(tree)
+    aliases = import_aliases(tree)
     found: list[tuple[int, str, str]] = []
     for node, scope in scoped_nodes(tree.body):
-        if not _held_foreign(node, parents):
+        if not _held_foreign(node, parents, libraries.resolver, aliases):
             continue
         for function in libraries.foreign(node):
             missing = [name for name in FOREIGN_DECLARATIONS if name not in declared.get(function, set())]
@@ -7473,12 +7477,13 @@ def indirection_problems(root: Path, files: list[Path]) -> list[str]:
 # a call that makes a class is given one; and a `*` whose operand may be a ctypes type. The other ways to build an array
 # type or a foreign function's type are refused too: `__mul__` or `__rmul__` read on a ctypes type, `operator.mul` or
 # `imul` given one, and `type()` or `__class__` taken of anything read from ctypes, _ctypes, or ctypes_bindings, as
-# `type(ctypes.memmove)(address)` makes a foreign function at any address. `__pointer_type__`, the type POINTER gives
-# for a class from Python 3.14, is a setting of its own.
+# `type(ctypes.memmove)(address)` makes a foreign function at any address; `math.prod` given a ctypes type, and `type`
+# passed to a call beside a ctypes value, as to map or functools.partial, likewise. `__pointer_type__`, the type
+# POINTER gives for a class from Python 3.14, is a setting of its own.
 FOREIGN_SETTINGS = frozenset({"argtypes", "restype", "errcheck"})
 POINTER_SETTINGS = frozenset({"__pointer_type__"})
 ARRAY_METHODS = frozenset({"__mul__", "__rmul__", "__imul__"})
-ARRAY_OPERATORS = frozenset({"operator.mul", "operator.imul", "operator.__mul__", "operator.__imul__"})
+ARRAY_OPERATORS = frozenset({"operator.mul", "operator.imul", "operator.__mul__", "operator.__imul__", "math.prod"})
 TYPE_OF = frozenset({"type", "builtins.type"})
 CLASS_READS = frozenset({"__class__"})
 LAYOUT_NAMES = frozenset({"_fields_", "_pack_", "_align_", "_layout_", "_anonymous_", "_swappedbytes_"})
@@ -7552,6 +7557,19 @@ def _ctypes_value(
     return False
 
 
+def _callees(function: ast.expr, resolver: CallableResolver, aliases: dict[str, str]) -> set[str]:
+    """What a call's function may be, through every binding of a name that reaches it (bound_values)."""
+    return {_reference(value, resolver, aliases) for value in bound_values(function, resolver)} | {
+        _reference(function, resolver, aliases)
+    }
+
+
+def _operands(call: ast.Call) -> list[ast.expr]:
+    """A call's arguments and keyword values, and each item of one that is a literal tuple, list, or set."""
+    given = [*call.args, *(keyword.value for keyword in call.keywords)]
+    return given + [item for value in given if isinstance(value, ast.Tuple | ast.List | ast.Set) for item in value.elts]
+
+
 def _member_read(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> tuple[str, ast.expr] | None:
     """The member a node reads and its receiver: an attribute read, or a getattr of a literal name, either spelling of
     the NAME_LOOKUPS getattr."""
@@ -7574,25 +7592,33 @@ def _augmented_operands(target: ast.expr, resolver: CallableResolver) -> list[as
     return [value for value in owner.bindings[target.id] if isinstance(value, ast.expr)] if owner else []
 
 
-def _ctypes_owner_form(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> str:
-    """What a node does that only a ctypes owner may, as the start of its refusal, or ""."""
-    for name, attribute in _set_names(node):
-        if name in LAYOUT_NAMES:
-            return f"sets {name}, a ctypes structure's layout,"
-        if attribute and name in FOREIGN_SETTINGS:
-            return f"sets {name}, a ctypes foreign function's declaration,"
-        if attribute and name in POINTER_SETTINGS:
-            return f"sets {name}, the type ctypes.POINTER gives,"
-    if isinstance(node, ast.Call):
-        callee = _reference(node.func, resolver, aliases)
-        if callee in TYPE_OF and len(node.args) == 1 and _ctypes_value(node.args[0], resolver, aliases):
-            return "takes the type of a ctypes value, which makes a foreign function or an array of its own,"
-        if callee in ARRAY_OPERATORS and any(_ctypes_type(operand, resolver, aliases) for operand in node.args):
-            return f"builds a ctypes array type with {callee}"
+TYPE_TAKEN = "takes the type of a ctypes value, which makes a foreign function or an array of its own,"
+
+
+def _ctypes_call_form(call: ast.Call, resolver: CallableResolver, aliases: dict[str, str]) -> str:
+    """What a call does that only a ctypes owner may: take a ctypes value's type, pass type beside one, or build an
+    array type by operator.mul or its kin; or ""."""
+    callees = _callees(call.func, resolver, aliases)
+    given = _operands(call)
+    if callees & TYPE_OF and len(call.args) == 1 and _ctypes_value(call.args[0], resolver, aliases):
+        return TYPE_TAKEN
+    # type passed rather than called, as to map or functools.partial, beside a ctypes value it may be given.
+    if any(_reference(operand, resolver, aliases) in TYPE_OF for operand in given) and any(
+        _ctypes_value(operand, resolver, aliases) for operand in given
+    ):
+        return "passes type beside a ctypes value, which makes a foreign function or an array of its own,"
+    if (operators := callees & ARRAY_OPERATORS) and any(_ctypes_type(operand, resolver, aliases) for operand in given):
+        return f"builds a ctypes array type with {min(operators)}"
+    return ""
+
+
+def _ctypes_product_form(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> str:
+    """What a `*`, a `*=`, or a member read does that only a ctypes owner may: build an array type, or take a ctypes
+    value's type by __class__; or ""."""
     if member := _member_read(node, resolver, aliases):
         name, receiver = member
         if name in CLASS_READS and _ctypes_value(receiver, resolver, aliases):
-            return "takes the type of a ctypes value, which makes a foreign function or an array of its own,"
+            return TYPE_TAKEN
         if name in ARRAY_METHODS and _ctypes_type(receiver, resolver, aliases):
             return f"builds a ctypes array type with {name}"
     operands: tuple[ast.expr, ...] = ()
@@ -7606,6 +7632,20 @@ def _ctypes_owner_form(node: ast.AST, resolver: CallableResolver, aliases: dict[
     if any(_ctypes_type(operand, resolver, aliases) for operand in operands):
         return "builds a ctypes array type with *"
     return ""
+
+
+def _ctypes_owner_form(node: ast.AST, resolver: CallableResolver, aliases: dict[str, str]) -> str:
+    """What a node does that only a ctypes owner may, as the start of its refusal, or ""."""
+    for name, attribute in _set_names(node):
+        if name in LAYOUT_NAMES:
+            return f"sets {name}, a ctypes structure's layout,"
+        if attribute and name in FOREIGN_SETTINGS:
+            return f"sets {name}, a ctypes foreign function's declaration,"
+        if attribute and name in POINTER_SETTINGS:
+            return f"sets {name}, the type ctypes.POINTER gives,"
+    if isinstance(node, ast.Call) and (form := _ctypes_call_form(node, resolver, aliases)):
+        return form
+    return _ctypes_product_form(node, resolver, aliases)
 
 
 def _ctypes_owner_forms(

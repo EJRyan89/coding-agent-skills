@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import sys
 import tempfile
 import threading
@@ -286,6 +287,12 @@ class LockOwnerSizeTests(unittest.TestCase):
         self.assertTrue(identity.torn)
 
 
+# Read before any test patches sys.platform: OSError's own constructor follows the platform it runs on.
+RUNS_ON_WINDOWS = sys.platform == "win32"
+# CreateFileW's INVALID_HANDLE_VALUE, (HANDLE)-1, as its HANDLE restype returns it: every bit of a pointer set.
+INVALID_HANDLE = (1 << (8 * struct.calcsize("P"))) - 1
+
+
 class OpenSharedOnWindowsTests(unittest.TestCase):
     """open_shared's Windows path, run on every platform with kernel32, its error readers, and msvcrt injected."""
 
@@ -313,12 +320,19 @@ class OpenSharedOnWindowsTests(unittest.TestCase):
         return self.handle
 
     def test_a_handle_create_file_refuses_raises_its_last_error_for_the_path(self) -> None:
-        for refused in (None, ctypes_bindings.INVALID_HANDLE_VALUE):
+        for refused in (None, INVALID_HANDLE):
             with self.subTest(handle=refused):
                 self.handle = refused
                 with self.assertRaises(OSError) as caught:
                     review_io.open_shared(self.path)
-                self.assertIsNone(caught.exception.errno)
+                if RUNS_ON_WINDOWS:
+                    # Windows reads the fourth argument as the Windows error and maps it: a sharing violation, 32,
+                    # is EACCES, so the error is a PermissionError.
+                    self.assertIsInstance(caught.exception, PermissionError)
+                    self.assertEqual(errno.EACCES, caught.exception.errno)
+                    self.assertEqual(32, getattr(caught.exception, "winerror", None))
+                else:
+                    self.assertIsNone(caught.exception.errno)
                 self.assertEqual("The file is in use.", caught.exception.strerror)
                 self.assertEqual(str(self.path), caught.exception.filename)
                 self.last_error.assert_called_with("CreateFileW")

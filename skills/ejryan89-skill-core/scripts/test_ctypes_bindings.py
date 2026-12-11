@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import ctypes
 import dataclasses
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -366,6 +367,19 @@ class MisspelledLayoutTests(unittest.TestCase):
                 _fields_ = [("dwLowDateTime", ctypes.c_ulong), ("dwHighDateTime", ctypes.c_ulong)]
 
             self.assertNotEqual(FILE_TIME, layout(LongFileTime))
+
+
+class SentinelTests(unittest.TestCase):
+    """The values a declared function fails or succeeds with, against Microsoft's, written here as literals."""
+
+    def test_each_sentinel_is_windows_own_value(self) -> None:
+        # (HANDLE)-1, every bit of a pointer set, at this process's width; a 32-bit 0xFFFFFFFF would miss a 64-bit
+        # CreateFileW's failure.
+        self.assertEqual((1 << (8 * struct.calcsize("P"))) - 1, ctypes_bindings.INVALID_HANDLE_VALUE)
+        self.assertEqual(0xFFFFFFFF, ctypes_bindings.RESUME_FAILED)
+        self.assertEqual(0, ctypes_bindings.WAIT_OBJECT_0)
+        self.assertEqual(0, ctypes_bindings.ERROR_SUCCESS)
+        self.assertEqual(259, ctypes_bindings.STILL_ACTIVE)
 
 
 class DeclarationTests(unittest.TestCase):

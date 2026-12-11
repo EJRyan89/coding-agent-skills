@@ -6469,6 +6469,19 @@ def test_ctypes_policy_reads_each_form_resolved_call_follows(body: str) -> None:
             id="a getattr's default",
         ),
         pytest.param(
+            "def f():\n    lib = ctypes.WinDLL('k')\n    return getattr(lib.Probe, '__call__')  # read\n",
+            id="a getattr of a member no declaration is",
+        ),
+        pytest.param(
+            "def f(x):\n    lib = ctypes.WinDLL('k')\n    return x.getattr(lib.Probe, 'restype')  # read\n",
+            id="a method named getattr on another receiver",
+        ),
+        pytest.param(
+            "import builtins\n\n\ndef f():\n    lib = ctypes.WinDLL('k')\n"
+            "    return builtins.getattr(lib.Probe, 'restype'), builtins.delattr(lib.Probe, 'errcheck')\n",
+            id="a declaration looked up through builtins passes",
+        ),
+        pytest.param(
             "def f():\n    lib = ctypes.WinDLL('k')\n    if hasattr(lib.Probe, 'errcheck'):\n"
             "        delattr(lib.Probe, 'errcheck')\n    setattr(lib.Probe, 'errcheck', None)\n"
             "    return getattr(lib.Probe, 'restype')\n",
@@ -9477,6 +9490,20 @@ CTYPES_OWNER_ONLY_ROWS = {
     "an array by builtins.getattr of __rmul__": (
         "import builtins\n\n\ndef f():\n    return builtins.getattr(ctypes.c_int, '__rmul__')(3)  # read\n"
     ),
+    "an array by math.prod": "import math\n\n\ndef f():\n    return math.prod((ctypes.c_int, 3))  # read\n",
+    "an array by math.prod's start": (
+        "import math\n\n\ndef f():\n    return math.prod([3], start=ctypes.c_int)  # read\n"
+    ),
+    "an array by math.prod imported, over a bound type": (
+        "from math import prod\n\n\ndef f(n):\n    kind = ctypes.c_int\n    return prod([kind, n])  # read\n"
+    ),
+    "type mapped over a ctypes function": ("def f(a):\n    return list(map(type, [ctypes.memmove]))[0](a)  # read\n"),
+    "type in a partial of a ctypes function": (
+        "import functools\n\n\ndef f(a):\n    return functools.partial(type, ctypes.memmove)()(a)  # read\n"
+    ),
+    "builtins.type bound to a name, then called on a ctypes function": (
+        "import builtins\n\n\ndef f(a):\n    of = builtins.type\n    return of(ctypes.memmove)(a)  # read\n"
+    ),
     "an array by __mul__": "def f():\n    return ctypes.c_int.__mul__(3)  # read\n",
     "an array by __rmul__": "def f():\n    return ctypes.c_int.__rmul__(3)  # read\n",
     "an array maker bound": "def f():\n    make = ctypes.c_int.__mul__  # read\n    return make(3)\n",
@@ -9533,6 +9560,10 @@ CTYPES_OWNER_ONLY_ROWS = {
         "import operator\n\n\ndef f(t, n):\n    return operator.mul(ctypes.sizeof(t), n)\n"
     ),
     "a ctypes value's number's __mul__": "def f(n):\n    return ctypes.c_int(3).value.__mul__(n)\n",
+    "a product of numbers": "import math\n\n\ndef f(t, n):\n    return math.prod((ctypes.sizeof(t), n))\n",
+    "type as a value beside no ctypes value": (
+        "def f(t):\n    return isinstance(t, type), list(map(type, [t])), dict.fromkeys([type])\n"
+    ),
     "a plain __mul__": "def f(t):\n    return t.__mul__(2), (2).__rmul__(t)\n",
     "a size times a count": "def f(t, n):\n    return ctypes.sizeof(t) * n\n",
     "a handle's value times a count": "def f(n):\n    return ctypes.c_void_p(1).value * n\n",
