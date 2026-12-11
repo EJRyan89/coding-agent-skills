@@ -245,7 +245,6 @@ DRIVERS: list[Driver] = [
         "",
         ("--source", "{checkout}", "--output", "{work}/plugins"),
         inputs=("{checkout}/source.json", "{checkout}/.claude-plugin/marketplace.json"),
-        not_run={f"{STAT_RAISES} {{checkout}}/.claude-plugin/marketplace.json": OPENED_ONLY},
         from_checkout=True,
     ),
     Driver(

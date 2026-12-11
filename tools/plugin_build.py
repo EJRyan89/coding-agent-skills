@@ -27,7 +27,10 @@ it in words instead.
 Claude Code namespaces a plugin's agents under its name, so a skill's backticked mention of an agent the plugin
 carries names it as `<plugin>:<agent>`. A plugin agent's own hooks are ignored, so each agent's hooks move into the
 plugin's hooks/hooks.json, as tools/plugin_agents.py describes. The source's .claude-plugin/README.md, when it has one,
-is each plugin's README.md. A release builds from its tag with tools/plugin_release.py.
+is each plugin's README.md. A link of any kind at .claude-plugin, its README.md, or its marketplace.json, a link to
+nothing included, is refused before anything is read through it, and so is anything there other than a folder or a
+regular file, such as a FIFO, as the deployer refuses one in the source it reads. A release builds from its tag with
+tools/plugin_release.py.
 
 It prints one fact per line:
 
@@ -81,6 +84,7 @@ from skill_menu import (
 from skill_roots import skills_directory_holding
 from text_lines import lines_and_breaks, text_lines
 
+from deployer import platform_support
 from deployer import source as deploy_source
 from deployer.errors import DeployError
 from deployer.paths import Paths
@@ -92,7 +96,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE_TIME = (1980, 1, 1, 0, 0, 0)
 ARCHIVE_MODE = 0o100644 << 16
 MARKETPLACE = Path(PLUGIN_MARKETPLACE)
-README = Path(".claude-plugin") / "README.md"
+PLUGIN_FOLDER = MARKETPLACE.parent
+README = PLUGIN_FOLDER / "README.md"
 DEVELOPMENT_VERSION = "0.0.0-dev"
 # A plugin option as Claude Code substitutes it in a skill or agent file.
 USER_OPTION = re.compile(r"\$\{user_config\.([A-Za-z0-9_]+)\}")
@@ -128,20 +133,39 @@ def load_source(directory: Path) -> deploy_source.Source:
         raise BuildError(exc.one_line()) from exc
 
 
+def _refuse_links(directory: Path, relative: Path) -> None:
+    """Refuse a link of any kind, a symbolic link, a junction, or another reparse point, a link to nothing included,
+    at `relative` or at a folder on the way to it below the source tree, naming it, before anything is read through
+    it: a link a branch commits there would put the content of wherever it leads into every plugin built from the
+    checkout. A missing place passes, and one whose metadata cannot be read raises its OSError."""
+    place = directory
+    for part in relative.parts:
+        place = place / part
+        if platform_support.is_link_or_junction(place):
+            raise BuildError(f"{place} is a link, which the build never reads through")
+
+
 def load_catalogue(directory: Path) -> dict[str, dict[str, object]]:
-    """The source's marketplace entries by plugin name. A source tree holds no plugin manifest of its own, which
-    would make the skills in its checkout read as a plugin's; a link to nothing in its place is none, since nothing
-    can be read through it."""
+    """The source's marketplace entries by plugin name, read from a regular file reached through no link. A source
+    tree holds no plugin manifest of its own, which would make the skills in its checkout read as a plugin's; a link
+    to nothing in its place is none, since nothing can be read through it."""
     try:
+        # Judged before the manifest's presence, which follows a link at the folder.
+        _refuse_links(directory, PLUGIN_FOLDER)
         manifest_there = file_presence.is_there(directory / PLUGIN_MANIFEST)
     except OSError as exc:
         raise BuildError(f"{directory / PLUGIN_MANIFEST} cannot be examined: {exc}") from exc
     if manifest_there:
         raise BuildError(f"{directory / PLUGIN_MANIFEST} exists; a source tree is never a plugin itself")
+    path = directory / MARKETPLACE
     try:
-        document = json_reader.read_file(directory / MARKETPLACE)
+        _refuse_links(directory, MARKETPLACE)
+        # A FIFO there would block the read, and a folder fail it, so either is refused before the read.
+        if not file_presence.is_present(path):
+            raise BuildError(f"{path} cannot be read: it is missing")
+        document = json_reader.read_file(path)
     except (OSError, ValueError) as exc:
-        raise BuildError(f"{directory / MARKETPLACE} cannot be read: {exc}") from exc
+        raise BuildError(f"{path} cannot be read: {exc}") from exc
     plugins = document.get("plugins") if isinstance(document, dict) else None
     entries: dict[str, dict[str, object]] = {}
     for entry in plugins if isinstance(plugins, list) else [None]:
@@ -294,9 +318,11 @@ def assemble(
 
 def load_readme(directory: Path) -> bytes | None:
     """The README every plugin of the source tree carries, or None when the tree has none; one whose stat or read
-    fails, or a folder in its place, is a BuildError, never a build without it."""
+    fails, a link at it or at its folder, a link to nothing included, or a folder or other file that is not a regular
+    one in its place, is a BuildError, never a build without it."""
     path = directory / README
     try:
+        _refuse_links(directory, README)
         return path.read_bytes() if file_presence.is_present(path) else None
     except OSError as exc:
         raise BuildError(f"{path} cannot be read: {exc}") from exc
