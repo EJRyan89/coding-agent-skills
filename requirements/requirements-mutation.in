@@ -8,5 +8,5 @@
 # docs/dependency-updates.md owns these pins and says how to compile the lock; Dependabot reviews them weekly.
 -r requirements-dev.in
 -c requirements-dev.txt
-mutmut==3.8.1
-coverage==7.17.5
+mutmut==3.10.0
+coverage==7.18.0
