@@ -313,7 +313,23 @@ PROFILE_SECTIONS = {
         "docs/design.md": [],
     },
     "workflow-token": {"docs/design.md": ["Decisions"]},
+    "reader-change": {},
 }
+# Literal: the files the reader-change route opens on, the source files of the readers tools/reader_outputs.py records,
+# which tests/tools/test_reader_outputs.py holds to the readers' declared sources.
+READER_SOURCES = (
+    "skills/audit-ai-config/scripts/audit_ai_config.py",
+    "skills/audit-ai-config/scripts/marked_block.py",
+    "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
+    "skills/ejryan89-skill-core/scripts/frontmatter.py",
+    "skills/ejryan89-skill-core/scripts/hidden_comments.py",
+    "skills/ejryan89-skill-core/scripts/json_reader.py",
+    "skills/ejryan89-skill-core/scripts/markdown_sections.py",
+    "skills/ejryan89-skill-core/scripts/nesting_depth.py",
+    "skills/ejryan89-skill-core/scripts/python_names.py",
+    "skills/ejryan89-skill-core/scripts/python_reader.py",
+    "skills/ejryan89-skill-core/scripts/text_lines.py",
+)
 # The scripts the threat model names that another route holds, each with its reason.
 NAMED_ELSEWHERE = {
     "deploy.py": "the deployer route; the threat model names `deploy.py check`, which reports pdf_tool.py's floors",
@@ -531,11 +547,28 @@ class ManifestTests(unittest.TestCase):
         files = set(tracked_files())
         self.assertEqual([], [path for path in declared_reviewer_files(MANIFEST) if path not in files])
 
-    def test_no_route_is_held_to_a_source_read(self) -> None:
+    def test_only_the_reader_change_route_is_held_and_to_reading_each_file_it_reviews(self) -> None:
         # The held trust-boundary, untested-changes, sibling-spellings, and sibling-search reviewers concluded from the
         # diff and searches, so the hold failed the reviews that routed them; the report's No source read note shows
-        # such a reviewer without failing its review, so no route sets reads_source.
-        self.assertEqual([], [item["id"] for item in MANIFEST["specialists"] if "reads_source" in item])
+        # such a reviewer without failing its review. The one held route is reader-change, routed only to the source
+        # files of the recorded readers, whose rewrite a reviewer must read to see a form it drops.
+        self.assertEqual(
+            {"reader-change": "files"},
+            {item["id"]: item["reads_source"] for item in MANIFEST["specialists"] if "reads_source" in item},
+        )
+
+    def test_the_reader_change_route_opens_on_the_source_files_of_the_recorded_readers_and_no_other(self) -> None:
+        sources = list(READER_SOURCES)
+        others = [
+            "README.md",
+            "skills/audit-ai-config/scripts/mcp_handshake.py",
+            "skills/audit-ai-config/scripts/test_audit_ai_config.py",
+            "skills/ejryan89-skill-core/scripts/test_frontmatter.py",
+            "skills/ejryan89-skill-core/scripts/json_writer.py",
+            "tools/reader_outputs.py",
+            "tests/fixtures/reader-outputs/frontmatter.parse.txt",
+        ]
+        self.assertEqual(sources, route(MANIFEST, [*sources, *others], lambda name: True)["reader-change"])
 
     def test_no_route_sets_an_effort_or_a_size_effort(self) -> None:
         # Every route runs at the configuration's reviewer_effort whatever the change's size: no review record yet
@@ -605,7 +638,7 @@ class ManifestTests(unittest.TestCase):
                 if path.startswith("tools/")
                 else {"deployer", "trust-boundary", *script}
                 if path.startswith("deployer/")
-                else trusted
+                else trusted | ({"reader-change"} if path in READER_SOURCES else set())
                 for path in trust_boundary_modules()
             },
             "tools/hub_guard-powershell.ps1": {"trust-boundary", *script},

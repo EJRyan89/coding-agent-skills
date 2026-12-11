@@ -3,9 +3,13 @@ a reader change moves."""
 
 from __future__ import annotations
 
+import ast
 import contextlib
+import importlib.util
+import inspect
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -344,3 +348,116 @@ class ProjectionTest(unittest.TestCase):
                     self.assertRegex(form, r"\A[ -~]+\Z")
                     self.assertNotIn(" | ", form)
                     self.assertIsNone(reader_outputs.REPRODUCTION_NAME.fullmatch(form))
+
+
+# Literal: the files each recorded reader declares, which this repository's reviewer routes to its reader-change role.
+SOURCES = {
+    "audit_ai_config.read_claude_imports": (
+        "skills/audit-ai-config/scripts/audit_ai_config.py",
+        "skills/audit-ai-config/scripts/marked_block.py",
+        "skills/ejryan89-skill-core/scripts/hidden_comments.py",
+        "skills/ejryan89-skill-core/scripts/markdown_sections.py",
+    ),
+    "catalogue_tests.refusal": (
+        "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
+        "skills/ejryan89-skill-core/scripts/python_names.py",
+    ),
+    "frontmatter.parse": (
+        "skills/ejryan89-skill-core/scripts/frontmatter.py",
+        "skills/ejryan89-skill-core/scripts/json_reader.py",
+        "skills/ejryan89-skill-core/scripts/text_lines.py",
+    ),
+    "python_reader.parse": (
+        "skills/ejryan89-skill-core/scripts/python_reader.py",
+        "skills/ejryan89-skill-core/scripts/nesting_depth.py",
+    ),
+}
+# Each repository module a recorded reader's own module imports whose names its reading never reaches, with why, so a
+# module the reader starts importing fails the test until it is declared a source or named here.
+NOT_SOURCES = {
+    "audit_ai_config.read_claude_imports": dict.fromkeys(
+        (
+            "agent_skills",
+            "check_provenance",
+            "console",
+            "dotnet_solution",
+            "file_presence",
+            "flat_text",
+            "folder_walk",
+            "frontmatter",
+            "json_reader",
+            "json_writer",
+            "markdown_literal",
+            "module_assignments",
+            "path_containment",
+            "python_reader",
+            "text_lines",
+            "tree_reader",
+            "typed_fields",
+        ),
+        "read_claude_imports reaches none of its names",
+    ),
+    "catalogue_tests.refusal": {"python_reader": "refusal reads a tree its caller parsed"},
+    "frontmatter.parse": {},
+    "python_reader.parse": {},
+}
+REPOSITORY = Path(__file__).resolve().parents[2]
+REVIEWER_MANIFEST = REPOSITORY / ".claude" / "skills" / "review-repository" / "references" / "specialists.json"
+
+
+def repository_imports(path: Path) -> dict[str, str]:
+    """Each module the file at `path` imports by an absolute import, at any depth of the file, that is a file of this
+    repository, with that file from the top of the repository."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.partition(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.partition(".")[0])
+    found: dict[str, str] = {}
+    for name in sorted(names):
+        spec = importlib.util.find_spec(name)
+        origin = Path(spec.origin).resolve() if spec and spec.has_location and spec.origin else None
+        if origin is not None and origin.is_relative_to(REPOSITORY):
+            found[name] = origin.relative_to(REPOSITORY).as_posix()
+    return found
+
+
+class SourcesTest(unittest.TestCase):
+    """The files a recorded reader declares as its sources, which this repository's reviewer routes to a role held to
+    reading each."""
+
+    def test_each_recorded_reader_declares_its_sources(self) -> None:
+        self.assertEqual(SOURCES, {recorded.name: recorded.sources for recorded in reader_outputs.RECORDED})
+
+    def test_a_reader_s_sources_are_its_own_file_then_modules_it_imports_and_every_import_is_judged(self) -> None:
+        for recorded in reader_outputs.RECORDED:
+            with self.subTest(reader=recorded.name):
+                module_name, _, function_name = recorded.name.rpartition(".")
+                function = getattr(sys.modules[module_name], function_name)
+                own = Path(inspect.getsourcefile(function) or "").resolve().relative_to(REPOSITORY).as_posix()
+                self.assertEqual(own, recorded.sources[0], "the file defining the reader comes first")
+                imported = repository_imports(REPOSITORY / own)
+                declared = set(recorded.sources[1:])
+                self.assertEqual(set(), declared - set(imported.values()), "each other source is a module it imports")
+                judged = {name for name, path in imported.items() if path in declared} | set(NOT_SOURCES[recorded.name])
+                self.assertEqual(set(imported), judged, "each module it imports is a source or named as none")
+                self.assertEqual(set(), set(NOT_SOURCES[recorded.name]) - set(imported), "each named one it imports")
+
+    def test_the_reader_change_route_includes_exactly_the_files_the_recorded_readers_declare(self) -> None:
+        manifest = json.loads(REVIEWER_MANIFEST.read_text(encoding="utf-8"))
+        (specialist,) = [item for item in manifest["specialists"] if item["id"] == "reader-change"]
+        sources = {path for recorded in reader_outputs.RECORDED for path in recorded.sources}
+        patterns = [re.compile(pattern) for pattern in specialist["include"]]
+        self.assertEqual(set(), {path for path in sources if not any(p.search(path) for p in patterns)})
+        self.assertEqual(
+            [],
+            [p.pattern for p in patterns if not any(p.search(path) for path in sources)],
+            "each pattern routes a declared source",
+        )
+        tracked = [path.relative_to(REPOSITORY).as_posix() for path in REPOSITORY.glob("skills/*/scripts/*.py")]
+        self.assertEqual(
+            sorted(sources),
+            sorted(path for path in tracked if any(p.search(path) for p in patterns)),
+            "it routes no other script",
+        )

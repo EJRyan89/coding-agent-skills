@@ -243,6 +243,20 @@
       "resources": [],
       "when": "token-mentions",
       "shares_files": true
+    },
+    {
+      "id": "reader-change",
+      "category": "Reader change",
+      "profile": ".claude/skills/review-repository/references/reader-change.md",
+      "include": [
+        "(?i)^skills/audit-ai-config/scripts/(?:audit_ai_config|marked_block)\\.py$",
+        "(?i)^skills/ejryan89-skill-core/scripts/(?:catalogue_tests|frontmatter|hidden_comments|json_reader|markdown_sections|nesting_depth|python_names|python_reader|text_lines)\\.py$"
+      ],
+      "exclude": [],
+      "resources": [],
+      "when": null,
+      "shares_files": true,
+      "reads_source": "files"
     }
   ],
   "conditions": {
