@@ -145,6 +145,21 @@ def _refuse_links(directory: Path, relative: Path) -> None:
             raise BuildError(f"{place} is a link, which the build never reads through")
 
 
+def marketplace_document(directory: Path, shown: str | Path) -> object:
+    """The JSON value the source tree's marketplace holds, read from a regular file reached through no link, for the
+    build and for tools/plugin_release.py, which pins it. A BuildError names the link when one stands at the file or
+    its folder, and names the file as `shown` when it is missing, is not a regular file, cannot be read, or is not
+    JSON json_reader reads: a FIFO there would block the read and a folder fail it, so either is refused before it."""
+    path = directory / MARKETPLACE
+    try:
+        _refuse_links(directory, MARKETPLACE)
+        if not file_presence.is_present(path):
+            raise BuildError(f"{shown} cannot be read: it is missing")
+        return json_reader.read_file(path)
+    except (OSError, ValueError) as exc:
+        raise BuildError(f"{shown} cannot be read: {exc}") from exc
+
+
 def load_catalogue(directory: Path) -> dict[str, dict[str, object]]:
     """The source's marketplace entries by plugin name, read from a regular file reached through no link. A source
     tree holds no plugin manifest of its own, which would make the skills in its checkout read as a plugin's; a link
@@ -158,14 +173,7 @@ def load_catalogue(directory: Path) -> dict[str, dict[str, object]]:
     if manifest_there:
         raise BuildError(f"{directory / PLUGIN_MANIFEST} exists; a source tree is never a plugin itself")
     path = directory / MARKETPLACE
-    try:
-        _refuse_links(directory, MARKETPLACE)
-        # A FIFO there would block the read, and a folder fail it, so either is refused before the read.
-        if not file_presence.is_present(path):
-            raise BuildError(f"{path} cannot be read: it is missing")
-        document = json_reader.read_file(path)
-    except (OSError, ValueError) as exc:
-        raise BuildError(f"{path} cannot be read: {exc}") from exc
+    document = marketplace_document(directory, path)
     plugins = document.get("plugins") if isinstance(document, dict) else None
     entries: dict[str, dict[str, object]] = {}
     for entry in plugins if isinstance(plugins, list) else [None]:

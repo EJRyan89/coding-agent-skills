@@ -23,8 +23,9 @@ compares the digests. It prints, for each plugin:
   UNPINNED <plugin> "<reason>"                     the entry names no release asset with a digest
 
 Either command prints `FAILED <reason>` when the tag is not a release tag the checkout holds, its tree cannot be
-assembled, the marketplace lists no plugin, or a file cannot be read or written; `build` refuses before it writes
-anything, and a pin or an archive it cannot write removes the archives it wrote and an output folder it made.
+assembled, the marketplace lists no plugin, a link of any kind stands at the marketplace or its .claude-plugin
+folder, which is read as tools/plugin_build.py reads it, or a file cannot be read or written; `build` refuses before
+it writes anything, and a pin or an archive it cannot write removes the archives it wrote and an output folder it made.
 
 Exit status:
   0  build pinned every archive, or check found every pin matching
@@ -46,7 +47,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 import atomic_file
 import file_presence
-import json_reader
 import json_writer
 from console import run_main
 from flat_text import flat_text
@@ -92,13 +92,18 @@ def archives(root: Path, tag: str) -> dict[str, bytes]:
 
 
 def read_marketplace(root: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The checkout's marketplace document, and its plugin entries, which must each be an object."""
+    """The checkout's marketplace document, and its plugin entries, which must each be an object. It is read as the
+    build reads it, so a link at the marketplace or at its folder, or anything there but a regular file, is refused
+    before anything is read through it or pinned."""
     try:
-        document = json_reader.read_file(root / plugin_build.MARKETPLACE)
-    except (OSError, ValueError) as exc:
-        raise ReleaseError(f"{plugin_build.MARKETPLACE.as_posix()} cannot be read: {exc}") from exc
-    plugins = document.get("plugins") if isinstance(document, dict) else None
-    if not isinstance(plugins, list) or not all(isinstance(entry, dict) for entry in plugins):
+        document = plugin_build.marketplace_document(root, plugin_build.MARKETPLACE.as_posix())
+    except plugin_build.BuildError as exc:
+        raise ReleaseError(str(exc)) from exc
+    if (
+        not isinstance(document, dict)
+        or not isinstance(plugins := document.get("plugins"), list)
+        or not all(isinstance(entry, dict) for entry in plugins)
+    ):
         raise ReleaseError(f"{plugin_build.MARKETPLACE.as_posix()} lists no plugins as objects")
     return document, plugins
 
