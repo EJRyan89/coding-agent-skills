@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -121,8 +122,8 @@ class RepositoryHygieneFixtures(unittest.TestCase):
             root = Path(temporary)
             # Each sample is split so this source file does not match the scan it tests.
             allowed = "C:/" + "Users/YourName/GitHub and C:\\" + "Users\\YourName\\scoop"
-            user = "C:\\" + "Users\\someone\\GitHub"
-            forward = "c:/" + "users/Someone/tools"
+            user = "C:\\" + "Users\\someuser\\GitHub"
+            forward = "c:/" + "users/Someuser/tools"
             synced = "One" + "Drive - Contoso"
             internal = "github.com/contoso" + "-internal/tools"
             samples = {
@@ -149,7 +150,7 @@ class RepositoryHygieneFixtures(unittest.TestCase):
         # A line separator or a form feed ends no line, so the reference after one is on the line they sit in.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            user = "C:\\" + "Users\\someone\\GitHub"
+            user = "C:\\" + "Users\\someuser\\GitHub"
             (root / "notes.md").write_text(f"one\u2028two {user}\nthree\x0c{user}\rfour {user}\n", "utf-8")
             self.assertEqual(
                 [
@@ -177,3 +178,161 @@ def test_tracked_settings_with_any_other_attribution_fail(attribution: dict[str,
     if attribution is not None:
         settings["attribution"] = attribution
     assert [f"attribution is {attribution!r}, not {ATTRIBUTION_OFF!r}"] == tracked_settings_problems(settings)
+
+
+def joined(*parts: str) -> str:
+    """One text joined from parts, so this source never holds a whole form the policy matches."""
+    return "".join(parts)
+
+
+def reported(text: str) -> list[str]:
+    """What the private-reference policy reports for one file holding `text` as its one line."""
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        (root / "notes.md").write_text(f"{text}\n", encoding="utf-8")
+        return private_references(root, [root / "notes.md"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(joined("/", "Users/someuser/GitHub"), id="macos-home"),
+        pytest.param(joined("/", "Users/jürgen/x"), id="macos-home-past-ascii"),
+        pytest.param(joined("/", "home/café/x"), id="linux-home-past-ascii"),
+        pytest.param(joined("/", "home/dev/work"), id="linux-home-dev"),
+        pytest.param(joined("/", "home/j/x"), id="linux-home-one-letter"),
+        pytest.param(joined("/", "home/youth/x"), id="a-name-that-starts-with-a-placeholder"),
+        pytest.param(joined("/", "Users/someone2/x"), id="a-name-that-starts-with-another"),
+        pytest.param(joined("/", "home/someone-else/x"), id="a-placeholder-then-a-hyphen"),
+        pytest.param(joined("/", "home/you.smith/x"), id="a-placeholder-then-a-dot"),
+        pytest.param(joined("/", "Users/you@corp/x"), id="a-placeholder-then-an-at"),
+        pytest.param(joined("/", "home/you\u0308rgen/x"), id="a-placeholder-then-a-combining-mark"),
+        pytest.param(joined("C:", "\\Users\\you\u0301\\x"), id="windows-placeholder-then-a-combining-mark"),
+        pytest.param(joined("C:", "\\Users\\Publicity\\x"), id="a-name-that-starts-with-public"),
+        pytest.param(joined("/", "home//someuser/x"), id="repeated-separator-after-home"),
+        pytest.param(joined("/", "Users//someuser/x"), id="repeated-separator-after-users"),
+        pytest.param(joined("/", "System/Volumes/Data/Users/someuser/x"), id="macos-data-volume"),
+        pytest.param(joined("/", "Volumes/Backup Disk/Users/someuser/x"), id="macos-other-disk"),
+        pytest.param(joined("\\\\", "server\\c$\\Users\\someuser\\x"), id="administrative-share"),
+        pytest.param(joined("\\\\\\\\", "server\\\\c$\\\\Users\\\\someuser"), id="escaped-administrative-share"),
+        pytest.param(joined("/", "home/a@b/x"), id="linux-home-with-at"),
+        pytest.param(joined("file:///", "Users/someuser/x"), id="file-url"),
+        pytest.param(joined("cd '/", "home/someuser'"), id="quoted"),
+        pytest.param(joined("/", "var/home/someuser/src"), id="fedora-atomic-home"),
+        pytest.param(joined("D:", "\\Users\\someuser\\x"), id="another-drive"),
+        pytest.param(joined('"C:', '\\\\Users\\\\someuser\\\\x"'), id="escaped-in-json"),
+        pytest.param(joined("C:", "\\Documents and Settings\\someuser"), id="documents-and-settings"),
+        pytest.param(joined("/", "c/Users/someuser/x"), id="git-bash"),
+        pytest.param(joined("/", "cygdrive/c/Users/someuser/x"), id="cygwin"),
+        pytest.param(joined("/", "mnt/c/Users/someuser/x"), id="wsl-drive"),
+        pytest.param(joined("\\\\", "wsl.localhost\\Ubuntu\\home\\someuser"), id="wsl-home-from-windows"),
+        pytest.param(joined("\\\\", "wsl$\\Ubuntu\\home\\someuser"), id="wsl-dollar-home-from-windows"),
+        pytest.param(
+            joined("~/Library/", "CloudStorage/", "One", "Drive-Fixture Org/notes"), id="macos-business-drive"
+        ),
+        pytest.param(joined("~/Library/", "CloudStorage/", "GoogleDrive-someuser@example.com/x"), id="google-drive"),
+    ],
+)
+def test_a_profile_home_or_synced_folder_of_any_platform_is_reported(text: str) -> None:
+    assert reported(text) == [f"notes.md:1: {text}"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(joined("/", "home/you/src"), id="linux-placeholder"),
+        pytest.param(joined("/", "Users/you/GitHub"), id="macos-placeholder"),
+        pytest.param(joined("/", "home/someone/x"), id="linux-someone"),
+        pytest.param(joined("/", "Users/someone"), id="macos-someone-at-the-end"),
+        pytest.param(joined("C:", "\\Users\\someone\\x"), id="windows-someone"),
+        pytest.param(joined("/", "home/YOU/x"), id="a-placeholder-in-upper-case"),
+        pytest.param(joined("C:", "\\Users\\Someone\\x"), id="a-placeholder-capitalized"),
+        pytest.param(joined("/", "Volumes/Backup Disk/Users/you/x"), id="macos-other-disk-placeholder"),
+        pytest.param(joined("\\\\", "server\\c$\\Users\\YourName"), id="administrative-share-placeholder"),
+        pytest.param(joined("C:", "\\Users"), id="windows-profiles-folder"),
+        pytest.param(joined("C:", "\\Users\\"), id="windows-profiles-folder-with-separator"),
+        pytest.param(joined("C:", "\\Users\\<name>\\x"), id="windows-angle-placeholder"),
+        pytest.param(joined("C:", "\\Users\\%USERNAME%\\x"), id="windows-variable"),
+        pytest.param(joined("D:", "\\Users\\$env:USERNAME"), id="powershell-variable"),
+        pytest.param(joined("C:", "\\Users\\Public\\Documents"), id="windows-public-folder"),
+        pytest.param(joined("c:", "/users/PUBLIC"), id="windows-public-folder-in-upper-case"),
+        pytest.param(joined("../", "home/someuser"), id="a-relative-parent"),
+        pytest.param(joined('"C:', '\\\\Users\\\\YourName\\\\x"'), id="escaped-placeholder"),
+        pytest.param(joined("/", "mnt/c/Users/YourName/x"), id="wsl-placeholder"),
+        pytest.param(joined("https://github.com/", "users/someuser/projects/1"), id="github-users-url"),
+        pytest.param(joined("https://example.com/", "home/someuser"), id="url-path"),
+        pytest.param(joined("<temp>/", "home/.codex/skills"), id="fixture-home-folder"),
+        pytest.param(joined("/", "home/.agents/skills"), id="dot-folder-under-home"),
+        pytest.param(joined("/", "home/$USER/x"), id="shell-variable"),
+        pytest.param(joined("/", "Users/<name>/x"), id="angle-placeholder"),
+        pytest.param(joined("/", "users/someuser/x"), id="lower-case-unix-home"),
+        pytest.param(joined("~/Library/", "CloudStorage/Dropbox/x"), id="dropbox"),
+        pytest.param("~/.agents/skills", id="tilde"),
+    ],
+)
+def test_a_placeholder_and_a_path_that_names_no_one_are_not_reported(text: str) -> None:
+    assert reported(text) == []
+
+
+def test_a_path_that_names_a_synced_folder_is_reported_whatever_its_contents() -> None:
+    # A relative path never starts at a root, so of the forms only the drive-sync and CloudStorage ones reach one.
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        synced = root / joined("One", "Drive - Fixture Org") / "readme.md"
+        cloud = root / "Library" / "CloudStorage" / joined("One", "Drive-Fixture") / "a.md"
+        for path in (synced, cloud):
+            path.parent.mkdir(parents=True)
+            path.write_text("nothing here\n", encoding="utf-8")
+        assert private_references(root, [synced, cloud]) == [
+            joined("Library/CloudStorage/", "One", "Drive-Fixture/a.md: path"),
+            joined("One", "Drive - Fixture Org/readme.md: path"),
+        ]
+
+
+def test_a_path_where_nothing_is_reports_its_name_alone() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        gone = root / joined("One", "Drive - Fixture Org") / "gone.md"
+        assert private_references(root, [gone, root / "missing.md"]) == [
+            joined("One", "Drive - Fixture Org/gone.md: path")
+        ]
+
+
+def test_a_path_under_a_file_reports_its_name_alone() -> None:
+    # A tracked path whose parent the working tree holds as a file has nothing to read.
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        (root / joined("One", "Drive - Fixture Org")).write_text("a file\n", encoding="utf-8")
+        under = root / joined("One", "Drive - Fixture Org") / "notes.md"
+        assert private_references(root, [under]) == [joined("One", "Drive - Fixture Org/notes.md: path")]
+
+
+class PrivateReferenceLinkTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_is_reported_by_its_target_and_never_read_through(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            private = joined("/", "home/someuser/tools")
+            (root / "folder").mkdir()
+            (root / "private.md").write_text(f"see {private}\n", encoding="utf-8")
+            (root / "to-nothing").symlink_to(private)
+            (root / "to-folder").symlink_to(root / "folder", target_is_directory=True)
+            (root / "to-file").symlink_to("private.md")
+            (root / "folder-link").symlink_to(private, target_is_directory=True)
+            links = [root / name for name in ("to-nothing", "to-folder", "to-file", "folder-link")]
+            self.assertEqual(
+                [f"folder-link: link to {private}", f"to-nothing: link to {private}"],
+                private_references(root, links),
+            )
+
+
+def test_a_path_that_cannot_be_examined_fails_the_policy_rather_than_passing() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        (root / "notes.md").write_text("nothing here\n", encoding="utf-8")
+
+        def refused(self: Path) -> object:
+            raise PermissionError(13, "Permission denied", str(self))
+
+        with mock.patch.object(Path, "lstat", refused), pytest.raises(PermissionError):
+            private_references(root, [root / "notes.md"])

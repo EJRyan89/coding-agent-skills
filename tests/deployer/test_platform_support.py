@@ -822,7 +822,7 @@ class NormalizeTests(unittest.TestCase):
         with mock.patch.object(platform_support, "WINDOWS", True):
             self.assertEqual("C:/Tools/a b", platform_support.normalize("C:\\Tools\\a b"))
         with mock.patch.object(platform_support, "WINDOWS", False):
-            self.assertEqual("/home/a\\b", platform_support.normalize("/home/a\\b"))
+            self.assertEqual("/home/you/a\\b", platform_support.normalize("/home/you/a\\b"))
 
     def test_a_typed_path_loses_its_quotes_and_trailing_slashes_but_keeps_a_root(self) -> None:
         for windows, value, expected in (
@@ -1103,7 +1103,7 @@ class HomeDirectoryTests(unittest.TestCase):
     else:
 
         def test_home_is_never_ignored_since_it_is_the_home(self) -> None:
-            for home, profile in (("/home/some one", None), ("/home/some one", self.PROFILE)):
+            for home, profile in (("/home/you/some one", None), ("/home/you/some one", self.PROFILE)):
                 with self.subTest(profile=profile):
                     environment = {"HOME": home, **({"USERPROFILE": profile} if profile else {})}
                     resolved = platform_support.home_directory(environment)

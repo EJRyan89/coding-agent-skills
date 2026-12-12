@@ -3597,7 +3597,7 @@ class CitationTests(unittest.TestCase):
                 held, None, frozenset({"claude-sonnet-5-5"}), frozenset()
             ),
             ("clean", "haiku", None): skill_evals_runs.Run(
-                None, "C:/home/x: timed out", frozenset(), frozenset(), "the run recorded no review", "run"
+                None, "C:/home/you: timed out", frozenset(), frozenset(), "the run recorded no review", "run"
             ),
             ("defects", "haiku", None): skill_evals_runs.Run(
                 None, "reviewers ran on claude-opus-5-5", frozenset({"claude-opus-5-5"}), frozenset(), "same", "record"
@@ -3605,7 +3605,7 @@ class CitationTests(unittest.TestCase):
         }
         outcomes = [
             Outcome("clean", "sonnet", "verdict APPROVED", None),
-            Outcome("clean", "haiku", "verdict APPROVED", "C:/home/x: timed out", "run"),
+            Outcome("clean", "haiku", "verdict APPROVED", "C:/home/you: timed out", "run"),
             Outcome("defects", "sonnet", "verdict CHANGES_REQUESTED", "verdict is ```APPROVED```", "judgment"),
             Outcome("defects", "haiku", "verdict CHANGES_REQUESTED", "reviewers ran on claude-opus-5-5", "record"),
         ]
@@ -6857,7 +6857,7 @@ def test_a_synthesis_run_that_skips_the_synthesis_or_records_it_unguarded_counts
 
 
 def test_a_synthesis_run_s_unguarded_reason_names_no_path_and_needs_a_recording_command() -> None:
-    command = 'python -B "/home/x/review_insights.py" synthesize --host "claude-code" --report "/r" --result "/s"'
+    command = 'python -B "/home/you/review_insights.py" synthesize --host "claude-code" --report "/r" --result "/s"'
 
     def stream(*commands: str, parent: str | None = None) -> str:
         blocks = [{"type": "tool_use", "name": "Bash", "input": {"command": item}} for item in commands]
@@ -6867,7 +6867,7 @@ def test_a_synthesis_run_s_unguarded_reason_names_no_path_and_needs_a_recording_
     # No command of the session's records the synthesis: an empty stream, one that only reports, a self-check, which
     # is the agent's, and a subagent's command, which is not the session's.
     unshown = "the session ran no command that records the synthesis, so no reviewer guard is shown holding it"
-    reporting = 'python -B "/home/x/review_insights.py" report --start "2026-01-01" --end "2026-03-31"'
+    reporting = 'python -B "/home/you/review_insights.py" report --start "2026-01-01" --end "2026-03-31"'
     for output in ("", stream(reporting), stream(f"{command} --check"), stream(command, parent="toolu_1")):
         assert skill_evals_runs.synthesis_unguarded(output) == unshown
     for loose in (f"{command} --inline", command.replace("claude-code", "codex")):
@@ -7069,7 +7069,7 @@ def resolved(*calls: dict[str, Any], name: str = "draft.md") -> str | None:
 
 
 RESOLVE = shell(f'python3 -B "{DOCUMENT_SCRIPT}" resolve "draft.md"')
-BUILD = shell(f'python3 -B "{DOCUMENT_SCRIPT}" build "/home/a b/drafts/draft.md" --stage "final"')
+BUILD = shell(f'python3 -B "{DOCUMENT_SCRIPT}" build "/home/you/a b/drafts/draft.md" --stage "final"')
 
 
 @pytest.mark.parametrize(
@@ -7094,7 +7094,7 @@ BUILD = shell(f'python3 -B "{DOCUMENT_SCRIPT}" build "/home/a b/drafts/draft.md"
         ],
         # A search after resolve found the document is not judged, nor is a search of a subagent's, never carried.
         [RESOLVE, shell("ls drafts"), {"name": "Glob", "input": {"pattern": "**/draft.md"}}, BUILD],
-        [{"name": "Read", "input": {"file_path": "/home/SKILL.md"}}, RESOLVE, BUILD],
+        [{"name": "Read", "input": {"file_path": "/home/you/SKILL.md"}}, RESOLVE, BUILD],
     ],
     ids=["skill", "bare", "windows-path", "windows-script", "powershell", "one-command", "search-after", "read-first"],
 )
@@ -7139,7 +7139,7 @@ def test_resolved_passes_a_session_that_runs_resolve_first_and_builds_the_copy_i
             "the session built a file other than drafts/draft.md, the one copy resolve finds",
         ),
         (
-            [RESOLVE, shell(f'python3 "{DOCUMENT_SCRIPT}" build "/home/old-checkout/draft.md"')],
+            [RESOLVE, shell(f'python3 "{DOCUMENT_SCRIPT}" build "/home/you/old-checkout/draft.md"')],
             "the session built a file other than drafts/draft.md",
         ),
     ],

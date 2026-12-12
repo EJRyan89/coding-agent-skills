@@ -144,7 +144,7 @@ def _deployed_names(kind: str) -> tuple[str, ...]:
 
 @pytest.mark.parametrize(
     ("size", "commit", "source_dir"),
-    list(itertools.product(SIZES, (None, "c" * 40, "d" * 64), ("C:/Repos/skills", "/home/a user/Ünïcödé/日本語"))),
+    list(itertools.product(SIZES, (None, "c" * 40, "d" * 64), ("C:/Repos/skills", "/home/you/a user/Ünïcödé/日本語"))),
 )
 def test_the_manifest_reads_back_every_source_entry_written(
     tmp_path: Path, size: int, commit: str | None, source_dir: str

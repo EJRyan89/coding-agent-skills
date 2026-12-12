@@ -893,7 +893,7 @@ READERS = [
     Reader(
         "tools.plugin_canary.listed_entry",
         "json",
-        json.dumps([{"id": PLUGIN_ID, "version": "1.0.0", "installPath": "/home/cache/example"}]).encode(),
+        json.dumps([{"id": PLUGIN_ID, "version": "1.0.0", "installPath": "/home/you/cache/example"}]).encode(),
         _plugin_listing,
         (Refused,),
         open_fields="it returns the plugin's entry whole, and install_path reads its installPath by kind",
