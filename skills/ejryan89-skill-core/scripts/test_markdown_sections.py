@@ -15,6 +15,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import markdown_sections
+import text_lines
 from bash_syntax import awaits_more
 from markdown_sections import (
     ATX_HEADING,
@@ -45,7 +47,8 @@ from markdown_sections import (
     top_level_sections,
     without_code_spans,
 )
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
 NBSP = chr(0xA0)
 EM_SPACE = chr(0x2003)
@@ -373,50 +376,55 @@ def test_a_line_without_its_code_spans_drops_them_by_default() -> None:
     assert without_code_spans("a `b` c") == "a  c"
 
 
-# Lines sixteen times as long as others: a linear reading takes about sixteen times as long; a reading that searches
-# the rest of the line from each run that no other matches, as the old pattern did, about 64 times; and a quadratic
-# one about 256 times. Each line's bound sits halfway in log space between linear and the slower reading it catches:
-# SPAN_BOUND below a reading 64 times as long, and SPAN_QUADRATIC_BOUND below a quadratic one, which leaves a linear
-# reading a margin of about four rather than two.
+# Lines sixteen times as long as others, each with the slower reading it catches, and the steps of a reading at the
+# smaller size and at the larger counted. The runs are found in C and paired into spans in Python, so the steps grow
+# with the runs: SPAN_FACTOR times for spans of one run length, four times for runs of every length up to about the
+# line's square root. Each case gives its run factor and the bound derived from its own two ratios, the reading as it
+# is and a mutant putting the slower reading back in Python:
+# - many spans of one run length, which a reader that looked for a closer among every run of the length, not only
+#   those past the opener, reads in steps growing with their square: 15.98 against 247.84;
+# - unmatched runs of every length up to four times the square root of the spans after them, which a reader that
+#   scanned the later runs one by one for each opener's closer reads in steps growing with the spans times that root:
+#   15.70 against 59.64;
+# - runs of every length, none matched, which that same scan reads in steps growing with the runs' square: 3.94
+#   against 14.90.
+# One long run that no other matches is found in one search in C, eight steps at either size, and takes no count. The
+# old pattern, `(`+)(.+?)\1`, searched it from each backtick to the line's end inside that search, and a pattern
+# that pairs whole runs, ``(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)``, searches each run of every length so: no count of
+# what the search covers shows either, and test_pattern_shapes' check of this module's patterns refuses both. Each
+# case's longer line is also read through the probe, about two characters for each of its own, and the bound is twice
+# that.
 SPAN_FACTOR = 16
-SPAN_BOUND = SPAN_FACTOR**1.25
-SPAN_QUADRATIC_BOUND = SPAN_FACTOR**1.5
-# Each shape at a size and at SPAN_FACTOR times it, its bound, and the slower reading it catches: one long run that no
-# other matches, which the old pattern, `(`+)(.+?)\1`, searched from each backtick of the run to the line's end; a run
-# of every length up to about the line's square root, none matched, which a pattern that pairs whole runs, such as
-# ``(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)``, searches from each run to the line's end; many spans of one run length,
-# which a reader that looked for a closer among every run of the length, not only those past the opener, reads in
-# time growing with their square; and unmatched runs of every length up to four times the square root of the spans
-# after them, which a reader that scanned the later runs one by one for each opener's closer reads in time growing
-# with the spans times that root. Four times the root makes that scan most of the slower reading's time on the
-# shorter line too, so it takes close to 64 times as long on the longer one, as far above the bound as a linear
-# reading is below it.
+SPAN_READ_PER_CHARACTER = 4
 SPAN_SCALING = {
-    "one long unmatched run": (lambda size: "`" * size + "a" * size, 256, 256 * SPAN_FACTOR, SPAN_BOUND),
+    "one long unmatched run": (lambda size: "`" * size + "a" * size, 256, 256 * SPAN_FACTOR, None),
     "unmatched runs of every length": (
         lambda size: "".join("`" * length + "a" for length in range(1, size + 1)),
         64,
         257,
-        SPAN_BOUND,
+        (4, derived_bound(3.939, 14.901)),
     ),
-    "many spans": (lambda size: "`a` " * size, 256, 256 * SPAN_FACTOR, SPAN_QUADRATIC_BOUND),
+    "many spans": (lambda size: "`a` " * size, 256, 256 * SPAN_FACTOR, (SPAN_FACTOR, derived_bound(15.980, 247.840))),
     "unmatched runs before many spans": (
         lambda size: "".join("`" * length + "a" for length in range(2, 4 * math.isqrt(size) + 2)) + "`a` " * size,
         1024,
         1024 * SPAN_FACTOR,
-        SPAN_BOUND,
+        (SPAN_FACTOR, derived_bound(15.703, 59.642)),
     ),
 }
 
 
-@pytest.mark.parametrize(("shape", "small", "large", "bound"), SPAN_SCALING.values(), ids=SPAN_SCALING.keys())
+@pytest.mark.parametrize(("shape", "small", "large", "counted"), SPAN_SCALING.values(), ids=SPAN_SCALING.keys())
 def test_a_line_s_code_spans_are_read_in_time_in_proportion_to_it(
-    shape: Callable[[int], str], small: int, large: int, bound: float
+    shape: Callable[[int], str], small: int, large: int, counted: tuple[int, float] | None
 ) -> None:
     # The runs of every length grow as the square of their count, so four times the lengths is about sixteen times
     # the line.
     assert round(len(shape(large)) / len(shape(small))) == SPAN_FACTOR
-    assert_time_in_proportion(code_spans, shape(small), shape(large), bound)
+    if counted is not None:
+        factor, bound = counted
+        assert_steps_in_proportion(code_spans, shape(small), shape(large), factor, bound)
+    assert_reads_per_character(code_spans, shape(large), SPAN_READ_PER_CHARACTER, [markdown_sections, text_lines])
 
 
 class HtmlCommentTests(unittest.TestCase):
@@ -484,12 +492,12 @@ def test_every_fence_form_markdown_allows_is_read(
 
 @pytest.mark.parametrize("marker", [">", "*"])
 def test_a_long_run_of_container_markers_is_read_in_linear_time(marker: str) -> None:
-    # A run of whitespace could once be split between two markers in exponentially many ways before a mismatch.
-    def line(markers: int) -> list[str]:
-        return [marker + f"\t\t{marker}" * markers + "x"]
-
-    assert find_fences(line(5000)) == []
-    assert_time_in_proportion(find_fences, line(5000 // WALK_FACTOR), line(5000), WALK_BOUND)
+    # A run of whitespace could once be split between two markers in exponentially many ways before a mismatch, inside
+    # one pattern's search, a shape test_pattern_shapes' check of this module's patterns refuses. The line is read now
+    # in about six characters for each of its own, whatever its length, and the bound is twice that.
+    line = marker + f"\t\t{marker}" * 5000 + "x"
+    assert find_fences([line]) == []
+    assert_reads_per_character(lambda text: find_fences([text]), line, 12, [markdown_sections, text_lines])
 
 
 @pytest.mark.parametrize(
@@ -1202,14 +1210,23 @@ def _walked(lines: list[str]) -> object:
     return list(blocks(lines)), code_block_lines(lines), document_headings(lines)
 
 
-# Documents eight times as long as others: a linear walk takes about eight times as long and a quadratic one about 64
-# times. The bound sits halfway between them in log space.
+# Documents eight times as long as others, and the steps of the walk over each counted. The walk's steps grew 7.96 to
+# 8.00 times over every document below, and those of a walk that read the rest of the document or the line again, at
+# each line leaving its items, at each marker, or at each item a blank line passes, 40.1 to 63.8 times: the bound is
+# derived from the nearest pair, the deep nesting's 8.000 and 40.109. A copy of the rest of the line at each marker is
+# work in C, which no step counts: the probe reads it, and the walk reads at most about 37 characters for each of the
+# longer document's, twice which is the bound.
 WALK_FACTOR = 8
-WALK_BOUND = WALK_FACTOR**1.5
+WALK_BOUND = derived_bound(8.000, 40.109)
+WALK_READ_PER_CHARACTER = 75
 
 
 def assert_walked_in_proportion(small: str, large: str) -> None:
-    assert_time_in_proportion(_walked, small.split("\n"), large.split("\n"), WALK_BOUND)
+    assert_steps_in_proportion(_walked, small.split("\n"), large.split("\n"), WALK_FACTOR, WALK_BOUND)
+    probed = [markdown_sections, text_lines]
+    assert_reads_per_character(
+        lambda text: _walked(text.split("\n")), large, WALK_READ_PER_CHARACTER, probed, LINE_HELPERS
+    )
 
 
 @pytest.mark.parametrize(

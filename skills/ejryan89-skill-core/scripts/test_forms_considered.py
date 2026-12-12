@@ -15,7 +15,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import forms_considered
+import hidden_comments
 import markdown_sections
+import text_lines
 from forms_considered import (
     FormsFault,
     forms_fault,
@@ -24,8 +26,9 @@ from forms_considered import (
     is_placeholder,
     placeholder_forms,
 )
-from test_hidden_comments import SCALING, WALKS_PER_LINE
-from test_time_in_proportion import assert_time_in_proportion
+from test_hidden_comments import SCALING, SMALL_BODIES, WALKS_PER_LINE
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from text_lines import LINE_BREAK
 
 TEMPLATE = (
@@ -131,12 +134,42 @@ def test_a_section_is_read_in_four_walks_of_the_whole_body(head: str, unit: str,
     assert sum(len(call.args[0]) == lines for call in walk.call_args_list) == FULL_WALKS
 
 
-# A body of SCALE times the units is read against the smaller one through assert_time_in_proportion. A linear reading
-# takes about SCALE times as long and a quadratic one SCALE squared, so the bound sits halfway between in log space.
-# The walk count above, which runs first, fails a reading that walks too far before this one times it.
+# A body of SCALE times the units is read against the smaller one, and the steps of each reading counted. Each case
+# gives the steps' growth for the reading as it is and for a mutant of the slower reading its shape catches, by which
+# its bound is derived: hidden_comments' mutants for its cases, as test_hidden_comments names them, a walk that never
+# starts past a settled heading for the HTML headings, and, for the section's own cases, the lines its items and
+# quotes hold found again at each underline. The walk count above, which runs first, fails a reading that walks too
+# far before this one counts it. The probe reads at most about 497 characters for each of a body's, and twice that is
+# its bound.
 SCALE = 8
-SCALE_BOUND = SCALE**1.5
 SMALL_BODY = 2_000
+BODY_READ_PER_CHARACTER = 1_000
+SCALING_RATIOS: dict[str, tuple[float, float] | None] = {
+    "closed comments": (7.953, 52.096),
+    "empty comments": (7.973, 57.113),
+    "openers a fence shows": (7.882, 56.405),
+    "comments inside lines": (7.907, 44.134),
+    "unclosed comments inside lines": (7.943, 50.335),
+    "comments holding a fence-like line": (7.964, 44.044),
+    "fences showing an opener closed after them": (7.994, 41.304),
+    "quoted comments holding a fence-like line": (7.98, 34.168),
+    "comments in a list item": (8.543, 27.391),
+    "comments in a list item holding a fence-like line": (8.472, 25.505),
+    "comments in an item in a quote": (7.31, 22.419),
+    "comments their item stops holding": (7.968, 39.539),
+    "HTML headings holding a fence-like line": (7.963, 56.432),
+    "unclosed comments that open list items": (8.054, 62.367),
+    "unclosed comments in list items": (8.042, 62.155),
+    "unclosed comments in items above a fence-like line": (8.024, 59.978),
+    "nested list items": (8.454, 18.356),
+    "nested quote markers": (7.961, 25.603),
+    "items and quotes holding underlines": (7.958, 60.751),
+    "items holding only a comment under paragraphs": (7.951, 60.446),
+    "lazy lines of items and quotes": (7.955, 61.919),
+    "numbered items leaving bullets": (7.96, 60.653),
+    "tables under rules": (7.946, 60.769),
+    "comment blocks in items holding underlines": (8.606, 53.895),
+}
 
 
 @pytest.mark.parametrize(
@@ -145,9 +178,19 @@ SMALL_BODY = 2_000
     ids=[*SCALING.keys(), *SECTION_SCALING.keys()],
 )
 def test_a_body_scale_times_as_long_is_read_in_about_scale_times_the_time(head: str, unit: str, tail: str) -> None:
-    repeats = max(1, SMALL_BODY // len(unit))
+    cases = {**SCALING, **SECTION_SCALING}
+    name = next(name for name, case in cases.items() if case == (head, unit, tail))
+    repeats = max(1, SMALL_BODIES.get(name, SMALL_BODY) // len(unit))
     small, large = head + unit * repeats + tail, head + unit * repeats * SCALE + tail
-    assert_time_in_proportion(forms_section, small, large, SCALE_BOUND)
+    ratios = SCALING_RATIOS[name]
+    assert ratios is not None
+    assert_steps_in_proportion(forms_section, small, large, SCALE, derived_bound(*ratios))
+    probed = [forms_considered, hidden_comments, markdown_sections, text_lines]
+    assert_reads_per_character(forms_section, large, BODY_READ_PER_CHARACTER, probed, LINE_HELPERS)
+
+
+def test_every_body_case_has_its_measured_ratios() -> None:
+    assert SCALING_RATIOS.keys() == {**SCALING, **SECTION_SCALING}.keys()
 
 
 def test_a_body_with_no_comment_is_read_as_it_is_whatever_its_backtick_runs() -> None:
@@ -156,9 +199,11 @@ def test_a_body_with_no_comment_is_read_as_it_is_whatever_its_backtick_runs() ->
         return "`" * backticks + "a" * (backticks - 40) + "\n\n## Forms considered\n\nText.\n"
 
     # The run opens a fence, as GitHub reads a line of backticks whose text after them holds none, so the fence holds
-    # the heading.
+    # the heading. The code-span search that once tried each length of the run from each backtick inside one search
+    # is refused by test_pattern_shapes; the reading now reads about 41 characters for each of the body's, whatever its
+    # length, and the bound is about twice that.
     assert forms_section(body(32_768)) is None
-    assert_time_in_proportion(forms_section, body(32_768 // SCALE), body(32_768), SCALE_BOUND)
+    assert_reads_per_character(forms_section, body(32_768), 85, [forms_considered, markdown_sections, text_lines])
 
 
 def test_the_section_ends_at_the_next_second_level_heading() -> None:
