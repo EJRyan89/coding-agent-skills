@@ -60,6 +60,7 @@ from review_records import (
     write_record_pair,
 )
 from review_runtime import validate_adapter_manifest
+from test_path_keys import case_sensitive_folder
 from test_permission_denial import can_deny_access
 from test_review_documents import (
     INSTALL,
@@ -623,8 +624,7 @@ class CheckoutTests(DocumentTestCase):
         git = mock.Mock(spec=GitClient)
         git.output.return_value = "docs/elsewhere.md\0"
         reader = TreeReader(checkout)
-        self.assertFalse(review_document.same_file(reader, tracked, document))
-        self.assertEqual("docs/plan.md", review_document.tracked_name("docs/plan.md", document, reader, git))
+        self.assertEqual("docs/plan.md", review_document.tracked_name("docs/plan.md", reader, git))
 
     def test_a_document_in_a_folder_the_review_keeps_is_refused_before_any_fixture(self) -> None:
         checkout = self.checkout()
@@ -668,6 +668,47 @@ class CheckoutTests(DocumentTestCase):
                         ("docs/design/Retention.md", "none the file is not committed"),
                         (result["DOCUMENT"], result["BASE"]),
                     )
+
+    @unittest.skipUnless(sys.platform in ("win32", "linux"), "only a separate volume keeps case on macOS")
+    def test_an_untracked_hard_link_spelled_in_another_case_is_reviewed_whole_where_the_checkout_keeps_case(
+        self,
+    ) -> None:
+        # A second hard link finds the committed file under another spelling, as one name would where the folder folds
+        # case; the folder keeps case, so the link was never committed and is reviewed whole, as a copy would be. Each
+        # folder on the way is asked, so a folder spelled in another case is another folder too.
+        checkout = case_sensitive_folder(self.root / "case notes")
+        git(checkout, "init", "--quiet")
+        git(checkout, "config", "core.autocrlf", "false")
+        (checkout / "Docs").mkdir()
+        (checkout / "Plan.md").write_bytes(COMMITTED)
+        (checkout / "Docs" / "guide.md").write_bytes(COMMITTED)
+        git(checkout, "add", ".")
+        git(checkout, "commit", "--quiet", "--no-gpg-sign", "-m", "design")
+        (checkout / "docs").mkdir()
+        os.link(checkout / "Plan.md", checkout / "plan.md")
+        os.link(checkout / "Docs" / "guide.md", checkout / "docs" / "guide.md")
+        for index, typed in enumerate(("plan.md", "docs/guide.md")):
+            with self.subTest(typed=typed):
+                self.output = self.root / f"out {index}"
+                result = self.build(checkout / typed)
+                self.assertEqual((typed, "none the file is not committed"), (result["DOCUMENT"], result["BASE"]))
+
+    def test_a_tracked_spelling_the_reader_refuses_or_of_another_depth_is_not_the_document(self) -> None:
+        # Real git lists only spellings of the same path in another case; a git that answers otherwise, or a folder on
+        # the way the reader refuses, still names the document by its own path.
+        checkout = self.checkout()
+        reader = TreeReader(checkout)
+        git = mock.Mock(spec=GitClient)
+        git.output.return_value = "Docs/design/retention.md\0docs/retention.md\0"
+        refused = TreeRefused(checkout / "Docs", "a link on its way leads out of the checkout")
+        with mock.patch.object(TreeReader, "opens_as", side_effect=refused):
+            relative = review_document.tracked_name("docs/design/retention.md", reader, git)
+        self.assertEqual("docs/design/retention.md", relative)
+        git.output.return_value = "docs/retention.md\0"
+        with mock.patch.object(TreeReader, "opens_as", return_value=True) as asked:
+            relative = review_document.tracked_name("docs/design/retention.md", reader, git)
+        self.assertEqual("docs/design/retention.md", relative)
+        asked.assert_not_called()
 
     def test_a_committed_file_git_cannot_read_fails_with_gits_reason(self) -> None:
         checkout = self.checkout()
@@ -2665,10 +2706,15 @@ class OutputTests(DocumentTestCase):
         document.write_bytes(b"# Plan\n")
         # Each character of UNQUOTABLE, and a line break, named as the refusal names it. Windows reads a backslash as a
         # separator, so only another platform's path can hold one.
+        # PowerShell also ends a double-quoted argument at U+201C, U+201D, and U+201E, the curly double quotes.
         cases = [("$", "$"), ("`", "`"), ('"', '"'), ("\n", "a line break")]
+        cases += [("\u201c", "\u201c"), ("\u201d", "\u201d"), ("\u201e", "\u201e")]
         if sys.platform != "win32":
             cases.append(("\\", "\\"))
-        self.assertEqual(review_document.UNQUOTABLE, {held for held, _ in cases if held != "\n"} | {"\\"})
+        self.assertEqual(
+            review_document.UNQUOTABLE,
+            {held for held, _ in cases if held != "\n"} | {"\\"},
+        )
         for character, named in cases:
             target = self.root / f"out{character}put"
             with self.subTest(character=character):
@@ -2677,6 +2723,124 @@ class OutputTests(DocumentTestCase):
                 shown = flat_text(target.as_posix())
                 self.assertEqual((1, [f"FAILED {shown} {reason}"]), (code, lines))
                 self.assertFalse(target.exists())
+
+    def test_an_output_holding_a_curly_single_quote_is_named_in_the_prepare_arguments_as_it_is(self) -> None:
+        # PowerShell reads U+2018, U+2019, U+201A, and U+201B as single quotes, which a double-quoted argument keeps.
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        for index, character in enumerate("\u2018\u2019\u201a\u201b"):
+            target = self.root / f"out{character}put {index}"
+            with self.subTest(character=ascii(character)):
+                code, lines = run_main("build", str(document), "--output", str(target))
+                self.assertEqual(0, code, lines)
+                fixture = (target / "fixture").as_posix()
+                self.assertEqual(f'PREPARE_ARGUMENTS --canary --fixture "{fixture}"', lines[-1])
+
+    def test_a_build_that_fails_part_way_leaves_an_explicit_output_as_it_found_it(self) -> None:
+        # A write fails once the fixture is part written, as on a full volume: a folder the build made is removed, the
+        # folders above it it made included, and one already there is left empty, so the same --output works again.
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        (self.root / "empty out").mkdir()
+        targets = [
+            (self.root / "new out", self.root / "new out"),
+            (self.root / "new parent" / "new out", self.root / "new parent"),
+            (self.root / "empty out", None),
+        ]
+        written = review_document.write_file
+        full = OSError(errno.ENOSPC, "No space left on device")
+        calls: list[str] = []
+
+        def failing(root: Path, relative: str, content: bytes) -> None:
+            calls.append(relative)
+            if len(calls) > 1:
+                raise full
+            written(root, relative, content)
+
+        for target, made in targets:
+            calls.clear()
+            with self.subTest(target=target.name):
+                with mock.patch.object(review_document, "write_file", side_effect=failing):
+                    code, lines = run_main("build", str(document), "--output", str(target))
+                self.assertEqual((1, [f"FAILED {full}"]), (code, lines))
+                self.assertEqual(2, len(calls))
+                if made is None:
+                    self.assertEqual([], list(target.iterdir()))
+                else:
+                    self.assertFalse(os.path.lexists(made))
+                code, lines = run_main("build", str(document), "--output", str(target))
+                self.assertEqual((0, str(target / "fixture")), (code, facts(lines)["FIXTURE"]))
+
+    def test_a_failed_build_removes_only_the_folders_it_added_to_an_output_already_there(self) -> None:
+        # The output was judged empty before anything was read; an entry there by the time the build starts writing is
+        # someone else's, and stays, and so does a file the build never writes beside its fixture folders.
+        target = self.root / "output"
+        target.mkdir()
+        (target / "notes.txt").write_bytes(b"mine\n")
+        with self.assertRaises(RuntimeError), review_document.output_root(target) as root:
+            (root / "1" / "fixture" / "head").mkdir(parents=True)
+            (root / "1" / "fixture" / "pull.json").write_bytes(b"{}")
+            (root / "later.txt").write_bytes(b"theirs\n")
+            raise RuntimeError("stopped")
+        self.assertEqual(["later.txt", "notes.txt"], sorted(entry.name for entry in target.iterdir()))
+        self.assertEqual(b"mine\n", (target / "notes.txt").read_bytes())
+
+    def test_an_output_already_there_that_cannot_be_listed_fails_the_build_before_anything_is_written(self) -> None:
+        # What is there before the build writes cannot be told apart from what it adds, so the build stops.
+        target = self.root / "output"
+        target.mkdir()
+        denied = PermissionError(errno.EACCES, "Permission denied")
+        entered = mock.Mock()
+        with (
+            mock.patch.object(file_presence, "listed", side_effect=denied),
+            self.assertRaises(PermissionError),
+            review_document.output_root(target),
+        ):
+            entered()
+        entered.assert_not_called()
+        self.assertEqual([], list(target.iterdir()))
+
+    def test_a_failed_build_that_cannot_list_its_output_again_removes_nothing_and_raises_its_own_failure(self) -> None:
+        target = self.root / "output"
+        target.mkdir()
+        denied = PermissionError(errno.EACCES, "Permission denied")
+        real = file_presence.listed
+        listings: list[Path] = []
+
+        def listed_once(folder: Path) -> list[Path]:
+            listings.append(folder)
+            if len(listings) > 1:
+                raise denied
+            return real(folder)
+
+        with (
+            mock.patch.object(file_presence, "listed", side_effect=listed_once),
+            self.assertRaisesRegex(RuntimeError, "stopped"),
+            review_document.output_root(target) as root,
+        ):
+            (root / "fixture").mkdir()
+            raise RuntimeError("stopped")
+        self.assertEqual(2, len(listings))
+        self.assertEqual(["fixture"], [entry.name for entry in target.iterdir()])
+
+    def test_made_folders_names_the_topmost_folder_it_made_and_none_for_one_there(self) -> None:
+        there = self.root / "there"
+        there.mkdir()
+        self.assertIsNone(review_document.made_folders(there))
+        self.assertEqual(there / "a", review_document.made_folders(there / "a" / "b" / "c"))
+        self.assertTrue((there / "a" / "b" / "c").is_dir())
+        self.assertEqual(there / "d", review_document.made_folders(there / "d"))
+        a_file = self.root / "a file"
+        a_file.write_bytes(b"mine\n")
+        # macOS and Linux refuse a folder below a file as not a directory, Windows as a path not found.
+        with self.assertRaises((NotADirectoryError, FileNotFoundError)):
+            review_document.made_folders(a_file / "below")
+        self.assertEqual(b"mine\n", a_file.read_bytes())
+        # A drive no volume holds is missing all the way up to its anchor, which is its own parent.
+        missing = FileNotFoundError(errno.ENOENT, "The system cannot find the path specified")
+        with mock.patch.object(Path, "mkdir", side_effect=missing) as made, self.assertRaises(FileNotFoundError):
+            review_document.made_folders(Path(self.root.anchor) / "out")
+        self.assertEqual(2, made.call_count)
 
     def test_an_output_whose_path_a_line_cannot_print_as_it_is_is_refused_before_anything_is_written(self) -> None:
         # The PREPARE_ARGUMENTS line names each fixture below it, and the skill passes the line back as printed.

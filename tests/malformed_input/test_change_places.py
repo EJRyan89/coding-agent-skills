@@ -127,7 +127,8 @@ NOT_HELD: dict[str, str] = {
     ),
     "review_documents._pdftotext": THROWAWAY,
     "powershell_commands.listed": THROWAWAY,
-    "review_document.output_root": THROWAWAY,
+    "review_document.output_root": "removes, when a build fails, the temporary folder it made, or the --output folders "
+    "the build made, or the folders the build added to an --output folder already there",
     "review_document.write_file": "writes a fixture into the --output folder, which must be new or empty, or a new "
     "temporary one",
     "review_synthesis.Staged.stage_run": "makes the synthesis agent's run folder, new for each report",
