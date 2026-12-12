@@ -7,14 +7,15 @@ Decisions records why both stay. This policy names every place in the repository
 cat-file, show, or grep, or names a GitHub endpoint that reads a commit's tree, by its module and its scope, with the
 bytes it promises, and fails on a reader the catalogue does not name, on one whose reads no longer give the bytes its
 entry promises, and on an entry that names no reader, so a change to one reader is made with the others in view.
-archive gives a checkout's bytes, and so does cat-file, show, or grep given --filters or --textconv; ls-tree gives
-entries, and so does cat-file given -e, -s, -t, or --batch-check; any other cat-file, show, or grep gives the committed
-bytes. GitHub's tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since GitHub
-builds them as git archive does; its contents, readme, and blobs endpoints and its raw files give the committed bytes;
-its trees endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check
-CHECKED_READERS names for it, a function its module defines, such as verify_github_tarball, which refuses a tarball
-whose members are not exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer
-calls its check, or reads no archive.
+archive gives a checkout's bytes, and so does cat-file, show, or grep given --filters or --textconv, and a grep that
+reads the working tree, given --no-index or no revision before `--`, as git reads its options, its pattern, and its
+revisions, and not --cached; ls-tree gives entries, and so does cat-file given -e, -s, -t, or --batch-check; any other
+cat-file, show, or grep gives the committed bytes. GitHub's tarball and zipball endpoints and github.com's archive
+downloads give a checkout's bytes, since GitHub builds them as git archive does; its contents, readme, and blobs
+endpoints and its raw files give the committed bytes; its trees endpoint gives entries. An archive gives the committed
+bytes only in a scope that calls the check CHECKED_READERS names for it, a function its module defines, such as
+verify_github_tarball, which refuses a tarball whose members are not exactly the blobs of the commit's tree; the policy
+fails an entry there whose scope no longer calls its check, or reads no archive.
 
 What counts as a reader's git words, in every Python file outside the suites, the root conftest.py, and tests/fixtures/:
 the items of each list or tuple literal, and the positional arguments of each call whose name says git, as
@@ -44,8 +45,14 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
   committed bytes.
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
   `cmd=(git archive HEAD); "${cmd[@]}"`, `"$GIT" archive`, or `& git @args`, is not read at its callers.
-- A grep over files rather than a commit, given --no-index or no commit, as search_source's snapshot search runs, is
-  read as one over a commit.
+- A grep whose words one list or tuple literal ends before `--` is read as one over a commit, since a revision may
+  follow in another list, as private_scan's GREP is given its commit at its call, and so is --no-index given in
+  another list. The one place repository code reads files that way is search_source's snapshot search, which adds
+  --no-index in a list of its own; its committed bytes hold there, since the snapshot it searches is written from
+  git cat-file, the committed bytes.
+- A value is read as one word and no option, so one standing for options or several words in a grep, as
+  `[GREP, *options, "-e", pattern, "--"]`, is read as a pattern or a revision, and an abbreviated valued option, as
+  `--max-c 2`, as one that takes no value: forms no repository code writes, each read as a grep over a commit.
 - A command that writes a commit's tree into a working tree, worktree add, checkout, switch, or restore, is not read: it
   writes what a checkout writes and hands its caller no bytes of its own, and a later read of that working tree reads
   files, not git.
@@ -124,6 +131,20 @@ CAT_FILE_ENTRIES = frozenset({"-e", "-s", "-t", "--batch-check"})
 CONVERTING_OPTIONS = frozenset({"--filters", "--textconv"})
 CAT_FILE = "cat-file"
 GIT = "git"
+# git grep's options that take the next word as their value, as -e and -f take a pattern and a file of them, and the
+# short ones among them, which take the rest of their word when it holds more, as -A3 does; -O takes the rest of its
+# word as an optional pager. ( and ) group patterns as options with no dash do. With no revision before `--`, or given
+# --no-index, grep reads the files of the working tree, unless --cached sends it to the index's blobs.
+GREP = "grep"
+GREP_VALUED_OPTIONS = frozenset(
+    {"--max-count", "--max-depth", "--threads", "--context", "--after-context", "--before-context"}
+)
+GREP_VALUED_SHORT = frozenset("efABCm")
+GREP_PATTERN_SHORT = frozenset("ef")
+GREP_OPTIONAL_SHORT = frozenset("O")
+GREP_GROUPS = frozenset({"(", ")"})
+GREP_FILES = "--no-index"
+GREP_INDEX = "--cached"
 # GitClient's method that reads a file's committed bytes at a commit, whose every call is a reader of them.
 FILE_AT = "file_at"
 # The GitHub endpoints that read a commit's tree, found in the text a string expression renders, as python_checks reads
@@ -160,9 +181,9 @@ TREE_READERS: dict[str, dict[str, str]] = {
         "search_construct": COMMITTED,
     },
     ".claude/skills/change-skill/scripts/change_skill.py": {"Tree.base": COMMITTED},
-    # The pre-push statement sweep, which asks git grep, with no filter or textconv, which tracked files hold an old
-    # statement's search term: the bytes with no attribute applied, which it then reads from the checkout.
-    ".claude/skills/implement-change/scripts/local_checks.py": {"swept_files": COMMITTED},
+    # The pre-push statement sweep, which asks git grep, with no revision, which files of the working tree hold an old
+    # statement's search term: the files as the checkout holds them, which it then reads from there.
+    ".claude/skills/implement-change/scripts/local_checks.py": {"swept_files": CHECKOUT},
     # deploy.py --at: the tree a deployment from a checkout of the commit reads, and the paths whose attributes it
     # asks git archive about.
     "deployer/source_ref.py": {"export": CHECKOUT, "_tree_paths": ENTRIES},
@@ -260,9 +281,49 @@ def _reads(words: Sequence[str]) -> tuple[str, str] | None:
     options = {word.partition("=")[0] for word in words[index + 1 :]}
     if subcommand == "archive" or CONVERTING_OPTIONS & options:
         return reader, CHECKOUT
+    if subcommand == GREP and _greps_working_tree(words[index + 1 :]):
+        return reader, CHECKOUT
     if subcommand == "ls-tree" or (subcommand == CAT_FILE and CAT_FILE_ENTRIES & options):
         return reader, ENTRIES
     return reader, COMMITTED
+
+
+def _short_options(word: str) -> tuple[bool, bool]:
+    """Whether a word of git grep's short options gives a pattern, by -e or -f, and whether its last option takes the
+    next word as its value, read as git reads `-nA3` or `-nC 3`: an option that takes a value takes the rest of the
+    word when the word holds more, and -O takes the rest whatever it is."""
+    for place, letter in enumerate(word[1:], start=1):
+        if letter in GREP_OPTIONAL_SHORT:
+            return False, False
+        if letter in GREP_VALUED_SHORT:
+            return letter in GREP_PATTERN_SHORT, place == len(word) - 1
+    return False, False
+
+
+def _greps_working_tree(words: Sequence[str]) -> bool:
+    """Whether the words after `grep` read the files of the working tree rather than a commit: given --no-index, or
+    reaching `--` with no word where git takes a revision, as git reads them, its options up to the first other word,
+    then the pattern unless -e or -f gave one, then each revision; --cached reads the index instead. A value is read as
+    one word and no option, and a list that ends before `--` as one a revision may follow."""
+    index, pattern, positionals, cached = 0, False, 0, False
+    while index < len(words) and words[index] != "--":
+        word = words[index]
+        option = not positionals and (word.startswith("-") or word in GREP_GROUPS)
+        if not option:
+            positionals += 1
+        elif word == GREP_FILES:
+            return True
+        elif word == GREP_INDEX:
+            cached = True
+        elif word in GREP_VALUED_OPTIONS:
+            index += 1
+        elif not word.startswith("--") and word not in GREP_GROUPS:
+            gives, takes_next = _short_options(word)
+            pattern = pattern or gives
+            index += takes_next
+        index += 1
+    revisions = positionals - (0 if pattern else 1)
+    return index < len(words) and revisions <= 0 and not cached
 
 
 def _github_reads(node: ast.AST) -> list[tuple[str, str]]:
