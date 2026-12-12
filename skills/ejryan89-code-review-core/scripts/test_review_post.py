@@ -688,6 +688,23 @@ class PostTests(PostFixture):
             [comment["body"] for comment in self.sent_payload(github)["comments"]],
         )
 
+    def test_a_saved_record_s_finding_citing_other_code_is_posted_with_its_cited_paragraph(self) -> None:
+        versions = copy.deepcopy(test_review_fixture.VERSIONS)
+        timeout, retry = versions[2]["findings"]
+        timeout["cited"] = {"path": "src/lock.py", "line": 14}
+        retry["cited"] = {"path": "src/limits.py", "line": 7, "end_line": 9}
+        shutil.rmtree(self.archive)
+        with mock.patch.object(test_review_fixture, "VERSIONS", versions):
+            test_review_fixture.commit_fixture(self.archive)
+        code, draft = self.review(FakeGitHub(), "--version", "3", "F001", "F002")
+        self.assertEqual(0, code, draft)
+        github = FakeGitHub()
+        code, lines = self.review(github, "--version", "3", "--post", draft[-1][7:], "F001", "F002")
+        self.assertEqual(0, code, lines)
+        own, elsewhere = (comment["body"] for comment in self.sent_payload(github)["comments"])
+        self.assertNotIn("Cited:", own, "a finding citing its own line adds nothing")
+        self.assertTrue(elsewhere.endswith("\n\nCited: `src/limits.py:7-9`"), elsewhere)
+
     def test_the_cited_paragraph_counts_toward_the_body_limit(self) -> None:
         finding = {"path": "src/lock.py", "line": 13, "cited": {"path": "src/other.py", "line": 2}}
         cited = "\n\nCited: `src/other.py:2`"
