@@ -15,7 +15,7 @@ from pathlib import Path
 
 import file_lock
 import file_presence
-from atomic_file import ReadOnlyTargetError, create_exclusive, is_read_only
+from atomic_file import ReadOnlyTargetError, create_exclusive, is_read_only, while_refused
 
 from . import platform_support
 
@@ -114,6 +114,10 @@ def write_atomic(path: Path, content: bytes) -> None:
     Windows refuses to replace a read-only file, where Linux would replace it as it would any other, so the one answer
     both can give is to refuse.
 
+    The replace is tried again after atomic_file's short waits (`while_refused`) while it is refused with
+    PermissionError, as Windows refuses one while another process holds the target open, such as a reader of the
+    manifest; after the last wait it raises that error, and any other error at once.
+
     mkstemp creates the copy under a fresh name and refuses an existing one, so a file left at a temporary name, or
     planted there, is never written through. Its owner-only mode bits set no access control on Windows: the file
     inherits its folder's permissions, so a private file relies on its folder.
@@ -127,7 +131,7 @@ def write_atomic(path: Path, content: bytes) -> None:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        temporary.replace(path)
+        while_refused(lambda: temporary.replace(path))
     except BaseException:
         if os.path.lexists(temporary):
             temporary.unlink()
