@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -25,6 +26,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
+import file_presence
 
 from deployer import cli, configure, fsops, pipeline, platform_support
 from deployer.paths import Paths
@@ -258,6 +261,62 @@ def failing_lock_metadata_write() -> mock._patch[mock.MagicMock | mock.AsyncMock
         real_write(path, content)
 
     return mock.patch("deployer.fsops.write_atomic", side_effect=failing_write)
+
+
+# atomic_file's waits made zero-length, so a test counts a retry's tries and never waits on a clock.
+NO_WAITS = (0.0,) * len(atomic_file.REFUSAL_WAITS)
+
+
+@contextlib.contextmanager
+def meeting_a_replace(
+    path: Path,
+    *,
+    hidden: int = 0,
+    refused: int = 0,
+    refusal: type[OSError] = PermissionError,
+    name_hidden: bool = True,
+) -> Iterator[list[str]]:
+    """Show the file at path as a reader sees it on Windows while another process replaces it: absent to the first
+    `hidden` checks of whether it is there, and refused with `refusal` by the first `refused` reads of its text: a
+    PermissionError while the replace holds the old file for delete, or a FileNotFoundError while it hides the name.
+    `name_hidden` is atomic_file's NAME_HIDDEN_WHILE_REPLACED, True on Windows alone. Every wait is zero-length, and
+    the list yielded records each check and read of path in order: "absent", "present", "refused", or "read"."""
+    events: list[str] = []
+    real_present = file_presence.is_present
+    real_read_text = Path.read_text
+    left = {"hidden": hidden, "refused": refused}
+
+    def present(candidate: Path, *positional: Any, **keywords: Any) -> bool:
+        if Path(candidate) != path:
+            return real_present(candidate, *positional, **keywords)
+        if left["hidden"]:
+            left["hidden"] -= 1
+            events.append("absent")
+            return False
+        found = real_present(candidate, *positional, **keywords)
+        events.append("present" if found else "absent")
+        return found
+
+    def read_text(candidate: Path, *positional: Any, **keywords: Any) -> str:
+        if candidate != path:
+            return real_read_text(candidate, *positional, **keywords)
+        if left["refused"]:
+            left["refused"] -= 1
+            events.append("refused")
+            code = errno.ENOENT if issubclass(refusal, FileNotFoundError) else errno.EACCES
+            raise refusal(code, os.strerror(code), str(candidate))
+        events.append("read")
+        return real_read_text(candidate, *positional, **keywords)
+
+    with (
+        mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
+        mock.patch.object(atomic_file, "NAME_HIDDEN_WHILE_REPLACED", name_hidden),
+        # atomic_file binds is_present by name, and the deployer's own checks call it through file_presence.
+        mock.patch.object(atomic_file, "is_present", present),
+        mock.patch.object(file_presence, "is_present", present),
+        mock.patch.object(Path, "read_text", read_text),
+    ):
+        yield events
 
 
 def contended_lock(lock_dir: Path, info: dict[str, Any]) -> mock._patch[mock.MagicMock | mock.AsyncMock]:
@@ -815,3 +874,7 @@ class DeployerTestCase(unittest.TestCase, Deployment):
     @override
     def setUp(self) -> None:
         self.start(Path(self.enterContext(tempfile.TemporaryDirectory(prefix="deploy-test."))))
+        # check and verify meet a home with no manifest in many tests, and on Windows they wait out its name for a
+        # replace that never comes: zero-length waits keep their tries and spend no time. A test that counts tries
+        # sets the waits itself.
+        self.enterContext(mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS))

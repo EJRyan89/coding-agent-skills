@@ -207,7 +207,8 @@ def execute(namespace: argparse.Namespace, paths: Paths, environment: Mapping[st
     debug = debug_requested(namespace.debug)
     try:
         platform_support.ensure_supported()
-        names = adapter_names(manifest.load(paths.manifest_file))
+        # verify takes no lock, so another deployment may be replacing the manifest as it reads it.
+        names = adapter_names(manifest.load(paths.manifest_file, replaced=True))
         if not names:
             where = platform_support.normalize(paths.adapter_dest_dir)
             raise DeployError(f"ERROR: No runtime adapters are deployed in {where}.", f"Deploy first with '{PROG}'.")

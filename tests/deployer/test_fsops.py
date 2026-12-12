@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 
-from harness import make_directory_link
+import atomic_file
+from harness import NO_WAITS, make_directory_link
 
 from deployer import fsops, platform_support
 
@@ -154,14 +155,55 @@ class FilesystemOperationTests(unittest.TestCase):
             fsops.remove(tree)
         self.assertIs(failure, raised.exception)
 
-    def test_write_atomic_removes_its_temporary_file_when_the_replace_fails(self) -> None:
+    def test_write_atomic_removes_its_temporary_file_when_the_replace_is_refused_after_every_wait(self) -> None:
         target = self.root / "info.json"
         target.write_text("previous\n", encoding="utf-8")
+        replace = mock.Mock(side_effect=PermissionError(5, "Access is denied"))
         with (
-            mock.patch.object(Path, "replace", side_effect=PermissionError(5, "Access is denied")),
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
+            mock.patch.object(Path, "replace", replace),
             self.assertRaises(PermissionError),
         ):
             fsops.write_atomic(target, b"next\n")
+        # One try, and one more after each wait.
+        self.assertEqual(len(NO_WAITS) + 1, replace.call_count)
+        self.assertEqual(["info.json"], sorted(path.name for path in self.root.iterdir()))
+        self.assertEqual("previous\n", target.read_text(encoding="utf-8"))
+
+    def test_write_atomic_tries_its_replace_again_while_a_reader_holds_the_target(self) -> None:
+        # Windows refuses to replace a file another process holds open, as a reader of the manifest does, with WinError
+        # 5, which Python raises as PermissionError; the replace succeeds once the reader closes it.
+        target = self.root / ".deploy-manifest.json"
+        target.write_text("previous\n", encoding="utf-8")
+        real_replace = Path.replace
+        tries: list[str] = []
+
+        def replace(path: Path, destination: Path) -> Path:
+            tries.append(path.name)
+            if len(tries) <= 2:
+                raise PermissionError(5, "Access is denied", str(destination))
+            return real_replace(path, destination)
+
+        with mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS), mock.patch.object(Path, "replace", replace):
+            fsops.write_atomic(target, b"next\n")
+        self.assertEqual(3, len(tries))
+        self.assertEqual(1, len(set(tries)))
+        self.assertEqual("next\n", target.read_text(encoding="utf-8"))
+        self.assertEqual([".deploy-manifest.json"], sorted(path.name for path in self.root.iterdir()))
+
+    def test_write_atomic_raises_a_replace_failure_other_than_a_refusal_at_once(self) -> None:
+        target = self.root / "info.json"
+        target.write_text("previous\n", encoding="utf-8")
+        failure = OSError(errno.EIO, "Input/output error")
+        replace = mock.Mock(side_effect=failure)
+        with (
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
+            mock.patch.object(Path, "replace", replace),
+            self.assertRaises(OSError) as raised,
+        ):
+            fsops.write_atomic(target, b"next\n")
+        self.assertIs(failure, raised.exception)
+        self.assertEqual(1, replace.call_count)
         self.assertEqual(["info.json"], sorted(path.name for path in self.root.iterdir()))
         self.assertEqual("previous\n", target.read_text(encoding="utf-8"))
 

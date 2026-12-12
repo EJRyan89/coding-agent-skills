@@ -296,7 +296,8 @@ def execute(namespace: argparse.Namespace, paths: Paths) -> int:
         machine = platform_line(platform_support.machine_facts())
         source_id = source.load_source_id(paths)
         src = source.discover(paths, source_id)
-        recorded = manifest.load(paths.manifest_file)
+        # check takes no lock, so another deployment may be replacing the manifest as it reads it.
+        recorded = manifest.load(paths.manifest_file, replaced=True)
         owned = recorded.ownership(source_id)
         deployed = source_commit.describe(paths.source_dir, recorded.source_commit(source_id))
         pinned = recorded.source_ref(source_id)
