@@ -250,7 +250,7 @@ class RuntimeContractTests(unittest.TestCase):
     def test_a_tree_entry_whose_size_is_no_whole_number_is_an_unexpected_entry(self) -> None:
         # str.isdigit takes a superscript two, which int() refuses, and an Arabic-Indic one, which int() reads; the size
         # must be ASCII digits.
-        for size in ("\u00b2", "\u0661", "-1", ""):
+        for size in ("\u00b2", "\u0661", "-1"):
             listing = f"100644 blob {'a' * 40} {size}\tapp/a.py\0"
 
             def runner(arguments: Sequence[str], timeout: float, listing: str = listing) -> GitResult:

@@ -853,7 +853,9 @@ class SearchRecordTests(LazySnapshotFixture):
     HIT = b"src/unchanged.py\x001\x00def helper(value):\n"
 
     def scripted(self, checkout: Path | None, root: Path, lines: Sequence[bytes]) -> object:
-        stream = ScriptedStream(lines, 0, "")
+        return self.scripted_stream(checkout, root, ScriptedStream(lines, 0, ""))
+
+    def scripted_stream(self, checkout: Path | None, root: Path, stream: ScriptedStream) -> object:
         real = git_client.GitClient
 
         class Client:
@@ -929,11 +931,30 @@ class SearchRecordTests(LazySnapshotFixture):
         self.assertEqual(
             ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
         )
+        # The path `x\n<commit>:src/changed.py` makes its second line exactly a match in src/changed.py; it is still
+        # the rest of the path, read up to its NUL.
+        lines = [prefix + b"x\n", prefix + b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT]
+        self.assertEqual(
+            ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
+        )
         # And so is one whose line break follows a part the read limit cut.
         lines = [prefix + b"x" * 64, b"x\n", b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT]
         self.assertEqual(
             ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
         )
+
+    def test_a_number_past_the_digit_limit_is_refused_without_reading_on_to_its_end(self) -> None:
+        # Digits that run past whole_number.DIGIT_LIMIT across read limits are refused once they do, rather than read
+        # until a NUL or the end of the output.
+        prefix = f"{self.head}:".encode()
+        digits = [b"1" * 1000] * 10
+        stream = ScriptedStream([prefix + b"src/changed.py\x00" + b"1" * 100, *digits, b"\x00text\n"], 0, "")
+        with self.assertRaises(RuntimeContractError) as raised:
+            self.scripted_stream(self.checkout, self.source, stream)
+        self.assertEqual(
+            f"git grep printed a line this cannot read: {f'{self.head}:src/changed.py'!r}", str(raised.exception)
+        )
+        self.assertEqual([*digits[5:], b"\x00text\n"], stream.lines, "the pieces past the limit are never read")
 
     def test_a_path_longer_than_any_the_snapshot_holds_is_read_past_the_read_limit_and_left_out(self) -> None:
         prefix = f"{self.head}:".encode()

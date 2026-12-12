@@ -293,7 +293,7 @@ class ReadOnlyCatalogueTests(unittest.TestCase):
 
     def test_the_grep_row_takes_git_grep_s_valued_options_from_git_client(self) -> None:
         # git_client holds git grep's option grammar once, which the tree_readers policy reads too.
-        self.assertEqual(git_client.GREP_VALUED, hub_guard.READ_ONLY_FORMS["grep"].valued)
+        self.assertIs(git_client.GREP_VALUED, hub_guard.READ_ONLY_FORMS["grep"].valued)
 
     def test_each_row_declares_only_options_git_lists_for_it_with_the_kind_git_reads(self) -> None:
         # An option git does not list may be an abbreviation it expands, and a valued option git reads as a flag would
