@@ -20,8 +20,9 @@
 Every command prints one fact per line in forward-slash paths. locate prefers a source skill to its deployed
 copy, and counts a .agents/skills shim that points to the .claude/skills skill of its name as that skill. It ends
 NOT_FOUND and its AVAILABLE lines, or AMBIGUOUS lines, with STOP <message>, the message the audit stops with, and
-prints only that line for an empty name. A command that cannot finish prints FAILED <reason>, naming why, as its last
-line.
+prints only that line for an empty name. It refuses a skill found at a path a line cannot print as it is, since the
+later commands take SKILL_FILE and SKILL_DIR as printed. A command that cannot finish prints FAILED <reason>, naming
+why, as its last line.
 
 Exit status:
   0  the command printed its facts
@@ -321,7 +322,7 @@ from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, program_name
 from file_presence import NotADirectory, NotAFile, is_directory, is_present, is_there, listed
-from flat_text import flat_text, single_line
+from flat_text import flat_text, prints_as_is, single_line
 from git_client import GitClient, GitError
 from link_destinations import link_destinations
 from markdown_sections import (
@@ -1737,6 +1738,16 @@ def shown_name(scope: str, directory: Path) -> str:
 
 
 def found_lines(scope: str, path: Path) -> list[str]:
+    """The lines naming the skill found, whose SKILL_FILE and SKILL_DIR the later commands take as printed, so a path
+    a line cannot print as it is (`prints_as_is`) is refused with InputError, since its printed form names another
+    folder."""
+    for shown in (posix(path), posix(path.parent)):
+        if not prints_as_is(shown):
+            raise InputError(
+                f"the skill's path {shown!r} holds a character a line shows only as a space or an escape, or ends in "
+                "whitespace a line drops, so the path printed would name another folder; audit a copy at a path "
+                "that prints as it is"
+            )
     lines = [f"SKILL_FILE {posix(path)}", f"SKILL_DIR {posix(path.parent)}", f"SCOPE {scope}"]
     plugin = plugin_of(path.parent) if scope == PLUGIN_SCOPE else None
     return [*lines, f"PLUGIN {plugin[0]} {posix(plugin[1])}"] if plugin is not None else lines
