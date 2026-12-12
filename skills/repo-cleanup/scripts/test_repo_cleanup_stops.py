@@ -7,7 +7,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -294,7 +293,10 @@ class StopAndRefusalTests(SweepFixture):
 
     def test_a_repository_whose_path_a_line_cannot_print_as_it_is_fails_before_anything_runs_in_it(self) -> None:
         # The agent passes the printed REPO back as --skip-checkout and --aborted, which would name another folder.
-        for name in ("zero" + chr(0x200D) + "width repo", "hangul" + chr(0x3164) + "filler repo", "trailing repo "):
+        names = ["zero" + chr(0x200D) + "width repo", "hangul" + chr(0x3164) + "filler repo"]
+        if sys.platform != "win32":  # Windows names no folder that ends in a space.
+            names.append("trailing repo ")
+        for index, name in enumerate(names):
             with self.subTest(name=ascii(name)):
                 clone = self.make_clone(name)
                 touched: list[Sequence[str]] = []
@@ -328,4 +330,6 @@ class StopAndRefusalTests(SweepFixture):
                     facts(self.blocks(lines)[Path(single_line(path)).name], "ERROR"),
                 )
                 self.assertEqual([], touched)
-                shutil.rmtree(clone)
+                # Moved out of the swept folder rather than deleted, since Windows will not delete git's read-only
+                # object files.
+                clone.rename(self.repos.parent / f"swept {index}")

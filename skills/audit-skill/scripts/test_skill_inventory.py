@@ -117,7 +117,11 @@ class LocateTests(TemporaryTestCase):
 
     def test_a_skill_at_a_path_a_line_cannot_print_as_it_is_fails_naming_it(self) -> None:
         # Every later command takes SKILL_FILE and SKILL_DIR as printed, which would name another folder.
-        for home in ("zero" + chr(0x200D) + "width", "hangul" + chr(0x3164) + "filler", "tab" + chr(9) + "home"):
+        for home in (
+            "zero" + chr(0x200D) + "width",
+            "hangul" + chr(0x3164) + "filler",
+            "word" + chr(0x2060) + "joiner",
+        ):
             with self.subTest(home=ascii(home)):
                 self.home = self.root / home
                 skill = write(self.home / ".claude" / "skills" / "alpha" / "SKILL.md", "x")
