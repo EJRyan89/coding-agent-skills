@@ -369,3 +369,29 @@ def test_a_finalization_killed_partway_is_finished_by_the_next_recovery(deployer
     assert deployer.manifest_file.read_bytes() == committed
     assert_deployed(deployer, before)
     assert_recovery_repeats(deployer)
+
+
+def test_a_rollback_killed_after_it_restored_an_adopted_copy_keeps_that_copy_on_the_next_recovery(
+    deployer: Deployment,
+) -> None:
+    prepare(deployer)
+    # An unmanaged copy identical to epsilon's render, which the killed run adopts, so its backup and its install are
+    # journaled with one hash.
+    deployer.make_skill("epsilon", "No tokens here")
+    epsilon = deployer.skills_dir / "epsilon"
+    epsilon.mkdir()
+    (epsilon / "SKILL.md").write_bytes((deployer.source / "skills" / "epsilon" / "SKILL.md").read_bytes())
+    home = tree_state(deployer.home)
+    run, _ = kill_at(deployer, BEFORE_COMMIT["the last item is installed"], *KILLED_RUN)
+    # The rollback moves the user's copy back from its transient backup; this kill comes after, before the journal is
+    # cleared, so the next recovery replays the rollback over the restored copy.
+    restored = moved(re.escape(transient_name("epsilon")), r"/\.claude/skills/epsilon")
+    run_child(deployer, restored, changes_home=RECOVERS)
+    assert (epsilon / "SKILL.md").is_file()
+    assert [path.name for path in deployer.paths.staging_root.iterdir()] == [run]
+    recovered = recover(deployer, holder(deployer))
+    deployer.assert_lines(
+        recovered.output, f"Recovering uncommitted run {run} (rolling back)...", "  Recovery complete."
+    )
+    assert tree_state(deployer.home) == home
+    assert_recovery_repeats(deployer)

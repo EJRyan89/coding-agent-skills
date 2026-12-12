@@ -2057,6 +2057,45 @@ class ReplayedRollbackTests(RecoveryTestCase):
         self.assertFalse(journal_file.exists())
         self.assert_users_copy(alpha)
 
+    def assert_replay_keeps_the_restored_copy_beside(self, intrude: Callable[[Path], object]) -> None:
+        """After a finished rollback of an adoption, which put the user's copy back at alpha, intrude writes something
+        at alpha's transient backup name that is not the copy the run moved there. The replay cannot tell alpha for the
+        run's copy by either hash, so it keeps alpha and stops at the two names, changing nothing."""
+        alpha, adoption = self.adopted("")
+        fsops.remove(alpha)
+        alpha.with_name(transient_name("alpha")).rename(alpha)
+        journal_file = self.write_journal(self.RUN, *adoption)
+        intrude(alpha.with_name(transient_name("alpha")))
+        result = self.deploy_fails("--all", pattern="Recovery failed")
+        self.assert_lines(
+            result.output,
+            f"Recovering uncommitted run {self.RUN} (rolling back)...",
+            "  WARNING: Both alpha and alpha.deploying-bak exist during rollback",
+        )
+        self.assert_unreconciled(result.output, journal_file, committed=False)
+        self.assertEqual(self.USER_TEXT, (alpha / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_replay_keeps_the_restored_copy_beside_a_transient_backup_name_holding_other_content(self) -> None:
+        def intrude(transient: Path) -> None:
+            self.write(transient / "SKILL.md", "written there by another program\n")
+
+        self.assert_replay_keeps_the_restored_copy_beside(intrude)
+
+    def test_a_replay_keeps_the_restored_copy_beside_a_transient_backup_name_holding_a_file(self) -> None:
+        def intrude(transient: Path) -> None:
+            self.write(transient, self.USER_TEXT)
+
+        self.assert_replay_keeps_the_restored_copy_beside(intrude)
+
+    def test_a_replay_keeps_the_restored_copy_beside_a_transient_backup_name_that_is_a_link(self) -> None:
+        # The link reaches a folder holding the user's very copy, so only the refusal of a link tells it apart.
+        def intrude(transient: Path) -> None:
+            outside = self.home / "outside" / "alpha"
+            self.write(outside / "SKILL.md", self.USER_TEXT)
+            make_directory_link(transient, outside)
+
+        self.assert_replay_keeps_the_restored_copy_beside(intrude)
+
     def test_a_rollback_of_an_adoption_with_its_backup_beside_it_deletes_the_runs_copy_and_restores_the_backup(
         self,
     ) -> None:

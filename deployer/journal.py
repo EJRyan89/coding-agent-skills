@@ -743,9 +743,11 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
     A copy that matches the replaced copy's hash, with no transient backup beside it, is one an earlier rollback put
     back, and is kept. That is tested before the staged hash, since an adopted item, or one force-replaced with a copy
     equal to the render, records one hash for both: a replay of its finished rollback would otherwise take the restored
-    copy for the run's own and delete it. While the transient backup stands, the copy is the run's, and is deleted. A
-    copy matching both hashes with its backup gone by other hands is kept too: it is not proven the run's, and it holds
-    what the copy the run replaced held, by the hash.
+    copy for the run's own and delete it. Where the two hashes are one, the copy is proven the run's only while the
+    replaced copy itself stands at the transient backup name, matching its hash, and only then is it deleted. A copy
+    matching both hashes is kept when nothing stands there, since its backup is gone by other hands, and when what
+    stands there is not the replaced copy, such as a link, an item of another kind, or other content, which the backup
+    step then refuses beside it; either way the copy holds what the copy the run replaced held, by the hash.
     """
     target = _item_path(paths, entry)
     deletion = _deletion_path(paths, entry)
@@ -757,9 +759,15 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
         # A kill partway through deleting the copy left the rest of it at its deletion name.
         _finish_deletion(deletion)
         return True
-    if actual == backup_hash and not file_presence.is_occupied(_item_path(paths, entry, BACKUP_SUFFIX)):
+    transient = _item_path(paths, entry, BACKUP_SUFFIX)
+    if actual == backup_hash and (
+        not file_presence.is_occupied(transient)
+        or (backup_hash == entry["staged_hash"] and _hash_existing(transient) != backup_hash)
+    ):
         # An earlier rollback already put the replaced copy back, perhaps after its deletion of the copy the run
-        # installed failed partway and left the rest of it under a deletion name. Tested first: see the docstring.
+        # installed failed partway and left the rest of it under a deletion name; or, with the two hashes one, what
+        # stands at the transient name is not the replaced copy, so neither hash proves this copy the run's. Tested
+        # first: see the docstring.
         _finish_deletion(deletion)
         return True
     if actual == entry["staged_hash"]:
