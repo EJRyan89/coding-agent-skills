@@ -5255,7 +5255,6 @@ def format_relay(result: AuditResult, sources: dict[str, tuple[Source, ...]] | N
     ]
     sorted_findings = result.sorted_findings()
     lines += summary_lines(sorted_findings)
-    # Stated limit: an invisible character in a generator path prints escaped, so its run fails, running no other file.
     lines += [
         fact_line("FINDING", f.severity, f.check, f.path or "", "" if f.line is None else f.line, f.message)
         for f in sorted_findings

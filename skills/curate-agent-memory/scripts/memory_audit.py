@@ -2,8 +2,9 @@
 
 Every command prints one fact per line on stdout. An expected failure is a last line `FAILED <reason>`.
 Text read from a settings file, the manifest, a memory file's name, or a memory reaches a line or a MEMORY.md entry
-only through ejryan89-skill-core's flat_text, and a path holding a line break, which no line can name for a later
-command, is refused rather than printed.
+only through ejryan89-skill-core's flat_text, and a path a line cannot print as it is (flat_text's `prints_as_is`),
+such as one holding a line break or an invisible character, which no line can name for a later command, is refused
+rather than printed.
 
 A memory store is a directory holding MEMORY.md, outside the skills directory this script runs from,
 ~/.claude/skills, and ~/.agents/skills. audit, reindex, and delete take only a memory store: given any
@@ -189,7 +190,7 @@ from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path, required_environment_path
 from file_presence import is_directory, is_present, refusal_reason
-from flat_text import flat_text, single_line
+from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import LINK_LIMIT, followed_inside
 from git_client import GitClient, GitError
 from link_destinations import link_destinations, written_destination
@@ -473,6 +474,17 @@ class Memory:
 def holds_line_break(text: str) -> bool:
     """Whether `text` holds a character `str.splitlines` breaks a line at, so no one line can carry it whole."""
     return "".join(text.splitlines()) != text
+
+
+def unprintable(path: str) -> str | None:
+    """Why a path a later command takes cannot be printed for it, or None when a line prints it as it is: one holding
+    a line break, or another character a line shows only as a space or an escape, such as an invisible character, or
+    whitespace at its end, which a line drops. The path printed would name another file."""
+    if holds_line_break(path):
+        return "holds a line break"
+    if not prints_as_is(path):
+        return "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops"
+    return None
 
 
 def indentation(line: str) -> int:
@@ -1415,12 +1427,10 @@ def resolve(repo: Path, home: Path, environment: dict[str, str], managed: Path |
     """Locate the auto-memory directory for repo, with the memory directories found when none exists there."""
     config_dir = config_directory(home, environment)
     result = locate(repo, home, environment, managed, config_dir)
-    if result["memory_dir"] is not None and holds_line_break(result["memory_dir"]):
+    refusal = None if result["memory_dir"] is None else unprintable(result["memory_dir"])
+    if refusal is not None:
         result = unresolved(
-            [
-                *result["notes"],
-                f"The memory directory from {result['source']} holds a line break: {result['memory_dir']!r}",
-            ]
+            [*result["notes"], f"The memory directory from {result['source']} {refusal}: {result['memory_dir']!r}"]
         )
     if result["exists"] and not result.get("refused"):
         refused = store_refusal(Path(result["memory_dir"]))
@@ -1429,11 +1439,11 @@ def resolve(repo: Path, home: Path, environment: dict[str, str], managed: Path |
     if not result["exists"] or result.get("refused"):
         found, unreadable = candidate_directories(config_dir / "projects")
         refused_dir = result["memory_dir"] if result.get("refused") else None
-        result["candidates"] = [path for path in found if not holds_line_break(path) and path != refused_dir]
+        result["candidates"] = [path for path in found if unprintable(path) is None and path != refused_dir]
         result["notes"] += [
-            f"Left out a memory directory whose path holds a line break: {path!r}"
+            f"Left out a memory directory whose path {why}: {path!r}"
             for path in found
-            if holds_line_break(path)
+            if (why := unprintable(path)) is not None
         ]
         result["notes"] += unreadable
     return result
@@ -1623,8 +1633,9 @@ def chosen_directory(
     scope, path, value = chosen
     if not isinstance(value, str) or not (Path(value).is_absolute() or value.startswith("~/")):
         return unresolved([*notes, f"autoMemoryDirectory in {path} is not an absolute or ~/ path: {value!r}"])
-    if holds_line_break(value):
-        return unresolved([*notes, f"autoMemoryDirectory in {path} holds a line break: {value!r}"])
+    refusal = unprintable(value)
+    if refusal is not None:
+        return unresolved([*notes, f"autoMemoryDirectory in {path} {refusal}: {value!r}"])
     directory = home / value[2:] if value.startswith("~/") else Path(value)
     supplied = repository_supplied(repo, scope)
     blocked_by = blocking_scope(scopes) if supplied else None
@@ -1716,8 +1727,8 @@ def store_refusal(memory_dir: Path) -> str | None:
 def resolve_lines(repo: Path, result: dict[str, Any]) -> list[str]:
     """One fact per line: the repository, the directory and where it came from, candidates, then notes.
 
-    The repository, the directory, and each candidate are paths a later command takes, so `resolve` refuses one that
-    holds a line break and they print as they are; the source and the notes are flattened.
+    The repository, the directory, and each candidate are paths a later command takes, so `resolve` refuses one a line
+    cannot print as it is (`unprintable`), and they print as they are; the source and the notes are flattened.
     """
     lines = [f"REPO {repo}"]
     if result["memory_dir"]:
@@ -1796,8 +1807,9 @@ def manifest_skill_files(home: Path, name: str) -> list[Path]:
 
 def source_refusal(path: Path) -> str | None:
     """Why a skill's file at `path` must not be edited as its source, or None when it may be."""
-    if holds_line_break(str(path)):
-        return f"{path!r} holds a line break"
+    refusal = unprintable(str(path))
+    if refusal is not None:
+        return f"{path!r} {refusal}"
     root = skills_directory_holding(path)
     if root:
         return f"{path} is inside the skills directory {root}; the deployer stops updating a skill changed there"
@@ -1893,6 +1905,8 @@ def audit_lines(args: argparse.Namespace) -> tuple[int, list[str]]:
     user_dir = args.user_dir or config_directory(absolute_home(), dict(os.environ))
     found = audit(args.memory_dir, args.repo, args.instructions, user_dir=user_dir)
     try:
+        # Stated limit: the report writes each character outside ASCII in a memory name as a JSON escape; an agent that
+        # gives delete the name as written, escape and all, has its backslash refused, and nothing else is deleted.
         report = json_writer.dumps(found, indent=2) + "\n"
     except json_writer.JsonWriteRefused as exc:
         return 1, [f"FAILED the audit report cannot be written: {flat_text(str(exc))}"]
@@ -1903,16 +1917,18 @@ def audit_lines(args: argparse.Namespace) -> tuple[int, list[str]]:
 
 def resolve_command(args: argparse.Namespace) -> tuple[int, list[str]]:
     """resolve's lines for the top level of the worktree holding --repo or the current directory."""
-    if args.repo is not None and holds_line_break(str(args.repo)):
-        return 1, [f"FAILED {flat_text(f'the repository path holds a line break: {str(args.repo)!r}')}"]
+    refusal = None if args.repo is None else unprintable(str(args.repo))
+    if refusal is not None:
+        return 1, [f"FAILED {flat_text(f'the repository path {refusal}: {str(args.repo)!r}')}"]
     try:
         repo = repository_root(args.repo or Path.cwd())
         if repo is None and args.repo is None:
             return 1, ["FAILED not inside a Git repository; pass --repo"]
         # A folder in no Git repository is a project of its own.
         repo = repo or project_folder(args.repo)
-        if holds_line_break(str(repo)):
-            return 1, [f"FAILED {flat_text(f'the repository path holds a line break: {str(repo)!r}')}"]
+        refusal = unprintable(str(repo))
+        if refusal is not None:
+            return 1, [f"FAILED {flat_text(f'the repository path {refusal}: {str(repo)!r}')}"]
         return 0, resolve_lines(repo, resolve(repo, args.home, dict(os.environ), managed_settings_path()))
     except GitError as exc:
         return 1, [f"FAILED {flat_text(f'git could not read the repository: {exc}')}"]
@@ -2024,7 +2040,6 @@ def main(arguments: list[str] | None = None) -> int:
             else "set it to the absolute path of your home folder"
         )
         code, lines = 1, [f"FAILED {flat_text(f'{exc}; {remedy}')}"]
-    # Stated limit: an invisible character in a memory name prints escaped, so delete refuses it, deleting nothing else.
     print("\n".join(single_line(line) for line in lines))
     return code
 
