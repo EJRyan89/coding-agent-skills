@@ -130,11 +130,14 @@ refuses anything else before it writes the request file or sends anything: a nod
 comment whose fields were changed since. Code that rewrites the client's private record, or runs gh itself, is outside
 what this guards.
 
-Each `COMMENT` and `BODY` line shows every format character of the body, Unicode's category Cf, such as a
-bidirectional override or a zero-width space, as its escape, such as `\u202e`, so no bidirectional control reorders
-the line you approve and no format character hides in it; the request file and what is sent hold the body's real
-characters, which the digest covers. Two limits stay: an invisible character of another category, such as a variation
-selector or a Hangul filler, prints as it is, and right-to-left letters render right to left under Unicode's own rules.
+Each `COMMENT` and `BODY` line shows every invisible character of the body as its escape, such as `\u202e`: each
+format character, Unicode's category Cf, such as a bidirectional override or a zero-width space, each other character
+that renders as nothing, such as a variation selector, the combining grapheme joiner, or a Hangul filler, and each
+code point Unicode has not assigned. So no bidirectional control reorders the line you approve and no text hides
+between two visible characters in it; the request file and what is sent hold the body's real characters, which the
+digest covers. A single U+FE0E or U+FE0F right after a visible character prints as it is, since it only picks that
+character's text or emoji form, as in an emoji. One limit stays: right-to-left letters render right to left under
+Unicode's own rules.
 
 In Claude Code, `review-prs` grants this command with its other scripts, so a grant cannot tell the draft from
 `--post`: the agent asks you with `AskUserQuestion` after showing the drafts and posts only on your yes, and the digest

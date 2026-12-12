@@ -75,7 +75,7 @@ from check_provenance import Source
 from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from file_presence import NotAFile
-from flat_text import LINE_UNSAFE, fact_line, flat_text, single_line
+from flat_text import LINE_UNSAFE, fact_line, flat_text, prints_as_is, single_line
 from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, SKIPPED_FOLDERS, UNEXAMINED, UNLISTABLE
 from frontmatter import (
     COMMENT,
@@ -5243,10 +5243,26 @@ def relayed(finding: Finding) -> bool:
     return finding.severity != "INFO" or finding.check in RELAYED_INFO_CHECKS
 
 
+# What a relayed FINDING's message adds when its path would not print as it is, so the agent, which reads the file a
+# finding names by its printed path, never opens another file in its place.
+UNPRINTABLE_PATH = (
+    " — its path holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, so"
+    " the path printed names another file"
+)
+
+
+def relayed_message(finding: Finding) -> str:
+    """A relayed finding's message, ending with `UNPRINTABLE_PATH` when its path would not print as it is."""
+    if finding.path and not prints_as_is(finding.path, flat_text):
+        return finding.message + UNPRINTABLE_PATH
+    return finding.message
+
+
 def format_relay(result: AuditResult, sources: dict[str, tuple[Source, ...]] | None = None) -> str:
     """The report the skill relays as printed: the authority and scope, the RESULT and SUMMARY lines, a FINDING line
     for each finding `relayed` keeps, and with `sources` a SOURCE line for each source of a check the findings name.
-    Every field the repository controls is plain text on its line, through flat_text, never a character entity."""
+    Every field the repository controls is plain text on its line, through flat_text, never a character entity; a
+    finding whose path that changes says so (`relayed_message`)."""
     lines = [
         fact_line("REPOSITORY", result.repository),
         fact_line("AUTHORITY", result.authority),
@@ -5256,7 +5272,7 @@ def format_relay(result: AuditResult, sources: dict[str, tuple[Source, ...]] | N
     sorted_findings = result.sorted_findings()
     lines += summary_lines(sorted_findings)
     lines += [
-        fact_line("FINDING", f.severity, f.check, f.path or "", "" if f.line is None else f.line, f.message)
+        fact_line("FINDING", f.severity, f.check, f.path or "", "" if f.line is None else f.line, relayed_message(f))
         for f in sorted_findings
         if relayed(f)
     ]

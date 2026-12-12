@@ -20,6 +20,9 @@ Its lines, printed after the PR lines:
                                        its Markdown report, none for a legacy review whose report is gone; carried
                                        from the reviewed head when the head moved and its changes compare as that
                                        review read them
+    UNPRINTABLE_BRANCH #<number> <branch>
+                                       after a REVIEWED line whose branch a line cannot print as it is, so no session
+                                       can be found by the printed name
     REVIEW_DUE #<number> <branch> head <commit> first|since <commit> v<version>|legacy
                                        a pull request no record covers: first when it has no review, else the head
                                        the latest record reviewed, which is the head itself when only its base moved,
@@ -44,7 +47,7 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
-from flat_text import flat_text
+from flat_text import flat_text, prints_as_is
 from github_client import GitHubClient, GitHubError
 from review_archive import ArchiveError
 from review_batches import unchanged_contributions
@@ -124,6 +127,12 @@ def unchanged(client: GitHubClient, repository: str, moved: list[MovedPull]) -> 
         return set()
 
 
+def unprintable_branch(number: int, branch: str) -> str | None:
+    """The UNPRINTABLE_BRANCH line for pull request `number`, or None when its branch prints as it is: a session is
+    looked for by the branch a line names, which would be another branch's name."""
+    return None if prints_as_is(branch, flat_text) else f"UNPRINTABLE_BRANCH #{number} {flat_text(branch)}"
+
+
 def review_lines(
     client: GitHubClient, base: str | None, repository: str, heads: Sequence[Head], read: Reader
 ) -> list[str]:
@@ -167,6 +176,7 @@ def review_lines(
             report = "none" if outcome.report is None else f'"{flat_text(Path(outcome.report).as_posix())}"'
             carried = "" if outcome.head == pull.head else f" carried from {outcome.head[:7]}"
             lines.append(f"REVIEWED {named} {version} {flat_text(outcome.verdict)} report {report}{carried}")
+            lines.extend(filter(None, [unprintable_branch(pull.number, pull.branch)]))
     arguments = [argument for number in first for argument in ("--pull", f"{repository}#{number}")]
     arguments += [argument for number in again for argument in ("--re-review", f"{repository}#{number}")]
     if again:

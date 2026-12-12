@@ -247,10 +247,10 @@ def _line(text: str, limit: int) -> str:
 
 
 def screened(value: str) -> str:
-    """`value` as a fact line prints it and a decision names it: whitespace flattened to single spaces, each format
-    character shown as flat_text's escape, and each other character UNSAFE_ARGUMENT matches shown as `?`, the escape's
-    backslash among them, so a screened value screens to itself and a decision naming a subject as its line printed it
-    matches. A title is refused instead, since the synthesis can rewrite it."""
+    """`value` as a fact line prints it and a decision names it: whitespace flattened to single spaces, each
+    character that renders as nothing shown as flat_text's escape, and each other character UNSAFE_ARGUMENT matches
+    shown as `?`, the escape's backslash among them, so a screened value screens to itself and a decision naming a
+    subject as its line printed it matches. A title is refused instead, since the synthesis can rewrite it."""
     return UNSAFE_ARGUMENT.sub("?", flat_text(UNSAFE_ARGUMENT.sub(_marked, value)))
 
 

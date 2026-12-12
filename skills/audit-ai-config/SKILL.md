@@ -33,7 +33,7 @@ With `--json` there is no `RESULT` line: a non-conforming `authority` is inconcl
 
 ## 2. Review instruction content (judgment)
 
-Only for a conforming repository, `Read` the instruction files the engine lists as effective sources for each targeted surface (the `layering` findings) and every file `Glob` matches for `.github/instructions/**/*.instructions.md`, and report as `WARNING` findings of your own:
+Only for a conforming repository, `Read` the instruction files the engine lists as effective sources for each targeted surface (the `layering` findings) and every file `Glob` matches for `.github/instructions/**/*.instructions.md`. A finding whose message ends `so the path printed names another file` names a file no `Read` opens by its printed path: say that file was not reviewed, and never read a path made from it. Report as `WARNING` findings of your own:
 
 - instructions that contradict each other within one surface's effective set, such as two sources prescribing different build commands or formatting rules;
 - substantial overlap that duplicates `CLAUDE.md` guidance in a non-generated file, which will drift;

@@ -19,8 +19,8 @@ Claude Code asks before running it.
           that pull request itself. A comment's body is the finding's title, a blank line, and its body, or its body
           alone for a finding with no title, each with one leading severity label removed.
           Prints PAYLOAD <owner/repo#number> <path>, then COMMENT <finding> <path>:<line> <body> for each comment,
-          the body on one line, each format character of it, such as U+202E, shown as its escape, such as \\u202e,
-          then DIGEST <sha256>; with --post, then PENDING <review id> <address>, then
+          the body on one line, each character of it that renders as nothing, such as U+202E or U+034F, shown as
+          its escape, such as \\u202e, then DIGEST <sha256>; with --post, then PENDING <review id> <address>, then
           POSTED <finding> <path>:<line> <node id> for each comment, read back from the pending review and matched to
           its finding by path, line, and body exactly, the node ID edit takes. A finding no comment matches, or a read
           that fails after the post, is named on a line UNLISTED <reason> instead: the review was created, and edit

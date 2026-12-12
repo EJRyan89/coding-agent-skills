@@ -96,6 +96,12 @@ class TokenMentionsTests(unittest.TestCase):
             [("docs/a.md", 1, "token near step", 1, 3), ("docs/a.md", 3, "names GITHUB_TOKEN", 1, 3)],
             self.found(diff),
         )
+        # An invisible character of another category than Cf: a grapheme joiner, a variation selector, and a Hangul
+        # filler inside the word.
+        for hidden in ("\u034f", "\ufe00", "\u3164"):
+            with self.subTest(hidden=f"U+{ord(hidden):04X}"):
+                diff = changed("docs/a.md", 1, [f"+The query step is given the to{hidden}ken."])
+                self.assertEqual([("docs/a.md", 1, "token near step", 1, 1)], self.found(diff))
 
     def test_this_repository_s_own_names_for_its_ci_jobs_are_workflow_words(self) -> None:
         # Each passes the policy's patterns and is untrue, so the route must open on it.

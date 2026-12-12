@@ -30,10 +30,10 @@ from __future__ import annotations
 
 import html
 import re
-import unicodedata
 from enum import Enum
 
 from agent_skills import XML_TAG_PATTERN
+from flat_text import invisible
 from hidden_comments import COMMENT_CLOSER, COMMENT_OPENER, Reading, read_comments
 from markdown_sections import (
     ATX_HEADING,
@@ -59,9 +59,9 @@ SECTION_LEVEL = 2
 TEXT_BLOCKS = frozenset({PARAGRAPH, TABLE_ROW})
 # A setext heading's underline, which makes the paragraph above it, in the same container, a heading.
 SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
-# Characters that render as nothing but are neither whitespace nor a format character, which are dropped by their
-# category: the Hangul fillers and the blank braille pattern.
-INVISIBLE = frozenset("ᅟᅠㅤﾠ⠀")
+# The blank braille pattern, a blank cell as wide as a letter: it renders as no text of the author's, though not as
+# nothing, so flat_text's `invisible` leaves it out and the section's words drop it beside the invisible characters.
+BLANK_BRAILLE = "\N{BRAILLE PATTERN BLANK}"
 # What a line holds that is no text of the author's: list, quote, and table markers, rules, and punctuation. A list
 # marker is read by markdown_sections' rule, followed by a space, a tab, or the line's end. The class's `\s` is not a
 # block rule: every Unicode space renders blank, so it is no text of the author's either.
@@ -124,13 +124,11 @@ def _visible_line(reading: Reading, index: int) -> str:
 
 def _words(text: str) -> str:
     """The text as it renders, with its markup dropped and its whitespace collapsed, lowercased, for comparison: tags
-    removed, then entities read, so `&lt;br&gt;` stays the text it shows, then format and invisible characters
-    removed."""
+    removed, then entities read, so `&lt;br&gt;` stays the text it shows, then each invisible character, as
+    flat_text's `invisible` names one, and the blank braille pattern removed."""
     # A tag renders as no text of its own.
     text = html.unescape(XML_TAG_PATTERN.sub(" ", text))
-    text = "".join(
-        character for character in text if unicodedata.category(character) != "Cf" and character not in INVISIBLE
-    )
+    text = "".join(character for character in text if not invisible(character) and character != BLANK_BRAILLE)
     return " ".join(MARKUP.sub(" ", text).split()).lower()
 
 

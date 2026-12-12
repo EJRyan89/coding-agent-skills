@@ -39,7 +39,9 @@ global tool. A FILE that SKIPPED_ASPNET or OUTSIDE_SOLUTION names still goes int
 FILE_LIST ends each name with a NUL, the one character no path holds, so every name git lists reads back as written, a
 leading space or a line separator inside it included. A printed line holds each value as ejryan89-skill-core's
 `fact_line` flattens it, so a tab, a control character, or a line break in a name or a reason prints as a space and one
-fact stays one line; the exact names are FILE_LIST's.
+fact stays one line; the exact names are FILE_LIST's. REPO_ROOT and SOLUTION, which the skill passes back as printed,
+are refused rather than printed when the flattening would change them: a repository root is FAILED, and a solution is
+REFUSED, so the nearest one that prints as it is is chosen.
 
 A changed file git lists, or a solution the search finds, is judged by its name as `listed_refusal` judges a FILE_LIST
 entry or a --solution, before anything stats it, so resolve never lists a file or chooses a solution that
@@ -95,7 +97,7 @@ from dotnet_solution import (
 )
 from executable_locator import find_program
 from file_presence import ABSENT, NotAFile, is_present
-from flat_text import fact_line, flat_text
+from flat_text import fact_line, flat_text, prints_as_is
 from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, followed_inside
 from git_client import GitClient, GitError, GitResult, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
@@ -357,7 +359,14 @@ def repository_root(services: Services, cwd: Path) -> Path:
         raise Failed(flat_text(str(exc))) from exc
     if top is None:
         raise Failed(f"{cwd} is not inside a Git repository")
-    return given_folder(top)
+    root = given_folder(top)
+    # The skill passes the printed REPO_ROOT to the runner and the layout checker, so it must print as it is.
+    if not prints_as_is(str(root), flat_text):
+        raise Failed(
+            f"the repository root {str(root)!r} holds a character a line shows only as a space or an escape, or ends "
+            "in whitespace a line drops, so the REPO_ROOT printed would name another folder"
+        )
+    return root
 
 
 def given_folder(path: Path) -> Path:
@@ -592,8 +601,15 @@ def formatter_skips(root: Path, formatter: str, names: list[str]) -> dict[str, P
 
 
 def solution_name_refusal(root: Path, solution: Path) -> str | None:
-    """`named_refusal` of the --solution resolve would print for `solution`, a solution inside `root`."""
-    return named_refusal(root, relative(solution, root))
+    """`named_refusal` of the --solution resolve would print for `solution`, a solution inside `root`, or that its
+    name, which the skill passes back as printed, would not print as it is."""
+    name = relative(solution, root)
+    if not prints_as_is(name, flat_text):
+        return (
+            "the name holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, "
+            "so the SOLUTION printed would name another file"
+        )
+    return named_refusal(root, name)
 
 
 def nearest_solutions(root: Path, cwd: Path) -> list[Path]:

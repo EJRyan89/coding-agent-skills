@@ -9,8 +9,9 @@ the snapshot `--source-root` names only the paths its manifest records leaving o
 a copy, below.
 
 Each run of a file's consecutive added lines is read as one text, so a sentence wrapped across comment lines is read
-whole, each character in Unicode's compatibility form, NFKC, and each format character, such as a soft hyphen or a
-zero-width space, dropped, so an invisible character inside a word does not hide it. A line mentions the token when
+whole, each character in Unicode's compatibility form, NFKC, and each invisible character flat_text's `invisible` names,
+such as a soft hyphen, a zero-width space, a variation selector, or the combining grapheme joiner, dropped, so an
+invisible character inside a word does not hide it. A line mentions the token when
 it names a credential by one of NAMED_CREDENTIALS, in any ASCII case, or the word "token" stands within MENTION_REACH
 characters of a word in WORKFLOW_WORDS, such as "job", "step", "workflow", or this repository's "gate" and "check", in
 that text. A line a removal or the context holds never counts: the reviewer anchors a finding on an added line. Limits:
@@ -79,6 +80,7 @@ from conditions import (
 )
 from console import run_main
 from diff_paths import HUNK_HEADER
+from flat_text import invisible
 from json_writer import dumps
 from unified_diff import read_files
 from whole_number import read
@@ -155,12 +157,12 @@ def added_runs(file: FileDiff) -> list[list[tuple[int, str]]]:
 
 
 def folded(text: str) -> tuple[str, list[int]]:
-    """A line as the condition reads it, each character in NFKC and every format character (Unicode category Cf)
-    dropped, and for each character of it the index in `text` of the character it came from."""
+    """A line as the condition reads it, each character in NFKC and every invisible character, as flat_text's
+    `invisible` names one, dropped, and for each character of it the index in `text` of the character it came from."""
     read: list[str] = []
     origins: list[int] = []
     for index, character in enumerate(text):
-        if unicodedata.category(character) == "Cf":
+        if invisible(character):
             continue
         normal = unicodedata.normalize("NFKC", character)
         read.append(normal)

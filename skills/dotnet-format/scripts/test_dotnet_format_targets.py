@@ -694,6 +694,21 @@ class ResolveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as outside:
             self.assertEqual(f"{outside} is not inside a Git repository", self.failed(cwd=Path(outside)))
 
+    def test_a_repository_root_a_line_cannot_print_as_it_is_fails(self) -> None:
+        # The skill passes the printed REPO_ROOT to the runner and the layout checker, which would read another folder:
+        # a zero-width joiner prints as its escape, and fact_line makes a run of spaces one.
+        for name in ("re" + chr(0x200D) + "po", "re  po"):
+            with self.subTest(name=ascii(name)), tempfile.TemporaryDirectory() as directory:
+                repo = Repository(Path(directory).resolve() / name)
+                repo.root.mkdir()
+                repo.git("init", "--quiet", "--initial-branch=main")
+                self.assertEqual(
+                    f"the repository root {flat_text(repr(str(repo.root)))} holds a character a line shows only as a "
+                    "space or an escape, or ends in whitespace a line drops, so the REPO_ROOT printed would name "
+                    "another folder",
+                    self.failed(cwd=repo.root),
+                )
+
     def test_a_failed_git_command_fails_with_the_reason_git_gave(self) -> None:
         self.repository.write("Code.cs")
         self.repository.commit("code")
@@ -783,7 +798,8 @@ class ResolveTests(unittest.TestCase):
             self.assertEqual(["REPO_ROOT", "FETCH_FAILED", "BASE", "STOP"], [fields[0] for fields in lines])
             self.assertEqual([["Cannot fetch café 設計 branch."]], self.values(lines, "FETCH_FAILED"))
             self.assertEqual([["origin/main"]], self.values(lines, "BASE"))
-            flatten.assert_called_once_with(message)
+            # prints_as_is also flattens the repository root, so only the calls on the message are counted.
+            self.assertEqual(1, flatten.call_args_list.count(mock.call(message)))
 
     def test_repository_errors_use_the_shared_flattener_without_splitting_output_fields(self) -> None:
         message = " \tCannot\r\n read  café\u00a0設計\u2003repository.\v "
@@ -1263,6 +1279,34 @@ class ResolveTests(unittest.TestCase):
         repo.commit("code")
         lines = self.resolve()
         self.assertEqual([["Aux/All.sln", DEVICE_SEGMENT]], self.values(lines, "REFUSED"))
+        self.assertEqual([[f"every .sln or .slnx found under {repo.root} is REFUSED"]], self.values(lines, "STOP"))
+
+    def test_a_solution_whose_name_a_line_cannot_print_as_it_is_is_refused_and_the_next_chosen(self) -> None:
+        # The skill passes the printed SOLUTION back as --solution, which would name another file, so the nearest
+        # solution whose name prints as it is is chosen.
+        repo = self.repository
+        hidden = "App/" + chr(0x2060) + "App.sln"
+        repo.write("App/App.csproj", SDK_PROJECT)
+        repo.write("App/Code.cs")
+        repo.write(hidden, solution("App.csproj"))
+        repo.write("All.sln", solution("App\\App.csproj"))
+        repo.commit("code")
+        lines = self.resolve(cwd=repo.root / "App")
+        self.assertEqual([["All.sln", "1"]], self.values(lines, "SOLUTION"))
+        self.assertEqual([], self.values(lines, "REFUSED"))
+        (repo.root / "All.sln").unlink()
+        repo.commit("only the hidden one")
+        lines = self.resolve(cwd=repo.root / "App")
+        self.assertEqual(
+            [
+                [
+                    flat_text(hidden),
+                    "the name holds a character a line shows only as a space or an escape, or ends in whitespace a "
+                    "line drops, so the SOLUTION printed would name another file",
+                ]
+            ],
+            self.values(lines, "REFUSED"),
+        )
         self.assertEqual([[f"every .sln or .slnx found under {repo.root} is REFUSED"]], self.values(lines, "STOP"))
 
     def test_a_folder_the_search_upward_climbs_that_links_outside_is_refused_unlisted(self) -> None:
@@ -1759,10 +1803,10 @@ class OneLineFactTests(unittest.TestCase):
                 self.assertEqual(["REFUSED", flat_text(entry)], line.split("\t")[:2])
                 self.assertEqual(3, len(line.split("\t")))
 
-    def test_changed_files_and_a_root_holding_a_line_break_print_one_line_each(self) -> None:
+    def test_changed_files_holding_a_line_break_print_one_line_each(self) -> None:
         held = holdable_breaks(self.directory)
         self.assertIn("\u2028", held, "every supported file system holds a line separator in a name")
-        repository = Repository(self.directory / "repo\u2028STOP")
+        repository = Repository(self.directory / "repo")
         repository.root.mkdir()
         repository.git("init", "--quiet", "--initial-branch=main")
         repository.write("README.md", "fixture\n")
@@ -1772,19 +1816,37 @@ class OneLineFactTests(unittest.TestCase):
         for name in names:
             repository.write(name)
         repository.commit("names")
-        output, errors = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            status = targets.main(["resolve", "--cwd", str(repository.root)], Services())
-        self.assertEqual((0, ""), (status, errors.getvalue()))
-        lines = [line.split("\t") for line in output.getvalue().splitlines()]
+        status, lines, errors = self.run_resolve(repository.root)
+        self.assertEqual((0, ""), (status, errors))
         # The fixture's fetch fails, so a FETCH_FAILED line comes before BASE.
         self.assertEqual(
             ["REPO_ROOT", "FETCH_FAILED", "BASE", *("FILE" for _ in names), "STOP"], [fields[0] for fields in lines]
         )
         self.assertEqual([2] * len(lines), [len(fields) for fields in lines])
-        self.assertEqual(flat_text(str(repository.root)), lines[0][1])
+        self.assertEqual(str(repository.root), lines[0][1])
         self.assertEqual(sorted(flat_text(name) for name in names), sorted(fields[1] for fields in lines[3:-1]))
-        self.assertEqual(f"no .sln or .slnx found under {flat_text(str(repository.root))}", lines[-1][1])
+        self.assertEqual(f"no .sln or .slnx found under {repository.root}", lines[-1][1])
+
+    def test_a_root_holding_a_line_break_fails_on_one_line(self) -> None:
+        # Printed flattened, the REPO_ROOT the skill passes back would name another folder, so it is refused.
+        repository = Repository(self.directory / "repo\u2028STOP")
+        repository.root.mkdir()
+        repository.git("init", "--quiet", "--initial-branch=main")
+        status, lines, errors = self.run_resolve(repository.root)
+        self.assertEqual((1, ""), (status, errors))
+        self.assertEqual(1, len(lines))
+        self.assertEqual(
+            f"FAILED the repository root {flat_text(repr(str(repository.root)))} holds a character a line shows only "
+            "as a space or an escape, or ends in whitespace a line drops, so the REPO_ROOT printed would name another "
+            "folder",
+            "\t".join(lines[0]),
+        )
+
+    def run_resolve(self, cwd: Path) -> tuple[int, list[list[str]], str]:
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            status = targets.main(["resolve", "--cwd", str(cwd)], Services())
+        return status, [line.split("\t") for line in output.getvalue().splitlines()], errors.getvalue()
 
 
 def test_origin_s_default_branch_keeps_a_name_ending_in_a_character_strip_drops() -> None:

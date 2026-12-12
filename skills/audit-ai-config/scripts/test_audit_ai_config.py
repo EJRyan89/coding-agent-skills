@@ -4738,6 +4738,33 @@ class ReportFormatTests(unittest.TestCase):
             audit.format_relay(result),
         )
 
+    def test_a_relayed_finding_whose_path_a_line_cannot_print_as_it_is_says_so(self) -> None:
+        # The skill reads the file a layering finding names by its printed path, which would name another file.
+        message = "Nested AGENTS.md adds instructions"
+        printable = "docs/caf\u00e9/AGENTS.md"
+        unprintable = ["src/zero\u200dwidth/AGENTS.md", "src/two  spaces/AGENTS.md", "src/hangul\u3164/AGENTS.md"]
+        result = audit.AuditResult(
+            repository="r",
+            authority="conforming",
+            scope_status="no-declared-scope",
+            findings=[
+                audit.Finding("WARNING", "layering", path, message=message) for path in [printable, *unprintable]
+            ],
+        )
+        self.assertEqual(
+            [f"FINDING\tWARNING\tlayering\t{printable}\t\t{message}"]
+            + [
+                f"FINDING\tWARNING\tlayering\t{flat_text.flat_text(path)}\t\t{message} — its path holds a character "
+                "a line shows only as a space or an escape, or ends in whitespace a line drops, so the path printed "
+                "names another file"
+                for path in sorted(unprintable)
+            ],
+            [line for line in audit.format_relay(result).splitlines() if line.startswith("FINDING")],
+        )
+        self.assertEqual(
+            [message] * 4, [finding["message"] for finding in json.loads(audit.format_json(result))["findings"]]
+        )
+
     def test_the_relay_names_the_layering_findings_and_counts_the_other_info_ones(self) -> None:
         result = audit.AuditResult(
             repository="r",

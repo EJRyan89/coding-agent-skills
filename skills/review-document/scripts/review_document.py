@@ -85,8 +85,9 @@ out of the tree, and one whose own metadata cannot be read is printed as UNSEARC
 Names are compared as the folder holding each file compares them, so `Design.md` is found for `design.md` only where
 that folder folds case. A `.gitignore` is not read: a folder it ignores is searched unless the rule above skips it, so a
 draft kept in an ignored folder is still found. A folder or entry the walk could not list or examine, and a folder whose
-name holds a line break or a control character, which no line could name, is printed as UNSEARCHED, and a single match
-found beside one is printed as a CANDIDATE, since the folder not searched may hold another.
+name holds a line break, a control character, or an invisible character, which a line shows only as a space or an
+escape and so names another folder, is printed as UNSEARCHED, and a single match found beside one is printed as a
+CANDIDATE, since the folder not searched may hold another. So every FOUND and CANDIDATE path prints as it is.
 
 The walk is bounded: it lists at most 10000 folders (RESOLVE_FOLDER_LIMIT), the working directory included, so a search
 started in a large folder, such as a home folder, ends. Past the bound it stops and prints UNSEARCHED for the next
@@ -138,7 +139,7 @@ import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, create_bytes
 from console import run_main
-from flat_text import LINE_UNSAFE, flat_text, single_line
+from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import BOUNDED, UNEXAMINED, UNLISTABLE, Walk, is_hidden
 from git_client import GitClient, GitError, output_line
 from github_client import GitHubError
@@ -545,13 +546,18 @@ def write_file(root: Path, relative: str, content: bytes) -> None:
 
 def refuse_unquotable(directory: Path) -> None:
     """Refuse an output directory the PREPARE_ARGUMENTS line cannot name each fixture in as a double-quoted argument
-    both shells keep as it is."""
+    both shells keep as it is, printed as it is (`prints_as_is`)."""
     text = directory.as_posix()
     held = sorted({character for character in text if character in UNQUOTABLE})
     if held or len(text.splitlines()) != 1:
         named = " ".join(held) if held else "a line break"
         raise DocumentError(
             f"{flat_text(text)} holds {named}, which a quoted argument does not keep; name another --output"
+        )
+    if not prints_as_is(text):
+        raise DocumentError(
+            f"{flat_text(text)} holds a character a line shows only as a space or an escape, or ends in whitespace a "
+            "line drops, so the PREPARE_ARGUMENTS line would name another folder; name another --output"
         )
 
 
@@ -568,10 +574,10 @@ def output_directory(output: Path | None) -> Path | None:
     and one whose path a quoted argument does not keep, or that cannot be looked at, so it is never taken for new."""
     if output is None:
         return None
-    given = working_path(output, "review-document-", "")
     # The name as given is judged first: Windows refuses a stat of a name holding `"`, which the walk below would
     # report as a directory it cannot tell about rather than as the name the PREPARE_ARGUMENTS line cannot quote.
-    refuse_unquotable(given)
+    refuse_unquotable(output)
+    given = working_path(output, "review-document-", "")
     # Resolving takes a link to nothing on the path to the place it leads to, which the fixture's folders would make.
     try:
         linked = file_presence.link_to_nothing_on(given)
@@ -1091,25 +1097,26 @@ def refuse_name(name: str) -> None:
         not name
         or name in {".", ".."}
         or any(separator in name for separator in "/\\:")
-        or LINE_UNSAFE.search(name)
+        or not prints_as_is(name)
         or name != name.strip()
     ):
         raise DocumentError(
             f"{name!r} is not a file name alone; give the document's path, or a name with no folder, drive, colon, "
-            "line break, control character, or space at either end"
+            "line break, control character, invisible character, or space at either end"
         )
 
 
-def first_folder(folders: tuple[str, ...], matches: Callable[[str], bool]) -> Path | None:
-    """The path of the first of `folders`, the names of nested folders, whose name `matches` accepts, or None."""
-    for depth, folder in enumerate(folders, start=1):
-        if matches(folder):
-            return Path(*folders[:depth])
+def unprintable_folder(relative: Path) -> Path | None:
+    """The shortest leading folder path of `relative` that a FOUND or CANDIDATE line, which prints the path after a
+    space, would not print as it is, or None. Each folder is judged where the line prints it, after the space or a
+    separator and before a separator, since a character such as a presentation selector shows or not by what is
+    before it."""
+    folders = relative.parts[:-1]
+    for depth in range(1, len(folders) + 1):
+        leading = Path(*folders[:depth])
+        if not prints_as_is(f" {leading}{os.sep}"):
+            return leading
     return None
-
-
-def unprintable(name: str) -> bool:
-    return LINE_UNSAFE.search(name) is not None
 
 
 def unsearched_lines(walk: Walk, top: Path, wanted: Callable[[str], bool]) -> list[str]:
@@ -1173,11 +1180,14 @@ def resolve(name: str, top: Path) -> list[str]:
             reason = flat_text(examined_reason(error))
             unsearched.append(f"UNSEARCHED {flat_text(str(relative))} the file cannot be examined: {reason}")
             continue
-        folder = first_folder(relative.parts[:-1], unprintable)
+        folder = unprintable_folder(relative)
         if folder is None:
             found.append(relative)
             continue
-        line = f"UNSEARCHED {flat_text(str(folder))} the folder's name holds a line break or a control character"
+        line = (
+            f"UNSEARCHED {flat_text(str(folder))} the folder's name holds a character a line shows only as a space or "
+            "an escape"
+        )
         if line not in unsearched:
             unsearched.append(line)
     if not found:

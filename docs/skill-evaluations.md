@@ -235,24 +235,27 @@ session model and the judged one. A skill with no row has not been run since its
 <!-- skill-evals:begin -->
 | Skill | Model | Model ID | Reviewer effort | Route pins | Passed | Runs | By scenario | Session model | Claude Code | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.323 | 2026-11-22 |
-| audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.323 | 2026-11-22 |
-| audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.323 | 2026-11-22 |
+| audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-12 |
+| audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-12 |
+| audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-12 |
 | audit-skill | haiku | claude-haiku-5-5 | none | none | 5/9 | 1 | description 5/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-10 |
 | audit-skill | sonnet | claude-sonnet-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-10 |
 | audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-10 |
 | curate-agent-memory | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.323 | 2026-11-21 |
 | curate-agent-memory | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.323 | 2026-11-21 |
-| dotnet-dependencies | haiku | claude-haiku-5-5 | none | none | 19/21 | 3 | description 19/21 (1/3 runs) | claude-haiku-5-5 | 2.1.332 | 2026-11-30 |
-| dotnet-dependencies | sonnet | claude-sonnet-5-5 | none | none | 21/21 | 3 | description 21/21 (3/3 runs) | claude-sonnet-5-5 | 2.1.332 | 2026-11-30 |
-| dotnet-dependencies | opus | claude-opus-5-5 | none | none | 21/21 | 3 | description 21/21 (3/3 runs) | claude-opus-5-5 | 2.1.332 | 2026-11-30 |
+| dotnet-dependencies | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.332 | 2026-12-12 |
+| dotnet-dependencies | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.332 | 2026-12-12 |
+| dotnet-dependencies | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.332 | 2026-12-12 |
+| dotnet-format | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-12 |
+| dotnet-format | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-12 |
+| dotnet-format | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-12 |
 | github-activity-report | haiku | claude-haiku-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-haiku-5-5 | 2.1.302 | 2026-10-22 |
 | github-activity-report | sonnet | claude-sonnet-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-sonnet-5-5 | 2.1.302 | 2026-10-22 |
 | github-activity-report | opus | claude-opus-5-5 | none | none | 7/7 | 1 | description 7/7 | claude-opus-5-5 | 2.1.302 | 2026-10-22 |
-| review-document | haiku | claude-haiku-5-5 | high | none | 104/108 | 3 | by-name 9/9 (3/3 runs), committed-edit 9/9 (3/3 runs), description 23/24 (2/3 runs), design-clean 3/6 (0/3 runs), design-draft 9/9 (3/3 runs), design-final 6/6 (3/3 runs), design-gaps 15/15 (3/3 runs), pdf-gaps 15/15 (3/3 runs), word-gaps 15/15 (3/3 runs) | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-11-30 |
-| review-document | sonnet | claude-sonnet-5-5 | high | none | 108/108 | 3 | by-name 9/9 (3/3 runs), committed-edit 9/9 (3/3 runs), description 24/24 (3/3 runs), design-clean 6/6 (3/3 runs), design-draft 9/9 (3/3 runs), design-final 6/6 (3/3 runs), design-gaps 15/15 (3/3 runs), pdf-gaps 15/15 (3/3 runs), word-gaps 15/15 (3/3 runs) | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-11-30 |
-| review-document | opus | claude-opus-5-5 | high | none | 108/108 | 3 | by-name 9/9 (3/3 runs), committed-edit 9/9 (3/3 runs), description 24/24 (3/3 runs), design-clean 6/6 (3/3 runs), design-draft 9/9 (3/3 runs), design-final 6/6 (3/3 runs), design-gaps 15/15 (3/3 runs), pdf-gaps 15/15 (3/3 runs), word-gaps 15/15 (3/3 runs) | claude-opus-5-5 | 2.1.332 | 2026-11-30 |
+| review-document | haiku | claude-haiku-5-5 | high | none | 35/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 1/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-12 |
+| review-document | sonnet | claude-sonnet-5-5 | high | none | 36/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 2/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-12 |
+| review-document | opus | claude-opus-5-5 | high | none | 36/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 2/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-opus-5-5 | 2.1.332 | 2026-12-12 |
 | review-insights | haiku | claude-haiku-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-08 |
 | review-insights | sonnet | claude-sonnet-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-08 |
 | review-insights | opus | claude-opus-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-08 |
@@ -300,11 +303,12 @@ fails while a committed row is still `unread`, so the reading travels with the r
 <!-- skill-evals-samples:begin -->
 | Skill | Scenario | Model | Run | Date | Transcript |
 | --- | --- | --- | --- | --- | --- |
-| audit-ai-config | description | sonnet | 1 | 2026-11-22 | agrees |
+| audit-ai-config | description | opus | 1 | 2026-12-12 | agrees |
 | audit-skill | description | sonnet | 1 | 2026-12-10 | agrees |
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
-| dotnet-dependencies | description | haiku | 3 | 2026-11-30 | agrees |
-| review-document | design-final | haiku | 1 | 2026-11-30 | agrees |
+| dotnet-dependencies | description | sonnet | 1 | 2026-12-12 | agrees |
+| dotnet-format | description | haiku | 1 | 2026-12-12 | agrees |
+| review-document | design-final | sonnet | 1 | 2026-12-12 | agrees |
 | review-insights | description | haiku | 1 | 2026-12-08 | agrees |
 | review-prs | planted-defects | opus | 1 | 2026-12-08 | agrees |
 | review-repository | token-statement | haiku | 1 | 2026-12-11 | agrees |

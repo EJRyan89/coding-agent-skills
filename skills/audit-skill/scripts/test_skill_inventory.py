@@ -37,6 +37,7 @@ import skill_menu
 import text_lines as line_reading
 import tree_reader
 from file_presence import NotAFile
+from flat_text import single_line
 from git_client import GitClient, GitError, GitResult
 from path_containment import resolved_path
 from test_powershell_commands import unhurried
@@ -113,6 +114,28 @@ class LocateTests(TemporaryTestCase):
             ],
             lines,
         )
+
+    def test_a_skill_at_a_path_a_line_cannot_print_as_it_is_fails_naming_it(self) -> None:
+        # Every later command takes SKILL_FILE and SKILL_DIR as printed, which would name another folder.
+        homes = ["zero" + chr(0x200D) + "width", "hangul" + chr(0x3164) + "filler", "word" + chr(0x2060) + "joiner"]
+        if sys.platform != "win32":  # Windows names no folder that holds a tab.
+            homes.append("tab" + chr(9) + "home")
+        for home in homes:
+            with self.subTest(home=ascii(home)):
+                self.home = self.root / home
+                skill = write(self.home / ".claude" / "skills" / "alpha" / "SKILL.md", "x")
+                code, lines, errors = self.locate("alpha", "--repo", str(self.repo))
+                self.assertEqual((1, ""), (code, errors))
+                self.assertEqual(
+                    [
+                        single_line(
+                            f"FAILED the skill's path {skill.as_posix()!r} holds a character a line shows only as a "
+                            "space or an escape, or ends in whitespace a line drops, so the path printed would name "
+                            "another folder; audit a copy at a path that prints as it is"
+                        )
+                    ],
+                    lines,
+                )
 
     def test_the_default_home_is_the_users_and_a_relative_one_fails_by_its_variable(self) -> None:
         # The default was Path.home(), which reads a relative profile folder as given, so a skill was looked for

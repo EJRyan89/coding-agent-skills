@@ -437,6 +437,32 @@ class WorkingPathTests(unittest.TestCase):
             )
             self.assertFalse(root.exists())
 
+    def test_a_path_a_line_cannot_print_as_it_is_is_refused_before_anything_is_made(self) -> None:
+        # The command prints the path, and an agent passes the printed path back to a later step. A folder above the
+        # file, such as a home folder named with a zero-width non-joiner, is judged as the file's own name is.
+        for relative in (
+            ("out", "zero" + chr(0x200D) + "width.json"),
+            ("out", "hangul" + chr(0x3164) + "filler.json"),
+            ("out", "trailing.json "),
+            ("pro" + chr(0x200C) + "ject", "out", "batch.json"),
+        ):
+            target = self.root.joinpath(*relative)
+            with self.subTest(path=ascii(relative)):
+                with self.assertRaises(PersistenceError) as raised:
+                    working_path(target, "review-prs-batch-", "batch.json")
+                self.assertEqual(
+                    f"{str(target)!r} holds a character a line shows only as a space or an escape, or ends in "
+                    "whitespace a line drops, so the path printed would name another file; name a path that prints as "
+                    "it is",
+                    str(raised.exception),
+                )
+                self.assertFalse(self.root.joinpath(relative[0]).exists())
+
+    def test_a_path_a_line_prints_as_it_is_is_kept(self) -> None:
+        # single_line keeps a run of spaces, letters of any script, and a presentation selector after a character.
+        target = self.root / "a  b" / ("caf" + chr(0xE9)) / (chr(0x2764) + chr(0xFE0F)) / "batch.json"
+        self.assertEqual(target, working_path(target, "review-prs-batch-", "batch.json"))
+
     def test_a_path_beside_the_skills_directories_is_kept(self) -> None:
         target = self.root / "home" / ".claude" / "batch.json"
         self.assertEqual(target, working_path(target, "review-prs-batch-", "batch.json"))
