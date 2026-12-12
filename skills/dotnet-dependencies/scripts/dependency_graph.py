@@ -618,8 +618,18 @@ TREE_READ_ALLOWED = {
     "given_path": (
         "a --root, a --project, a NuGet cache folder, or the graph file the user names or the skill wrote, resolved "
         "with its links followed to find where it lies, before any tree or reader is bound to it, or to name the file "
-        "written",
-        ("as_given", "as_named", "graph_query", "named_below", "named_project", "nuget_cache", "resolve_root"),
+        "written, or the one the user names as the WROTE line would print it, to refuse one that would not print as "
+        "it is",
+        (
+            "as_given",
+            "as_named",
+            "graph_query",
+            "named_below",
+            "named_project",
+            "nuget_cache",
+            "refuse_output",
+            "resolve_root",
+        ),
     ),
     "given_key": (
         "a --project's leading parts and the root's, keyed as the file system compares them to find the root among "
