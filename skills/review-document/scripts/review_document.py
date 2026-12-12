@@ -72,10 +72,12 @@ fixture's base tree, and pull.json records its `--stage`, one of ejryan89-code-r
 by default, whose fixed sentence prepare puts in that specialist's prompt; any other text file goes to the generic
 reviewer, and a stage given for one is refused. The default output is a new temporary directory, so nothing is
 written to a checkout unless `--output` names a folder inside one; `--output` must name a new or empty directory, so
-nothing already there is mixed with the review's files or replaced. A build that fails removes what it made: each
-folder it made in the output directory, by its own make, which refuses a name already taken, and then the folders it
-made for the output directory, the folder itself and those above it, each by os.rmdir, so a folder another program or
-build wrote in stays; the FAILED line names each one left, after the build's own reason. On a FAT, exFAT, or SMB
+nothing already there is mixed with the review's files or replaced. A build that fails removes the folders it made:
+each folder it made in the output directory, by its own make, which refuses a name already taken, whole with what it
+holds, and then the folders it made for the output directory, the folder itself and those above it, each by os.rmdir,
+so a folder another program or build wrote in stays. Each is removed only while the entry at its path is no link and
+has the device and file number it had when made, so a folder or link put in its place stays; the FAILED line names
+each one left, after the build's own reason. On a FAT, exFAT, or SMB
 volume, macOS writes an AppleDouble `._<name>` sidecar beside each file and folder written there, which the fixture
 canary's walk of the two trees leaves out (ejryan89-skill-core's `apple_double.is_sidecar`), so it is never a document.
 
@@ -737,38 +739,77 @@ def write_fixture(fixture: Path, document: Document, pull: dict[str, Any], stage
     ]
 
 
-def left_behind(path: Path, *, whole: bool) -> list[str]:
-    """Remove `path`, a folder a build made: `whole`, with all it holds, as one made by the build's own make in the
-    output directory; otherwise by os.rmdir, which refuses one that holds anything. Name it as left behind, with the
-    reason, when it could not be removed."""
+@dataclass(frozen=True)
+class Made:
+    """A folder a build made, at `path`, and the device and file number it had when made, so a folder put in its
+    place since, by a rename or a removal and a new make, is never taken for it."""
+
+    path: Path
+    identity: tuple[int, int] | None
+
+
+def folder_number(path: Path) -> tuple[int, int] | None:
+    """The device and file number of the folder at `path`, read through a tree reader bound to the folder holding it,
+    or None when a link or junction stands there, which is never a folder a build made."""
+    reader = TreeReader(path.parent)
+    if reader.is_link(path):
+        return None
+    status = reader.status(path)
+    return status.st_dev, status.st_ino
+
+
+def made_now(path: Path) -> Made:
+    """The folder at `path`, which a build has just made, as what it is (`folder_number`); one a link stands in for
+    by then is never removed. When it cannot be examined, the error is raised naming it as left, since it cannot be
+    told to be the folder made."""
     try:
-        if whole:
-            shutil.rmtree(path)
-        else:
-            path.rmdir()
+        return Made(path, folder_number(path))
     except OSError as exc:
-        return [f"left {path}, which could not be removed: {exc.strerror or exc}"]
+        exc.add_note(f"left {path}, which could not be examined once made: {exc.strerror or exc}")
+        raise
+
+
+def make_folder(path: Path) -> Made:
+    """Make the folder `path`, refusing one already there, and record what it is (`made_now`)."""
+    path.mkdir()
+    return made_now(path)
+
+
+def left_behind(made: Made, *, whole: bool) -> list[str]:
+    """Remove `made`, a folder a build made, while the entry at its path is still that folder: `whole`, with all it
+    holds, as one made by the build's own make in the output directory; otherwise by os.rmdir, which refuses one that
+    holds anything. Name it as left behind, with the reason, when it is another entry now or could not be removed."""
+    try:
+        current = folder_number(made.path)
+        if current is None or current != made.identity:
+            return [f"left {made.path}, which is no longer the folder this build made"]
+        if whole:
+            shutil.rmtree(made.path)
+        else:
+            made.path.rmdir()
+    except OSError as exc:
+        return [f"left {made.path}, which could not be removed: {exc.strerror or exc}"]
     return []
 
 
-def unmake(folders: list[Path]) -> list[str]:
+def unmake(folders: list[Made]) -> list[str]:
     """Remove each of `folders`, which a build made, deepest first, by os.rmdir, which refuses a folder that holds
     anything, so a folder another program wrote in stays; each one left is named, with the reason."""
     return [line for folder in reversed(folders) for line in left_behind(folder, whole=False)]
 
 
-def made_folders(directory: Path) -> list[Path]:
+def made_folders(directory: Path) -> list[Made]:
     """Make `directory` and each folder above it that is not there yet, and return the folders made, topmost first,
     or none when `directory` is there already. Each folder is asked by making it, so one that is there is never taken
     for one made. Any other error of a make is raised, as is a missing anchor, such as a drive no volume holds, once
     the folders made before it are removed again (`unmake`), each one left named on the error."""
     pending: list[Path] = []
-    made: list[Path] = []
+    made: list[Made] = []
     folder = directory
     try:
         while True:
             try:
-                folder.mkdir()
+                made.append(make_folder(folder))
             except FileExistsError:
                 if not pending:
                     return []
@@ -779,11 +820,9 @@ def made_folders(directory: Path) -> list[Path]:
                 pending.append(folder)
                 folder = folder.parent
                 continue
-            made.append(folder)
             break
-        for below in reversed(pending):
-            below.mkdir()
-            made.append(below)
+        # extend appends each folder as it is made, so one made before a make that fails is in `made` to remove.
+        made.extend(make_folder(below) for below in reversed(pending))
     except BaseException as exc:
         for line in unmake(made):
             exc.add_note(line)
@@ -797,28 +836,28 @@ class Output:
     a name already taken, so a failed build removes what it made and nothing another program or build put there."""
 
     root: Path
-    entries: list[Path] = dataclasses.field(default_factory=list)
+    entries: list[Made] = dataclasses.field(default_factory=list)
 
     def folder(self, name: str) -> Path:
         """Make the folder `name` in the root, as this build's own, refusing it when it is there already."""
-        made = self.root / name
-        made.mkdir()
+        made = make_folder(self.root / name)
         self.entries.append(made)
-        return made
+        return made.path
 
 
 @contextlib.contextmanager
 def output_root(directory: Path | None) -> Iterator[Output]:
     """The output directory, or a new temporary one, left as the build found it when the build fails inside it: each
-    entry the build made there (`Output.folder`) is removed, then each folder it made for the directory, the
+    entry the build made there (`Output.folder`) is removed whole, then each folder it made for the directory, the
     temporary one, or an --output folder and the folders above it (`made_folders`), deepest first, by os.rmdir, so a
-    folder another program or build wrote in stays. Each one left is named on the build's failure, which is raised."""
+    folder another program or build wrote in stays. Each is removed only while the entry at its path is the folder
+    the build made (`left_behind`). Each one left is named on the build's failure, which is raised."""
     if directory is not None:
         made = made_folders(directory)
         root = directory
     else:
         root = resolved_path(tempfile.mkdtemp(prefix="review-document-", dir=private_folder.temporary_directory()))
-        made = [root]
+        made = [made_now(root)]
     output = Output(root)
     try:
         if directory is None:
