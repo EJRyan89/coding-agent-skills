@@ -20,10 +20,10 @@ files. This tool renders the prompts of the roles it samples from the repository
 does, with no model and no network, in a throwaway folder under the system temporary directory, and keeps each as
 docs/runtime-prompts/<skill>/<role>.txt, where `skill_inventory.py scan` measures it. RENDERERS names the skills and
 each renderer the roles it samples: every role a review-prs or review-document fixture run writes a prompt for, with
-review-prs' prompt for the bounded Copilot CLI host, review-insights' synthesis, and of review-repository only the
-sibling-spellings specialist, the one prompt that skill adds to, as `review_repository` says. The throwaway folder reads
-as <temp> and this checkout as <source>, so a sample names no machine's paths and renders the same everywhere; its paths
-are therefore shorter than a real run's, and its estimate slightly low.
+review-prs' prompt for the bounded Copilot CLI host, review-insights' synthesis, and of review-repository the
+sibling-spellings and reader-change specialists, the prompts that skill adds to, as `review_repository` says. The
+throwaway folder reads as <temp> and this checkout as <source>, so a sample names no machine's paths and renders the
+same everywhere; its paths are therefore shorter than a real run's, and its estimate slightly low.
 The entrypoint sample replaces the fixture's generated commit IDs with <base-commit> and <head-commit>.
 """
 
@@ -213,14 +213,19 @@ def review_document_prompts(directory: Path) -> dict[str, str]:
 
 
 def review_repository(directory: Path) -> dict[str, str]:
-    """The sibling-spellings specialist's prompt, which a fix's title routes and which is given the closing issue, from
-    the scenario that plants a fix closing only the reproduced spelling, with the reviewer placed as a run places it.
-    It is the one role sampled for this skill: the closing issue is what review-repository adds to a prompt, and the
-    other specialists the scenario routes are written by the same pipeline that writes review-prs' samples."""
-    scenario = skill_evals_scenarios.load_scenario("review-repository", REVIEWER_SCENARIOS / "open-spelling")
-    with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
-        prompts = _prepared_prompts(fixture, directory)
-    return {"sibling-spellings": prompts["sibling-spellings"]}
+    """Two specialists' prompts, each from a scenario that routes it, with the reviewer placed as a run places it: the
+    sibling-spellings specialist's, which a fix's title routes and which is given the closing issue, from the scenario
+    that plants a fix closing only the reproduced spelling; and the reader-change specialist's, which names each file
+    it must read, from the scenario whose refactor drops a form a reader reported. They are the roles sampled for this
+    skill: the closing issue and the files to read are what review-repository adds to a prompt, and the other
+    specialists the scenarios route are written by the same pipeline that writes review-prs' samples."""
+    sampled = {"sibling-spellings": "open-spelling", "reader-change": "reader-drop"}
+    prompts: dict[str, str] = {}
+    for role, name in sampled.items():
+        scenario = skill_evals_scenarios.load_scenario("review-repository", REVIEWER_SCENARIOS / name)
+        with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+            prompts[role] = _prepared_prompts(fixture, directory)[role]
+    return prompts
 
 
 def review_insights(directory: Path) -> dict[str, str]:

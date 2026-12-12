@@ -86,6 +86,7 @@ from review_runtime import (
     GENERIC_SPECIALIST,
     MATERIALIZATION_FILE,
     PULL_REQUEST_BODY_CHARACTERS,
+    READS_EACH_FILE,
     SNAPSHOT_FETCHABLE,
     RuntimeContractError,
     declared_reviewer_files,
@@ -98,6 +99,7 @@ from review_runtime import (
     verify_source_snapshot,
 )
 from review_vocabularies import SEVERITIES, SEVERITY_RANK, Severity
+from snapshot_manifest import held_sources
 from typed_fields import FieldError, FieldReader
 
 # The condition protocol's variables, which a repository's condition script names on its side of the protocol.
@@ -870,7 +872,13 @@ def source_read_exempt(role: Mapping[str, Any], scope: Mapping[str, object] | No
     file no reviewer has seen, a set the operator chose by asking for an incremental pass, or let `auto` choose for a
     change under the full-review thresholds. Its roles review files already reviewed or a small change, so none is
     held, except one given a file in `unseen`, which no reviewer has seen. Any scope that does not name an incremental
-    pass exempts nothing, so a scope this cannot read fails closed."""
+    pass exempts nothing, so a scope this cannot read fails closed.
+
+    A role held to reading each file it reviews (READS_EACH_FILE) is never exempt: it is routed to a few files by
+    construction and given, in an incremental pass, only those of them that changed since the last review, so a file
+    rewritten after that review is read again."""
+    if role.get("reads_source") == READS_EACH_FILE:
+        return False
     incremental = scope is not None and scope.get("used") == "incremental"
     return incremental and not any(path in unseen for path in role["files"])
 
@@ -918,6 +926,30 @@ READS_SOURCE_RULE = """
   DIFF_FILE's hunks alone. Where the reviewer guard counts your reads, a result from a review
   that read no file under SOURCE_ROOT is refused, and the role is run again once before its
   review fails."""
+
+# The rule a role its reviewer manifest holds to reading each file it reviews (READS_EACH_FILE) is given in place of
+# READS_SOURCE_RULE, naming each file where SOURCE_ROOT holds it: check and finalize refuse such a role's result when
+# its attempt did not read each of them, where the guard counts reads.
+READS_FILES_RULE = """
+- Your instructions read in full, under SOURCE_ROOT, each changed file in your scope, so read
+  there each of these, at the path SOURCE_ROOT holds it, each path a JSON string:
+{files}
+  Never state what changed code does from DIFF_FILE's hunks alone. Where the reviewer guard
+  counts your reads, a result from a review that did not read each of these files under
+  SOURCE_ROOT is refused, and the role is run again once before its review fails."""
+
+
+def reads_rule(role: Mapping[str, Any], source_reads: Sequence[str]) -> str:
+    """The rule a role's prompt gives it for its source read: READS_FILES_RULE naming `source_reads`, where the
+    snapshot holds the role's files, for a role held to reading each; READS_SOURCE_RULE for any other held role, and
+    for one held to reading each file when the snapshot holds none of them, which check then holds to reading any
+    file; nothing for a role not held."""
+    if not holds_source_read(role):
+        return ""
+    if role.get("reads_source") == READS_EACH_FILE and source_reads:
+        return READS_FILES_RULE.format(files="\n".join(f"  {quoted_path(path)}" for path in source_reads))
+    return READS_SOURCE_RULE
+
 
 CHECKOUT_RULE = """
 - Never read anything under {checkout}. It is a local working copy, possibly on another
@@ -1227,11 +1259,13 @@ def render_prompt(
     links: dict[str, tuple[int, str] | None] | None = None,
     source_commands: SourceCommands | None = None,
     guidance: Sequence[Guidance] = (),
+    source_reads: Sequence[str] = (),
 ) -> str:
     """`links`, from `symbolic_links`, names the symbolic links among the role's files, which it raises as findings.
     `source_commands`, the snapshot's `source-search` command for this role and, for a lazy snapshot, its
     `source-file` command, are named in the input contract. `guidance`, the language guidance for the role's files,
-    follows the role's introduction as instructions."""
+    follows the role's introduction as instructions. `source_reads` names where the snapshot holds each of the role's
+    files, which a role held to reading each file it reviews is told to read (`reads_rule`)."""
     identity = role["id"]
     if identity == GENERIC_SPECIALIST:
         instructions = role["instructions"]
@@ -1310,7 +1344,7 @@ def render_prompt(
             ),
             specialist_rules(given).format(
                 source_rule=_source_rule(source_commands),
-                reads_rule=READS_SOURCE_RULE if holds_source_read(role) else "",
+                reads_rule=reads_rule(role, source_reads),
                 checkout_rule=CHECKOUT_RULE.format(checkout=local_checkout) if local_checkout else "",
                 condition_rule=condition_rule,
                 body_state=body_state,
@@ -1845,7 +1879,7 @@ def _specialist_roles(
                 "model": model,
                 "effort": specialist.get("effort"),
                 **({"size_effort": raised} if raised else {}),
-                **({"reads_source": True} if specialist.get("reads_source") else {}),
+                **({"reads_source": specialist["reads_source"]} if specialist.get("reads_source") else {}),
                 # Only a specialist whose manifest names its texts; every other role is given the default ones.
                 **({"inputs": specialist["inputs"]} if "inputs" in specialist else {}),
             }
@@ -1953,9 +1987,11 @@ def _write_role(
     source_commands: Callable[[str], SourceCommands] | None = None,
     guidance: Sequence[Guidance] = (),
     retries: int = 0,
+    source_reads: Sequence[str] = (),
 ) -> None:
     """A role's result and prompt paths and its disposition IDs, then its inputs and prompt, in that order, and the
-    prompt of each of its `retries`, the same prompt naming a result file of its own."""
+    prompt of each of its `retries`, the same prompt naming a result file of its own. `source_reads` is where the
+    snapshot holds each of the role's files, for `render_prompt`."""
     identity = role["id"]
     role["result_file"] = str(work / f"{identity}.result.json")
     role["prompt_file"] = str(work / f"{identity}.prompt.md")
@@ -1999,6 +2035,7 @@ def _write_role(
                 links={path: link for path, link in links.items() if path in role["files"]},
                 source_commands=source_commands(identity) if source_commands else None,
                 guidance=guidance,
+                source_reads=source_reads,
             ),
         )
     given = specialist_inputs(role)
@@ -2210,6 +2247,7 @@ def build_plan(
             source_commands=source_commands,
             guidance=guidance[role["id"]],
             retries=retries,
+            source_reads=held_sources(snapshot, role["files"]) if role.get("reads_source") == READS_EACH_FILE else (),
         )
     plan = {
         "schema_version": PLAN_SCHEMA_VERSION,

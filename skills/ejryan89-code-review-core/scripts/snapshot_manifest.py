@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+from agent_configuration import HELD_TEXT_FOLDER
 from review_io import CONTENT_ERRORS, parse_json
 from typed_fields import FieldError, FieldReader
 
@@ -38,6 +40,9 @@ SNAPSHOT_EXTRACTED = "extracted"
 # path it holds it at, which names no agent folder: the held path is what `source_hashes` or `fetchable` lists.
 SNAPSHOT_HELD = "held"
 SNAPSHOT_OPTIONAL_FIELDS = frozenset({SNAPSHOT_FETCHABLE, SNAPSHOT_EXTRACTED, SNAPSHOT_HELD})
+# The formats whose text is held in HELD_TEXT_FOLDER, at the document's path with this suffix added, rather than at
+# the document's own path.
+HELD_BESIDE = {"pdf": ".txt"}
 # The exclusion reason of a path the configuration's `snapshot_exclude` leaves out, the one reason the trusted
 # configuration sets rather than what a pull request changes.
 CONFIGURED_EXCLUSION = "configured"
@@ -114,3 +119,44 @@ def configured_exclusions(root: Path) -> frozenset[str]:
     metadata, _ = _read_snapshot_metadata(root)
     _, excluded, _ = _snapshot_maps(metadata)
     return frozenset(path for path, reason in excluded.items() if reason == CONFIGURED_EXCLUSION)
+
+
+def held_path(relative: str, form: str) -> str:
+    """Where the snapshot holds the extracted text of the document at `relative` in format `form`: its own path, or
+    a path in HELD_TEXT_FOLDER for a format held beside it."""
+    suffix = HELD_BESIDE.get(form)
+    return relative if suffix is None else f"{HELD_TEXT_FOLDER}/{relative}{suffix}"
+
+
+def held_sources(metadata: dict[str, Any], files: Sequence[str]) -> list[str]:
+    """Where the snapshot whose manifest is `metadata` holds each of `files`, repository paths, in their order and
+    spelled as the manifest spells them: a code file kept in an agent-configuration folder at its held path, a document
+    held as extracted text where its text is held, which is a path in HELD_TEXT_FOLDER for a PDF, and any other file
+    at its own path. A file it holds at none of them, as one the pull request deletes, one left out for its size, its
+    kind, or its name, or one the configuration's `snapshot_exclude` leaves out, is left out, since no reviewer can read
+    it there. A path a lazy snapshot can fetch counts as held, as `snapshot_paths` counts it. The manifest's maps are
+    read as `snapshot_paths` reads them, so one of the wrong kind raises RuntimeContractError."""
+    hashes, _, fetchable = _snapshot_maps(metadata)
+    held = READ.json_object(metadata.get(SNAPSHOT_HELD, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_HELD}")
+    extracted = READ.json_object(
+        metadata.get(SNAPSHOT_EXTRACTED, {}), f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_EXTRACTED}"
+    )
+    places = [_held_place(path, held, extracted) for path in files]
+    return [place for place in places if place in hashes or place in fetchable]
+
+
+def _held_place(path: str, held: dict[str, Any], extracted: dict[str, Any]) -> str:
+    """Where a snapshot whose `held` and `extracted` maps these are would hold the file at `path`, whether or not it
+    holds it: a code file kept in an agent-configuration folder at its held path, a document held as extracted text
+    where its text is held, and any other file at its own path."""
+    if path in held:
+        return str(held[path])
+    if path in extracted:
+        return held_path(path, READ.string(extracted[path], f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_EXTRACTED}.{path}"))
+    return path
+
+
+def snapshot_sources(root: Path, files: Sequence[str]) -> list[str]:
+    """`held_sources` of the snapshot at `root`, its manifest read as `snapshot_paths` reads it."""
+    metadata, _ = _read_snapshot_metadata(root)
+    return held_sources(metadata, files)

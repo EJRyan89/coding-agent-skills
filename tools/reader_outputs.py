@@ -88,11 +88,17 @@ class OutputError(RuntimeError):
 class Recorded:
     """One reader: its name as module.function, the grid of forms this module builds for it, and its output on one
     form's text as the record's lines. The output catches the refusals the reader's contract names and records them;
-    anything else it raises is a FAILED line, never an output."""
+    anything else it raises is a FAILED line, never an output.
+
+    `sources` are the repository files whose code decides what the reader returns, each from the top of the
+    repository: first the file that defines it, then each module it imports whose names its reading reaches, declared
+    here by hand. This repository's reviewer routes a change to any of them to a role held to reading each changed one,
+    so a port into a new module adds that module here; a test holds the list to the reader's imports."""
 
     name: str
     grid: Callable[[], dict[str, str]]
     output: Callable[[str], list[str]]
+    sources: tuple[str, ...] = ()
 
 
 def as_json(value: object) -> str:
@@ -329,11 +335,42 @@ def claude_imports_output(text: str) -> list[str]:
     return claude_imports_lines(audit_ai_config.read_claude_imports(text)) or ["no imports"]
 
 
+AUDIT_AI_CONFIG_SCRIPTS = "skills/audit-ai-config/scripts/"
+SKILL_CORE_SCRIPTS = "skills/ejryan89-skill-core/scripts/"
 RECORDED: tuple[Recorded, ...] = (
-    Recorded("audit_ai_config.read_claude_imports", claude_imports_grid, claude_imports_output),
-    Recorded("catalogue_tests.refusal", catalogue_grid, catalogue_output),
-    Recorded("frontmatter.parse", frontmatter_grid, frontmatter_output),
-    Recorded("python_reader.parse", python_grid, python_output),
+    Recorded(
+        "audit_ai_config.read_claude_imports",
+        claude_imports_grid,
+        claude_imports_output,
+        (
+            f"{AUDIT_AI_CONFIG_SCRIPTS}audit_ai_config.py",
+            f"{AUDIT_AI_CONFIG_SCRIPTS}marked_block.py",
+            f"{SKILL_CORE_SCRIPTS}hidden_comments.py",
+            f"{SKILL_CORE_SCRIPTS}markdown_sections.py",
+        ),
+    ),
+    Recorded(
+        "catalogue_tests.refusal",
+        catalogue_grid,
+        catalogue_output,
+        (f"{SKILL_CORE_SCRIPTS}catalogue_tests.py", f"{SKILL_CORE_SCRIPTS}python_names.py"),
+    ),
+    Recorded(
+        "frontmatter.parse",
+        frontmatter_grid,
+        frontmatter_output,
+        (
+            f"{SKILL_CORE_SCRIPTS}frontmatter.py",
+            f"{SKILL_CORE_SCRIPTS}json_reader.py",
+            f"{SKILL_CORE_SCRIPTS}text_lines.py",
+        ),
+    ),
+    Recorded(
+        "python_reader.parse",
+        python_grid,
+        python_output,
+        (f"{SKILL_CORE_SCRIPTS}python_reader.py", f"{SKILL_CORE_SCRIPTS}nesting_depth.py"),
+    ),
 )
 
 

@@ -81,6 +81,7 @@ from snapshot_manifest import (
     _read_snapshot_metadata,
     _snapshot_maps,
 )
+from snapshot_manifest import HELD_BESIDE as HELD_BESIDE
 from snapshot_manifest import READ as READ
 from snapshot_manifest import SNAPSHOT_EXTRACTED as SNAPSHOT_EXTRACTED
 from snapshot_manifest import SNAPSHOT_FETCHABLE as SNAPSHOT_FETCHABLE
@@ -88,6 +89,7 @@ from snapshot_manifest import SNAPSHOT_HELD as SNAPSHOT_HELD
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST as SOURCE_SNAPSHOT_MANIFEST
 from snapshot_manifest import RuntimeContractError as RuntimeContractError
 from snapshot_manifest import RuntimeContractFieldError as RuntimeContractFieldError
+from snapshot_manifest import held_path as held_path
 from text_lines import LINE_BREAK
 from typed_fields import FieldReader
 
@@ -103,9 +105,6 @@ DUPLICATION_ALLOWED = {
 ADAPTER_PROTOCOL_VERSION = 1
 # The record of what prepare wrote under a reviewer root, which lists every other file there.
 MATERIALIZATION_FILE = "materialization.json"
-# The formats whose text is held in HELD_TEXT_FOLDER, at the document's path with this suffix added, rather than at
-# the document's own path.
-HELD_BESIDE = {"pdf": ".txt"}
 MAX_SOURCE_SNAPSHOT_FILES = 50_000
 MAX_SOURCE_SNAPSHOT_BYTES = 256 * 1024 * 1024
 MAX_SOURCE_FILE_BYTES = 1024 * 1024
@@ -217,8 +216,11 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # reviewer then starts at the higher of it and the effort it would have started at without it.
 # `reads_source`, when true, holds the specialist to a source read: its profile cannot conclude from the diff alone,
 # so where the reviewer guard counts reads, check and finalize refuse a result whose attempt read no file of the source
-# snapshot, and its prompt says so. It is the adapter's decision, so a role whose reads are conditional leaves it out.
+# snapshot, and its prompt says so. READS_EACH_FILE holds it to reading each file it reviews that the snapshot holds,
+# which suits a narrowly routed specialist. It is the adapter's decision, so a role whose reads are conditional leaves
+# it out.
 OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs", "size_effort", "reads_source"}
+READS_EACH_FILE = "files"
 SIZE_EFFORT_THRESHOLDS = ("added_lines", "new_file_lines")
 MAX_SIZE_THRESHOLD = 1_000_000
 PULL_REQUEST_INPUTS = ("description", "comments", "closing-issues")
@@ -527,6 +529,14 @@ def title_type(title: str) -> str | None:
     return kind if rest.startswith(": ") else None
 
 
+def _reads_source(value: object, path: str) -> bool | str:
+    """A specialist's `reads_source`: true, READS_EACH_FILE, or false for null or absent. Any other value is refused,
+    as `true` never passes for `1`, so a manifest a later release writes with a hold this one does not know is never
+    taken for a weaker one."""
+    read = READ.optional(READ.one_of, value, path, (True, False, READS_EACH_FILE))
+    return read if read is not None else False
+
+
 def _pull_request_inputs(specialist: dict[str, Any], path: str, *, shares: bool) -> dict[str, Any]:
     """A specialist's `title_types` and `inputs`, each left out when the manifest leaves it out or null; each in its
     catalogue's order.
@@ -616,7 +626,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
         model = READ.optional(READ.one_of, specialist.get("model"), f"{path}.model", REVIEWER_MODELS)
         effort = READ.optional(READ.one_of, specialist.get("effort"), f"{path}.effort", REVIEWER_EFFORTS)
         shares = READ.optional(READ.boolean, specialist.get("shares_files"), f"{path}.shares_files")
-        reads_source = READ.optional(READ.boolean, specialist.get("reads_source"), f"{path}.reads_source")
+        reads_source = _reads_source(specialist.get("reads_source"), f"{path}.reads_source")
         identity = READ.string(specialist["id"], f"{path}.id")
         if not SLUG.fullmatch(identity) or identity in seen | {GENERIC_SPECIALIST}:
             raise RuntimeContractError(f"{path}.id is invalid or duplicated")
@@ -637,7 +647,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
                 **({"model": model} if model is not None else {}),
                 **({"effort": effort} if effort is not None else {}),
                 **({"shares_files": True} if shares else {}),
-                **({"reads_source": True} if reads_source else {}),
+                **({"reads_source": reads_source} if reads_source else {}),
                 **_pull_request_inputs(specialist, path, shares=bool(shares)),
                 **_size_effort(specialist.get("size_effort"), f"{path}.size_effort", effort),
             }
@@ -1831,13 +1841,6 @@ def _entry_exclusion(
     if size > limit:
         return relative, "file-size-limit"
     return relative, None
-
-
-def held_path(relative: str, form: str) -> str:
-    """Where the snapshot holds the extracted text of the document at `relative` in format `form`: its own path, or
-    a path in HELD_TEXT_FOLDER for a format held beside it."""
-    suffix = HELD_BESIDE.get(form)
-    return relative if suffix is None else f"{HELD_TEXT_FOLDER}/{relative}{suffix}"
 
 
 def _is_manifest_path(relative: str) -> bool:

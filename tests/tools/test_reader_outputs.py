@@ -3,9 +3,13 @@ a reader change moves."""
 
 from __future__ import annotations
 
+import ast
 import contextlib
+import importlib.util
+import inspect
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -344,3 +348,135 @@ class ProjectionTest(unittest.TestCase):
                     self.assertRegex(form, r"\A[ -~]+\Z")
                     self.assertNotIn(" | ", form)
                     self.assertIsNone(reader_outputs.REPRODUCTION_NAME.fullmatch(form))
+
+
+# Literal: the files each recorded reader declares, which this repository's reviewer routes to its reader-change role.
+SOURCES = {
+    "audit_ai_config.read_claude_imports": (
+        "skills/audit-ai-config/scripts/audit_ai_config.py",
+        "skills/audit-ai-config/scripts/marked_block.py",
+        "skills/ejryan89-skill-core/scripts/hidden_comments.py",
+        "skills/ejryan89-skill-core/scripts/markdown_sections.py",
+    ),
+    "catalogue_tests.refusal": (
+        "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
+        "skills/ejryan89-skill-core/scripts/python_names.py",
+    ),
+    "frontmatter.parse": (
+        "skills/ejryan89-skill-core/scripts/frontmatter.py",
+        "skills/ejryan89-skill-core/scripts/json_reader.py",
+        "skills/ejryan89-skill-core/scripts/text_lines.py",
+    ),
+    "python_reader.parse": (
+        "skills/ejryan89-skill-core/scripts/python_reader.py",
+        "skills/ejryan89-skill-core/scripts/nesting_depth.py",
+    ),
+}
+REPOSITORY = Path(__file__).resolve().parents[2]
+REVIEWER_MANIFEST = REPOSITORY / ".claude" / "skills" / "review-repository" / "references" / "specialists.json"
+
+
+def _module_definitions(tree: ast.Module) -> tuple[dict[str, ast.AST], dict[str, str]]:
+    """A module's top-level definitions by the names they bind (functions, classes, and assignments), and the module
+    each name it imports by an absolute import comes from."""
+    definitions: dict[str, ast.AST] = {}
+    imported: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            definitions[node.name] = node
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                definitions.update({name.id: node for name in ast.walk(target) if isinstance(name, ast.Name)})
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            imported.update({alias.asname or alias.name: node.module for alias in node.names})
+        elif isinstance(node, ast.Import):
+            imported.update({(alias.asname or alias.name).partition(".")[0]: alias.name for alias in node.names})
+    return definitions, imported
+
+
+def reached_modules(text: str, function: str) -> set[str]:
+    """Each module whose names the function `function` of the module whose source is `text` reaches, directly or
+    through the module's own definitions it reaches: a name it uses, or the base of an attribute it reads. A local
+    that shadows a module-level name counts as that name, so the reach errs toward more modules, never fewer."""
+    definitions, imported = _module_definitions(ast.parse(text))
+    seen: set[str] = set()
+    pending = [function]
+    modules: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for node in ast.walk(definitions[name]):
+            used = node.id if isinstance(node, ast.Name) else None
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                used = node.value.id
+            if used in definitions:
+                pending.append(used)
+            if used in imported:
+                modules.add(imported[used].partition(".")[0])
+    return modules
+
+
+def repository_files(modules: set[str]) -> set[str]:
+    """Each of `modules` that is a file of this repository, as that file from the top of the repository."""
+    files: set[str] = set()
+    for name in modules:
+        spec = importlib.util.find_spec(name)
+        origin = Path(spec.origin).resolve() if spec and spec.has_location and spec.origin else None
+        if origin is not None and origin.is_relative_to(REPOSITORY):
+            files.add(origin.relative_to(REPOSITORY).as_posix())
+    return files
+
+
+class SourcesTest(unittest.TestCase):
+    """The files a recorded reader declares as its sources, which this repository's reviewer routes to a role held to
+    reading each."""
+
+    def test_each_recorded_reader_declares_its_sources(self) -> None:
+        self.assertEqual(SOURCES, {recorded.name: recorded.sources for recorded in reader_outputs.RECORDED})
+
+    def test_a_reader_s_sources_are_its_own_file_then_each_repository_module_its_reading_reaches(self) -> None:
+        for recorded in reader_outputs.RECORDED:
+            with self.subTest(reader=recorded.name):
+                module_name, _, function_name = recorded.name.rpartition(".")
+                function = getattr(sys.modules[module_name], function_name)
+                own = Path(inspect.getsourcefile(function) or "").resolve().relative_to(REPOSITORY).as_posix()
+                self.assertEqual(own, recorded.sources[0], "the file defining the reader comes first")
+                reached = reached_modules((REPOSITORY / own).read_text(encoding="utf-8"), function_name)
+                self.assertEqual(sorted(repository_files(reached)), sorted(recorded.sources[1:]))
+
+    def test_the_reach_follows_the_module_s_own_definitions_to_each_module_whose_names_they_use(self) -> None:
+        text = (
+            "import json_reader\n"
+            "from text_lines import split_lines as lines\n"
+            "from frontmatter import parse\n"
+            "PATTERN = json_reader.LIMIT\n"
+            "def helper(text):\n"
+            "    return lines(text)\n"
+            "def unused():\n"
+            "    return parse('')\n"
+            "def read(text):\n"
+            "    return [helper(text), PATTERN]\n"
+        )
+        self.assertEqual({"json_reader", "text_lines"}, reached_modules(text, "read"))
+        self.assertEqual({"frontmatter"}, reached_modules(text, "unused"))
+        self.assertEqual(set(), reached_modules("import text_lines\ndef read(text):\n    return text\n", "read"))
+
+    def test_the_reader_change_route_includes_exactly_the_files_the_recorded_readers_declare(self) -> None:
+        manifest = json.loads(REVIEWER_MANIFEST.read_text(encoding="utf-8"))
+        (specialist,) = [item for item in manifest["specialists"] if item["id"] == "reader-change"]
+        sources = {path for recorded in reader_outputs.RECORDED for path in recorded.sources}
+        patterns = [re.compile(pattern) for pattern in specialist["include"]]
+        self.assertEqual(set(), {path for path in sources if not any(p.search(path) for p in patterns)})
+        self.assertEqual(
+            [],
+            [p.pattern for p in patterns if not any(p.search(path) for path in sources)],
+            "each pattern routes a declared source",
+        )
+        tracked = [path.relative_to(REPOSITORY).as_posix() for path in REPOSITORY.glob("skills/*/scripts/*.py")]
+        self.assertEqual(
+            sorted(sources),
+            sorted(path for path in tracked if any(p.search(path) for p in patterns)),
+            "it routes no other script",
+        )
