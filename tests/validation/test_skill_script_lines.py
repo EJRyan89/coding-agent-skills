@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import skill_scripts
 from skill_scripts import gh_filter_problems, script_contract_problems
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from validation_support import write_fixture_tree
 
 
@@ -80,10 +81,13 @@ def test_a_text_naming_the_temporary_directory_is_noted_on_each_line_counting_lf
 
 
 def test_a_text_naming_the_temporary_directory_eight_times_as_long_is_noted_in_about_eight_times_the_time() -> None:
-    # A linear reading takes about eight times as long. Counting each place's line from the text's start is
-    # quadratic; the bound, about 23, sits between.
+    # Counting each place's line from the text's start is quadratic: by `str.count` in C, which the probe sees at five
+    # characters read for each of the text's here, and the numbering before it read the line starts once at 503 and
+    # 4,003; by a walk of the line starts in Python, whose steps grew 63.2 times for eight times the text, against 8.0
+    # for this reading.
     def name(text: str) -> None:
         skill_scripts._TemporaryBash("").name(text, 1)
 
     line = f"echo {'x' * 40} $TMPDIR\n"
-    assert_time_in_proportion(name, line * 1000, line * 8000, 8**1.5)
+    assert_steps_in_proportion(name, line * 1000, line * 8000, 8, derived_bound(7.959, 63.167))
+    assert_reads_per_character(name, line * 8000, 10, [skill_scripts], LINE_HELPERS)

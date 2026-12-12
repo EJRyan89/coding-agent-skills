@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -36,6 +35,7 @@ from review_runtime import (
     write_adapter_request,
 )
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
+from test_steps_in_proportion import reading_steps
 
 DIFF = (
     "diff --git a/db/Procs.sql b/db/Procs.sql\r\n"
@@ -621,47 +621,6 @@ class ManifestTests(unittest.TestCase):
 
 # The calls a title's reading may make: each reads the title, or a part of it, once at most.
 ONE_PASS_CALLS = (len, str.lstrip, str.startswith, str.find, str.removeprefix)
-# sys.monitoring's tool ids, of which a counter takes the first no other tool, such as coverage.py, holds.
-MONITORING_TOOLS = range(6)
-
-
-def free_monitoring_tool() -> int:
-    """The first of sys.monitoring's tool ids no tool holds."""
-    return next(each for each in MONITORING_TOOLS if sys.monitoring.get_tool(each) is None)
-
-
-def reading_steps(read: Callable[[str], object], title: str) -> tuple[int, list[object]]:
-    """The bytecode instructions `read`'s own code runs on `title`, and each callable it calls, in order: counted by
-    sys.monitoring, never timed, so neither a runner's speed nor its load changes them.
-
-    Within a step, the work an instruction does in C is not counted: a slice, an `in`, or a string's repetition by a
-    number read from the title. So the count proves a reading takes one pass only together with the calls it makes."""
-    monitoring = sys.monitoring
-    events = monitoring.events
-    code = cast(types.FunctionType, read).__code__
-    tool = free_monitoring_tool()
-    instructions = 0
-    calls: list[object] = []
-
-    def instruction(code: types.CodeType, offset: int) -> None:
-        nonlocal instructions
-        instructions += 1
-
-    def call(code: types.CodeType, offset: int, called: object, first: object) -> None:
-        calls.append(called)
-
-    monitoring.use_tool_id(tool, "reading steps")
-    try:
-        monitoring.register_callback(tool, events.INSTRUCTION, instruction)
-        monitoring.register_callback(tool, events.CALL, call)
-        monitoring.set_local_events(tool, code, events.INSTRUCTION | events.CALL)
-        read(title)
-    finally:
-        monitoring.set_local_events(tool, code, events.NO_EVENTS)
-        monitoring.register_callback(tool, events.INSTRUCTION, None)
-        monitoring.register_callback(tool, events.CALL, None)
-        monitoring.free_tool_id(tool)
-    return instructions, calls
 
 
 def scanned_by_hand(title: str) -> None:
@@ -674,16 +633,6 @@ def searched_by_a_pattern(title: str) -> None:
     """A reading by a pattern searched for at each position in turn, which on a title of `(` with no `)` scans the rest
     of the title from each: quadratic, yet one call."""
     re.search(r"\(+\)", title)
-
-
-def measured(title: str) -> int:
-    """A reading that calls one function."""
-    return len(title)
-
-
-def raising(title: str) -> None:
-    """A reading that raises."""
-    raise ValueError(title)
 
 
 class TitleTypeTests(unittest.TestCase):
@@ -746,32 +695,6 @@ class TitleTypeTests(unittest.TestCase):
         ):
             with self.subTest(read.__name__), self.assertRaisesRegex(self.failureException, refusal):
                 self.assert_read_in_one_pass(read, "fix(" + "(" * 96, "fix(" + "(" * 796)
-
-    def test_a_reading_s_steps_leave_the_monitoring_tool_free_with_nothing_registered_after_it_ends_or_raises(
-        self,
-    ) -> None:
-        monitoring = sys.monitoring
-        events = monitoring.events
-        for read in (measured, raising):
-            with self.subTest(read.__name__):
-                tool = free_monitoring_tool()
-                if read is raising:
-                    with self.assertRaisesRegex(ValueError, "fix"):
-                        reading_steps(read, "fix")
-                else:
-                    steps, calls = reading_steps(read, "fix")
-                    self.assertGreater(steps, 0)
-                    self.assertEqual([len], calls)
-                self.assertIsNone(monitoring.get_tool(tool))
-                monitoring.use_tool_id(tool, "checking reading steps")
-                try:
-                    self.assertEqual(
-                        events.NO_EVENTS, monitoring.get_local_events(tool, cast(types.FunctionType, read).__code__)
-                    )
-                    self.assertIsNone(monitoring.register_callback(tool, events.INSTRUCTION, None))
-                    self.assertIsNone(monitoring.register_callback(tool, events.CALL, None))
-                finally:
-                    monitoring.free_tool_id(tool)
 
 
 class DiffAndRoutingTests(unittest.TestCase):

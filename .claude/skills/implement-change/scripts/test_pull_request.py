@@ -21,15 +21,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 # The git fixture template and the folder removal the repository-skill and tools suites share.
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / "tools"))
 
+import hidden_comments
+import markdown_sections
 import pull_request
+import text_lines
 import whole_number
 from fixture_template import FixtureTemplate, remove_tree, repository_shape
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from github_client import CommandResult, GitHubClient
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from type_check_roots import every_job_reasons, file_type_check_jobs, imported_folders, strict_type_check_areas
 
 REPOSITORY = Path(__file__).resolve().parents[4]
+# The modules whose patterns and text the probe reads a body's checks through.
+PROBED = [pull_request, hidden_comments, markdown_sections, text_lines]
 GIT_CONFIG: Mapping[str, str] = MappingProxyType({"init.defaultBranch": "main"})
 TEMPLATE = (
     "<!-- Name each issue in a Closes #N line of its own. -->\n"
@@ -160,9 +166,13 @@ class CommentBlankingTests(unittest.TestCase):
         self.assertEqual(["CLOSES_LINE 15 Closes #5 too"], pull_request.body_problems(body, TEMPLATE))
 
     def test_a_body_eight_times_as_long_is_blanked_in_about_eight_times_the_time(self) -> None:
-        # A linear reading takes about eight times as long and a quadratic one about 64 times; the bound sits halfway.
+        # Finding each comment's line by a walk of the line starts from the first is quadratic: its steps grew 34.7
+        # times for eight times the body, against 8.0 for this reading, which reads about 57 characters for each of
+        # the body's.
         unit = "Text `<!--` x <!-- c --> y\n- `-->`\n"
-        assert_time_in_proportion(pull_request.blank_comments, unit * 100, unit * 800, 8**1.5)
+        read = pull_request.blank_comments
+        assert_steps_in_proportion(read, unit * 100, unit * 800, 8, derived_bound(7.970, 34.719))
+        assert_reads_per_character(read, unit * 800, 115, PROBED, LINE_HELPERS)
 
     def test_a_heading_a_hidden_comment_holds_is_not_read(self) -> None:
         self.assertEqual(["## A", "## C"], pull_request.headings("## A\n<!-- ## B -->\n## C\n"))
@@ -221,11 +231,14 @@ class BodyCheckTests(unittest.TestCase):
                 )
 
     def test_a_body_of_template_comments_eight_times_as_long_is_checked_in_about_eight_times_the_time(self) -> None:
-        # A linear check takes about eight times as long. Numbering each comment's line from the body's start is
-        # quadratic, and beside the check's linear work took about 38 times as long; the bound, about 23, sits between.
+        # Numbering each comment's line from the body's start is quadratic: by a search of the line breaks from the
+        # start in C, which the probe sees, the check before it numbered over the line starts reading 497 characters for
+        # each of the body's at the smaller size and 3,296 at the larger, against about 99 for this check; by a walk of
+        # the line starts in Python, whose steps grew 32.3 times for eight times the body, against 7.9 for this check.
         unit = "<!-- The problem, in a paragraph. -->\n"
         check = partial(pull_request.body_problems, template=TEMPLATE)
-        assert_time_in_proportion(check, unit * 800, unit * 6400, 8**1.5)
+        assert_steps_in_proportion(check, unit * 800, unit * 6400, 8, derived_bound(7.886, 32.337))
+        assert_reads_per_character(check, unit * 6400, 200, PROBED, LINE_HELPERS)
 
     def test_a_template_comment_holding_a_lone_cr_keeps_the_body_s_lines(self) -> None:
         template = "<!-- one\rtwo -->\nCloses #\n## Changes\n"
