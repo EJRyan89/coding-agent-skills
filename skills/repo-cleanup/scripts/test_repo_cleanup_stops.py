@@ -311,13 +311,10 @@ class StopAndRefusalTests(SweepFixture):
                 code, lines = self.sweep(rc.Services(git=GitClient(git_runner), gh=self.github))
                 self.assertEqual(1, code, lines)
                 path = clone.as_posix()
-                # The sweep reports repositories in the order of their names, folded for case.
+                # The sweep reports repositories in the order of their folder names, folded for case.
+                printed = {"my repo": [f"{self.repos.as_posix()}/my repo", "quiet"], name: [single_line(path), "error"]}
                 self.assertEqual(
-                    sorted(
-                        [[f"{self.repos.as_posix()}/my repo", "quiet"], [single_line(path), "error"]],
-                        key=lambda fact: Path(fact[0]).name.casefold(),
-                    ),
-                    facts(lines, "REPO"),
+                    [printed[folder] for folder in sorted(printed, key=str.casefold)], facts(lines, "REPO")
                 )
                 self.assertEqual(
                     [
