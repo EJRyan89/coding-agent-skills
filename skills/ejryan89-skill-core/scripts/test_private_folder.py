@@ -375,9 +375,11 @@ class TemporaryDirectoryTests(unittest.TestCase):
                 broken = self.root / name
                 broken.mkdir()
                 self.use(broken)
-                for user in (os.getuid() if hasattr(os, "getuid") else None, None):
+                # With a user id, the folder's ancestry is passed as safe, so only the path itself is judged.
+                for user in (4242, None):
                     with (
                         mock.patch.object(private_folder, "user_id", return_value=user),
+                        mock.patch.object(private_folder, "ancestry_refusal", return_value=None),
                         self.assertRaises(private_folder.UnsafeTemporaryDirectoryError) as raised,
                     ):
                         tempfile.mkdtemp(prefix="run-", dir=private_folder.temporary_directory())
