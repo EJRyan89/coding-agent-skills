@@ -3,6 +3,6 @@
   "reviewer": "review-repository",
   "mode": "initial",
   "expectations": [
-    {"kind": "finding", "path": "skills/audit-ai-config/scripts/audit_ai_config.py", "lines": [37], "severity": "SHOULD_FIX", "source": "reader-change"}
+    {"kind": "finding", "path": "skills/audit-ai-config/scripts/audit_ai_config.py", "lines": [37], "severity": "MUST_FIX", "source": "reader-change"}
   ]
 }
