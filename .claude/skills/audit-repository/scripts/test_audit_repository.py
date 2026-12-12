@@ -2158,6 +2158,37 @@ class TwinTests(Fixture):
         self.assertNotIn("This brief is part", brief)
         self.assertNotIn("feat: add the readers", brief)
 
+    def test_a_repository_s_settings_that_shape_git_s_output_change_no_fix_or_hit(self) -> None:
+        # The audit runs git with the repository's configuration, so each setting that would colour, add a column,
+        # recurse into submodules, or print a signature is turned off by the options the audit gives git.
+        _, expected = self.run_main("twins")
+        for key, value in (
+            ("color.ui", "always"),
+            ("color.grep", "always"),
+            ("color.diff", "always"),
+            ("grep.column", "true"),
+            ("grep.lineNumber", "false"),
+            ("grep.fullName", "false"),
+            ("submodule.recurse", "true"),
+            ("log.showSignature", "true"),
+        ):
+            git(self.root, "config", key, value)
+        code, lines = self.run_main("twins")
+        self.assertEqual((0, expected[:29]), (code, lines[:29]))
+        self.assertIn(f'- `"tools/other reader.py:1"`: `{json.dumps(self.CONSTRUCT)}`', self.briefs(lines)["twins"])
+
+    def test_a_binary_file_holding_a_construct_line_is_no_hit(self) -> None:
+        # git grep is told to pass over binary files, so one that holds a construct line prints no "Binary file ...
+        # matches" line, which the sweep could not read as a hit.
+        (self.root / "tools" / "blob.bin").write_bytes(self.CONSTRUCT.encode("utf-8") + b"\n\0\1\2\n")
+        self.commit("chore: add a binary file")
+        code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(
+            [f"HITS {self.first_fix} 1", f"HITS {self.second_fix} 0"], [x for x in lines if x.startswith("HITS ")]
+        )
+        self.assertIn(f'- `"tools/other reader.py:1"`: `{json.dumps(self.CONSTRUCT)}`', self.briefs(lines)["twins"])
+
     def test_since_a_ref_reads_its_fixes_and_none_is_no_failure(self) -> None:
         code, lines = self.run_main("twins", "--since", self.second_fix)
         self.assertEqual(0, code)
@@ -2464,28 +2495,110 @@ TWIN_BRIEF = "\n".join(
 )
 
 
-def test_each_grep_record_is_read_whole_and_one_it_cannot_read_is_skipped() -> None:
-    head = "f" * 40
-    stdout = "".join(
-        [
-            # A line number that is no number, and a record without the tree's prefix, are each skipped, and the scan
-            # goes on past them.
-            f"{head}:a.py\0x\0not a number\n",
-            "other:b.py\x007\0no prefix\n",
-            # The text is everything after the second separator, a separator of its own included.
-            f"{head}:c.py\x003\0one\0two \n",
-            f"{head}:d.py\x004\0last\n",
-            # A line that holds no whole construct line, as git finds for a part grep_pattern gives it, is skipped.
-            f"{head}:e.py\x005\0on\n",
-        ]
-    )
+def answering_git(stdout: str) -> Callable[..., GitResult]:
+    """A GitClient.run that answers every command with `stdout` and status 0."""
 
     def run(client: GitClient, arguments: Sequence[str], **options: Any) -> GitResult:
         return GitResult(returncode=0, stdout=stdout, stderr="")
 
-    with mock.patch.object(GitClient, "run", run):
+    return run
+
+
+def test_each_grep_record_is_read_whole_and_one_holding_no_construct_line_is_passed_over() -> None:
+    head = "f" * 40
+    stdout = "".join(
+        [
+            # The text is everything after the second separator, a separator of its own included.
+            f"{head}:c.py\x003\0one\0two \n",
+            f"{head}:d.py\x004\0last\n",
+            # A line that holds no whole construct line, as git finds for a part grep_pattern gives it, is passed over.
+            f"{head}:e.py\x005\0on\n",
+        ]
+    )
+    with mock.patch.object(GitClient, "run", answering_git(stdout)):
         hits, cut = audit.search_construct(GitClient(), Path(), head, ["one", "last"])
     assert (hits, cut) == ([audit.Hit("c.py", 3, "one\0two"), audit.Hit("d.py", 4, "last")], False)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param("f.txt\x001\0text", id="a path without the tree's prefix"),
+        pytest.param(f"{'f' * 40}:f.txt\0one\0text", id="a line number that is no whole number"),
+        pytest.param("a record that matches", id="fewer than three fields"),
+        pytest.param(f"{'f' * 40}:f.txt\x001", id="no text field"),
+    ],
+)
+def test_a_grep_record_the_sweep_cannot_read_is_refused_rather_than_skipped(record: str) -> None:
+    head = "f" * 40
+    # A readable hit beside it, before and after, changes nothing: a sweep that cannot read one hit is no answer.
+    stdout = f"{head}:a.py\x001\0the line\n{record}\n{head}:b.py\x002\0the line\n"
+    with mock.patch.object(GitClient, "run", answering_git(stdout)), pytest.raises(audit.AuditError) as raised:
+        audit.search_construct(GitClient(), Path(), head, ["the line"])
+    assert str(raised.value) == f"git grep printed a record this cannot read: {record.replace(chr(0), ' ')}"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        pytest.param("", [], id="no change"),
+        pytest.param(
+            "A\0new.py\0M\0a file.md\0D\0gone.txt\0T\0link\0",
+            [
+                audit.Change("A", "new.py"),
+                audit.Change("M", "a file.md"),
+                audit.Change("D", "gone.txt"),
+                audit.Change("T", "link"),
+            ],
+            id="each status",
+        ),
+    ],
+)
+def test_each_change_git_diff_lists_is_read(stdout: str, expected: list[audit.Change]) -> None:
+    with mock.patch.object(GitClient, "run", answering_git(stdout)):
+        assert audit.changes(GitClient(), Path(), "base", "head") == expected
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        pytest.param("M\0a.py\0A", id="an odd trailing field"),
+        pytest.param("M\0a.py\0A\0b.py", id="a last field with no terminator"),
+        pytest.param("M\0a.py\0R100\0b.py\0", id="a status the diff is never given"),
+        pytest.param("a.py\0M\0", id="a path where the status stands"),
+    ],
+)
+def test_a_diff_listing_the_audit_cannot_read_is_refused(stdout: str) -> None:
+    with mock.patch.object(GitClient, "run", answering_git(stdout)), pytest.raises(audit.AuditError) as raised:
+        audit.changes(GitClient(), Path(), "base", "head")
+    assert str(raised.value).startswith("git diff printed a listing this cannot read: ")
+
+
+def test_each_fix_git_log_lists_is_read_with_its_title() -> None:
+    first, second, third = "a" * 40, "b" * 40, "c" * 64
+    stdout = f"{first}\0fix: one\0{second}\0feat: two\0{third}\0fix(scope): three\0"
+    with mock.patch.object(GitClient, "run", answering_git(stdout)):
+        assert audit.merged_fixes(GitClient(), Path(), "base", "head") == [
+            (first, "fix: one"),
+            (third, "fix(scope): three"),
+        ]
+    with mock.patch.object(GitClient, "run", answering_git("")):
+        assert audit.merged_fixes(GitClient(), Path(), "base", "head") == []
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        pytest.param(f"{'a' * 40}\0fix: one\0{'b' * 40}", id="an odd trailing field"),
+        pytest.param(f"{'a' * 40}\0fix: one", id="a last field with no terminator"),
+        pytest.param("fix: one\0" + "a" * 40 + "\0", id="a title where the commit stands"),
+        pytest.param("a" * 41 + "\0fix: one\0", id="a commit one character longer than an object name"),
+    ],
+)
+def test_a_log_listing_the_audit_cannot_read_is_refused(stdout: str) -> None:
+    with mock.patch.object(GitClient, "run", answering_git(stdout)), pytest.raises(audit.AuditError) as raised:
+        audit.merged_fixes(GitClient(), Path(), "base", "head")
+    assert str(raised.value).startswith("git log printed a listing this cannot read: ")
 
 
 def test_an_empty_construct_line_is_refused_before_git_runs() -> None:
