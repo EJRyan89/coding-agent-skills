@@ -257,6 +257,33 @@ class LocalChecksTests(ClonedRepository):
             self.runs[0].command,
         )
 
+    def test_a_title_or_body_path_a_line_prints_as_it_is_inside_its_quotes_is_run(self) -> None:
+        # Two spaces, a trailing space, and an accented letter print as they are inside the quotes the RUN line gives.
+        files = self.temporary / "caf\u00e9  files"
+        files.mkdir()
+        title, body = files / "title.txt ", files / "body.md"
+        title.write_text("feat: x\n", encoding="utf-8")
+        body.write_text("Body\n", encoding="utf-8")
+        code, lines = self.run_script("--title-file", str(title), "--body-file", str(body))
+        self.assertEqual(0, code, lines)
+        words = f"--pr-title {shlex.quote(str(title))} --pr-body {shlex.quote(str(body))}"
+        self.assertIn(f"RUN pre-push {PRE_PUSH_COMMAND} {words}", lines)
+        self.assertEqual(["--pr-title", str(title), "--pr-body", str(body)], self.runs[0].command[-4:])
+
+    def test_a_base_branch_a_line_cannot_print_as_it_is_is_a_failure_before_any_run(self) -> None:
+        # The RUN line's GITHUB_BASE_REF assignment, run as printed, would name another branch.
+        branch = "release/zero" + chr(0x200D) + "width"
+        git(self.root, "push", "--quiet", "origin", f"main:{branch}")
+        self.write("docs/guide.md", "# changed\n")
+        code, lines = self.run_script(base=f"origin/{branch}")
+        self.assertEqual(1, code)
+        self.assertEqual(
+            "FAILED the pre-push run's command holds a character a line shows only as a space or an escape, or ends in "
+            "whitespace a line drops, so its RUN line would name another file: release/zero" + chr(92) + "u200dwidth",
+            lines[-1],
+        )
+        self.assertEqual([], self.runs)
+
     def test_a_relative_title_or_body_is_read_from_the_caller_s_folder_not_the_top_of_the_repository(self) -> None:
         caller = self.temporary / "caller folder"
         caller.mkdir()
