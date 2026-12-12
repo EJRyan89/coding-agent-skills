@@ -1046,7 +1046,7 @@ class LedgerReportTests(unittest.TestCase):
         report = render_markdown(review, record_payload_hash="0" * 64, prior_records=[first, second])
         self.assertIn(" | 0 | 40s | 14 (50.8 KiB) | - |\n", report)
 
-    def test_a_reviewer_that_read_no_source_file_of_a_large_change_is_noted_whatever_it_searched(self) -> None:
+    def test_a_reviewer_that_read_no_source_file_is_noted_whatever_the_change_size_or_its_searches(self) -> None:
         first, second, third = review_fixture.commit_fixture(self.archive)
         review: Any = copy.deepcopy(third)
         review["review"]["patches"] = {
@@ -1068,8 +1068,38 @@ class LedgerReportTests(unittest.TestCase):
             "201-line change.\n\n---\n",
             report(),
         )
-        self.assertNotIn("No source read", report(201), "a change of exactly the threshold is not above it")
-        self.assertNotIn("No source read", report(None), "a report given no threshold notes nothing")
+        # A small change is no reason to skip reading, so the setting only words the note, never withholds it.
+        self.assertIn(
+            "> **No source read:** reviewers `generic`, `style` read no file of the source beyond the diff of this "
+            "small 201-line change.\n\n---\n",
+            report(201),
+            "a change of exactly the setting is not above it, so it is small",
+        )
+        self.assertIn(
+            "> **No source read:** reviewers `generic`, `style` read no file of the source beyond the diff of this "
+            "201-line change.\n\n---\n",
+            report(None),
+            "a report given no setting notes the change without calling it small",
+        )
+        review["review"]["patches"] = {"src/file.cs": {"sha256": "a" * 64, "lines": 69}}
+        self.assertIn(
+            "> **No source read:** reviewers `generic`, `style` read no file of the source beyond the diff of this "
+            "small 69-line change.\n\n---\n",
+            report(),
+        )
+        # A binary, rename, or mode change adds or removes no line, so it is noted as such, whatever the setting.
+        review["review"]["patches"] = {"assets/logo.png": {"sha256": "a" * 64, "lines": 0}}
+        for threshold in (200, None):
+            with self.subTest(threshold=threshold):
+                self.assertIn(
+                    "> **No source read:** reviewers `generic`, `style` read no file of the source beyond the diff of "
+                    "this change, which adds or removes no line.\n\n---\n",
+                    report(threshold),
+                )
+        review["review"]["patches"] = {
+            "src/file.cs": {"sha256": "a" * 64, "lines": 150},
+            "src/other.cs": {"sha256": "b" * 64, "lines": 51},
+        }
         # A search shows matching lines, not a file read, so a reviewer that only searched is named, with its searches.
         for searches, named in ((1, "`style` (1 search)"), (3, "`style` (3 searches)")):
             with self.subTest(searches=searches):
@@ -1107,14 +1137,16 @@ class LedgerReportTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 generic.pop("searches", None)
                 generic.update(fields)
-                self.assertNotIn("No source read", report())
+                for threshold in (200, 1000, None):  # whatever the change's size
+                    self.assertNotIn("No source read", report(threshold))
                 generic.update({"dispositions_only": False, **unread})
         self.assertIn("No source read", report())
         reviewers = review["review"].pop("reviewers")
         self.assertNotIn("No source read", report(), "a record without reviewers names none")
         review["review"]["reviewers"] = reviewers
         del review["review"]["patches"]
-        self.assertNotIn("No source read", report(), "a record without patches does not know the change's size")
+        for threshold in (200, 1000, None):
+            self.assertNotIn("No source read", report(threshold), "a record without patches does not know its size")
 
     def test_the_reviewer_source_line_names_where_the_reviewer_came_from(self) -> None:
         first, second, third = review_fixture.commit_fixture(self.archive)

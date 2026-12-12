@@ -1344,13 +1344,15 @@ def _searches(reviewer: ReviewerRun) -> str:
 
 
 def _unread_source(review: Review, threshold: int | None) -> list[str]:
-    """The note naming each reviewer that read no file of the source snapshot, on a change of more than `threshold`
-    lines, each with its searches of it: a search shows matching lines, not a file read, so a reviewer that only
-    searched is named too, and one whose searches were not counted says so. A count of files read that was not
-    measured is unknown, so it gives no note; nor does a reviewer that only gave dispositions, which reviews nothing
-    new; nor a record without patches, whose size is not known."""
+    """The note naming each reviewer that read no file of the source snapshot, on a change of any size, each with its
+    searches of it: a search shows matching lines, not a file read, so a reviewer that only searched is named too, and
+    one whose searches were not counted says so. A small change is no reason to skip reading, so `threshold` only
+    words the note, calling a change of at most that many lines small; it never withholds it. A change that adds or
+    removes no line, as a binary, rename, or mode change does, is noted as such rather than as a 0-line change. A count
+    of files read that was not measured is unknown, so it gives no note; nor does a reviewer that only gave
+    dispositions, which reviews nothing new; nor a record without patches, whose size is not known."""
     patches = review.get("patches")
-    if threshold is None or patches is None:
+    if patches is None:
         return []
     changed = sum(patch["lines"] for patch in patches.values())
     unread = [
@@ -1358,11 +1360,15 @@ def _unread_source(review: Review, threshold: int | None) -> list[str]:
         for reviewer in review.get("reviewers", [])
         if not reviewer["dispositions_only"] and reviewer.get("files_read") == 0
     ]
-    if changed <= threshold or not unread:
+    if not unread:
         return []
+    if changed == 0:
+        change = "this change, which adds or removes no line"
+    else:
+        change = f"this {'small ' if threshold is not None and changed <= threshold else ''}{changed}-line change"
     return [
         f"> **No source read:** {'reviewer' if len(unread) == 1 else 'reviewers'} {', '.join(unread)} read no file of "
-        f"the source beyond the diff of this {changed}-line change.",
+        f"the source beyond the diff of {change}.",
         "",
     ]
 
@@ -2528,8 +2534,9 @@ def render_markdown(
 ) -> str:
     """The Markdown report. Its findings are the ledger's open and unverified entries, each shown from the record
     that raised it, so a re-review needs the pull request's earlier records. `model_names` maps a reviewer's model
-    identifier to the name the Reviewers table shows, and `flags` are the flag store's flags. With
-    `unread_source_lines`, a change of more lines notes each reviewer that read no file of the source."""
+    identifier to the name the Reviewers table shows, and `flags` are the flag store's flags. Each reviewer that read no
+    file of the source is noted whatever the change's size; with `unread_source_lines`, a change of at most that many
+    lines is called small in the note."""
     pull = record["pull_request"]
     review = record["review"]
     adapter = review["adapter"]
