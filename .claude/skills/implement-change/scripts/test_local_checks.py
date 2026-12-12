@@ -649,6 +649,25 @@ class StatementSweepTests(ClonedRepository):
             lines[:4],
         )
 
+    def test_a_file_whose_path_a_line_cannot_print_as_it_is_is_named_unswept_never_a_statement(self) -> None:
+        # The agent edits the file a STATEMENT names by its printed path, which would name another file.
+        stale = "Call `run_check` for one path.\n"
+        hidden = "docs/zero" + chr(0x200D) + "width.md"
+        self.based({hidden: stale, "docs/kept.md": stale})
+        self.write("tools/sweep.py", SWEEP_SCRIPT.replace("run_check", "run_checks"))
+        code, found, rest = self.statements()
+        self.assertEqual(0, code)
+        self.assertIn("STATEMENT docs/kept.md:1 identifier run_check tools/sweep.py", found)
+        self.assertEqual([], [line for line in found if "zero" in line])
+        self.assertEqual(
+            [
+                "UNSWEPT docs/zero" + chr(92) + "u200dwidth.md holds a line that may state what the change renamed or "
+                "removed, but its path holds a character a line shows only as a space or an escape, or ends in "
+                "whitespace a line drops, so no STATEMENT can name it"
+            ],
+            [line for line in rest if line.startswith("UNSWEPT ")],
+        )
+
     def test_a_diff_git_cannot_give_is_a_failure_before_any_run(self) -> None:
         def runner(command: Sequence[str], timeout: float) -> GitResult:
             if "--merge-base" in command:

@@ -47,8 +47,9 @@ Every line of its own is one fact:
                                     identifier, option, word, or exit), the old text, and the changed file it was
                                     removed from; nothing is printed when no line does
     UNSWEPT <path> <why>            a changed path the diff reader refuses as one that could name a file outside
-                                    the checkout, so the sweep read no statement from it; printed before the
-                                    STATEMENT lines
+                                    the checkout, so the sweep read no statement from it, or a file holding such a
+                                    line whose path a line cannot print as it is, so no STATEMENT names it; printed
+                                    before the STATEMENT lines
     RUN <name> <command>            a run starting, and its command: every variable the run is given beyond this
                                     process's environment, then the interpreter and its arguments, each word quoted
                                     by `shlex.quote`, so the line run in Bash from the top of the repository starts
@@ -82,7 +83,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 
 from bounded_process import non_interactive_environment, run_bounded
 from console import run_main
-from flat_text import LINE_UNSAFE, flat_text, single_line
+from flat_text import LINE_UNSAFE, flat_text, prints_as_is, single_line
 from git_client import GitClient, GitError
 from job_tree import process_tree
 from pull_request import (
@@ -344,8 +345,9 @@ def swept_files(git: GitClient, top: Path, found: list[Statement]) -> list[str]:
 
 
 def statement_lines(git: GitClient, top: Path, commit: str) -> list[str]:
-    """An UNSWEPT line for each changed path the diff reader refuses, whose statements are not read, then a STATEMENT
-    line for each line of the repository's text that may still state what the change renamed or removed."""
+    """An UNSWEPT line for each changed path the diff reader refuses, whose statements are not read, then for each file
+    holding a hit whose path a line cannot print as it is, which the agent would edit by its printed path, then a
+    STATEMENT line for each line of the repository's text that may still state what the change renamed or removed."""
 
     def new_text(file: FileDiff) -> str:
         return "" if file.new is None else text_of(top / file.new)
@@ -359,6 +361,7 @@ def statement_lines(git: GitClient, top: Path, commit: str) -> list[str]:
     lines = [f"UNSWEPT {path} a path the diff reader refuses, so its statements were not read" for path in refused]
     if not found:
         return lines
+    hit_lines: list[str] = []
     for name in swept_files(git, top, found):
         text = text_of(top / name)
         skipped = added.get(name, frozenset())
@@ -371,11 +374,18 @@ def statement_lines(git: GitClient, top: Path, commit: str) -> list[str]:
             hits = [hit for hit in stated(text, found, skipped) if hit[0] in docstrings]
         else:
             hits = stated(text, found, skipped)
-        lines.extend(
+        if hits and not prints_as_is(name):
+            lines.append(
+                f"UNSWEPT {name} holds a line that may state what the change renamed or removed, but its path holds a "
+                "character a line shows only as a space or an escape, or ends in whitespace a line drops, so no "
+                "STATEMENT can name it"
+            )
+            continue
+        hit_lines.extend(
             f"STATEMENT {name}:{number} {statement.kind} {statement.text} {statement.source}"
             for number, statement in hits
         )
-    return lines
+    return lines + hit_lines
 
 
 def build_parser() -> argparse.ArgumentParser:
