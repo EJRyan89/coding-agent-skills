@@ -185,7 +185,7 @@ import folder_walk
 import json_reader
 import json_writer
 import private_folder
-from atomic_file import TRACKED_FILE_MODE, UnfinishedCopyError, create_bytes, replace_text
+from atomic_file import TRACKED_FILE_MODE, UnfinishedCopyError, create_bytes, present_when_replaced, replace_text
 from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path, required_environment_path
@@ -1785,11 +1785,16 @@ def manifest_skill_files(home: Path, name: str) -> list[Path]:
     place, or holds a source entry of another shape than the deployer accepts, whose skills cannot then be known. An
     entry the deployer accepts may lack its skills, which then are none, and its source_dir, which only matters for an
     entry that deploys `name`: that one is refused, since the checkout holding the skill is then unknown.
+
+    A deployment replaces the manifest, and may run while this reads it, so the check and the read are marked as of a
+    replaced file. On Windows, where the replace may hide the name for a moment, a check that finds nothing is tried
+    again for about a third of a second before the manifest reads as none. On every platform, a read refused, or one
+    that finds no file after the check found it, is tried again for as long before it raises.
     """
     manifest = home / ".claude" / "skills" / MANIFEST_NAME
-    if not is_present(manifest):
+    if not present_when_replaced(manifest):
         return []
-    data = json_reader.read_file(manifest)
+    data = json_reader.read_file(manifest, replaced=True)
     if not isinstance(data, dict):
         raise ValueError("it is not a JSON object")
     sources = data.get("sources", {})
