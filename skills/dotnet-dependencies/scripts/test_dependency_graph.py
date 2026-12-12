@@ -1931,17 +1931,24 @@ class AssetsWalkTests(Fixture):
         self.assertIn("src/Moved/Moved.csproj", [row[0] for row in self.lines(rows, "WHERE")])
 
     def test_a_project_whose_path_a_line_cannot_print_as_it_is_is_offered_no_rerun(self) -> None:
-        # The rerun NOT_ASKED_HERE offers copies the printed project into --project, which would name another file.
-        root, _ = self.moved_solution()
-        self.write("repo/src/Moved/obj/project.assets.json", json.dumps(CORE_ASSETS))
-        hidden = self.root / "repo" / "src" / ("Mo" + chr(0x200D) + "ved")
-        (self.root / "repo" / "src" / "Moved").rename(hidden)
-        root.write_text(solution("src\\" + hidden.name + "\\Moved.csproj", "src\\Out\\Out.csproj"), encoding="utf-8")
-        _, rows = self.run_main("conflicts", "--root", str(root))
-        self.assertIn(
-            [flat_text(f"src/{hidden.name}/Moved.csproj"), UNSETTLED_ASSETS + dependency_graph.UNNAMED_HERE],
-            self.lines(rows, "SDK_NOT_ASKED"),
-        )
+        # The rerun NOT_ASKED_HERE offers copies the printed project into --project, which would name another file;
+        # two spaces collapse on the line too. ask_sdk.py's rerun names no project, so its advice stands.
+        for folder in ("Mo" + chr(0x200D) + "ved", "Mo  ved"):
+            with self.subTest(folder=ascii(folder)):
+                root, _ = self.moved_solution()
+                self.write("repo/src/Moved/obj/project.assets.json", json.dumps(CORE_ASSETS))
+                hidden = self.root / "repo" / "src" / folder
+                (self.root / "repo" / "src" / "Moved").rename(hidden)
+                root.write_text(solution("src\\" + folder + "\\Moved.csproj", "src\\Out\\Out.csproj"), encoding="utf-8")
+                printed = flat_text(f"src/{folder}/Moved.csproj")
+                _, rows = self.run_main("conflicts", "--root", str(root))
+                self.assertIn(
+                    [printed, UNSETTLED_ASSETS + dependency_graph.UNNAMED_HERE], self.lines(rows, "SDK_NOT_ASKED")
+                )
+                _, rows = self.run_main("why", "Lantern.Json", "--root", str(root), services=self.with_dotnet)
+                self.assertIn([printed, UNSETTLED_ASSETS + ASK_SDK_ADVICE], self.lines(rows, "SDK_NOT_ASKED"))
+                shutil.rmtree(self.root / "repo")
+                shutil.rmtree(self.root / "outside")
 
     def test_a_narrowed_query_names_a_project_it_reaches_whose_assets_file_the_walk_cannot_place(self) -> None:
         # App, restored in obj/, references Moved, whose restore the walk guesses at: every query narrowed to App

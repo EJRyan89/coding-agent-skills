@@ -3380,6 +3380,23 @@ class ResolveTests(unittest.TestCase):
                     )
             settings.unlink()
 
+    def test_a_settings_value_a_line_cannot_print_as_it_is_is_refused_naming_the_setting(self) -> None:
+        # The directory printed would name another folder, and the note names the setting that chose it.
+        user = self.home / ".claude" / "settings.json"
+        for value in ("~/zero" + chr(0x200D) + "width", "~/hangul" + chr(0x3164) + "filler", "~/trailing "):
+            with self.subTest(value=ascii(value)):
+                write(user, json.dumps({"autoMemoryDirectory": value}))
+                self.assertEqual(
+                    [
+                        f"REPO {self.repo.resolve()}",
+                        "NO_MEMORY_DIR",
+                        self.SETTINGS_NOTE,
+                        f"NOTE autoMemoryDirectory in {user} holds a character a line shows only as a space or an "
+                        f"escape, or ends in whitespace a line drops: {flat_text(repr(value))}",
+                    ],
+                    self.resolve_lines(),
+                )
+
     def test_a_directory_holding_a_line_break_resolves_to_none(self) -> None:
         for character in LINE_BREAKS:
             name = f"shared{character}EXISTS yes"

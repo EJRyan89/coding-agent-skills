@@ -660,13 +660,16 @@ class StatementSweepTests(ClonedRepository):
     def test_a_file_whose_path_a_line_cannot_print_as_it_is_is_named_unswept_never_a_statement(self) -> None:
         # The agent edits the file a STATEMENT names by its printed path, which would name another file.
         stale = "Call `run_check` for one path.\n"
+        # A file with no such line needs no sweep, and two spaces print as they are.
         hidden = "docs/zero" + chr(0x200D) + "width.md"
-        self.based({hidden: stale, "docs/kept.md": stale})
+        quiet = "docs/quiet" + chr(0x200D) + "file.md"
+        self.based({hidden: stale, quiet: "Nothing here.\n", "docs/kept.md": stale, "docs/two  spaces.md": stale})
         self.write("tools/sweep.py", SWEEP_SCRIPT.replace("run_check", "run_checks"))
         code, found, rest = self.statements()
         self.assertEqual(0, code)
         self.assertIn("STATEMENT docs/kept.md:1 identifier run_check tools/sweep.py", found)
-        self.assertEqual([], [line for line in found if "zero" in line])
+        self.assertIn("STATEMENT docs/two  spaces.md:1 identifier run_check tools/sweep.py", found)
+        self.assertEqual([], [line for line in found if "zero" in line or "quiet" in line])
         self.assertEqual(
             [
                 "UNSWEPT docs/zero" + chr(92) + "u200dwidth.md holds a line that may state what the change renamed or "
