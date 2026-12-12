@@ -147,7 +147,7 @@ def _found(lines: list[str]) -> list[tuple[str, list[Destination]]]:
 
 
 @pytest.mark.parametrize("unit", ["[a](d/b.md) ", "a](d/b.md) "], ids=["opened", "no-opening-bracket"])
-def test_a_line_of_links_takes_time_in_proportion_to_its_length(unit: str) -> None:
+def test_a_line_of_links_takes_work_in_proportion_to_its_length(unit: str) -> None:
     # link_span read the whole line again for each link: it masked its code spans, sliced it, and walked back to its
     # start, so a line of 8000 links took about 8 times as long as eight lines of 1000, and about 16 times without a
     # `[`.
