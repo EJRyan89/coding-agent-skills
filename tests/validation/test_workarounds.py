@@ -804,22 +804,13 @@ RATIO_TIMED_BY_ITSELF = (
             9,
             id="a duration carried to the next iteration",
         ),
-    ],
-)
-def test_an_assertion_that_compares_one_clock_duration_with_another_fails(source: str, line: int) -> None:
-    assert clock_lines(source) == [f"{SUITE}:{line}"]
-    assert clock_lines(source, HELPER) == [f"{HELPER}:{line}"]
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
         pytest.param(
             "import time\n"
             "def test_a() -> None:\n"
             "    started = time.monotonic()\n"
             "    run_killed()\n"
             "    assert time.monotonic() - started < 30\n",
+            5,
             id="a watchdog bound",
         ),
         pytest.param(
@@ -829,8 +820,237 @@ def test_an_assertion_that_compares_one_clock_duration_with_another_fails(source
             "        began = time.monotonic()\n"
             "        wait()\n"
             "        self.assertGreaterEqual(time.monotonic() - began, 0.2)\n",
+            6,
             id="a lower bound",
         ),
+        pytest.param(
+            "import time\n"
+            "def test_a() -> None:\n"
+            "    total = 0.0\n"
+            "    for text in ('a', 'b'):\n"
+            "        start = time.perf_counter()\n"
+            "        read(text)\n"
+            "        total += time.perf_counter() - start\n"
+            "    runs = 0\n"
+            "    runs += 2\n"
+            "    assert total < 30 * runs\n",
+            10,
+            id="a summed duration held to a bound an augmented count scales",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert -(clock() - a) > -30\n",
+            4,
+            id="a negated duration against a negated bound",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a(flag: bool) -> None:\n"
+            "    a = clock()\n"
+            "    limit = 5 if flag else 10\n"
+            "    assert clock() - a < limit\n",
+            5,
+            id="a bound chosen by an if-expression",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert (took := clock() - a) < 30\n"
+            "    print(took)\n",
+            4,
+            id="a duration bound by an assignment expression against a bound",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert max(*[clock() - a]) < min(*[30, 60])\n",
+            4,
+            id="a duration unpacked into a fold against bounds unpacked into one",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "class C:\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertLess(clock() - a, self.limit())\n",
+            5,
+            id="a duration against a bound a method returns",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertLess(first=clock() - a, second=30)\n",
+            6,
+            id="a duration given to an assertion by keyword",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def first() -> float:\n"
+            "    return clock() - second()\n"
+            "def second() -> float:\n"
+            "    return clock() - third()\n"
+            "def third() -> float:\n"
+            "    return clock()\n"
+            "def test_a() -> None:\n"
+            "    assert second() < 30\n",
+            9,
+            id="the duration a chain of helpers settles on, held to a bound",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def first() -> float:\n"
+            "    return clock() - second()\n"
+            "def second() -> float:\n"
+            "    return clock() - first()\n"
+            "def test_a() -> None:\n"
+            "    assert first() < 30\n",
+            7,
+            id="helpers whose recursion keeps their kinds alternating, refused",
+        ),
+        pytest.param(
+            "from datetime import datetime as dt\n"
+            "def test_a() -> None:\n"
+            "    s = dt.now()\n"
+            "    assert (dt.now() - s).total_seconds() < 5\n",
+            4,
+            id="a duration whose seconds a method gives",
+        ),
+        pytest.param(
+            "from datetime import datetime as dt\n"
+            "def test_a() -> None:\n"
+            "    s = dt.now()\n"
+            "    took = dt.now() - s\n"
+            "    assert took.total_seconds() < 5\n",
+            5,
+            id="a duration whose seconds a method gives, through a name",
+        ),
+        pytest.param(
+            "import pytest\n"
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert pytest.approx(clock() - a, abs=1) == 1\n",
+            5,
+            id="a duration approx takes, on the left",
+        ),
+        pytest.param(
+            "import math\n"
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert math.isclose(clock() - a, 1)\n",
+            5,
+            id="a duration isclose takes",
+        ),
+        pytest.param(
+            "import math\n"
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertTrue(math.isclose(clock() - a, 1))\n",
+            7,
+            id="a duration isclose takes, given to an assertion",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert 30 > clock() - a\n",
+            4,
+            id="a duration on the right of its bound",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertAlmostEqual(1.0, 1.0, None, None, clock() - a)\n",
+            6,
+            id="a duration given to an assertion after its first two arguments",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    def took() -> float:\n"
+            "        a = clock()\n"
+            "        return clock() - a\n"
+            "    assert took() < 30\n"
+            "def test_b() -> None:\n"
+            "    def took() -> float:\n"
+            "        return clock()\n"
+            "    report(took())\n",
+            6,
+            id="a duration a helper returns, where a helper of the same name returns a reading",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    def took() -> float:\n"
+            "        return clock()\n"
+            "    report(took())\n"
+            "def test_b() -> None:\n"
+            "    def took() -> float:\n"
+            "        a = clock()\n"
+            "        return clock() - a\n"
+            "    assert took() < 30\n",
+            10,
+            id="a duration a helper returns, where a helper of the same name defined before it returns a reading",
+        ),
+        pytest.param(
+            "import timeit\ndef test_a() -> None:\n    assert timeit.timeit('pass', number=10) < 0.5\n",
+            3,
+            id="the duration timeit's timed runs return, held to a bound",
+        ),
+        pytest.param(
+            "import timeit\ndef test_a() -> None:\n    assert min(timeit.repeat('pass', number=10)) < 0.5\n",
+            3,
+            id="the least of the durations timeit's repeated runs return, held to a bound",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    durations = [clock() - a, clock() - a]\n"
+            "    assert len(durations) == 2\n",
+            5,
+            id="durations only counted, refused",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert isinstance(clock() - a, float)\n",
+            4,
+            id="a duration's type only checked, refused",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert is_quick(clock() - a)\n",
+            4,
+            id="a duration handed to a helper inside an assertion, refused",
+        ),
+    ],
+)
+def test_an_assertion_that_holds_a_clock_duration_fails(source: str, line: int) -> None:
+    assert clock_lines(source) == [f"{SUITE}:{line}"]
+    assert clock_lines(source, HELPER) == [f"{HELPER}:{line}"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
         pytest.param(
             "import time\n"
             "def test_a() -> None:\n"
@@ -849,63 +1069,6 @@ def test_an_assertion_that_compares_one_clock_duration_with_another_fails(source
             "        self.assertEqual(owner, read_back())\n"
             "        self.assertEqual(written, read_times())\n",
             id="a clock time recorded in a document and compared as the document",
-        ),
-        pytest.param(
-            "from test_time_in_proportion import assert_time_in_proportion\n"
-            "def test_a() -> None:\n"
-            "    assert_time_in_proportion(read, 'a', 'a' * 4, 8)\n",
-            id="a ratio timed by the one timer",
-        ),
-        pytest.param(
-            "import time\n"
-            "def test_a() -> None:\n"
-            "    total = 0.0\n"
-            "    for text in ('a', 'b'):\n"
-            "        start = time.perf_counter()\n"
-            "        read(text)\n"
-            "        total += time.perf_counter() - start\n"
-            "    runs = 0\n"
-            "    runs += 2\n"
-            "    assert total < 30 * runs\n",
-            id="a summed duration held to a bound an augmented count scales",
-        ),
-        pytest.param(
-            "from time import monotonic as clock\n"
-            "def test_a() -> None:\n"
-            "    a = clock()\n"
-            "    assert -(clock() - a) > -30\n",
-            id="a negated duration against a negated bound",
-        ),
-        pytest.param(
-            "from time import monotonic as clock\n"
-            "def test_a(flag: bool) -> None:\n"
-            "    a = clock()\n"
-            "    limit = 5 if flag else 10\n"
-            "    assert clock() - a < limit\n",
-            id="a bound chosen by an if-expression",
-        ),
-        pytest.param(
-            "from time import monotonic as clock\n"
-            "def test_a() -> None:\n"
-            "    a = clock()\n"
-            "    assert (took := clock() - a) < 30\n"
-            "    assert took >= 0\n",
-            id="a duration bound by an assignment expression against a bound",
-        ),
-        pytest.param(
-            "from time import monotonic as clock\n"
-            "def test_a() -> None:\n"
-            "    a = clock()\n"
-            "    assert max(*[clock() - a]) < min(*[30, 60])\n",
-            id="a duration unpacked into a fold against bounds unpacked into one",
-        ),
-        pytest.param(
-            "from time import monotonic as clock\n"
-            "class C:\n"
-            "    def test_a(self) -> None:\n"
-            "        a = clock()\n"
-            "        self.assertLess(clock() - a, self.limit())\n",
-            id="a duration against a bound a method returns",
         ),
         pytest.param(
             "import time\n"
@@ -934,9 +1097,49 @@ def test_an_assertion_that_compares_one_clock_duration_with_another_fails(source
             "    assert first() < 30\n",
             id="a chain of helpers whose kinds settle only after several readings",
         ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert run(), f'took {clock() - a:.1f}s'\n",
+            id="a duration an assert statement's message reports",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertTrue(run(), f'took {clock() - a:.1f}s')\n"
+            "        self.assertAlmostEqual(1.0, run(), 3, f'took {clock() - a:.1f}s')\n",
+            id="a duration an assertion call's message reports, given by position",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertTrue(run(), msg=f'took {clock() - a:.1f}s')\n",
+            id="a duration an assertion call's message reports, given by keyword",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    def took() -> float:\n"
+            "        a = clock()\n"
+            "        return clock() - a\n"
+            "    report(took())\n"
+            "def test_b() -> None:\n"
+            "    def took() -> float:\n"
+            "        return clock()\n"
+            "    held = clock() - took()\n"
+            "    assert held < 5\n",
+            id="a name bound to a reading less a helper sharing its name with one returning a duration, a stated limit",
+        ),
     ],
 )
-def test_an_assertion_on_one_duration_or_on_no_duration_passes(source: str) -> None:
+def test_a_clock_reading_no_assertion_holds_as_a_duration_passes(source: str) -> None:
     assert clock_lines(source) == []
 
 
@@ -958,14 +1161,14 @@ def test_an_assertion_on_one_duration_or_on_no_duration_passes(source: str) -> N
         "datetime.datetime.today",
         "datetime.date.today",
         "timeit.default_timer",
-        "timeit.timeit",
-        "timeit.repeat",
     ],
 )
-def test_each_clock_s_durations_compared_fail_and_one_against_a_bound_passes(clock: str) -> None:
+def test_each_clock_s_duration_fails_against_another_and_against_a_bound(clock: str) -> None:
     timed = f"import {clock.split('.')[0]}\ndef test_a() -> None:\n    a = {clock}()\n    small = {clock}() - a\n"
     assert clock_lines(timed + f"    assert {clock}() - a < 2 * small\n") == [f"{SUITE}:5"]
-    assert clock_lines(timed + "    assert small < 30\n") == []
+    assert clock_lines(timed + "    assert small < 30\n") == [f"{SUITE}:5"]
+    assert clock_lines(timed + "    assert small\n") == [f"{SUITE}:5"]
+    assert clock_lines(timed + "    report(small)\n") == []
 
 
 @pytest.mark.parametrize(
@@ -983,14 +1186,46 @@ def test_each_clock_s_durations_compared_fail_and_one_against_a_bound_passes(clo
         "statistics.median([clock() - a])",
     ],
 )
-def test_a_duration_through_each_fold_against_another_fails_and_against_a_bound_passes(folded: str) -> None:
+def test_a_duration_through_each_fold_fails_against_another_and_against_a_bound(folded: str) -> None:
     timed = "import statistics\nfrom time import monotonic as clock\ndef test_a() -> None:\n    a = clock()\n"
     assert clock_lines(timed + f"    assert {folded} < 2 * (clock() - a)\n") == [f"{SUITE}:5"]
-    assert clock_lines(timed + f"    assert {folded} < 30\n") == []
+    assert clock_lines(timed + f"    assert {folded} < 30\n") == [f"{SUITE}:5"]
 
 
-def test_the_one_timer_compares_its_durations() -> None:
-    assert clock_lines(RATIO_TIMED_BY_ITSELF, "skills/ejryan89-skill-core/scripts/test_time_in_proportion.py") == []
+def test_helpers_whose_recursion_brings_back_an_earlier_round_take_the_strongest_kind_of_its_cycle() -> None:
+    # The kinds of first and second settle out of phase: first is a duration in one round of the cycle and second in
+    # the other, so neither the cycle's last round nor any one round holds both, and only the join refuses each use.
+    source = (
+        "from time import monotonic as clock\n"
+        "def first() -> float:\n"
+        "    return clock() - first()\n"
+        "def second() -> float:\n"
+        "    return first()\n"
+        "def test_a() -> None:\n"
+        "    assert second() < 30\n"
+        "    held = first()\n"
+        "    assert held < 30\n"
+    )
+    assert clock_lines(source) == [f"{SUITE}:7", f"{SUITE}:9"]
+
+
+def test_a_chain_of_helpers_settles_however_many_rounds_its_depth_takes() -> None:
+    # Each helper subtracts the next from a reading, so the kinds alternate down the chain, and the callers come
+    # first, so each round settles one more helper: a chain this deep takes more rounds than the old join ran.
+    depth = 12
+    helpers = "".join(
+        f"def helper_{level}() -> float:\n    return clock() - helper_{level - 1}()\n" for level in range(depth, 0, -1)
+    )
+    source = f"from time import monotonic as clock\n{helpers}def helper_0() -> float:\n    return clock()\n"
+    tested = source.count("\n") + 2
+    assert clock_lines(f"{source}def test_a() -> None:\n    assert helper_{depth}() < 30\n") == []
+    deepest_duration = f"{source}def test_a() -> None:\n    assert helper_{depth - 1}() < 30\n"
+    assert clock_lines(deepest_duration) == [f"{SUITE}:{tested}"]
+
+
+def test_the_suite_that_was_the_one_timer_is_read_as_any_suite() -> None:
+    path = "skills/ejryan89-skill-core/scripts/test_time_in_proportion.py"
+    assert clock_lines(RATIO_TIMED_BY_ITSELF, path) == [f"{path}:10"]
 
 
 @pytest.mark.parametrize(
@@ -1020,6 +1255,19 @@ def test_each_suite_s_problems_are_named_and_not_only_the_last_suite_s() -> None
         [f"{SUITE}:10", f"{other}:10"],
         [f"{SUITE}:12", f"{other}:12"],
     )
+
+
+def test_an_assertion_that_holds_a_clock_duration_is_refused_with_what_to_assert_instead() -> None:
+    source = "import time\ndef test_a() -> None:\n    a = time.monotonic()\n    assert time.monotonic() - a < 30\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "repository with spaces"
+        write_fixture_tree(root, {SUITE: source})
+        problems = clock_problems(root, [root / SUITE])
+    assert problems == [
+        f"{SUITE}:4 holds a clock duration in an assertion, a verdict a loaded runner skews; count the reading's steps "
+        "or the characters it reads, move a test clock through the code's own seam, or assert the condition the limit "
+        "stands for"
+    ]
 
 
 def test_a_suite_or_helper_that_does_not_parse_is_named_by_each_runner_rule() -> None:

@@ -6986,7 +6986,7 @@ def test_a_run_main_exiting_with_what_its_parameter_returns_is_read_where_it_is_
     assert skill_inventory.exit_codes(ast.parse(stopped)) == (set(), [(4, "code")])
 
 
-def test_a_chain_of_names_each_bound_twice_takes_time_in_proportion_to_it() -> None:
+def test_a_chain_of_names_each_bound_twice_takes_work_in_proportion_to_it() -> None:
     # A name's forms were each value's forms in turn, unduplicated, so a name bound twice to the one before doubled
     # them with every link: 2 ** 80 forms here.
     def chain(links: int) -> str:
@@ -7189,7 +7189,7 @@ def test_a_powershell_string_that_runs_no_exit_gives_none(script: str) -> None:
     assert (facts.codes, facts.unread) == ({0}, [])
 
 
-def test_a_chain_of_names_each_bound_to_the_last_takes_time_in_proportion_to_it() -> None:
+def test_a_chain_of_names_each_bound_to_the_last_takes_work_in_proportion_to_it() -> None:
     # Each name's forms held every name before it, and every reference read its own, so a chain took time and memory
     # in proportion to its square: 38 seconds at ten thousand names.
     def chain(links: int) -> str:
@@ -7204,7 +7204,7 @@ def test_a_chain_of_names_each_bound_to_the_last_takes_time_in_proportion_to_it(
     assert_steps_in_proportion(read, 1250, 10000, 8, derived_bound(7.967, 60.024))
 
 
-def test_a_chain_of_choices_each_writing_its_own_print_takes_time_in_proportion_to_it() -> None:
+def test_a_chain_of_choices_each_writing_its_own_print_takes_work_in_proportion_to_it() -> None:
     # Each choice wrote its own `print`, and the functions a choice may run were kept once per node, so every link
     # held one more: 70 seconds at six thousand links.
     def chain(links: int) -> str:
@@ -7283,7 +7283,7 @@ def test_a_call_through_a_cycle_of_bindings_may_print(script: str) -> None:
     assert skill_inventory.python_facts(script).lines == {"READY": 4}
 
 
-def test_a_cycle_of_names_each_called_takes_time_in_proportion_to_it() -> None:
+def test_a_cycle_of_names_each_called_takes_work_in_proportion_to_it() -> None:
     def cycle(links: int) -> str:
         bound = "".join(f"a{index} = a{index - 1}\n" for index in range(1, links))
         calls = "".join(f"a{index}({index + 3})\n" for index in range(links))
@@ -7450,7 +7450,7 @@ def test_a_print_is_read_through_the_binding_of_the_scope_the_call_is_in(script:
     assert skill_inventory.python_facts(script).lines == printed
 
 
-def test_names_bound_in_many_scopes_take_time_in_proportion_to_them() -> None:
+def test_names_bound_in_many_scopes_take_work_in_proportion_to_them() -> None:
     # Each function binds and calls its own `leave`, and each is read once by its scope and its name.
     def script(functions: int) -> str:
         bodies = "".join(f"def f{index}():\n    leave = sys.exit\n    leave({index})\n" for index in range(functions))
@@ -7465,7 +7465,7 @@ def test_names_bound_in_many_scopes_take_time_in_proportion_to_them() -> None:
     assert_steps_in_proportion(read, 400, 3200, 8, derived_bound(7.996, 21.485))
 
 
-def test_a_name_bound_many_times_takes_time_in_proportion_to_its_bindings() -> None:
+def test_a_name_bound_many_times_takes_work_in_proportion_to_its_bindings() -> None:
     # A name bound once a line is read once, however many calls read it.
     def script(lines: int) -> str:
         return "import sys\n" + "leave = sys.exit\nleave(3)\n" * lines
@@ -8862,7 +8862,7 @@ def test_a_module_s_state_is_read_through_the_decorators_blocks_and_values_it_kn
     assert (facts.codes, facts.unread) == read
 
 
-def test_a_module_s_state_and_what_it_may_keep_are_read_in_time_in_proportion_to_them() -> None:
+def test_a_module_s_state_and_what_it_may_keep_are_read_with_work_in_proportion_to_them() -> None:
     # Each module-level value may hold what each store keeps, so reading each pair of them would take time in
     # proportion to their product.
     def module(count: int) -> str:

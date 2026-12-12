@@ -769,7 +769,7 @@ def _assert_scales_with_the_text(read: Callable[[str], object], unit: str) -> No
     assert_reads_per_character(read, long, SCALING_READ_PER_CHARACTER, SCALING_PROBED, LINE_HELPERS)
 
 
-def test_inspecting_a_skill_takes_time_in_proportion_to_a_line_of_links_with_paths_in_their_text() -> None:
+def test_inspecting_a_skill_takes_work_in_proportion_to_a_line_of_links_with_paths_in_their_text() -> None:
     # Each path was checked against every link on its line, so a line of 8000 links whose text held one took about 8
     # times as long as eight lines of 1000.
     files = {SKILL, "docs/a.md"}

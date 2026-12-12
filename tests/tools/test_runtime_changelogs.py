@@ -340,7 +340,7 @@ def test_a_bullets_entry_holds_the_lines_github_renders_in_its_list_item(body: s
         pytest.param(lambda depth: "- " * depth + "x\n" + "lazy\n" * depth, id="lazy-lines-under-bullets"),
     ],
 )
-def test_lines_under_deep_items_take_time_in_proportion_to_them(shape: Callable[[int], str]) -> None:
+def test_lines_under_deep_items_take_work_in_proportion_to_them(shape: Callable[[int], str]) -> None:
     # Each line finds its entry once: a reader that climbed the items holding it at each line, the form this reading
     # replaced, took steps growing 61.4 times for eight times the lines under numbered items and 57.8 under bullets,
     # against 8.0 for this reading in both; the bound is derived from the nearer pair.
