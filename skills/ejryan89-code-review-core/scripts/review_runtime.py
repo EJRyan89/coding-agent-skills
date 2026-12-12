@@ -81,6 +81,7 @@ from snapshot_manifest import (
     _read_snapshot_metadata,
     _snapshot_maps,
 )
+from snapshot_manifest import HELD_BESIDE as HELD_BESIDE
 from snapshot_manifest import READ as READ
 from snapshot_manifest import SNAPSHOT_EXTRACTED as SNAPSHOT_EXTRACTED
 from snapshot_manifest import SNAPSHOT_FETCHABLE as SNAPSHOT_FETCHABLE
@@ -88,6 +89,7 @@ from snapshot_manifest import SNAPSHOT_HELD as SNAPSHOT_HELD
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST as SOURCE_SNAPSHOT_MANIFEST
 from snapshot_manifest import RuntimeContractError as RuntimeContractError
 from snapshot_manifest import RuntimeContractFieldError as RuntimeContractFieldError
+from snapshot_manifest import held_path as held_path
 from text_lines import LINE_BREAK
 from typed_fields import FieldReader
 
@@ -103,9 +105,6 @@ DUPLICATION_ALLOWED = {
 ADAPTER_PROTOCOL_VERSION = 1
 # The record of what prepare wrote under a reviewer root, which lists every other file there.
 MATERIALIZATION_FILE = "materialization.json"
-# The formats whose text is held in HELD_TEXT_FOLDER, at the document's path with this suffix added, rather than at
-# the document's own path.
-HELD_BESIDE = {"pdf": ".txt"}
 MAX_SOURCE_SNAPSHOT_FILES = 50_000
 MAX_SOURCE_SNAPSHOT_BYTES = 256 * 1024 * 1024
 MAX_SOURCE_FILE_BYTES = 1024 * 1024
@@ -1842,13 +1841,6 @@ def _entry_exclusion(
     if size > limit:
         return relative, "file-size-limit"
     return relative, None
-
-
-def held_path(relative: str, form: str) -> str:
-    """Where the snapshot holds the extracted text of the document at `relative` in format `form`: its own path, or
-    a path in HELD_TEXT_FOLDER for a format held beside it."""
-    suffix = HELD_BESIDE.get(form)
-    return relative if suffix is None else f"{HELD_TEXT_FOLDER}/{relative}{suffix}"
 
 
 def _is_manifest_path(relative: str) -> bool:

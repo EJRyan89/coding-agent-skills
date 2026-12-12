@@ -2123,6 +2123,20 @@ class HeldSourcesTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeContractError, re.escape("source-snapshot.json.held must be")):
             snapshot_manifest.held_sources({**metadata, "held": ["app/service.py"]}, files)
 
+    def test_a_document_held_as_extracted_text_is_named_where_the_snapshot_holds_its_text(self) -> None:
+        # A PDF's text is held beside it in the held-text folder; a format held in place keeps its own path.
+        metadata = {
+            "source_hashes": {"source-snapshot-text/docs/spec.pdf.txt": "a" * 64, "docs/design.docx": "b" * 64},
+            "excluded_paths": {},
+            "extracted": {"docs/spec.pdf": "pdf", "docs/design.docx": "docx"},
+        }
+        self.assertEqual(
+            ["source-snapshot-text/docs/spec.pdf.txt", "docs/design.docx"],
+            snapshot_manifest.held_sources(metadata, ["docs/spec.pdf", "docs/design.docx"]),
+        )
+        with self.assertRaisesRegex(RuntimeContractError, re.escape("source-snapshot.json.extracted must be")):
+            snapshot_manifest.held_sources({**metadata, "extracted": ["docs/spec.pdf"]}, ["docs/spec.pdf"])
+
 
 class AnalyzerRuleTests(unittest.TestCase):
     """A finding's analyzer coverage judged by its rule as well as its tool, whatever tool name the reviewer gives."""

@@ -7493,10 +7493,20 @@ class FixtureCanaryTests(PipelineFixture):
         claims.start()
         self.addCleanup(claims.stop)
         role = state["roles"][0]
+        run = Path(request_path).parent
+        (planned,) = [item for item in review_dispatch.read_plan(run)["roles"] if item["id"] == role["id"]]
+        # A role held to reading each file it reviews must read a changed PDF where the snapshot holds its text.
+        each = {**planned, "files": ["docs/spec.pdf"], "reads_source": "files"}
         for path in (role["prompt_file"], str(held)):
             event = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": str(self.root), "agent_id": "a1"}
             self.assertIsNone(guard.decide(event), path)
-        fetch, _ = review_source.source_commands(Path(request_path).parent, role["id"])
+            if path == role["prompt_file"]:
+                self.assertEqual(
+                    {role["id"]: review_dispatch.unread_files_reason(["source-snapshot-text/docs/spec.pdf.txt"])},
+                    review_dispatch.unread_source_roles(run, review_run.load_run(run), [each], [role["id"]]),
+                )
+        self.assertEqual({}, review_dispatch.unread_source_roles(run, review_run.load_run(run), [each], [role["id"]]))
+        fetch, _ = review_source.source_commands(run, role["id"])
         self.assertEqual(
             (0, [f"SOURCE_FILE {held}"]), self.guarded_command(role, fetch.replace("<path>", "docs/spec.pdf"))
         )
