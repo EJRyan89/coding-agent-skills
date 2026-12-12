@@ -27,6 +27,7 @@ import ctypes_bindings
 import file_presence
 import json_writer
 import private_folder
+import whole_number
 from agent_configuration import HELD_TEXT_FOLDER as HELD_TEXT_FOLDER
 from agent_configuration import held_code_path as held_code_path
 from agent_configuration import is_agent_instruction_path
@@ -1985,13 +1986,6 @@ def _write_object_ids(stdin: IO[bytes], blobs: Sequence[str]) -> None:
             stdin.write(f"{blob}\n".encode("ascii"))
 
 
-INT_PARSE_ALLOWED = {
-    "_batch_blob_size": "git cat-file writes the blob's size",
-    "_commit_members": "git ls-tree writes each blob's size",
-    "read_blob": "git cat-file -s writes the blob's size",
-}
-
-
 def _batch_blob_size(stdout: GitStream, blob: str) -> int:
     """The size a `git cat-file --batch` answer's `<id> blob <size>` line gives the blob it names."""
     header = stdout.readline()
@@ -2003,9 +1997,10 @@ def _batch_blob_size(stdout: GitStream, blob: str) -> int:
     fields = header.split()
     if len(fields) == 2 and fields[1] == b"missing":
         raise RuntimeContractError(f"Blob {blob} is missing from the checkout's object store")
-    if len(fields) != 3 or fields[0] != blob.encode("ascii") or fields[1] != b"blob" or not fields[2].isdigit():
+    size = whole_number.parse(fields[2].decode("ascii", "replace")) if len(fields) == 3 else None
+    if size is None or fields[0] != blob.encode("ascii") or fields[1] != b"blob":
         raise RuntimeContractError(f"git cat-file answered {blob} unexpectedly: {header[:200]!r}")
-    return int(fields[2])
+    return size
 
 
 def _read_batch_blob(stdout: GitStream, blob: str) -> bytes:
@@ -2126,14 +2121,15 @@ def _commit_members(
         mode, kind, blob, size = parts
         if kind == "commit":
             continue
-        if kind != "blob" or not GIT_OBJECT_ID.fullmatch(blob) or not size.isdigit():
+        length = whole_number.parse(size)
+        if kind != "blob" or not GIT_OBJECT_ID.fullmatch(blob) or length is None:
             raise RuntimeContractError(f"git ls-tree printed an unexpected entry: {record!r}")
         entry = "symbolic-link" if mode == "120000" else "file" if mode.startswith("100") else "non-regular"
-        relative, reason = _entry_exclusion(name, entry, int(size), changed_paths, room, configured)
+        relative, reason = _entry_exclusion(name, entry, length, changed_paths, room, configured)
         if reason == "file-size-limit" and relative in changed_paths and probed(relative):
-            reason = _size_limit_reason(prefix_reader(checkout, blob, int(size)))
+            reason = _size_limit_reason(prefix_reader(checkout, blob, length))
         if reason is None:
-            pending.append((relative, blob, int(size)))
+            pending.append((relative, blob, length))
         else:
             yield relative, reason
     written: dict[str, str] = {}
@@ -2478,9 +2474,10 @@ def read_blob(
         if size.returncode != 0:
             reason = git_reason(sizing, size)
             raise RuntimeContractError(f"The checkout did not return the size of blob {blob}: {reason}")
-        if not re.fullmatch(r"[0-9]+", output_line(size.stdout)):
+        length = whole_number.parse(output_line(size.stdout))
+        if length is None:
             raise RuntimeContractError(f"The checkout did not return the size of blob {blob}")
-        if int(output_line(size.stdout)) > maximum:
+        if length > maximum:
             return None
     reading = ("cat-file", "blob", blob)
     result = git_in(checkout, runner, *reading)
@@ -2581,9 +2578,10 @@ def search_source(
     snapshot holds every file, and `git grep --no-index` searches its files as written, each one the manifest hashes,
     through an isolated `GitClient`, so no repository in the snapshot or above it, and no configuration, shapes what it
     prints. A search git reports an error in, such as a file or a blob it could not read, fails rather than answering
-    for fewer files than it covers. It treats every file as text, so no attribute the checkout sets decides what is
-    binary; the snapshot's own test does. A file the snapshot holds passed it when it was written, and a file it
-    lists to fetch later is read by its blob id from one
+    for fewer files than it covers, and so does one in which git prints output of another shape than a match's
+    (`_grep_record`), naming only the path it printed. It treats every file as text, so no attribute the checkout sets
+    decides what is binary; the snapshot's own test does. A file the snapshot holds passed it when it was written, and a
+    file it lists to fetch later is read by its blob id from one
     `git cat-file --batch` and tested the first time it matches. No textconv applies. Each line is read only as far
     as a match can show, so a long line of a binary file is never held whole, and its text is read as UTF-8 with
     U+FFFD for any other byte, cut at MAX_MATCH_CHARACTERS. A path the snapshot excludes, such as an agent
@@ -2618,15 +2616,15 @@ def search_source(
             )
             stream.stdin.close()
             binary: Callable[[str], bool] | None = None
-            while line := stream.readline(limit):
-                if not line.endswith(b"\n"):
-                    _skip_line(stream)
-                name, _, rest = line.rstrip(b"\r\n").partition(b"\0")
-                number, cut, found = rest.partition(b"\0")
-                path = name.removeprefix(prefix).decode("utf-8", "surrogateescape")
+            # A path the snapshot writes holds no line break, so only the checkout route reads one across lines.
+            while (record := _grep_record(stream, limit, prefix, across_lines=checkout is not None)) is not None:
+                name, number, found = record
+                if name is None:
+                    continue  # a path holding a line break, or longer than any the snapshot holds
+                path = name.decode("utf-8", "surrogateescape")
                 kept = held.get(path, path)
-                if not cut or (kept not in text and kept not in fetchable):
-                    continue  # a line cut before its text names a path longer than any the snapshot can hold
+                if kept not in text and kept not in fetchable:
+                    continue
                 if kept not in text and checkout is not None:
                     binary = binary or processes.enter_context(_blob_binary_test(checkout))
                     text[kept] = not binary(fetchable[kept])
@@ -2635,7 +2633,7 @@ def search_source(
                 if len(matches) == MAX_SEARCH_MATCHES:
                     _require_whole_search(stream)
                     return matches, True
-                matches.append((path, number.decode("ascii", "replace"), _match_text(found)))
+                matches.append((path, number, _match_text(found)))
             status = stream.wait()
             if status not in {0, 1}:  # 1 is no match
                 raise RuntimeContractError(flat_text(stream.stderr()) or f"git grep failed with exit code {status}")
@@ -2653,6 +2651,59 @@ def _require_whole_search(stream: GitStream) -> None:
     errors = flat_text(stream.stderr())
     if errors:
         raise RuntimeContractError(f"git grep could not search every file: {errors}")
+
+
+def _grep_record(
+    stream: GitStream, limit: int, prefix: bytes, *, across_lines: bool
+) -> tuple[bytes | None, str, bytes] | None:
+    """The next match `git grep --null --line-number` printed, as its path after `prefix`, its line number, and its
+    text as far as one read of at most `limit` bytes holds it; None at the end of the output.
+
+    git prints each match as `prefix`, its path, a NUL, its line number, a NUL, and its text, ended by a newline, and
+    quotes no path, so a path holds any byte but NUL, a line break included, a number only digits, and a text any byte
+    but a newline. So the path is read up to its NUL, past the read limit, and with `across_lines` past a line break;
+    one that runs past either is given as None, since the snapshot holds no such path: a line break makes it an
+    `unsafe-path` exclusion, and a read of `limit` bytes holds the prefix and the longest path the snapshot holds or
+    lists. What protects the reading after such a path is that the next match must start with `prefix` again. The
+    number is read up to its NUL, past the read limit too, and the rest of a text the read cut is read past.
+
+    Raises RuntimeContractError for output of any other shape, naming the path field alone, never a text, which may be
+    an excluded file's: a match that does not start with `prefix`, a path that runs past a line break without
+    `across_lines`, a number that is no whole number or that a line break or the output ends, and output that ends
+    inside a path."""
+    piece = stream.readline(limit)
+    if not piece:
+        return None
+    field = piece.partition(b"\0")[0]
+    if not piece.startswith(prefix):
+        raise _unreadable_match(field)
+    within = True  # the path fits in the first read
+    while b"\0" not in piece:
+        if piece.endswith(b"\n") and not across_lines:
+            raise _unreadable_match(field)
+        piece = stream.readline(limit)
+        if not piece:
+            raise _unreadable_match(field)
+        within = False
+    name, _, rest = piece.partition(b"\0")
+    number, separator, found = rest.partition(b"\0")
+    while not separator and not piece.endswith(b"\n") and len(number) <= whole_number.DIGIT_LIMIT:
+        piece = stream.readline(limit)
+        if not piece:
+            break
+        number, separator, found = (number + piece).partition(b"\0")
+    line = whole_number.parse(number.decode("ascii", "replace")) if separator else None
+    if line is None:
+        raise _unreadable_match(field)
+    if not piece.endswith(b"\n"):
+        _skip_line(stream)
+    return (name[len(prefix) :] if within else None), number.decode("ascii"), found.rstrip(b"\r\n")
+
+
+def _unreadable_match(field: bytes) -> RuntimeContractError:
+    """The refusal of git grep output of another shape than a match's, naming its path field: the bytes before its
+    first NUL, never its text."""
+    return RuntimeContractError(f"git grep printed a line this cannot read: {field.decode('utf-8', 'replace')!r}")
 
 
 def _skip_line(stream: GitStream) -> None:

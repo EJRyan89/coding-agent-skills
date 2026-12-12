@@ -17,6 +17,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import git_client
+import tree_readers
 from tree_readers import CHECKOUT, COMMITTED, ENTRIES, GITHUB_READS, UnreadCommand, tree_reader_problems
 from validation_support import MODULE_SCOPE, write_fixture_tree
 
@@ -634,3 +636,19 @@ class GitHubTreeReaderFixtures(TreeReaderCase):
             with self.subTest(f"a check is held by the name its scope calls: {label}"):
                 self.assertNotEqual(GITHUB, module)
                 self.assertEqual([], self.problems({"github.py": module}, GITHUB_CATALOGUE, checks=GITHUB_CHECKS))
+
+
+class GrepGrammarTests(unittest.TestCase):
+    """The policy reads git grep's option grammar from ejryan89-skill-core's git_client, its one home, which the hub
+    guard reads too, so a valued option taught to one is taught to both."""
+
+    def test_the_policy_reads_git_grep_s_grammar_from_git_client(self) -> None:
+        for name in (
+            "GREP_VALUED_LONG",
+            "GREP_VALUED_SHORT",
+            "GREP_PATTERN_SHORT",
+            "GREP_OPTIONAL_SHORT",
+            "GREP_GROUPS",
+        ):
+            with self.subTest(name=name):
+                self.assertIs(getattr(git_client, name), getattr(tree_readers, name))
