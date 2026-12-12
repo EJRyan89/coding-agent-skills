@@ -2158,6 +2158,25 @@ class TwinTests(Fixture):
         self.assertNotIn("This brief is part", brief)
         self.assertNotIn("feat: add the readers", brief)
 
+    def test_a_repository_s_settings_that_shape_git_s_output_change_no_fix_or_hit(self) -> None:
+        # The audit runs git with the repository's configuration, so each setting that would colour, add a column,
+        # recurse into submodules, or print a signature is turned off by the options the audit gives git.
+        _, expected = self.run_main("twins")
+        for key, value in (
+            ("color.ui", "always"),
+            ("color.grep", "always"),
+            ("color.diff", "always"),
+            ("grep.column", "true"),
+            ("grep.lineNumber", "false"),
+            ("grep.fullName", "false"),
+            ("submodule.recurse", "true"),
+            ("log.showSignature", "true"),
+        ):
+            git(self.root, "config", key, value)
+        code, lines = self.run_main("twins")
+        self.assertEqual((0, expected[:29]), (code, lines[:29]))
+        self.assertIn(f'- `"tools/other reader.py:1"`: `{json.dumps(self.CONSTRUCT)}`', self.briefs(lines)["twins"])
+
     def test_since_a_ref_reads_its_fixes_and_none_is_no_failure(self) -> None:
         code, lines = self.run_main("twins", "--since", self.second_fix)
         self.assertEqual(0, code)
@@ -2561,6 +2580,7 @@ def test_each_fix_git_log_lists_is_read_with_its_title() -> None:
         pytest.param(f"{'a' * 40}\0fix: one\0{'b' * 40}", id="an odd trailing field"),
         pytest.param(f"{'a' * 40}\0fix: one", id="a last field with no terminator"),
         pytest.param("fix: one\0" + "a" * 40 + "\0", id="a title where the commit stands"),
+        pytest.param("a" * 41 + "\0fix: one\0", id="a commit one character longer than an object name"),
     ],
 )
 def test_a_log_listing_the_audit_cannot_read_is_refused(stdout: str) -> None:

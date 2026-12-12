@@ -351,6 +351,13 @@ class TreeReaderFixtures(TreeReaderCase):
                 "git.output(['grep', *verb, '-e', 'x', '--'])",
                 COMMITTED,
             ),
+            "a value standing for options in the pattern's place": (
+                "py",
+                "git.output(['grep', '-n', *verb, '--'])",
+                CHECKOUT,
+            ),
+            "a lone - pattern": ("py", "git.output(['grep', '-n', '-', 'HEAD', '--'])", CHECKOUT),
+            "--end-of-options": ("py", "git.output(['grep', '--end-of-options', '-x', 'HEAD', '--'])", CHECKOUT),
             "an abbreviated valued option": (
                 "py",
                 "git.output(['grep', '--max-c', '2', 'x', '--'])",

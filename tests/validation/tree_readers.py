@@ -50,9 +50,12 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
   another list. The one place repository code reads files that way is search_source's snapshot search, which adds
   --no-index in a list of its own; its committed bytes hold there, since the snapshot it searches is written from
   git cat-file, the committed bytes.
-- A value is read as one word and no option, so one standing for options or several words in a grep, as
-  `[GREP, *options, "-e", pattern, "--"]`, is read as a pattern or a revision, and an abbreviated valued option, as
-  `--max-c 2`, as one that takes no value: forms no repository code writes, each read as a grep over a commit.
+- In a grep, a value is read as one word and no option, so one standing for options or several words, as
+  `[GREP, *options, "-e", pattern, "--"]`, is read as the pattern, and the grep as one over the working tree when
+  nothing follows it before `--`, else as one over a commit; an abbreviated valued option, as `--max-c 2`, is read as
+  one that takes no value, so the words after it are read as the pattern and a revision; and a lone `-` pattern or
+  `--end-of-options` is read as an option, so the word after it is read as the pattern, and the grep as one over the
+  working tree. These are forms no repository code writes.
 - A command that writes a commit's tree into a working tree, worktree add, checkout, switch, or restore, is not read: it
   writes what a checkout writes and hands its caller no bytes of its own, and a later read of that working tree reads
   files, not git.

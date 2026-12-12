@@ -1182,7 +1182,10 @@ def merged_fixes(git: GitClient, repository: Path, base: str, head: str) -> list
     """Each commit `main`'s first-parent history merged after base whose title names a fix, oldest first, with its
     title."""
     log = git_output(
-        git, repository, ["log", "--first-parent", "--reverse", "-z", "--format=%H%x00%s", f"{base}..{head}"]
+        git,
+        repository,
+        # log.showSignature would add a signature check's lines to each commit.
+        ["log", "--first-parent", "--reverse", "-z", "--no-show-signature", "--format=%H%x00%s", f"{base}..{head}"],
     )
     fields = nul_fields(log, "git log")
     if not all(OBJECT_NAME.fullmatch(commit) for commit in fields[::2]):
@@ -1295,7 +1298,12 @@ def search_construct(git: GitClient, repository: Path, head: str, construct: Seq
         return [], False
     if "" in construct:
         raise AuditError("git grep: an empty construct line names nothing to search for")
-    arguments = ["grep", "-n", "-I", "-F", "-z", "--full-name", "-f", "-", head, "--"]
+    # Every option that shapes a record is given, so no setting git reads colours it, adds a column, or recurses into
+    # a submodule.
+    arguments = [
+        *("grep", "-n", "-I", "-F", "-z", "--full-name", "--no-color", "--no-column", "--no-recurse-submodules"),
+        *("-f", "-", head, "--"),
+    ]
     patterns = "".join(f"{grep_pattern(line)}\n" for line in construct).encode("utf-8")
     try:
         found = git.quiet_output(arguments, directory=repository, input_bytes=patterns)
