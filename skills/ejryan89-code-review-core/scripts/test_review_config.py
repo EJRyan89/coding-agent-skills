@@ -209,6 +209,27 @@ class ConfigCommandTests(unittest.TestCase):
                 )
                 self.assertFalse(root.exists())
 
+    def test_write_refuses_an_output_a_line_cannot_print_as_it_is_and_writes_nothing(self) -> None:
+        # The WROTE line prints the configuration's path, so one the line would change names another file.
+        candidate = self.write_json("candidate.json", valid_config())
+        names = ["zero" + chr(0x200D) + "width.json", "hangul" + chr(0x3164) + "filler.json"]
+        if sys.platform != "win32":  # Windows names no file that holds a tab or ends in a space.
+            names += ["tab" + chr(9) + "config.json", "trailing.json "]
+        for name in names:
+            output = self.root / "out" / name
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(
+                    (
+                        1,
+                        f"FAILED {flat_text(repr(str(output)))} holds a character a line shows only as a space or an"
+                        " escape, or ends in whitespace a line drops, so the WROTE line would name another file; write"
+                        " the configuration to a path that prints as it is\n",
+                        "",
+                    ),
+                    self.run_main("write", str(candidate), "--output", str(output)),
+                )
+                self.assertFalse(output.parent.exists())
+
     def test_a_configured_folder_or_file_inside_a_skills_directory_is_refused_by_validate_and_write(self) -> None:
         output = self.root / "config.json"
         for root in self.skills_directories():

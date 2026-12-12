@@ -1656,6 +1656,31 @@ class MemoryAuditTests(unittest.TestCase):
                 )
                 self.assertEqual(before, target.read_bytes())
 
+    def test_an_output_a_line_cannot_print_as_it_is_is_refused_before_writing(self) -> None:
+        # The REPORT line prints the path the agent reads the report from, so one the line would change names another
+        # file: it is refused before anything is written.
+        write(self.memory_dir / "MEMORY.md", "")
+        cases = [
+            ("zero" + chr(0x200D) + "width.json", UNPRINTABLE),
+            ("hangul" + chr(0x3164) + "filler.json", UNPRINTABLE),
+            ("line" + chr(10) + "break.json", "holds a line break"),
+        ]
+        if sys.platform != "win32":  # Windows names no file that ends in a space.
+            cases.append(("trailing.json ", UNPRINTABLE))
+        for name, reason in cases:
+            target = self.root / "out" / name
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(
+                    (
+                        1,
+                        f"FAILED {flat_text(repr(str(target)))} {reason}; omit --output to write a new temporary"
+                        " file\n",
+                        "",
+                    ),
+                    run_main("audit", "--memory-dir", str(self.memory_dir), "--output", str(target)),
+                )
+                self.assertFalse(target.parent.exists())
+
     def test_an_output_inside_a_memory_store_is_refused_before_writing(self) -> None:
         write(self.memory_dir / "MEMORY.md", "")
         config = self.root / "config"

@@ -144,7 +144,7 @@ How to read a table:
 
 ### Configuration
 
-The code-review configuration file, validated by `validate_config` in `review_config.py` whenever it is read or written. Every absolute path it holds, each field below that names one, is also refused when a line cannot print it as it is: when it holds a control character, a line separator, or an invisible character, which a line shows as a space or an escape, or ends in whitespace. A run prints the paths of files below it, and an agent passes a printed path back to a later step, which would then name another file.
+The code-review configuration file, validated by `validate_config` in `review_config.py` whenever it is read or written. Every absolute path it holds, each field below that names one, is also refused when a line cannot print it as it is: when it holds a control character, a line separator, or an invisible character, which a line shows as a space or an escape, or ends in whitespace. A run prints the paths of files below it, and an agent passes a printed path back to a later step, which would then name another file. `review_config.py write` refuses the file it would write the same way, since its `WROTE` line prints that path.
 
 #### Configuration (`config`)
 

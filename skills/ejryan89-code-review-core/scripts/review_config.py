@@ -994,8 +994,15 @@ def refuse_configuration_in_skills_directory(path: Path) -> None:
 
 def write_config(value: Any, path: Path | None = None) -> dict[str, Any]:
     """Write `value`, once it validates, to `path`, by default the standard configuration; a path inside a skills
-    directory is refused before anything is written, since the deployer would then see that skill as modified."""
+    directory is refused before anything is written, since the deployer would then see that skill as modified, and so
+    is one `prints_as_is` refuses, since the WROTE line prints it and would then name another file."""
     selected_path = path or default_config_path()
+    if not prints_as_is(str(selected_path)):
+        raise ConfigurationError(
+            f"{str(selected_path)!r} holds a character a line shows only as a space or an escape, or ends in whitespace"
+            " a line drops, so the WROTE line would name another file; write the configuration to a path that prints"
+            " as it is"
+        )
     refuse_configuration_in_skills_directory(selected_path)
     normalized = validate_config(value)
     atomic_write_json(selected_path, normalized, validator=validate_config)

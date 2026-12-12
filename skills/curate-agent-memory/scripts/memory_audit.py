@@ -1686,8 +1686,12 @@ def output_refusal(explicit: Path, memory_dir: Path, projects: Path) -> str | No
     audit is read-only, so it never replaces a file, a memory, MEMORY.md, or CLAUDE.md among them, and never leaves
     its report in a memory store, where it would pass for a memory. A file left inside a skill directory makes the
     deployer see that skill as modified and stop updating it, so an explicit path inside any skills directory is
-    refused too.
+    refused too. The REPORT line prints the path the agent reads the report from, so one a line cannot print as it is
+    (`unprintable`) is refused before anything is written.
     """
+    refusal = unprintable(str(explicit))
+    if refusal is not None:
+        return f"{str(explicit)!r} {refusal}; omit --output to write a new temporary file"
     root = skills_directory_holding(explicit)
     if root:
         return f"{explicit} is inside the skills directory {root}; omit --output to write a new temporary file"
