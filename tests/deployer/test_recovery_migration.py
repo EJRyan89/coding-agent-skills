@@ -2253,6 +2253,66 @@ class CheckedRemovalTests(RecoveryTestCase):
         self.assertTrue((alpha / "notes.pyc").is_file())
         self.assert_nothing_beside(alpha)
 
+    def test_every_name_a_copy_holds_beyond_the_hash_is_named_in_its_stop(self) -> None:
+        alpha, journal_file = self.replaced()
+
+        def write(copy: Path) -> None:
+            (copy / "notes.pyc").write_bytes(b"\x00bytecode")
+            (copy / "other.pyc").write_bytes(b"\x00bytecode")
+
+        with written_before_the_rename(alpha, write):
+            self.assert_stopped_with(
+                journal_file,
+                "  WARNING: Cannot rollback install of alpha: it holds notes.pyc, other.pyc, which the deployer's "
+                "comparison leaves out",
+            )
+        self.assert_nothing_beside(alpha)
+
+    def test_a_copy_that_changed_and_holds_a_pyc_is_named_as_changed(self) -> None:
+        # A change is the stop's reason whatever else the copy holds: what the hash leaves out is read only once the
+        # copy matches.
+        alpha, journal_file = self.replaced()
+
+        def write(copy: Path) -> None:
+            self.notes(copy)
+            (copy / "notes.pyc").write_bytes(b"\x00bytecode")
+
+        with written_before_the_rename(alpha, write):
+            self.assert_stopped_with(
+                journal_file,
+                "  WARNING: Cannot rollback install of alpha (hash mismatch)",
+                "  WARNING: Both alpha and alpha.deploying-bak exist during rollback",
+            )
+        self.assert_kept_with_notes(alpha)
+        self.assert_nothing_beside(alpha)
+
+    def test_a_new_item_whose_changed_copy_cannot_go_back_stops_the_rollback(self) -> None:
+        # With no backup to restore after it, the step itself is what stops the rollback for the copy at its
+        # checking name.
+        self.deployed(("beta", "Beta content"))
+        agent = self.claude_agents_dir / "alpha.md"
+        checking = agent.with_name(".alpha.md.deploying-chk")
+        self.write(agent, self.INSTALLED)
+        journal_file = self.write_journal(
+            self.RUN, install_entry("alpha.md", hashing.hash_path(agent), "claude-agents")
+        )
+        real = fsops.move
+
+        def move(source: Path, destination: Path) -> None:
+            real(source, destination)
+            if (source, destination) == (agent, checking):
+                self.write(agent, "a new alpha\n")
+
+        with (
+            written_before_the_rename(agent, lambda copy: self.write(copy, self.NOTES)),
+            mock.patch.object(fsops, "move", move),
+        ):
+            self.assert_stopped_with(
+                journal_file, "  WARNING: Both alpha.md and .alpha.md.deploying-chk exist during rollback"
+            )
+        self.assertEqual(self.NOTES, checking.read_text(encoding="utf-8"))
+        self.assertEqual("a new alpha\n", agent.read_text(encoding="utf-8"))
+
     def test_an_agent_file_rewritten_before_its_rename_is_put_back_and_stops_the_rollback(self) -> None:
         self.deployed(("beta", "Beta content"))
         agent = self.claude_agents_dir / "alpha.md"

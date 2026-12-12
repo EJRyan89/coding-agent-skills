@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import errno
+import os
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -311,6 +312,29 @@ class SettlementTests(DeployerTestCase):
         self.assertTrue(settled[0].endswith(f". It was kept at .backups/{RUN}/alpha."), settled)
         self.assertFalse(any(".deploying-del" in warning for warning in warnings), warnings)
 
+    def test_a_committed_run_journals_the_move_of_a_copy_kept_from_its_checking_name(self) -> None:
+        # The deployment's before_move journals a move under .backups before it happens, so a kill right after it
+        # leaves a run whose recovery finds the copy there; the copy kept from its checking name is no exception.
+        entry = self.backup(Row(retain=False))
+        fsops.move(self.transient, self.checking)
+        self.write(self.transient / "SKILL.md", "made there after the kill\n")
+        before_move = mock.Mock()
+        with mock.patch.object(journal, "_warn") as warned:
+            journal.finish_backup(self.paths, RUN, cast(journal.BackupEntry, entry), before_move)
+        before_move.assert_called_once_with()
+        self.assertEqual(PREVIOUS, (self.destination / "notes.md").read_text(encoding="utf-8"))
+        settled = [
+            call.args[0]
+            for call in warned.call_args_list
+            if call.args[0].startswith("A copy of alpha the deployer was checking")
+        ]
+        self.assertEqual(1, len(settled), warned.call_args_list)
+        self.assertEqual(
+            "A copy of alpha the deployer was checking before deleting it could not go back beside it: "
+            f"{os.strerror(errno.EEXIST)}. It was kept at .backups/{RUN}/alpha.",
+            settled[0],
+        )
+
     def test_a_copy_left_at_its_checking_name_that_can_go_nowhere_stays_there_and_is_named_there(self) -> None:
         warnings = self.left_at_its_checking_name_with_its_place_retaken(occupied=True)
         self.assertEqual(PREVIOUS, (self.checking / "notes.md").read_text(encoding="utf-8"))
@@ -358,11 +382,23 @@ class SettlementTests(DeployerTestCase):
                     side_effect=self.at_checking(hashing.hash_path, DeployError("ERROR: Cannot hash alpha")),
                 ),
             ),
+            (
+                "OSError with no strerror",
+                mock.patch.object(
+                    hashing,
+                    "left_out",
+                    side_effect=self.at_checking(hashing.left_out, OSError("cannot list alpha")),
+                ),
+            ),
         ):
             with self.subTest(error=name):
                 try:
                     warnings = self.settled_with(patch)
-                    reason = "Access is denied" if name == "OSError" else "Cannot hash alpha"
+                    reason = {
+                        "OSError": "Access is denied",
+                        "DeployError": "Cannot hash alpha",
+                        "OSError with no strerror": "cannot list alpha",
+                    }[name]
                     self.assertEqual(
                         [
                             f"Could not tell whether alpha's previous copy changed after run {RUN} planned it "
@@ -393,6 +429,7 @@ class SettlementTests(DeployerTestCase):
             warnings,
         )
         self.assertNotIn(".deploying-del", warnings[0])
+        self.assertIn(f"{self.checking.name}: Access is denied. Delete it once nothing holds it open.", warnings[0])
 
     def test_a_checking_name_whose_stat_fails_is_named_and_fails_no_committed_run(self) -> None:
         real_is_occupied = file_presence.is_occupied
