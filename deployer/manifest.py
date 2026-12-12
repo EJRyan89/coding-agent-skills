@@ -10,7 +10,7 @@ from typing import NotRequired, TypedDict, cast
 
 import json_writer
 from agent_skills import MAX_NAME
-from atomic_file import is_read_only
+from atomic_file import is_read_only, read_refusals, while_refused
 
 from . import fsops, platform_support, state_files
 from .errors import DEBUG_HINT, STATE_FILE, DeployError, os_error, see_recovery
@@ -458,12 +458,21 @@ def save_if_missing(path: Path) -> None:
         empty(path).save()
 
 
-def load(path: Path) -> Manifest:
-    if not state_files.is_present(path, "The manifest", *MANIFEST_REMEDY):
+def load(path: Path, *, replaced: bool = False) -> Manifest:
+    """The manifest at path, or the empty one a missing file reads as, refusing one the deployer cannot read.
+
+    A read refused with PermissionError is tried again after atomic_file's short waits, as Windows refuses an open that
+    meets another deployment's replace of the file while the replace holds the old one for delete. `check` and `verify`
+    pass `replaced`, since they hold no deployment lock, so another deployment may be replacing the file: a name the
+    replace hides for a moment, missing to the check or to the read, is then waited out too, rather than read as no
+    manifest or refused. A reader under the lock meets no other deployment's replace, so a missing file is the empty
+    manifest at once. The dry run holds no lock either and passes the default, a race the dry run's other reads
+    without the lock share."""
+    if not state_files.is_present(path, "The manifest", *MANIFEST_REMEDY, replaced=replaced):
         return empty(path)
     text: str | None
     try:
-        text = path.read_text(encoding="utf-8")
+        text = while_refused(lambda: path.read_text(encoding="utf-8"), read_refusals(replaced=replaced))
     except OSError as exc:
         # A file another process holds, or one this user may not read, is not malformed: say which it is.
         raise os_error(exc, "read the manifest") from exc
