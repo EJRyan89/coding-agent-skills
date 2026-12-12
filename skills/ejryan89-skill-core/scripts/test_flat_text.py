@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from flat_text import REASON_CHARACTERS, document_line, fact_line, flat_text, reason_line, single_line
+from flat_text import REASON_CHARACTERS, document_line, fact_line, flat_text, invisible, reason_line, single_line
 
 
 def code_points(text: str) -> str:
@@ -148,6 +148,116 @@ def test_no_format_character_reaches_a_line_raw() -> None:
     text = "x".join(every)
     for shown in (flat_text(text), single_line(text), reason_line(text), fact_line("K", text)):
         assert not [character for character in shown if unicodedata.category(character) == "Cf"], code_points(shown)
+
+
+# The characters of Unicode's Default_Ignorable_Code_Point property outside the format category, as its data files list
+# them: the Variation_Selector property's (U+180B to U+180D, U+180F, U+FE00 to U+FE0F, and U+E0100 to U+E01EF) and the
+# assigned ones of Other_Default_Ignorable_Code_Point (U+034F, U+115F, U+1160, U+17B4, U+17B5, U+3164, and U+FFA0),
+# written as code points independent of the rule under test, which finds them by their names.
+IGNORABLE_OUTSIDE_CF = frozenset(
+    [
+        *(0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F, 0x3164, 0xFFA0),
+        *range(0xFE00, 0xFE10),
+        *range(0xE0100, 0xE01F0),
+    ]
+)
+
+
+def test_the_invisible_characters_outside_cf_and_cn_are_the_default_ignorable_ones() -> None:
+    found = {
+        code for code in range(0x110000) if unicodedata.category(chr(code)) not in {"Cf", "Cn"} and invisible(chr(code))
+    }
+    assert sorted(IGNORABLE_OUTSIDE_CF) == sorted(found)
+    every_cf_and_cn = [chr(code) for code in range(0x110000) if unicodedata.category(chr(code)) in {"Cf", "Cn"}]
+    assert all(map(invisible, every_cf_and_cn))
+    # Visible characters a name family's words could reach: a gap filler, a blank braille cell, and a combining mark.
+    assert not [character for character in "\ua8f9\U00016fe4\u2800\u0301a \u00a0" if invisible(character)]
+
+
+# An invisible character of another category than Cf, and two code points Unicode reserves as default ignorable and
+# has not assigned, each written as a literal escape independent of the code under test.
+OTHER_INVISIBLES = {
+    "\u034f": "\\u034f",
+    "\u115f": "\\u115f",
+    "\u1160": "\\u1160",
+    "\u17b4": "\\u17b4",
+    "\u180b": "\\u180b",
+    "\u180f": "\\u180f",
+    "\u3164": "\\u3164",
+    "\uffa0": "\\uffa0",
+    "\ufe00": "\\ufe00",
+    "\U000e0100": "\\U000e0100",
+    "\U000e01ef": "\\U000e01ef",
+    "\u2065": "\\u2065",
+    "\U000e0fff": "\\U000e0fff",
+}
+
+
+@pytest.mark.parametrize(
+    ("character", "visible"), list(OTHER_INVISIBLES.items()), ids=list(map(code_points, OTHER_INVISIBLES))
+)
+def test_an_invisible_character_of_another_category_is_shown_as_its_escape(character: str, visible: str) -> None:
+    text = f"user{character}admin"
+    expected = f"user{visible}admin"
+    assert expected == flat_text(text)
+    assert expected == single_line(text)
+    assert expected == reason_line(text)
+    assert f"KEY\t{expected}" == fact_line("KEY", text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("I \u2764\ufe0f it", "I \u2764\ufe0f it", id="emoji-presentation-after-a-symbol"),
+        pytest.param("x\ufe0e y", "x\ufe0e y", id="text-presentation-after-a-letter"),
+        pytest.param("#\ufe0f\u20e3", "#\ufe0f\u20e3", id="keycap"),
+        pytest.param("\ufe0fa", "\\ufe0fa", id="at-the-start"),
+        pytest.param("a \ufe0fb", "a \\ufe0fb", id="after-a-space"),
+        pytest.param("\u2764\ufe0f\ufe0fa", "\u2764\ufe0f\\ufe0fa", id="a-second-selector"),
+        pytest.param("\u2764\ufe0f\ufe0e\ufe0fa", "\u2764\ufe0f\\ufe0e\\ufe0fa", id="a-run-of-selectors"),
+        pytest.param("\u3164\ufe0fa", "\\u3164\\ufe0fa", id="after-a-filler"),
+        pytest.param("\u200d\ufe0fa", "\\u200d\\ufe0fa", id="after-a-format-character"),
+        pytest.param("a\x1b\ufe0fb", "a \\ufe0fb", id="after-a-control"),
+        pytest.param("\u2764\ufe00a", "\u2764\\ufe00a", id="another-selector-after-a-symbol"),
+    ],
+)
+def test_one_presentation_selector_after_a_visible_character_is_kept(text: str, expected: str) -> None:
+    assert expected == flat_text(text) == single_line(text)
+
+
+# The code points Unicode reserves as default ignorable and has not assigned, which render as nothing where a renderer
+# meets them; the other unassigned code points are left out of the test below only to keep it quick.
+RESERVED_IGNORABLE = frozenset(
+    [
+        0x2065,
+        *range(0xFFF0, 0xFFF9),
+        0xE0000,
+        *range(0xE0002, 0xE0020),
+        *range(0xE0080, 0xE0100),
+        *range(0xE01F0, 0xE1000),
+    ]
+)
+
+
+def test_no_invisible_character_reaches_a_line_raw_but_a_kept_selector() -> None:
+    every = [
+        chr(code)
+        for code in range(0x110000)
+        if unicodedata.category(chr(code)) == "Cf" or code in IGNORABLE_OUTSIDE_CF or code in RESERVED_IGNORABLE
+    ]
+    selectors = {"\N{VARIATION SELECTOR-15}", "\N{VARIATION SELECTOR-16}"}
+    for joiner in ("x", ""):
+        text = joiner.join(every)
+        for shown in (flat_text(text), single_line(text), reason_line(text), fact_line("K", text)):
+            raw = [
+                (index, character)
+                for index, character in enumerate(shown)
+                if unicodedata.category(character) in {"Cf", "Cn"} or ord(character) in IGNORABLE_OUTSIDE_CF
+            ]
+            kept = [
+                (index, character) for index, character in raw if character in selectors and shown[index - 1] == "x"
+            ]
+            assert raw == kept, code_points("".join(character for _, character in raw))
 
 
 def test_a_shown_line_is_shown_again_unchanged_and_other_characters_are_kept() -> None:

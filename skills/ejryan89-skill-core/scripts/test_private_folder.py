@@ -453,6 +453,9 @@ class TemporaryDirectoryCommandTests(unittest.TestCase):
             "zero\u200dwidth joiner",
             "zero\u200cwidth non-joiner",
             "right\u202eto left",
+            "grapheme\u034fjoiner",
+            "hangul\u3164filler",
+            "variation\ufe00selector",
             "trailing space ",
             "trailing tab\t",
         ):

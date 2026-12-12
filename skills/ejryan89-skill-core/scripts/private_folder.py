@@ -49,9 +49,10 @@ Usage:
 It prints `TEMPORARY_DIRECTORY <path>`, the folder `temporary_directory` hands back for `<folder>`, by default the
 temporary directory, for every temporary file the script makes to lie in, or `FAILED <reason>` when it refuses the
 folder, cannot examine it, as when it does not exist, or hands back a path that one line cannot hold as it is: one
-holding a line break or another control character, which a line shows as a space, or a Unicode format character, such
-as a zero-width joiner, which a line shows as its escape, or one ending in whitespace, which a line drops. A Bash
-script names the folder its `mktemp` template uses, since Python passes over a `TMPDIR` that does not exist.
+holding a line break or another control character, which a line shows as a space, or an invisible character, such
+as a zero-width joiner or a Hangul filler, which a line shows as its escape, or one ending in whitespace, which a line
+drops. A Bash script names the folder its `mktemp` template uses, since Python passes over a `TMPDIR` that does not
+exist.
 
 Exit status:
   0  TEMPORARY_DIRECTORY <path>
