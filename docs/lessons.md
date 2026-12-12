@@ -1243,11 +1243,14 @@ or removed fails validation until its pattern follows it.
 - **Use:** `deployer.source_ref:is_release_pin`, `deployer.source_ref:replaceable_release_pin`
 - **Guard:** `tests/deployer/test_deploy_at.py::DeployAtTests::test_a_pin_whose_tags_git_cannot_read_is_refused_with_gits_reason`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::AdmissionTest`,
-  `skills/repo-cleanup/scripts/test_repo_cleanup_stops.py::StopAndRefusalTests::test_no_planned_action_lets_a_deleting_command_act_without_the_offer_the_apply_wrote`
+  `skills/repo-cleanup/scripts/test_repo_cleanup_stops.py::StopAndRefusalTests::test_no_planned_action_lets_a_deleting_command_act_without_the_offer_the_apply_wrote`,
+  `tests/deployer/test_recovery_migration.py::ReplayedRollbackTests::test_a_replayed_rollback_of_an_adopted_skill_keeps_the_copy_the_first_rollback_restored`
 - **Search for:** `"pr", "merge"`, `"--auto"`, `"pr", "edit"`, or `"pr", "close"` with no check of who owns the pull
   request; an `is_<owner>` function that returns `False` from an `except`; a confirmed deletion admitted by what a
-  plan planned to offer rather than by the offer it recorded, such as `branch["action"] ==` in an eligibility set.
-- **Examples:** #1686, #1719, #1778, #2209
+  plan planned to offer rather than by the offer it recorded, such as `branch["action"] ==` in an eligibility set; a
+  deletion decided by a match with one of two recorded hashes that can be equal, such as `staged_hash` beside
+  `backup_hash`, tested before the state that tells the two copies apart.
+- **Examples:** #1686, #1719, #1778, #2209, #3814
 
 ### A lock is one the operating system releases
 
