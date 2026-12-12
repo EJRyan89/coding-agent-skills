@@ -71,7 +71,7 @@ import private_folder
 from atomic_file import replace_bytes, replace_text
 from cleanup_policy import Policy, Regenerable
 from console import run_main
-from flat_text import single_line
+from flat_text import prints_as_is, single_line
 from git_client import GitClient, GitResult
 from git_worktrees import Worktree
 from github_client import GitHubClient, GitHubError, replace_undecodable, subprocess_runner
@@ -2300,6 +2300,7 @@ def sweep_repository(
     plan_path: Path | None = None
     refused = False
     try:
+        refuse_unprintable(root)
         synced = sync(root, skip_checkout, services)
         if isinstance(synced, str):
             state = synced
@@ -2322,6 +2323,17 @@ def sweep_repository(
     finally:
         _capture.lines = None
     return {"root": root, "lines": lines, "state": state, "plan": applied_plan(plan_path), "refused": refused}
+
+
+def refuse_unprintable(root: str) -> None:
+    """Raise CleanupError for a repository whose path a line cannot print as it is, before anything runs in it: the
+    agent passes the printed REPO back as --skip-checkout and --aborted, and its plan file is named for it, so the path
+    printed would name another folder."""
+    if not prints_as_is(root, one_line):
+        raise CleanupError(
+            f"the repository path {root!r} holds a character a line shows only as a space or an escape, or ends in "
+            "whitespace a line drops, so the REPO printed would name another folder; nothing ran in it"
+        )
 
 
 def passed_on(line: str, result: dict[str, Any]) -> bool:
