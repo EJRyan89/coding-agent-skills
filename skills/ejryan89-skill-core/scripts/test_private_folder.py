@@ -368,6 +368,27 @@ class TemporaryDirectoryTests(unittest.TestCase):
         shared.chmod(0o1777)
         self.assertEqual(own, private_folder.temporary_directory())
 
+    def test_one_a_line_cannot_print_as_it_is_is_refused_on_every_platform_before_anything_is_made(self) -> None:
+        # A caller prints the folder it makes there, and an agent passes the printed path back to a later step.
+        for name in ("zero\u200dwidth joiner", "hangul\u3164filler"):
+            with self.subTest(name=name.encode("unicode_escape").decode("ascii")):
+                broken = self.root / name
+                broken.mkdir()
+                self.use(broken)
+                for user in (os.getuid() if hasattr(os, "getuid") else None, None):
+                    with (
+                        mock.patch.object(private_folder, "user_id", return_value=user),
+                        self.assertRaises(private_folder.UnsafeTemporaryDirectoryError) as raised,
+                    ):
+                        tempfile.mkdtemp(prefix="run-", dir=private_folder.temporary_directory())
+                    self.assertEqual(
+                        f"the temporary directory {str(broken)!r} holds a character a line shows only as a space or "
+                        "an escape, or ends in whitespace a line drops, so the path it printed would name another "
+                        "folder",
+                        str(raised.exception),
+                    )
+                self.assertEqual([], list(broken.iterdir()))
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege there, and nothing is judged there")
     def test_one_named_through_a_link_is_judged_and_returned_by_its_resolved_path(self) -> None:
         # The link's own folder could be another account's to change, so the resolved path is the one used.

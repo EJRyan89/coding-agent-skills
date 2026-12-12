@@ -47,8 +47,8 @@ Usage:
   python private_folder.py temporary-directory [<folder>]
 
 It prints `TEMPORARY_DIRECTORY <path>`, the folder `temporary_directory` hands back for `<folder>`, by default the
-temporary directory, for every temporary file the script makes to lie in, or `FAILED <reason>` when it refuses the
-folder, cannot examine it, as when it does not exist, or hands back a path that one line cannot hold as it is: one
+temporary directory, for every temporary file the script makes to lie in, or `FAILED <reason>` when it cannot
+examine the folder, as when it does not exist, or refuses it, as it does a path that one line cannot hold as it is: one
 holding a line break or another control character, which a line shows as a space, or an invisible character, such
 as a zero-width joiner or a Hangul filler, which a line shows as its escape, or one ending in whitespace, which a line
 drops. A Bash script names the folder its `mktemp` template uses, since Python passes over a `TMPDIR` that does not
@@ -72,7 +72,7 @@ from pathlib import Path
 
 from console import run_main
 from executable_locator import environment_path
-from flat_text import flat_text, single_line
+from flat_text import flat_text, prints_as_is, single_line
 from link_probe import is_link_or_junction
 
 # The mode a missing folder is made with: read, write, and search for its owner alone.
@@ -219,20 +219,26 @@ def temporary_directory(folder: str | None = None) -> Path:
     refused naming it when `ancestry_refusal` refuses it, since a `TMPDIR` set by hand below a shared
     folder that is not sticky lets another account rename a folder above it and put a tree of its own in its place,
     the run's folder and all, between a write and a read. Linux's default `/tmp` and macOS's per-user temporary
-    directory pass. On Windows the temporary directory is under the user's profile and is returned as given. The
-    refusal is an UnsafeTemporaryDirectoryError, an OSError, and an OSError from a stat is let through, as for a
-    `folder` given in place of the temporary directory, as a Bash script names the one its `mktemp` uses, that does not
-    exist."""
+    directory pass. On Windows the temporary directory is under the user's profile and is returned as given. On every
+    platform it is also refused when `prints_as_is` refuses it, since a caller prints the folder or file it makes there
+    and an agent passes the printed path back to a later step, which would then name another folder. The refusal is an
+    UnsafeTemporaryDirectoryError, an OSError, and an OSError from a stat is let through, as for a `folder` given in
+    place of the temporary directory, as a Bash script names the one its `mktemp` uses, that does not exist."""
     temporary = Path(tempfile.gettempdir() if folder is None else folder)
     user = user_id()
-    if user is None:
-        return temporary
-    temporary = Path(os.path.realpath(temporary))
-    reason = ancestry_refusal(temporary, user)
-    if reason is not None:
+    if user is not None:
+        temporary = Path(os.path.realpath(temporary))
+        reason = ancestry_refusal(temporary, user)
+        if reason is not None:
+            raise UnsafeTemporaryDirectoryError(
+                f"a folder made in the temporary directory {temporary} could be replaced by another account: "
+                f"{reason}; set {TEMPORARY_VARIABLE} to a folder of this user's own below folders no other account "
+                "can write"
+            )
+    if not prints_as_is(str(temporary)):
         raise UnsafeTemporaryDirectoryError(
-            f"a folder made in the temporary directory {temporary} could be replaced by another account: {reason}; "
-            f"set {TEMPORARY_VARIABLE} to a folder of this user's own below folders no other account can write"
+            f"the temporary directory {str(temporary)!r} holds a character a line shows only as a space or an escape, "
+            "or ends in whitespace a line drops, so the path it printed would name another folder"
         )
     return temporary
 
@@ -268,13 +274,6 @@ def main(argv: list[str]) -> int:
     except OSError as error:
         named = tempfile.gettempdir() if options.folder is None else options.folder
         print(f"FAILED {flat_text(f'the temporary directory {named} cannot be examined: {error.strerror or error}')}")
-        return 1
-    if single_line(str(temporary)) != str(temporary):
-        reason = (
-            f"the temporary directory {str(temporary)!r} holds a character a line shows only as a space or an escape, "
-            "or ends in whitespace a line drops, so the path it printed would name another folder"
-        )
-        print(f"FAILED {flat_text(reason)}")
         return 1
     print(single_line(f"TEMPORARY_DIRECTORY {temporary}"))
     return 0

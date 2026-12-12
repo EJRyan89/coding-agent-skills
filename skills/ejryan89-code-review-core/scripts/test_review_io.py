@@ -437,6 +437,20 @@ class WorkingPathTests(unittest.TestCase):
             )
             self.assertFalse(root.exists())
 
+    def test_a_path_a_line_cannot_print_as_it_is_is_refused_before_anything_is_made(self) -> None:
+        # The command prints the path, and an agent passes the printed path back to a later step.
+        for name in ("zero" + chr(0x200D) + "width.json", "hangul" + chr(0x3164) + "filler.json", "trailing.json "):
+            target = self.root / "out" / name
+            with self.subTest(name=ascii(name)), self.assertRaises(PersistenceError) as raised:
+                working_path(target, "review-prs-batch-", "batch.json")
+            self.assertEqual(
+                f"{str(target)!r} holds a character a line shows only as a space or an escape, or ends in whitespace "
+                "a line drops, so the path printed would name another file; name a path that prints as it is, or omit "
+                "the option to write under a new temporary directory",
+                str(raised.exception),
+            )
+            self.assertFalse((self.root / "out").exists())
+
     def test_a_path_beside_the_skills_directories_is_kept(self) -> None:
         target = self.root / "home" / ".claude" / "batch.json"
         self.assertEqual(target, working_path(target, "review-prs-batch-", "batch.json"))

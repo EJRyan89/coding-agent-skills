@@ -28,7 +28,7 @@ import json_writer
 from console import run_main
 from device_names import is_reserved_device_name
 from executable_locator import RelativeEnvironmentPath, absolute_home
-from flat_text import LINE_UNSAFE, flat_text, single_line
+from flat_text import LINE_UNSAFE, flat_text, prints_as_is, single_line
 from git_client import GitClient, GitError, Runner, output_line, subprocess_runner
 from github_logins import LOGIN, is_login
 from github_remote import REPOSITORY_CHARACTERS
@@ -243,7 +243,9 @@ def validate_repository_identity(value: object, field: str = "repository") -> st
 
 def validate_absolute_path(value: Any, field: str, *, nullable: bool = False) -> str | None:
     """An absolute path of this platform's form, normalized: a drive-letter path on Windows, and elsewhere a POSIX path
-    from one leading slash, never a filesystem root."""
+    from one leading slash, never a filesystem root. A path `prints_as_is` refuses is refused too, since a run prints
+    the files it writes below it, such as a review's record, and an agent passes the printed path back to a later
+    step, which would then name another file."""
     reader_path = f"config.{field}"
     path = READ.optional(READ.string, value, reader_path) if nullable else READ.string(value, reader_path)
     if path is None:
@@ -251,8 +253,16 @@ def validate_absolute_path(value: Any, field: str, *, nullable: bool = False) ->
     # No file system names a path holding NUL; refused here, every later open or stat of it would raise ValueError.
     if "\x00" in path:
         raise ConfigurationError(f"{field} must not hold a NUL character")
-    if sys.platform != "win32":
-        return _posix_absolute_path(path, field)
+    normalized = _posix_absolute_path(path, field) if sys.platform != "win32" else _windows_absolute_path(path, field)
+    if not prints_as_is(normalized):
+        raise ConfigurationError(
+            f"{field} {normalized!r} holds a character a line shows only as a space or an escape, or ends in "
+            "whitespace a line drops, so a path printed below it would name another file"
+        )
+    return normalized
+
+
+def _windows_absolute_path(path: str, field: str) -> str:
     normalized = ntpath.normpath(path)
     drive, tail = ntpath.splitdrive(normalized)
     if not drive or not tail.startswith(("\\", "/")) or drive.startswith("\\"):

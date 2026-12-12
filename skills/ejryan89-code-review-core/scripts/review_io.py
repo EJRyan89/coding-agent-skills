@@ -27,6 +27,7 @@ import json_reader
 import json_writer
 import private_folder
 from atomic_file import UnfinishedCopyError, present_when_replaced, read_refusals, replace_bytes, while_refused
+from flat_text import prints_as_is
 from process_identity import ProcessStatus, process_status, read_pid
 from review_process import same_process
 from skill_roots import skills_directory_holding
@@ -83,10 +84,18 @@ def working_path(explicit: Path | None, prefix: str, name: str) -> Path:
     """Where a command writes a working file: `explicit`, or `name` in a new temporary directory.
 
     A file left inside a skill directory makes the deployer see that skill as modified and stop updating it, so an
-    explicit path inside any skills directory is refused before anything is read or written.
+    explicit path inside any skills directory is refused before anything is read or written. The command prints the
+    path, and an agent passes it back to a later step, so an explicit path `prints_as_is` refuses is refused too, as
+    `private_folder.temporary_directory` refuses a temporary directory.
     """
     if explicit is None:
         return Path(tempfile.mkdtemp(prefix=prefix, dir=private_folder.temporary_directory())) / name
+    if not prints_as_is(str(explicit)):
+        raise PersistenceError(
+            f"{str(explicit)!r} holds a character a line shows only as a space or an escape, or ends in whitespace a "
+            "line drops, so the path printed would name another file; name a path that prints as it is, or omit the "
+            "option to write under a new temporary directory"
+        )
     root = skills_directory_holding(explicit)
     if root is not None:
         raise PersistenceError(

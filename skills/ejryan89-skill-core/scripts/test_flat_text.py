@@ -11,7 +11,16 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from flat_text import REASON_CHARACTERS, document_line, fact_line, flat_text, invisible, reason_line, single_line
+from flat_text import (
+    REASON_CHARACTERS,
+    document_line,
+    fact_line,
+    flat_text,
+    invisible,
+    prints_as_is,
+    reason_line,
+    single_line,
+)
 
 
 def code_points(text: str) -> str:
@@ -285,6 +294,37 @@ def test_a_shown_line_is_shown_again_unchanged_and_other_characters_are_kept() -
     once = flat_text(text)
     assert once == "\\u202eabc\\u202c caf\u00e9 \u00a1 \ufffd \U0001f600 \u05d0\u05d1"
     assert once == flat_text(once) == single_line(once)
+
+
+PRINTS_AS_IS = [
+    # (text, as is through single_line, as is through flat_text)
+    pytest.param("/runs/run-1/a b", True, True, id="plain-path-with-one-space"),
+    pytest.param("/runs/caf\u00e9/\u65e5\u672c", True, True, id="printable-letters"),
+    pytest.param("/runs/a  b", True, False, id="two-spaces"),
+    pytest.param("/runs/a\tb", False, False, id="tab"),
+    pytest.param(" /tmp/a", True, False, id="leading-space"),
+    pytest.param("/runs/a ", False, False, id="trailing-space"),
+    pytest.param("/runs/a\nb", False, False, id="line-break"),
+    pytest.param("/runs/a\x1bb", False, False, id="control"),
+    pytest.param("/runs/a\u200db", False, False, id="format-character"),
+    pytest.param("/runs/a\u034fb", False, False, id="grapheme-joiner"),
+    pytest.param("/runs/a\u3164b", False, False, id="hangul-filler"),
+    pytest.param("/runs/a\ufe00b", False, False, id="variation-selector"),
+    pytest.param("/runs/a\U000e0001b", False, False, id="tag-character"),
+    pytest.param("/runs/a\u0378b", False, False, id="unassigned"),
+    pytest.param("/runs/\u2764\ufe0f", True, True, id="kept-presentation-selector"),
+    pytest.param("\ufe0f/runs", False, False, id="presentation-selector-first"),
+    pytest.param("/runs/a \ufe0f", False, False, id="presentation-selector-after-a-space"),
+]
+
+
+@pytest.mark.parametrize(("text", "through_single_line", "through_flat_text"), PRINTS_AS_IS)
+def test_a_text_prints_as_is_only_when_the_line_shows_every_character_of_it_unchanged(
+    text: str, through_single_line: bool, through_flat_text: bool
+) -> None:
+    assert prints_as_is(text) is through_single_line
+    assert prints_as_is(text, single_line) is through_single_line
+    assert prints_as_is(text, flat_text) is through_flat_text
 
 
 class DocumentLineTests(unittest.TestCase):

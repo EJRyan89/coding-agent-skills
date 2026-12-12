@@ -21,6 +21,7 @@ holds the six characters `\\u202e` itself prints as the character would.
 
 `flat_text` also makes each run of whitespace one space and trims both ends, for free text. `single_line` keeps the
 text's spaces as they are and trims only its end, for a line whose layout is its own, such as an aligned summary row.
+`prints_as_is` says whether a text, such as a path an agent passes back, prints through either one exactly as it is.
 `fact_line` builds a tab-separated fact line whose every field goes through `flat_text`, so no field adds a line or a
 field of its own. `reason_line` gives what a failed command printed as the reason it failed, on one bounded line.
 `document_line` keeps a document's line as it is, its tabs, its spaces, its invisible characters, and its length, and
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 
 LINE_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # One character LINE_UNSAFE matches, but the tab, which a document's line may hold as its own layout.
@@ -118,6 +120,15 @@ def single_line(text: str) -> str:
     """`text` with each run of control characters and line separators made one space, each invisible character shown
     as its escape (see `visible`), its other whitespace kept, and none at its end."""
     return LINE_UNSAFE.sub(" ", visible(text)).rstrip()
+
+
+def prints_as_is(text: str, line: Callable[[str], str] = single_line) -> bool:
+    """Whether `text` prints on a line exactly as it is through `line`, `single_line` or `flat_text`: none of its
+    characters is a control character, a line separator, or an invisible character the line escapes, and, through
+    `flat_text`, it holds no run of whitespace but single spaces and none at either end. A path an agent or a person
+    passes back as printed names its file only when this holds, so a script prints such a path only then, and
+    otherwise refuses it, naming it in its escaped form."""
+    return line(text) == text
 
 
 def document_line(text: str) -> str:
