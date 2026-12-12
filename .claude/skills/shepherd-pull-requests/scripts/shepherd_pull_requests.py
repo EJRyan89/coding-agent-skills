@@ -117,6 +117,9 @@ Every line is one fact:
                                        branch first, then the pull request's head branch when a local branch of that
                                        name holds a commit the pull request carried and no other worktree has it
                                        checked out
+    MERGED_UNPRINTABLE #<number> worktree "<path>"
+                                       in place of MERGED, a worktree whose path or one of whose branches a line
+                                       cannot print as it is, its path shown escaped, to retire by hand from the hub
     MERGED_FAILED <reason>             the merged pull requests could not be listed or matched to the worktrees
     REMAINING <count>                  the open pull requests that are not drafts; 0 means none remains
 
@@ -145,7 +148,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 import git_worktrees
 import whole_number
 from console import run_main
-from flat_text import flat_text, reason_line, single_line
+from flat_text import flat_text, prints_as_is, reason_line, single_line
 from git_client import GitClient, GitError, output_line, output_lines
 from git_worktrees import Worktree, list_worktrees
 from github_client import GitHubClient, GitHubError
@@ -1033,9 +1036,14 @@ def merged_lines(
                 and carried(tip, each.head, history, in_base)
             ):
                 branches.append(each.branch)
-        named = "".join(f" branch {flat_text(branch)}" for branch in branches)
         number = max(each.number for each in found)
-        lines.append(f'MERGED #{number} worktree "{flat_text(Path(worktree.path).as_posix())}"{named}')
+        path = Path(worktree.path).as_posix()
+        if not all(prints_as_is(name, flat_text) for name in (path, *branches)):
+            # repo-cleanup would be handed the escaped path or branch, which names another folder or branch or none.
+            lines.append(f'MERGED_UNPRINTABLE #{number} worktree "{flat_text(path)}"')
+            continue
+        named = "".join(f" branch {branch}" for branch in branches)
+        lines.append(f'MERGED #{number} worktree "{path}"{named}')
     return lines
 
 

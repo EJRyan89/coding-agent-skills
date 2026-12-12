@@ -1426,15 +1426,15 @@ class FlatTextTest(FixtureTestCase):
             self.assertEqual([line], line.splitlines(), repr(line))
             self.assertIsNone(re.search(r"[\x00-\x1f\x7f-\x9f]", line), repr(line))
 
-    def test_a_merged_branch_name_and_worktree_path_are_flattened(self) -> None:
+    def test_a_merged_worktree_path_a_line_cannot_print_as_it_is_is_flattened_onto_its_own_line(self) -> None:
         worktree = self.root / ODD_FOLDER
         git("worktree", "add", "-q", "-b", ODD_BRANCH, str(worktree), directory=self.hub)
         head = git("rev-parse", "HEAD", directory=worktree)
         merged = [{"number": 9, "headRefName": ODD_BRANCH, "headRefOid": head}]
         _, lines = self.tick(StubGh(merged=merged), dry_run=True)
         self.assertEqual(
-            f'MERGED #9 worktree "{(self.root / FLAT_FOLDER).as_posix()}" branch {FLAT_BRANCH}',
-            self.line(lines, "MERGED "),
+            [f'MERGED_UNPRINTABLE #9 worktree "{(self.root / FLAT_FOLDER).as_posix()}"'],
+            [line for line in lines if line.startswith("MERGED")],
         )
         self.assert_one_line_each(lines)
 
@@ -2417,6 +2417,33 @@ class MergedTest(FixtureTestCase):
         status, lines = self.tick(gh, dry_run=True)
         self.assertEqual(0, status, lines)
         return [line for line in lines if line.startswith("MERGED")]
+
+    def test_a_worktree_whose_path_or_branch_a_line_cannot_print_as_it_is_is_named_for_retirement_by_hand(self) -> None:
+        # repo-cleanup would be handed the escaped path or branch, which names another folder or branch, or none.
+        joined = self.add_worktree("zero" + chr(0x200D) + "width", "fix/joined")
+        marked = self.add_worktree("marked", "fix/grapheme" + chr(0x034F) + "joiner")
+        spaced = self.add_worktree("two  spaces", "fix/spaced")
+        plain = self.add_worktree("plain", "fix/plain")
+        merged = [
+            {"number": number, "headRefName": branch, "headRefOid": self.commit_in(path, branch.replace("/", "-"))}
+            for number, path, branch in (
+                (31, joined, "fix/joined"),
+                (32, marked, "fix/grapheme" + chr(0x034F) + "joiner"),
+                (33, spaced, "fix/spaced"),
+                (34, plain, "fix/plain"),
+            )
+        ]
+        self.assertEqual(
+            sorted(
+                [
+                    f'MERGED_UNPRINTABLE #31 worktree "{self.root.as_posix()}/zero\\u200dwidth"',
+                    f'MERGED_UNPRINTABLE #32 worktree "{marked.as_posix()}"',
+                    f'MERGED_UNPRINTABLE #33 worktree "{self.root.as_posix()}/two spaces"',
+                    f'MERGED #34 worktree "{plain.as_posix()}" branch fix/plain',
+                ]
+            ),
+            sorted(self.merged_lines(StubGh(merged=merged))),
+        )
 
     def test_a_worktree_on_another_branch_is_matched_by_the_merged_head_commit(self) -> None:
         carried, unrelated, fresh, reopened = (
