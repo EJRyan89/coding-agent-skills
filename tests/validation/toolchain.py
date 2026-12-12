@@ -848,7 +848,7 @@ class ToolchainPolicies(unittest.TestCase):
         self.assertIn("python -m mypy --version", workflow)
         requirements = (REPOSITORY_ROOT / DEVELOPMENT_INPUT).read_text(encoding="utf-8")
         self.assertEqual(
-            ["ruff==0.17.6", "mypy==2.4.1", "pytest==9.2.0", "hypothesis==6.170.27"],
+            ["ruff==0.17.6", "mypy==2.4.1", "pytest==9.2.0", "hypothesis==6.170.33"],
             [line for line in requirements.splitlines() if "==" in line],
         )
         # Every other line is a comment or blank, and the packages are the ones the dependency document lists.
