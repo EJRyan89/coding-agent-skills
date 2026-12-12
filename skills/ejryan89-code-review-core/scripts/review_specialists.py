@@ -31,7 +31,6 @@ import private_folder
 from analyzer_config import roslyn_lower
 from bounded_process import non_interactive_environment, run_bounded
 from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, header_path, unquote
-from flat_text import LINE_UNSAFE
 from job_tree import TreeNotEnded, process_tree
 from review_analyzers import (
     CONFIGURED_RULE,
@@ -43,7 +42,8 @@ from review_analyzers import (
     rule_owners,
     tool_names,
 )
-from review_config import MODEL_ALIASES, higher_effort, safe_repository_path
+from review_config import MODEL_ALIASES, higher_effort
+from review_config import reviewable_path as reviewable_path  # its callers import it from here too
 from review_io import (
     CONTENT_ERRORS,
     PersistenceError,
@@ -208,16 +208,6 @@ def _header_path(rest: str) -> str | None:
         return git_line_path(rest)
     except DiffPathError as error:
         raise SpecialistError(str(error)) from error
-
-
-def reviewable_path(value: str) -> str | None:
-    """The path as reviewers see it, or None when no prompt, work file, or link may carry it: empty, absolute,
-    with a backslash, an empty, `.`, or `..` segment, or a character `LINE_UNSAFE` matches."""
-    if not safe_repository_path(value) or LINE_UNSAFE.search(value):
-        return None
-    if any(part in {"", ".", ".."} for part in value.split("/")):
-        return None
-    return value
 
 
 NUMBER_WIDTH = 6

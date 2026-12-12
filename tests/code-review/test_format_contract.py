@@ -1884,6 +1884,15 @@ STRING_PROBES = (
     "/a.cs",
     "src\\a.cs",
     "C:a.cs",
+    # What a diff header may not name, which a cited path may not either: an empty or `.` segment, and a character
+    # that breaks the line a report, a prompt, or a comment gives it.
+    "src//a.cs",
+    "src/",
+    "src/./a.cs",
+    "./a.cs",
+    "a\x00b",
+    "a\x7fb",
+    "a\u2028b",
     "C1",
     "C0",
     "C12",

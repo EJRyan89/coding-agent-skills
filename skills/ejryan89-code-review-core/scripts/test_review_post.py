@@ -688,6 +688,38 @@ class PostTests(PostFixture):
             [comment["body"] for comment in self.sent_payload(github)["comments"]],
         )
 
+    def test_a_cited_path_holding_backticks_or_a_mention_stays_inside_its_code_span(self) -> None:
+        # GitHub links no mention inside a code span, and a span ends only at a run of backticks as long as its fence.
+        rendered = {
+            "src/```.py": "````src/```.py:2````",
+            "`lead.py": "`` `lead.py:2 ``",
+            "trail.py`": "``trail.py`:2``",
+            "src/\uff20team.py": "`src/\uff20team.py:2`",
+            "src/@team.py": "`src/@team.py:2`",
+            "@team/a.py": "`@team/a.py:2`",
+        }
+        findings = []
+        for index, relative in enumerate(rendered, start=1):
+            finding = self.audit_finding(f"A{index:03}", "src/lock.py", 13, "Body.")
+            finding["cited"] = {"path": relative, "line": 2}
+            findings.append(finding)
+        names = [f"A{index:03}" for index in range(1, len(rendered) + 1)]
+        path = self.findings_file(findings)
+        code, draft = self.review(FakeGitHub(), "--findings-file", str(path), *names)
+        self.assertEqual(0, code, draft)
+        github = FakeGitHub()
+        code, lines = self.review(github, "--findings-file", str(path), "--post", draft[-1][7:], *names)
+        self.assertEqual(0, code, lines)
+        bodies = [comment["body"] for comment in self.sent_payload(github)["comments"]]
+        for (relative, span), body in zip(rendered.items(), bodies, strict=True):
+            with self.subTest(path=relative):
+                self.assertEqual(f"Body.\n\nCited: {span}", body)
+                fence = span[: len(span) - len(span.lstrip("`"))]
+                inside = span[len(fence) : -len(fence)]
+                self.assertTrue(span.endswith(fence), span)
+                self.assertNotIn(fence, inside, "nothing inside ends the span early")
+                self.assertIn(relative, inside)
+
     def test_a_saved_record_s_finding_citing_other_code_is_posted_with_its_cited_paragraph(self) -> None:
         versions = copy.deepcopy(test_review_fixture.VERSIONS)
         timeout, retry = versions[2]["findings"]

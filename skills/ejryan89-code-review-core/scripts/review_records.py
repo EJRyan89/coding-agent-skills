@@ -24,6 +24,7 @@ from review_config import (
     VerdictPolicy,
     is_unreviewed_suffix,
     read_source_root,
+    reviewable_path,
     safe_repository_path,
     validate_repository_identity,
     verdict_policy,
@@ -562,12 +563,13 @@ def read_location(reader: FieldReader, value: object, path: str) -> str:
 
 
 def read_cited(reader: FieldReader, value: object, path: str) -> Cited:
-    """A finding's `cited`, by its shape: exactly a safe repository path, a first line, and, when given, a last line no
-    earlier than the first. Whether the review's snapshot holds those lines is the run's `check`'s to judge."""
+    """A finding's `cited`, by its shape: exactly a path a diff header may name, as `reviewable_path` judges one, a
+    first line, and, when given, a last line no earlier than the first. Whether the review's snapshot holds those
+    lines is the run's `check`'s to judge."""
     cited = reader.json_object(value, path, required=CITED_FIELDS, optional=OPTIONAL_CITED_FIELDS)
     relative = reader.repository_path(cited["path"], f"{path}.path")
-    if not safe_repository_path(relative):
-        raise reader.fail(f"{path}.path", "a safe repository-relative path", json_writer.dumps(relative))
+    if reviewable_path(relative) is None:
+        raise reader.fail(f"{path}.path", "a path a diff header may name", json_writer.dumps(relative))
     line = reader.integer(cited["line"], f"{path}.line", minimum=1)
     read: Cited = {"path": relative, "line": line}
     if "end_line" in cited:

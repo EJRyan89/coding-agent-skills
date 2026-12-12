@@ -338,13 +338,24 @@ class RecordTests(unittest.TestCase):
         markdown = render_markdown(record, record_payload_hash="0" * 64)
         self.assertNotIn("**Cited:**", markdown, "a finding citing its own line names nothing more")
         self.assertIn("> **Line:** 42 | **Source:** generic\n>\n", markdown)
-        safe = "a safe repository-relative path"
+        safe = "a path a diff header may name"
         for bad, field, expected, found in (
             ({"path": "a.cs"}, "", "an object with field line", "an object without it"),
             ({"path": "a.cs", "line": 1, "column": 2}, "", "an object of known fields", 'unknown field "column"'),
             ({"path": "a.cs", "line": 0}, ".line", "an integer of at least 1", "integer 0"),
             ({"path": "a.cs", "line": 3, "end_line": 2}, ".end_line", "an integer of at least 3", "integer 2"),
             ({"path": "../a.cs", "line": 1}, ".path", safe, '"../a.cs"'),
+            # What a diff header may not name, `reviewable_path` judges: each would break the one line a report, a
+            # prompt, or a comment gives it, or name no file of its own.
+            ({"path": "src/a\nb.cs", "line": 1}, ".path", safe, '"src/a\\nb.cs"'),
+            ({"path": "src/a\r\nb.cs", "line": 1}, ".path", safe, '"src/a\\r\\nb.cs"'),
+            ({"path": "src/a\u2028b.cs", "line": 1}, ".path", safe, '"src/a\\u2028b.cs"'),
+            ({"path": "src/a\x00b.cs", "line": 1}, ".path", safe, '"src/a\\u0000b.cs"'),
+            ({"path": "src/a\x7fb.cs", "line": 1}, ".path", safe, '"src/a\\u007fb.cs"'),
+            ({"path": "src//a.cs", "line": 1}, ".path", safe, '"src//a.cs"'),
+            ({"path": "src/", "line": 1}, ".path", safe, '"src/"'),
+            ({"path": "src/./a.cs", "line": 1}, ".path", safe, '"src/./a.cs"'),
+            ({"path": "./a.cs", "line": 1}, ".path", safe, '"./a.cs"'),
             ("a.cs:1", "", "an object", 'string "a.cs:1"'),
         ):
             with self.subTest(bad=bad):

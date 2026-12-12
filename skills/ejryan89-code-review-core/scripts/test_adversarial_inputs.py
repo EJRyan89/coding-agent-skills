@@ -3382,7 +3382,7 @@ class CitedPathTests(AdversarialFixture):
         return sorted(path.relative_to(source).as_posix() for path in source.rglob("*"))
 
     def test_a_hostile_cited_path_is_its_roles_retry_with_nothing_written_followed_or_quoted(self) -> None:
-        shape = "a safe repository-relative path"
+        shape = "a path a diff header may name"
         written = "is where the snapshot holds a document's text or an agent folder's code"
         not_held = "is no file of the head commit the snapshot can hold"
         hostile = {
@@ -3390,6 +3390,10 @@ class CitedPathTests(AdversarialFixture):
             "app/../../outside.txt": shape,
             str(self.outside): shape,
             "app\\helper.py": shape,
+            "app//helper.py": shape,
+            "app/./helper.py": shape,
+            "app/helper.py\n": shape,
+            "app/help\u2028er.py": shape,
             "source-snapshot.json": written,
             "SOURCE-SNAPSHOT-TEXT/dot-claude/hooks/tool.py": written,
             "CLAUDE.md": "is left out of the source snapshot (agent-instruction)",
