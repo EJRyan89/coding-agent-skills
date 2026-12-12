@@ -736,11 +736,16 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
     (hashing.left_out): a hash that leaves files out never decides alone that a copy may be deleted, so one holding
     such a file, a `.pyc` written into it or a sidecar macOS wrote beside one of its files, is kept where it stands and
     the step fails, naming each such file and `__pycache__` folder, so one removal of what it names lets the next
-    recovery roll the run back, or the user reconciles it by hand. That removal does not finish a replay of the
-    rollback of an adopted item, or of one force-replaced with a copy equal to the render: its staged hash equals its
-    backup hash, so the replay takes the copy an earlier rollback restored for the run's own and deletes it. A failed
-    look at what it holds fails the step the same way, through _guarded. What is written into the copy between that
-    look and its rename to its deletion name is deleted with it: a stated limit, as for the hash before it.
+    recovery roll the run back, or the user reconciles it by hand. A failed look at what it holds fails the step the
+    same way, through _guarded. What is written into the copy between that look and its rename to its deletion name is
+    deleted with it: a stated limit, as for the hash before it.
+
+    A copy that matches the replaced copy's hash, with no transient backup beside it, is one an earlier rollback put
+    back, and is kept. That is tested before the staged hash, since an adopted item, or one force-replaced with a copy
+    equal to the render, records one hash for both: a replay of its finished rollback would otherwise take the restored
+    copy for the run's own and delete it. While the transient backup stands, the copy is the run's, and is deleted. A
+    copy matching both hashes with its backup gone by other hands is kept too: it is not proven the run's, and it holds
+    what the copy the run replaced held, by the hash.
     """
     target = _item_path(paths, entry)
     deletion = _deletion_path(paths, entry)
@@ -752,6 +757,11 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
         # A kill partway through deleting the copy left the rest of it at its deletion name.
         _finish_deletion(deletion)
         return True
+    if actual == backup_hash and not file_presence.is_occupied(_item_path(paths, entry, BACKUP_SUFFIX)):
+        # An earlier rollback already put the replaced copy back, perhaps after its deletion of the copy the run
+        # installed failed partway and left the rest of it under a deletion name. Tested first: see the docstring.
+        _finish_deletion(deletion)
+        return True
     if actual == entry["staged_hash"]:
         held = hashing.left_out(target)
         if held:
@@ -761,11 +771,6 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
             )
             return False
         _delete_copy(target, deletion, entry["item"])
-        return True
-    if actual == backup_hash and not file_presence.is_occupied(_item_path(paths, entry, BACKUP_SUFFIX)):
-        # An earlier rollback that stopped partway already put the replaced copy back, after its deletion of the copy
-        # the run installed failed partway and left the rest of it under a deletion name.
-        _finish_deletion(deletion)
         return True
     _warn(f"Cannot rollback install of {entry['item']} (hash mismatch)")
     return False

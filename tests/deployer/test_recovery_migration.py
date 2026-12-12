@@ -1970,6 +1970,107 @@ class RecoveryBranchTests(RecoveryTestCase):
         self.assertFalse(self.lock_dir.exists())
 
 
+class ReplayedRollbackTests(RecoveryTestCase):
+    """A rollback replayed after an earlier one finished keeps the copy that earlier one restored, even when the run's
+    staged hash equals the hash of the copy it replaced, as an adoption's does: deleting it would lose the item."""
+
+    RUN = "20260101-000000-adopt"
+    USER_TEXT = "the user's own copy\n"
+
+    def adopted(self, root: str, pyc: bool = False) -> tuple[Path, list[dict[str, Any]]]:
+        """An uncommitted run that adopted alpha, an unmanaged copy identical to its render, in root, stopped after its
+        install: the user's copy moved to its transient backup and the run's identical copy in its place, as
+        plan._replace moves them, with one hash in both journal entries. With pyc, the user's copy also holds a `.pyc`,
+        which the hash leaves out and the run's copy does not hold. Returns alpha's path and the entries."""
+        self.deployed(("beta", "Beta content"))
+        if root == "claude-agents":
+            alpha = self.claude_agents_dir / "alpha.md"
+            self.write(alpha, self.USER_TEXT)
+        else:
+            alpha = self.skills_dir / "alpha"
+            self.write(alpha / "SKILL.md", self.USER_TEXT)
+            if pyc:
+                (alpha / "user.pyc").write_bytes(b"\x00user bytecode")
+        adopted_hash = hashing.hash_path(alpha)
+        alpha.rename(alpha.with_name(transient_name(alpha.name)))
+        if root == "claude-agents":
+            self.write(alpha, self.USER_TEXT)
+        else:
+            self.write(alpha / "SKILL.md", self.USER_TEXT)
+        self.assertEqual(adopted_hash, hashing.hash_path(alpha), "the run's copy must hash as the user's does")
+        return alpha, [backup_entry(alpha.name, adopted_hash, root=root), install_entry(alpha.name, adopted_hash, root)]
+
+    def assert_users_copy(self, alpha: Path, pyc: bool = False) -> None:
+        """alpha is the user's copy, with nothing of the run's left beside it."""
+        text = alpha if alpha.is_file() else alpha / "SKILL.md"
+        self.assertEqual(self.USER_TEXT, text.read_text(encoding="utf-8"))
+        self.assertEqual(pyc, (alpha / "user.pyc").is_file())
+        self.assertFalse(alpha.with_name(transient_name(alpha.name)).exists())
+        self.assertFalse(alpha.with_name(deletion_name(alpha.name)).exists())
+
+    def assert_replay_keeps_the_restored_copy(self, root: str, pyc: bool = False) -> None:
+        """The first recovery rolls alpha back, but beta's step fails, so the run stays unreconciled and its journal is
+        kept; the next deployment replays the whole rollback, alpha's steps included, and keeps alpha as it was."""
+        alpha, adoption = self.adopted(root, pyc)
+        beta = self.skills_dir / "beta"
+        original = hashing.hash_path(beta)
+        beta.rename(beta.with_name(transient_name("beta")))
+        self.write(beta / "SKILL.md", "installed by the interrupted run\n")
+        replacement = [backup_entry("beta", original), install_entry("beta", hashing.hash_path(beta))]
+        journal_file = self.write_journal(self.RUN, *adoption, *replacement)
+        with failing_at("move", beta):
+            self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
+        self.assertTrue(journal_file.is_file())
+        self.assert_users_copy(alpha, pyc)
+        result = self.deploy_ok("--all")
+        self.assert_lines(result.output, f"Recovering uncommitted run {self.RUN} (rolling back)...")
+        self.assertNotIn("WARNING", result.output)
+        self.assertFalse(journal_file.exists())
+        self.assert_users_copy(alpha, pyc)
+        self.assertIn("Beta content", self.skill_text("beta"))
+
+    def test_a_replayed_rollback_of_an_adopted_skill_keeps_the_copy_the_first_rollback_restored(self) -> None:
+        self.assert_replay_keeps_the_restored_copy("")
+
+    def test_a_replayed_rollback_of_an_adopted_agent_keeps_the_copy_the_first_rollback_restored(self) -> None:
+        self.assert_replay_keeps_the_restored_copy("claude-agents")
+
+    def test_a_replayed_rollback_keeps_a_restored_copy_holding_what_its_hash_leaves_out(self) -> None:
+        # Nothing is deleted, so the stop for a copy holding what the hash leaves out does not apply.
+        self.assert_replay_keeps_the_restored_copy("", pyc=True)
+
+    def test_a_rollback_of_an_adoption_killed_before_its_journal_is_cleared_keeps_the_restored_copy(self) -> None:
+        alpha, adoption = self.adopted("")
+        journal_file = self.write_journal(self.RUN, *adoption)
+        with (
+            mock.patch.object(journal, "clear_run", side_effect=Killed),
+            self.assertRaises(Killed),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            journal.recover_incomplete(self.paths)
+        self.assertTrue(journal_file.is_file())
+        self.assert_users_copy(alpha)
+        result = self.deploy_ok("--all")
+        self.assertIn(f"Recovering uncommitted run {self.RUN} (rolling back)...\n  Recovery complete.", result.output)
+        self.assertNotIn("WARNING", result.output)
+        self.assertFalse(journal_file.exists())
+        self.assert_users_copy(alpha)
+
+    def test_a_rollback_of_an_adoption_with_its_backup_beside_it_deletes_the_runs_copy_and_restores_the_backup(
+        self,
+    ) -> None:
+        # With the transient backup still beside alpha, what stands at alpha is the run's copy, so equal hashes still
+        # delete it: only the user's copy holds the `.pyc`, so finding it at alpha shows the backup was moved back.
+        alpha, adoption = self.adopted("", pyc=True)
+        self.assertFalse((alpha / "user.pyc").exists())
+        self.write_journal(self.RUN, *adoption)
+        result = self.deploy_ok("--all")
+        self.assertIn(f"Recovering uncommitted run {self.RUN} (rolling back)...\n  Recovery complete.", result.output)
+        self.assertNotIn("WARNING", result.output)
+        self.assert_users_copy(alpha, pyc=True)
+
+
 class UnkeptBackupTests(RecoveryTestCase):
     """A backup the run does not keep is deleted only while it matches the hash the plan recorded; otherwise kept."""
 
