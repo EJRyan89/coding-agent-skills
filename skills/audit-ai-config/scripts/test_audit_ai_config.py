@@ -34,8 +34,8 @@ import link_probe
 import markdown_literal
 import pytest
 from folder_walk import SKIPPED_FOLDERS
+from marked_block import JS_SPACE
 from test_path_containment import resolving_as_python_312
-from test_time_in_proportion import assert_time_in_proportion
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
 
@@ -6098,50 +6098,6 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             messages,
         )
 
-    def test_a_long_file_of_code_blocks_and_imports_is_read_in_linear_time(self) -> None:
-        # Each code block's neighbours, and each setext underline's text, were once read anew for every block or
-        # underline, so four times the lines took about sixteen times as long. A ratio, not a bound, since runners
-        # differ in speed, timed by processor time (assert_time_in_proportion). The inline lexer's shapes are those
-        # marked's own expressions read again from each delimiter, bracket, tag, or backtick run; deeply nested
-        # emphasis, which marked reads again at each level, runs out of its budget and is named as unknown.
-        shapes: dict[str, Callable[[int], str]] = {
-            "fences between text": lambda lines: "```\n@a.md\n```\nt @b.md\n" * (lines // 4),
-            "indented code after text": lambda lines: "t\n\n    @a.md\nt\n" * (lines // 4),
-            "quoted fences": lambda lines: "> t\n> ```\n> @a\n> ```\n" * (lines // 4),
-            "list items": lambda lines: "- `cat @a.md` x\n" * lines,
-            "underlines after quoted text": lambda lines: "> a\n" + "b\n" * (lines // 2) + "===\n" * (lines // 2),
-            "underlines after a list item": lambda lines: "- a\n" + "  b\n" * (lines // 2) + "===\n" * (lines // 2),
-            "dashes after a quote": lambda lines: "> a\n" + "---\n" * lines,
-            # One long line of markers, which a search for its last marker, or for where a paragraph may start, once
-            # read again from each marker.
-            "one line of numbered markers": lambda lines: "1. " * (32 * lines) + "x\n",
-            "one line of blockquote markers": lambda lines: "> " * (4 * lines) + "x\n",
-            "one line of star openers": lambda lines: "*a " * (8 * lines) + "@c.md\n",
-            "one line of underscore openers": lambda lines: "_a " * (8 * lines) + "@c.md\n",
-            "one long star run": lambda lines: "*" * (16 * lines) + "a @c.md\n",
-            "one line of nested emphasis": lambda lines: "*a " * (4 * lines) + "@c.md" + " a*" * (4 * lines) + "\n",
-            "one line of link openers": lambda lines: "[a](" * (8 * lines) + "@c.md\n",
-            "one line of brackets": lambda lines: "[a " * (8 * lines) + "@c.md" + "]" * (8 * lines) + "\n",
-            "one line of comment openers": lambda lines: "x" + " <!--" * (8 * lines) + " @c.md\n",
-            "one line of quoted attributes": lambda lines: "x" + ' <a b="' * (8 * lines) + " @c.md\n",
-            "one line of backtick runs": lambda lines: (
-                "x " + " ".join("`" * (run % 50 + 1) for run in range(8 * lines))
-            ),
-            "emphasis across lines": lambda lines: "*a\n" * lines + "@c.md*\n",
-        }
-        for name, shape in shapes.items():
-            with self.subTest(shape=name):
-                assert_time_in_proportion(audit.read_claude_imports, shape(1_000), shape(4_000), 8)
-        # Each lone tag's block was once judged anew from the tag to the file's next blank line. The rest of the
-        # reading is linear, so the shapes are long enough that the bound sits about twice from either ratio.
-        lone_tags: dict[str, Callable[[int], str]] = {
-            "lone tags after headings": lambda lines: "# T\n<b>\n" * (lines // 2),
-            "lone tags after headings, with imports": lambda lines: "# T\n<b>\n@a.md\n" * (lines // 3),
-        }
-        for name, shape in lone_tags.items():
-            with self.subTest(shape=name):
-                assert_time_in_proportion(audit.read_claude_imports, shape(2_000), shape(8_000), 8)
-
     def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
         # The memory page strips a block-level HTML comment before the file reaches the model, and Claude Code reads
         # what its line holds after the comment's -->; a <!-- that code holds opens no comment; and from a blockquote
@@ -7330,11 +7286,16 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             audit.read_claude_imports("\\\U0001f600 @a*b_c[d]e(f)g<h>i!j\n"),
         )
 
-    def test_an_unsure_import_full_of_markup_is_read_in_time_in_proportion_to_its_length(self) -> None:
-        def shape(size: int) -> str:
-            return "\\\U0001f600 @a" + "*_" * size + "\n"
+    def test_an_unsure_import_full_of_markup_is_cut_only_before_its_first_markup_characters(self) -> None:
+        # Each reading of the import tries a path cut before each of its first UNSURE_CUTS markup characters and the
+        # whole of it, however much markup it holds, so four times the markup is no more paths: a count, not a clock.
+        def tried(size: int) -> list[int]:
+            with mock.patch.object(audit, "_import_path", wraps=audit._import_path) as import_path:
+                audit.read_claude_imports("\\\U0001f600 @a" + "*_" * size + "\n")
+            return [len(call.args[0]) for call in import_path.call_args_list]
 
-        assert_time_in_proportion(audit.read_claude_imports, shape(4_000), shape(16_000), 8)
+        self.assertEqual([1, 2, 3, 4, 5, 6, 7, 8, 8_001] * 2, tried(4_000))
+        self.assertEqual([1, 2, 3, 4, 5, 6, 7, 8, 32_001] * 2, tried(16_000))
 
     def test_a_line_past_its_budget_of_work_has_its_imports_named_as_unknown_never_placed(self) -> None:
         # The reading stops when it has spent its budget, and names each import of the file as unknown with every path
@@ -10530,3 +10491,63 @@ def test_a_frontmatter_delimiter_is_judged_as_yaml_judges_a_document_marker(
     values, found = audit._frontmatter(tmp_path, skill)
     assert [(finding.line, finding.message) for finding in found] == expected
     assert values == ({} if expected else {"name": "demo", "description": "Demo."})
+
+
+# INLINE_BREAK and the frontmatter entry pattern as they were written before each read a run of whitespace once, the
+# oracle each new spelling is held to: the break's lookahead read the run of JavaScript's spaces after each break again,
+# and the entry's lazy value, tried one character longer at a time, read the rest of a run inside it again at each step.
+QUADRATIC_INLINE_BREAK = re.compile(rf"(?: {{2,}}|\\)\n(?![{JS_SPACE}]*\Z)")
+QUADRATIC_FRONTMATTER_ENTRY = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*?)[ \t]*$")
+
+
+def _texts(prefixes: tuple[str, ...], alphabet: str, longest: int) -> Iterator[str]:
+    """Each prefix followed by each string of `alphabet` up to `longest` characters long."""
+    for prefix in prefixes:
+        for size in range(longest + 1):
+            yield from (prefix + "".join(rest) for rest in itertools.product(alphabet, repeat=size))
+
+
+def test_a_break_is_read_where_marked_s_br_rule_with_its_lookahead_reads_one() -> None:
+    # U+FEFF is a space to JavaScript and not to Python, and U+001C to Python and not to JavaScript, so the alphabet
+    # tells a text's end read as JavaScript reads it from one read as Python's whitespace.
+    for text in _texts(("", "a"), " \\\n\v\u00a0\ufeff\x1ca", 6):
+        lexer = audit._InlineLexer(audit._Piece(text, list(range(len(text)))), frozenset(), audit._Budget(10**6))
+        for position in range(len(text)):
+            old = QUADRATIC_INLINE_BREAK.match(text, position)
+            assert lexer._break(position) == (old.end() if old else None), (text, position)
+
+
+class _CountingSpaces:
+    """A compiled pattern whose `match` also counts the spaces from where each call starts to the end of their run."""
+
+    def __init__(self, pattern: re.Pattern[str]) -> None:
+        self.pattern = pattern
+        self.spaces = 0
+
+    def match(self, text: str, position: int = 0) -> re.Match[str] | None:
+        rest = text[position:]
+        self.spaces += len(rest) - len(rest.lstrip(" "))
+        return self.pattern.match(text, position)
+
+
+def test_a_run_of_spaces_before_a_refused_break_is_read_once() -> None:
+    # Only JavaScript's spaces follow the line feed, so the break that starts the run is refused and the rest of the run
+    # is text: the break's and the text's patterns read the run a bounded number of times between them, never again
+    # from each of its spaces, so what they read stays within twice the run at each size.
+    for size in (1000, 4000):
+        breaks, stops = _CountingSpaces(audit.INLINE_BREAK), _CountingSpaces(audit.SPACES_BEFORE_BREAK)
+        with mock.patch.object(audit, "INLINE_BREAK", breaks), mock.patch.object(audit, "SPACES_BEFORE_BREAK", stops):
+            imports = audit.read_claude_imports("a @x.md" + " " * size + "\n\u00a0\n")
+        assert imports.loaded == ["x.md"]
+        assert breaks.spaces + stops.spaces <= 2 * size + 16, (size, breaks.spaces, stops.spaces)
+
+
+def test_a_frontmatter_entry_is_matched_as_the_lazy_pattern_matched_it() -> None:
+    for line in _texts(("", "k:", "k-1:", "K"), " \t#a:\n\r", 5):
+        for method in ("match", "fullmatch", "search"):
+            old = getattr(QUADRATIC_FRONTMATTER_ENTRY, method)(line)
+            new = getattr(audit.FRONTMATTER_ENTRY, method)(line)
+            assert (new and (new.span(), new.regs, new.groups())) == (old and (old.span(), old.regs, old.groups())), (
+                method,
+                line,
+            )

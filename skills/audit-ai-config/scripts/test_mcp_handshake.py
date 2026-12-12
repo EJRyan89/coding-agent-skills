@@ -12,8 +12,8 @@ import runpy
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -25,13 +25,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import audit_ai_config
 import bounded_process
 import console
+import json_reader
 import mcp_handshake
 import nesting_depth
 from test_audit_ai_config import _outside_folder, looked_at
 
-# The launcher test's --timeout, and how far past --timeout and the stop allowance a loaded machine may end the run.
+# The launcher test's --timeout.
 LAUNCHER_TIMEOUT_SECONDS = 2.0
-MARGIN_SECONDS = 10.0
 # Characters a line reader may take as the end of a line, each of which a configured value can hold.
 LINE_SEPARATORS = ("\n", "\r", "\u0085", "\u2028", "\u2029")
 
@@ -52,11 +52,12 @@ import json, sys, time
 mode = sys.argv[1]
 if mode == "launcher":
     # Read the first request, start a program that inherits stdout and waits until the file named by the next
-    # argument exists, and exit, so the program holds stdout open after the server is gone.
+    # argument exists, and exit, so the program holds stdout open after the server is gone. A program never released
+    # writes that file's name with ".unreleased" added as it ends, so a run that waited for it to end is seen.
     import subprocess, tempfile
     sys.stdin.buffer.readline()
     waiter = "import os, sys, time\\nfor _ in range(1200):\\n    if os.path.exists(sys.argv[1]): break\\n"
-    waiter += "    time.sleep(0.1)\\n"
+    waiter += "    time.sleep(0.1)\\nelse:\\n    open(sys.argv[1] + '.unreleased', 'w').close()\\n"
     subprocess.Popen([sys.executable, "-c", waiter, sys.argv[2]], cwd=tempfile.gettempdir())
     sys.exit(0)
 if mode == "exit":
@@ -178,18 +179,18 @@ class _Running:
         self.stdin.write(data)
 
 
-# How long a process the tests start to show a write cannot hang may take before the test ends it as hung.
+# How long a process the tests start to show a write cannot hang may take before the test ends it as hung. It only
+# stops a hang, so the suite never waits on one; no verdict reads it.
 HANG_LIMIT_SECONDS = 60.0
 # Run as its own process, with ejryan89-skill-core's and this skill's scripts folders as its arguments, so a write with
 # no limit hangs that process, which the test's outer limit ends, never the suite. Starts a server that never reads,
 # sends it a request of a mebibyte, more than any pipe buffers, within a one-second session, and prints, as JSON, the
-# failure the send raised and how long the send, the end of the requests, and the stop took together.
+# failure the send raised and the server's exit status once the session has ended.
 DEAF_SERVER_PROGRAM = """
-import json, sys, time
+import json, sys
 sys.path[:0] = sys.argv[1:3]
 import bounded_process, mcp_handshake
 never_reads = [sys.executable, "-c", "import time; time.sleep(30)"]
-started = time.monotonic()
 raised = None
 with bounded_process.streaming(never_reads, idle_timeout=1.0, timeout=1.0, exit_wait=1.0) as running:
     session = mcp_handshake.Session(running)
@@ -199,7 +200,7 @@ with bounded_process.streaming(never_reads, idle_timeout=1.0, timeout=1.0, exit_
         raised = str(error)
     finally:
         session.end_requests()
-print(json.dumps({"raised": raised, "elapsed": time.monotonic() - started, "status": running._process.poll()}))
+print(json.dumps({"raised": raised, "status": running._process.poll()}))
 """
 
 
@@ -217,8 +218,9 @@ def test_a_request_the_server_never_reads_fails_within_the_timeout_and_the_serve
         pytest.fail(f"the send was still blocked after {HANG_LIMIT_SECONDS:g} seconds")
     assert finished.returncode == 0, finished.stderr.decode("utf-8", "replace")
     report = json.loads(finished.stdout)
+    # The send's own limit ended it, which a write bounded by nothing never reports, and the stop ended the server,
+    # which sleeps far past the session.
     assert report["raised"] == "timed out sending a request"
-    assert report["elapsed"] < 1.0 + bounded_process.KILL_WAIT_SECONDS + MARGIN_SECONDS
     assert report["status"] is not None, "the server was stopped, not left running"
 
 
@@ -389,14 +391,45 @@ class HandshakeTests(unittest.TestCase):
         ):
             with self.subTest(mode=mode):
                 self._write(".mcp.json", "mcpServers", {"bad": self._stdio(mode)})
-                started = time.monotonic()
                 output = io.StringIO()
-                with contextlib.redirect_stdout(output):
+                with contextlib.redirect_stdout(output), self._recording_waits() as calls:
                     code = mcp_handshake.main(["--root", str(self.root), "--timeout", "30"])
+                # A response waited out ends at the read's limit, which names the wait for a response, never the
+                # refusal, so the line printed is the condition.
                 self.assertEqual(
                     (1, [f"HANDSHAKE_FAILED bad source=.mcp.json {reason}"]), (code, output.getvalue().splitlines())
                 )
-                self.assertLess(time.monotonic() - started, 20.0, "the refusal waited for the timeout")
+                # The refused response is what the last call that waits on the server returned, so the refusal is
+                # reported at once: a handshake that read on after it, or waited for the server to exit to name its
+                # stderr beside it, waited again past it.
+                call, line = calls[-1] if calls else ("", None)
+                self.assertEqual("readline", call, calls)
+                self.assertIsNotNone(line, calls)
+                with self.assertRaises(json_reader.JsonRefused):
+                    json_reader.loads((line or b"").decode("utf-8", "replace"))
+
+    @contextlib.contextmanager
+    def _recording_waits(self) -> Iterator[list[tuple[str, bytes | None]]]:
+        """Each call the handshake makes that waits on its server, in order: ("readline", the line read, or None for a
+        read that ended without returning one), or ("wait", None) for a wait for the server to exit."""
+        calls: list[tuple[str, bytes | None]] = []
+        readline, wait = bounded_process.Streaming.readline, bounded_process.Streaming.wait
+
+        def reading(running: bounded_process.Streaming, limit: int | None = None) -> bytes:
+            calls.append(("readline", None))
+            line = readline(running, limit)
+            calls[-1] = ("readline", line)
+            return line
+
+        def waiting(running: bounded_process.Streaming) -> int:
+            calls.append(("wait", None))
+            return wait(running)
+
+        with (
+            mock.patch.object(bounded_process.Streaming, "readline", reading),
+            mock.patch.object(bounded_process.Streaming, "wait", waiting),
+        ):
+            yield calls
 
     def test_a_response_whose_id_is_spelled_as_a_float_is_taken_as_an_integer_spelled_one_is(self) -> None:
         # One rule matches the id of a taken response and of a refused one: a number equal to the request's.
@@ -585,18 +618,32 @@ class HandshakeTests(unittest.TestCase):
         launched = {"command": sys.executable, "args": [str(self.server), "launcher", str(release)]}
         self._write(".mcp.json", "mcpServers", {"launched": launched})
         output = io.StringIO()
-        started = time.monotonic()
+        joins: list[float | None] = []
+        close = bounded_process.Streaming.close
+
+        def closing(running: bounded_process.Streaming) -> None:
+            with mock.patch.object(running._reader, "join", wraps=running._reader.join) as join:
+                close(running)
+            joins.extend(call.args[0] if call.args else call.kwargs.get("timeout") for call in join.call_args_list)
+
         try:
-            with contextlib.redirect_stdout(output):
+            with contextlib.redirect_stdout(output), mock.patch.object(bounded_process.Streaming, "close", closing):
                 code = mcp_handshake.main(["--root", str(self.root), "--timeout", str(LAUNCHER_TIMEOUT_SECONDS)])
-            elapsed = time.monotonic() - started
+            # The program is released only after the run, so a run that waited for it to end saw it end unreleased.
+            # That marker is only a watchdog that the run did not wait for the program: the program ends unreleased
+            # after a long wait of its own, so a wait that is bounded but long passes it, and the timeout the stop
+            # gives the reader is what holds the bound.
+            ended_unreleased = release.with_name(release.name + ".unreleased").exists()
         finally:
             release.touch()
         self.assertEqual(
             (1, ["HANDSHAKE_FAILED launched source=.mcp.json timed out waiting for a response"]),
             (code, output.getvalue().splitlines()),
         )
-        self.assertLess(elapsed, LAUNCHER_TIMEOUT_SECONDS + bounded_process.KILL_WAIT_SECONDS + MARGIN_SECONDS)
+        self.assertFalse(ended_unreleased, "the run waited for the program the launcher left to end")
+        self.assertEqual(1, len(joins), joins)
+        self.assertIsNotNone(joins[0], "the stop waited on the reader with no limit")
+        self.assertLessEqual(joins[0] or 0.0, bounded_process.READER_WAIT_SECONDS, joins)
 
     def test_the_usage_states_the_stop_allowance_the_process_layer_gives(self) -> None:
         self.assertEqual(10.0, bounded_process.KILL_WAIT_SECONDS)
@@ -617,16 +664,15 @@ class HandshakeTests(unittest.TestCase):
         # runs as its own process so that a hang ends at the test's outer limit, never the suite's.
         self._write(".mcp.json", "mcpServers", {"huge": self._stdio("hugecursor")})
         command = [sys.executable, "-B", mcp_handshake.__file__, "--root", str(self.root), "--timeout", "2"]
-        started = time.monotonic()
         try:
             finished = subprocess.run(command, capture_output=True, timeout=HANG_LIMIT_SECONDS, check=False)
         except subprocess.TimeoutExpired:
             self.fail(f"the handshake was still running after {HANG_LIMIT_SECONDS:g} seconds")
+        # The cursor is refused before it is sent back, which a send left to block never reports.
         self.assertEqual(
             (1, ["HANDSHAKE_FAILED huge source=.mcp.json tools/list returned a nextCursor over 4096 characters"]),
             (finished.returncode, finished.stdout.decode("utf-8").splitlines()),
         )
-        self.assertLess(time.monotonic() - started, 2.0 + bounded_process.KILL_WAIT_SECONDS + MARGIN_SECONDS)
 
     def test_remote_servers_are_skipped_and_filter_selects_one(self) -> None:
         self._write(

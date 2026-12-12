@@ -46,7 +46,13 @@ THEMATIC_BREAK = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
 # A line that is an ATX heading with text, as CommonMark reads one: up to three spaces of indentation, one to six `#`
 # as its level, a space or a tab, then its text, less a closing run of `#` after a space or a tab. `\s` would admit
 # every Unicode space, so a line Markdown shows as prose, such as `#` and a no-break space, would be read as a heading.
-ATX_HEADING = re.compile(r" {0,3}(?P<marks>#{1,6})[ \t]+(?P<text>.*?)(?:[ \t]+#+)?[ \t]*$")
+# The text is read greedily to the last character other than a space or a tab that a closing run follows, or else to
+# its last such character, and the spaces after the marks are taken possessively, so a run of spaces is read once: a
+# lazy text, tried one character longer at a time, read the rest of a run inside it again at each step.
+ATX_HEADING = re.compile(
+    r" {0,3}(?P<marks>#{1,6})[ \t]++(?P<text>[^\n]*[^ \t\n](?=[ \t]+#+[ \t]*$)|(?:[^\n]*[^ \t\n])?)"
+    r"(?:[ \t]+#+)?[ \t]*$"
+)
 # An ATX heading with no text: up to three spaces of indentation and one to six `#`, with nothing after them but spaces
 # or tabs. It ends a paragraph as any heading does, though ATX_HEADING, which reads a heading's text, matches none.
 EMPTY_ATX_HEADING = re.compile(r" {0,3}#{1,6}[ \t]*")
