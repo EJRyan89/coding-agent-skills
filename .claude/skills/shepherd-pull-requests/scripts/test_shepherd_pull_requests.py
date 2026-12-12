@@ -1426,15 +1426,15 @@ class FlatTextTest(FixtureTestCase):
             self.assertEqual([line], line.splitlines(), repr(line))
             self.assertIsNone(re.search(r"[\x00-\x1f\x7f-\x9f]", line), repr(line))
 
-    def test_a_merged_branch_name_and_worktree_path_are_flattened(self) -> None:
+    def test_a_merged_worktree_path_a_line_cannot_print_as_it_is_is_flattened_onto_its_own_line(self) -> None:
         worktree = self.root / ODD_FOLDER
         git("worktree", "add", "-q", "-b", ODD_BRANCH, str(worktree), directory=self.hub)
         head = git("rev-parse", "HEAD", directory=worktree)
         merged = [{"number": 9, "headRefName": ODD_BRANCH, "headRefOid": head}]
         _, lines = self.tick(StubGh(merged=merged), dry_run=True)
         self.assertEqual(
-            f'MERGED #9 worktree "{(self.root / FLAT_FOLDER).as_posix()}" branch {FLAT_BRANCH}',
-            self.line(lines, "MERGED "),
+            [f'MERGED_UNPRINTABLE #9 worktree "{(self.root / FLAT_FOLDER).as_posix()}"'],
+            [line for line in lines if line.startswith("MERGED")],
         )
         self.assert_one_line_each(lines)
 
@@ -1737,6 +1737,19 @@ class OutOfStepTest(FixtureTestCase):
         self.assertTrue(self.line(lines, "PR #44 ").endswith(" none"))
         self.assertFalse(any(line.startswith(("JUDGED", "RERUN", "WOULD_RERUN", "DEFECT")) for line in lines))
         self.assertFalse(any(call[1:3] == ["run", "view"] for call in gh.calls))
+
+    def test_a_stale_head_whose_branch_a_line_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill messages the session holding the OUT_OF_STEP branch, which would be looked for by another name.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        shown = "fix/zero" + chr(92) + "u200dwidth"
+        first, after = self.branches_behind_and_current()
+        self.push_branch(after, hidden)
+        status, lines = self.tick(StubGh([pull(47, merge="BEHIND", head=first, branch=hidden)]))
+        self.assertEqual(1, status)
+        stale = self.line(lines, "OUT_OF_STEP #47 ")
+        self.assertEqual(f"OUT_OF_STEP #47 {shown} head {first[:7]} branch {after[:7]}", stale)
+        self.assertEqual(f"UNPRINTABLE_BRANCH #47 {shown}", lines[lines.index(stale) + 1])
+        self.assertEqual(1, sum(line.startswith("UNPRINTABLE_BRANCH") for line in lines))
 
     def test_a_branch_from_another_repository_is_not_compared_with_origin_s(self) -> None:
         first, after = self.branches_behind_and_current()
@@ -2173,6 +2186,25 @@ class JudgementTest(FixtureTestCase):
         )
         self.assertEqual([], gh.writes())
 
+    def test_a_branch_a_line_cannot_print_as_it_is_is_named_unprintable_once_after_its_lines(self) -> None:
+        # The skill messages the session whose worktree holds the printed branch, which would name another branch.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        shown = "fix/zero" + chr(92) + "u200dwidth"
+        gh = StubGh(
+            [pull(20, state="FAILURE", merge="DIRTY", branch=hidden), pull(21, merge="DIRTY")],
+            runs={RUN: run_view([job("Windows shard 4/4, Python 3.11", "failure")])},
+            logs={1: failed_log(MYPY_BLOCK)},
+        )
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        conflict = self.line(lines, "CONFLICT #20 ")
+        defect = self.line(lines, "DEFECT #20 ")
+        self.assertTrue(conflict.startswith(f"CONFLICT #20 {shown} head "), conflict)
+        self.assertTrue(defect.startswith(f"DEFECT #20 {shown} leg "), defect)
+        self.assertEqual([f"UNPRINTABLE_BRANCH #20 {shown}"], [line for line in lines if "UNPRINTABLE" in line])
+        self.assertEqual(lines.index(conflict) + 1, lines.index(f"UNPRINTABLE_BRANCH #20 {shown}"))
+        self.assertTrue(self.line(lines, "CONFLICT #21 ").startswith("CONFLICT #21 fix/topic-21 head "))
+
     def test_a_failed_policy_check_is_a_defect_naming_it(self) -> None:
         policy = ["", RULE, "FAIL: test_skill_grants (tests.validation.skill_grants.Test.test_skill_grants)", DASHES]
         _, lines, _ = self.red([job("Validation on Linux", "failure")], {1: failed_log(SILENT_BLOCK, extra=policy)})
@@ -2221,6 +2253,21 @@ class JudgementTest(FixtureTestCase):
         self.assertEqual(
             f'RERUN_SPENT #20 run {RUN} attempt 2 termination leg "Windows shard 2/4"', self.line(lines, "RERUN_SPENT ")
         )
+        self.assertEqual([], gh.writes())
+
+    def test_a_spent_rerun_whose_branch_a_line_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill treats a spent rerun it reads as the change's as a defect, messaging the session holding the branch.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        gh = StubGh(
+            [pull(20, state="FAILURE", branch=hidden)],
+            runs={RUN: run_view([job("Windows shard 2/4", "failure")], attempt=2)},
+            logs={1: failed_log(TERMINATED_BLOCK)},
+        )
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        spent = self.line(lines, "RERUN_SPENT #20 ")
+        self.assertEqual(f'RERUN_SPENT #20 run {RUN} attempt 2 termination leg "Windows shard 2/4"', spent)
+        self.assertEqual("UNPRINTABLE_BRANCH #20 fix/zero" + chr(92) + "u200dwidth", lines[lines.index(spent) + 1])
         self.assertEqual([], gh.writes())
 
     def test_a_validation_check_naming_no_run_ends_the_tick_and_a_red_check_without_one_is_a_defect(self) -> None:
@@ -2417,6 +2464,33 @@ class MergedTest(FixtureTestCase):
         status, lines = self.tick(gh, dry_run=True)
         self.assertEqual(0, status, lines)
         return [line for line in lines if line.startswith("MERGED")]
+
+    def test_a_worktree_whose_path_or_branch_a_line_cannot_print_as_it_is_is_named_for_retirement_by_hand(self) -> None:
+        # repo-cleanup would be handed the escaped path or branch, which names another folder or branch, or none.
+        joined = self.add_worktree("zero" + chr(0x200D) + "width", "fix/joined")
+        marked = self.add_worktree("marked", "fix/grapheme" + chr(0x034F) + "joiner")
+        spaced = self.add_worktree("two  spaces", "fix/spaced")
+        plain = self.add_worktree("plain", "fix/plain")
+        merged = [
+            {"number": number, "headRefName": branch, "headRefOid": self.commit_in(path, branch.replace("/", "-"))}
+            for number, path, branch in (
+                (31, joined, "fix/joined"),
+                (32, marked, "fix/grapheme" + chr(0x034F) + "joiner"),
+                (33, spaced, "fix/spaced"),
+                (34, plain, "fix/plain"),
+            )
+        ]
+        self.assertEqual(
+            sorted(
+                [
+                    f'MERGED_UNPRINTABLE #31 worktree "{self.root.as_posix()}/zero\\u200dwidth"',
+                    f'MERGED_UNPRINTABLE #32 worktree "{marked.as_posix()}"',
+                    f'MERGED_UNPRINTABLE #33 worktree "{self.root.as_posix()}/two spaces"',
+                    f'MERGED #34 worktree "{plain.as_posix()}" branch fix/plain',
+                ]
+            ),
+            sorted(self.merged_lines(StubGh(merged=merged))),
+        )
 
     def test_a_worktree_on_another_branch_is_matched_by_the_merged_head_commit(self) -> None:
         carried, unrelated, fresh, reopened = (
@@ -2885,6 +2959,23 @@ class PremergeReviewTest(FixtureTestCase):
             f'REVIEWED #63 fix/topic-63 head {HEAD[:7]} v1 APPROVE report "{REPORT}"', self.line(lines, "REVIEWED ")
         )
         self.assertEqual([], self.compares(gh))
+
+    def test_a_reviewed_head_whose_branch_a_line_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill tells the session holding the REVIEWED branch its verdict; it would be looked for by another name.
+        tip = git("rev-parse", "main", directory=self.hub)
+        hidden = "fix/hangul" + chr(0x3164) + "filler"
+        shown = "fix/hangul" + chr(92) + "u3164filler"
+        _, lines, _ = self.review_tick(
+            StubGh([pull(64, branch=hidden), pull(66)]), {64: reviewed(HEAD, base=tip), 66: reviewed(HEAD, base=tip)}
+        )
+        self.assertEqual(
+            [
+                f'REVIEWED #64 {shown} head {HEAD[:7]} v1 APPROVE report "{REPORT}"',
+                f"UNPRINTABLE_BRANCH #64 {shown}",
+                f'REVIEWED #66 fix/topic-66 head {HEAD[:7]} v1 APPROVE report "{REPORT}"',
+            ],
+            [line for line in lines if line.startswith(("REVIEW", "UNPRINTABLE"))],
+        )
 
     def test_a_comparison_that_fails_or_cannot_be_made_is_due(self) -> None:
         own, _, _ = self.topic()

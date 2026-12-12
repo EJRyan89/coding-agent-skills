@@ -53,6 +53,8 @@ def temporary_store_folds_case() -> bool:
 FOLDS_CASE = temporary_store_folds_case()
 
 # Characters a reader splits a line at: the two a shell does, and the three str.splitlines also does.
+# How a path a later command takes is refused when a line cannot print it as it is.
+UNPRINTABLE = "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops"
 LINE_BREAKS = ("\n", "\r", "\u2028", "\u2029", "\x85")
 
 # The characters str.splitlines breaks a line at and text_lines, as YAML 1.2 and CommonMark, does not.
@@ -3378,6 +3380,23 @@ class ResolveTests(unittest.TestCase):
                     )
             settings.unlink()
 
+    def test_a_settings_value_a_line_cannot_print_as_it_is_is_refused_naming_the_setting(self) -> None:
+        # The directory printed would name another folder, and the note names the setting that chose it.
+        user = self.home / ".claude" / "settings.json"
+        for value in ("~/zero" + chr(0x200D) + "width", "~/hangul" + chr(0x3164) + "filler", "~/trailing "):
+            with self.subTest(value=ascii(value)):
+                write(user, json.dumps({"autoMemoryDirectory": value}))
+                self.assertEqual(
+                    [
+                        f"REPO {self.repo.resolve()}",
+                        "NO_MEMORY_DIR",
+                        self.SETTINGS_NOTE,
+                        f"NOTE autoMemoryDirectory in {user} holds a character a line shows only as a space or an "
+                        f"escape, or ends in whitespace a line drops: {flat_text(repr(value))}",
+                    ],
+                    self.resolve_lines(),
+                )
+
     def test_a_directory_holding_a_line_break_resolves_to_none(self) -> None:
         for character in LINE_BREAKS:
             name = f"shared{character}EXISTS yes"
@@ -3416,6 +3435,59 @@ class ResolveTests(unittest.TestCase):
             ],
             [line for line in lines if line.startswith("NOTE Left out")],
         )
+
+    def test_a_directory_a_line_cannot_print_as_it_is_resolves_to_none(self) -> None:
+        # A later command takes the printed path, which would name another folder.
+        name = "pro" + chr(0x200C) + "ject"
+        result = self.resolve({"CLAUDE_CODE_PROJECT_DIR_NAME": name})
+        lines = one_fact_per_line(self, "\n".join(memory_audit.resolve_lines(self.repo, result)) + "\n", RESOLVE_LABELS)
+        directory = self.home / ".claude" / "projects" / name / "memory"
+        self.assertEqual(
+            [
+                f"REPO {self.repo}",
+                "NO_MEMORY_DIR",
+                self.SETTINGS_NOTE,
+                f"NOTE The memory directory from CLAUDE_CODE_PROJECT_DIR_NAME {UNPRINTABLE}: "
+                f"{flat_text(repr(str(directory)))}",
+            ],
+            lines,
+        )
+
+    def test_a_candidate_a_line_cannot_print_as_it_is_is_left_out_with_a_note(self) -> None:
+        projects = self.home / ".claude" / "projects"
+        (projects / "C--elsewhere" / "memory").mkdir(parents=True)
+        hidden = projects / ("C--pro" + chr(0x200D) + "ject") / "memory"
+        hidden.mkdir(parents=True)
+        lines = self.resolve_lines()
+        self.assertEqual(
+            [f"CANDIDATE {projects / 'C--elsewhere' / 'memory'}"],
+            [line for line in lines if line.startswith("CANDIDATE ")],
+        )
+        self.assertEqual(
+            [f"NOTE Left out a memory directory whose path {UNPRINTABLE}: {flat_text(repr(str(hidden)))}"],
+            [line for line in lines if line.startswith("NOTE Left out")],
+        )
+
+    def test_a_repository_path_a_line_cannot_print_as_it_is_is_a_failed_line(self) -> None:
+        for name in ("pro" + chr(0x200C) + "ject", "hangul" + chr(0x3164) + "filler", "trailing "):
+            repo = self.root / name
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(
+                    [f"FAILED the repository path {UNPRINTABLE}: {flat_text(repr(str(repo)))}"],
+                    self.resolve_lines("--repo", str(repo), code=1),
+                )
+
+    def test_a_working_directory_whose_repository_a_line_cannot_print_as_it_is_is_a_failed_line(self) -> None:
+        # With no --repo the repository is the working directory's top level, which is held to the same rule.
+        for name in ("pro" + chr(0x200C) + "ject", "hangul" + chr(0x3164) + "filler"):
+            repo = self.root / name
+            (repo / "src").mkdir(parents=True)
+            git("-C", str(repo), "init", "-q", "-b", "main")
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(
+                    [f"FAILED the repository path {UNPRINTABLE}: {flat_text(repr(str(repo.resolve())))}"],
+                    self.resolve_lines(cwd=repo / "src", code=1),
+                )
 
     def test_a_repository_path_holding_a_line_break_is_a_failed_line(self) -> None:
         for character in LINE_BREAKS:
@@ -4050,6 +4122,18 @@ class SkillSourceTests(unittest.TestCase):
                     ],
                     self.source("demo"),
                 )
+
+    def test_a_source_a_line_cannot_print_as_it_is_is_passed_over(self) -> None:
+        # The agent edits the printed SKILL_FILE, which would name another file.
+        folder = f"{self.checkout}" + chr(0x200C) + "copy"
+        self.manifest(forged=folder, main=str(self.checkout))
+        self.assertEqual(
+            [
+                f"NOTE {flat_text(repr(Path(folder) / 'skills' / 'demo' / 'SKILL.md'))} {UNPRINTABLE}",
+                f"SKILL_FILE {self.source_file}",
+            ],
+            self.source("demo"),
+        )
 
     def test_a_named_file_is_checked_against_every_skills_directory(self) -> None:
         self.assertEqual([f"SKILL_FILE {self.source_file}"], self.source("--file", str(self.source_file)))

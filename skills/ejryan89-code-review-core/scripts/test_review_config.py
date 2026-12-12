@@ -24,6 +24,7 @@ import review_records
 import review_run
 import skill_roots
 from executable_locator import RelativeEnvironmentPath
+from flat_text import flat_text
 from git_client import GitError, GitResult
 from review_config import (
     ConfigurationError,
@@ -37,7 +38,7 @@ from review_config import (
 from review_io import PersistenceError
 from review_state import default_state_path
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
-from test_review_config_validation import ABSOLUTE_PATH, CONTAINER_CASES, _config, native
+from test_review_config_validation import ABSOLUTE_PATH, CONTAINER_CASES, UNPRINTABLE_PATH, _config, native
 from test_review_io import UNPARSEABLE_JSON
 from test_review_record_validation import ROOT_ADAPTER
 from test_review_record_validation import _record as record_fixture
@@ -852,19 +853,17 @@ class ReviewerRootTests(unittest.TestCase):
 
     def test_a_root_a_run_cannot_read_back_is_refused_naming_the_rule(self) -> None:
         # Prepare writes the root into the run as source_root, which check and finalize read as one trimmed line, so
-        # validate and write refuse a name ending in a space or holding a line separator before any run is prepared.
-        cases = {
-            "trailing space": (f"{self.rules} ", "a string with whitespace around it"),
-            "line separator": (f"{self.rules}\u2028copy", "a string of more than one line"),
-        }
+        # validate and write refuse a name ending in a space or holding a line separator before any run is prepared:
+        # such a root is one a line cannot print as it is, which every configured path is held to first.
+        cases = {"trailing space": f"{self.rules} ", "line separator": f"{self.rules}\u2028copy"}
         candidate = self.root / "candidate.json"
         output = self.root / "written.json"
-        rule = "config.repositories.example/one.reviewer.reviewer_root must be a non-empty trimmed single-line string"
-        for case, (root, found) in cases.items():
+        for case, root in cases.items():
             candidate.write_text(json.dumps(self.config(root)), encoding="utf-8")
+            refusal = f"repositories.example/one.reviewer.reviewer_root {flat_text(repr(root))} {UNPRINTABLE_PATH}"
             for arguments in (("validate", str(candidate)), ("write", str(candidate), "--output", str(output))):
                 with self.subTest(case=case, command=arguments[0]):
-                    self.assertEqual((1, f"FAILED {rule}, found {found}\n", ""), self.run_main(*arguments))
+                    self.assertEqual((1, f"FAILED {refusal}\n", ""), self.run_main(*arguments))
                     self.assertFalse(output.exists())
 
     def test_each_run_and_record_reader_reads_back_every_root_validation_accepts(self) -> None:

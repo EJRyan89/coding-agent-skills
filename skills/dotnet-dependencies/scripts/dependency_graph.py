@@ -201,7 +201,7 @@ from atomic_file import replace_text
 from console import run_main
 from dotnet_solution import SEARCH_SKIPPED_FOLDERS, is_solution, lexical_absolute, project_path, refusal, same_path
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path
-from flat_text import fact_line, flat_text
+from flat_text import fact_line, flat_text, prints_as_is
 from folder_walk import BOUNDED, NotEntered, followed_inside, is_hidden, names_below, outside_link_refusal
 from msbuild_evaluation import (
     DEFAULT_RESTORE_FOLDER,
@@ -465,6 +465,13 @@ NOT_ASKED_HERE = (
     "; the SDK is asked only by why <name> run through ask_sdk.py, about the projects that query starts from, so this"
     " answer stands on what the walk read for the project; rerun why <name> --project <project> through ask_sdk.py to"
     f" have dotnet nuget why locate it, {SDK_REACH}"
+)
+# NOT_ASKED_HERE's ending for a project whose path a line cannot print as it is, which no --project the agent copies
+# from the line can name, so no rerun is offered.
+UNNAMED_HERE = (
+    "; the SDK is asked only by why <name> run through ask_sdk.py, about the projects that query starts from, so this"
+    " answer stands on what the walk read for the project, whose path holds a character a line shows only as a space"
+    " or an escape, or ends in whitespace a line drops, so no --project can name it as printed"
 )
 NO_DOTNET = "; ask_sdk.py ran, but dotnet is not installed"
 GUESSED_RESTORE = "; the walk answered from the restore's assets file in obj/, which may not be the one the build uses"
@@ -1577,11 +1584,14 @@ def unread_assets_lines(graph: Graph, projects: Iterable[Project], advice: str, 
     each project whose packages its answer reads (`unread_reached`), so an answer read from a guessed restore, or
     missing the transitive packages of a restore outside the tree, says so: `why <name>` for the projects it starts
     from through `sdk_candidates`, and every other project, and every project of another query, which asks the SDK
-    nothing, with `NOT_ASKED_HERE`."""
+    nothing, with `NOT_ASKED_HERE`, or `UNNAMED_HERE` for a project whose path a line cannot print as it is, since the
+    rerun NOT_ASKED_HERE offers names the project as printed."""
     for project in projects:
         if project.assets_unread is not None:
             unread_assets_file(graph, project, out)
-            out.line("SDK_NOT_ASKED", graph.label(project), f"{project.assets_unread}{advice}")
+            label = graph.label(project)
+            ending = UNNAMED_HERE if advice == NOT_ASKED_HERE and not prints_as_is(label, flat_text) else advice
+            out.line("SDK_NOT_ASKED", label, f"{project.assets_unread}{ending}")
 
 
 def unread_assets_file(graph: Graph, project: Project, out: Emitter) -> None:

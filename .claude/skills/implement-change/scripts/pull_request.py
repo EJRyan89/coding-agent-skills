@@ -105,7 +105,7 @@ from closing_references import (
 )
 from console import run_main
 from file_presence import NotADirectory, is_directory, is_present
-from flat_text import LINE_UNSAFE, flat_text, single_line
+from flat_text import flat_text, prints_as_is, single_line
 from forms_considered import forms_fault, forms_section, is_fix_title
 from git_client import GitClient, GitError, command_name, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
@@ -431,16 +431,17 @@ def configured_paths(top: Path, reader: Callable[[Path], list[str] | None], what
 def run_command(jobs: Sequence[str]) -> str:
     """The validation runner's command that runs exactly `jobs`: a `-k` per job, each name in single quotes, which
     Bash and PowerShell both read literally, and none of which quotes a job's own `-k` pattern as a substring of
-    another's, since each name ends at its closing parenthesis. A name no single quotes or single line can hold is a
-    PullRequestError."""
+    another's, since each name ends at its closing parenthesis. A name no single quotes can hold, or one a line cannot
+    print as it is inside them, is a PullRequestError."""
     quoted = [name for name in jobs if "'" in name]
     if quoted:
         raise PullRequestError(f"a type-check job's name holds a single quote: {flat_text(quoted[0])}")
-    # Printed as it is, such a name would split the RUN line; flattened, the command would select another job.
-    broken = [name for name in jobs if LINE_UNSAFE.search(name)]
+    # Flattened or escaped on the RUN line, such a name would select another job, or none.
+    broken = [name for name in jobs if not prints_as_is(f"'{name}'")]
     if broken:
         raise PullRequestError(
-            f"a type-check job's name holds a line break or a control character: {flat_text(broken[0])}"
+            "a type-check job's name holds a character a line shows only as a space or an escape, or ends in "
+            f"whitespace a line drops, so the RUN command would select another job: {flat_text(broken[0])}"
         )
     return " ".join([VALIDATION_COMMAND, *(f"-k '{name}'" for name in jobs)])
 

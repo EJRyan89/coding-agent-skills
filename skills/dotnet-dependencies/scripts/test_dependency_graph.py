@@ -1930,6 +1930,26 @@ class AssetsWalkTests(Fixture):
         _, rows = self.run_main("where", "Lantern.Json", "--root", str(root))
         self.assertIn("src/Moved/Moved.csproj", [row[0] for row in self.lines(rows, "WHERE")])
 
+    def test_a_project_whose_path_a_line_cannot_print_as_it_is_is_offered_no_rerun(self) -> None:
+        # The rerun NOT_ASKED_HERE offers copies the printed project into --project, which would name another file;
+        # two spaces collapse on the line too. ask_sdk.py's rerun names no project, so its advice stands.
+        for folder in ("Mo" + chr(0x200D) + "ved", "Mo  ved"):
+            with self.subTest(folder=ascii(folder)):
+                root, _ = self.moved_solution()
+                self.write("repo/src/Moved/obj/project.assets.json", json.dumps(CORE_ASSETS))
+                hidden = self.root / "repo" / "src" / folder
+                (self.root / "repo" / "src" / "Moved").rename(hidden)
+                root.write_text(solution("src\\" + folder + "\\Moved.csproj", "src\\Out\\Out.csproj"), encoding="utf-8")
+                printed = flat_text(f"src/{folder}/Moved.csproj")
+                _, rows = self.run_main("conflicts", "--root", str(root))
+                self.assertIn(
+                    [printed, UNSETTLED_ASSETS + dependency_graph.UNNAMED_HERE], self.lines(rows, "SDK_NOT_ASKED")
+                )
+                _, rows = self.run_main("why", "Lantern.Json", "--root", str(root), services=self.with_dotnet)
+                self.assertIn([printed, UNSETTLED_ASSETS + ASK_SDK_ADVICE], self.lines(rows, "SDK_NOT_ASKED"))
+                shutil.rmtree(self.root / "repo")
+                shutil.rmtree(self.root / "outside")
+
     def test_a_narrowed_query_names_a_project_it_reaches_whose_assets_file_the_walk_cannot_place(self) -> None:
         # App, restored in obj/, references Moved, whose restore the walk guesses at: every query narrowed to App
         # reads Moved's packages and names it, `why <name>` too, which asks the SDK only about App.
@@ -3617,6 +3637,7 @@ class SkillContractTests(unittest.TestCase):
         # ask_sdk.py would do.
         endings = {
             dependency_graph.NOT_ASKED_HERE: "the SDK is asked only by why <name>",
+            dependency_graph.UNNAMED_HERE: "the SDK is asked only by why <name>",
             dependency_graph.NO_DOTNET: "ask_sdk.py ran, but dotnet is not installed",
             dependency_graph.ASK_SDK_ADVICE: "rerun the query through ask_sdk.py",
         }
@@ -3629,6 +3650,13 @@ class SkillContractTests(unittest.TestCase):
             skill,
         )
         self.assertIn("A reason holding `the SDK is asked only by why <name>`", skill)
+        self.assertEqual(
+            "; the SDK is asked only by why <name> run through ask_sdk.py, about the projects that query starts from, "
+            "so this answer stands on what the walk read for the project, whose path holds a character a line shows "
+            "only as a space or an escape, or ends in whitespace a line drops, so no --project can name it as printed",
+            dependency_graph.UNNAMED_HERE,
+        )
+        self.assertIn("unless the reason ends `no --project can name it as printed`", skill)
         self.assertIn("Otherwise the reason ends with what `ask_sdk.py` would do", skill)
 
     def test_skill_md_suggests_no_restore_for_a_project_an_sdk_line_names(self) -> None:

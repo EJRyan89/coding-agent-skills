@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import git_client
 import repo_cleanup as rc
+from flat_text import single_line
 from git_client import GitClient, GitError, GitResult
 from test_repo_cleanup import GIT_CONFIG, REMOTE_URL, SweepFixture, build_template, facts, git, refusing_branch_deletion
 
@@ -289,3 +290,43 @@ class StopAndRefusalTests(SweepFixture):
             [["Processed 1 repository; skipped: 0 fetch failed, 0 aborted, 0 with an error."]],
             facts(reported, "PROCESSED"),
         )
+
+    def test_a_repository_whose_path_a_line_cannot_print_as_it_is_fails_before_anything_runs_in_it(self) -> None:
+        # The agent passes the printed REPO back as --skip-checkout and --aborted, which would name another folder.
+        names = ["zero" + chr(0x200D) + "width repo", "hangul" + chr(0x3164) + "filler repo"]
+        if sys.platform != "win32":  # Windows names no folder that ends in a space.
+            names.append("trailing repo ")
+        for index, name in enumerate(names):
+            with self.subTest(name=ascii(name)):
+                clone = self.make_clone(name)
+                touched: list[Sequence[str]] = []
+
+                def git_runner(
+                    command: Sequence[str], timeout: float, clone: Path = clone, touched: list[Sequence[str]] = touched
+                ) -> GitResult:
+                    if str(clone) in command or clone.as_posix() in command:
+                        touched.append(command)
+                    return git_client.subprocess_runner(command, timeout)
+
+                code, lines = self.sweep(rc.Services(git=GitClient(git_runner), gh=self.github))
+                self.assertEqual(1, code, lines)
+                path = clone.as_posix()
+                # The sweep reports repositories in the order of their folder names, folded for case.
+                printed = {"my repo": [f"{self.repos.as_posix()}/my repo", "quiet"], name: [single_line(path), "error"]}
+                self.assertEqual(
+                    [printed[folder] for folder in sorted(printed, key=str.casefold)], facts(lines, "REPO")
+                )
+                self.assertEqual(
+                    [
+                        [
+                            f"the repository path {single_line(repr(path))} holds a character a line shows only as a "
+                            "space or an escape, or ends in whitespace a line drops, so the REPO printed would name "
+                            "another folder; nothing ran in it"
+                        ]
+                    ],
+                    facts(self.blocks(lines)[Path(single_line(path)).name], "ERROR"),
+                )
+                self.assertEqual([], touched)
+                # Moved out of the swept folder rather than deleted, since Windows will not delete git's read-only
+                # object files.
+                clone.rename(self.repos.parent / f"swept {index}")

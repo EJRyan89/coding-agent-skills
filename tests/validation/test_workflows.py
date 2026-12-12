@@ -3311,6 +3311,26 @@ def test_the_parts_the_token_claim_policy_leaves_out_are_pinned_with_their_reaso
             pytest.param(chr(point), "no step is gi{}ven the token", NO_STEP, id=f"dropped-{point:04X}")
             for point in (ord("`"), ord("*"), 0x00AD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF)
         ),
+        # Characters that render as nothing beyond those: other format characters (a function application, the
+        # Mongolian vowel separator, a tag letter), the combining grapheme joiner, variation selectors, Hangul fillers,
+        # a Khmer inherent vowel, and a reserved unassigned code point.
+        *(
+            pytest.param(chr(point), "no step is given the to{}ken", NO_STEP, id=f"invisible-{point:04X}")
+            for point in (
+                0x2061,
+                0x180E,
+                0xE0041,
+                0x034F,
+                0xFE00,
+                0xFE0F,
+                0xE0100,
+                0x115F,
+                0x3164,
+                0xFFA0,
+                0x17B4,
+                0xE0FFF,
+            )
+        ),
     ],
 )
 def test_each_character_the_claim_text_folds_still_reads_the_claim(character: str, claim: str, retired: str) -> None:

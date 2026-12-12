@@ -28,6 +28,15 @@ Case = tuple[str, Mutation, type[Exception], str]
 WINDOWS = sys.platform == "win32"
 # How a configured absolute path must be written on this platform, as validate_absolute_path names it.
 ABSOLUTE_PATH = "an absolute drive-letter path" if WINDOWS else "an absolute path"
+BACKSLASH = "\\"
+ZERO_WIDTH_JOINER = "\N{ZERO WIDTH JOINER}"
+HANGUL_FILLER = "\N{HANGUL FILLER}"
+TAB = "\t"
+# How validate_absolute_path refuses a path a line cannot print as it is, after the field and the path.
+UNPRINTABLE_PATH = (
+    "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, so a path "
+    "printed below it would name another file"
+)
 
 
 def native(path: str) -> str:
@@ -827,6 +836,23 @@ def _path_faults(field: str, path: tuple[str, ...], *, nullable: bool = False) -
             (f"{field} root", _set(path, "/"), C, root),
             (f"{field} root after normalization", _set(path, "/reviews/.."), C, root),
         ]
+    # A run prints the files it writes below the path, and an agent passes the printed path back to a later step.
+    top = "C:" + BACKSLASH if WINDOWS else "/"
+    for case, name in (
+        ("zero-width joiner", "re" + ZERO_WIDTH_JOINER + "views"),
+        ("Hangul filler", "reviews" + HANGUL_FILLER),
+        ("trailing space", "reviews "),
+        ("tab", "re" + TAB + "views"),
+    ):
+        unprintable = top + name
+        faults.append(
+            (
+                f"{field} holding a {case}",
+                _set(path, unprintable),
+                C,
+                f"{field} {unprintable!r} {UNPRINTABLE_PATH}",
+            )
+        )
     if not nullable:
         faults.append((f"{field} null", _set(path, None), F, _wrong(field, kind, None)))
     return faults
@@ -2323,6 +2349,12 @@ ROOT_STAGES: list[Case] = [
         f"{FIELD}.reviewer.reviewer_root must be {ABSOLUTE_PATH}",
     ),
     (
+        "reviewer_root ending in a space",
+        _set((*REVIEWER, "reviewer_root"), native("C:\\src\\conventions ")),
+        C,
+        f"{FIELD}.reviewer.reviewer_root {native('C:\\src\\conventions ')!r} {UNPRINTABLE_PATH}",
+    ),
+    (
         "reviewer_root without a trusted ref",
         _delete((*REVIEWER, "trusted_ref")),
         C,
@@ -2359,6 +2391,7 @@ VALUE_VARIANTS = {
     "dashboard.author_names.octo ",
     "must be an object of known fields, found ",
     "must not be a filesystem root",
+    UNPRINTABLE_PATH,
     PATTERN_MESSAGE,
     "snapshot_exclude[0] must be a non-empty string of at most 200 characters",
     SUFFIX_MESSAGE,
@@ -2398,6 +2431,13 @@ class ConfigValidationTests(unittest.TestCase):
                 self.assertEqual(expected, result)
                 self.assertEqual(_canonical(expected), _canonical(result))
                 self.assertEqual(_canonical(before), _canonical(config))
+
+    def test_a_configured_path_a_line_prints_as_it_is_is_accepted_as_written(self) -> None:
+        # single_line keeps a run of spaces, letters of any script, and a presentation selector after a character.
+        ordinary = native("C:\\reviews\\a  b\\caf\u00e9\\\u2764\ufe0f")
+        for field in ("archive_root", "summary_root", "dashboard_file"):
+            with self.subTest(field=field):
+                self.assertEqual(ordinary, validate_config(_set((field,), ordinary)(_config()))[field])
 
     def test_full_configuration_result_in_order(self) -> None:
         config = _full_config()

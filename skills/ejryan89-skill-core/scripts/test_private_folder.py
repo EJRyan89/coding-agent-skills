@@ -368,6 +368,30 @@ class TemporaryDirectoryTests(unittest.TestCase):
         shared.chmod(0o1777)
         self.assertEqual(own, private_folder.temporary_directory())
 
+    def test_one_a_line_cannot_print_as_it_is_is_refused_on_every_platform_before_anything_is_made(self) -> None:
+        # A caller prints the folder it makes there, and an agent passes the printed path back to a later step.
+        # A folder above it, such as a profile folder named with a zero-width non-joiner, is judged as its own name is.
+        for name in ("zero\u200dwidth joiner", "hangul\u3164filler", "pro\u200cject/tmp"):
+            with self.subTest(name=name.encode("unicode_escape").decode("ascii")):
+                broken = self.root / name
+                broken.mkdir(parents=True)
+                self.use(broken)
+                # With a user id, the folder's ancestry is passed as safe, so only the path itself is judged.
+                for user in (4242, None):
+                    with (
+                        mock.patch.object(private_folder, "user_id", return_value=user),
+                        mock.patch.object(private_folder, "ancestry_refusal", return_value=None),
+                        self.assertRaises(private_folder.UnsafeTemporaryDirectoryError) as raised,
+                    ):
+                        tempfile.mkdtemp(prefix="run-", dir=private_folder.temporary_directory())
+                    self.assertEqual(
+                        f"the temporary directory {str(broken)!r} holds a character a line shows only as a space or "
+                        "an escape, or ends in whitespace a line drops, so the path it printed would name another "
+                        "folder",
+                        str(raised.exception),
+                    )
+                self.assertEqual([], list(broken.iterdir()))
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege there, and nothing is judged there")
     def test_one_named_through_a_link_is_judged_and_returned_by_its_resolved_path(self) -> None:
         # The link's own folder could be another account's to change, so the resolved path is the one used.
@@ -453,6 +477,9 @@ class TemporaryDirectoryCommandTests(unittest.TestCase):
             "zero\u200dwidth joiner",
             "zero\u200cwidth non-joiner",
             "right\u202eto left",
+            "grapheme\u034fjoiner",
+            "hangul\u3164filler",
+            "variation\ufe00selector",
             "trailing space ",
             "trailing tab\t",
         ):

@@ -107,6 +107,11 @@ Every line is one fact:
     DEFECT #<number> <branch> leg "<leg>" check "<check>"
                                        a failure for the session that owns the pull request: the leg and the first
                                        failing check
+    UNPRINTABLE_BRANCH #<number> <branch>
+                                       after an OUT_OF_STEP, CONFLICT, DEFECT, RERUN_SPENT, or REVIEWED line, once: the
+                                       pull request's branch holds a character a line shows only as a space or an
+                                       escape, or whitespace a line collapses or drops, so the <branch> printed names
+                                       another branch or none
     PR_FAILED #<number> <step> <reason>
                                        a step for one pull request that failed: arm, disarm, judge, update, or rerun
     REVIEWED, REVIEW_DUE, REVIEW_ARGUMENTS, REVIEW_UNREAD
@@ -117,6 +122,9 @@ Every line is one fact:
                                        branch first, then the pull request's head branch when a local branch of that
                                        name holds a commit the pull request carried and no other worktree has it
                                        checked out
+    MERGED_UNPRINTABLE #<number> worktree "<path>"
+                                       in place of MERGED, a worktree whose path or one of whose branches a line
+                                       cannot print as it is, its path shown escaped, to retire by hand from the hub
     MERGED_FAILED <reason>             the merged pull requests could not be listed or matched to the worktrees
     REMAINING <count>                  the open pull requests that are not drafts; 0 means none remains
 
@@ -145,14 +153,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 import git_worktrees
 import whole_number
 from console import run_main
-from flat_text import flat_text, reason_line, single_line
+from flat_text import flat_text, prints_as_is, reason_line, single_line
 from git_client import GitClient, GitError, output_line, output_lines
 from git_worktrees import Worktree, list_worktrees
 from github_client import GitHubClient, GitHubError
 from github_remote import github_repository
 from hub_state import Difference, changes, differences
 from path_keys import path_key
-from premerge_review import Head, Reader, ReviewUnread, archive_reader, review_lines
+from premerge_review import Head, Reader, ReviewUnread, archive_reader, review_lines, unprintable_branch
 from pull_carried import carried
 from text_lines import program_lines, text_lines
 
@@ -850,12 +858,14 @@ def judge_red(client: GitHubClient, repository: str, pull: Pull, outcome: Outcom
         outcome.lines.append(
             f'DEFECT #{pull.number} {flat_text(pull.branch)} leg "{judgement.leg}" check "{judgement.check}"'
         )
+        name_unprintable_branch(pull, outcome)
         outcome.flagged = True
     elif judgement.kind == "spent":
         outcome.lines.append(
             f"RERUN_SPENT #{pull.number} run {judgement.run} attempt {judgement.attempt} {judgement.reason} "
             f'leg "{judgement.leg}"'
         )
+        name_unprintable_branch(pull, outcome)
         outcome.flagged = True
     elif judgement.kind == "rerun":
         rerun(client, repository, pull, judgement, outcome, dry_run)
@@ -1033,9 +1043,14 @@ def merged_lines(
                 and carried(tip, each.head, history, in_base)
             ):
                 branches.append(each.branch)
-        named = "".join(f" branch {flat_text(branch)}" for branch in branches)
         number = max(each.number for each in found)
-        lines.append(f'MERGED #{number} worktree "{flat_text(Path(worktree.path).as_posix())}"{named}')
+        path = Path(worktree.path).as_posix()
+        if not all(prints_as_is(name, flat_text) for name in (path, *branches)):
+            # repo-cleanup would be handed the escaped path or branch, which names another folder or branch or none.
+            lines.append(f'MERGED_UNPRINTABLE #{number} worktree "{flat_text(path)}"')
+            continue
+        named = "".join(f" branch {branch}" for branch in branches)
+        lines.append(f'MERGED #{number} worktree "{path}"{named}')
     return lines
 
 
@@ -1059,12 +1074,22 @@ def act(client: GitHubClient, repository: str, pull: Pull, outcome: Outcome, sta
     arm(client, repository, pull, outcome, dry_run)
     if stale is not None:
         outcome.lines.append(f"OUT_OF_STEP #{pull.number} {named} branch {short(stale)}")
+        name_unprintable_branch(pull, outcome)
         outcome.flagged = True
         return
     if pull.merge_state == CONFLICTED:
         outcome.lines.append(f"CONFLICT #{pull.number} {named} merge {REMOTE}/{BASE} and resolve")
+        name_unprintable_branch(pull, outcome)
         outcome.flagged = True
     judge_red(client, repository, pull, outcome, dry_run)
+
+
+def name_unprintable_branch(pull: Pull, outcome: Outcome) -> None:
+    """After a line the skill messages the session holding `pull`'s branch for, an UNPRINTABLE_BRANCH line, once, when
+    the branch would not print as it is, since the session would be looked for by another branch's name."""
+    line = unprintable_branch(pull.number, pull.branch)
+    if line is not None and line not in outcome.lines:
+        outcome.lines.append(line)
 
 
 def premerge_reviews(

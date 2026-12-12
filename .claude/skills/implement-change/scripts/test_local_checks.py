@@ -257,6 +257,33 @@ class LocalChecksTests(ClonedRepository):
             self.runs[0].command,
         )
 
+    def test_a_title_or_body_path_a_line_prints_as_it_is_inside_its_quotes_is_run(self) -> None:
+        # Two spaces, a trailing space, and an accented letter print as they are inside the quotes the RUN line gives.
+        files = self.temporary / "caf\u00e9  files"
+        files.mkdir()
+        title, body = files / "title.txt ", files / "body.md"
+        title.write_text("feat: x\n", encoding="utf-8")
+        body.write_text("Body\n", encoding="utf-8")
+        code, lines = self.run_script("--title-file", str(title), "--body-file", str(body))
+        self.assertEqual(0, code, lines)
+        words = f"--pr-title {shlex.quote(str(title))} --pr-body {shlex.quote(str(body))}"
+        self.assertIn(f"RUN pre-push {PRE_PUSH_COMMAND} {words}", lines)
+        self.assertEqual(["--pr-title", str(title), "--pr-body", str(body)], self.runs[0].command[-4:])
+
+    def test_a_base_branch_a_line_cannot_print_as_it_is_is_a_failure_before_any_run(self) -> None:
+        # The RUN line's GITHUB_BASE_REF assignment, run as printed, would name another branch.
+        branch = "release/zero" + chr(0x200D) + "width"
+        git(self.root, "push", "--quiet", "origin", f"main:{branch}")
+        self.write("docs/guide.md", "# changed\n")
+        code, lines = self.run_script(base=f"origin/{branch}")
+        self.assertEqual(1, code)
+        self.assertEqual(
+            "FAILED the pre-push run's command holds a character a line shows only as a space or an escape, or ends in "
+            "whitespace a line drops, so its RUN line would name another file: release/zero" + chr(92) + "u200dwidth",
+            lines[-1],
+        )
+        self.assertEqual([], self.runs)
+
     def test_a_relative_title_or_body_is_read_from_the_caller_s_folder_not_the_top_of_the_repository(self) -> None:
         caller = self.temporary / "caller folder"
         caller.mkdir()
@@ -312,16 +339,24 @@ class LocalChecksTests(ClonedRepository):
                 self.assertTrue(Path(run.command[0]).samefile(seen["executable"]), seen["executable"])
                 self.assertEqual({variable: run.env.get(variable) for variable in seen["variables"]}, seen["variables"])
 
-    def test_a_command_no_run_line_can_carry_is_a_failure_before_any_run(self) -> None:
+    def test_a_command_no_run_line_can_print_as_it_is_is_a_failure_before_any_run(self) -> None:
+        # Run as printed, the command would name another file: a line break splits it, an invisible character escapes.
         self.write("docs/guide.md", "# changed\n")
-        code, lines = self.run_script("--title-file", str(self.temporary / "title\nnext.txt"))
-        self.assertEqual(1, code)
-        self.assertEqual(
-            "FAILED the pre-push run's command holds a line break or a control character, which its RUN line could "
-            f"not carry: {self.temporary / 'title next.txt'}",
-            lines[-1],
-        )
-        self.assertEqual([], self.runs)
+        for name, shown in (
+            ("title\nnext.txt", "title next.txt"),
+            ("title" + chr(0x200D) + "next.txt", "title" + chr(92) + "u200dnext.txt"),
+            ("title" + chr(0x3164) + "next.txt", "title" + chr(92) + "u3164next.txt"),
+        ):
+            with self.subTest(name=ascii(name)):
+                code, lines = self.run_script("--title-file", str(self.temporary / name))
+                self.assertEqual(1, code)
+                self.assertEqual(
+                    "FAILED the pre-push run's command holds a character a line shows only as a space or an escape, "
+                    "or ends in whitespace a line drops, so its RUN line would name another file: "
+                    f"{self.temporary / shown}",
+                    lines[-1],
+                )
+                self.assertEqual([], self.runs)
 
     def test_each_run_that_fails_is_named_with_its_status_and_every_run_still_runs(self) -> None:
         self.write("skills/alpha/scripts/run.py", "# changed\n")
@@ -647,6 +682,32 @@ class StatementSweepTests(ClonedRepository):
                 "STATEMENT skills/alpha/SKILL.md:3 identifier run_check tools/sweep.py",
             ],
             lines[:4],
+        )
+
+    def test_a_file_whose_path_a_line_cannot_print_as_it_is_is_named_unswept_never_a_statement(self) -> None:
+        # The agent edits the file a STATEMENT names by its printed path, which would name another file.
+        stale = "Call `run_check` for one path.\n"
+        # A file the sweep reads but finds no such line in, as in code outside a docstring, needs nothing, and two
+        # spaces print as they are.
+        hidden = "docs/zero" + chr(0x200D) + "width.md"
+        quiet = "tools/quiet" + chr(0x200D) + "file.py"
+        # A stale file sorting after the unprintable one is still swept.
+        files = {hidden: stale, quiet: "run_check()\n", "docs/kept.md": stale, "docs/two  spaces.md": stale}
+        self.based({**files, "docs/zzz.md": stale})
+        self.write("tools/sweep.py", SWEEP_SCRIPT.replace("run_check", "run_checks"))
+        code, found, rest = self.statements()
+        self.assertEqual(0, code)
+        self.assertIn("STATEMENT docs/kept.md:1 identifier run_check tools/sweep.py", found)
+        self.assertIn("STATEMENT docs/two  spaces.md:1 identifier run_check tools/sweep.py", found)
+        self.assertIn("STATEMENT docs/zzz.md:1 identifier run_check tools/sweep.py", found)
+        self.assertEqual([], [line for line in found if "zero" in line or "quiet" in line])
+        self.assertEqual(
+            [
+                "UNSWEPT docs/zero" + chr(92) + "u200dwidth.md holds a line that may state what the change renamed or "
+                "removed, but its path holds a character a line shows only as a space or an escape, or ends in "
+                "whitespace a line drops, so no STATEMENT can name it"
+            ],
+            [line for line in rest if line.startswith("UNSWEPT ")],
         )
 
     def test_a_diff_git_cannot_give_is_a_failure_before_any_run(self) -> None:
