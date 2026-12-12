@@ -124,7 +124,7 @@ import whole_number
 from atomic_file import UnfinishedCopyError
 from console import run_main
 from flat_text import flat_text, reason_line, single_line
-from git_client import GitClient, GitError, command_name, output_lines
+from git_client import OBJECT_NAME, GitClient, GitError, command_name, output_lines
 from github_client import GitHubClient, GitHubError, Listing, subprocess_runner
 from guidance_record import GUIDANCE_PATH, PYTHON_SUBJECT, Changelog, GuidanceRecord, GuidanceRecordError, Page
 from link_probe import is_plain_directory, is_plain_file
@@ -308,6 +308,9 @@ REPORT_SECTIONS = (
     ("coverage", "each file: read whole, skimmed, or not read"),
 )
 
+# The status letters `git diff --name-status --no-renames` prints between two commits: added, deleted, modified, and
+# type changed. Renames and copies are never detected, and unmerged and unknown entries only a working tree holds.
+CHANGE_STATUSES = frozenset({"A", "D", "M", "T"})
 # A squash commit's title that names a fix, as "Pull requests" in docs/implementing-changes.md types one, and the pull
 # request number GitHub appends to it.
 FIX_TITLE = re.compile(r"fix(\([^()]*\))?: ")
@@ -532,10 +535,23 @@ def checkout_top(git: GitClient, repository: Path) -> tuple[Path, bool]:
     return top, path_key(common, resolve=True) == path_key(top / ".git", resolve=True)
 
 
+def nul_fields(listing: str, command: str) -> list[str]:
+    """The fields of a git listing whose every field ends with NUL, or an AuditError naming the listing when its last
+    field has no NUL after it or it holds an odd number of fields, since git prints each entry as a pair."""
+    fields = listing.split("\0")
+    if fields.pop() or len(fields) % 2:
+        raise AuditError(f"{command} printed a listing this cannot read: {reason_line(listing)}")
+    return fields
+
+
 def changes(git: GitClient, repository: Path, base: str, head: str) -> list[Change]:
-    """Each file the diff from base to head adds (A), modifies (M), deletes (D), or changes the type of (T)."""
-    fields = git_output(git, repository, ["diff", "--name-status", "--no-renames", "-z", base, head]).split("\0")
-    return [Change(fields[index], fields[index + 1]) for index in range(0, len(fields) - 1, 2)]
+    """Each file the diff from base to head adds (A), modifies (M), deletes (D), or changes the type of (T), or an
+    AuditError for a listing of another shape, a status the diff never prints without renames among it."""
+    listing = git_output(git, repository, ["diff", "--name-status", "--no-renames", "-z", base, head])
+    fields = nul_fields(listing, "git diff")
+    if any(status not in CHANGE_STATUSES for status in fields[::2]):
+        raise AuditError(f"git diff printed a listing this cannot read: {reason_line(listing)}")
+    return [Change(status, path) for status, path in zip(fields[::2], fields[1::2], strict=True)]
 
 
 def tracked_files(git: GitClient, repository: Path, head: str) -> list[str]:
@@ -1166,11 +1182,15 @@ def merged_fixes(git: GitClient, repository: Path, base: str, head: str) -> list
     """Each commit `main`'s first-parent history merged after base whose title names a fix, oldest first, with its
     title."""
     log = git_output(
-        git, repository, ["log", "--first-parent", "--reverse", "-z", "--format=%H%x00%s", f"{base}..{head}"]
+        git,
+        repository,
+        # log.showSignature would add a signature check's lines to each commit.
+        ["log", "--first-parent", "--reverse", "-z", "--no-show-signature", "--format=%H%x00%s", f"{base}..{head}"],
     )
-    # Each field ends with NUL, so the split leaves one empty field after the last, which the pairing drops.
-    fields = log.split("\0")
-    return [(commit, title) for commit, title in zip(fields[::2], fields[1::2], strict=False) if FIX_TITLE.match(title)]
+    fields = nul_fields(log, "git log")
+    if not all(OBJECT_NAME.fullmatch(commit) for commit in fields[::2]):
+        raise AuditError(f"git log printed a listing this cannot read: {reason_line(log)}")
+    return [(commit, title) for commit, title in zip(fields[::2], fields[1::2], strict=True) if FIX_TITLE.match(title)]
 
 
 def removed_lines(diff: str) -> tuple[list[str], set[str]]:
@@ -1278,7 +1298,12 @@ def search_construct(git: GitClient, repository: Path, head: str, construct: Seq
         return [], False
     if "" in construct:
         raise AuditError("git grep: an empty construct line names nothing to search for")
-    arguments = ["grep", "-n", "-I", "-F", "-z", "--full-name", "-f", "-", head, "--"]
+    # Every option that shapes a record is given, so no setting git reads colours it, adds a column, or recurses into
+    # a submodule.
+    arguments = [
+        *("grep", "-n", "-I", "-F", "-z", "--full-name", "--no-color", "--no-column", "--no-recurse-submodules"),
+        *("-f", "-", head, "--"),
+    ]
     patterns = "".join(f"{grep_pattern(line)}\n" for line in construct).encode("utf-8")
     try:
         found = git.quiet_output(arguments, directory=repository, input_bytes=patterns)
@@ -1288,11 +1313,12 @@ def search_construct(git: GitClient, repository: Path, head: str, construct: Seq
         return [], False
     hits = []
     prefix = f"{head}:"
-    for record in found.split("\n"):
+    # Each record ends with a newline, which leaves nothing to read after the last; any other record is a hit's.
+    for record in found.removesuffix("\n").split("\n"):
         fields = record.split("\0", 2)
         number = whole_number.parse(fields[1]) if len(fields) == 3 else None
         if number is None or not fields[0].startswith(prefix):
-            continue
+            raise AuditError(f"git grep printed a record this cannot read: {reason_line(record)}")
         if not any(line in fields[2] for line in construct):
             continue
         hits.append(Hit(fields[0][len(prefix) :], number, fields[2].strip()))

@@ -278,6 +278,81 @@ class TreeReaderFixtures(TreeReaderCase):
                 wrong = COMMITTED if given != COMMITTED else ENTRIES
                 self.assertEqual(1, len(self.problems(module, {"tool.py": {"read": wrong}})))
 
+    def test_a_grep_with_no_revision_before_its_double_dash_reads_the_working_tree(self) -> None:
+        # git grep takes its options, then the pattern unless -e or -f gave one, then each revision, up to `--`: with
+        # no revision it reads the files of the working tree, as a checkout of the commit wrote them, never a commit.
+        module = "def read(git, pattern, commit):\n    return git.output([{}])\n"
+        working_tree = "'grep', '-n', '-z', '-e', 'x', '--'"
+        self.assertEqual(
+            1, len(self.problems({"tool.py": module.format(working_tree)}, {"tool.py": {"read": COMMITTED}}))
+        )
+        self.assertEqual([], self.problems({"tool.py": module.format(working_tree)}, {"tool.py": {"read": CHECKOUT}}))
+        given = "'grep', '-n', '-z', '-e', 'x', commit, '--'"
+        self.assertEqual([], self.problems({"tool.py": module.format(given)}, {"tool.py": {"read": COMMITTED}}))
+        rows = {
+            "'grep', '-n', 'pattern', '--'": CHECKOUT,
+            "'grep', '-n', pattern, '--'": CHECKOUT,
+            "'grep', '-e', pattern, '--', 'a.py'": CHECKOUT,
+            "'grep', '-f', '-', '--'": CHECKOUT,
+            "'grep', '-fpatterns.txt', '--'": CHECKOUT,
+            "'grep', '-nepattern', '--'": CHECKOUT,
+            "'grep', '-A', '3', 'pattern', '--'": CHECKOUT,
+            "'grep', '-nC', '3', 'pattern', '--'": CHECKOUT,
+            "'grep', '-A3', 'pattern', '--'": CHECKOUT,
+            "'grep', '--max-count', '2', '-e', 'x', '--'": CHECKOUT,
+            "'grep', '--max-count=2', 'pattern', '--'": CHECKOUT,
+            "'grep', '-Oless', 'pattern', '--'": CHECKOUT,
+            "'grep', '-e', 'a', '--and', '(', '-e', 'b', ')', '--'": CHECKOUT,
+            "'grep', '--untracked', '-e', 'x', '--'": CHECKOUT,
+            "'grep', '--no-index', '-e', 'x'": CHECKOUT,
+            "'--no-replace-objects', 'grep', '-e', 'x', '--'": CHECKOUT,
+            "'grep', '-n', '--max-depth', '2', 'pattern', '--'": CHECKOUT,
+            "'grep', '-n', '--threads', '2', 'pattern', '--'": CHECKOUT,
+            "'grep', '-n', '--context', '2', 'pattern', '--'": CHECKOUT,
+            "'grep', '-n', '--after-context', '2', 'pattern', '--'": CHECKOUT,
+            "'grep', '-n', '--before-context', '2', 'pattern', '--'": CHECKOUT,
+            "'grep', '-e', 'x', 'HEAD', '--'": COMMITTED,
+            "'grep', '--max-depth', '2', 'pattern', 'HEAD', '--'": COMMITTED,
+            "'grep', '-Oless', 'pattern', 'HEAD', '--'": COMMITTED,
+            "'grep', '-n', 'pattern', 'HEAD', '--'": COMMITTED,
+            "'grep', 'pattern', 'HEAD', '--'": COMMITTED,
+            "'grep', 'pattern', commit, '--'": COMMITTED,
+            "'grep', '-f', '-', commit, '--'": COMMITTED,
+            "'grep', '-nA', '3', '-e', 'x', commit, '--'": COMMITTED,
+            "'grep', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--cached', '--no-cached', '-e', 'x', '--'": CHECKOUT,
+            "'grep', '--no-cached', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--cached', '--no-cached', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--no-index', '--index', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--no-index', '--no-no-index', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--no-index', '--index', '-e', 'x', 'HEAD', '--'": COMMITTED,
+            "'grep', '--index', '--no-index', '-e', 'x'": CHECKOUT,
+            "'grep', '--no-index', '--index', '-e', 'x'": COMMITTED,
+            "'grep', '--no-max-count', 'pattern', '--'": CHECKOUT,
+            "'grep', '--max-count=2', 'pattern', 'HEAD', '--'": COMMITTED,
+            "'grep', '-e', 'x', 'HEAD', '--', '--no-index'": COMMITTED,
+        }
+        for words, given_bytes in rows.items():
+            with self.subTest(words=words):
+                read = {"tool.py": module.format(words)}
+                self.assertEqual([], self.problems(read, {"tool.py": {"read": given_bytes}}))
+                wrong = COMMITTED if given_bytes == CHECKOUT else CHECKOUT
+                self.assertEqual(1, len(self.problems(read, {"tool.py": {"read": wrong}})))
+
+    def test_a_grep_given_an_abbreviated_long_option_is_refused(self) -> None:
+        # Each git resolves an abbreviation against its own options, so one of an option that decides which files grep
+        # reads, or of one taking a value, may mean another option in another git: it is refused, never read.
+        module = "def read(git, commit):\n    return git.output(['grep', {}, '-e', 'x', '--'])\n"
+        for word in (
+            *("--cach", "--no-cach", "--no-c", "--ind", "--no-ind", "--no-no-ind", "--n", "--no", "--no-"),
+            *("--max-c', '2", "--max-c=2", "--cont', '3", "--threa', '2", "--no-max-c"),
+        ):
+            with self.subTest(word=word):
+                problems = self.problems({"tool.py": module.format(f"'{word}'")}, {})
+                name = word.partition("'")[0].partition("=")[0]
+                reason = f"grep is given {name}, which each git reads as the option it abbreviates there"
+                self.assertEqual([f"tool.py:2: cannot read the git it runs: {reason}"], problems)
+
     def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
         # Each passes unread, or, for the cat-file mode only a value names and a script's git read by its subcommand
         # alone, passes with the committed bytes its entry names.
@@ -302,8 +377,20 @@ class TreeReaderFixtures(TreeReaderCase):
             "a working tree written from a commit": ("sh", "git worktree add --detach x HEAD\ngit checkout HEAD", None),
             "a branch switched or files restored": ("sh", "git switch main\ngit restore --source HEAD -- .", None),
             "a command in a Markdown fence": ("md", "```bash\ngit archive HEAD\n```", None),
-            "a grep given --no-index": ("py", "git.output(['grep', '--no-index', '-e', 'x'])", COMMITTED),
-            "a grep given no commit": ("py", "git.output(['grep', '-e', 'x'])", COMMITTED),
+            "a grep list ending before --": ("py", "git.output(['grep', '-e', 'x'])", COMMITTED),
+            "a value standing for options": (
+                "py",
+                "git.output(['grep', *verb, '-e', 'x', '--'])",
+                COMMITTED,
+            ),
+            "a value standing for options in the pattern's place": (
+                "py",
+                "git.output(['grep', '-n', *verb, '--'])",
+                CHECKOUT,
+            ),
+            "a lone - pattern": ("py", "git.output(['grep', '-n', '-', 'HEAD', '--'])", CHECKOUT),
+            "--end-of-options": ("py", "git.output(['grep', '--end-of-options', '-x', 'HEAD', '--'])", CHECKOUT),
+            "a script's grep": ("sh", "git grep -e x --", COMMITTED),
         }
         for label, (kind, code, given) in rows.items():
             name = f"limit.{kind}"

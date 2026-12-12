@@ -7,14 +7,16 @@ Decisions records why both stay. This policy names every place in the repository
 cat-file, show, or grep, or names a GitHub endpoint that reads a commit's tree, by its module and its scope, with the
 bytes it promises, and fails on a reader the catalogue does not name, on one whose reads no longer give the bytes its
 entry promises, and on an entry that names no reader, so a change to one reader is made with the others in view.
-archive gives a checkout's bytes, and so does cat-file, show, or grep given --filters or --textconv; ls-tree gives
-entries, and so does cat-file given -e, -s, -t, or --batch-check; any other cat-file, show, or grep gives the committed
-bytes. GitHub's tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since GitHub
-builds them as git archive does; its contents, readme, and blobs endpoints and its raw files give the committed bytes;
-its trees endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check
-CHECKED_READERS names for it, a function its module defines, such as verify_github_tarball, which refuses a tarball
-whose members are not exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer
-calls its check, or reads no archive.
+archive gives a checkout's bytes, and so does cat-file, show, or grep given --filters or --textconv, and a grep that
+reads the working tree, given --no-index or no revision before `--`, as git reads its options, its pattern, and its
+revisions, and not --cached, the last of each option and its negation deciding; ls-tree gives entries, and so does
+cat-file given -e, -s, -t, or --batch-check; any other cat-file, show, or grep gives the committed bytes. GitHub's
+tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since GitHub builds them as
+git archive does; its contents, readme, and blobs endpoints and its raw files give the committed bytes; its trees
+endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check CHECKED_READERS names
+for it, a function its module defines, such as verify_github_tarball, which refuses a tarball whose members are not
+exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer calls its check, or reads
+no archive.
 
 What counts as a reader's git words, in every Python file outside the suites, the root conftest.py, and tests/fixtures/:
 the items of each list or tuple literal, and the positional arguments of each call whose name says git, as
@@ -44,8 +46,19 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
   committed bytes.
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
   `cmd=(git archive HEAD); "${cmd[@]}"`, `"$GIT" archive`, or `& git @args`, is not read at its callers.
-- A grep over files rather than a commit, given --no-index or no commit, as search_source's snapshot search runs, is
-  read as one over a commit.
+- A grep whose words one list or tuple literal ends before `--` is read as one over a commit, since a revision may
+  follow in another list, as private_scan's GREP is given its commit at its call, and so is --no-index given in
+  another list. The one place repository code reads files that way is search_source's snapshot search, which adds
+  --no-index in a list of its own; its committed bytes hold there, since the snapshot it searches is written from
+  git cat-file, the committed bytes.
+- In a grep, a value is read as one word and no option, so one standing for options or several words, as
+  `[GREP, *options, "-e", pattern, "--"]`, is read as the pattern, and the grep as one over the working tree when
+  nothing follows it before `--`, else as one over a commit; and a lone `-` pattern or `--end-of-options` is read as
+  an option, so the word after it is read as the pattern, and the grep as one over the working tree. These are forms
+  no repository code writes.
+- A grep given a long option that abbreviates one deciding which files it reads or one taking a value, as `--cach`,
+  `--no-ind`, or `--max-c 2`, is refused, since which option an abbreviation means depends on the git that reads it; no
+  repository code writes one.
 - A command that writes a commit's tree into a working tree, worktree add, checkout, switch, or restore, is not read: it
   writes what a checkout writes and hands its caller no bytes of its own, and a later read of that working tree reads
   files, not git.
@@ -124,6 +137,30 @@ CAT_FILE_ENTRIES = frozenset({"-e", "-s", "-t", "--batch-check"})
 CONVERTING_OPTIONS = frozenset({"--filters", "--textconv"})
 CAT_FILE = "cat-file"
 GIT = "git"
+# git grep's options that take the next word as their value, as -e and -f take a pattern and a file of them, and the
+# short ones among them, which take the rest of their word when it holds more, as -A3 does; -O takes the rest of its
+# word as an optional pager. ( and ) group patterns as options with no dash do. With no revision before `--`, or given
+# --no-index, grep reads the files of the working tree, unless --cached sends it to the index's blobs; --index or
+# --no-no-index undoes --no-index, and --no-cached undoes --cached, the last word deciding, as parse-options sets an
+# OPT_NEGBIT and an OPT_BOOL. Each git resolves an abbreviated long option against its own options, so a proper
+# prefix of any of these spellings, or of a valued option or its negation, is refused rather than read.
+GREP = "grep"
+GREP_VALUED_OPTIONS = frozenset(
+    {"--max-count", "--max-depth", "--threads", "--context", "--after-context", "--before-context"}
+)
+GREP_VALUED_SHORT = frozenset("efABCm")
+GREP_PATTERN_SHORT = frozenset("ef")
+GREP_OPTIONAL_SHORT = frozenset("O")
+GREP_GROUPS = frozenset({"(", ")"})
+GREP_FILES = "--no-index"
+GREP_NOT_FILES = frozenset({"--index", "--no-no-index"})
+GREP_INDEX = "--cached"
+GREP_NOT_INDEX = "--no-cached"
+GREP_SPELLED = frozenset(
+    {GREP_FILES, *GREP_NOT_FILES, GREP_INDEX, GREP_NOT_INDEX}
+    | GREP_VALUED_OPTIONS
+    | {f"--no-{option[2:]}" for option in GREP_VALUED_OPTIONS}
+)
 # GitClient's method that reads a file's committed bytes at a commit, whose every call is a reader of them.
 FILE_AT = "file_at"
 # The GitHub endpoints that read a commit's tree, found in the text a string expression renders, as python_checks reads
@@ -160,9 +197,9 @@ TREE_READERS: dict[str, dict[str, str]] = {
         "search_construct": COMMITTED,
     },
     ".claude/skills/change-skill/scripts/change_skill.py": {"Tree.base": COMMITTED},
-    # The pre-push statement sweep, which asks git grep, with no filter or textconv, which tracked files hold an old
-    # statement's search term: the bytes with no attribute applied, which it then reads from the checkout.
-    ".claude/skills/implement-change/scripts/local_checks.py": {"swept_files": COMMITTED},
+    # The pre-push statement sweep, which asks git grep, with no revision, which files of the working tree hold an old
+    # statement's search term: the files as the checkout holds them, which it then reads from there.
+    ".claude/skills/implement-change/scripts/local_checks.py": {"swept_files": CHECKOUT},
     # deploy.py --at: the tree a deployment from a checkout of the commit reads, and the paths whose attributes it
     # asks git archive about.
     "deployer/source_ref.py": {"export": CHECKOUT, "_tree_paths": ENTRIES},
@@ -249,9 +286,9 @@ def _words(values: Sequence[ast.expr]) -> list[str]:
     return words
 
 
-def _reads(words: Sequence[str]) -> tuple[str, str] | None:
+def _reads(words: Sequence[str], line: int = 0) -> tuple[str, str] | None:
     """The tree-reading subcommand git words run, as `git <subcommand>`, and the bytes it gives, or None for words that
-    run none."""
+    run none. Raises UnreadCommand, naming `line`, for a grep given an abbreviated long option."""
     index = git_client.subcommand_index(words)
     if index is None or words[index] not in READER_SUBCOMMANDS:
         return None
@@ -260,9 +297,61 @@ def _reads(words: Sequence[str]) -> tuple[str, str] | None:
     options = {word.partition("=")[0] for word in words[index + 1 :]}
     if subcommand == "archive" or CONVERTING_OPTIONS & options:
         return reader, CHECKOUT
+    if subcommand == GREP and _greps_working_tree(words[index + 1 :], line):
+        return reader, CHECKOUT
     if subcommand == "ls-tree" or (subcommand == CAT_FILE and CAT_FILE_ENTRIES & options):
         return reader, ENTRIES
     return reader, COMMITTED
+
+
+def _short_options(word: str) -> tuple[bool, bool]:
+    """Whether a word of git grep's short options gives a pattern, by -e or -f, and whether its last option takes the
+    next word as its value, read as git reads `-nA3` or `-nC 3`: an option that takes a value takes the rest of the
+    word when the word holds more, and -O takes the rest whatever it is."""
+    for place, letter in enumerate(word[1:], start=1):
+        if letter in GREP_OPTIONAL_SHORT:
+            return False, False
+        if letter in GREP_VALUED_SHORT:
+            return letter in GREP_PATTERN_SHORT, place == len(word) - 1
+    return False, False
+
+
+def _abbreviates(name: str) -> bool:
+    """Whether a long option's name, before any `=`, is a proper prefix of a GREP_SPELLED one, which a git may take for
+    an abbreviation of it."""
+    return (
+        name.startswith("--") and name not in GREP_SPELLED and any(spelled.startswith(name) for spelled in GREP_SPELLED)
+    )
+
+
+def _greps_working_tree(words: Sequence[str], line: int) -> bool:
+    """Whether the words after `grep` read the files of the working tree rather than a commit: given --no-index, or
+    reaching `--` with no word where git takes a revision, as git reads them, its options up to the first other word,
+    then the pattern unless -e or -f gave one, then each revision; --cached reads the index instead, and the last of an
+    option and its negation decides. A value is read as one word and no option, and a list that ends before `--` as one
+    a revision may follow. Raises UnreadCommand, naming `line`, for a long option abbreviating a GREP_SPELLED one."""
+    index, pattern, positionals, files, cached = 0, False, 0, False, False
+    while index < len(words) and words[index] != "--":
+        word = words[index]
+        name = word.partition("=")[0]
+        option = not positionals and (word.startswith("-") or word in GREP_GROUPS)
+        if not option:
+            positionals += 1
+        elif _abbreviates(name):
+            raise UnreadCommand(line, f"grep is given {name}, which each git reads as the option it abbreviates there")
+        elif word in (GREP_FILES, *GREP_NOT_FILES):
+            files = word == GREP_FILES
+        elif word in (GREP_INDEX, GREP_NOT_INDEX):
+            cached = word == GREP_INDEX
+        elif word in GREP_VALUED_OPTIONS:
+            index += 1
+        elif not word.startswith("--") and word not in GREP_GROUPS:
+            gives, takes_next = _short_options(word)
+            pattern = pattern or gives
+            index += takes_next
+        index += 1
+    revisions = positionals - (0 if pattern else 1)
+    return files or (index < len(words) and revisions <= 0 and not cached)
 
 
 def _github_reads(node: ast.AST) -> list[tuple[str, str]]:
@@ -301,8 +390,8 @@ def _excused(
 
 
 class UnreadCommand(ValueError):
-    """A shell command a Python module runs whose git subcommands cannot be read, since it is Bash the grammar
-    refuses."""
+    """Git words a Python module runs whose reads cannot be read: a shell command that is Bash the grammar refuses, or
+    a grep given an abbreviated long option."""
 
     def __init__(self, line: int, reason: str) -> None:
         super().__init__(reason)
@@ -322,7 +411,8 @@ def python_tree_reads(
     bytes), with the reader as `git <subcommand>` or the GitHub endpoint it names, in the order a walk of the module
     meets them, past each sequence of git's words that is exactly the words of a `not_readers` entry, which is added to
     `used`. Raises UnreadCommand, naming its line, for a command a call runs through a shell that is Bash the grammar
-    refuses, as script_git_subcommands raises UnreadScript for such a script."""
+    refuses, as script_git_subcommands raises UnreadScript for such a script, and for a grep given an abbreviated long
+    option."""
     resolver = CallableResolver(tree)
     excusing: set[tuple[str, ...]] = set() if used is None else used
     found: list[tuple[int, str, str, str]] = []
@@ -330,10 +420,10 @@ def python_tree_reads(
         readings: list[tuple[str, str] | None] = []
         if isinstance(node, ast.List | ast.Tuple):
             if not _excused(node.elts, not_readers, excusing):
-                readings.append(_reads(_words(node.elts)))
+                readings.append(_reads(_words(node.elts), node.lineno))
         elif isinstance(node, ast.Call):
             if runtime_support.names_git(node.func) and not _excused(node.args, not_readers, excusing):
-                readings.append(_reads(_words(node.args)))
+                readings.append(_reads(_words(node.args), node.lineno))
             if isinstance(node.func, ast.Attribute) and node.func.attr == FILE_AT:
                 readings.append((f"{GIT} {CAT_FILE}", COMMITTED))
             command = _shell_command(node, resolver)
@@ -385,8 +475,8 @@ def _found_reads(
     problems: list[str],
 ) -> tuple[dict[tuple[str, str], list[tuple[int, str, str]]], set[tuple[str, ...]], set[tuple[str, str]]]:
     """Each scope's reads of a commit's tree as (line, reader, bytes), the NOT_READERS words a sequence spells, and the
-    scopes that call the check `checks` names for them; a script, or a module's shell command, whose git cannot be read
-    is added to `problems`, and the module's reads go unread."""
+    scopes that call the check `checks` names for them; a script, or a module's shell command or grep, whose git cannot
+    be read is added to `problems`, and the module's reads go unread."""
     found: dict[tuple[str, str], list[tuple[int, str, str]]] = defaultdict(list)
     for path in (path for path in paths if path.suffix in SHELL_SCRIPTS):
         name = path.relative_to(root).as_posix()
