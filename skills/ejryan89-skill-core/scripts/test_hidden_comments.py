@@ -272,7 +272,7 @@ def _run_before_a_comment(length: int) -> str:
     return "a " + "`" * length + " <!-- x -->"
 
 
-def test_a_long_backtick_run_before_a_comment_is_read_in_time_in_proportion_to_it() -> None:
+def test_a_long_backtick_run_before_a_comment_is_read_with_work_in_proportion_to_it() -> None:
     long = _run_before_a_comment(LONG_RUN)
     assert without_hidden_comments(long) == "a " + "`" * LONG_RUN + " "
     assert_reads_per_character(hidden_spans, long, RUN_READ_PER_CHARACTER, PROBED)

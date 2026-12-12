@@ -14,19 +14,26 @@ under tests/validation, and the fixture trees, through `ast`, resolving each cal
 aliases (CallableResolver). A module beside a skill's suites that is no suite is the skill's own code, not a helper,
 and is not read; a helper a skill's suites share is named as a suite, as test_steps_in_proportion.py is, and read as
 one. In what it reads:
-- An assertion that holds a clock duration fails, whatever it compares the duration with: an assert statement whose
-  test compares one, or a call whose function's last name starts with `assert`, given one or holding a comparison of
-  one. A loaded runner stretches a long timing more than a short one, so a ratio of two wall-clock timings fails
-  there on code that is linear, and a duration held to a fixed bound, upper or lower, is a verdict on the runner's
-  speed. A duration is the difference of two clock readings (CLOCK_CALLS), a value scaled or moved from one, a least,
-  most, or sum of them, a name, an attribute, or a display item that holds one, and what a function the module
-  defines returns as one; a reading moved by a constant is a deadline, not a duration. Count the reading's steps
-  (test_steps_in_proportion.py) or the characters it reads (test_text_reading.py), move a test clock through the
-  code's own seam, or assert the condition the limit stands for. Left alone: a clock time recorded in a document and
-  compared as the document, a polling loop's deadline, which fails a wait that never ends, and a duration given to a
-  call that is no assertion. Stated limits, forms no suite writes: an assertion that compares two readings, as the
-  clock against a deadline, holds no duration and is left alone, as two clock times moved back by constants and
-  compared as times are; and a duration an `if` tests before a body that fails or raises is no assertion.
+- An assertion that holds a clock duration fails, whatever it does with the duration: an assert statement whose
+  test holds one anywhere, as a comparison's operand, a method's object such as `.total_seconds()`, or an argument
+  such as `pytest.approx` or `math.isclose` takes, or a call whose function's last name starts with `assert` given
+  one or an argument that holds one. A loaded runner stretches a long timing more than a short one, so a ratio of two
+  wall-clock timings fails there on code that is linear, and a duration held to a fixed bound, upper or lower, is a
+  verdict on the runner's speed. A duration is the difference of two clock readings (CLOCK_CALLS), a value scaled or
+  moved from one, a least, most, or sum of them, a name, an attribute, or a display item that holds one, and what a
+  function the module defines returns as one. A reading less or plus anything not known to be a reading, a constant
+  or a name whose value the function does not compute from a clock, is taken for a reading still, a deadline. Count
+  the reading's steps (test_steps_in_proportion.py) or the characters it reads (test_text_reading.py), move a test
+  clock through the code's own seam, or assert the condition the limit stands for. Left alone: a clock time recorded
+  in a document and compared as the document, a polling loop's deadline, which fails a wait that never ends, and a
+  duration given to a call outside an assertion. Stated limits, forms no suite writes: an assertion that compares two
+  readings, as the clock against a deadline, holds no duration and is left alone, as two clock times moved back by
+  constants and compared as times are; a duration an `if` tests before a body that fails or raises is no assertion; a
+  start the reading function takes from a parameter, a closure, or a global is a name it does not read from a clock,
+  so the reading less it is taken for a deadline; a helper the module defines as a method, called through `self`, or
+  as a lambda gives no kind to its call; a duration stored through `list.append` or a subscript, as `times['a'] = d`,
+  leaves the container without one; and readings scaled before their difference, as nanoseconds floor-divided to
+  milliseconds, give no duration.
 - A read of the user a module runs as fails (USER_CALLS, and an environment read of USER_VARIABLES): patch the user
   instead, or leave the case out by test_permission_denial.can_deny_access, the one probe, whose own module is not
   read. Patching or setting the user is no read.
@@ -583,7 +590,10 @@ class _ClockReading:
     duration but a reading less a duration is a reading, so a kind one round gives a call on its way to settling
     would otherwise stay. A chain of calls settles in as many rounds as it is deep. Only recursion can bring back an
     earlier round without settling; the rounds of that cycle are then joined, so each function takes the strongest
-    kind any of them gave it. Stated limit: a value that subtracts a call of such a function from a reading takes the
+    kind any of them gave it. Stated limits, forms no suite writes, since no function a suite or helper defines returns
+    a clock kind: a function is known by its bare name, so functions that share a name, nested in different tests or
+    methods of different classes, take the strongest kind any of them returns, and can bring back an earlier round
+    without recursion; and a value that subtracts a call of a function in such a cycle from a reading takes the
     joined kind's difference, which may be a reading where another round of the cycle made it a duration."""
 
     def __init__(self, tree: ast.Module, resolver: CallableResolver) -> None:
@@ -717,32 +727,24 @@ def _assertion_name(call: ast.Call) -> str:
     return call.func.id if isinstance(call.func, ast.Name) else ""
 
 
-def _compares_a_duration(node: ast.AST, reading: _ClockReading, kinds: dict[str, str]) -> bool:
-    """Whether a comparison under a node sets a duration against anything."""
-    return any(
-        reading.kind(operand, kinds) == DURATION
-        for compare in ast.walk(node)
-        if isinstance(compare, ast.Compare)
-        for operand in (compare.left, *compare.comparators)
-    )
+def _holds_a_duration(node: ast.AST, reading: _ClockReading, kinds: dict[str, str]) -> bool:
+    """Whether a node or any expression under it is a clock duration."""
+    return any(isinstance(held, ast.expr) and reading.kind(held, kinds) == DURATION for held in ast.walk(node))
 
 
 def duration_assertions(tree: ast.Module) -> list[int]:
-    """The line of each assertion in a module that holds a clock duration: an assert statement whose test compares
-    one, or an assertion call given one, by position or by keyword, or holding a comparison of one."""
+    """The line of each assertion in a module that holds a clock duration: an assert statement whose test holds one
+    anywhere, or an assertion call given an argument, by position or by keyword, that holds one."""
     reading = _ClockReading(tree, CallableResolver(tree))
     lines: list[int] = []
     for function in reading.functions:
         kinds = reading.kinds[id(function)]
         for node in _own_nodes(function):
-            if isinstance(node, ast.Assert) and _compares_a_duration(node.test, reading, kinds):
+            if isinstance(node, ast.Assert) and _holds_a_duration(node.test, reading, kinds):
                 lines.append(node.lineno)
             elif isinstance(node, ast.Call) and _assertion_name(node).startswith("assert"):
                 given = [*node.args, *(keyword.value for keyword in node.keywords)]
-                if any(
-                    reading.kind(argument, kinds) == DURATION or _compares_a_duration(argument, reading, kinds)
-                    for argument in given
-                ):
+                if any(_holds_a_duration(argument, reading, kinds) for argument in given):
                     lines.append(node.lineno)
     return sorted(set(lines))
 

@@ -415,7 +415,7 @@ SPAN_SCALING = {
 
 
 @pytest.mark.parametrize(("shape", "small", "large", "counted"), SPAN_SCALING.values(), ids=SPAN_SCALING.keys())
-def test_a_line_s_code_spans_are_read_in_time_in_proportion_to_it(
+def test_a_line_s_code_spans_are_read_with_work_in_proportion_to_it(
     shape: Callable[[int], str], small: int, large: int, counted: tuple[int, float] | None
 ) -> None:
     # The runs of every length grow as the square of their count, so four times the lengths is about sixteen times
@@ -1237,13 +1237,13 @@ def assert_walked_in_proportion(small: str, large: str) -> None:
         pytest.param("  - " * 30 + "x\n", id="deep-nesting"),
     ],
 )
-def test_the_walk_takes_time_in_proportion_to_the_document(repeated: str) -> None:
+def test_the_walk_takes_work_in_proportion_to_the_document(repeated: str) -> None:
     # A walk that read the rest of the document again at each line would take time growing with its square.
     assert_walked_in_proportion(repeated * 500, repeated * 500 * WALK_FACTOR)
 
 
 @pytest.mark.parametrize("marker", ["- ", "* ", "> - ", "1. "])
-def test_a_line_of_nested_markers_takes_time_in_proportion_to_its_length(marker: str) -> None:
+def test_a_line_of_nested_markers_takes_work_in_proportion_to_its_length(marker: str) -> None:
     # Each marker is read where it stands: a walk that read the rest of the line again at each marker, such as one that
     # tried a thematic break there, would take time growing with the square of the markers.
     assert_walked_in_proportion(marker * 1000 + "x", marker * 1000 * WALK_FACTOR + "x")
@@ -1270,7 +1270,7 @@ def test_a_line_of_nested_markers_is_never_copied_at_each_marker(marker: str) ->
         pytest.param(lambda depth: "- " * depth + "```\n" + "\n" * depth, id="blank-lines-in-a-fence"),
     ],
 )
-def test_blank_lines_under_a_deep_item_take_time_in_proportion_to_them(shape: Callable[[int], str]) -> None:
+def test_blank_lines_under_a_deep_item_take_work_in_proportion_to_them(shape: Callable[[int], str]) -> None:
     # Every list item holds a blank line, so it is read past them at once: one that visited each item the line passes
     # would take time growing with the square of the depth and the lines.
     assert_walked_in_proportion(shape(1000), shape(1000 * WALK_FACTOR))

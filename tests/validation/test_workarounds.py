@@ -914,6 +914,84 @@ RATIO_TIMED_BY_ITSELF = (
             7,
             id="helpers whose recursion keeps their kinds alternating, refused",
         ),
+        pytest.param(
+            "from datetime import datetime as dt\n"
+            "def test_a() -> None:\n"
+            "    s = dt.now()\n"
+            "    assert (dt.now() - s).total_seconds() < 5\n",
+            4,
+            id="a duration whose seconds a method gives",
+        ),
+        pytest.param(
+            "from datetime import datetime as dt\n"
+            "def test_a() -> None:\n"
+            "    s = dt.now()\n"
+            "    took = dt.now() - s\n"
+            "    assert took.total_seconds() < 5\n",
+            5,
+            id="a duration whose seconds a method gives, through a name",
+        ),
+        pytest.param(
+            "import pytest\n"
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert pytest.approx(clock() - a, abs=1) == 1\n",
+            5,
+            id="a duration approx takes, on the left",
+        ),
+        pytest.param(
+            "import math\n"
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert math.isclose(clock() - a, 1)\n",
+            5,
+            id="a duration isclose takes",
+        ),
+        pytest.param(
+            "import math\n"
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertTrue(math.isclose(clock() - a, 1))\n",
+            7,
+            id="a duration isclose takes, given to an assertion",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert 30 > clock() - a\n",
+            4,
+            id="a duration on the right of its bound",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertAlmostEqual(1.0, 1.0, None, None, clock() - a)\n",
+            6,
+            id="a duration given to an assertion after its first two arguments",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    def took() -> float:\n"
+            "        a = clock()\n"
+            "        return clock() - a\n"
+            "    assert took() < 30\n"
+            "def test_b() -> None:\n"
+            "    def took() -> float:\n"
+            "        return clock()\n"
+            "    report(took())\n",
+            6,
+            id="a duration a helper returns, where a helper of the same name returns a reading",
+        ),
     ],
 )
 def test_an_assertion_that_holds_a_clock_duration_fails(source: str, line: int) -> None:
@@ -1002,7 +1080,8 @@ def test_each_clock_s_duration_fails_against_another_and_against_a_bound(clock: 
     timed = f"import {clock.split('.')[0]}\ndef test_a() -> None:\n    a = {clock}()\n    small = {clock}() - a\n"
     assert clock_lines(timed + f"    assert {clock}() - a < 2 * small\n") == [f"{SUITE}:5"]
     assert clock_lines(timed + "    assert small < 30\n") == [f"{SUITE}:5"]
-    assert clock_lines(timed + "    assert small\n") == []
+    assert clock_lines(timed + "    assert small\n") == [f"{SUITE}:5"]
+    assert clock_lines(timed + "    report(small)\n") == []
 
 
 @pytest.mark.parametrize(
@@ -1024,6 +1103,23 @@ def test_a_duration_through_each_fold_fails_against_another_and_against_a_bound(
     timed = "import statistics\nfrom time import monotonic as clock\ndef test_a() -> None:\n    a = clock()\n"
     assert clock_lines(timed + f"    assert {folded} < 2 * (clock() - a)\n") == [f"{SUITE}:5"]
     assert clock_lines(timed + f"    assert {folded} < 30\n") == [f"{SUITE}:5"]
+
+
+def test_helpers_whose_recursion_brings_back_an_earlier_round_take_the_strongest_kind_of_its_cycle() -> None:
+    # The kinds of first and second settle out of phase: first is a duration in one round of the cycle and second in
+    # the other, so neither the cycle's last round nor any one round holds both, and only the join refuses each use.
+    source = (
+        "from time import monotonic as clock\n"
+        "def first() -> float:\n"
+        "    return clock() - first()\n"
+        "def second() -> float:\n"
+        "    return first()\n"
+        "def test_a() -> None:\n"
+        "    assert second() < 30\n"
+        "    held = first()\n"
+        "    assert held < 30\n"
+    )
+    assert clock_lines(source) == [f"{SUITE}:7", f"{SUITE}:9"]
 
 
 def test_a_chain_of_helpers_settles_however_many_rounds_its_depth_takes() -> None:
