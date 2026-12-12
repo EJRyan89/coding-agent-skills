@@ -3650,7 +3650,12 @@ class SkillContractTests(unittest.TestCase):
             skill,
         )
         self.assertIn("A reason holding `the SDK is asked only by why <name>`", skill)
-        self.assertTrue(dependency_graph.UNNAMED_HERE.endswith("no --project can name it as printed"))
+        self.assertEqual(
+            "; the SDK is asked only by why <name> run through ask_sdk.py, about the projects that query starts from, "
+            "so this answer stands on what the walk read for the project, whose path holds a character a line shows "
+            "only as a space or an escape, or ends in whitespace a line drops, so no --project can name it as printed",
+            dependency_graph.UNNAMED_HERE,
+        )
         self.assertIn("unless the reason ends `no --project can name it as printed`", skill)
         self.assertIn("Otherwise the reason ends with what `ask_sdk.py` would do", skill)
 

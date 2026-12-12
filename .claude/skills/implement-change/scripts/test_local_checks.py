@@ -691,12 +691,15 @@ class StatementSweepTests(ClonedRepository):
         # spaces print as they are.
         hidden = "docs/zero" + chr(0x200D) + "width.md"
         quiet = "tools/quiet" + chr(0x200D) + "file.py"
-        self.based({hidden: stale, quiet: "run_check()\n", "docs/kept.md": stale, "docs/two  spaces.md": stale})
+        # A stale file sorting after the unprintable one is still swept.
+        files = {hidden: stale, quiet: "run_check()\n", "docs/kept.md": stale, "docs/two  spaces.md": stale}
+        self.based({**files, "docs/zzz.md": stale})
         self.write("tools/sweep.py", SWEEP_SCRIPT.replace("run_check", "run_checks"))
         code, found, rest = self.statements()
         self.assertEqual(0, code)
         self.assertIn("STATEMENT docs/kept.md:1 identifier run_check tools/sweep.py", found)
         self.assertIn("STATEMENT docs/two  spaces.md:1 identifier run_check tools/sweep.py", found)
+        self.assertIn("STATEMENT docs/zzz.md:1 identifier run_check tools/sweep.py", found)
         self.assertEqual([], [line for line in found if "zero" in line or "quiet" in line])
         self.assertEqual(
             [

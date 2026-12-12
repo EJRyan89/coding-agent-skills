@@ -27,6 +27,7 @@ import pull_request
 import text_lines
 import whole_number
 from fixture_template import FixtureTemplate, remove_tree, repository_shape
+from flat_text import flat_text
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from github_client import CommandResult, GitHubClient
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
@@ -770,8 +771,13 @@ def test_a_job_name_holding_a_single_quote_is_refused_rather_than_quoted() -> No
 @pytest.mark.parametrize("character", ["\n", "\u2028", "\t", "\x1b", chr(0x200D), chr(0x3164)])
 def test_a_job_name_a_line_cannot_print_as_it_is_is_refused_rather_than_flattened(character: str) -> None:
     # Flattened or escaped on the RUN line, the name would select another job, or none.
-    with pytest.raises(pull_request.PullRequestError, match="a line shows only as a space or an escape"):
-        pull_request.run_command([f"static type check (mypy skills/a{character}b/scripts)"])
+    name = f"static type check (mypy skills/a{character}b/scripts)"
+    with pytest.raises(pull_request.PullRequestError) as refused:
+        pull_request.run_command([name])
+    assert str(refused.value) == (
+        "a type-check job's name holds a character a line shows only as a space or an escape, or ends in whitespace a "
+        f"line drops, so the RUN command would select another job: {flat_text(name)}"
+    )
 
 
 def test_a_job_name_a_line_prints_as_it_is_is_quoted_as_it_is() -> None:
