@@ -3632,6 +3632,21 @@ class ResolveTests(unittest.TestCase):
             self.resolve(),
         )
 
+    def test_a_match_below_a_nested_folder_whose_name_holds_an_invisible_character_names_that_folder_unsearched(
+        self,
+    ) -> None:
+        # Each leading folder is judged, not the top one alone, and the line names the path down to the first that
+        # would not print as it is.
+        self.write("docs/zero" + chr(0x200D) + "width/deep/design.md", "docs/design.md")
+        self.assertEqual(
+            [
+                f"UNSEARCHED {Path('docs', 'zero' + chr(92) + 'u200dwidth')} the folder's name holds a character a "
+                "line shows only as a space or an escape",
+                f"CANDIDATE {Path('docs/design.md')}",
+            ],
+            self.resolve(),
+        )
+
     def test_a_top_folder_whose_name_starts_with_a_presentation_selector_is_named_unsearched(self) -> None:
         # The FOUND line prints the path after a space, where the selector has no character to follow and shows as its
         # escape; below a top folder it follows the separator and prints as it is.

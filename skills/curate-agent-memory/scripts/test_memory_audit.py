@@ -3477,6 +3477,18 @@ class ResolveTests(unittest.TestCase):
                     self.resolve_lines("--repo", str(repo), code=1),
                 )
 
+    def test_a_working_directory_whose_repository_a_line_cannot_print_as_it_is_is_a_failed_line(self) -> None:
+        # With no --repo the repository is the working directory's top level, which is held to the same rule.
+        for name in ("pro" + chr(0x200C) + "ject", "hangul" + chr(0x3164) + "filler"):
+            repo = self.root / name
+            (repo / "src").mkdir(parents=True)
+            git("-C", str(repo), "init", "-q", "-b", "main")
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(
+                    [f"FAILED the repository path {UNPRINTABLE}: {flat_text(repr(str(repo.resolve())))}"],
+                    self.resolve_lines(cwd=repo / "src", code=1),
+                )
+
     def test_a_repository_path_holding_a_line_break_is_a_failed_line(self) -> None:
         for character in LINE_BREAKS:
             repo = self.root / f"re{character}REPO forged"
