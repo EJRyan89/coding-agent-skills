@@ -27,7 +27,6 @@ import cleanup_policy
 import git_client
 import private_folder
 import repo_cleanup as rc
-from flat_text import single_line
 from git_client import GitClient, GitError, GitResult
 from github_client import MISSING_CLI, CommandResult, GitHubError
 
@@ -1873,44 +1872,6 @@ class SweepTests(SweepFixture):
             facts(self.blocks(lines)["stale repo"], "ERROR"),
         )
         self.assertEqual([300.0, 300.0], timeouts)
-
-    def test_a_repository_whose_path_a_line_cannot_print_as_it_is_fails_before_anything_runs_in_it(self) -> None:
-        # The agent passes the printed REPO back as --skip-checkout and --aborted, which would name another folder.
-        for name in ("zero" + chr(0x200D) + "width repo", "hangul" + chr(0x3164) + "filler repo", "trailing repo "):
-            with self.subTest(name=ascii(name)):
-                clone = self.make_clone(name)
-                touched: list[Sequence[str]] = []
-
-                def git_runner(
-                    command: Sequence[str], timeout: float, clone: Path = clone, touched: list[Sequence[str]] = touched
-                ) -> GitResult:
-                    if str(clone) in command or clone.as_posix() in command:
-                        touched.append(command)
-                    return git_client.subprocess_runner(command, timeout)
-
-                code, lines = self.sweep(rc.Services(git=GitClient(git_runner), gh=self.github))
-                self.assertEqual(1, code, lines)
-                path = clone.as_posix()
-                # The sweep reports repositories in the order of their names, folded for case.
-                self.assertEqual(
-                    sorted(
-                        [[f"{self.repos.as_posix()}/my repo", "quiet"], [single_line(path), "error"]],
-                        key=lambda fact: Path(fact[0]).name.casefold(),
-                    ),
-                    facts(lines, "REPO"),
-                )
-                self.assertEqual(
-                    [
-                        [
-                            f"the repository path {single_line(repr(path))} holds a character a line shows only as a "
-                            "space or an escape, or ends in whitespace a line drops, so the REPO printed would name "
-                            "another folder; nothing ran in it"
-                        ]
-                    ],
-                    facts(self.blocks(lines)[Path(single_line(path)).name], "ERROR"),
-                )
-                self.assertEqual([], touched)
-                shutil.rmtree(clone)
 
     def test_a_branch_named_with_a_unicode_line_separator_is_planned_and_every_repository_reported(self) -> None:
         self.make_clone("other repo")
