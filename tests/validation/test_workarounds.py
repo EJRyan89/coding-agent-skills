@@ -993,6 +993,20 @@ RATIO_TIMED_BY_ITSELF = (
             id="a duration a helper returns, where a helper of the same name returns a reading",
         ),
         pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    def took() -> float:\n"
+            "        return clock()\n"
+            "    report(took())\n"
+            "def test_b() -> None:\n"
+            "    def took() -> float:\n"
+            "        a = clock()\n"
+            "        return clock() - a\n"
+            "    assert took() < 30\n",
+            10,
+            id="a duration a helper returns, where a helper of the same name defined before it returns a reading",
+        ),
+        pytest.param(
             "import timeit\ndef test_a() -> None:\n    assert timeit.timeit('pass', number=10) < 0.5\n",
             3,
             id="the duration timeit's timed runs return, held to a bound",
@@ -1241,6 +1255,19 @@ def test_each_suite_s_problems_are_named_and_not_only_the_last_suite_s() -> None
         [f"{SUITE}:10", f"{other}:10"],
         [f"{SUITE}:12", f"{other}:12"],
     )
+
+
+def test_an_assertion_that_holds_a_clock_duration_is_refused_with_what_to_assert_instead() -> None:
+    source = "import time\ndef test_a() -> None:\n    a = time.monotonic()\n    assert time.monotonic() - a < 30\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "repository with spaces"
+        write_fixture_tree(root, {SUITE: source})
+        problems = clock_problems(root, [root / SUITE])
+    assert problems == [
+        f"{SUITE}:4 holds a clock duration in an assertion, a verdict a loaded runner skews; count the reading's steps "
+        "or the characters it reads, move a test clock through the code's own seam, or assert the condition the limit "
+        "stands for"
+    ]
 
 
 def test_a_suite_or_helper_that_does_not_parse_is_named_by_each_runner_rule() -> None:
