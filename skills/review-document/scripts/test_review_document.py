@@ -624,7 +624,7 @@ class CheckoutTests(DocumentTestCase):
         git = mock.Mock(spec=GitClient)
         git.output.return_value = "docs/elsewhere.md\0"
         reader = TreeReader(checkout)
-        self.assertEqual("docs/plan.md", review_document.tracked_name("docs/plan.md", reader, git))
+        self.assertEqual(("docs/plan.md", None), review_document.tracked_name("docs/plan.md", reader, git))
 
     def test_a_document_in_a_folder_the_review_keeps_is_refused_before_any_fixture(self) -> None:
         checkout = self.checkout()
@@ -693,22 +693,51 @@ class CheckoutTests(DocumentTestCase):
                 result = self.build(checkout / typed)
                 self.assertEqual((typed, "none the file is not committed"), (result["DOCUMENT"], result["BASE"]))
 
-    def test_a_tracked_spelling_the_reader_refuses_or_of_another_depth_is_not_the_document(self) -> None:
-        # Real git lists only spellings of the same path in another case; a git that answers otherwise, or a folder on
-        # the way the reader refuses, still names the document by its own path.
+    def test_a_tracked_spelling_that_cannot_be_examined_is_said_so_and_one_of_another_depth_is_another_file(
+        self,
+    ) -> None:
+        # Real git lists only spellings of the same path in another case; a git that answers otherwise names the
+        # document by its own path. A folder on the way the reader refuses, or cannot list, is no answer: the document
+        # keeps its own path and the base says why, never that the file is not committed.
         checkout = self.checkout()
         reader = TreeReader(checkout)
         git = mock.Mock(spec=GitClient)
         git.output.return_value = "Docs/design/retention.md\0docs/retention.md\0"
         refused = TreeRefused(checkout / "Docs", "a link on its way leads out of the checkout")
         with mock.patch.object(TreeReader, "opens_as", side_effect=refused):
-            relative = review_document.tracked_name("docs/design/retention.md", reader, git)
-        self.assertEqual("docs/design/retention.md", relative)
+            named = review_document.tracked_name("docs/design/retention.md", reader, git)
+        reason = f"git tracks Docs/design/retention.md, and whether that is this file cannot be told: {refused}"
+        self.assertEqual(("docs/design/retention.md", reason), named)
+        denied = PermissionError(errno.EACCES, "Permission denied")
+        with (
+            mock.patch.object(TreeReader, "opens_as", return_value=False),
+            mock.patch.object(TreeReader, "listing", side_effect=denied),
+        ):
+            named = review_document.tracked_name("docs/design/retention.md", reader, git)
+        reason = "git tracks Docs/design/retention.md, and whether that is this file cannot be told: Permission denied"
+        self.assertEqual(("docs/design/retention.md", reason), named)
         git.output.return_value = "docs/retention.md\0"
         with mock.patch.object(TreeReader, "opens_as", return_value=True) as asked:
-            relative = review_document.tracked_name("docs/design/retention.md", reader, git)
-        self.assertEqual("docs/design/retention.md", relative)
+            named = review_document.tracked_name("docs/design/retention.md", reader, git)
+        self.assertEqual(("docs/design/retention.md", None), named)
         asked.assert_not_called()
+
+    @unittest.skipIf(sys.platform == "linux", "only a folder that folds case finds one file under both spellings")
+    def test_a_file_renamed_only_by_case_with_a_second_hard_link_is_reviewed_whole_saying_why(self) -> None:
+        # Where the folder folds case, the committed spelling finds this file, but so would a second hard link in a
+        # folder that keeps case, and this file has one elsewhere, so the base says it cannot be told.
+        checkout = self.checkout()
+        folder = checkout / "docs" / "design"
+        (folder / "retention.md").rename(folder / "moving.md")
+        (folder / "moving.md").rename(folder / "Retention.md")
+        (folder / "Retention.md").write_bytes(EDITED)
+        os.link(folder / "Retention.md", checkout / "elsewhere.md")
+        result = self.build(folder / "Retention.md")
+        reason = (
+            "none git tracks docs/design/retention.md, and this file has a second hard link, so whether that is this "
+            "file cannot be told"
+        )
+        self.assertEqual(("docs/design/Retention.md", reason), (result["DOCUMENT"], result["BASE"]))
 
     def test_a_committed_file_git_cannot_read_fails_with_gits_reason(self) -> None:
         checkout = self.checkout()
@@ -2771,65 +2800,77 @@ class OutputTests(DocumentTestCase):
                 code, lines = run_main("build", str(document), "--output", str(target))
                 self.assertEqual((0, str(target / "fixture")), (code, facts(lines)["FIXTURE"]))
 
-    def test_a_failed_build_removes_only_the_folders_it_added_to_an_output_already_there(self) -> None:
-        # The output was judged empty before anything was read; an entry there by the time the build starts writing is
-        # someone else's, and stays, and so does a file the build never writes beside its fixture folders.
+    def test_a_failed_build_removes_only_what_it_made_and_keeps_what_another_program_put_there(self) -> None:
+        # The output was judged empty before anything was read; a folder or file there by the time the build fails is
+        # another program's, made by name in the build's folder or beside it, and stays. A folder the build made for
+        # --output that now holds one is left, and the failure names it.
         target = self.root / "output"
         target.mkdir()
         (target / "notes.txt").write_bytes(b"mine\n")
-        with self.assertRaises(RuntimeError), review_document.output_root(target) as root:
-            (root / "1" / "fixture" / "head").mkdir(parents=True)
-            (root / "1" / "fixture" / "pull.json").write_bytes(b"{}")
-            (root / "later.txt").write_bytes(b"theirs\n")
-            raise RuntimeError("stopped")
-        self.assertEqual(["later.txt", "notes.txt"], sorted(entry.name for entry in target.iterdir()))
-        self.assertEqual(b"mine\n", (target / "notes.txt").read_bytes())
+        created = self.root / "created" / "output"
+        for output, made in ((target, None), (created, created.parent)):
+            with self.subTest(output=output.name if made is None else "made"):
+                with self.assertRaises(RuntimeError) as raised, review_document.output_root(output) as written:
+                    fixture = written.folder("1") / "fixture"
+                    (fixture / "head").mkdir(parents=True)
+                    (fixture / "pull.json").write_bytes(b"{}")
+                    (output / "theirs" / "fixture").mkdir(parents=True)
+                    (output / "later.txt").write_bytes(b"theirs\n")
+                    raise RuntimeError("stopped")
+                self.assertFalse(os.path.lexists(output / "1"))
+                self.assertTrue((output / "theirs" / "fixture").is_dir())
+                self.assertEqual(b"theirs\n", (output / "later.txt").read_bytes())
+                notes = getattr(raised.exception, "__notes__", [])
+                if made is None:
+                    self.assertEqual([], notes)
+                    self.assertEqual(b"mine\n", (target / "notes.txt").read_bytes())
+                else:
+                    # Each folder made for --output holds what another program put there, deepest first.
+                    self.assertEqual(2, len(notes), notes)
+                    self.assertTrue(notes[0].startswith(f"left {output}, which could not be removed: "), notes)
+                    self.assertTrue(notes[1].startswith(f"left {made}, which could not be removed: "), notes)
+                    self.assertTrue(made.is_dir())
 
-    def test_an_output_already_there_that_cannot_be_listed_fails_the_build_before_anything_is_written(self) -> None:
-        # What is there before the build writes cannot be told apart from what it adds, so the build stops.
-        target = self.root / "output"
-        target.mkdir()
+    def test_two_builds_on_one_new_output_never_remove_each_others_fixture(self) -> None:
+        # The second build makes the fixture first; the first then finds its name taken and fails, removing nothing of
+        # the second's, and the --output it made holds the second's fixture, so it stays, named on the failure.
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        target = self.root / "shared"
+        with self.assertRaises(FileExistsError) as raised, review_document.output_root(target) as written:
+            code, lines = run_main("build", str(document), "--output", str(target))
+            self.assertEqual((0, str(target / "fixture")), (code, facts(lines)["FIXTURE"]))
+            written.folder("fixture")
+        self.assertTrue((target / "fixture" / "pull.json").is_file())
+        notes = raised.exception.__notes__
+        self.assertEqual(1, len(notes), notes)
+        self.assertTrue(notes[0].startswith(f"left {target}, which could not be removed: "), notes)
+
+    def test_a_failed_build_names_each_folder_it_could_not_remove_after_its_own_reason(self) -> None:
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        target = self.root / "kept out"
+        full = OSError(errno.ENOSPC, "No space left on device")
         denied = PermissionError(errno.EACCES, "Permission denied")
-        entered = mock.Mock()
         with (
-            mock.patch.object(file_presence, "listed", side_effect=denied),
-            self.assertRaises(PermissionError),
-            review_document.output_root(target),
+            mock.patch.object(review_document, "write_fixture", side_effect=full),
+            mock.patch.object(shutil, "rmtree", side_effect=denied),
         ):
-            entered()
-        entered.assert_not_called()
-        self.assertEqual([], list(target.iterdir()))
+            code, lines = run_main("build", str(document), "--output", str(target))
+        self.assertEqual(1, code)
+        self.assertEqual(1, len(lines), lines)
+        expected = f"FAILED {full}; left {target / 'fixture'}, which could not be removed: Permission denied; left "
+        self.assertTrue(lines[0].startswith(expected + f"{target}, which could not be removed: "), lines)
+        self.assertTrue((target / "fixture").is_dir())
 
-    def test_a_failed_build_that_cannot_list_its_output_again_removes_nothing_and_raises_its_own_failure(self) -> None:
-        target = self.root / "output"
-        target.mkdir()
-        denied = PermissionError(errno.EACCES, "Permission denied")
-        real = file_presence.listed
-        listings: list[Path] = []
-
-        def listed_once(folder: Path) -> list[Path]:
-            listings.append(folder)
-            if len(listings) > 1:
-                raise denied
-            return real(folder)
-
-        with (
-            mock.patch.object(file_presence, "listed", side_effect=listed_once),
-            self.assertRaisesRegex(RuntimeError, "stopped"),
-            review_document.output_root(target) as root,
-        ):
-            (root / "fixture").mkdir()
-            raise RuntimeError("stopped")
-        self.assertEqual(2, len(listings))
-        self.assertEqual(["fixture"], [entry.name for entry in target.iterdir()])
-
-    def test_made_folders_names_the_topmost_folder_it_made_and_none_for_one_there(self) -> None:
+    def test_made_folders_names_the_folders_it_made_and_none_for_one_there(self) -> None:
         there = self.root / "there"
         there.mkdir()
-        self.assertIsNone(review_document.made_folders(there))
-        self.assertEqual(there / "a", review_document.made_folders(there / "a" / "b" / "c"))
+        self.assertEqual([], review_document.made_folders(there))
+        made = review_document.made_folders(there / "a" / "b" / "c")
+        self.assertEqual([there / "a", there / "a" / "b", there / "a" / "b" / "c"], made)
         self.assertTrue((there / "a" / "b" / "c").is_dir())
-        self.assertEqual(there / "d", review_document.made_folders(there / "d"))
+        self.assertEqual([there / "d"], review_document.made_folders(there / "d"))
         a_file = self.root / "a file"
         a_file.write_bytes(b"mine\n")
         # macOS and Linux refuse a folder below a file as not a directory, Windows as a path not found.
@@ -2838,9 +2879,61 @@ class OutputTests(DocumentTestCase):
         self.assertEqual(b"mine\n", a_file.read_bytes())
         # A drive no volume holds is missing all the way up to its anchor, which is its own parent.
         missing = FileNotFoundError(errno.ENOENT, "The system cannot find the path specified")
-        with mock.patch.object(Path, "mkdir", side_effect=missing) as made, self.assertRaises(FileNotFoundError):
+        with mock.patch.object(Path, "mkdir", side_effect=missing) as making, self.assertRaises(FileNotFoundError):
             review_document.made_folders(Path(self.root.anchor) / "out")
-        self.assertEqual(2, made.call_count)
+        self.assertEqual(2, making.call_count)
+
+    def test_made_folders_that_fails_part_way_removes_the_folders_it_made_before_raising(self) -> None:
+        # A make that fails below the folders already made, from a refusal, a name too long, a concurrent maker, or an
+        # interrupt, leaves nothing it made; one it cannot remove is named on the error.
+        real = Path.mkdir
+        target = self.root / "new" / "deeper" / "out"
+        for failure in (
+            PermissionError(errno.EACCES, "Permission denied"),
+            FileExistsError(errno.EEXIST, "File exists"),
+            KeyboardInterrupt(),
+        ):
+            asked: list[Path] = []
+
+            def failing(
+                path: Path, *arguments: Any, failure: BaseException = failure, asked: list[Path] = asked, **options: Any
+            ) -> None:
+                # The first make of the target finds its folders missing; the second, once they are made, fails.
+                asked.append(path)
+                if path == target and asked.count(target) > 1:
+                    raise failure
+                real(path, *arguments, **options)
+
+            with self.subTest(failure=type(failure).__name__):
+                with (
+                    mock.patch.object(Path, "mkdir", autospec=True, side_effect=failing),
+                    self.assertRaises(type(failure)) as raised,
+                ):
+                    review_document.made_folders(target)
+                self.assertFalse(os.path.lexists(self.root / "new"))
+                self.assertEqual([], getattr(raised.exception, "__notes__", []))
+        refused = OSError(errno.EBUSY, "Resource busy")
+
+        def denying(path: Path, *arguments: Any, **options: Any) -> None:
+            if path == target and path.parent in made:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            if path != target:
+                made.append(path)
+            real(path, *arguments, **options)
+
+        made: list[Path] = []
+
+        with (
+            mock.patch.object(Path, "mkdir", autospec=True, side_effect=denying),
+            mock.patch.object(os, "rmdir", side_effect=refused),
+            self.assertRaises(PermissionError) as denied_make,
+        ):
+            review_document.made_folders(target)
+        left = [
+            f"left {folder}, which could not be removed: Resource busy"
+            for folder in (target.parent, target.parent.parent)
+        ]
+        self.assertEqual(left, denied_make.exception.__notes__)
 
     def test_an_output_whose_path_a_line_cannot_print_as_it_is_is_refused_before_anything_is_written(self) -> None:
         # The PREPARE_ARGUMENTS line names each fixture below it, and the skill passes the line back as printed.
