@@ -83,7 +83,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 
 from bounded_process import non_interactive_environment, run_bounded
 from console import run_main
-from flat_text import LINE_UNSAFE, flat_text, prints_as_is, single_line
+from flat_text import flat_text, prints_as_is, single_line
 from git_client import GitClient, GitError
 from job_tree import process_tree
 from pull_request import (
@@ -210,15 +210,17 @@ def run_words(check: Check) -> list[str]:
 
 def shown(check: Check, branch: str) -> str:
     """The run's command as Bash reads it from the top of the repository: each of its variables as an assignment, then
-    its words, each quoted by `shlex.quote`, so Bash expands nothing in a path. A value or word holding a line break or
-    a control character, which the RUN line could not carry, is a PullRequestError, before any run starts."""
+    its words, each quoted by `shlex.quote`, so Bash expands nothing in a path. A value or word whose quoted form a line
+    cannot print as it is, such as one holding a line break, a control character, or an invisible character, is a
+    PullRequestError, before any run starts, since the RUN line run as printed would name another file."""
     variables = run_variables(check, branch)
     words = run_words(check)
-    broken = [text for text in (*(value for _, value in variables), *words) if LINE_UNSAFE.search(text)]
+    texts = (*(value for _, value in variables), *words)
+    broken = [text for text in texts if not prints_as_is(shlex.quote(text))]
     if broken:
         raise PullRequestError(
-            f"the {check.name} run's command holds a line break or a control character, which its RUN line could not "
-            f"carry: {flat_text(broken[0])}"
+            f"the {check.name} run's command holds a character a line shows only as a space or an escape, or ends in "
+            f"whitespace a line drops, so its RUN line would name another file: {flat_text(broken[0])}"
         )
     assignments = [f"{name}={shlex.quote(value)}" for name, value in variables]
     return " ".join([*assignments, *(shlex.quote(word) for word in words)])

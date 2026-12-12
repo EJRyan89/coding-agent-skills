@@ -767,13 +767,16 @@ def test_a_job_name_holding_a_single_quote_is_refused_rather_than_quoted() -> No
         pull_request.run_command(["static type check (mypy skills/it's/scripts)"])
 
 
-@pytest.mark.parametrize("character", ["\n", "\u2028", "\t", "\x1b"])
-def test_a_job_name_holding_a_line_break_or_a_control_character_is_refused_rather_than_flattened(
-    character: str,
-) -> None:
-    # Flattened onto the RUN line, the name would select another job, or none.
-    with pytest.raises(pull_request.PullRequestError, match="line break or a control character"):
+@pytest.mark.parametrize("character", ["\n", "\u2028", "\t", "\x1b", chr(0x200D), chr(0x3164)])
+def test_a_job_name_a_line_cannot_print_as_it_is_is_refused_rather_than_flattened(character: str) -> None:
+    # Flattened or escaped on the RUN line, the name would select another job, or none.
+    with pytest.raises(pull_request.PullRequestError, match="a line shows only as a space or an escape"):
         pull_request.run_command([f"static type check (mypy skills/a{character}b/scripts)"])
+
+
+def test_a_job_name_a_line_prints_as_it_is_is_quoted_as_it_is() -> None:
+    name = "static type check (mypy skills/a  caf\u00e9/scripts)"
+    assert pull_request.run_command([name]).endswith(f" -k '{name}'")
 
 
 def test_this_repository_s_roots_map_to_the_jobs_continuous_integration_runs() -> None:

@@ -312,16 +312,24 @@ class LocalChecksTests(ClonedRepository):
                 self.assertTrue(Path(run.command[0]).samefile(seen["executable"]), seen["executable"])
                 self.assertEqual({variable: run.env.get(variable) for variable in seen["variables"]}, seen["variables"])
 
-    def test_a_command_no_run_line_can_carry_is_a_failure_before_any_run(self) -> None:
+    def test_a_command_no_run_line_can_print_as_it_is_is_a_failure_before_any_run(self) -> None:
+        # Run as printed, the command would name another file: a line break splits it, an invisible character escapes.
         self.write("docs/guide.md", "# changed\n")
-        code, lines = self.run_script("--title-file", str(self.temporary / "title\nnext.txt"))
-        self.assertEqual(1, code)
-        self.assertEqual(
-            "FAILED the pre-push run's command holds a line break or a control character, which its RUN line could "
-            f"not carry: {self.temporary / 'title next.txt'}",
-            lines[-1],
-        )
-        self.assertEqual([], self.runs)
+        for name, shown in (
+            ("title\nnext.txt", "title next.txt"),
+            ("title" + chr(0x200D) + "next.txt", "title" + chr(92) + "u200dnext.txt"),
+            ("title" + chr(0x3164) + "next.txt", "title" + chr(92) + "u3164next.txt"),
+        ):
+            with self.subTest(name=ascii(name)):
+                code, lines = self.run_script("--title-file", str(self.temporary / name))
+                self.assertEqual(1, code)
+                self.assertEqual(
+                    "FAILED the pre-push run's command holds a character a line shows only as a space or an escape, "
+                    "or ends in whitespace a line drops, so its RUN line would name another file: "
+                    f"{self.temporary / shown}",
+                    lines[-1],
+                )
+                self.assertEqual([], self.runs)
 
     def test_each_run_that_fails_is_named_with_its_status_and_every_run_still_runs(self) -> None:
         self.write("skills/alpha/scripts/run.py", "# changed\n")
