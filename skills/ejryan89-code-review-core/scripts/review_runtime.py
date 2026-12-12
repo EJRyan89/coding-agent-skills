@@ -2761,10 +2761,14 @@ def _blob_binary_test(checkout: Path) -> Iterator[Callable[[str], bool]]:
         stream.stdin.close()
 
 
+def match_cut(text: str) -> str:
+    """`text` cut to MAX_MATCH_CHARACTERS, with `...` after a cut, as a search's matched line and a cited line are."""
+    return text if len(text) <= MAX_MATCH_CHARACTERS else text[:MAX_MATCH_CHARACTERS] + "..."
+
+
 def _match_text(text: bytes) -> str:
     """A matched line as one line of text, cut to MAX_MATCH_CHARACTERS."""
-    decoded = text.decode("utf-8", "replace").replace("\r", " ").replace("\0", " ")
-    return decoded if len(decoded) <= MAX_MATCH_CHARACTERS else decoded[:MAX_MATCH_CHARACTERS] + "..."
+    return match_cut(text.decode("utf-8", "replace").replace("\r", " ").replace("\0", " "))
 
 
 @dataclass(frozen=True)

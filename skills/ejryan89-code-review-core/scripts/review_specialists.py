@@ -90,7 +90,6 @@ from review_runtime import (
     EXTRACTED_TEXT,
     GENERIC_SPECIALIST,
     MATERIALIZATION_FILE,
-    MAX_MATCH_CHARACTERS,
     NOT_HELD,
     PULL_REQUEST_BODY_CHARACTERS,
     READS_EACH_FILE,
@@ -100,6 +99,7 @@ from review_runtime import (
     SnapshotFull,
     cited_file,
     declared_reviewer_files,
+    match_cut,
     require_snapshot_source,
     specialist_inputs,
     suite_profile_path,
@@ -2529,20 +2529,21 @@ UNCITABLE = {
 
 def cited_lines(content: bytes) -> list[bytes]:
     """A cited file's lines, numbered as DIFF_FILE and `source-search` number them: split at LF alone, a final LF
-    ending the last line rather than starting an empty one, so an empty file has none. A CR, U+0085, U+2028, or any
+    ending the last line rather than starting an empty one, so an empty file has none. A line an LF ends loses the CR
+    of its CRLF; a last line no LF ends keeps a CR it ends with, which is no CRLF. A lone CR, U+0085, U+2028, or any
     other break `str.splitlines` takes is part of its line."""
-    return content.removesuffix(b"\n").split(b"\n") if content else []
+    if not content:
+        return []
+    *ended, last = content.split(b"\n")
+    return [line.removesuffix(b"\r") for line in ended] + ([last] if last else [])
 
 
 def cited_text(line: bytes) -> str:
-    """A cited line as its evidence quotes it: without the CR a CRLF ends it with, decoded as UTF-8 with U+FFFD for any
-    other byte, as DIFF_FILE's lines are, and cut to MAX_MATCH_CHARACTERS as a search's matched line is. Nothing else
-    is trimmed, so a lone CR or a U+2028 at either end stays, as it does in an added line's evidence; only an empty
-    line is shown as `(blank line)`."""
-    text = line.removesuffix(b"\r").decode("utf-8", "replace")
-    if not text:
-        return "(blank line)"
-    return text if len(text) <= MAX_MATCH_CHARACTERS else text[:MAX_MATCH_CHARACTERS] + "..."
+    """A cited line, as `cited_lines` gives it, as its evidence quotes it: decoded as UTF-8 with U+FFFD for any other
+    byte, as DIFF_FILE's lines are, and cut as a search's matched line is. Nothing is trimmed, so a lone CR or a U+2028
+    at either end stays, as it does in an added line's evidence; only an empty line is shown as `(blank line)`."""
+    text = line.decode("utf-8", "replace")
+    return match_cut(text) if text else "(blank line)"
 
 
 def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy: str) -> str:

@@ -647,6 +647,7 @@ class CitedFileTests(LazySnapshotFixture):
     EXTRA: ClassVar[dict[str, bytes]] = {
         ".claude/hooks/tool.py": HOOK,
         "docs/spec.docx": word_document(paragraph("Every helper doubles its value")),
+        "docs/caf\u00e9.md": b"Menu\n",
     }
     ALSO_CHANGED = ("docs/spec.docx",)
 
@@ -687,6 +688,8 @@ class CitedFileTests(LazySnapshotFixture):
         self.assertEqual(EXTRACTED_TEXT, self.cite("docs/spec.docx"))
 
     def test_an_excluded_path_gives_its_reason_and_nothing_is_written(self) -> None:
+        listed = json.loads((self.source / "source-snapshot.json").read_text(encoding="utf-8"))
+        self.assertIn("assets/logo.bin", listed["fetchable"], "binary or not is decided by the fetch's answer")
         before = self.held()
         for relative, reason in (
             ("CLAUDE.md", "agent-instruction"),
@@ -704,6 +707,44 @@ class CitedFileTests(LazySnapshotFixture):
             with self.subTest(path=relative):
                 self.assertEqual(NOT_HELD, self.cite(relative))
         self.assertEqual(before, self.held())
+
+    def test_another_spelling_of_a_listed_or_held_path_is_not_held_and_never_opened(self) -> None:
+        self.assertEqual(b"Menu\n", self.cite("docs/caf\u00e9.md"), "the spelling the manifest lists")
+        before = self.held()
+        for relative in (
+            "docs/cafe\u0301.md",
+            "docs/CAF\u00c9.md",
+            "src/changed.py.",
+            "src/changed.py ",
+            "src./changed.py",
+            "src/CHANGE~1.PY",
+            "SRC~1/changed.py",
+            "src/unchanged.py.",
+            "src/UNCHAN~1.PY",
+        ):
+            with self.subTest(path=relative):
+                self.assertEqual(NOT_HELD, self.cite(relative))
+        self.assertEqual(before, self.held())
+
+    def test_a_manifest_holding_a_path_at_no_path_is_refused(self) -> None:
+        manifest = self.source / "source-snapshot.json"
+        metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        metadata[review_runtime.SNAPSHOT_HELD] = {"src/unchanged.py": 5}
+        manifest.write_text(json.dumps(metadata), encoding="utf-8")
+        with self.assertRaises(RuntimeContractError) as refused:
+            self.cite("src/unchanged.py")
+        self.assertEqual('Source snapshot holds "src/unchanged.py" at no path', str(refused.exception))
+
+    def test_a_fetched_file_is_checked_against_its_blob_again_as_it_is_read(self) -> None:
+        # Reached otherwise only when the file changes between the fetch's own check and this read.
+        forged = self.run_directory / "forged.py"
+        forged.write_bytes(b"def helper(value):\n    return 'injected'\n")
+        with (
+            mock.patch.object(review_runtime, "fetch_source_file", return_value=forged),
+            self.assertRaises(RuntimeContractError) as refused,
+        ):
+            self.cite("src/unchanged.py")
+        self.assertEqual("Source snapshot file does not match its blob: src/unchanged.py", str(refused.exception))
 
     def test_a_held_file_whose_bytes_changed_is_refused(self) -> None:
         (self.source / "src" / "changed.py").write_bytes(b"def total(items):\n    return 0\n")

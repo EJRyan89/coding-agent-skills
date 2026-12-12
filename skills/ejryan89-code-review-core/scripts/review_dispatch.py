@@ -178,7 +178,8 @@ def current_results(state: RunState) -> dict[str, Path]:
 def cited_source(run: Path, state: RunState, request: Mapping[str, Any]) -> CitedSource:
     """Where `check` and `finalize` read the code a finding cites: the run's own source snapshot, fetched from the
     run's source repository when it is lazy, at the request's repository and head, through the run folder, which is
-    on the snapshot's volume, as a reviewer's `source-file` fetch is."""
+    on the snapshot's volume, as a reviewer's `source-file` fetch is, each spelled as `source-file` spells it."""
+    run = resolved_path(run)
     repository = state.get("source_repository")
     return CitedSource(
         root=run / "source",
