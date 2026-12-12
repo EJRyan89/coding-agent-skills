@@ -21,6 +21,7 @@ from unittest import mock
 
 import file_presence
 from harness import (
+    CHECKING_STEP,
     DEPLOY_COMMAND,
     FAILS_PARTWAY,
     RECOVERS,
@@ -74,7 +75,7 @@ def undecided_steps(run: Path) -> list[str]:
         f"  Whether run {run.name} was committed cannot be told, since the manifest is missing or cannot be read: put "
         "the manifest back and rerun, or, if you know the run was committed, keep the copies it installed, and if "
         "it was not, put back the copies it replaced. A replaced copy sits beside its item as "
-        f"<name>.deploying-bak; a retained backup is under .backups/{run.name}/ in the same root.",
+        f"<name>.deploying-bak; a retained backup is under .backups/{run.name}/ in the same root. {CHECKING_STEP}",
         manual_steps(run, committed=False)[1],
     ]
 
@@ -84,6 +85,10 @@ LINES_APART_ALLOWED = {
     "RecoveryBranchTests.assert_rollback_stopped": (
         "each line a caller passes is one recovery reports on its way through the run, a warning or a failed step's "
         "ERROR line, never a refusal's step; assert_unreconciled holds the run's refusal with its steps"
+    ),
+    "CheckedRemovalTests.assert_stopped_with": (
+        "each line a caller passes is a warning recovery reports on its way through the run, never a refusal's step; "
+        "assert_unreconciled holds the run's refusal with its steps"
     ),
 }
 
@@ -1139,8 +1144,9 @@ class RecoveryFailureTests(RecoveryTestCase):
                         *more,
                         f"  Run {self.HELD} was {'' if committed else 'not '}committed to the manifest, so {keep}. "
                         "A replaced copy sits beside its item as <name>.deploying-bak; a retained backup is under "
-                        f".backups/{self.HELD}/ in the same root.",
-                        f"  When no .deploying-bak remains, delete {forward(run)} and rerun with --dry-run. "
+                        f".backups/{self.HELD}/ in the same root. {CHECKING_STEP}",
+                        f"  When no .deploying-bak or .deploying-chk remains, delete {forward(run)} and rerun with "
+                        "--dry-run. "
                         f"{SEE_RECOVERY_FAILED}",
                     ]
                     printed = result.stderr.splitlines()
@@ -2096,6 +2102,37 @@ class ReplayedRollbackTests(RecoveryTestCase):
 
         self.assert_replay_keeps_the_restored_copy_beside(intrude)
 
+    def test_an_adopted_copy_written_into_before_its_rename_is_kept_through_the_rollback_and_its_replay(self) -> None:
+        alpha, adoption = self.adopted("")
+        journal_file = self.write_journal(self.RUN, *adoption)
+
+        def notes(copy: Path) -> None:
+            self.write(copy / "notes.md", "the user's notes\n")
+
+        for attempt in ("rollback", "replay"):
+            with self.subTest(attempt=attempt), written_before_the_rename(alpha, notes):
+                result = self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
+                self.assert_lines(result.output, "  WARNING: Cannot rollback install of alpha (hash mismatch)")
+                self.assert_unreconciled(result.output, journal_file, committed=False)
+                self.assertEqual("the user's notes\n", (alpha / "notes.md").read_text(encoding="utf-8"))
+                self.assertFalse(alpha.with_name(CHECKING).exists())
+
+    def test_an_adopted_copy_a_killed_rollback_left_at_its_checking_name_is_kept_once_its_backup_is_gone(
+        self,
+    ) -> None:
+        # The run's copy and the user's hash as one, so with the backup removed by hand the copy is all that is left.
+        alpha, adoption = self.adopted("")
+        journal_file = self.write_journal(self.RUN, *adoption)
+        with killed_moving(alpha, alpha.with_name(CHECKING), after=True), self.assertRaises(Killed):
+            quietly(lambda: journal.recover_incomplete(self.paths))
+        shutil.rmtree(alpha.with_name(transient_name("alpha")))
+        result = self.deploy_ok("--all")
+        self.assertIn(f"Recovering uncommitted run {self.RUN} (rolling back)...\n  Recovery complete.", result.output)
+        self.assertNotIn("WARNING", result.output)
+        self.assertFalse(journal_file.exists())
+        self.assert_users_copy(alpha)
+        self.assertFalse(alpha.with_name(CHECKING).exists())
+
     def test_a_rollback_of_an_adoption_with_its_backup_beside_it_deletes_the_runs_copy_and_restores_the_backup(
         self,
     ) -> None:
@@ -2108,6 +2145,246 @@ class ReplayedRollbackTests(RecoveryTestCase):
         self.assertIn(f"Recovering uncommitted run {self.RUN} (rolling back)...\n  Recovery complete.", result.output)
         self.assertNotIn("WARNING", result.output)
         self.assert_users_copy(alpha, pyc=True)
+
+
+# The name a copy takes while a rollback or a finalization judges whether to delete it, pinned as its own literal.
+CHECKING = ".alpha.deploying-chk"
+STALE_CHECKING_STEPS = (
+    "Compare it with the item beside it, keep whichever copy you want, move the other out of the root, then retry.",
+    'See "Backups" in docs/recovery.md.',
+)
+
+
+@contextlib.contextmanager
+def written_before_the_rename(copy: Path, write: Callable[[Path], object]) -> Iterator[None]:
+    """Run write on copy once, as the deployer's look at what copy holds ends, the moment before it renames it."""
+    real = hashing.left_out
+    pending = [True]
+
+    def left_out(path: Path) -> tuple[str, ...]:
+        found = real(path)
+        if path == copy and pending:
+            pending.clear()
+            write(copy)
+        return found
+
+    with mock.patch.object(hashing, "left_out", left_out):
+        yield
+
+
+@contextlib.contextmanager
+def killed_moving(source: Path, destination: Path, *, after: bool) -> Iterator[None]:
+    """End the process at fsops.move of source to destination: after the move when after is set, else before it."""
+    real = fsops.move
+
+    def move(moved: Path, to: Path) -> None:
+        if (moved, to) == (source, destination):
+            if after:
+                real(moved, to)
+            raise Killed
+        real(moved, to)
+
+    with mock.patch.object(fsops, "move", move):
+        yield
+
+
+def quietly(action: Callable[[], object]) -> None:
+    """Run action, which a Killed ends, with its output dropped."""
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        action()
+
+
+class CheckedRemovalTests(RecoveryTestCase):
+    """A rollback deletes the copy its run installed only once that copy, renamed to `.<item>.deploying-chk`, where
+    no writer that reaches it by its path can change it, still matches what the run installed and holds nothing the
+    hash leaves out. A copy written into before the rename is put back and the rollback stops for it, and one a kill
+    or a refused put-back leaves at that name is judged again, never deleted unread."""
+
+    RUN = "20260101-000000-chck"
+    INSTALLED = "installed by the interrupted run\n"
+    NOTES = "the user's notes\n"
+
+    def replaced(self) -> tuple[Path, Path]:
+        """An uncommitted run that replaced alpha, stopped after its install. Returns alpha and the run's journal."""
+        self.deployed(("alpha", "Alpha content"))
+        alpha = self.skills_dir / "alpha"
+        original = hashing.hash_path(alpha)
+        alpha.rename(alpha.with_name(transient_name("alpha")))
+        self.write(alpha / "SKILL.md", self.INSTALLED)
+        installed = hashing.hash_path(alpha)
+        return alpha, self.write_journal(self.RUN, backup_entry("alpha", original), install_entry("alpha", installed))
+
+    def notes(self, copy: Path) -> None:
+        self.write(copy / "notes.md", self.NOTES)
+
+    def assert_kept_with_notes(self, copy: Path) -> None:
+        self.assertEqual(self.NOTES, (copy / "notes.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.INSTALLED, (copy / "SKILL.md").read_text(encoding="utf-8"))
+
+    def assert_stopped_with(self, journal_file: Path, *warnings: str) -> Result:
+        result = self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
+        self.assert_lines(result.output, f"Recovering uncommitted run {self.RUN} (rolling back)...", *warnings)
+        self.assert_unreconciled(result.output, journal_file, committed=False)
+        return result
+
+    def assert_nothing_beside(self, alpha: Path) -> None:
+        self.assertFalse(alpha.with_name(CHECKING).exists())
+        self.assertFalse(alpha.with_name(deletion_name(alpha.name)).exists())
+
+    def test_a_file_written_into_the_copy_before_its_rename_is_put_back_and_stops_the_rollback(self) -> None:
+        alpha, journal_file = self.replaced()
+        with written_before_the_rename(alpha, self.notes):
+            self.assert_stopped_with(
+                journal_file,
+                "  WARNING: Cannot rollback install of alpha (hash mismatch)",
+                "  WARNING: Both alpha and alpha.deploying-bak exist during rollback",
+            )
+        self.assert_kept_with_notes(alpha)
+        self.assert_nothing_beside(alpha)
+
+    def test_a_pyc_written_into_the_copy_before_its_rename_is_put_back_and_stops_the_rollback(self) -> None:
+        alpha, journal_file = self.replaced()
+        with written_before_the_rename(alpha, lambda copy: (copy / "notes.pyc").write_bytes(b"\x00bytecode")):
+            self.assert_stopped_with(
+                journal_file,
+                "  WARNING: Cannot rollback install of alpha: it holds notes.pyc, which the deployer's comparison "
+                "leaves out",
+            )
+        self.assertTrue((alpha / "notes.pyc").is_file())
+        self.assert_nothing_beside(alpha)
+
+    def test_an_agent_file_rewritten_before_its_rename_is_put_back_and_stops_the_rollback(self) -> None:
+        self.deployed(("beta", "Beta content"))
+        agent = self.claude_agents_dir / "alpha.md"
+        self.write(agent, self.INSTALLED)
+        journal_file = self.write_journal(
+            self.RUN, install_entry("alpha.md", hashing.hash_path(agent), "claude-agents")
+        )
+        with written_before_the_rename(agent, lambda copy: self.write(copy, self.NOTES)):
+            self.assert_stopped_with(journal_file, "  WARNING: Cannot rollback install of alpha.md (hash mismatch)")
+        self.assertEqual(self.NOTES, agent.read_text(encoding="utf-8"))
+        self.assertFalse(agent.with_name(".alpha.md.deploying-chk").exists())
+
+    def test_a_rollback_killed_after_it_renamed_an_unchanged_copy_deletes_it_on_the_next_recovery(self) -> None:
+        alpha, journal_file = self.replaced()
+        with killed_moving(alpha, alpha.with_name(CHECKING), after=True), self.assertRaises(Killed):
+            quietly(lambda: journal.recover_incomplete(self.paths))
+        self.assertFalse(alpha.exists())
+        self.assertEqual(self.INSTALLED, (alpha.with_name(CHECKING) / "SKILL.md").read_text(encoding="utf-8"))
+        result = self.deploy_ok("--all")
+        self.assertIn(f"Recovering uncommitted run {self.RUN} (rolling back)...\n  Recovery complete.", result.output)
+        self.assertNotIn("WARNING", result.output)
+        self.assertFalse(journal_file.exists())
+        self.assert_nothing_beside(alpha)
+        self.assertFalse(alpha.with_name(transient_name("alpha")).exists())
+
+    def test_a_copy_a_killed_rollback_left_at_its_checking_name_and_then_changed_is_put_back(self) -> None:
+        alpha, journal_file = self.replaced()
+        with killed_moving(alpha, alpha.with_name(CHECKING), after=True), self.assertRaises(Killed):
+            quietly(lambda: journal.recover_incomplete(self.paths))
+        self.notes(alpha.with_name(CHECKING))
+        self.assert_stopped_with(
+            journal_file,
+            "  WARNING: Cannot rollback install of alpha (hash mismatch)",
+            "  WARNING: Both alpha and alpha.deploying-bak exist during rollback",
+        )
+        self.assert_kept_with_notes(alpha)
+        self.assert_nothing_beside(alpha)
+
+    def test_a_rollback_killed_before_it_put_back_a_changed_copy_puts_it_back_on_the_next_recovery(self) -> None:
+        alpha, journal_file = self.replaced()
+        with (
+            written_before_the_rename(alpha, self.notes),
+            killed_moving(alpha.with_name(CHECKING), alpha, after=False),
+            self.assertRaises(Killed),
+        ):
+            quietly(lambda: journal.recover_incomplete(self.paths))
+        self.assertFalse(alpha.exists())
+        self.assert_stopped_with(journal_file, "  WARNING: Cannot rollback install of alpha (hash mismatch)")
+        self.assert_kept_with_notes(alpha)
+        self.assert_nothing_beside(alpha)
+
+    def put_back_refused(self) -> tuple[Path, Path]:
+        """A rollback that finds alpha written into before its rename, and a new alpha made the moment after it, so
+        the changed copy cannot go back: it stays at its checking name, and both copies survive."""
+        alpha, journal_file = self.replaced()
+        real = fsops.move
+
+        def move(source: Path, destination: Path) -> None:
+            real(source, destination)
+            if (source, destination) == (alpha, alpha.with_name(CHECKING)):
+                self.write(alpha / "SKILL.md", "a new alpha\n")
+
+        with written_before_the_rename(alpha, self.notes), mock.patch.object(fsops, "move", move):
+            self.assert_stopped_with(
+                journal_file,
+                f"  WARNING: Both alpha and {CHECKING} exist during rollback",
+                "  WARNING: Both alpha and alpha.deploying-bak exist during rollback",
+            )
+        self.assert_kept_with_notes(alpha.with_name(CHECKING))
+        self.assertEqual("a new alpha\n", (alpha / "SKILL.md").read_text(encoding="utf-8"))
+        return alpha, journal_file
+
+    def test_a_changed_copy_that_cannot_go_back_stays_at_its_checking_name_and_stops_the_rollback(self) -> None:
+        self.put_back_refused()
+
+    def test_removing_the_new_item_after_a_refused_put_back_puts_the_changed_copy_back(self) -> None:
+        alpha, journal_file = self.put_back_refused()
+        shutil.rmtree(alpha)
+        self.assert_stopped_with(journal_file, "  WARNING: Cannot rollback install of alpha (hash mismatch)")
+        self.assert_kept_with_notes(alpha)
+        self.assert_nothing_beside(alpha)
+
+    def test_restoring_the_backup_by_hand_after_a_refused_put_back_keeps_the_changed_copy(self) -> None:
+        alpha, journal_file = self.put_back_refused()
+        shutil.rmtree(alpha)
+        alpha.with_name(transient_name("alpha")).rename(alpha)
+        self.assert_stopped_with(journal_file, f"  WARNING: Both alpha and {CHECKING} exist during rollback")
+        self.assert_kept_with_notes(alpha.with_name(CHECKING))
+        self.assertIn("Alpha content", (alpha / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_look_at_the_checking_name_that_fails_puts_the_copy_back_and_fails_the_step(self) -> None:
+        alpha, journal_file = self.replaced()
+        checking = alpha.with_name(CHECKING)
+        with failing_at("left_out", checking, module="deployer.hashing"):
+            result = self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
+        self.assert_lines(
+            result.output, f"  ERROR: Recovery of run {self.RUN} failed at {forward(checking)}: Access is denied"
+        )
+        self.assertTrue(journal_file.is_file())
+        self.assertEqual(self.INSTALLED, (alpha / "SKILL.md").read_text(encoding="utf-8"))
+        self.assert_nothing_beside(alpha)
+
+    def test_a_copy_left_at_its_checking_name_by_a_failed_look_and_put_back_is_deleted_by_the_next_recovery(
+        self,
+    ) -> None:
+        alpha, journal_file = self.replaced()
+        checking = alpha.with_name(CHECKING)
+        with failing_at("left_out", checking, module="deployer.hashing"), failing_at("move", checking):
+            stopped = self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
+        # The backup waits beside alpha rather than taking the path the copy at the checking name goes back to.
+        self.assertIn(
+            "  WARNING: Cannot restore alpha while .alpha.deploying-chk exists during rollback",
+            stopped.output.splitlines(),
+        )
+        self.assertTrue(alpha.with_name(transient_name("alpha")).is_dir())
+        self.assertFalse(alpha.exists())
+        self.assertTrue(checking.is_dir())
+        result = self.deploy_ok("--all")
+        self.assertIn(f"Recovering uncommitted run {self.RUN} (rolling back)...\n  Recovery complete.", result.output)
+        self.assertFalse(journal_file.exists())
+        self.assert_nothing_beside(alpha)
+
+    def test_a_stale_copy_at_a_checking_name_refuses_the_deployment_and_the_dry_run_of_its_item(self) -> None:
+        self.deployed(("alpha", "Alpha content"))
+        stale = self.skills_dir / CHECKING
+        self.write(stale / "SKILL.md", "left by an earlier run\n")
+        refusal = f"ERROR: Refusing to deploy 'alpha': a copy the deployer was checking is at {forward(stale)}"
+        for arguments in (("--all",), ("--all", "--dry-run")):
+            with self.subTest(arguments=arguments):
+                result = self.deploy_fails(*arguments, pattern=re.escape(refusal))
+                self.assert_refusal(result.output, refusal, *STALE_CHECKING_STEPS)
+        self.assertEqual("left by an earlier run\n", (stale / "SKILL.md").read_text(encoding="utf-8"))
 
 
 class UnkeptBackupTests(RecoveryTestCase):

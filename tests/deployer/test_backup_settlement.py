@@ -23,9 +23,12 @@ from harness import REPOSITORY_ROOT, DeployerTestCase, backup_entry, make_direct
 
 from deployer import fsops, hashing, journal, pipeline
 from deployer.context import Context
+from deployer.errors import DeployError
 from deployer.names import deletion_name, transient_name
 
 RUN = "20260101-000000-sett"
+# The name a copy takes while the deployer judges whether to delete it, pinned as its own literal.
+CHECKING = ".alpha.deploying-chk"
 PREVIOUS = "previous alpha\n"
 CHANGED = "changed after the plan\n"
 
@@ -39,9 +42,13 @@ class Row:
     # Whether the copy holds a sourceless .pyc, which its hash leaves out (hashing.left_out).
     left_out: bool = False
     # What goes wrong while settling it: "stat" for a hash that cannot be read, "occupied" for something already at
-    # the copy's place under .backups, "hold" for a copy that cannot be renamed to its deletion name, as Windows refuses
-    # for a folder holding a file another program has open, "remove" for a deletion that fails partway, and "kill" for
-    # a process killed partway through the deletion, which the next deployment's recovery meets.
+    # the copy's place under .backups, "hold" for a copy that cannot be renamed to its checking name, as Windows refuses
+    # for a folder holding a file another program has open, "hold deletion" for one that cannot then be renamed from
+    # its checking name to its deletion name, "remove" for a deletion that fails partway, and "kill" for a process
+    # killed partway through the deletion, which the next deployment's recovery meets. "written" and "written pyc"
+    # write a file into the copy the moment before its rename, as an editor or Python may; "kill checking" ends the
+    # process once the copy is at its checking name, and "kill checking written" writes into it there before the
+    # recovery runs; "kill keeping" ends the process as the copy is moved under .backups, after the move is journaled.
     fault: str = ""
     # Where the copy ends: "kept" under .backups, "beside" its item, "deleting" for what is left of it at its deletion
     # name, or "deleted".
@@ -79,6 +86,27 @@ ROWS = {
     ),
     # The deployer's own deletion, stopped partway, is finished by recovery, never read as a change after the plan.
     "unkept unchanged, killed partway through its deletion": Row(retain=False, fault="kill", ends="deleted"),
+    # A copy is deleted only once it is judged again at its checking name, where no writer reaching it by its path can
+    # change it: one written into before the rename goes back and is kept, as one changed before the plan read it is.
+    "unkept unchanged, written into before its rename": Row(
+        retain=False, fault="written", warnings=("alpha changed after run",)
+    ),
+    "unkept unchanged, given a .pyc before its rename": Row(
+        retain=False, fault="written pyc", warnings=("alpha's previous copy holds late.pyc, which the deployer's",)
+    ),
+    "unkept unchanged, held at its checking name": Row(
+        retain=False,
+        fault="hold deletion",
+        ends="beside",
+        warnings=("alpha's previous copy could not be deleted, so it stays",),
+    ),
+    "unkept unchanged, killed at its checking name": Row(retain=False, fault="kill checking", ends="deleted"),
+    "unkept unchanged, killed at its checking name, then written into there": Row(
+        retain=False, fault="kill checking written", warnings=("alpha changed after run",)
+    ),
+    "unkept changed, killed as it is kept": Row(
+        retain=False, changed=True, fault="kill keeping", warnings=("alpha changed after run",)
+    ),
 }
 
 
@@ -92,6 +120,7 @@ class SettlementTests(DeployerTestCase):
         super().setUp()
         self.transient = self.skills_dir / transient_name("alpha")
         self.deletion = self.skills_dir / deletion_name("alpha")
+        self.checking = self.skills_dir / CHECKING
         self.destination = self.skills_dir / ".backups" / RUN / "alpha"
 
     def backup(self, row: Row) -> dict[str, Any]:
@@ -126,9 +155,24 @@ class SettlementTests(DeployerTestCase):
             real_remove(path)
 
         def move(source: Path, destination: Path) -> None:
-            if source == self.transient and destination == self.deletion:
+            if row.fault == "hold" and source == self.transient and destination in (self.checking, self.deletion):
                 raise PermissionError(errno.EACCES, "Access is denied", str(source))
+            if row.fault == "hold deletion" and source == self.checking and destination == self.deletion:
+                raise PermissionError(errno.EACCES, "Access is denied", str(source))
+            if row.fault == "kill keeping" and destination == self.destination:
+                raise Killed
             real_move(source, destination)
+            if row.fault.startswith("kill checking") and destination == self.checking:
+                raise Killed
+
+        real_left_out = hashing.left_out
+        written = ["late.pyc" if row.fault == "written pyc" else "late.md"]
+
+        def left_out(path: Path) -> tuple[str, ...]:
+            found = real_left_out(path)
+            if path == self.transient and written:
+                self.write(path / written.pop(), "written the moment before the rename\n")
+            return found
 
         with ExitStack() as stack:
             stack.enter_context(mock.patch.object(journal, "_warn", side_effect=warnings.append))
@@ -137,8 +181,10 @@ class SettlementTests(DeployerTestCase):
                 stack.enter_context(mock.patch.object(journal, "backup_unchanged", side_effect=failure))
             if row.fault in ("remove", "kill"):
                 stack.enter_context(mock.patch.object(fsops, "remove", side_effect=remove))
-            if row.fault == "hold":
+            if row.fault in ("hold", "hold deletion", "kill checking", "kill checking written", "kill keeping"):
                 stack.enter_context(mock.patch.object(fsops, "move", side_effect=move))
+            if row.fault in ("written", "written pyc"):
+                stack.enter_context(mock.patch.object(hashing, "left_out", side_effect=left_out))
             yield warnings
 
     def finalize(self, entry: dict[str, Any]) -> None:
@@ -155,16 +201,19 @@ class SettlementTests(DeployerTestCase):
         entry = self.backup(row)
         try:
             with self.faulted(row) as warnings:
-                if row.fault == "kill":
+                if row.fault.startswith("kill"):
                     with self.assertRaises(Killed):
                         settle(entry)
                 else:
                     settle(entry)
-            if row.fault == "kill":
+            if row.fault == "kill checking written":
+                self.write(self.checking / "late.md", "written at the checking name\n")
+            if row.fault.startswith("kill"):
                 # The next deployment's recovery meets the run the kill left.
                 with self.faulted(Row(retain=row.retain)) as recovered:
                     self.recover(entry)
                 warnings += recovered
+            self.assertFalse(self.checking.exists(), "nothing is left at the checking name")
             if self.transient.exists():
                 ends = "beside"
                 self.assertEqual(row.left_out, (self.transient / "local.pyc").exists())
@@ -196,6 +245,167 @@ class SettlementTests(DeployerTestCase):
                     if row.ends != "kept":
                         # A warning that names .backups as where the copy went names the folder that holds it.
                         self.assertFalse(any("instead of being deleted" in warning for warning in warnings))
+
+    def settled_with_its_place_retaken(self, occupied: bool) -> list[str]:
+        """Settle an unkept backup written into the moment before its rename, with its transient backup name taken
+        again the moment after, so the copy cannot go back there; with occupied, its place under .backups is taken
+        too. Returns the warnings."""
+        entry = self.backup(Row(retain=False, fault="occupied" if occupied else ""))
+        real_move, real_left_out = fsops.move, hashing.left_out
+        pending = [True]
+
+        def left_out(path: Path) -> tuple[str, ...]:
+            found = real_left_out(path)
+            if path == self.transient and pending:
+                pending.clear()
+                self.write(path / "late.md", "written the moment before the rename\n")
+            return found
+
+        def move(source: Path, destination: Path) -> None:
+            real_move(source, destination)
+            if (source, destination) == (self.transient, self.checking):
+                self.write(self.transient / "SKILL.md", "made there the moment after\n")
+
+        with (
+            mock.patch.object(journal, "_warn") as warned,
+            mock.patch.object(hashing, "left_out", side_effect=left_out),
+            mock.patch.object(fsops, "move", side_effect=move),
+        ):
+            self.recover(entry)
+        return [call.args[0] for call in warned.call_args_list]
+
+    def test_a_changed_copy_that_cannot_go_back_beside_its_item_is_kept_under_backups(self) -> None:
+        warnings = self.settled_with_its_place_retaken(occupied=False)
+        self.assertEqual(1, len(warnings), warnings)
+        self.assertTrue(warnings[0].startswith("alpha changed after run"), warnings)
+        self.assertTrue((self.destination / "late.md").is_file())
+        self.assertFalse(self.checking.exists())
+        self.assertEqual("made there the moment after\n", (self.transient / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_changed_copy_that_can_go_nowhere_stays_at_its_checking_name_and_is_named_there(self) -> None:
+        warnings = self.settled_with_its_place_retaken(occupied=True)
+        self.assertTrue((self.checking / "late.md").is_file())
+        named = [warning for warning in warnings if warning.startswith("alpha's previous copy is kept at")]
+        self.assertEqual(1, len(named), warnings)
+        self.assertIn(f"/{CHECKING},", named[0].replace("\\", "/"))
+        self.assertFalse(any(".deploying-del" in warning for warning in warnings), warnings)
+
+    def left_at_its_checking_name_with_its_place_retaken(self, occupied: bool) -> list[str]:
+        """Settle an unkept backup a killed attempt left at its checking name, with its transient backup name taken
+        since, so it cannot go back there; with occupied, its place under .backups is taken too. Returns the
+        warnings."""
+        entry = self.backup(Row(retain=False, fault="occupied" if occupied else ""))
+        fsops.move(self.transient, self.checking)
+        self.write(self.transient / "SKILL.md", "made there after the kill\n")
+        with mock.patch.object(journal, "_warn") as warned:
+            self.recover(entry)
+        return [call.args[0] for call in warned.call_args_list]
+
+    def test_a_copy_left_at_its_checking_name_that_cannot_go_back_is_kept_under_backups(self) -> None:
+        warnings = self.left_at_its_checking_name_with_its_place_retaken(occupied=False)
+        self.assertEqual(PREVIOUS, (self.destination / "notes.md").read_text(encoding="utf-8"))
+        self.assertFalse(self.checking.exists())
+        self.assertEqual("made there after the kill\n", (self.transient / "SKILL.md").read_text(encoding="utf-8"))
+        settled = [warning for warning in warnings if warning.startswith("A copy of alpha the deployer was checking")]
+        self.assertEqual(1, len(settled), warnings)
+        self.assertTrue(settled[0].endswith(f". It was kept at .backups/{RUN}/alpha."), settled)
+        self.assertFalse(any(".deploying-del" in warning for warning in warnings), warnings)
+
+    def test_a_copy_left_at_its_checking_name_that_can_go_nowhere_stays_there_and_is_named_there(self) -> None:
+        warnings = self.left_at_its_checking_name_with_its_place_retaken(occupied=True)
+        self.assertEqual(PREVIOUS, (self.checking / "notes.md").read_text(encoding="utf-8"))
+        self.assertEqual("already there\n", (self.destination / "SKILL.md").read_text(encoding="utf-8"))
+        named = [warning for warning in warnings if f"/{CHECKING}," in warning.replace("\\", "/")]
+        self.assertEqual(1, len(named), warnings)
+        self.assertTrue(named[0].startswith("alpha's previous copy is kept at"), named)
+        self.assertFalse(any(".deploying-del" in warning for warning in warnings), warnings)
+
+    def settled_with(self, *patches: contextlib.AbstractContextManager[object]) -> list[str]:
+        """Settle an unchanged unkept backup by recovery with patches in place. Returns the warnings."""
+        entry = self.backup(Row(retain=False))
+        with ExitStack() as stack:
+            warned = stack.enter_context(mock.patch.object(journal, "_warn"))
+            for patch in patches:
+                stack.enter_context(patch)
+            self.recover(entry)
+        return [call.args[0] for call in warned.call_args_list]
+
+    def at_checking(self, function: Callable[..., Any], error: BaseException) -> Callable[..., Any]:
+        """function, raising error when its first argument is the checking name."""
+
+        def fail(path: Path, *rest: Any) -> Any:
+            if path == self.checking:
+                raise error
+            return function(path, *rest)
+
+        return fail
+
+    def test_a_copy_whose_look_at_its_checking_name_fails_is_put_back_and_kept_with_the_reason(self) -> None:
+        for name, patch in (
+            (
+                "OSError",
+                mock.patch.object(
+                    hashing,
+                    "left_out",
+                    side_effect=self.at_checking(hashing.left_out, PermissionError(13, "Access is denied")),
+                ),
+            ),
+            (
+                "DeployError",
+                mock.patch.object(
+                    hashing,
+                    "hash_path",
+                    side_effect=self.at_checking(hashing.hash_path, DeployError("ERROR: Cannot hash alpha")),
+                ),
+            ),
+        ):
+            with self.subTest(error=name):
+                try:
+                    warnings = self.settled_with(patch)
+                    reason = "Access is denied" if name == "OSError" else "Cannot hash alpha"
+                    self.assertEqual(
+                        [
+                            f"Could not tell whether alpha's previous copy changed after run {RUN} planned it "
+                            f"({reason}), so it was kept at .backups/{RUN}/alpha."
+                        ],
+                        warnings,
+                    )
+                    self.assertEqual(PREVIOUS, (self.destination / "notes.md").read_text(encoding="utf-8"))
+                    self.assertFalse(self.checking.exists())
+                    self.assertFalse(self.transient.exists())
+                finally:
+                    fsops.remove(self.skills_dir)
+
+    def test_a_proven_copy_that_can_go_to_no_deletion_name_and_not_back_stays_at_its_checking_name(self) -> None:
+        real_move = fsops.move
+        warnings = self.settled_with(
+            mock.patch.object(
+                fsops, "move", side_effect=self.at_checking(real_move, PermissionError(13, "Access is denied"))
+            )
+        )
+        self.assertEqual(PREVIOUS, (self.checking / "notes.md").read_text(encoding="utf-8"))
+        self.assertFalse(self.transient.exists())
+        self.assertEqual(1, len(warnings), warnings)
+        self.assertTrue(
+            warnings[0]
+            .replace("\\", "/")
+            .startswith(f"alpha's previous copy could not be deleted, so it stays at {self.checking.as_posix()}: "),
+            warnings,
+        )
+        self.assertNotIn(".deploying-del", warnings[0])
+
+    def test_a_checking_name_whose_stat_fails_is_named_and_fails_no_committed_run(self) -> None:
+        real_is_occupied = file_presence.is_occupied
+        warnings = self.settled_with(
+            mock.patch.object(
+                file_presence,
+                "is_occupied",
+                side_effect=self.at_checking(real_is_occupied, PermissionError(13, "Access is denied")),
+            )
+        )
+        named = [warning for warning in warnings if warning.startswith("Could not tell whether a copy of alpha")]
+        self.assertEqual(1, len(named), warnings)
+        self.assertIn(f"{self.checking.as_posix()}: Access is denied.", named[0].replace("\\", "/"))
 
     def test_a_retry_after_either_path_moved_the_copy_completes_with_no_warning(self) -> None:
         # Recovery repeats safely: an attempt stopped after the move, before the journal was cleared, is retried by
@@ -320,7 +530,13 @@ STOPS = {
     "The kept backup of {} at {} is a symlink or junction, so it is not the copy run {} kept": KEPT_STAND_IN,
     "The kept backup of {} at {} is {}, not {} as {} is, so it is not the copy run {} kept": KEPT_STAND_IN,
     "Backup hash mismatch for {} during rollback": "a backup changed before a rollback could put it back",
-    "Both {} and {} exist during rollback": "an item and its `.deploying-bak` both exist",
+    # Both an item and its .deploying-bak, and both an item and its checking name, give this one line.
+    "Both {} and {} exist during rollback": (
+        "an item and its `.deploying-bak` or its `.<name>.deploying-chk` both exist"
+    ),
+    "Cannot restore {} while {} exists during rollback": (
+        "a rollback would put a backup back while a copy the deployer was checking stands beside its item"
+    ),
     # _undo_preserve reports the DeployError prepare_backup_destination raises.
     "_report in _undo_preserve": "the `.backups` path a rollback moves a kept copy back from is unusable",
     # _guarded reports each failure a step of recovery meets that a retry would meet again.
