@@ -107,6 +107,10 @@ Every line is one fact:
     DEFECT #<number> <branch> leg "<leg>" check "<check>"
                                        a failure for the session that owns the pull request: the leg and the first
                                        failing check
+    UNPRINTABLE_BRANCH #<number> <branch>
+                                       after an OUT_OF_STEP, CONFLICT, or DEFECT line, once: the pull request's branch
+                                       holds a character a line shows only as a space or an escape, or whitespace a
+                                       line collapses or drops, so the <branch> printed names another branch or none
     PR_FAILED #<number> <step> <reason>
                                        a step for one pull request that failed: arm, disarm, judge, update, or rerun
     REVIEWED, REVIEW_DUE, REVIEW_ARGUMENTS, REVIEW_UNREAD
@@ -853,6 +857,7 @@ def judge_red(client: GitHubClient, repository: str, pull: Pull, outcome: Outcom
         outcome.lines.append(
             f'DEFECT #{pull.number} {flat_text(pull.branch)} leg "{judgement.leg}" check "{judgement.check}"'
         )
+        name_unprintable_branch(pull, outcome)
         outcome.flagged = True
     elif judgement.kind == "spent":
         outcome.lines.append(
@@ -1067,12 +1072,22 @@ def act(client: GitHubClient, repository: str, pull: Pull, outcome: Outcome, sta
     arm(client, repository, pull, outcome, dry_run)
     if stale is not None:
         outcome.lines.append(f"OUT_OF_STEP #{pull.number} {named} branch {short(stale)}")
+        name_unprintable_branch(pull, outcome)
         outcome.flagged = True
         return
     if pull.merge_state == CONFLICTED:
         outcome.lines.append(f"CONFLICT #{pull.number} {named} merge {REMOTE}/{BASE} and resolve")
+        name_unprintable_branch(pull, outcome)
         outcome.flagged = True
     judge_red(client, repository, pull, outcome, dry_run)
+
+
+def name_unprintable_branch(pull: Pull, outcome: Outcome) -> None:
+    """After a line the skill messages the session holding `pull`'s branch for, an UNPRINTABLE_BRANCH line, once, when
+    the branch would not print as it is, since the session would be looked for by another branch's name."""
+    line = f"UNPRINTABLE_BRANCH #{pull.number} {flat_text(pull.branch)}"
+    if not prints_as_is(pull.branch, flat_text) and line not in outcome.lines:
+        outcome.lines.append(line)
 
 
 def premerge_reviews(

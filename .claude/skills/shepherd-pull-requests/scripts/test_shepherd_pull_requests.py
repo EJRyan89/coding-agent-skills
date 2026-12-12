@@ -2173,6 +2173,25 @@ class JudgementTest(FixtureTestCase):
         )
         self.assertEqual([], gh.writes())
 
+    def test_a_branch_a_line_cannot_print_as_it_is_is_named_unprintable_once_after_its_lines(self) -> None:
+        # The skill messages the session whose worktree holds the printed branch, which would name another branch.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        shown = "fix/zero" + chr(92) + "u200dwidth"
+        gh = StubGh(
+            [pull(20, state="FAILURE", merge="DIRTY", branch=hidden), pull(21, merge="DIRTY")],
+            runs={RUN: run_view([job("Windows shard 4/4, Python 3.11", "failure")])},
+            logs={1: failed_log(MYPY_BLOCK)},
+        )
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        conflict = self.line(lines, "CONFLICT #20 ")
+        defect = self.line(lines, "DEFECT #20 ")
+        self.assertTrue(conflict.startswith(f"CONFLICT #20 {shown} head "), conflict)
+        self.assertTrue(defect.startswith(f"DEFECT #20 {shown} leg "), defect)
+        self.assertEqual([f"UNPRINTABLE_BRANCH #20 {shown}"], [line for line in lines if "UNPRINTABLE" in line])
+        self.assertEqual(lines.index(conflict) + 1, lines.index(f"UNPRINTABLE_BRANCH #20 {shown}"))
+        self.assertTrue(self.line(lines, "CONFLICT #21 ").startswith("CONFLICT #21 fix/topic-21 head "))
+
     def test_a_failed_policy_check_is_a_defect_naming_it(self) -> None:
         policy = ["", RULE, "FAIL: test_skill_grants (tests.validation.skill_grants.Test.test_skill_grants)", DASHES]
         _, lines, _ = self.red([job("Validation on Linux", "failure")], {1: failed_log(SILENT_BLOCK, extra=policy)})
