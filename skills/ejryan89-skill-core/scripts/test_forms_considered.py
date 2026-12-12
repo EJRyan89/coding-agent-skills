@@ -58,6 +58,28 @@ def test_each_section_is_judged_against_the_template(forms: str | None, fault: F
     assert forms_fault(body(forms), TEMPLATE) is fault
 
 
+# Sections whose only characters besides markup render as nothing, or as a blank cell, each written as an escape: a
+# format character, an invisible character of another category, a reserved unassigned code point, and the blank braille
+# pattern, alone or around a filler word.
+INVISIBLE_SECTIONS = {
+    "a zero-width space": ("\u200b", FormsFault.EMPTY),
+    "a combining grapheme joiner": ("- \u034f", FormsFault.EMPTY),
+    "variation selectors": ("\ufe0f\ufe00\U000e0100", FormsFault.EMPTY),
+    "Hangul fillers": ("\u115f\u1160\u3164\uffa0", FormsFault.EMPTY),
+    "a Khmer inherent vowel": ("\u17b4", FormsFault.EMPTY),
+    "a reserved default ignorable code point": ("\U000e0fff", FormsFault.EMPTY),
+    "the blank braille pattern": ("\u2800", FormsFault.EMPTY),
+    "a filler behind a grapheme joiner": ("N\u034fone", FormsFault.PLACEHOLDER),
+    "a filler behind a variation selector": ("TB\ufe0eD", FormsFault.EMPTY),
+}
+
+
+@pytest.mark.parametrize(("forms", "fault"), INVISIBLE_SECTIONS.values(), ids=INVISIBLE_SECTIONS.keys())
+def test_a_section_of_characters_that_render_as_nothing_holds_no_text(forms: str, fault: FormsFault) -> None:
+    assert forms_fault(body(forms), TEMPLATE) is fault
+    assert forms_fault(body(f"{forms}{WEIGHED}"), TEMPLATE) is None
+
+
 # A fix's own forms that show `<!--` in code, which GitHub renders as text, so no comment hides what follows it.
 CODE_OPENERS = {
     "a fenced <!-- with no -->": f"```\n<!-- an opener the fix reads\n```\n\n{WEIGHED}",

@@ -42,11 +42,13 @@ NOT_ASCII = re.compile(r"[^\x00-\x7f]")
 # The categories whose every character `invisible` names: the format characters, and the code points Unicode has not
 # assigned, among which lie the reserved ranges of the Default_Ignorable_Code_Point property.
 INVISIBLE_CATEGORIES = frozenset({"Cf", "Cn"})
-# The Unicode names of the characters of Default_Ignorable_Code_Point in no category above, found by name so a variation
-# selector a later Unicode adds is found too: those of the Variation_Selector property, the Mongolian free variation
-# selectors among them, and the assigned ones of Other_Default_Ignorable_Code_Point, the combining grapheme joiner, the
-# Hangul fillers, and the Khmer inherent vowels. Each is a nonspacing mark (Mn) or a letter (Lo), so only those
-# categories are looked up by name.
+# The Unicode names of the characters of Default_Ignorable_Code_Point in no category above. Python's unicodedata does
+# not expose that property, so this lookup by name stands in for it: the names of the Variation_Selector property's
+# characters, the Mongolian free variation selectors among them, and of the assigned ones of
+# Other_Default_Ignorable_Code_Point, the combining grapheme joiner, the Hangul fillers, and the Khmer inherent vowels.
+# Each is a nonspacing mark (Mn) or a letter (Lo), so only those categories are looked up by name. test_flat_text pins
+# what it finds against the property's own list, so a Unicode update to Python that adds a member, or a visible
+# character whose name matches, fails that test rather than passing unseen.
 IGNORABLE_NAME = re.compile(
     r".*\bVARIATION SELECTOR\b.*|COMBINING GRAPHEME JOINER|(?:HALFWIDTH )?HANGUL (?:CHOSEONG |JUNGSEONG )?FILLER"
     r"|KHMER VOWEL INHERENT [A-Z]+"
@@ -61,7 +63,8 @@ REASON_CHARACTERS = 500
 @functools.cache
 def invisible(character: str) -> bool:
     """Whether `character` renders as nothing: a format character, a code point Unicode has not assigned, or another
-    character of Unicode's Default_Ignorable_Code_Point property, which IGNORABLE_NAME finds by its name."""
+    character of Unicode's Default_Ignorable_Code_Point property, which IGNORABLE_NAME finds by its name, standing in
+    for the property unicodedata does not expose."""
     category = unicodedata.category(character)
     if category in INVISIBLE_CATEGORIES:
         return True
