@@ -2678,6 +2678,24 @@ class OutputTests(DocumentTestCase):
                 self.assertEqual((1, [f"FAILED {shown} {reason}"]), (code, lines))
                 self.assertFalse(target.exists())
 
+    def test_an_output_whose_path_a_line_cannot_print_as_it_is_is_refused_before_anything_is_written(self) -> None:
+        # The PREPARE_ARGUMENTS line names each fixture below it, and the skill passes the line back as printed.
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        names = ["out" + chr(0x200D) + "put", "out" + chr(0x3164) + "put", "out" + chr(0x034F) + "put"]
+        if sys.platform != "win32":
+            names.append("output ")
+        for name in names:
+            target = self.root / name
+            with self.subTest(name=ascii(name)):
+                code, lines = run_main("build", str(document), "--output", str(target))
+                reason = (
+                    "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, "
+                    "so the PREPARE_ARGUMENTS line would name another folder; name another --output"
+                )
+                self.assertEqual((1, [f"FAILED {flat_text(target.as_posix())} {reason}"]), (code, lines))
+                self.assertFalse(target.exists())
+
     def test_an_unquotable_output_is_refused_by_name_before_any_stat_of_it(self) -> None:
         # Windows refuses a stat of a name holding `"` as an invalid name; the name is refused for what it holds first.
         document = self.root / "plan.md"
@@ -3596,10 +3614,29 @@ class ResolveTests(unittest.TestCase):
         self.write("odd\nname/design.md", "odd\nname/deeper/design.md", "docs/design.md")
         self.assertEqual(
             [
-                "UNSEARCHED odd name the folder's name holds a line break or a control character",
+                "UNSEARCHED odd name the folder's name holds a character a line shows only as a space or an escape",
                 f"CANDIDATE {Path('docs/design.md')}",
             ],
             self.resolve(),
+        )
+
+    def test_a_match_in_a_folder_whose_name_holds_an_invisible_character_is_named_unsearched_never_a_path(self) -> None:
+        # The escaped path a FOUND line would print names another folder, which the agent would then review.
+        self.write("zero" + chr(0x200D) + "width/design.md", "docs/design.md")
+        self.assertEqual(
+            [
+                "UNSEARCHED zero\\u200dwidth the folder's name holds a character a line shows only as a space or an "
+                "escape",
+                f"CANDIDATE {Path('docs/design.md')}",
+            ],
+            self.resolve(),
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "Windows drops a space at the end of a folder's name")
+    def test_a_match_in_a_folder_whose_name_prints_as_it_is_between_slashes_is_found(self) -> None:
+        self.write("two  spaces/trailing /" + chr(0x2764) + chr(0xFE0F) + "/design.md")
+        self.assertEqual(
+            [f"FOUND {Path('two  spaces', 'trailing ', chr(0x2764) + chr(0xFE0F), 'design.md')}"], self.resolve()
         )
 
     def test_a_name_that_is_not_one_file_name_is_refused(self) -> None:
@@ -3612,6 +3649,8 @@ class ResolveTests(unittest.TestCase):
             "a\nb.md",
             "a\u2028b.md",
             " design.md",
+            "zero" + chr(0x200D) + "width.md",
+            "hangul" + chr(0x3164) + "filler.md",
             "D:design.md",
             "design.md:notes",
         ):
@@ -3637,8 +3676,8 @@ class ResolveTests(unittest.TestCase):
                 "docs/design.md",
                 1,
                 [
-                    "FAILED 'docs/design.md' is not a file name alone; give the document's path, or a "
-                    "name with no folder, drive, colon, line break, control character, or space at either end"
+                    "FAILED 'docs/design.md' is not a file name alone; give the document's path, or a name with no "
+                    "folder, drive, colon, line break, control character, invisible character, or space at either end"
                 ],
             ),
         ):
