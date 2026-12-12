@@ -1397,7 +1397,7 @@ class DerivedAllowlistTests(unittest.TestCase):
 
         def test_a_backslash_in_a_derived_path_is_a_character_of_the_name_and_refused(self) -> None:
             with self.assertRaisesRegex(DeployError, re.escape("HOME (the home folder) contains disallowed character")):
-                config.derived_values(Path("/home/a\\b"), Path("/src"))
+                config.derived_values(Path("/home/you/a\\b"), Path("/src"))
 
 
 # The fixture each test below takes by name, which pytest finds where the suite imports it.

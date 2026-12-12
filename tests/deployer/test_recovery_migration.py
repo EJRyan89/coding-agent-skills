@@ -315,7 +315,7 @@ class RecoveryTests(RecoveryTestCase):
         self.assertEqual(b"", (self.home / "journal.jsonl").read_bytes())
         self.assertEqual([], record.entries)
         recorded = manifest.Manifest(self.home / "manifest.json", {"manifest_version": 1, "sources": {}})
-        recorded.data["sources"]["checkout"] = {"source_dir": "/home/caf\udce9"}
+        recorded.data["sources"]["checkout"] = {"source_dir": "/home/you/caf\udce9"}
         with self.assertRaisesRegex(
             DeployError, r"^ERROR: Cannot write the manifest .*manifest\.json: .*lone surrogate"
         ):

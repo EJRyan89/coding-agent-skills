@@ -310,7 +310,7 @@ class FenceTests(unittest.TestCase):
         # A reader that ends a line at LF alone still reads the line after the lone CR as code, so the value is checked
         # in both contexts, and refused where either refuses it or the two render it differently.
         for content, value, refusal in (
-            (b"```bash\necho hi\r```\ncd '{{X}}'\n```\n", "/home/o'brien/repos", r"\(shell context\)"),
+            (b"```bash\necho hi\r```\ncd '{{X}}'\n```\n", "/home/you/o'brien/repos", r"\(shell context\)"),
             (b"```powershell\nWrite-Output hi\r```\nWrite-Output '{{X}}'\n```\n", "a'b", r"\(powershell context\)"),
             (b"---\nname: s\r---\rdescription: {{X}}\n---\nBody\n", "a #b", r"\(yaml context\)"),
             (b'```json\n{}\r```\n{"a": "{{X}}"}\n```\n', 'q"', "the two render it differently"),
