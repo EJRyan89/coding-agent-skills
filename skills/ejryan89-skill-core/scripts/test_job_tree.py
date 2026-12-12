@@ -31,10 +31,8 @@ from process_identity import process_status
 STARTUP_SECONDS = 60.0
 RELEASE_SECONDS = 10.0
 # A command that never exits is refused at SHORT_LIMIT_SECONDS, a short limit, because SignalledTree starts the clock
-# only once the command has signalled that it reached its wait, which it gets up to STARTUP_SECONDS to do. The refusal
-# may come up to REFUSAL_MARGIN_SECONDS past the limit, which covers killing the command and ending what it started.
+# only once the command has signalled that it reached its wait, which it gets up to STARTUP_SECONDS to do.
 SHORT_LIMIT_SECONDS = 1
-REFUSAL_MARGIN_SECONDS = 30
 ACCESS_DENIED = 5
 # What OpenProcess sets for a PID that names no process, and for a process it lacks the quota to open.
 INVALID_PARAMETER = 87
@@ -201,7 +199,8 @@ else:
 class SignalledTree(NativeTree):
     """Holds the command as this platform's tree does, and lets its time limit start only once the command has
     created `signal`, so how long start-up takes never decides whether the command ran or whether the limit is what
-    refused it. `released` is when the clock started. Every suite that times a command under a process tree uses it.
+    refused it. `released` is when the clock started. Every suite that holds a command to a limit under a process tree
+    uses it.
 
     While held, each wait on the command is recorded in `waits`, as the limit it was given and whether it ran out, so a
     test shows that a limit refused the command by the wait that ran it out, never by how long the call took."""
@@ -240,14 +239,6 @@ class SignalledTree(NativeTree):
         if self.released is None:
             test.fail("the command ran outside its process tree")
         test.assertEqual((limit, True), self.waits[0] if self.waits else None, "refused by its limit")
-
-    def assert_refused_at_the_limit(self, test: unittest.TestCase, refused: float) -> None:
-        """That `refused`, a monotonic time, came no sooner than SHORT_LIMIT_SECONDS after the signal, and within
-        REFUSAL_MARGIN_SECONDS of it."""
-        if self.released is None:
-            test.fail("the command ran outside its process tree")
-        test.assertGreaterEqual(refused - self.released, SHORT_LIMIT_SECONDS, "refused no sooner than its limit")
-        test.assertLess(refused - self.released, SHORT_LIMIT_SECONDS + REFUSAL_MARGIN_SECONDS, "refused at its limit")
 
 
 class PausedTree(NativeTree):

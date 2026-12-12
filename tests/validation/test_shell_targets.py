@@ -33,7 +33,8 @@ from shell_targets import (
     shell_token_problems,
     unclosed_fence_problems,
 )
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from toolchain import PREREQUISITES, find_psscriptanalyzer, missing_prerequisites, outdated_prerequisites
 from validation_support import REPOSITORY_ROOT, write_fixture_tree
 
@@ -401,18 +402,28 @@ class ShellTargetsFixtures(unittest.TestCase):
         )
 
     def test_the_bash_tokens_of_a_text_eight_times_as_long_are_read_in_about_eight_times_the_time(self) -> None:
-        # A linear reading takes about eight times as long. Counting each token's line from the text's start is
-        # quadratic; the bound, about 23, sits between. The tokens stand in a here-document's body, which the grammar
-        # reads quickly, so the numbering is not lost beside the grammar's own work.
+        # The tokens stand in a here-document's body, which the grammar reads quickly, so the numbering is not lost
+        # beside the grammar's own work. Counting each token's line from the text's start, by `str.count`, is quadratic
+        # in C: the probe reads about 17 characters for each of the text's, and the numbering before it read the line
+        # starts once read 514 at this size and 4,015 at eight times it. Walking the line starts from the first at each
+        # token is quadratic in Python: its steps grew 52.1 times for eight times the text, against 8.1 for this
+        # reading.
         def document(count: int) -> str:
             return "cat <<'EOF'\n" + f"{{{{X}}}}{' x' * 20}\n" * count + "EOF\n"
 
-        assert_time_in_proportion(shell_targets._bash_tokens, document(1000), document(8000), 8**1.5)
+        read, large = shell_targets._bash_tokens, document(8000)
+        assert_steps_in_proportion(read, document(1000), large, 8, derived_bound(8.090, 52.128))
+        assert_reads_per_character(read, large, 34, [shell_targets], LINE_HELPERS)
 
     def test_lone_optional_tokens_eight_times_as_many_are_read_in_about_eight_times_the_time(self) -> None:
-        # Counting each token's line from the text's start is quadratic; the bound, about 23, sits between.
+        # Counting each token's line from the text's start is quadratic. By `str.count` in C, the probe sees it: this
+        # reading reads three characters for each of the text's, the numbering before it read the line starts once about
+        # 500 at the smaller size and 4,000 at the larger. By a walk of the line starts in Python, its steps grew 63.6
+        # times for eight times the tokens, against 8.0 for this reading.
         lone = 'f "{{REPO_CLEANUP_PROTECTED}}"\n'
-        assert_time_in_proportion(shell_targets._lone_optional_tokens, lone * 1000, lone * 8000, 8**1.5)
+        read = shell_targets._lone_optional_tokens
+        assert_steps_in_proportion(read, lone * 1000, lone * 8000, 8, derived_bound(7.993, 63.610))
+        assert_reads_per_character(read, lone * 8000, 6, [shell_targets], LINE_HELPERS)
 
     def test_a_bash_token_validation_cannot_place_or_bash_it_cannot_read_fails_closed(self) -> None:
         # A token in a comment is not read; where the grammar keeps no text of the token's own, validation cannot say
@@ -671,17 +682,19 @@ class ShellTargetsFixtures(unittest.TestCase):
             )
 
     def test_the_suppressions_of_a_script_eight_times_as_long_are_found_in_about_eight_times_the_time(self) -> None:
-        # A linear scan takes about eight times as long. Counting each suppression's line from the script's start is
-        # quadratic; the bound, about 23, sits between.
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            line = f"# shellcheck disable=SC2086 {'x' * 40}\n"
-            write_fixture_tree(root, {"small.sh": line * 1000, "large.sh": line * 8000})
+        # Counting each suppression's line from the script's start is quadratic. By `str.count` in C, the probe sees it:
+        # this scan reads three characters for each of the script's, the numbering before it read the line starts once
+        # about 500 at the smaller size and 4,000 at the larger. By a walk of the line starts in Python, its steps grew
+        # 63.5 times for eight times the script, against 7.8 for this scan. The probe reads the script's text as the
+        # scan's own reader gives it.
+        line = f"# shellcheck disable=SC2086 {'x' * 40}\n"
 
-            def scan(path: Path) -> list[str]:
-                return shell_targets.shell_suppression_problems(root, [path])
+        def scan(text: str) -> list[str]:
+            with mock.patch.object(shell_targets, "_shell_units", return_value=[("shell", 1, text)]):
+                return shell_targets.shell_suppression_problems(Path("/r"), [Path("/r/large.sh")])
 
-            assert_time_in_proportion(scan, root / "small.sh", root / "large.sh", 8**1.5)
+        assert_steps_in_proportion(scan, line * 1000, line * 8000, 8, derived_bound(7.811, 63.487))
+        assert_reads_per_character(scan, line * 8000, 6, [shell_targets], LINE_HELPERS)
 
 
 # update.sh's three tests as they stood before the presence function, each a FAILED line after a `[ ! -f ]` test.

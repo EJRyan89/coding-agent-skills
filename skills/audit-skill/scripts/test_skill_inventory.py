@@ -30,15 +30,18 @@ import dotnet_solution
 import exit_constants
 import git_subcommands
 import markdown_sections
+import nesting_depth
 import powershell_commands
 import skill_inventory
 import skill_menu
+import text_lines as line_reading
 import tree_reader
 from file_presence import NotAFile
 from git_client import GitClient, GitError, GitResult
 from path_containment import resolved_path
 from test_powershell_commands import unhurried
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from text_lines import text_lines
 
 
@@ -3163,13 +3166,17 @@ class SubagentSettingTests(SourceTreeTestCase):
         )
 
     def test_a_json_file_of_settings_eight_times_as_long_is_read_in_about_eight_times_the_time(self) -> None:
-        # A linear reading takes about eight times as long. Searching for each setting and counting its line from the
-        # file's start is quadratic; the bound, about 23, sits between.
+        # Searching for each setting and counting its line from the file's start is quadratic. In C, as the reading did
+        # before it read the line starts once, the probe sees it: this reading reads about 3.4 characters for each of
+        # the file's, that one 999 at the smaller size and 7,965 at the larger. In Python, its steps grew 62.5 times for
+        # eight times the settings, against 7.99 for this reading.
         def settings(count: int) -> str:
             return "[\n" + ",\n".join(f'{{"model": "claude-{index}"}}' for index in range(count)) + "\n]"
 
         path = self.root / "settings.json"
-        assert_time_in_proportion(partial(skill_inventory.json_settings, path), settings(1000), settings(8000), 8**1.5)
+        read = partial(skill_inventory.json_settings, path)
+        assert_steps_in_proportion(read, settings(1000), settings(8000), 8, derived_bound(7.994, 62.473))
+        assert_reads_per_character(read, settings(8000), 7, [skill_inventory, line_reading], LINE_HELPERS)
 
     def test_a_bash_script_s_commands_are_numbered_where_text_lines_breaks_its_lines(self) -> None:
         # Bash ends the script's lines at LF alone, so cat b.txt is on Bash's line 2 and head d.txt on its line 5, and
@@ -3180,11 +3187,16 @@ class SubagentSettingTests(SourceTreeTestCase):
         )
 
     def test_a_bash_script_eight_times_as_long_is_numbered_in_about_eight_times_the_time(self) -> None:
-        # Numbering each command by splitting the script from its start is quadratic; the bound sits between.
+        # Numbering each command by splitting the script from its start is quadratic. In C, as the reading did before it
+        # read the line starts once, the probe sees it: this reading reads about 9.7 characters for each of the
+        # script's, that one 1,506 at the smaller size and 12,006 at the larger. In Python, its steps grew 52.0 times
+        # for eight times the script, against 8.00 for this reading.
         def commands(script: str) -> object:
             return skill_inventory.shell_file_commands(Path("run.sh"), script, text_lines(script), 0)
 
-        assert_time_in_proportion(commands, "cat a.txt\n" * 1000, "cat a.txt\n" * 8000, 8**1.5)
+        script = "cat a.txt\n" * 8000
+        assert_steps_in_proportion(commands, "cat a.txt\n" * 1000, script, 8, derived_bound(7.999, 52.024))
+        assert_reads_per_character(commands, script, 20, [skill_inventory, line_reading], LINE_HELPERS)
 
     def test_a_doc_that_is_not_utf8_text_fails_tools_whether_the_skill_or_a_dependency_holds_it(self) -> None:
         # The module docstring: tools, which reads the text itself, fails on a Markdown file the skill loads that is not
@@ -6986,7 +6998,11 @@ def test_a_chain_of_names_each_bound_twice_takes_time_in_proportion_to_it() -> N
 
     # Each name is bound twice, a choice whose binding the reader cannot order, so the exit it reaches is unread.
     assert skill_inventory.exit_codes(ast.parse(chain(60))) == (set(), [(chain(60).count("\n"), "m59.exit")])
-    assert_time_in_proportion(read, 10, 80, 8**1.5)
+    # Its steps grow 7.45 times for eight times the links. Those of a reading that kept every form a name holds double
+    # with each link: no count at 80 links ends, and at 22 against 10 they grew 3,290 times. The bound is derived
+    # against a reading whose steps grow with the square of the links, 64 times for eight times, which that reading
+    # passes far beyond, so a quadratic reading fails it too.
+    assert_steps_in_proportion(read, 10, 80, 8, derived_bound(7.447, 64))
 
 
 @pytest.mark.parametrize(("depth", "functions"), [(60, 20), (150, 10)])
@@ -7184,7 +7200,8 @@ def test_a_chain_of_names_each_bound_to_the_last_takes_time_in_proportion_to_it(
         return skill_inventory.python_facts(chain(links))
 
     assert skill_inventory.exit_codes(ast.parse(chain(60))) == ({3}, [])
-    assert_time_in_proportion(read, 1250, 10000, 8**1.5)
+    # With each name holding every name before it, the steps grew 60.0 times for eight times the links, against 7.97.
+    assert_steps_in_proportion(read, 1250, 10000, 8, derived_bound(7.967, 60.024))
 
 
 def test_a_chain_of_choices_each_writing_its_own_print_takes_time_in_proportion_to_it() -> None:
@@ -7198,7 +7215,9 @@ def test_a_chain_of_choices_each_writing_its_own_print_takes_time_in_proportion_
         return skill_inventory.python_facts(chain(links))
 
     assert skill_inventory.exit_codes(ast.parse(chain(750))) == (set(), [(752, "f749")])
-    assert_time_in_proportion(read, 750, 6000, 8**1.5)
+    # With each dotted callee kept apart by its object rather than its text and scope, the steps grew 61.4 times for
+    # eight times the links, against 8.00.
+    assert_steps_in_proportion(read, 750, 6000, 8, derived_bound(7.996, 61.358))
 
 
 @pytest.mark.parametrize(
@@ -7275,7 +7294,21 @@ def test_a_cycle_of_names_each_called_takes_time_in_proportion_to_it() -> None:
 
     facts = skill_inventory.python_facts(cycle(5))
     assert (facts.codes, sorted(facts.unread)) == ({0}, [(8 + index, f"a{index}") for index in range(5)])
-    assert_time_in_proportion(read, 400, 3200, 8**1.5)
+    # From 100 links on, each reading of the cycle reaches the depth limit and is refused before the cycle closes, so
+    # how a cycle is kept never shows in what a cycle of hundreds takes: the sizes stay under the limit, and the larger
+    # reading is held to never reach it. A reading that kept no reading of a cycle took steps growing 14.7 times for
+    # eight times the links, against 7.37.
+    assert_steps_in_proportion(read, 10, 80, 8, derived_bound(7.370, 14.746))
+    reached: list[int] = []
+    deeper = nesting_depth.deeper
+
+    def counted(depth: int, error: Exception) -> int:
+        reached.append(depth)
+        return deeper(depth, error)
+
+    with mock.patch.object(nesting_depth, "deeper", counted):
+        read(80)
+    assert max(reached) < nesting_depth.DEPTH_LIMIT
 
 
 @pytest.mark.parametrize(
@@ -7427,7 +7460,9 @@ def test_names_bound_in_many_scopes_take_time_in_proportion_to_them() -> None:
         return skill_inventory.python_facts(script(functions))
 
     assert skill_inventory.exit_codes(ast.parse(script(4))) == ({0, 1, 2, 3}, [])
-    assert_time_in_proportion(read, 400, 3200, 8**1.5)
+    # A reading that found a name's bindings by scanning every scope's names for each question took steps growing 21.5
+    # times for eight times the functions, against 8.00.
+    assert_steps_in_proportion(read, 400, 3200, 8, derived_bound(7.996, 21.485))
 
 
 def test_a_name_bound_many_times_takes_time_in_proportion_to_its_bindings() -> None:
@@ -7440,7 +7475,9 @@ def test_a_name_bound_many_times_takes_time_in_proportion_to_its_bindings() -> N
 
     codes, unread = skill_inventory.exit_codes(ast.parse(script(2)))
     assert (codes, unread) == (set(), [(3, "leave"), (5, "leave")])
-    assert_time_in_proportion(read, 500, 4000, 8**1.5)
+    # A reading that kept neither a name's dotted targets nor what each binding holds took steps growing 61.5 times for
+    # eight times the lines, against 7.99.
+    assert_steps_in_proportion(read, 500, 4000, 8, derived_bound(7.995, 61.457))
 
 
 @pytest.mark.parametrize(
@@ -8839,7 +8876,9 @@ def test_a_module_s_state_and_what_it_may_keep_are_read_in_time_in_proportion_to
         return skill_inventory.python_facts("import errs\nerrs.go()\n", classes=classes_of({"errs": module(count)}))
 
     assert read(3).unread == [(2, "errs.go")]
-    assert_time_in_proportion(read, 250, 4000, 16**1.5)
+    # Giving each holder an edge to every store, the edge per pair that one unit for the state stands in for, took steps
+    # growing 151.5 times for sixteen times the stores, against 15.93.
+    assert_steps_in_proportion(read, 250, 4000, 16, derived_bound(15.929, 151.543))
 
 
 JOB = "class Job:\n    class Config:\n        pass\n    def __init__(self):\n        sys.exit(4)\n"
@@ -9008,7 +9047,10 @@ def test_the_exits_of_a_module_s_functions_are_read_in_proportion_to_them(
     # Each function a call reaches was read again for each call that reaches it, so a module of functions calling
     # each other was read in proportion to the square of its functions, or to its paths of calls.
     assert (module_names_of(shape(40)) or {}).get(name) == skill_inventory.exited_status(status)
-    assert_time_in_proportion(module_names_of, shape(40), shape(320), 8**1.5)
+    # With each function's exits read again for each call, the steps grew 19.1, 24.8, and 17.9 times for eight times
+    # the chain, the ring, and the branching functions, against 7.58, 7.64, and 7.58: the bound is derived from the
+    # nearest pair.
+    assert_steps_in_proportion(module_names_of, shape(40), shape(320), 8, derived_bound(7.643, 17.926))
 
 
 def test_a_chain_of_functions_longer_than_python_recurses_is_read() -> None:
@@ -9037,7 +9079,9 @@ def test_the_exits_of_functions_a_chain_of_modules_holds_are_read_in_proportion_
     first = read(chained_modules(40))[0]
     assert first is not None
     assert first["f0"] == skill_inventory.exited_status([3])
-    assert_time_in_proportion(read, chained_modules(40), chained_modules(320), 8**1.5)
+    # A locator that forgot each module it read after each answer took steps growing 58.4 times for eight times the
+    # chain, against 7.80.
+    assert_steps_in_proportion(read, chained_modules(40), chained_modules(320), 8, derived_bound(7.800, 58.412))
 
 
 def test_an_exit_call_a_function_local_partial_is_given_leaves_sight() -> None:
@@ -9104,7 +9148,9 @@ def test_modules_that_import_the_name_of_the_folder_above_them_are_read_in_propo
         return [locate(f"m{index}") for index in range(len(trees))]
 
     assert read(modules(2))[0] == {"Thing": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT}
-    assert_time_in_proportion(read, modules(40), modules(320), 8**1.5)
+    # Rebuilding the index of every script for each module took steps growing 46.1 times for eight times the modules,
+    # against 7.96.
+    assert_steps_in_proportion(read, modules(40), modules(320), 8, derived_bound(7.958, 46.052))
 
 
 def package_importers(count: int) -> dict[Path, ast.Module]:
@@ -9152,7 +9198,11 @@ def test_modules_that_import_a_package_are_read_in_proportion_to_them(
         return [locate(f"{named}{index}") for index in range(sum(1 for each in trees if each.stem.startswith("m")))]
 
     assert {name: status for name, status in (read(modules(2))[0] or {}).items() if name in first} == first
-    assert_time_in_proportion(read, modules(100), modules(800), 8**1.5)
+    # Each importer given an edge to every module below the name, the edges that one node per name stands in for, took
+    # steps growing 20.7 times for eight times the modules beside the package, and the modules below a name found again
+    # for each importer 50.3 times for the package's own, against 8.00 and 7.98: the bound is derived from the nearer
+    # pair.
+    assert_steps_in_proportion(read, modules(100), modules(800), 8, derived_bound(7.995, 20.717))
 
 
 def test_each_module_of_a_cycle_of_imports_is_read_once_a_scan() -> None:
@@ -9172,7 +9222,8 @@ def test_each_module_of_a_cycle_of_imports_is_read_once_a_scan() -> None:
 
     # Each module's own class is read, and the one it imports from its cycle is not.
     assert read(ring(3))[0] == {"C1": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT}
-    assert_time_in_proportion(read, ring(20), ring(160), 8**1.5)
+    # A locator that kept no module of a cycle took steps growing 73.2 times for eight times the ring, against 7.99.
+    assert_steps_in_proportion(read, ring(20), ring(160), 8, derived_bound(7.995, 73.230))
 
 
 def test_distinct_keeps_one_attribute_by_its_name_of_what_a_call_makes() -> None:

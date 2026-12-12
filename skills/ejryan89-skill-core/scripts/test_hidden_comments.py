@@ -14,9 +14,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import hidden_comments
+import markdown_sections
+import text_lines
 from hidden_comments import WALK_WINDOW, hidden_spans, read_comments, without_hidden_comments
 from markdown_sections import blocks
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
 COMMENTS = [
     ("a <!-- b --> c", "a  c"),
@@ -217,21 +221,51 @@ def test_the_reading_walks_each_line_a_bounded_number_of_times(head: str, unit: 
         assert read <= WALKS_PER_LINE * (text.count("\n") + 1)
 
 
-# Bodies eight times as long as others: a linear reading takes about eight times as long and a quadratic one about 64
-# times. The bound sits halfway between them in log space. The walk count above, which runs first, fails a reading
-# that walks too far before this one times it.
+# Bodies eight times as long as others, and the steps of the reading of each counted. Each case gives the steps' growth
+# for the reading as it is and for a mutant of the slower reading its shape catches, by which each case's bound is
+# derived: a comment's line counted from the body's start at each place, a walk that reads to the body's end from an
+# unclosed comment's block, or, for nested quote markers, whose pattern once backtracked over the markers in C, which
+# test_pattern_shapes' check of these modules' patterns now refuses, each line's blank line found by walking forward.
+# The headings that hold a fence-like line hold no `<!--`, so the reading returns at once, one step at either size,
+# and only the probe reads it. The walk count above, which runs first, fails a reading that walks too far before this
+# one counts it. The probe reads at most about 497 characters for each of a body's, and twice that is its bound.
 SCALE = 8
-SCALE_BOUND = SCALE**1.5
 SMALL_BODY = 2_000
+# The small bodies of two cases, sized past SMALL_BODY: a unit of nested list items is longer than it, so one unit
+# measured what the first unit costs over the rest, and four measure each unit's; and nested quote markers' reading and
+# its defect grow further apart over a longer body.
+SMALL_BODIES = {"nested list items": 4 * len(SCALING["nested list items"][1]), "nested quote markers": 16_000}
+BODY_READ_PER_CHARACTER = 1_000
+SCALING_RATIOS: dict[str, tuple[float, float] | None] = {
+    "closed comments": (7.953, 52.193),
+    "empty comments": (7.973, 57.178),
+    "openers a fence shows": (7.882, 56.405),
+    "comments inside lines": (7.908, 44.136),
+    "unclosed comments inside lines": (7.944, 50.336),
+    "comments holding a fence-like line": (7.964, 44.07),
+    "fences showing an opener closed after them": (7.994, 41.305),
+    "quoted comments holding a fence-like line": (7.98, 34.168),
+    "comments in a list item": (8.543, 27.391),
+    "comments in a list item holding a fence-like line": (8.472, 25.505),
+    "comments in an item in a quote": (7.31, 22.419),
+    "comments their item stops holding": (7.968, 39.54),
+    "HTML headings holding a fence-like line": None,
+    "unclosed comments that open list items": (8.054, 62.367),
+    "unclosed comments in list items": (8.042, 62.155),
+    "unclosed comments in items above a fence-like line": (8.024, 59.978),
+    "nested list items": (8.454, 18.356),
+    "nested quote markers": (7.961, 25.604),
+}
 
 
-# A line of one backtick run that no other matches, before a `<!--`, at a size and at sixteen times it. A linear
-# reading takes about sixteen times as long, and the pattern this read before, which tried each length of the
-# run from each of its backticks, about 4,096 times, taking minutes over the longer line; the bound sits halfway
-# between linear and quadratic in log space. The longer line is also read in under a second of processor time.
-RUN_FACTOR = 16
-RUN_BOUND = RUN_FACTOR**1.5
+# A line of one backtick run that no other matches, before a `<!--`. The pattern this read before tried each length
+# of the run from each of its backticks inside one search, which test_pattern_shapes' check of these modules' patterns
+# refuses; the run is read through markdown_sections' code-span reader now, about 45 characters for each of the line's,
+# whatever its length, and the bound is about twice that.
 LONG_RUN = 32_768
+RUN_READ_PER_CHARACTER = 90
+# The modules whose patterns and text the probe reads through.
+PROBED = [hidden_comments, markdown_sections, text_lines]
 
 
 def _run_before_a_comment(length: int) -> str:
@@ -241,11 +275,19 @@ def _run_before_a_comment(length: int) -> str:
 def test_a_long_backtick_run_before_a_comment_is_read_in_time_in_proportion_to_it() -> None:
     long = _run_before_a_comment(LONG_RUN)
     assert without_hidden_comments(long) == "a " + "`" * LONG_RUN + " "
-    assert_time_in_proportion(hidden_spans, _run_before_a_comment(LONG_RUN // RUN_FACTOR), long, RUN_BOUND)
+    assert_reads_per_character(hidden_spans, long, RUN_READ_PER_CHARACTER, PROBED)
 
 
 @pytest.mark.parametrize(("head", "unit", "tail"), SCALING.values(), ids=SCALING.keys())
 def test_a_body_scale_times_as_long_is_read_in_about_scale_times_the_time(head: str, unit: str, tail: str) -> None:
-    repeats = max(1, SMALL_BODY // len(unit))
+    name = next(name for name, case in SCALING.items() if case == (head, unit, tail))
+    repeats = max(1, SMALL_BODIES.get(name, SMALL_BODY) // len(unit))
     small, large = head + unit * repeats + tail, head + unit * repeats * SCALE + tail
-    assert_time_in_proportion(hidden_spans, small, large, SCALE_BOUND)
+    ratios = SCALING_RATIOS[name]
+    if ratios is not None:
+        assert_steps_in_proportion(hidden_spans, small, large, SCALE, derived_bound(*ratios))
+    assert_reads_per_character(hidden_spans, large, BODY_READ_PER_CHARACTER, PROBED, LINE_HELPERS)
+
+
+def test_every_body_case_has_its_measured_ratios() -> None:
+    assert SCALING_RATIOS.keys() == SCALING.keys()

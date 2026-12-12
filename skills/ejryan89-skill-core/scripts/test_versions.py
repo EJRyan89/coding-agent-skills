@@ -10,12 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import versions
 import whole_number
-from test_time_in_proportion import assert_time_in_proportion
+from test_text_reading import assert_reads_per_character
 
-# How many times as long the larger run of digits is, and the most times as long it may take to search: a linear
-# search takes about RUN_FACTOR times as long, and one that backtracked over the rest of the run its square.
-RUN_FACTOR = 8
-RUN_BOUND = RUN_FACTOR**1.5
+# The characters a search may read for each of the run's: each of the three searches reads the run once, and twice
+# that is the bound. A search started again from each digit backtracked over the rest of the run inside one search,
+# which no count of what the search covers shows: test_pattern_shapes' check of the patterns versions.pattern builds
+# refuses that shape.
+READ_PER_CHARACTER = 6
 
 
 class FindTests(unittest.TestCase):
@@ -67,7 +68,7 @@ class FindTests(unittest.TestCase):
             versions.find(f"x{digits}y 1.2.3")
             versions.find(f"1.{digits}y", least=3)
 
-        assert_time_in_proportion(searched, run[: len(run) // RUN_FACTOR], run, RUN_BOUND)
+        assert_reads_per_character(searched, run, READ_PER_CHARACTER, [versions])
 
     def test_a_version_after_digits_and_letters_is_read_from_the_start_of_its_run(self) -> None:
         self.assertEqual((12, 3), versions.find("abc12.3"))

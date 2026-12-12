@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
@@ -6469,9 +6468,8 @@ class ReviewerSourceTests(PipelineFixture):
             mock.patch("review_specialists.process_tree", return_value=tree),
         ):
             code, out, err = self.run_main("prepare", "--pull", SELECTOR)
-        refused = time.monotonic()
         self.assertEqual((1, f"FAILED {SELECTOR} Condition script timed out: window.py\n", ""), (code, out, err))
-        tree.assert_refused_at_the_limit(self, refused)
+        tree.assert_ran_out(self, SHORT_LIMIT_SECONDS)
         invocation = json.loads(started.read_text(encoding="utf-8"))
         work = Path(invocation["cwd"])
         run = work.parent

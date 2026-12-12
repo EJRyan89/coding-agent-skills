@@ -21,10 +21,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import executable_locator
+import hidden_comments
+import markdown_sections
 import silent_reverts
+import text_lines
 from git_client import MISSING_GIT, GitError, GitResult
 from silent_reverts import Revert, declarations, find_reverts, silent_revert_problems
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from validation_support import REPOSITORY_ROOT
 
 from tests import run_validation
@@ -345,9 +349,13 @@ class SilentRevertDeclarations(unittest.TestCase):
         )
 
     def test_a_body_eight_times_as_long_is_read_in_about_eight_times_the_time(self) -> None:
-        # A linear reading takes about eight times as long and a quadratic one about 64 times; the bound sits halfway.
+        # Finding each comment's line by a walk of the line starts from the first is quadratic: its steps grew 32.3
+        # times for eight times the body, against 8.0 for this reading, which reads about 60 characters for each of
+        # the body's.
         unit = "Reverts `a.txt` to its state before 1234567 `<!--`\n<!-- c -->\n"
-        assert_time_in_proportion(declarations, unit * 100, unit * 800, 8**1.5)
+        assert_steps_in_proportion(declarations, unit * 100, unit * 800, 8, derived_bound(7.965, 32.259))
+        probed = [silent_reverts, hidden_comments, markdown_sections, text_lines]
+        assert_reads_per_character(declarations, unit * 800, 120, probed, LINE_HELPERS)
 
     def test_a_declaration_after_a_lone_cr_is_a_line_of_its_own(self) -> None:
         # Markdown ends a line at a lone CR, so the declaration starts a line.

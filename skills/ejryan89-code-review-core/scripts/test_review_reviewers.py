@@ -14,6 +14,12 @@ from typing import Any, override
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import link_destinations
+import link_targets
+import markdown_sections
+import prose_paths
+import review_reviewers
+import text_lines
 from git_client import GitResult
 from review_reviewers import (
     Inspection,
@@ -27,7 +33,8 @@ from review_reviewers import (
     resolve_reviewer,
 )
 from review_runtime import RuntimeContractError
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_alike, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
@@ -738,19 +745,28 @@ class SeparatorTests(unittest.TestCase):
 
 
 # The scaling test reads the same characters as eight lines and as one line eight times as long, each line a run of
-# links whose text holds a code path. A reader whose time grows with the text's length takes about as long either way,
-# a ratio near 1; one that checks each path against every link on its line takes eight times as long on the long line.
-# The bound is the two ratios' geometric midpoint, and each side is timed through assert_time_in_proportion.
+# links whose text holds a code path, and counts the steps of each reading. A reader whose steps grow with the text's
+# length takes about as many either way, a ratio of 1.000 here; with link_targets' Cover.overlaps put back to a check
+# of each path against every link on its line, inspect_skill took 7.765 times the steps on one shape as on the
+# other. The bound is the two ratios' geometric midpoint.
 SCALING_LINES = 8
 SCALING_LINKS = 1000
-SCALING_BOUND = SCALING_LINES**0.5
+SCALING_BOUND = derived_bound(1.000, 7.765)
+# A reading that masks the code spans of a line again for each link on it takes as many steps either way, since the
+# masking runs in C, so the probe reads the long shape too: inspect_skill read 27.7 characters for each character at
+# HEAD, and 23,528 with link_targets' spans masked again for each link. The bound is about twice the first.
+SCALING_READ_PER_CHARACTER = 56
+# The modules whose patterns and text the probe reads a skill's inspection through.
+SCALING_PROBED = [review_reviewers, link_targets, link_destinations, markdown_sections, prose_paths, text_lines]
 
 
 def _assert_scales_with_the_text(read: Callable[[str], object], unit: str) -> None:
-    """Fail when `read` takes SCALING_BOUND times as long on one line of `unit` as on as many characters in lines."""
+    """Fail when `read` takes SCALING_BOUND times the steps on one shape of `unit` as on the other, or reads
+    SCALING_READ_PER_CHARACTER times the characters of the long one."""
     short = "\n".join([unit * SCALING_LINKS] * SCALING_LINES) + "\n"
     long = unit * SCALING_LINKS * SCALING_LINES + "\n"
-    assert_time_in_proportion(read, short, long, SCALING_BOUND)
+    assert_steps_alike(read, short, long, SCALING_LINKS * SCALING_LINES, SCALING_BOUND)
+    assert_reads_per_character(read, long, SCALING_READ_PER_CHARACTER, SCALING_PROBED, LINE_HELPERS)
 
 
 def test_inspecting_a_skill_takes_time_in_proportion_to_a_line_of_links_with_paths_in_their_text() -> None:
