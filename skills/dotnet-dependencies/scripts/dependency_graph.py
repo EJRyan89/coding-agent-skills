@@ -1987,10 +1987,19 @@ def render_mermaid(nodes: Nodes, edges: list[tuple[str, str]]) -> str:
 
 
 def refuse_output(requested: Path | None) -> None:
-    """Refuse a requested graph file inside a skills directory, before the query runs."""
-    owner = None if requested is None else skills_directory_holding(requested)
+    """Refuse a requested graph file inside a skills directory, or one whose path the WROTE line would not print as it
+    is, which the agent gives the user and so would name another file, before the query runs."""
+    if requested is None:
+        return
+    owner = skills_directory_holding(requested)
     if owner is not None:
         raise Failed(f"{requested} is inside the skills directory {owner}; choose a path outside it")
+    shown = str(given_path(requested))
+    if not prints_as_is(Path(shown).as_posix(), flat_text):
+        raise Failed(
+            f"the graph file {shown!r} holds a character a line shows only as a space or an escape, or ends in "
+            "whitespace a line drops, so the WROTE line would name another file; choose a path that prints as it is"
+        )
 
 
 def write_graph(text: str, requested: Path | None, fmt: str) -> Path:

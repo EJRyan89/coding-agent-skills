@@ -744,6 +744,27 @@ class GraphTests(Fixture):
         self.assertIn("inside the skills directory", rows[-1][0])
         self.assertFalse(inside.exists())
 
+    def test_an_output_whose_path_a_line_cannot_print_as_it_is_is_refused_before_anything_is_written(self) -> None:
+        # The WROTE line prints the graph file's path, which the agent gives the user, so a path the line would show
+        # escaped or with a whitespace run collapsed names another file: it is refused before the query runs.
+        root = self.mixed_solution()
+        for name in ("zero" + chr(0x200D) + "width.mmd", "hangul" + chr(0x3164) + "filler.mmd", "two  spaces.mmd"):
+            target = self.root / "out" / name
+            with self.subTest(name=ascii(name)):
+                code, rows = self.run_main("graph", "--output", str(target), "--root", str(root))
+                shown = flat_text(repr(str(dependency_graph.given_path(target))))
+                self.assertEqual(
+                    (
+                        1,
+                        f"FAILED the graph file {shown} holds a character a line shows only as a space or an escape,"
+                        " or ends in whitespace a line drops, so the WROTE line would name another file; choose a path"
+                        " that prints as it is",
+                    ),
+                    (code, "\t".join(rows[-1])),
+                )
+                self.assertFalse(target.exists())
+                self.assertEqual([], self.lines(rows, "WROTE"))
+
     def test_a_graph_query_or_write_that_fails_leaves_no_temporary_folder(self) -> None:
         # The folder the graph file goes in is made only once there is a graph to write, and removed when the write
         # fails, so neither a project the solution does not hold nor a failed write leaves an empty folder behind.

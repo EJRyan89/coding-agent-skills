@@ -109,9 +109,10 @@ upper-case word, and an `Exit status:` code. It searches `docs/`, `agents/`, `.g
 `SKILL.md` and `references/` file, and the docstrings of every Python file but a suite. It leaves out the fixtures, the
 runtime-prompt samples, the upgrade notes, the evaluation results, and every line the change adds. Each line that still
 states one prints as `STATEMENT <file>:<line> <kind> <text> <changed file>`, and nothing prints when none does; an
-`UNSWEPT <path> <why>` line names a changed path the diff reader refuses, whose statements are then searched for by
-hand. A hit is the author's to judge and never changes the result: update the line, or leave history and another thing
-of the same name as they are. The `documentation-drift` reviewer is given the hits in the documents it searches, up to a
+`UNSWEPT <path> <why>` line names a changed path the diff reader refuses, or a file holding such a line whose path a
+line cannot print as it is, so no `STATEMENT` names it, whose statements are then searched for by hand. A hit is the
+author's to judge and never changes the result: update the line, or leave history and another thing of the same name as
+they are. The `documentation-drift` reviewer is given the hits in the documents it searches, up to a
 bound, but no option or word of a changed script the snapshot leaves out, such as one past its size limit, so a hit left
 unjudged there is judged again in review, and one of those it is not given is the author's alone.
 
