@@ -372,55 +372,61 @@ SOURCES = {
         "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     ),
 }
-# Each repository module a recorded reader's own module imports whose names its reading never reaches, with why, so a
-# module the reader starts importing fails the test until it is declared a source or named here.
-NOT_SOURCES = {
-    "audit_ai_config.read_claude_imports": dict.fromkeys(
-        (
-            "agent_skills",
-            "check_provenance",
-            "console",
-            "dotnet_solution",
-            "file_presence",
-            "flat_text",
-            "folder_walk",
-            "frontmatter",
-            "json_reader",
-            "json_writer",
-            "markdown_literal",
-            "module_assignments",
-            "path_containment",
-            "python_reader",
-            "text_lines",
-            "tree_reader",
-            "typed_fields",
-        ),
-        "read_claude_imports reaches none of its names",
-    ),
-    "catalogue_tests.refusal": {"python_reader": "refusal reads a tree its caller parsed"},
-    "frontmatter.parse": {},
-    "python_reader.parse": {},
-}
 REPOSITORY = Path(__file__).resolve().parents[2]
 REVIEWER_MANIFEST = REPOSITORY / ".claude" / "skills" / "review-repository" / "references" / "specialists.json"
 
 
-def repository_imports(path: Path) -> dict[str, str]:
-    """Each module the file at `path` imports by an absolute import, at any depth of the file, that is a file of this
-    repository, with that file from the top of the repository."""
-    names: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            names.update(alias.name.partition(".")[0] for alias in node.names)
+def _module_definitions(tree: ast.Module) -> tuple[dict[str, ast.AST], dict[str, str]]:
+    """A module's top-level definitions by the names they bind (functions, classes, and assignments), and the module
+    each name it imports by an absolute import comes from."""
+    definitions: dict[str, ast.AST] = {}
+    imported: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            definitions[node.name] = node
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                definitions.update({name.id: node for name in ast.walk(target) if isinstance(name, ast.Name)})
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            names.add(node.module.partition(".")[0])
-    found: dict[str, str] = {}
-    for name in sorted(names):
+            imported.update({alias.asname or alias.name: node.module for alias in node.names})
+        elif isinstance(node, ast.Import):
+            imported.update({(alias.asname or alias.name).partition(".")[0]: alias.name for alias in node.names})
+    return definitions, imported
+
+
+def reached_modules(text: str, function: str) -> set[str]:
+    """Each module whose names the function `function` of the module whose source is `text` reaches, directly or
+    through the module's own definitions it reaches: a name it uses, or the base of an attribute it reads. A local
+    that shadows a module-level name counts as that name, so the reach errs toward more modules, never fewer."""
+    definitions, imported = _module_definitions(ast.parse(text))
+    seen: set[str] = set()
+    pending = [function]
+    modules: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for node in ast.walk(definitions[name]):
+            used = node.id if isinstance(node, ast.Name) else None
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                used = node.value.id
+            if used in definitions:
+                pending.append(used)
+            if used in imported:
+                modules.add(imported[used].partition(".")[0])
+    return modules
+
+
+def repository_files(modules: set[str]) -> set[str]:
+    """Each of `modules` that is a file of this repository, as that file from the top of the repository."""
+    files: set[str] = set()
+    for name in modules:
         spec = importlib.util.find_spec(name)
         origin = Path(spec.origin).resolve() if spec and spec.has_location and spec.origin else None
         if origin is not None and origin.is_relative_to(REPOSITORY):
-            found[name] = origin.relative_to(REPOSITORY).as_posix()
-    return found
+            files.add(origin.relative_to(REPOSITORY).as_posix())
+    return files
 
 
 class SourcesTest(unittest.TestCase):
@@ -430,19 +436,32 @@ class SourcesTest(unittest.TestCase):
     def test_each_recorded_reader_declares_its_sources(self) -> None:
         self.assertEqual(SOURCES, {recorded.name: recorded.sources for recorded in reader_outputs.RECORDED})
 
-    def test_a_reader_s_sources_are_its_own_file_then_modules_it_imports_and_every_import_is_judged(self) -> None:
+    def test_a_reader_s_sources_are_its_own_file_then_each_repository_module_its_reading_reaches(self) -> None:
         for recorded in reader_outputs.RECORDED:
             with self.subTest(reader=recorded.name):
                 module_name, _, function_name = recorded.name.rpartition(".")
                 function = getattr(sys.modules[module_name], function_name)
                 own = Path(inspect.getsourcefile(function) or "").resolve().relative_to(REPOSITORY).as_posix()
                 self.assertEqual(own, recorded.sources[0], "the file defining the reader comes first")
-                imported = repository_imports(REPOSITORY / own)
-                declared = set(recorded.sources[1:])
-                self.assertEqual(set(), declared - set(imported.values()), "each other source is a module it imports")
-                judged = {name for name, path in imported.items() if path in declared} | set(NOT_SOURCES[recorded.name])
-                self.assertEqual(set(imported), judged, "each module it imports is a source or named as none")
-                self.assertEqual(set(), set(NOT_SOURCES[recorded.name]) - set(imported), "each named one it imports")
+                reached = reached_modules((REPOSITORY / own).read_text(encoding="utf-8"), function_name)
+                self.assertEqual(sorted(repository_files(reached)), sorted(recorded.sources[1:]))
+
+    def test_the_reach_follows_the_module_s_own_definitions_to_each_module_whose_names_they_use(self) -> None:
+        text = (
+            "import json_reader\n"
+            "from text_lines import split_lines as lines\n"
+            "from frontmatter import parse\n"
+            "PATTERN = json_reader.LIMIT\n"
+            "def helper(text):\n"
+            "    return lines(text)\n"
+            "def unused():\n"
+            "    return parse('')\n"
+            "def read(text):\n"
+            "    return [helper(text), PATTERN]\n"
+        )
+        self.assertEqual({"json_reader", "text_lines"}, reached_modules(text, "read"))
+        self.assertEqual({"frontmatter"}, reached_modules(text, "unused"))
+        self.assertEqual(set(), reached_modules("import text_lines\ndef read(text):\n    return text\n", "read"))
 
     def test_the_reader_change_route_includes_exactly_the_files_the_recorded_readers_declare(self) -> None:
         manifest = json.loads(REVIEWER_MANIFEST.read_text(encoding="utf-8"))
