@@ -1,22 +1,22 @@
 """Text a fact line or a table row prints on one line.
 
-A record's titles, bodies, and rationales are free text a reviewer or a person wrote, and Git's names and messages
-are text a repository holds; either may hold newlines, runs of whitespace, and control characters. A script that
-prints one on a line, or in a Markdown cell or bullet, flattens it here first, so every script flattens the same
-characters: each control character, C0, DEL, and C1, so no terminal escape such as ESC reaches the reader's
-terminal, and each line separator `str.splitlines()` breaks on, so the text stays on its line. `flat_text` and
-`single_line` also show each invisible character, one `invisible` names, as its escape, such as `\\u202e`, so no
-bidirectional control reorders a line a person reads, and may approve, and no text hides between two visible
-characters in it. The invisible characters are every format character (Unicode's category Cf: the bidirectional
-embeddings, overrides, isolates, and marks, the zero-width characters, the byte order mark, the soft hyphen, and the
-tag characters), every code point Unicode has not assigned (category Cn), and each other character of Unicode's
-Default_Ignorable_Code_Point property, which renders as nothing: the variation selectors, the combining grapheme
-joiner, the Hangul fillers, and the Khmer inherent vowels. The unassigned code points hold the property's reserved
-ranges, which a renderer also shows as nothing. The one invisible character a
-line keeps is a single presentation selector, U+FE0E or U+FE0F, right after a visible character that is not a space,
-since it only picks the text or emoji form of the character before it, such as a heart's; another selector after it
-is escaped. One limit stays: right-to-left letters still render right to left under Unicode's own rules, with no
-invisible character needed. The escape is plain ASCII, so a line already shown is shown again unchanged; a text that
+A record's titles, bodies, and rationales are free text a reviewer or a person wrote, and Git's names and messages are
+text a repository holds; either may hold newlines, runs of whitespace, and control characters. A script that prints one
+on a line, or in a Markdown cell or bullet, flattens it here first, so every script flattens the same characters: each
+control character, C0, DEL, and C1, so no terminal escape such as ESC reaches the reader's terminal, and each line
+separator `str.splitlines()` breaks on, so the text stays on its line. `flat_text` and `single_line` also show each
+invisible character, one `invisible` names, as its escape, such as `\\u202e`, so no bidirectional control reorders a
+line a person reads, and may approve, and no text hides between two visible characters in it. The invisible characters
+are every format character (Unicode's category Cf: the bidirectional embeddings, overrides, isolates, and marks, the
+zero-width characters, the byte order mark, the soft hyphen, and the tag characters), every code point Unicode has not
+assigned (category Cn), and each other character of Unicode's Default_Ignorable_Code_Point property, which renders as
+nothing: the variation selectors, the combining grapheme joiner, the Hangul fillers, and the Khmer inherent vowels. The
+unassigned code points hold the property's reserved ranges, which a renderer also shows as nothing. The one invisible
+character a line keeps is a single presentation selector, U+FE0E or U+FE0F, right after a visible base character, one
+that is not a space, a combining mark, or invisible itself, since it only picks the text or emoji form of the character
+before it, such as a heart's; a selector after another selector or after a combining mark is escaped, so no character
+keeps more than one. One limit stays: right-to-left letters still render right to left under Unicode's own rules, with
+no invisible character needed. The escape is plain ASCII, so a line already shown is shown again unchanged; a text that
 holds the six characters `\\u202e` itself prints as the character would.
 
 `flat_text` also makes each run of whitespace one space and trims both ends, for free text. `single_line` keeps the
@@ -30,7 +30,6 @@ file holds them.
 
 from __future__ import annotations
 
-import functools
 import re
 import unicodedata
 
@@ -47,8 +46,9 @@ INVISIBLE_CATEGORIES = frozenset({"Cf", "Cn"})
 # characters, the Mongolian free variation selectors among them, and of the assigned ones of
 # Other_Default_Ignorable_Code_Point, the combining grapheme joiner, the Hangul fillers, and the Khmer inherent vowels.
 # Each is a nonspacing mark (Mn) or a letter (Lo), so only those categories are looked up by name. test_flat_text pins
-# what it finds against the property's own list, so a Unicode update to Python that adds a member, or a visible
-# character whose name matches, fails that test rather than passing unseen.
+# what it finds against the property's own list, which fails a visible character whose name matches or a member whose
+# name stops matching, and fails on any Unicode database it was not checked against, so a member a later Unicode adds
+# under another name or in another category is found when Python's database moves, not after it prints raw.
 IGNORABLE_NAME = re.compile(
     r".*\bVARIATION SELECTOR\b.*|COMBINING GRAPHEME JOINER|(?:HALFWIDTH )?HANGUL (?:CHOSEONG |JUNGSEONG )?FILLER"
     r"|KHMER VOWEL INHERENT [A-Z]+"
@@ -60,7 +60,6 @@ PRESENTATION_SELECTORS = frozenset({"\N{VARIATION SELECTOR-15}", "\N{VARIATION S
 REASON_CHARACTERS = 500
 
 
-@functools.cache
 def invisible(character: str) -> bool:
     """Whether `character` renders as nothing: a format character, a code point Unicode has not assigned, or another
     character of Unicode's Default_Ignorable_Code_Point property, which IGNORABLE_NAME finds by its name, standing in
@@ -76,7 +75,7 @@ def invisible(character: str) -> bool:
 def visible(text: str) -> str:
     """`text` with each invisible character (see `invisible`) written as its escape: `\\u` and four hex digits, or
     `\\U` and eight for one past U+FFFF, in lower case, as Python writes them; a presentation selector right after a
-    visible character that is not a space is kept, but for another selector after it."""
+    visible base character (see `_shows`) is kept."""
     return NOT_ASCII.sub(_escaped, text)
 
 
@@ -92,9 +91,15 @@ def _escaped(match: re.Match[str]) -> str:
 
 
 def _shows(character: str) -> bool:
-    """Whether `character` prints as a visible mark a presentation selector may follow: not a control, a separator, a
-    space, or an invisible character, so a selector after another selector is escaped."""
-    return character.isprintable() and not character.isspace() and not invisible(character)
+    """Whether `character` is a visible base a presentation selector may follow: not a control, a separator, a space,
+    an invisible character, or a combining mark (Unicode's category M), so a selector after another selector, or
+    after a mark that stacks on the character before it, is escaped, and no grapheme keeps more than one."""
+    return (
+        character.isprintable()
+        and not character.isspace()
+        and not unicodedata.category(character).startswith("M")
+        and not invisible(character)
+    )
 
 
 def flat_text(text: str) -> str:

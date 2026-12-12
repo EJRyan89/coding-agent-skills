@@ -161,13 +161,28 @@ IGNORABLE_OUTSIDE_CF = frozenset(
         *range(0xE0100, 0xE01F0),
     ]
 )
+# The versions of Unicode's character database the list above was checked against, in DerivedCoreProperties.txt: none
+# from 15.0.0 to 17.0.0 adds a member outside Cf and Cn. A member a later version adds under another name, or in another
+# category, would print raw while the list still matched, so a Python whose database is newer fails until it is checked.
+CHECKED_UNICODE_VERSIONS = frozenset({"15.0.0", "15.1.0", "16.0.0", "17.0.0"})
+
+
+def named(codes: set[int] | frozenset[int]) -> str:
+    """The code points, each as U+XXXX and its Unicode name, for a failure message."""
+    return ", ".join(f"U+{code:04X} {unicodedata.name(chr(code), '(unnamed)')}" for code in sorted(codes))
 
 
 def test_the_invisible_characters_outside_cf_and_cn_are_the_default_ignorable_ones() -> None:
+    assert unicodedata.unidata_version in CHECKED_UNICODE_VERSIONS, (
+        f"Python's Unicode database is {unicodedata.unidata_version}: recheck IGNORABLE_OUTSIDE_CF and flat_text's "
+        "IGNORABLE_NAME against Default_Ignorable_Code_Point in its DerivedCoreProperties.txt, then add the version "
+        "to CHECKED_UNICODE_VERSIONS"
+    )
     found = {
         code for code in range(0x110000) if unicodedata.category(chr(code)) not in {"Cf", "Cn"} and invisible(chr(code))
     }
-    assert sorted(IGNORABLE_OUTSIDE_CF) == sorted(found)
+    assert not IGNORABLE_OUTSIDE_CF - found, f"missed: {named(IGNORABLE_OUTSIDE_CF - found)}"
+    assert not found - IGNORABLE_OUTSIDE_CF, f"found beyond the property: {named(found - IGNORABLE_OUTSIDE_CF)}"
     every_cf_and_cn = [chr(code) for code in range(0x110000) if unicodedata.category(chr(code)) in {"Cf", "Cn"}]
     assert all(map(invisible, every_cf_and_cn))
     # Visible characters a name family's words could reach: a gap filler, a blank braille cell, and a combining mark.
@@ -219,6 +234,11 @@ def test_an_invisible_character_of_another_category_is_shown_as_its_escape(chara
         pytest.param("\u200d\ufe0fa", "\\u200d\\ufe0fa", id="after-a-format-character"),
         pytest.param("a\x1b\ufe0fb", "a \\ufe0fb", id="after-a-control"),
         pytest.param("\u2764\ufe00a", "\u2764\\ufe00a", id="another-selector-after-a-symbol"),
+        pytest.param("a\u0301\ufe0fb", "a\u0301\\ufe0fb", id="after-a-combining-mark"),
+        pytest.param(
+            "a\ufe0f\u0301\ufe0f\u0301\ufe0fb", "a\ufe0f\u0301\\ufe0f\u0301\\ufe0fb", id="selectors-between-marks"
+        ),
+        pytest.param("#\u20e3\ufe0f", "#\u20e3\\ufe0f", id="after-an-enclosing-mark"),
     ],
 )
 def test_one_presentation_selector_after_a_visible_character_is_kept(text: str, expected: str) -> None:

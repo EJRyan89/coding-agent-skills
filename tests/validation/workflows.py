@@ -11,6 +11,7 @@ from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 import file_presence
+from flat_text import invisible
 from markdown_sections import blocks, find_fences
 from python_checks import MYPY_CACHE_VARIABLE
 from text_lines import LINE_BREAK, text_lines
@@ -738,11 +739,12 @@ _CLAIM_REACH = 300
 _LINE_MARKER = re.compile(r"^\s*[#>]+")
 # What _claim_text folds after NFKC: each hyphen and dash variant and the minus sign to a hyphen, the non-breaking
 # hyphen among them, which NFKC makes U+2010; each typographic apostrophe to a straight one; and Markdown's backtick
-# and asterisk markers, the soft hyphen, and the zero-width characters, which NFKC keeps, dropped.
+# and asterisk markers dropped. The characters that render as nothing are dropped before NFKC, by flat_text's
+# `invisible`.
 _CLAIM_FOLD: dict[int, str | None] = {
     **dict.fromkeys((0x2010, 0x2012, 0x2013, 0x2014, 0x2015, 0x2212), "-"),
     **dict.fromkeys((0x2018, 0x2019, 0x02BC, 0x2032), "'"),
-    **dict.fromkeys((ord("`"), ord("*"), 0x00AD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF), None),
+    **dict.fromkeys((ord("`"), ord("*")), None),
 }
 # An underscore that opens or closes a word, as Markdown's emphasis writes one; `GITHUB_TOKEN`'s stays.
 _EMPHASIS_UNDERSCORE = re.compile(r"(?<!\w)_+|_+(?!\w)")
@@ -766,13 +768,16 @@ def _job_comment(workflow: str, job: str) -> str:
 
 
 def _claim_text(text: str) -> str:
-    """`text` as one case-folded line for RETIRED_TOKEN_CLAIMS: each line's opening `#` or `>` markers dropped; the
-    text in Unicode's compatibility form, NFKC, so a no-break or thin space is a space; each _CLAIM_FOLD character
+    """`text` as one case-folded line for RETIRED_TOKEN_CLAIMS: each line's opening `#` or `>` markers dropped; each
+    character that renders as nothing, as flat_text's `invisible` names one, such as a soft hyphen, a zero-width space,
+    a variation selector, or the combining grapheme joiner, dropped; the text in Unicode's compatibility form, NFKC, so
+    a no-break or thin space is a space; each _CLAIM_FOLD character
     replaced or dropped; an underscore that opens or closes a word dropped, as Markdown's emphasis writes it; and every
     run of whitespace, line breaks included, one space. A claim capitalized, emphasized, or wrapped across comment lines
     reads as one sentence."""
     joined = " ".join(_LINE_MARKER.sub("", line) for line in text_lines(text))
-    folded = _EMPHASIS_UNDERSCORE.sub("", unicodedata.normalize("NFKC", joined).translate(_CLAIM_FOLD))
+    shown = "".join(character for character in joined if not invisible(character))
+    folded = _EMPHASIS_UNDERSCORE.sub("", unicodedata.normalize("NFKC", shown).translate(_CLAIM_FOLD))
     return " ".join(folded.casefold().split())
 
 
