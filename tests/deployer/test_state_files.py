@@ -491,7 +491,7 @@ class ReplacedManifestTests(DeployerTestCase):
         self.assertEqual(["absent", "present", "read"], events)
         # A deployment reads it under the lock, which no other deployment's replace meets: nothing there is none. So
         # does a caller that leaves `replaced` out, as a deployment and the dry run do.
-        reads = {
+        reads: dict[str, Callable[[], manifest.Manifest]] = {
             "replaced=False": lambda: self.load(replaced=False),
             "by default": lambda: manifest.load(self.manifest_file),
         }
