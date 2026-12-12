@@ -29,7 +29,7 @@ from guidance_record import GUIDANCE_PATH, Changelog
 from markdown_literal import markdown_line
 from presence_denial import denied
 from test_private_folder import judged_folder_calls, recording_temporary_folders
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 
 from tools import captured_samples, runtime_command_lines
 from tools import runtime_changelogs as watch
@@ -341,10 +341,11 @@ def test_a_bullets_entry_holds_the_lines_github_renders_in_its_list_item(body: s
     ],
 )
 def test_lines_under_deep_items_take_time_in_proportion_to_them(shape: Callable[[int], str]) -> None:
-    # Each line finds its entry once: a reader that climbed the items holding it at each line would take time growing
-    # with the square of the depth and the lines.
+    # Each line finds its entry once: a reader that climbed the items holding it at each line, the form this reading
+    # replaced, took steps growing 61.4 times for eight times the lines under numbered items and 57.8 under bullets,
+    # against 8.0 for this reading in both; the bound is derived from the nearer pair.
     small, large = shape(300).splitlines(), shape(300 * 8).splitlines()
-    assert_time_in_proportion(watch.bullet_entries, small, large, 8**1.5)
+    assert_steps_in_proportion(watch.bullet_entries, small, large, 8, derived_bound(7.971, 57.826))
 
 
 CODEX_RELEASES = json.loads((CAPTURED / "codex-releases.json").read_text(encoding="utf-8"))

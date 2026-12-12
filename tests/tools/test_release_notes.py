@@ -21,10 +21,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import git_client
+import hidden_comments
+import markdown_sections
+import text_lines
 from fixture_template import FixtureTemplate, remove_tree, repository_shape
 from github_client import CommandResult, GitHubClient
 from markdown_sections import markdown_section
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
+from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
 from tools import release_notes
 
@@ -112,10 +116,16 @@ class BodyEntriesTests(unittest.TestCase):
         self.assertEqual("none <!-- x", entry.fields["User action"])
 
     def test_a_body_eight_times_as_long_is_read_in_about_eight_times_the_time(self) -> None:
-        # A linear reading takes about eight times as long and a quadratic one about 64 times; the bound sits halfway.
+        # Finding each comment's line by a walk of the line starts from the first is quadratic: its steps grew 16.9
+        # times for eight times the body, against 7.9 for this reading, which reads about 116 characters for each of
+        # the body's.
         unit = "### Entry `<!--` x\n\n- Level: patch. <!-- c --> `-->`\n- Contract: none\n- User action: none\n\n"
         small, large = f"## Upgrade note\n\n{unit * 40}", f"## Upgrade note\n\n{unit * 320}"
-        assert_time_in_proportion(release_notes.body_entries, small, large, 8**1.5)
+        read = release_notes.body_entries
+        assert_steps_in_proportion(read, small, large, 8, derived_bound(7.946, 16.887))
+        assert_reads_per_character(
+            read, large, 235, [release_notes, hidden_comments, markdown_sections, text_lines], LINE_HELPERS
+        )
 
     def test_a_wrapped_line_starts_a_block_only_where_markdown_reads_one(self) -> None:
         # A list item is read as CommonMark reads one: one to nine ASCII digits, then a space or a tab, and below a

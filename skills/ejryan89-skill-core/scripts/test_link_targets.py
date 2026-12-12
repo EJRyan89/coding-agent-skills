@@ -9,9 +9,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import link_targets
+import markdown_sections
 from link_destinations import Destination, link_destinations
 from link_targets import Cover, link_spans, link_target
-from test_time_in_proportion import assert_time_in_proportion
+from test_steps_in_proportion import assert_steps_alike, derived_bound
+from test_text_reading import assert_reads_per_character
 
 SKILL = ".claude/skills/review/SKILL.md"
 
@@ -122,13 +125,16 @@ def test_a_cover_says_whether_a_link_takes_any_column_of_a_run(
     assert not any(cover.overlaps(start, end) for start, end in outside)
 
 
-# The scaling test reads the same characters as eight lines and as one line eight times as long. A reader whose time
-# grows with the line's length takes about as long either way, a ratio near 1; one that reads the line again for each
-# link takes eight times as long on the long line. The bound is the two ratios' geometric midpoint, and each side is
-# timed through assert_time_in_proportion, with each line's destinations found before it.
+# The scaling test reads the same characters as eight lines and as one line eight times as long, with each line's
+# destinations found before it, and counts the steps of each reading. A reader whose steps grow with the line's length
+# takes about as many either way, a ratio of 1.000 here; with the line's brackets matched again in Python for each link,
+# the reading took 7.962 times the steps on one shape as on the other. The bound is the two ratios' geometric midpoint.
+# The line masked again for each link, as link_span once did, is work in C, which no step counts: the probe reads it,
+# about 24,000 characters for each of the line's against three, and the bound is twice three.
 LINES = 8
 LINKS = 1000
-SCALING_BOUND = LINES**0.5
+SCALING_BOUND = derived_bound(1.000, 7.962)
+READ_PER_CHARACTER = 6
 
 
 def _spans_read(found: list[tuple[str, list[Destination]]]) -> None:
@@ -147,4 +153,8 @@ def test_a_line_of_links_takes_time_in_proportion_to_its_length(unit: str) -> No
     # `[`.
     short = _found([unit * LINKS] * LINES)
     long = _found([unit * LINKS * LINES])
-    assert_time_in_proportion(_spans_read, short, long, SCALING_BOUND)
+    assert_steps_alike(_spans_read, short, long, LINKS * LINES, SCALING_BOUND)
+    ((line, destinations),) = long
+    assert_reads_per_character(
+        lambda text: link_spans(text, destinations), line, READ_PER_CHARACTER, [link_targets, markdown_sections]
+    )
