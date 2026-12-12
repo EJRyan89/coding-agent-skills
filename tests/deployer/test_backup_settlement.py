@@ -10,7 +10,6 @@ from __future__ import annotations
 import ast
 import contextlib
 import errno
-import os
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -319,7 +318,17 @@ class SettlementTests(DeployerTestCase):
         fsops.move(self.transient, self.checking)
         self.write(self.transient / "SKILL.md", "made there after the kill\n")
         before_move = mock.Mock()
-        with mock.patch.object(journal, "_warn") as warned:
+        real_move = fsops.move
+        # The move back is refused with an error of the test's own, so the reason the warning names is the one raised
+        # whatever text the platform gives a name that is taken.
+        refusal = FileExistsError(errno.EEXIST, "Something stands there", str(self.transient))
+
+        def move(source: Path, destination: Path) -> None:
+            if (source, destination) == (self.checking, self.transient):
+                raise refusal
+            real_move(source, destination)
+
+        with mock.patch.object(journal, "_warn") as warned, mock.patch.object(fsops, "move", side_effect=move):
             journal.finish_backup(self.paths, RUN, cast(journal.BackupEntry, entry), before_move)
         before_move.assert_called_once_with()
         self.assertEqual(PREVIOUS, (self.destination / "notes.md").read_text(encoding="utf-8"))
@@ -331,7 +340,7 @@ class SettlementTests(DeployerTestCase):
         self.assertEqual(1, len(settled), warned.call_args_list)
         self.assertEqual(
             "A copy of alpha the deployer was checking before deleting it could not go back beside it: "
-            f"{os.strerror(errno.EEXIST)}. It was kept at .backups/{RUN}/alpha.",
+            f"{refusal.strerror}. It was kept at .backups/{RUN}/alpha.",
             settled[0],
         )
 
