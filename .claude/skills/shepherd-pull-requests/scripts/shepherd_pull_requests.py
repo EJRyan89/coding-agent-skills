@@ -108,9 +108,10 @@ Every line is one fact:
                                        a failure for the session that owns the pull request: the leg and the first
                                        failing check
     UNPRINTABLE_BRANCH #<number> <branch>
-                                       after an OUT_OF_STEP, CONFLICT, or DEFECT line, once: the pull request's branch
-                                       holds a character a line shows only as a space or an escape, or whitespace a
-                                       line collapses or drops, so the <branch> printed names another branch or none
+                                       after an OUT_OF_STEP, CONFLICT, DEFECT, or REVIEWED line, once: the pull
+                                       request's branch holds a character a line shows only as a space or an escape,
+                                       or whitespace a line collapses or drops, so the <branch> printed names another
+                                       branch or none
     PR_FAILED #<number> <step> <reason>
                                        a step for one pull request that failed: arm, disarm, judge, update, or rerun
     REVIEWED, REVIEW_DUE, REVIEW_ARGUMENTS, REVIEW_UNREAD
@@ -159,7 +160,7 @@ from github_client import GitHubClient, GitHubError
 from github_remote import github_repository
 from hub_state import Difference, changes, differences
 from path_keys import path_key
-from premerge_review import Head, Reader, ReviewUnread, archive_reader, review_lines
+from premerge_review import Head, Reader, ReviewUnread, archive_reader, review_lines, unprintable_branch
 from pull_carried import carried
 from text_lines import program_lines, text_lines
 
@@ -1085,8 +1086,8 @@ def act(client: GitHubClient, repository: str, pull: Pull, outcome: Outcome, sta
 def name_unprintable_branch(pull: Pull, outcome: Outcome) -> None:
     """After a line the skill messages the session holding `pull`'s branch for, an UNPRINTABLE_BRANCH line, once, when
     the branch would not print as it is, since the session would be looked for by another branch's name."""
-    line = f"UNPRINTABLE_BRANCH #{pull.number} {flat_text(pull.branch)}"
-    if not prints_as_is(pull.branch, flat_text) and line not in outcome.lines:
+    line = unprintable_branch(pull.number, pull.branch)
+    if line is not None and line not in outcome.lines:
         outcome.lines.append(line)
 
 

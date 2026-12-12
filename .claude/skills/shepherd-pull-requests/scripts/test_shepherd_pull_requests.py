@@ -1738,6 +1738,19 @@ class OutOfStepTest(FixtureTestCase):
         self.assertFalse(any(line.startswith(("JUDGED", "RERUN", "WOULD_RERUN", "DEFECT")) for line in lines))
         self.assertFalse(any(call[1:3] == ["run", "view"] for call in gh.calls))
 
+    def test_a_stale_head_whose_branch_a_line_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill messages the session holding the OUT_OF_STEP branch, which would be looked for by another name.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        shown = "fix/zero" + chr(92) + "u200dwidth"
+        first, after = self.branches_behind_and_current()
+        self.push_branch(after, hidden)
+        status, lines = self.tick(StubGh([pull(47, merge="BEHIND", head=first, branch=hidden)]))
+        self.assertEqual(1, status)
+        stale = self.line(lines, "OUT_OF_STEP #47 ")
+        self.assertEqual(f"OUT_OF_STEP #47 {shown} head {first[:7]} branch {after[:7]}", stale)
+        self.assertEqual(f"UNPRINTABLE_BRANCH #47 {shown}", lines[lines.index(stale) + 1])
+        self.assertEqual(1, sum(line.startswith("UNPRINTABLE_BRANCH") for line in lines))
+
     def test_a_branch_from_another_repository_is_not_compared_with_origin_s(self) -> None:
         first, after = self.branches_behind_and_current()
         self.push_branch(after, "fix/topic-46")
@@ -2931,6 +2944,23 @@ class PremergeReviewTest(FixtureTestCase):
             f'REVIEWED #63 fix/topic-63 head {HEAD[:7]} v1 APPROVE report "{REPORT}"', self.line(lines, "REVIEWED ")
         )
         self.assertEqual([], self.compares(gh))
+
+    def test_a_reviewed_head_whose_branch_a_line_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill tells the session holding the REVIEWED branch its verdict; it would be looked for by another name.
+        tip = git("rev-parse", "main", directory=self.hub)
+        hidden = "fix/hangul" + chr(0x3164) + "filler"
+        shown = "fix/hangul" + chr(92) + "u3164filler"
+        _, lines, _ = self.review_tick(
+            StubGh([pull(64, branch=hidden), pull(66)]), {64: reviewed(HEAD, base=tip), 66: reviewed(HEAD, base=tip)}
+        )
+        self.assertEqual(
+            [
+                f'REVIEWED #64 {shown} head {HEAD[:7]} v1 APPROVE report "{REPORT}"',
+                f"UNPRINTABLE_BRANCH #64 {shown}",
+                f'REVIEWED #66 fix/topic-66 head {HEAD[:7]} v1 APPROVE report "{REPORT}"',
+            ],
+            [line for line in lines if line.startswith(("REVIEW", "UNPRINTABLE"))],
+        )
 
     def test_a_comparison_that_fails_or_cannot_be_made_is_due(self) -> None:
         own, _, _ = self.topic()
