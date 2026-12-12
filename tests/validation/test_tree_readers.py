@@ -320,6 +320,16 @@ class TreeReaderFixtures(TreeReaderCase):
             "'grep', '-f', '-', commit, '--'": COMMITTED,
             "'grep', '-nA', '3', '-e', 'x', commit, '--'": COMMITTED,
             "'grep', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--cached', '--no-cached', '-e', 'x', '--'": CHECKOUT,
+            "'grep', '--no-cached', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--cached', '--no-cached', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--no-index', '--index', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--no-index', '--no-no-index', '--cached', '-e', 'x', '--'": COMMITTED,
+            "'grep', '--no-index', '--index', '-e', 'x', 'HEAD', '--'": COMMITTED,
+            "'grep', '--index', '--no-index', '-e', 'x'": CHECKOUT,
+            "'grep', '--no-index', '--index', '-e', 'x'": COMMITTED,
+            "'grep', '--no-max-count', 'pattern', '--'": CHECKOUT,
+            "'grep', '--max-count=2', 'pattern', 'HEAD', '--'": COMMITTED,
             "'grep', '-e', 'x', 'HEAD', '--', '--no-index'": COMMITTED,
         }
         for words, given_bytes in rows.items():
@@ -328,6 +338,20 @@ class TreeReaderFixtures(TreeReaderCase):
                 self.assertEqual([], self.problems(read, {"tool.py": {"read": given_bytes}}))
                 wrong = COMMITTED if given_bytes == CHECKOUT else CHECKOUT
                 self.assertEqual(1, len(self.problems(read, {"tool.py": {"read": wrong}})))
+
+    def test_a_grep_given_an_abbreviated_long_option_is_refused(self) -> None:
+        # Each git resolves an abbreviation against its own options, so one of an option that decides which files grep
+        # reads, or of one taking a value, may mean another option in another git: it is refused, never read.
+        module = "def read(git, commit):\n    return git.output(['grep', {}, '-e', 'x', '--'])\n"
+        for word in (
+            *("--cach", "--no-cach", "--no-c", "--ind", "--no-ind", "--no-no-ind", "--n", "--no", "--no-"),
+            *("--max-c', '2", "--max-c=2", "--cont', '3", "--threa', '2", "--no-max-c"),
+        ):
+            with self.subTest(word=word):
+                problems = self.problems({"tool.py": module.format(f"'{word}'")}, {})
+                name = word.partition("'")[0].partition("=")[0]
+                reason = f"grep is given {name}, which each git reads as the option it abbreviates there"
+                self.assertEqual([f"tool.py:2: cannot read the git it runs: {reason}"], problems)
 
     def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
         # Each passes unread, or, for the cat-file mode only a value names and a script's git read by its subcommand
@@ -366,11 +390,6 @@ class TreeReaderFixtures(TreeReaderCase):
             ),
             "a lone - pattern": ("py", "git.output(['grep', '-n', '-', 'HEAD', '--'])", CHECKOUT),
             "--end-of-options": ("py", "git.output(['grep', '--end-of-options', '-x', 'HEAD', '--'])", CHECKOUT),
-            "an abbreviated valued option": (
-                "py",
-                "git.output(['grep', '--max-c', '2', 'x', '--'])",
-                COMMITTED,
-            ),
             "a script's grep": ("sh", "git grep -e x --", COMMITTED),
         }
         for label, (kind, code, given) in rows.items():
