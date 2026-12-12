@@ -1588,11 +1588,13 @@ or removed fails validation until its pattern follows it.
 - **Use:** `atomic_file:replace_text`, `atomic_file:replace_bytes`, `json_reader:read_file`, `atomic_file:while_refused`,
   `atomic_file:read_refusals`, `atomic_file:present_when_replaced`, and `deployer.manifest:load`, marked replaced by
   `deployer.check:execute` and `deployer.verify:execute`, which hold no deployment lock; the dry run holds none either
-  and reads unmarked, with its other reads without the lock (#4037)
+  and reads unmarked, with its other reads without the lock (#4037); and `memory_audit:manifest_skill_files`, which
+  reads the deployed manifest without the lock
 - **No guard:** Whether a reader can run before its writer finishes depends on the processes' timing, which reading
   the code cannot settle. The canary's own case is held by
   `tests/tools/test_runtime_canary.py::test_an_empty_pid_file_is_a_named_wait_rather_than_a_parse_error`, the
-  deployer's manifest read by `tests/deployer/test_state_files.py::ReplacedManifestTests`, and review holds the rest.
+  deployer's manifest read by `tests/deployer/test_state_files.py::ReplacedManifestTests`, curate-agent-memory's by
+  `skills/curate-agent-memory/scripts/test_memory_audit.py::ReplacedManifestTests`, and review holds the rest.
 - **Search for:** `.write_text(` or `open(` with `"w"` on a pid, lock, status, or record file another process polls;
   a reader that loops until `.exists()` and then reads at once; a replace tried once, such as `temporary.replace(`
   outside `atomic_file`'s waits; a check of whether a file another process replaces is there, made without
