@@ -2255,6 +2255,21 @@ class JudgementTest(FixtureTestCase):
         )
         self.assertEqual([], gh.writes())
 
+    def test_a_spent_rerun_whose_branch_a_line_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill treats a spent rerun it reads as the change's as a defect, messaging the session holding the branch.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        gh = StubGh(
+            [pull(20, state="FAILURE", branch=hidden)],
+            runs={RUN: run_view([job("Windows shard 2/4", "failure")], attempt=2)},
+            logs={1: failed_log(TERMINATED_BLOCK)},
+        )
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        spent = self.line(lines, "RERUN_SPENT #20 ")
+        self.assertEqual(f'RERUN_SPENT #20 run {RUN} attempt 2 termination leg "Windows shard 2/4"', spent)
+        self.assertEqual("UNPRINTABLE_BRANCH #20 fix/zero" + chr(92) + "u200dwidth", lines[lines.index(spent) + 1])
+        self.assertEqual([], gh.writes())
+
     def test_a_validation_check_naming_no_run_ends_the_tick_and_a_red_check_without_one_is_a_defect(self) -> None:
         # Its run cannot be ordered against the head's other runs, so the listing is malformed: read as run 0, it hid a
         # newer run and fed the update gate.

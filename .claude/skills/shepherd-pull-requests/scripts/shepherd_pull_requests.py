@@ -108,10 +108,10 @@ Every line is one fact:
                                        a failure for the session that owns the pull request: the leg and the first
                                        failing check
     UNPRINTABLE_BRANCH #<number> <branch>
-                                       after an OUT_OF_STEP, CONFLICT, DEFECT, or REVIEWED line, once: the pull
-                                       request's branch holds a character a line shows only as a space or an escape,
-                                       or whitespace a line collapses or drops, so the <branch> printed names another
-                                       branch or none
+                                       after an OUT_OF_STEP, CONFLICT, DEFECT, RERUN_SPENT, or REVIEWED line, once: the
+                                       pull request's branch holds a character a line shows only as a space or an
+                                       escape, or whitespace a line collapses or drops, so the <branch> printed names
+                                       another branch or none
     PR_FAILED #<number> <step> <reason>
                                        a step for one pull request that failed: arm, disarm, judge, update, or rerun
     REVIEWED, REVIEW_DUE, REVIEW_ARGUMENTS, REVIEW_UNREAD
@@ -865,6 +865,7 @@ def judge_red(client: GitHubClient, repository: str, pull: Pull, outcome: Outcom
             f"RERUN_SPENT #{pull.number} run {judgement.run} attempt {judgement.attempt} {judgement.reason} "
             f'leg "{judgement.leg}"'
         )
+        name_unprintable_branch(pull, outcome)
         outcome.flagged = True
     elif judgement.kind == "rerun":
         rerun(client, repository, pull, judgement, outcome, dry_run)
