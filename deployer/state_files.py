@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import atomic_file
 import file_presence
 import json_reader
 
@@ -50,10 +51,12 @@ def holds_lone_surrogate(text: str) -> bool:
     return True
 
 
-def is_present(path: Path, what: str, step: str, *more: str, of_source: bool = False) -> bool:
+def is_present(path: Path, what: str, step: str, *more: str, of_source: bool = False, replaced: bool = False) -> bool:
     """Whether a file is at path: False when nothing is, and a refusal naming it when something else is. With
     `of_source`, the path is a file of the source tree, so the refusal is a SourceRefusal, which --at ends with a step
-    naming the commit it exported.
+    naming the commit it exported. With `replaced`, the file is one another process may be replacing as this reads it,
+    so nothing there is asked again after atomic_file's short waits where a replace may hide the name for a moment
+    (`atomic_file.present_when_replaced`, on Windows alone), and is nothing only once the waits are spent.
 
     A directory or any other thing that is not a regular file is refused here, before anything is planned, so it is
     never read as absent; and so is a path whose stat fails with anything but "not found", such as one this user may
@@ -62,7 +65,7 @@ def is_present(path: Path, what: str, step: str, *more: str, of_source: bool = F
     refusal ends with the step to take and the lines after it.
     """
     try:
-        return file_presence.is_present(path)
+        return atomic_file.present_when_replaced(path) if replaced else file_presence.is_present(path)
     except file_presence.NotAFile:
         problem = f"ERROR: {what} at {platform_support.normalize(path)} is not a file."
         if of_source:

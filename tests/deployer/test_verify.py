@@ -30,6 +30,7 @@ from harness import (
     Result,
     forward,
     make_directory_link,
+    meeting_a_replace,
     remove_directory_link,
 )
 from test_job_tree import ended
@@ -1707,6 +1708,18 @@ class VerifyCommandTests(DeployerTestCase):
         result = self.verify()
         self.assertEqual(1, result.code, result.output)
         self.assertEqual(["other-alpha"], self.groups(result.output, "CODEX CLI")["NOT FOUND"])
+
+    def test_adapters_are_read_from_a_manifest_another_deployment_is_replacing(self) -> None:
+        # verify takes no lock, so on Windows its read may meet a deployment's replace: the open refused, or the name
+        # hidden, for a moment. It waits that out and checks every adapter, never reporting none deployed.
+        for hidden, refused in ((1, 0), (0, 2)):
+            with self.subTest(hidden=hidden, refused=refused):
+                self.answer()
+                with meeting_a_replace(self.manifest_file, hidden=hidden, refused=refused) as events:
+                    result = self.verify()
+                self.assertEqual(0, result.code, result.output)
+                self.assertIn("Verified: Codex CLI and Copilot CLI find every adapter.", result.output)
+                self.assertEqual(["absent"] * hidden + ["present"] + ["refused"] * refused + ["read"], events)
 
     def test_without_deployed_adapters_nothing_is_listed(self) -> None:
         self.manifest_file.unlink()

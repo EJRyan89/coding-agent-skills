@@ -33,7 +33,15 @@ import review_documents
 import review_hosts
 import review_runtime
 import run_dotnet_format
-from harness import DEPLOY_COMMAND, REPOSITORY_ROOT, SOURCE_ID, DeployerTestCase, Result, forward
+from harness import (
+    DEPLOY_COMMAND,
+    REPOSITORY_ROOT,
+    SOURCE_ID,
+    DeployerTestCase,
+    Result,
+    forward,
+    meeting_a_replace,
+)
 from pdf_tool import MINIMUMS, PdfIdentity, PdfToolRefused, parse_banner
 
 from deployer import platform_support, tools
@@ -1011,6 +1019,18 @@ class CheckCommandTests(DeployerTestCase):
             ],
             machine.git_calls,
         )
+
+    def test_the_deployed_commit_is_read_from_a_manifest_another_deployment_is_replacing(self) -> None:
+        # check takes no lock, so on Windows its read may meet a deployment's replace: the open refused, or the name
+        # hidden, for a moment. It waits that out and reads the manifest, never taking it for none.
+        self.record_commit()
+        for hidden, refused in ((1, 0), (0, 2)):
+            with self.subTest(hidden=hidden, refused=refused):
+                with meeting_a_replace(self.manifest_file, hidden=hidden, refused=refused) as events:
+                    result = self.check(Machine())
+                self.assertEqual(0, result.code, result.output)
+                self.assertEqual(f"Deployed commit: {COMMIT}", self.deployed_line(result.output))
+                self.assertEqual(["absent"] * hidden + ["present"] + ["refused"] * refused + ["read"], events)
 
     def test_the_deployed_commit_is_the_full_hash_when_the_checkout_holds_no_such_commit_or_git_is_missing(
         self,
