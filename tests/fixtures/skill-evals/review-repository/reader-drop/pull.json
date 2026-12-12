@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "repository": "example/import-audit",
+  "number": 23,
+  "title": "feat(audit-ai-config): read an import on an indented line",
+  "base_ref": "main",
+  "head_ref": "indented-imports",
+  "threads": [],
+  "body": "`read_claude_imports` now strips a line's leading whitespace before it matches an import, so an import on an indented line, such as one under a heading's paragraph, is read as Claude Code reads it. The README now says the audit flags a missing import.\n\n## Upgrade note\n\nNone.\n\n## Validation\n\nRan the audit over this repository's CLAUDE.md before and after; it lists the same imports, and an indented one is now listed too.\n",
+  "manifest_path": ".claude/skills/review-repository/references/specialists.json"
+}

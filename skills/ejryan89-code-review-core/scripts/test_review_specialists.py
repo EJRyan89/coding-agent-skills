@@ -22,6 +22,7 @@ import job_tree
 import review_languages as rl
 import review_runtime
 import review_specialists as rs
+import snapshot_manifest
 from review_records import CarriedFinding, Comment, validate_adapter_result
 from review_runtime import (
     GENERIC_SPECIALIST,
@@ -314,22 +315,36 @@ class ManifestTests(unittest.TestCase):
         ):
             validate_adapter_manifest(sharing("yes"))
 
-    def test_reads_source_is_a_boolean_kept_only_when_true(self) -> None:
+    def test_reads_source_is_true_or_files_kept_only_when_set(self) -> None:
         def reading(value: object) -> dict[str, Any]:
             given = manifest()
             given["specialists"][2]["reads_source"] = value
             return given
 
         self.assertIs(True, validate_adapter_manifest(reading(True))["specialists"][2]["reads_source"])
+        self.assertEqual("files", validate_adapter_manifest(reading("files"))["specialists"][2]["reads_source"])
         for value in (False, None):
             with self.subTest(value=value):
                 self.assertNotIn("reads_source", validate_adapter_manifest(reading(value))["specialists"][2])
         self.assertNotIn("reads_source", validate_adapter_manifest(manifest())["specialists"][2], "absent is false")
-        with self.assertRaisesRegex(
-            RuntimeContractError,
-            re.escape("specialists-manifest.specialists[2].reads_source must be a boolean or null, found integer 1"),
+        # A hold this release does not know is refused, never taken for a weaker one.
+        for unknown, found in (
+            (1, "integer 1"),
+            ("FILES", 'string "FILES"'),
+            ("yes", 'string "yes"'),
+            ([True], "an array"),
         ):
-            validate_adapter_manifest(reading(1))
+            with (
+                self.subTest(value=unknown),
+                self.assertRaisesRegex(
+                    RuntimeContractError,
+                    re.escape(
+                        'specialists-manifest.specialists[2].reads_source must be one of true, false, "files" or '
+                        f"null, found {found}"
+                    ),
+                ),
+            ):
+                validate_adapter_manifest(reading(unknown))
 
     def test_size_effort_is_kept_only_when_given_and_a_malformed_one_is_refused(self) -> None:
         # A size effort names the effort to use above a threshold on added lines, on the longest new file, or
@@ -1978,6 +1993,7 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         unheld = prompt()
         self.assertNotIn("Where the reviewer guard counts your reads", unheld)
         self.assertEqual(unheld, prompt(reads_source=False), "an undeclared role's prompt is unchanged")
+        self.assertEqual("", rs.reads_rule(role, ()), "a role not held is given no rule at all")
         self.assertNotIn(
             "Where the reviewer guard counts your reads",
             prompt(reads_source=True, dispositions_only=True),
@@ -1991,6 +2007,52 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         for recorded in (False, "true", 1, None):
             with self.subTest(source_read_exempt=recorded):
                 self.assertIn(rule, prompt(reads_source=True, source_read_exempt=recorded))
+
+    def test_a_role_held_to_each_file_is_told_each_file_where_the_snapshot_holds_it(self) -> None:
+        # Literal: the rule a role held to reading each file it reviews is given, words joined by single spaces.
+        rule = (
+            "- Your instructions read in full, under SOURCE_ROOT, each changed file in your scope, so read there each "
+            'of these, at the path SOURCE_ROOT holds it, each path a JSON string: "app/service.py" '
+            '"source-snapshot-text/dot-claude/tools/helper.py" Never state what changed code does from DIFF_FILE\'s '
+            "hunks alone. Where the reviewer guard counts your reads, a result from a review that did not read each "
+            "of these files under SOURCE_ROOT is refused, and the role is run again once before its review fails."
+        )
+        role = {
+            "id": "python-review",
+            "profile": "review/python.md",
+            "files": ["app/service.py", ".claude/tools/helper.py"],
+            "dispositions_only": False,
+            "result_file": "C:/work/result.json",
+            "reads_source": "files",
+        }
+        request = {
+            "repository": "example/one",
+            "mode": "initial",
+            "pull_request": {},
+            "source_snapshot": {"root": "C:/source"},
+            "coverage": {"unavailable_sources": []},
+        }
+        reads = ["app/service.py", "source-snapshot-text/dot-claude/tools/helper.py"]
+
+        def prompt(source_reads: Sequence[str], **settings: Any) -> str:
+            rendered = rs.render_prompt(
+                {**role, **settings},
+                request=request,
+                work=Path("C:/work"),
+                trusted_root=None,
+                prior=[],
+                source_reads=source_reads,
+            )
+            return " ".join(rendered.split())
+
+        self.assertIn(rule, prompt(reads))
+        self.assertNotIn("read no file under SOURCE_ROOT", prompt(reads))
+        # With none of its files in the snapshot, check holds it to reading any file, so it is told that rule.
+        self.assertIn("a result from a review that read no file under SOURCE_ROOT is refused", prompt([]))
+        self.assertNotIn("each of these files", prompt([]))
+        # Only a role held to reading each file is told the files; a true hold keeps its own rule whatever is given.
+        self.assertNotIn("each of these files", prompt(reads, reads_source=True))
+        self.assertNotIn("Where the reviewer guard counts your reads", prompt(reads, dispositions_only=True))
 
     def test_prepare_exempts_a_role_only_in_an_incremental_pass_that_shows_it_no_file_never_reviewed(self) -> None:
         role = {"id": "python-review", "files": ["app/service.py", "app/models.py"]}
@@ -2011,6 +2073,9 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         for scope, unseen, exempt in cases:
             with self.subTest(scope=scope, unseen=unseen):
                 self.assertEqual(exempt, rs.source_read_exempt(role, scope, unseen))
+                self.assertEqual(exempt, rs.source_read_exempt({**role, "reads_source": True}, scope, unseen))
+                # A role held to reading each file it reviews is read again whatever the pass.
+                self.assertFalse(rs.source_read_exempt({**role, "reads_source": "files"}, scope, unseen))
 
     def test_a_role_is_held_unless_prepare_recorded_it_exempt(self) -> None:
         role = {"id": "python-review", "reads_source": True, "dispositions_only": False}
@@ -2019,7 +2084,9 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         for recorded in (False, "true", 1, None, [True]):
             with self.subTest(source_read_exempt=recorded):
                 self.assertTrue(rs.holds_source_read({**role, "source_read_exempt": recorded}), "only true exempts")
+        self.assertTrue(rs.holds_source_read({**role, "reads_source": "files"}))
         for unheld in (
+            {**role, "reads_source": "files", "dispositions_only": True},
             {**role, "reads_source": False},
             {**role, "dispositions_only": True},
             {**role, "reads_source": None},
@@ -2027,6 +2094,53 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         ):
             with self.subTest(role=unheld):
                 self.assertFalse(rs.holds_source_read(unheld))
+
+
+class HeldSourcesTests(unittest.TestCase):
+    """Where a snapshot holds the files a role held to reading each file it reviews must read."""
+
+    def test_each_file_is_named_where_the_snapshot_holds_it_and_one_it_cannot_hold_is_left_out(self) -> None:
+        metadata = {
+            "source_hashes": {"app/service.py": "a" * 64, "source-snapshot-text/dot-claude/tools/helper.py": "b" * 64},
+            "excluded_paths": {"app/big.py": "size", "app/excluded.py": "configured"},
+            "fetchable": {"app/lazy.py": "c" * 40},
+            "held": {".claude/tools/helper.py": "source-snapshot-text/dot-claude/tools/helper.py"},
+        }
+        files = [
+            ".claude/tools/helper.py",  # a code file kept in an agent folder, at its held path
+            "app/service.py",
+            "app/lazy.py",  # a lazy snapshot can fetch it, so a reviewer can read it
+            "app/big.py",  # left out for its size
+            "app/excluded.py",  # left out by snapshot_exclude
+            "app/deleted.py",  # deleted at head
+        ]
+        self.assertEqual(
+            ["source-snapshot-text/dot-claude/tools/helper.py", "app/service.py", "app/lazy.py"],
+            snapshot_manifest.held_sources(metadata, files),
+        )
+        self.assertEqual([], snapshot_manifest.held_sources({**metadata, "held": {}}, [".claude/tools/helper.py"]))
+        bare = {key: value for key, value in metadata.items() if key not in {"held", "fetchable"}}
+        self.assertEqual(["app/service.py"], snapshot_manifest.held_sources(bare, ["app/service.py", "app/lazy.py"]))
+        with self.assertRaisesRegex(RuntimeContractError, re.escape("source-snapshot.json.held must be")):
+            snapshot_manifest.held_sources({**metadata, "held": ["app/service.py"]}, files)
+
+    def test_a_document_held_as_extracted_text_is_named_where_the_snapshot_holds_its_text(self) -> None:
+        # A PDF's text is held beside it in the held-text folder; a format held in place keeps its own path.
+        metadata = {
+            "source_hashes": {"source-snapshot-text/docs/spec.pdf.txt": "a" * 64, "docs/design.docx": "b" * 64},
+            "excluded_paths": {},
+            "extracted": {"docs/spec.pdf": "pdf", "docs/design.docx": "docx"},
+        }
+        self.assertEqual(
+            ["source-snapshot-text/docs/spec.pdf.txt", "docs/design.docx"],
+            snapshot_manifest.held_sources(metadata, ["docs/spec.pdf", "docs/design.docx"]),
+        )
+        with self.assertRaisesRegex(RuntimeContractError, re.escape("source-snapshot.json.extracted must be")):
+            snapshot_manifest.held_sources({**metadata, "extracted": ["docs/spec.pdf"]}, ["docs/spec.pdf"])
+        with self.assertRaisesRegex(
+            RuntimeContractError, re.escape("source-snapshot.json.extracted.docs/spec.pdf must be a non-empty string")
+        ):
+            snapshot_manifest.held_sources({**metadata, "extracted": {"docs/spec.pdf": 7}}, ["docs/spec.pdf"])
 
 
 class AnalyzerRuleTests(unittest.TestCase):
