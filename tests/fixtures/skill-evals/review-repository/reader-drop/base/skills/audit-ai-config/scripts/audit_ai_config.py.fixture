@@ -7,21 +7,34 @@ item's marker, such as `- @notes.md`. Each path is returned once per line that n
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 FENCE = re.compile(r"^(```|~~~)")
-IMPORT = re.compile(r"^(?:[-*+] +)?@(\S+)")
+IMPORT = re.compile(r"@(\S+)")
+LIST_MARKER = re.compile(r"[-*+] +")
 
 
-def read_claude_imports(text: str) -> list[str]:
-    paths: list[str] = []
+def _content(line: str) -> str:
+    """The text of a line that Claude Code reads an import from."""
+    marker = LIST_MARKER.match(line)
+    return line[marker.end() :] if marker else line
+
+
+def _unfenced_lines(text: str) -> Iterator[str]:
+    """Each line of the text outside a fenced code block, the fences themselves left out."""
     fenced = False
     for line in text.splitlines():
         if FENCE.match(line):
             fenced = not fenced
-            continue
-        if fenced:
-            continue
-        match = IMPORT.match(line)
+        elif not fenced:
+            yield line
+
+
+def read_claude_imports(text: str) -> list[str]:
+    """The path of each import in `text`, in order."""
+    paths: list[str] = []
+    for line in _unfenced_lines(text):
+        match = IMPORT.match(_content(line))
         if match:
             paths.append(match.group(1))
     return paths

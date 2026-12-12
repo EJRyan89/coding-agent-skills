@@ -71,7 +71,7 @@ Input contract (this replaces any instruction above about how to obtain the diff
   SOURCE_ROOT is refused, and the role is run again once before its review fails.
 - PULL_REQUEST_BODY_FILE holds the pull request's description as its author wrote it, which
   says what the author intends, not what the code does. Read it only when your instructions
-  judge the change against what its description states. The file holds all 454 characters of it.
+  judge the change against what its description states. The file holds all 423 characters of it.
 - Make independent reads and searches in the same turn, not one per turn: start by reading
   your instructions, the documents they name, and DIFF_FILE together.
 - SOURCE_ROOT, DIFF_FILE, OTHER_CHANGES_FILE, PULL_REQUEST_BODY_FILE, GITHUB_COMMENTS_FILE, and

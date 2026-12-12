@@ -10,8 +10,14 @@ import re
 from collections.abc import Iterator
 
 FENCE = re.compile(r"^(```|~~~)")
-# match() anchors at the start of the line, so the pattern needs no caret.
 IMPORT = re.compile(r"@(\S+)")
+LIST_MARKER = re.compile(r"[-*+] +")
+
+
+def _content(line: str) -> str:
+    """The text of a line that Claude Code reads an import from."""
+    marker = LIST_MARKER.match(line)
+    return line[marker.end() :] if marker else line
 
 
 def _unfenced_lines(text: str) -> Iterator[str]:
@@ -25,4 +31,10 @@ def _unfenced_lines(text: str) -> Iterator[str]:
 
 
 def read_claude_imports(text: str) -> list[str]:
-    return [match.group(1) for line in _unfenced_lines(text) if (match := IMPORT.match(line))]
+    """The path of each import in `text`, in order."""
+    paths: list[str] = []
+    for line in _unfenced_lines(text):
+        match = IMPORT.match(line.lstrip())
+        if match:
+            paths.append(match.group(1))
+    return paths
