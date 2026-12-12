@@ -36,6 +36,7 @@ import search_boundary
 import whole_number
 from checkout_fixture import FOREIGN, make_foreign, own_checkout
 from git_client import GitClient, GitError
+from test_job_tree import SignalledTree
 
 from deployer import discovery, platform_support
 from deployer import source as deploy_source
@@ -352,8 +353,9 @@ def stub_program(directory: Path, name: str) -> Path:
 
 def launcher(directory: Path) -> tuple[list[str], Path]:
     """A runtime that starts a child and waits for it, as a launcher script starts the runtime proper, and the file
-    the child writes its process ID to before it sleeps for a minute, outliving any limit a case sets. The child writes
-    the ID beside the file and renames it into place, so the file never exists without the whole ID."""
+    the child writes its process ID to before it sleeps far past any limit a case sets. The child writes the ID beside
+    the file and renames it into place, so the file never exists without the whole ID, and creates `OUTLIVED` in the
+    same folder only once its sleep ends, so a run that waited for it shows."""
     started = directory / "child.pid"
     child = directory / "child.py"
     child.write_text(
@@ -361,7 +363,8 @@ def launcher(directory: Path) -> tuple[list[str], Path]:
         f"pending = pathlib.Path({str(started) + '.pending'!r})\n"
         "pending.write_text(str(os.getpid()))\n"
         f"os.replace(pending, {str(started)!r})\n"
-        "time.sleep(60)\n",
+        "time.sleep(600)\n"
+        f"pathlib.Path({str(directory / OUTLIVED)!r}).touch()\n",
         encoding="utf-8",
     )
     program = directory / "launcher.py"
@@ -371,6 +374,8 @@ def launcher(directory: Path) -> tuple[list[str], Path]:
     return [sys.executable, "-B", str(program)], started
 
 
+# What the launcher's child creates once its sleep ends, which a run that ended it never lets it reach.
+OUTLIVED = "outlived"
 # How long a case waits for the launcher's child to write its process ID.
 PID_WAIT_SECONDS = 30.0
 
@@ -687,11 +692,16 @@ class RunProcessTests(unittest.TestCase):
         self.root = Path(self._temporary.name).resolve()
 
     def test_a_runtime_started_through_a_launcher_ends_at_the_limit_with_everything_it_started(self) -> None:
+        # The limit starts once the launcher's child is running, so start-up never spends it, and the first wait on
+        # the run is the one the limit ran out; a run that then waited for the child's output lets the child create
+        # OUTLIVED.
         command, started = launcher(self.root)
-        began = time.monotonic()
-        completed = RUN_PROCESS(command, self.root, dict(os.environ), 5)
-        self.assertLess(time.monotonic() - began, 30, "the run waited for the child the launcher started")
+        tree = SignalledTree(started)
+        with mock.patch.object(platform_support, "process_tree", return_value=tree):
+            completed = RUN_PROCESS(command, self.root, dict(os.environ), 5)
         self.assertTrue(completed.timed_out, completed)
+        tree.assert_ran_out(self, 5)
+        self.assertFalse((self.root / OUTLIVED).exists(), "the run waited for the child the launcher started")
         self.assertTrue(started.is_file(), "the launcher's child never started within the limit")
         self.assertFalse(running(started), "the child the launcher started outlived the run")
 
@@ -723,10 +733,16 @@ class RunProcessTests(unittest.TestCase):
         # The file a child has created and not yet written, which a non-atomic write leaves for a moment.
         started = self.root / "child.pid"
         started.write_text("", encoding="utf-8")
-        began = time.monotonic()
         with self.assertRaisesRegex(AssertionError, r"^the launcher's child wrote no process ID to .+ within 0\.2s$"):
             child_pid(started, 0.2)
-        self.assertGreaterEqual(time.monotonic() - began, 0.2, "the read did not wait for the ID")
+
+        def written(_seconds: float) -> None:
+            started.write_text("4321", encoding="utf-8")
+
+        # The ID written while the read waits is the one it returns, so an empty file was waited on, never parsed.
+        # The wait is the default, never a short one that a loaded runner could run out: sleeping writes the ID.
+        with mock.patch.object(time, "sleep", side_effect=written):
+            self.assertEqual(4321, child_pid(started))
 
     def test_a_program_that_cannot_start_is_a_run_that_says_why(self) -> None:
         missing = self.root / "bin" / "copilot.exe"

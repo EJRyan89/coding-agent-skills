@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import types
 import unittest
 from collections.abc import Callable, Mapping, Sequence
@@ -3604,10 +3603,13 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         )
 
     def test_a_condition_script_that_never_exits_is_killed_without_writing_a_plan(self) -> None:
-        signal = self.root / "condition-started"
+        signal, outlived = self.root / "condition-started", self.root / "child-outlived"
+        # The program sleeps far past the limit and only then creates `outlived`, so a call that waited for it, as one
+        # reading a pipe it holds to its end would, returns only once the file is there.
+        sleeper = f"import time; time.sleep(600); open({str(outlived)!r}, 'w').close()"
         self.use_condition(
             "import json, os, subprocess, sys, threading\n"
-            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+            f"child = subprocess.Popen([sys.executable, '-c', {sleeper!r}])\n"
             "print(json.dumps({'argv': sys.argv, 'cwd': os.getcwd(), 'child': child.pid}), flush=True)\n"
             f"open({str(signal)!r}, 'w').close()\n"
             "threading.Event().wait()\n",
@@ -3624,7 +3626,6 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
                 processes.append(process)
             return process
 
-        began = time.monotonic()
         with (
             mock.patch.object(rs, "CONDITION_TIMEOUT_SECONDS", SHORT_LIMIT_SECONDS),
             mock.patch.object(rs, "process_tree", return_value=tree),
@@ -3632,9 +3633,8 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             self.assertRaises(rs.SpecialistError) as raised,
         ):
             self.plan()
-        refused = time.monotonic()
-        self.assertLess(refused - began, 60, "no wait on the program, which holds no pipe to wait on")
-        tree.assert_refused_at_the_limit(self, refused)
+        self.assertFalse(outlived.exists(), "no wait on the program, which holds no pipe to wait on")
+        tree.assert_ran_out(self, SHORT_LIMIT_SECONDS)
         self.assertEqual("Condition script timed out: tools/window.py", str(raised.exception))
         expired = raised.exception.__cause__
         if not isinstance(expired, subprocess.TimeoutExpired):

@@ -57,6 +57,7 @@ from review_documents import document_format, extract, locations, split_label
 from review_github import GitHubClient
 from review_records import ReviewRecord, build_record, validate_record
 from review_runtime import validate_adapter_manifest
+from test_job_tree import SignalledTree
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from test_review_documents import StubPdftotext
 
@@ -4498,20 +4499,34 @@ class EvaluateTests(unittest.TestCase):
 
     def test_a_session_ends_at_its_limit_with_everything_it_started(self) -> None:
         # Claude Code started through a launcher, as npm's claude.cmd starts node, whose child holds its output.
-        started = self.root / "child.pid"
+        # The child creates `outlived` only once it has slept far past the limit, so a session that waited for it shows.
+        started, outlived = self.root / "child.pid", self.root / "outlived"
         child = self.root / "child.py"
+        # The child writes its ID beside the file and renames it into place, so the file never exists without it.
         child.write_text(
-            f"import os, pathlib, time\npathlib.Path({str(started)!r}).write_text(str(os.getpid()))\ntime.sleep(60)\n",
+            "import os, pathlib, time\n"
+            f"pending = pathlib.Path({str(started) + '.pending'!r})\n"
+            "pending.write_text(str(os.getpid()))\n"
+            f"os.replace(pending, {str(started)!r})\n"
+            "time.sleep(600)\n"
+            f"pathlib.Path({str(outlived)!r}).touch()\n",
             encoding="utf-8",
         )
         launcher = self.root / "launcher.py"
         launcher.write_text(
             f"import subprocess, sys\nsubprocess.run([sys.executable, {str(child)!r}])\n", encoding="utf-8"
         )
-        began = time.monotonic()
-        completed = skill_evals.Seams().runner([sys.executable, "-B", str(launcher)], self.root, dict(os.environ), 5)
-        self.assertLess(time.monotonic() - began, 30, "the session's limit waited for the child it started")
+        # The limit starts once the child is running, so start-up never spends it, and the first wait on the session
+        # is the one the limit ran out; a session that then waited for the child's output lets the child create
+        # `outlived`.
+        tree = SignalledTree(started)
+        with mock.patch.object(platform_support, "process_tree", return_value=tree):
+            completed = skill_evals.Seams().runner(
+                [sys.executable, "-B", str(launcher)], self.root, dict(os.environ), 5
+            )
         self.assertTrue(completed.timed_out, completed)
+        tree.assert_ran_out(self, 5)
+        self.assertFalse(outlived.exists(), "the session's limit waited for the child it started")
         self.assertTrue(started.is_file(), "the launcher's child never started within the limit")
         pid = int(started.read_text(encoding="utf-8"))
         self.assertFalse(platform_support.process_status(pid).alive, "the session's child outlived its limit")

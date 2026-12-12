@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import copy
 import errno
 import itertools
@@ -1091,32 +1090,39 @@ def commit(number: int) -> str:
     return f"{number:040x}"
 
 
+# How long a comparison is held for four to run at once before every call goes on: a hang guard for a detector that
+# never runs four, never what a passing run waits for.
+CONCURRENCY_BACKSTOP_SECONDS = 60.0
+
+
 class GitHubRunner:
     """Answers the change detector's gh api calls: every commit's comparison lists a.py at its own blob, so each
-    comparison decides without a tree. Each call waits until four are running at once, the endpoints in
-    `rate_limited` fail once with a rate limit first, and those in `failing` always fail with their error output."""
+    comparison decides without a tree. Each call is held until four have run at once, so the detector's parallelism
+    rather than how soon its threads start decides `peak`, the endpoints in `rate_limited` fail once with a rate limit
+    first, and those in `failing` always fail with their error output."""
 
     def __init__(self, rate_limited: set[str] | None = None, failing: dict[str, str] | None = None) -> None:
-        self.barrier = threading.Barrier(4, timeout=10)
-        self.lock = threading.Lock()
+        self.condition = threading.Condition()
         self.calls: list[str] = []
         self.running = 0
         self.peak = 0
+        self.held_out = False  # the backstop ended a hold, so no later call is held
         self.rate_limited = set(rate_limited or ())
         self.failing = failing or {}
 
     def __call__(self, arguments: Sequence[str]) -> CommandResult:
         endpoint = arguments[-1]
-        with self.lock:
+        with self.condition:
             self.calls.append(endpoint)
             self.running += 1
             self.peak = max(self.peak, self.running)
             limited = endpoint in self.rate_limited
             self.rate_limited.discard(endpoint)
+            self.condition.notify_all()
+            if not self.condition.wait_for(lambda: self.peak >= 4 or self.held_out, CONCURRENCY_BACKSTOP_SECONDS):
+                self.held_out = True
+                self.condition.notify_all()
         try:
-            # The last calls of a round are fewer than four; they go on once the barrier gives up on the rest.
-            with contextlib.suppress(threading.BrokenBarrierError):
-                self.barrier.wait(timeout=0.5)
             if limited:
                 return CommandResult(1, "", "HTTP 429: API rate limit exceeded")
             if endpoint in self.failing:
@@ -1124,7 +1130,7 @@ class GitHubRunner:
             files = [{"filename": "a.py", "status": "modified", "sha": endpoint.rsplit("...", 1)[1]}]
             return CommandResult(0, json.dumps({"status": "ahead", "files": files}), "")
         finally:
-            with self.lock:
+            with self.condition:
                 self.running -= 1
 
 

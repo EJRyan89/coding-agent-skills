@@ -201,12 +201,16 @@ else:
 class SignalledTree(NativeTree):
     """Holds the command as this platform's tree does, and lets its time limit start only once the command has
     created `signal`, so how long start-up takes never decides whether the command ran or whether the limit is what
-    refused it. `released` is when the clock started. Every suite that times a command under a process tree uses it."""
+    refused it. `released` is when the clock started. Every suite that times a command under a process tree uses it.
+
+    While held, each wait on the command is recorded in `waits`, as the limit it was given and whether it ran out, so a
+    test shows that a limit refused the command by the wait that ran it out, never by how long the call took."""
 
     def __init__(self, signal: Path, *, hidden_window: bool = False) -> None:
         super().__init__(hidden_window=hidden_window)
         self.signal = signal
         self.released: float | None = None
+        self.waits: list[tuple[float | None, bool]] = []
 
     @contextmanager
     @override
@@ -216,7 +220,26 @@ class SignalledTree(NativeTree):
             while not self.signal.exists() and process.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
             self.released = time.monotonic()
-            yield
+            wait = process.wait
+
+            def recorded(timeout: float | None = None) -> Any:
+                try:
+                    status = wait(timeout)
+                except subprocess.TimeoutExpired:
+                    self.waits.append((timeout, True))
+                    raise
+                self.waits.append((timeout, False))
+                return status
+
+            with mock.patch.object(process, "wait", side_effect=recorded):
+                yield
+
+    def assert_ran_out(self, test: unittest.TestCase, limit: float) -> None:
+        """That the first wait on the command was given `limit` and ran it out: the command was refused by that limit,
+        started only once the command was running, and by no other wait."""
+        if self.released is None:
+            test.fail("the command ran outside its process tree")
+        test.assertEqual((limit, True), self.waits[0] if self.waits else None, "refused by its limit")
 
     def assert_refused_at_the_limit(self, test: unittest.TestCase, refused: float) -> None:
         """That `refused`, a monotonic time, came no sooner than SHORT_LIMIT_SECONDS after the signal, and within
@@ -333,11 +356,11 @@ if sys.platform == "win32":
 
         def test_a_command_killed_at_its_time_limit_ends_every_program_it_started(self) -> None:
             command = [sys.executable, "-c", LAUNCHER_PROGRAM, str(self.held), "hang"]
-            started = time.monotonic()
+            tree = SignalledTree(self.ready)
             with self.assertRaises(subprocess.TimeoutExpired):
-                run_bounded(command, 0.5, tree=SignalledTree(self.ready))
+                run_bounded(command, 0.5, tree=tree)
+            tree.assert_ran_out(self, 0.5)
             self.assert_released()
-            self.assertLess(time.monotonic() - started, STARTUP_SECONDS + RELEASE_SECONDS)
 
         def test_a_running_command_that_cannot_join_is_killed_and_refused(self) -> None:
             process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
