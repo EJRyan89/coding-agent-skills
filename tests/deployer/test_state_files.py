@@ -489,10 +489,16 @@ class ReplacedManifestTests(DeployerTestCase):
         with meeting_a_replace(self.manifest_file, hidden=1) as events:
             self.assert_recorded(self.load(replaced=True))
         self.assertEqual(["absent", "present", "read"], events)
-        # A deployment reads it under the lock, which no other deployment's replace meets: nothing there is none.
-        with meeting_a_replace(self.manifest_file, hidden=1) as events:
-            self.assertIsNone(self.load(replaced=False).source(SOURCE_ID))
-        self.assertEqual(["absent"], events)
+        # A deployment reads it under the lock, which no other deployment's replace meets: nothing there is none. So
+        # does a caller that leaves `replaced` out, as a deployment and the dry run do.
+        reads = {
+            "replaced=False": lambda: self.load(replaced=False),
+            "by default": lambda: manifest.load(self.manifest_file),
+        }
+        for name, read in reads.items():
+            with self.subTest(name), meeting_a_replace(self.manifest_file, hidden=1) as events:
+                self.assertIsNone(read().source(SOURCE_ID))
+            self.assertEqual(["absent"], events)
 
     def test_a_name_missing_where_no_replace_hides_it_is_none_at_once(self) -> None:
         # macOS and Linux: a rename never hides the name it replaces, so nothing there is none without a wait.
