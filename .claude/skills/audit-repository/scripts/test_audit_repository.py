@@ -2177,6 +2177,18 @@ class TwinTests(Fixture):
         self.assertEqual((0, expected[:29]), (code, lines[:29]))
         self.assertIn(f'- `"tools/other reader.py:1"`: `{json.dumps(self.CONSTRUCT)}`', self.briefs(lines)["twins"])
 
+    def test_a_binary_file_holding_a_construct_line_is_no_hit(self) -> None:
+        # git grep is told to pass over binary files, so one that holds a construct line prints no "Binary file ...
+        # matches" line, which the sweep could not read as a hit.
+        (self.root / "tools" / "blob.bin").write_bytes(self.CONSTRUCT.encode("utf-8") + b"\n\0\1\2\n")
+        self.commit("chore: add a binary file")
+        code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(
+            [f"HITS {self.first_fix} 1", f"HITS {self.second_fix} 0"], [x for x in lines if x.startswith("HITS ")]
+        )
+        self.assertIn(f'- `"tools/other reader.py:1"`: `{json.dumps(self.CONSTRUCT)}`', self.briefs(lines)["twins"])
+
     def test_since_a_ref_reads_its_fixes_and_none_is_no_failure(self) -> None:
         code, lines = self.run_main("twins", "--since", self.second_fix)
         self.assertEqual(0, code)
