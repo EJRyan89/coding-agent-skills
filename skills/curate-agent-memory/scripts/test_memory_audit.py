@@ -36,6 +36,7 @@ from file_presence import NotAFile
 from flat_text import flat_text
 from git_client import MISSING_GIT, GitClient, GitError, GitResult
 from prose_paths import PATH_CHARACTER
+from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_path_containment import resolving_as_python_312
 from tree_reader import TreeReader
 
@@ -4020,6 +4021,8 @@ class SkillSourceTests(unittest.TestCase):
         self.checkout = self.root / "source checkout"
         self.skills_root = self.root / "running skills"
         self.source_file = write(self.checkout / "skills" / "demo" / "SKILL.md", "---\nname: demo\n---\n")
+        # Many tests here have no manifest, which Windows waits out as a name a replace may hide: no time is spent.
+        without_waits(self)
 
     @override
     def tearDown(self) -> None:
@@ -4401,6 +4404,56 @@ class JsonFileDecodingTests(unittest.TestCase):
             [Path("/café") / "skills" / "example" / "SKILL.md"],
             memory_audit.manifest_skill_files(self.root, "example"),
         )
+
+
+class ReplacedManifestTests(unittest.TestCase):
+    """The deployer's manifest, which a deployment replaces while this skill may read it: a name Windows hides for a
+    moment during the replace is waited out, at the check and at the read, never read as no manifest. Holds on every
+    platform, by injected absences."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.manifest = self.root / ".claude" / "skills" / memory_audit.MANIFEST_NAME
+
+    def write_manifest(self) -> None:
+        self.manifest.parent.mkdir(parents=True)
+        source = {"source_dir": "/source", "skills": {"example": {}}}
+        self.manifest.write_text(json.dumps({"sources": {"one": source}}), encoding="utf-8")
+
+    def test_a_manifest_hidden_for_a_moment_is_read_after_short_waits(self) -> None:
+        self.write_manifest()
+        expected = [Path("/source") / "skills" / "example" / "SKILL.md"]
+        # passing 0 hides the name from the check, passing 1 from the read after a check that found it.
+        for passing in (0, 1):
+            for tries in (1, 5):
+                with self.subTest(passing=passing, tries=tries):
+                    with hidden_for_a_moment(self.manifest, tries, passing=passing) as waits:
+                        self.assertEqual(expected, memory_audit.manifest_skill_files(self.root, "example"))
+                    self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_manifest_the_check_finds_and_every_read_misses_fails_once_the_back_off_is_spent(self) -> None:
+        self.write_manifest()
+        with hidden_for_a_moment(self.manifest, None, passing=1) as waits, self.assertRaises(FileNotFoundError):
+            memory_audit.manifest_skill_files(self.root, "example")
+        self.assertEqual(BACK_OFF, waits)
+
+    def test_a_manifest_missing_throughout_is_none_once_the_back_off_is_spent(self) -> None:
+        with hidden_for_a_moment(self.manifest, None) as waits:
+            self.assertEqual([], memory_audit.manifest_skill_files(self.root, "example"))
+        self.assertEqual(BACK_OFF, waits)
+
+    def test_on_macos_and_linux_no_manifest_is_none_at_once(self) -> None:
+        # A rename there never hides the name it replaces, so a missing manifest is not waited for.
+        waits: list[float] = []
+        with (
+            mock.patch.object(atomic_file, "NAME_HIDDEN_WHILE_REPLACED", False),
+            mock.patch.object(atomic_file, "time", mock.Mock(sleep=waits.append)),
+        ):
+            self.assertEqual([], memory_audit.manifest_skill_files(self.root, "example"))
+        self.assertEqual([], waits)
 
 
 class ManagedSettingsPathTests(unittest.TestCase):
