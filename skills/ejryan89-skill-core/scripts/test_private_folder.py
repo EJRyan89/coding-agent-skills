@@ -370,10 +370,11 @@ class TemporaryDirectoryTests(unittest.TestCase):
 
     def test_one_a_line_cannot_print_as_it_is_is_refused_on_every_platform_before_anything_is_made(self) -> None:
         # A caller prints the folder it makes there, and an agent passes the printed path back to a later step.
-        for name in ("zero\u200dwidth joiner", "hangul\u3164filler"):
+        # A folder above it, such as a profile folder named with a zero-width non-joiner, is judged as its own name is.
+        for name in ("zero\u200dwidth joiner", "hangul\u3164filler", "pro\u200cject/tmp"):
             with self.subTest(name=name.encode("unicode_escape").decode("ascii")):
                 broken = self.root / name
-                broken.mkdir()
+                broken.mkdir(parents=True)
                 self.use(broken)
                 # With a user id, the folder's ancestry is passed as safe, so only the path itself is judged.
                 for user in (4242, None):

@@ -93,8 +93,7 @@ def working_path(explicit: Path | None, prefix: str, name: str) -> Path:
     if not prints_as_is(str(explicit)):
         raise PersistenceError(
             f"{str(explicit)!r} holds a character a line shows only as a space or an escape, or ends in whitespace a "
-            "line drops, so the path printed would name another file; name a path that prints as it is, or omit the "
-            "option to write under a new temporary directory"
+            "line drops, so the path printed would name another file; name a path that prints as it is"
         )
     root = skills_directory_holding(explicit)
     if root is not None:

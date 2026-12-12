@@ -2432,6 +2432,13 @@ class ConfigValidationTests(unittest.TestCase):
                 self.assertEqual(_canonical(expected), _canonical(result))
                 self.assertEqual(_canonical(before), _canonical(config))
 
+    def test_a_configured_path_a_line_prints_as_it_is_is_accepted_as_written(self) -> None:
+        # single_line keeps a run of spaces, letters of any script, and a presentation selector after a character.
+        ordinary = native("C:\\reviews\\a  b\\caf\u00e9\\\u2764\ufe0f")
+        for field in ("archive_root", "summary_root", "dashboard_file"):
+            with self.subTest(field=field):
+                self.assertEqual(ordinary, validate_config(_set((field,), ordinary)(_config()))[field])
+
     def test_full_configuration_result_in_order(self) -> None:
         config = _full_config()
         before = copy.deepcopy(config)
