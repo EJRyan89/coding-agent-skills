@@ -17,23 +17,28 @@ one. In what it reads:
 - An assertion that holds a clock duration fails, whatever it does with the duration: an assert statement whose
   test holds one anywhere, as a comparison's operand, a method's object such as `.total_seconds()`, or an argument
   such as `pytest.approx` or `math.isclose` takes, or a call whose function's last name starts with `assert` given
-  one or an argument that holds one. A loaded runner stretches a long timing more than a short one, so a ratio of two
-  wall-clock timings fails there on code that is linear, and a duration held to a fixed bound, upper or lower, is a
-  verdict on the runner's speed. A duration is the difference of two clock readings (CLOCK_CALLS), a value scaled or
-  moved from one, a least, most, or sum of them, a name, an attribute, or a display item that holds one, and what a
-  function the module defines returns as one. A reading less or plus anything not known to be a reading, a constant
-  or a name whose value the function does not compute from a clock, is taken for a reading still, a deadline. Count
-  the reading's steps (test_steps_in_proportion.py) or the characters it reads (test_text_reading.py), move a test
-  clock through the code's own seam, or assert the condition the limit stands for. Left alone: a clock time recorded
-  in a document and compared as the document, a polling loop's deadline, which fails a wait that never ends, and a
-  duration given to a call outside an assertion. Stated limits, forms no suite writes: an assertion that compares two
-  readings, as the clock against a deadline, holds no duration and is left alone, as two clock times moved back by
-  constants and compared as times are; a duration an `if` tests before a body that fails or raises is no assertion; a
-  start the reading function takes from a parameter, a closure, or a global is a name it does not read from a clock,
-  so the reading less it is taken for a deadline; a helper the module defines as a method, called through `self`, or
-  as a lambda gives no kind to its call; a duration stored through `list.append` or a subscript, as `times['a'] = d`,
-  leaves the container without one; and readings scaled before their difference, as nanoseconds floor-divided to
-  milliseconds, give no duration.
+  one or an argument that holds one. Neither form's message is read: the statement's, a `msg` keyword, or the
+  argument a unittest assertion takes as its message by position, since a message reports what it holds. A loaded
+  runner stretches a long timing more than a short one, so a ratio of two wall-clock timings fails there on code
+  that is linear, and a duration held to a fixed bound, upper or lower, is a verdict on the runner's speed. A
+  duration is the difference of two clock readings (CLOCK_CALLS), what timeit's timed runs return (DURATION_CALLS),
+  a value scaled or moved from one, a least, most, or sum of them, a name, an attribute, or a display item that holds
+  one, and what a function the module defines returns as one. A reading less or plus anything not known to be a
+  reading, a constant or a name whose value the function does not compute from a clock, is taken for a reading
+  still, a deadline. Count the reading's steps (test_steps_in_proportion.py) or the characters it reads
+  (test_text_reading.py), move a test clock through the code's own seam, or assert the condition the limit stands
+  for. Left alone: a clock time recorded in a document and compared as the document, a polling loop's deadline,
+  which fails a wait that never ends, and a duration given to a call outside an assertion. Refused as well, failing
+  closed, though no suite writes them: an assertion that only counts durations, checks their type, or hands one to a
+  helper, as `len(durations) == 3`, `isinstance(d, float)`, or `is_quick(clock() - a)`. Stated limits, forms no
+  suite writes: an assertion that compares two readings, as the clock against a deadline, holds no duration and is
+  left alone, as two clock times moved back by constants and compared as times are; a duration an `if` tests before
+  a body that fails or raises is no assertion; a start the reading function takes from a parameter, a closure, or a
+  global is a name it does not read from a clock, so its difference with a reading is taken for a deadline or for no
+  kind; a helper the module defines as a method, called through `self`, or as a lambda gives no kind to its call; a
+  duration stored through `list.append` or a subscript, as `times['a'] = d`, leaves the container without one;
+  readings scaled before their difference, as nanoseconds floor-divided to milliseconds, give no duration; and a
+  `timeit.Timer`'s own `timeit` or `repeat` method gives no kind to its call.
 - A read of the user a module runs as fails (USER_CALLS, and an environment read of USER_VARIABLES): patch the user
   instead, or leave the case out by test_permission_denial.can_deny_access, the one probe, whose own module is not
   read. Patching or setting the user is no read.
@@ -84,6 +89,8 @@ as collected though pytest skips it; and a `__test__` set on a class after its d
 from __future__ import annotations
 
 import ast
+import functools
+import inspect
 import re
 import stat
 import unittest
@@ -480,10 +487,10 @@ CLOCK_CALLS = frozenset(
         "datetime.datetime.today",
         "datetime.date.today",
         "timeit.default_timer",
-        "timeit.timeit",
-        "timeit.repeat",
     }
 )
+# The calls whose value is itself a duration, or durations: timeit's runs of a statement, timed.
+DURATION_CALLS = frozenset({"timeit.timeit", "timeit.repeat"})
 # The calls whose value is a duration when any value they are given is one: a least, a most, a sum, or a rounding.
 DURATION_FOLDS = frozenset(
     {"min", "max", "sum", "abs", "round", "float", "int", "sorted", "statistics.mean", "statistics.median"}
@@ -588,13 +595,14 @@ class _ClockReading:
     Each round reads every function with the return kinds the round before settled, and the reading ends when a round
     returns what the one before did. No round joins its kinds with an earlier one's: a reading less a reading is a
     duration but a reading less a duration is a reading, so a kind one round gives a call on its way to settling
-    would otherwise stay. A chain of calls settles in as many rounds as it is deep. Only recursion can bring back an
-    earlier round without settling; the rounds of that cycle are then joined, so each function takes the strongest
-    kind any of them gave it. Stated limits, forms no suite writes, since no function a suite or helper defines returns
-    a clock kind: a function is known by its bare name, so functions that share a name, nested in different tests or
-    methods of different classes, take the strongest kind any of them returns, and can bring back an earlier round
-    without recursion; and a value that subtracts a call of a function in such a cycle from a reading takes the
-    joined kind's difference, which may be a reading where another round of the cycle made it a duration."""
+    would otherwise stay. A chain of calls settles in as many rounds as it is deep. A function is known by its bare
+    name, so functions that share a name, nested in different tests or methods of different classes, take the
+    strongest kind any of them returns. Recursion, or functions that share a name, can bring back an earlier round
+    without settling; the rounds of that cycle are then joined, so each function takes the strongest kind any of them
+    gave it. Stated limit, a form no suite writes, since no function a suite or helper defines returns a clock kind: a
+    name bound to a reading less a call of such a function, one sharing a name or in such a cycle, takes the merged or
+    joined kind's difference, which may be a reading where the function called returns a reading, so an assertion on
+    that name passes; the call itself in an assertion is refused, since its kind is the duration."""
 
     def __init__(self, tree: ast.Module, resolver: CallableResolver) -> None:
         self.resolver = resolver
@@ -694,6 +702,8 @@ class _ClockReading:
         name = self.resolver.name(call.func)
         if name in CLOCK_CALLS:
             return READING
+        if name in DURATION_CALLS:
+            return DURATION
         if name in DURATION_FOLDS:
             folded: str | None = None
             for argument in call.args:
@@ -732,21 +742,54 @@ def _holds_a_duration(node: ast.AST, reading: _ClockReading, kinds: dict[str, st
     return any(isinstance(held, ast.expr) and reading.kind(held, kinds) == DURATION for held in ast.walk(node))
 
 
+INDIRECTION_ALLOWED = {
+    "_message_position": "reads the signature of the unittest.TestCase assertion a call names, to find where it "
+    "takes its message, and runs no code by its name",
+}
+
+
+@functools.cache
+def _message_position(name: str) -> int | None:
+    """Where a unittest assertion of this name takes its message among the arguments a call passes by position, or
+    None for a name unittest's TestCase does not define with a message."""
+    method = getattr(unittest.TestCase, name, None)
+    if not callable(method):
+        return None
+    parameters = [
+        parameter.name
+        for parameter in inspect.signature(method).parameters.values()
+        if parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
+    ][1:]
+    return parameters.index("msg") if "msg" in parameters else None
+
+
+def _judged(node: ast.AST) -> list[ast.expr]:
+    """What an assertion judges, its message aside: an assert statement's test, or an assertion call's arguments but
+    the `msg` keyword and the argument a unittest assertion takes as its message by position; nothing for any other
+    node. A message reports what it holds."""
+    if isinstance(node, ast.Assert):
+        return [node.test]
+    if not isinstance(node, ast.Call) or not _assertion_name(node).startswith("assert"):
+        return []
+    position = _message_position(_assertion_name(node))
+    positional = [argument for index, argument in enumerate(node.args) if index != position]
+    return [*positional, *(keyword.value for keyword in node.keywords if keyword.arg != "msg")]
+
+
 def duration_assertions(tree: ast.Module) -> list[int]:
     """The line of each assertion in a module that holds a clock duration: an assert statement whose test holds one
-    anywhere, or an assertion call given an argument, by position or by keyword, that holds one."""
+    anywhere, or an assertion call given an argument, by position or by keyword, that holds one, its message
+    aside."""
     reading = _ClockReading(tree, CallableResolver(tree))
-    lines: list[int] = []
-    for function in reading.functions:
-        kinds = reading.kinds[id(function)]
-        for node in _own_nodes(function):
-            if isinstance(node, ast.Assert) and _holds_a_duration(node.test, reading, kinds):
-                lines.append(node.lineno)
-            elif isinstance(node, ast.Call) and _assertion_name(node).startswith("assert"):
-                given = [*node.args, *(keyword.value for keyword in node.keywords)]
-                if any(_holds_a_duration(argument, reading, kinds) for argument in given):
-                    lines.append(node.lineno)
-    return sorted(set(lines))
+    return sorted(
+        {
+            node.lineno
+            for function in reading.functions
+            for node in _own_nodes(function)
+            if isinstance(node, ast.stmt | ast.expr)
+            and any(_holds_a_duration(judged, reading, reading.kinds[id(function)]) for judged in _judged(node))
+        }
+    )
 
 
 def clock_problems(root: Path, files: list[Path]) -> list[str]:

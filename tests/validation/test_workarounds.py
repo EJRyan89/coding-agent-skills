@@ -992,6 +992,41 @@ RATIO_TIMED_BY_ITSELF = (
             6,
             id="a duration a helper returns, where a helper of the same name returns a reading",
         ),
+        pytest.param(
+            "import timeit\ndef test_a() -> None:\n    assert timeit.timeit('pass', number=10) < 0.5\n",
+            3,
+            id="the duration timeit's timed runs return, held to a bound",
+        ),
+        pytest.param(
+            "import timeit\ndef test_a() -> None:\n    assert min(timeit.repeat('pass', number=10)) < 0.5\n",
+            3,
+            id="the least of the durations timeit's repeated runs return, held to a bound",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    durations = [clock() - a, clock() - a]\n"
+            "    assert len(durations) == 2\n",
+            5,
+            id="durations only counted, refused",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert isinstance(clock() - a, float)\n",
+            4,
+            id="a duration's type only checked, refused",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert is_quick(clock() - a)\n",
+            4,
+            id="a duration handed to a helper inside an assertion, refused",
+        ),
     ],
 )
 def test_an_assertion_that_holds_a_clock_duration_fails(source: str, line: int) -> None:
@@ -1048,6 +1083,46 @@ def test_an_assertion_that_holds_a_clock_duration_fails(source: str, line: int) 
             "    assert first() < 30\n",
             id="a chain of helpers whose kinds settle only after several readings",
         ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert run(), f'took {clock() - a:.1f}s'\n",
+            id="a duration an assert statement's message reports",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertTrue(run(), f'took {clock() - a:.1f}s')\n"
+            "        self.assertAlmostEqual(1.0, run(), 3, f'took {clock() - a:.1f}s')\n",
+            id="a duration an assertion call's message reports, given by position",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertTrue(run(), msg=f'took {clock() - a:.1f}s')\n",
+            id="a duration an assertion call's message reports, given by keyword",
+        ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    def took() -> float:\n"
+            "        a = clock()\n"
+            "        return clock() - a\n"
+            "    report(took())\n"
+            "def test_b() -> None:\n"
+            "    def took() -> float:\n"
+            "        return clock()\n"
+            "    held = clock() - took()\n"
+            "    assert held < 5\n",
+            id="a name bound to a reading less a helper sharing its name with one returning a duration, a stated limit",
+        ),
     ],
 )
 def test_a_clock_reading_no_assertion_holds_as_a_duration_passes(source: str) -> None:
@@ -1072,8 +1147,6 @@ def test_a_clock_reading_no_assertion_holds_as_a_duration_passes(source: str) ->
         "datetime.datetime.today",
         "datetime.date.today",
         "timeit.default_timer",
-        "timeit.timeit",
-        "timeit.repeat",
     ],
 )
 def test_each_clock_s_duration_fails_against_another_and_against_a_bound(clock: str) -> None:
