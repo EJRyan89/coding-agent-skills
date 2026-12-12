@@ -2024,6 +2024,7 @@ def main(arguments: list[str] | None = None) -> int:
             else "set it to the absolute path of your home folder"
         )
         code, lines = 1, [f"FAILED {flat_text(f'{exc}; {remedy}')}"]
+    # Stated limit: an invisible character in a memory name prints escaped, so delete refuses it, deleting nothing else.
     print("\n".join(single_line(line) for line in lines))
     return code
 
