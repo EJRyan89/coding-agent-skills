@@ -69,10 +69,14 @@ from review_records import (
     CI_DISPOSITIONS,
     SUITE_PROFILE_PREFIX,
     TITLE_MAXIMUM_LENGTH,
+    Cited,
     RecordError,
+    cited_place,
+    cites_elsewhere,
     is_suite_profile,
     joined_source,
     read_analyzer,
+    read_cited,
     read_model,
     read_title,
     validate_dispositions,
@@ -83,12 +87,18 @@ from review_runtime import (
     CLOSING_ISSUE_LINE_CHARACTERS,
     DESIGN_REVIEW_PROFILE,
     DOCUMENT_STAGES,
+    EXTRACTED_TEXT,
     GENERIC_SPECIALIST,
     MATERIALIZATION_FILE,
+    MAX_MATCH_CHARACTERS,
+    NOT_HELD,
     PULL_REQUEST_BODY_CHARACTERS,
     READS_EACH_FILE,
     SNAPSHOT_FETCHABLE,
+    SNAPSHOT_WRITTEN,
     RuntimeContractError,
+    SnapshotFull,
+    cited_file,
     declared_reviewer_files,
     require_snapshot_source,
     specialist_inputs,
@@ -138,6 +148,24 @@ DEFAULT_GENERIC_INSTRUCTIONS = Path(__file__).resolve().parents[1] / "references
 # The generic reviewer's role follows these instructions where the suite keeps them, as a specialist follows a suite
 # profile, so the record keys their hash by a `suite:` reference beside the reviewer's other files.
 GENERIC_INSTRUCTIONS_KEY = f"{SUITE_PROFILE_PREFIX}{GENERIC_SPECIALIST}"
+
+
+class CitedFileError(RuntimeContractError):
+    """A cited file the review's snapshot lists but that could not be read or fetched as it lists it: a checkout that
+    did not return its blob, bytes that do not hash as listed, or a manifest that does not verify. No reviewer can fix
+    it, so it is never a role's refusal: the step fails naming it."""
+
+
+class CitedSource(NamedTuple):
+    """Where a run's `check` reads the code a finding cites: the source snapshot, the checkout a lazy one fetches
+    from (None for a snapshot that holds every file), the request's repository and head, and the staging folder a
+    fetch writes through, on the snapshot's volume."""
+
+    root: Path
+    checkout: Path | None
+    repository: str
+    commit: str
+    staging: Path
 
 
 class SpecialistError(ValueError):
@@ -856,7 +884,7 @@ Scope rules (violating them invalidates your result):
 - Do not report issues in files you only opened for context or in unchanged lines. If you
   notice an issue elsewhere, drop it; do not re-anchor it to a nearby added line. An issue
   in your own added lines may rest on context from elsewhere in the pull request, such as a
-  consumer the same pull request changed; report it on the added line it concerns.
+  consumer the same pull request changed; report it on the added line it concerns.{cited_scope}
 - Do not speculate about code you did not read, report compile errors, duplicate analyzer
   rules the repository enforces as errors, or request explanatory comments."""
     )
@@ -996,6 +1024,26 @@ REPEAT_SCOPE = """Another defect in the same code, even in the same method,
 is a finding of its own with no `repeats`, and a link to a finding of another category is dropped,
 so that finding counts on its own."""
 REPLY = "After writing RESULT_FILE, reply with exactly: WROTE {result_file}"
+# What only a role whose reviewer manifest sets `cites` is told: its scope rule's exception, which reports code outside
+# its added lines on the added line it follows from, the output field, and the rule for filling it in. Every other
+# role's prompt holds none of them, and its scope rule's "do not re-anchor it" stands as it is.
+CITED_SCOPE = """
+- Where your instructions report code outside your added lines on the added line it follows
+  from, that is no re-anchoring: name that code in the finding's `cited`."""
+CITED_FIELD = """
+      "cited": {{"path": "<repository path>", "line": <first line>, "end_line": <last line>}},"""
+CITED_RULE = """
+
+Every finding gives `cited`, the code it is about, which may lie outside the diff: the file's
+repository path, never a path of SOURCE_ROOT's `source-snapshot-text` folder, and its first
+line, and `end_line`, its last, only when it names more than one. Number the lines as
+SOURCE_ROOT holds the file, fetching it first when SOURCE_ROOT lacks it, never as a copy under
+TRUSTED_ROOT numbers them: a resource there is read at the base, whose lines are not the
+head's. A finding about its own added line cites that line. Code the snapshot leaves out, such
+as agent configuration (CLAUDE.md, a SKILL.md, or Markdown in an agent folder), a document it
+holds as extracted text, or a file excluded for its size or kind, cannot be cited: cite the
+finding's own added line and name the site in its body. A cited file the snapshot does not
+hold, or a line past its end, is refused."""
 
 OUTPUT = (
     """Output contract (this replaces any output format in your instructions):
@@ -1007,7 +1055,7 @@ Write exactly one JSON object to RESULT_FILE and nothing else:
     {{"path": "<file path from DIFF_FILE>", "line": <number shown on an added line of DIFF_FILE>,
       "severity": "MUST_FIX | SHOULD_FIX | SUGGESTION",
       "title": "<one-line headline naming the defect, at most {title_maximum} characters>",{category_field}
-      "body": "<the issue and the rule it breaks>",
+      "body": "<the issue and the rule it breaks>",{cited_field}
       "analyzer": {{"coverage": "available | known | custom-candidate", "tool": "<analyzer>", "rule": "<rule>"}},
       "repeats": <index of another finding above> | "<prior finding id>"}}
   ],
@@ -1347,6 +1395,7 @@ def render_prompt(
                 reads_rule=reads_rule(role, source_reads),
                 checkout_rule=CHECKOUT_RULE.format(checkout=local_checkout) if local_checkout else "",
                 condition_rule=condition_rule,
+                cited_scope=CITED_SCOPE if role.get("cites") else "",
                 body_state=body_state,
                 closing_state=closing_state,
                 ci_state=ci_state,
@@ -1354,8 +1403,9 @@ def render_prompt(
             ),
             "",
             OUTPUT.format(
-                extra=extra + ci_disposition_rule(role.get("ci_ids", [])),
+                extra=extra + ci_disposition_rule(role.get("ci_ids", [])) + (CITED_RULE if role.get("cites") else ""),
                 category_field=category_field,
+                cited_field=CITED_FIELD.format() if role.get("cites") else "",
                 dispositions=DISPOSITIONS + (CI_DISPOSITIONS_FIELD if role.get("ci_ids") else ""),
                 result_file=role["result_file"],
                 title_maximum=TITLE_MAXIMUM_LENGTH,
@@ -1880,6 +1930,8 @@ def _specialist_roles(
                 "effort": specialist.get("effort"),
                 **({"size_effort": raised} if raised else {}),
                 **({"reads_source": specialist["reads_source"]} if specialist.get("reads_source") else {}),
+                # A role whose manifest sets cites names the code each finding is about; its check reads that code.
+                **({"cites": True} if specialist.get("cites") else {}),
                 # Only a specialist whose manifest names its texts; every other role is given the default ones.
                 **({"inputs": specialist["inputs"]} if "inputs" in specialist else {}),
             }
@@ -2293,14 +2345,21 @@ def code_identifiers(body: str) -> set[str]:
     return identifiers
 
 
+def finding_site(finding: Mapping[str, Any]) -> tuple[str, int]:
+    """Where a finding's issue is: the start of the code it cites, or else its anchor. Its last cited line is not
+    part of it, so two findings citing one site from its first line are one site however far each reads."""
+    cited = finding.get("cited")
+    return (cited["path"], cited["line"]) if cited is not None else (finding["path"], finding["line"])
+
+
 def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
-    """Two findings at one location describe the same issue.
+    """Two findings at one site (`finding_site`) describe the same issue, wherever each is anchored.
 
     Either description contains the other, or findings from different specialists name mostly the same
     code (identifier Jaccard >= SAME_ISSUE_JACCARD with at least SAME_ISSUE_MIN_SHARED in common).
     Findings from one specialist are only merged by containment: it listed them separately on purpose.
     """
-    if first["path"] != second["path"] or first["line"] != second["line"]:
+    if finding_site(first) != finding_site(second):
         return False
     a, b = _normalize(first["body"]), _normalize(second["body"])
     if a in b or b in a:
@@ -2406,15 +2465,24 @@ def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -
 
 
 def _check_finding(
-    role: dict[str, Any], index: int, finding: Any, added: dict[str, dict[str, str]], listed: _Listed
-) -> None:
+    role: dict[str, Any],
+    index: int,
+    finding: Any,
+    added: dict[str, dict[str, str]],
+    listed: _Listed,
+    cited_source: CitedSource | None,
+) -> str | None:
     """One finding of a role's result, on one of its own added lines and, when the manifest declares finding
-    categories, naming one of them."""
+    categories, naming one of them; with its `cited`, which a role whose manifest sets `cites` gives on every finding
+    and no other role gives, judged by `_cited_evidence`. Returns the evidence of the code it cites elsewhere, or None
+    when its evidence is its anchor's added line."""
     name = role["id"]
     path = f"{name}: specialist-result.findings[{index}]"
     READ.json_object(finding, path)
     READ.one_of(finding.get("severity"), f"{path}.severity", tuple(SEVERITY))
-    if unlisted := sorted(set(finding) - FINDING_FIELDS):
+    if "cited" in finding and not role.get("cites"):
+        raise SpecialistError(f"{name}: finding {index} gives cited; {UNASKED_CITED}")
+    if unlisted := sorted(set(finding) - FINDING_FIELDS - ({"cited"} if role.get("cites") else set())):
         raise SpecialistError(
             f"{name}: finding {index} has a field the output contract does not list: {', '.join(unlisted)}"
         )
@@ -2433,6 +2501,89 @@ def _check_finding(
             f"{name}: finding {index} at {file}:{line} is not an added line in its files; "
             "take the path from DIFF_FILE and the line from the number shown on one of its added (+) lines"
         )
+    if role.get("cites") and "cited" not in finding:
+        raise SpecialistError(
+            f"{name}: finding {index} gives no cited; your reviewer manifest sets cites, so each finding names the "
+            "code it is about, which may be its own added line"
+        )
+    if "cited" not in finding:
+        return None
+    cited = read_cited(READ, finding["cited"], f"{path}.cited")
+    if not cites_elsewhere({"path": file, "line": line, "cited": cited}):
+        return None
+    return _cited_evidence(cited, cited_source, f"{name}: finding {index}", CITE_THE_ANCHOR)
+
+
+# What a role whose manifest does not set `cites` is told when it gives `cited`, and what a cited site no line of
+# which can be quoted asks of a role whose manifest sets it.
+UNASKED_CITED = "leave cited out; your manifest does not set cites"
+CITE_THE_ANCHOR = "cite the finding's own added line instead, and name the site in its body"
+# Why each kind of path `cited_file` will not quote is refused, by its reason; any other reason is an exclusion's.
+UNCITABLE = {
+    SNAPSHOT_WRITTEN: "is where the snapshot holds a document's text or an agent folder's code; cite the repository "
+    "path",
+    EXTRACTED_TEXT: "is a document the snapshot holds as extracted text, whose lines are not the file's",
+    NOT_HELD: "is no file of the head commit the snapshot can hold",
+}
+
+
+def cited_lines(content: bytes) -> list[bytes]:
+    """A cited file's lines, numbered as DIFF_FILE and `source-search` number them: split at LF alone, a final LF
+    ending the last line rather than starting an empty one, so an empty file has none. A CR, U+0085, U+2028, or any
+    other break `str.splitlines` takes is part of its line."""
+    return content.removesuffix(b"\n").split(b"\n") if content else []
+
+
+def cited_text(line: bytes) -> str:
+    """A cited line as its evidence quotes it: without the CR a CRLF ends it with, decoded as UTF-8 with U+FFFD for any
+    other byte, as DIFF_FILE's lines are, and cut to MAX_MATCH_CHARACTERS as a search's matched line is. Nothing else
+    is trimmed, so a lone CR or a U+2028 at either end stays, as it does in an added line's evidence; only an empty
+    line is shown as `(blank line)`."""
+    text = line.removesuffix(b"\r").decode("utf-8", "replace")
+    if not text:
+        return "(blank line)"
+    return text if len(text) <= MAX_MATCH_CHARACTERS else text[:MAX_MATCH_CHARACTERS] + "..."
+
+
+def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy: str) -> str:
+    """The evidence of code a finding cites outside its anchor's line, `<path>:<line>[-<end>] holds: <first line>`,
+    once the review's snapshot holds that file and those lines. A site no line of which can be quoted is refused with
+    `remedy`, as is a fetch past the snapshot's size limit; a cited file the snapshot lists but cannot give as it lists
+    it raises CitedFileError, which no reviewer can fix, as does a check given no snapshot to read it in."""
+    relative = cited["path"]
+    if source is None:
+        raise CitedFileError(
+            f"{where} cites {relative}, but this check was given no source snapshot to read it in; pass the run's "
+            "CitedSource"
+        )
+    try:
+        content = cited_file(
+            source.checkout,
+            source.root,
+            relative,
+            repository=source.repository,
+            commit=source.commit,
+            staging=source.staging,
+        )
+    except SnapshotFull:
+        raise SpecialistError(
+            f"{where} cites {relative}, which the source snapshot has no room left to fetch; {remedy}"
+        ) from None
+    except (RuntimeContractError, OSError) as exc:
+        raise CitedFileError(
+            f"{where} cites {relative}, which could not be read from the source snapshot: {exc}"
+        ) from exc
+    if isinstance(content, str):
+        why = UNCITABLE.get(content, f"is left out of the source snapshot ({content})")
+        raise SpecialistError(f"{where} cites {relative}, which {why}; {remedy}")
+    lines = cited_lines(content)
+    end = cited.get("end_line", cited["line"])
+    if end > len(lines):
+        raise SpecialistError(
+            f"{where} cites {cited_place(cited)}, past the end of {relative}, which holds {len(lines)} lines as "
+            "SOURCE_ROOT holds it; number its lines there"
+        )
+    return f"{cited_place(cited)} holds: {cited_text(lines[cited['line'] - 1])}"
 
 
 def load_role_result(
@@ -2442,9 +2593,14 @@ def load_role_result(
     analyzer_rules: Iterable[str] = (),
     *,
     rules_truncated: bool = False,
+    cited_source: CitedSource | None = None,
 ) -> dict[str, Any]:
     """A specialist's validated result. A finding off its own added lines invalidates the whole result,
-    so check() reports it and the orchestrator retries instead of the finding being silently dropped."""
+    so check() reports it and the orchestrator retries instead of the finding being silently dropped. Its
+    `cited_evidence` holds, for each finding, the evidence of the code it cites elsewhere, built here so that a cited
+    line that cannot be quoted is refused while the role can still be retried, or None for one whose evidence is its
+    anchor's added line. `cited_source` is where a cited file is read; with none, a finding citing code elsewhere
+    raises CitedFileError."""
     name = role["id"]
     listed = _analyzer_listing(analyzer_tools, analyzer_rules, truncated=rules_truncated)
     path = Path(role["result_file"])
@@ -2471,8 +2627,9 @@ def load_role_result(
     findings = READ.array(result.get("findings"), f"{root}.findings")
     if unlisted := sorted(set(result) - RESULT_FIELDS):
         raise SpecialistError(f"{name}: result has a field its output contract does not list: {', '.join(unlisted)}")
-    for index, finding in enumerate(findings):
-        _check_finding(role, index, finding, added, listed)
+    cited_evidence = [
+        _check_finding(role, index, finding, added, listed, cited_source) for index, finding in enumerate(findings)
+    ]
     dispositions = _role_dispositions(name, result.get("prior_dispositions"), "finding_id", role["prior_ids"], "Prior")
     comment_ids = role.get("comment_ids", [])
     comment_dispositions = _role_dispositions(
@@ -2489,6 +2646,7 @@ def load_role_result(
         "model": model,
         "summary": summary.strip(),
         "findings": findings,
+        "cited_evidence": cited_evidence,
         "prior_dispositions": dispositions,
         "comment_dispositions": comment_dispositions,
         "ci_dispositions": ci_dispositions,
@@ -2595,7 +2753,7 @@ def _role_dispositions(name: str, dispositions: Any, key: str, ids: list[str], l
     return validated
 
 
-def _load(plan: dict[str, Any], role: dict[str, Any]) -> dict[str, Any]:
+def _load(plan: dict[str, Any], role: dict[str, Any], cited_source: CitedSource | None) -> dict[str, Any]:
     # A plan written before analyzer inventories existed lists no tools, so it accepts no `available` coverage, and
     # one written before configured rules were recorded configures none, so only a rule's family refuses `known`.
     return load_role_result(
@@ -2604,31 +2762,34 @@ def _load(plan: dict[str, Any], role: dict[str, Any]) -> dict[str, Any]:
         plan.get("analyzer_tools", []),
         plan.get("analyzer_rules", []),
         rules_truncated=plan.get("analyzer_rules_truncated", False),
+        cited_source=cited_source,
     )
 
 
-def check(plan: dict[str, Any]) -> dict[str, str]:
+def check(plan: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, str]:
+    """Each role whose result is refused, with why. A cited file the snapshot cannot give as it lists it raises
+    CitedFileError rather than refusing the role, since no retry can fix it."""
     errors: dict[str, str] = {}
     for role in plan["roles"]:
         try:
-            _load(plan, role)
+            _load(plan, role, cited_source)
         except SpecialistError as exc:
             errors[role["id"]] = str(exc)
     return errors
 
 
-def reviewer_models(plan: dict[str, Any]) -> dict[str, str]:
+def reviewer_models(plan: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, str]:
     """The model each role's validated result says it ran on."""
-    return {role["id"]: _load(plan, role)["model"] for role in plan["roles"]}
+    return {role["id"]: _load(plan, role, cited_source)["model"] for role in plan["roles"]}
 
 
-def role_summaries(plan: dict[str, Any]) -> dict[str, str]:
+def role_summaries(plan: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, str]:
     """Each role's validated summary, which the report labels with its role, or none when a single role ran."""
     roles = plan["roles"]
-    return {} if len(roles) == 1 else {role["id"]: _load(plan, role)["summary"] for role in roles}
+    return {} if len(roles) == 1 else {role["id"]: _load(plan, role, cited_source)["summary"] for role in roles}
 
 
-def assemble(plan: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, Any]:
     base = {
         "protocol_version": 1,
         "repository": request["repository"],
@@ -2636,7 +2797,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
         "head_sha": request["pull_request"]["head_sha"],
         "reviewer": plan["reviewer"],
     }
-    errors = check(plan)
+    errors = check(plan, cited_source)
     if errors:
         return {
             **base,
@@ -2654,13 +2815,13 @@ def assemble(plan: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
     # Each role's account of each failing check run, with the merged finding a report names.
     ci_accounts: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
     for role in plan["roles"]:
-        result = _load(plan, role)
+        result = _load(plan, role, cited_source)
         summaries.append((role["id"], result["summary"]))
         dispositions.extend(result["prior_dispositions"])
         comment_dispositions.extend(result["comment_dispositions"])
         prior_severities.update(role.get("prior_severities", {}))
         landed: list[dict[str, Any]] = []  # the merged finding each of this role's findings became part of
-        for finding in result["findings"]:
+        for finding, cited_evidence in zip(result["findings"], result["cited_evidence"], strict=True):
             path, line = finding["path"], finding["line"]
             text = added[path][str(line)]
             categories = role.get("finding_categories")
@@ -2672,16 +2833,20 @@ def assemble(plan: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
                 "line": line,
                 "title": finding["title"],
                 "body": finding["body"].strip(),
-                "evidence": f"{path}:{line} adds: {text.strip() or '(blank line)'}",
+                # The code it cites elsewhere, quoted when check validated it, or else its anchor's added line.
+                "evidence": cited_evidence or f"{path}:{line} adds: {text.strip() or '(blank line)'}",
                 "sources": [role["id"]],
                 **({"analyzer": finding["analyzer"]} if "analyzer" in finding else {}),
+                **({"cited": read_cited(READ, finding["cited"], "cited")} if "cited" in finding else {}),
             }
             duplicate = next((item for item in merged if same_issue(item, candidate)), None)
             landed.append(duplicate or candidate)
             if duplicate is None:
                 merged.append(candidate)
                 continue
-            # Keep the most severe finding's wording and category; on equal severity, the more detailed one.
+            # Keep the most severe finding's wording and category; on equal severity, the more detailed one. The
+            # first finding's anchor, cited code, and evidence stay, so where a merged finding points never depends
+            # on the order the roles ran in.
             replaces = (SEVERITY_RANK[candidate["severity"]], len(candidate["body"])) > (
                 SEVERITY_RANK[duplicate["severity"]],
                 len(duplicate["body"]),
@@ -2736,6 +2901,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
                 "evidence": item["evidence"],
                 "source": joined_source(item["sources"]),
                 **({"analyzer": item["analyzer"]} if "analyzer" in item else {}),
+                **({"cited": item["cited"]} if "cited" in item else {}),
                 **(
                     {"repeats": links[index] if isinstance(links[index], str) else keys[links[index]]}
                     if index in links

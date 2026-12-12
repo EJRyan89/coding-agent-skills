@@ -68,6 +68,8 @@ from review_runtime import (
 )
 from review_specialists import (
     GENERIC_INSTRUCTIONS_KEY,
+    CitedFileError,
+    CitedSource,
     SpecialistError,
     check,
     holds_source_read,
@@ -173,14 +175,38 @@ def current_results(state: RunState) -> dict[str, Path]:
     return {role["id"]: Path(role["result_file"]) for role in state["roles"]}
 
 
-def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None = None) -> dict[str, str]:
+def cited_source(run: Path, state: RunState, request: Mapping[str, Any]) -> CitedSource:
+    """Where `check` and `finalize` read the code a finding cites: the run's own source snapshot, fetched from the
+    run's source repository when it is lazy, at the request's repository and head, through the run folder, which is
+    on the snapshot's volume, as a reviewer's `source-file` fetch is."""
+    repository = state.get("source_repository")
+    return CitedSource(
+        root=run / "source",
+        checkout=None if repository is None else Path(repository),
+        repository=request["repository"],
+        commit=request["pull_request"]["head_sha"],
+        staging=run,
+    )
+
+
+def cited_failure(step: str, error: CitedFileError) -> PipelineError:
+    """The failure of a step that could not read a cited file as the snapshot lists it, which no retry of a role can
+    fix: the step fails naming itself and the file."""
+    return PipelineError(f"{step} could not read the code a finding cites: {error}")
+
+
+def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None = None, *, step: str) -> dict[str, str]:
     """Each role whose result is missing or invalid, with the reason, each result read from the path `results` names
-    for its role, by default the file its current attempt's reviewer writes."""
+    for its role, by default the file its current attempt's reviewer writes. A cited file the snapshot lists but
+    cannot give as it lists it fails `step`, the command judging the results, with PipelineError."""
     results = current_results(state) if results is None else results
-    if state["kind"] != "entrypoint":
-        return check(read_plan(run, results))
-    role = state["roles"][0]
     request = read_json(Path(state["request_path"]))
+    if state["kind"] != "entrypoint":
+        try:
+            return check(read_plan(run, results), cited_source(run, state, request))
+        except CitedFileError as exc:
+            raise cited_failure(step, exc) from exc
+    role = state["roles"][0]
     value, unread = _entrypoint_result(role["id"], results.get(role["id"], Path(role["result_file"])))
     if unread is not None:
         return {role["id"]: unread}
@@ -200,9 +226,15 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
         return {role["id"]: str(exc)}
     if result["status"] != "complete":
         return {role["id"]: f"result status is {result['status']}"}
-    # As a specialist's finding must sit in its own files, an entrypoint's must sit in a file the diff changes.
+    # As a specialist's finding must sit in its own files, an entrypoint's must sit in a file the diff changes. Its
+    # protocol takes no `cited`, which only a specialist whose manifest sets `cites` gives.
     changed = parse_unified_diff(read_diff(Path(request["diff_path"])))
     for finding in result["findings"]:
+        if "cited" in finding:
+            return {
+                role["id"]: f"Finding {finding['candidate_key']} gives cited, which the entrypoint protocol does not "
+                "take; leave cited out and name the site in the finding's body"
+            }
         if finding["path"] not in changed:
             return {
                 role["id"]: f"Finding {finding['candidate_key']} at {finding['path']}:{finding['line']} is not on a "
@@ -612,7 +644,7 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     verify_reviewer(state)
     verify_prepared(run, state)
     results = take_results(state)
-    errors = role_errors(run, state, results)
+    errors = role_errors(run, state, results, step="check")
     if run_dispatch(state) != "inline":
         # A result that appeared after take_results found none was judged as its reviewer may still write it, with no
         # copy for finalize to read, so its role is set aside like any other result check cannot accept.
@@ -671,7 +703,7 @@ def validate_result(run: Path, role: str) -> str | None:
     state = load_run(run)
     if role not in {entry["id"] for entry in state["roles"]}:
         raise PipelineError(f"{role} is not a reviewer role of {run}")
-    return role_errors(run, state).get(role)
+    return role_errors(run, state, step="validate-result").get(role)
 
 
 # The exact task each reviewer receives, on the native-subagent path and in a Workflow alike.
@@ -883,7 +915,7 @@ def reviewer_progress(run: Path, state: RunState, now: float) -> dict[str, tuple
     one that holds a role to its guard's claim and to its manifest's source read, so a valid result the guard never
     claimed, or one whose reviewer read no source file it was held to, is ready for check to refuse.
     """
-    errors = role_errors(run, state)
+    errors = role_errors(run, state, step="wait")
     started = state.get("dispatched_at", {})
     progress = {}
     for role in state["roles"]:

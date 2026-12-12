@@ -220,6 +220,17 @@ class ArchiveFixture:
 
 
 class CarriedFindingTests(unittest.TestCase):
+    def test_a_carried_finding_keeps_the_code_it_cites_through_each_re_review(self) -> None:
+        cited = {"path": "src/other.cs", "line": 30, "end_line": 32}
+        with tempfile.TemporaryDirectory() as temporary:
+            reviews = ArchiveFixture(Path(temporary))
+            reviews.commit([finding("leak", cited=cited), finding("drift", line=11)], mode="initial")
+            carried = {item["id"]: item for item in reviews.prior()}
+            self.assertEqual(cited, carried["v1:F001"]["cited"])
+            self.assertNotIn("cited", carried["v1:F002"])
+            reviews.commit([], [disposition("v1:F001", "still_present"), disposition("v1:F002", "still_present")])
+            self.assertEqual(cited, {item["id"]: item for item in reviews.prior()}["v1:F001"]["cited"])
+
     def test_a_still_present_must_fix_requests_changes_in_a_later_version_that_reports_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             reviews = ArchiveFixture(Path(temporary))

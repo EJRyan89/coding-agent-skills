@@ -129,6 +129,19 @@ GIT_DIFF_OPTIONS = (
 )
 # A path a case-insensitive file system, or a Windows short name, would merge with one the snapshot keeps.
 NAME_COLLISION = "name-collision"
+# Why a finding's `cited` path names no file whose lines can be quoted, beside an exclusion's reason and
+# NAME_COLLISION: a path the snapshot writes itself (its manifest, or HELD_TEXT_FOLDER, where it holds a document's
+# extracted text or an agent folder's code), a document held as its extracted text, whose lines are not the committed
+# file's, and a path the head commit holds no file the snapshot can hold at.
+SNAPSHOT_WRITTEN = "written-by-the-snapshot"
+EXTRACTED_TEXT = "extracted-text"
+NOT_HELD = "not-in-the-head"
+
+
+class SnapshotFull(RuntimeContractError):
+    """A fetch that would take the source snapshot past MAX_SOURCE_SNAPSHOT_BYTES: the file is left unfetched."""
+
+
 SNAPSHOT_EXCLUSION_REASONS = {
     "agent-instruction",
     "binary",
@@ -219,7 +232,19 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # snapshot, and its prompt says so. READS_EACH_FILE holds it to reading each file it reviews that the snapshot holds,
 # which suits a narrowly routed specialist. It is the adapter's decision, so a role whose reads are conditional leaves
 # it out.
-OPTIONAL_SPECIALIST_KEYS = {"model", "effort", "shares_files", "title_types", "inputs", "size_effort", "reads_source"}
+# `cites`, when true, holds the specialist to naming, in each finding's `cited`, the code the finding is about, which
+# may lie outside its added lines: check refuses a finding of its without one, and only its prompt shows the field.
+# Any other specialist's `cited` is refused, so no role re-anchors an issue it was not asked to report.
+OPTIONAL_SPECIALIST_KEYS = {
+    "model",
+    "effort",
+    "shares_files",
+    "title_types",
+    "inputs",
+    "size_effort",
+    "reads_source",
+    "cites",
+}
 READS_EACH_FILE = "files"
 SIZE_EFFORT_THRESHOLDS = ("added_lines", "new_file_lines")
 MAX_SIZE_THRESHOLD = 1_000_000
@@ -627,6 +652,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
         effort = READ.optional(READ.one_of, specialist.get("effort"), f"{path}.effort", REVIEWER_EFFORTS)
         shares = READ.optional(READ.boolean, specialist.get("shares_files"), f"{path}.shares_files")
         reads_source = _reads_source(specialist.get("reads_source"), f"{path}.reads_source")
+        cites = READ.optional(READ.boolean, specialist.get("cites"), f"{path}.cites")
         identity = READ.string(specialist["id"], f"{path}.id")
         if not SLUG.fullmatch(identity) or identity in seen | {GENERIC_SPECIALIST}:
             raise RuntimeContractError(f"{path}.id is invalid or duplicated")
@@ -648,6 +674,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
                 **({"effort": effort} if effort is not None else {}),
                 **({"shares_files": True} if shares else {}),
                 **({"reads_source": reads_source} if reads_source else {}),
+                **({"cites": True} if cites else {}),
                 **_pull_request_inputs(specialist, path, shares=bool(shares)),
                 **_size_effort(specialist.get("size_effort"), f"{path}.size_effort", effort),
             }
@@ -2553,7 +2580,7 @@ def fetch_source_file(
     if is_binary(content):
         return "binary"
     if held + len(content) > MAX_SOURCE_SNAPSHOT_BYTES:
-        raise RuntimeContractError("Source snapshot would exceed the size limit")
+        raise SnapshotFull("Source snapshot would exceed the size limit")
     target.parent.mkdir(parents=True, exist_ok=True)
     _require_safe_snapshot_path(root, target.parent)
     handle, name = tempfile.mkstemp(prefix="fetch-", dir=staging)
@@ -2569,6 +2596,63 @@ def fetch_source_file(
     finally:
         temporary.unlink(missing_ok=True)
     return target
+
+
+def cited_file(
+    checkout: Path | None,
+    root: Path,
+    relative: str,
+    *,
+    repository: str,
+    commit: str,
+    staging: Path,
+    blob_reader: BlobReader = git_blob_reader,
+) -> bytes | str:
+    """The committed bytes of the head file at repository path `relative`, as the snapshot at `root` holds them, for a
+    finding's `cited`, or why no line of it can be cited.
+
+    The path is judged by its spelling alone before anything is opened: one the snapshot writes itself, its manifest
+    or a path in HELD_TEXT_FOLDER in any case, is SNAPSHOT_WRITTEN, since `cited` names a repository path and never
+    where the snapshot holds a document's text or an agent folder's code; a document held as extracted text is
+    EXTRACTED_TEXT; a path is then mapped, as `fetch_source_file` maps it, to where the snapshot holds it, and that
+    path must be a key of the manifest's `source_hashes`, `excluded_paths`, or `fetchable`, compared as strings, so a
+    spelling another file system merges with a held file's, such as another case or a short name, is NOT_HELD and
+    never opens that file. An excluded path gives its exclusion's reason. A held file's bytes must hash as the
+    manifest lists them; a fetchable one is fetched as `source-file` fetches it, which gives NAME_COLLISION or
+    `binary`, or raises SnapshotFull at the snapshot's size limit, and its bytes must hash to its blob id. A mismatch,
+    a checkout that does not return the blob, and a manifest that does not verify raise RuntimeContractError."""
+    if _is_reserved_snapshot_path(relative):
+        return SNAPSHOT_WRITTEN
+    metadata, _ = _read_snapshot_metadata(root)
+    require_snapshot_source(metadata, repository, commit)
+    hashes, excluded, fetchable = _snapshot_maps(metadata)
+    if relative in metadata.get(SNAPSHOT_EXTRACTED, {}):
+        return EXTRACTED_TEXT
+    place = metadata.get(SNAPSHOT_HELD, {}).get(relative, relative)
+    if not isinstance(place, str):
+        raise RuntimeContractError(f"Source snapshot holds {json_writer.dumps(relative)} at no path")
+    if place in excluded:
+        return str(excluded[place])
+    if place in hashes:
+        content = _snapshot_path(root, place).read_bytes()
+        if hashlib.sha256(content).hexdigest() != hashes[place]:
+            raise RuntimeContractError(f"Source snapshot hash mismatch: {place}")
+        return content
+    if place not in fetchable:
+        return NOT_HELD
+    if checkout is None:
+        raise RuntimeContractError(
+            f"Source snapshot lists {json_writer.dumps(relative)} to fetch but names no checkout"
+        )
+    found = fetch_source_file(
+        checkout, root, relative, repository=repository, commit=commit, staging=staging, blob_reader=blob_reader
+    )
+    if isinstance(found, str):
+        return found
+    content = found.read_bytes()
+    if not blob_matches(str(fetchable[place]), content):
+        raise RuntimeContractError(f"Source snapshot file does not match its blob: {place}")
+    return content
 
 
 def search_source(

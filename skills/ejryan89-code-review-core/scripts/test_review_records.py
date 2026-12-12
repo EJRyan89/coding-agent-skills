@@ -297,6 +297,70 @@ class RecordTests(unittest.TestCase):
         ):
             validate(unknown)
 
+    def test_finding_cited_is_optional_but_validated_in_results_records_and_the_report(self) -> None:
+        def validate(result: object) -> AdapterResult:
+            return validate_adapter_result(
+                result, expected_repository="example/one", expected_number=12, expected_head_sha="b" * 40
+            )
+
+        plain = build_record(valid_request(), validate(valid_adapter_result()), version=1, policy={})
+        self.assertNotIn("cited", plain["findings"][0])
+        self.assertNotIn("**Cited:**", render_markdown(plain, record_payload_hash="0" * 64))
+        cases = (
+            ({"path": "src/other.cs", "line": 7, "end_line": 9}, "`src/other.cs:7-9`"),
+            ({"path": "src/other.cs", "line": 7}, "`src/other.cs:7`"),
+            ({"path": "src/file.cs", "line": 42, "end_line": 43}, "`src/file.cs:42-43`"),
+            ({"path": "src/file.cs", "line": 40}, "`src/file.cs:40`"),
+            ({"path": "src/a `b`.cs", "line": 1}, "``src/a `b`.cs:1``"),
+        )
+        for cited, place in cases:
+            with self.subTest(cited=cited):
+                result = valid_adapter_result()
+                result["findings"][0]["cited"] = cited
+                record = build_record(valid_request(), validate(result), version=1, policy={})
+                self.assertEqual(cited, validate_record(record)["findings"][0]["cited"])
+                markdown = render_markdown(record, record_payload_hash="0" * 64)
+                self.assertIn(f"| **Source:** generic  \n> **Cited:** {place}\n>\n", markdown)
+        # `cited` depends on no other field, so a record of an earlier version holding it, which no release wrote, is
+        # read as it stands: no record version was bumped for it. This record holds no field a later version added.
+        citing = valid_adapter_result()
+        citing["findings"][0]["cited"] = {"path": "src/other.cs", "line": 7}
+        written = build_record(valid_request(), validate(citing), version=1, policy={})
+        self.assertNotIn("flagged", written["review"])
+        self.assertNotIn("coverage", written["review"])
+        for version in (1, 2):
+            with self.subTest(schema_version=version):
+                earlier = {**json.loads(json.dumps(written)), "schema_version": version}
+                self.assertEqual({"path": "src/other.cs", "line": 7}, validate_record(earlier)["findings"][0]["cited"])
+        anchor = valid_adapter_result()
+        anchor["findings"][0]["cited"] = {"path": "src/file.cs", "line": 42}
+        record = build_record(valid_request(), validate(anchor), version=1, policy={})
+        markdown = render_markdown(record, record_payload_hash="0" * 64)
+        self.assertNotIn("**Cited:**", markdown, "a finding citing its own line names nothing more")
+        self.assertIn("> **Line:** 42 | **Source:** generic\n>\n", markdown)
+        safe = "a safe repository-relative path"
+        for bad, field, expected, found in (
+            ({"path": "a.cs"}, "", "an object with field line", "an object without it"),
+            ({"path": "a.cs", "line": 1, "column": 2}, "", "an object of known fields", 'unknown field "column"'),
+            ({"path": "a.cs", "line": 0}, ".line", "an integer of at least 1", "integer 0"),
+            ({"path": "a.cs", "line": 3, "end_line": 2}, ".end_line", "an integer of at least 3", "integer 2"),
+            ({"path": "../a.cs", "line": 1}, ".path", safe, '"../a.cs"'),
+            ("a.cs:1", "", "an object", 'string "a.cs:1"'),
+        ):
+            with self.subTest(bad=bad):
+                result = valid_adapter_result()
+                result["findings"][0]["cited"] = bad
+                with self.assertRaisesRegex(
+                    RecordFieldError, field_pattern(f"adapter-result.findings[0].cited{field}", expected, found)
+                ):
+                    validate(result)
+                tampered = json.loads(json.dumps(record))
+                tampered["findings"][0]["cited"] = bad
+                with self.assertRaisesRegex(
+                    RecordFieldError, field_pattern(f"record.findings[0].cited{field}", expected, found)
+                ):
+                    validate_record(tampered)
+
     def test_published_adapter_fixture_satisfies_protocol(self) -> None:
         result = json.loads(
             (SCRIPT_DIRECTORY.parent / "references" / "fixtures" / "adapter-result.json").read_text(encoding="utf-8")

@@ -668,8 +668,14 @@ def record_fixtures() -> list[ReviewRecord]:
                     title="Zero is not handled",
                     analyzer={"coverage": "custom-candidate", "tool": "Roslyn", "rule": "unchecked-zero"},
                 ),
-                _finding("b", "SHOULD_FIX", 20, title="Retry never stops"),
-                _finding("c", "SHOULD_FIX", 30, location='paragraph 9, under the heading "Retry"'),
+                _finding("b", "SHOULD_FIX", 20, title="Retry never stops", cited={"path": "src/retry.cs", "line": 7}),
+                _finding(
+                    "c",
+                    "SHOULD_FIX",
+                    30,
+                    location='paragraph 9, under the heading "Retry"',
+                    cited={"path": "src/file.cs", "line": 30, "end_line": 33},
+                ),
                 _finding("d", "SUGGESTION", 40),
                 _finding("e", "SUGGESTION", 50),
                 _finding("f", "SHOULD_FIX", 60, repeats="a"),
@@ -937,6 +943,7 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "inputs": ["description", "closing-issues"],
                 "size_effort": {"added_lines": 400, "new_file_lines": 150, "effort": "xhigh"},
                 "reads_source": True,
+                "cites": True,
             },
         ],
         "conditions": {
@@ -966,6 +973,9 @@ def manifest_fixtures() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     # Specialists that may conclude from the diff alone, one of them stating so.
     plain["specialists"][0]["reads_source"] = False
     del plain["specialists"][1]["reads_source"]
+    # Specialists whose findings name no code but their anchors, one of them stating so.
+    plain["specialists"][0]["cites"] = False
+    del plain["specialists"][1]["cites"]
     return entrypoint, [specialists, plain]
 
 
@@ -1537,6 +1547,7 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
         "comment_ids": ["C1"],
         "finding_categories": ["Correctness", "Style"],
         "ci_ids": ["K1", "K2"],
+        "cites": True,
     }
     initial = {
         **common,
@@ -1560,18 +1571,23 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
     def finding(line: int, severity: str, **extra: Any) -> dict[str, Any]:
         return {"path": "src/app.py", "line": line, "severity": severity, "title": f"Defect {line}", **extra}
 
+    def citing(line: int, severity: str, **extra: Any) -> dict[str, Any]:
+        """A finding of the re-review role, whose manifest sets cites: it cites its own added line, which check quotes
+        from the diff, so no snapshot is read."""
+        return finding(line, severity, cited={"path": "src/app.py", "line": line}, **extra)
+
     rereview_result = {
         "model": "claude-opus-5-5",
         "summary": "Two defects, one carried from v1.",
         "findings": [
-            finding(
+            citing(
                 1,
                 "MUST_FIX",
                 category="Correctness",
                 body="Divides by zero.",
                 analyzer={"coverage": "available", "tool": "Ruff", "rule": "B008"},
             ),
-            finding(
+            citing(
                 2,
                 "SHOULD FIX",
                 category="style",
@@ -1579,7 +1595,7 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
                 repeats=0,
                 analyzer={"coverage": "known", "tool": "pylint", "rule": "W0102"},
             ),
-            finding(
+            citing(
                 3,
                 "SUGGESTION",
                 category="Style",
@@ -1587,8 +1603,8 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
                 repeats="v1:F001",
                 analyzer={"coverage": "custom-candidate", "tool": "ruff", "rule": "unchecked-divisor"},
             ),
-            finding(4, "MUST FIX", category="Correctness", body="Leaks a handle."),
-            finding(5, "SHOULD_FIX", category="Correctness", body="Ignores the result."),
+            citing(4, "MUST FIX", category="Correctness", body="Leaks a handle."),
+            citing(5, "SHOULD_FIX", category="Correctness", body="Ignores the result."),
         ],
         "prior_dispositions": [
             {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "Line 3 still divides."}
@@ -1717,6 +1733,7 @@ def adapter_fixtures() -> list[Fixture]:
                 20,
                 repeats="a",
                 analyzer={"coverage": "known", "tool": "Roslynator.Analyzers", "rule": "RCS1001"},
+                cited={"path": "src/other.cs", "line": 40, "end_line": 42},
             ),
             _finding(
                 "c",
@@ -1791,6 +1808,7 @@ def schema_tables(schema: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         ("adapter-result", schema),
         ("adapter-result.findings[]", findings),
         ("adapter-result.findings[].analyzer", findings["properties"]["analyzer"]),
+        ("adapter-result.findings[].cited", findings["properties"]["cited"]),
         ("adapter-result.prior_dispositions[]", schema["properties"]["prior_dispositions"]["items"]),
         ("adapter-result.comment_dispositions[]", schema["properties"]["comment_dispositions"]["items"]),
         ("adapter-result.ci_dispositions[]", schema["properties"]["ci_dispositions"]["items"]),
@@ -1921,8 +1939,8 @@ REQUEST_CHECKED = frozenset({"repository", "pull_number", "head_sha"})
 # The adapter-result fields the validator also checks against the request or the other findings, each of which says
 # so in its description: those above must be the request's, a candidate key must be unique, a repeats must name a
 # finding, a disposition must answer one of the request's prior findings or comments, and a CI disposition's finding
-# must name a finding of the result.
-CROSS_CHECKED = REQUEST_CHECKED | {"candidate_key", "repeats", "finding_id", "comment_id", "finding"}
+# must name a finding of the result, and a cited range's last line must be no earlier than its first.
+CROSS_CHECKED = REQUEST_CHECKED | {"candidate_key", "repeats", "finding_id", "comment_id", "finding", "end_line"}
 
 
 def schema_accepts(described: dict[str, Any], name: str, target: dict[str, Any], value: Any) -> bool:

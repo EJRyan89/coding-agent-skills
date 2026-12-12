@@ -672,6 +672,31 @@ class PostTests(PostFixture):
         self.assert_refused(github, self.review(github, "--findings-file", str(path), "A002"), "has no finding A002")
         self.assertEqual([], github.calls)
 
+    def test_a_finding_citing_other_code_names_it_in_a_last_code_span_paragraph(self) -> None:
+        cited = self.audit_finding("A001", "src/lock.py", 13, "Body.")
+        cited["cited"] = {"path": "src/a `@team`.py", "line": 3, "end_line": 5}
+        own = self.audit_finding("A002", "src/lock.py", 14, "Other.")
+        own["cited"] = {"path": "src/lock.py", "line": 14}
+        path = self.findings_file([cited, own])
+        code, draft = self.review(FakeGitHub(), "--findings-file", str(path), "A001", "A002")
+        self.assertEqual(0, code, draft)
+        github = FakeGitHub()
+        code, lines = self.review(github, "--findings-file", str(path), "--post", draft[-1][7:], "A001", "A002")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(
+            ["Body.\n\nCited: ``src/a `@team`.py:3-5``", "Other."],
+            [comment["body"] for comment in self.sent_payload(github)["comments"]],
+        )
+
+    def test_the_cited_paragraph_counts_toward_the_body_limit(self) -> None:
+        finding = {"path": "src/lock.py", "line": 13, "cited": {"path": "src/other.py", "line": 2}}
+        cited = "\n\nCited: `src/other.py:2`"
+        fits = "x" * (review_post.BODY_LIMIT - len(cited))
+        self.assertEqual(fits + cited, review_post.comment_body("A001", None, fits, finding))
+        with self.assertRaisesRegex(review_post.PostError, "A001's comment is 65537 characters, more than the 65536"):
+            review_post.comment_body("A001", None, fits + "x", finding)
+        self.assertEqual(fits + "x", review_post.comment_body("A001", None, fits + "x"))
+
     def test_a_body_with_backslashes_and_backticks_arrives_unchanged(self) -> None:
         body = 'Use `re.compile(r"\\d+\\\\")`, not "\\n" in ```python\nprint("\\t")\n```.\n\n$HOME `$(x)` \\'
         path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, body)])

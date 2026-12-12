@@ -17,7 +17,8 @@ Claude Code asks before running it.
           as A001; a file naming the placeholder pair audit-skill writes, review-document.local/skill-audit and pull
           request 1, is taken as one for the pull request --repository and --pull name, and any other file must name
           that pull request itself. A comment's body is the finding's title, a blank line, and its body, or its body
-          alone for a finding with no title, each with one leading severity label removed.
+          alone for a finding with no title, each with one leading severity label removed, then, for a finding whose
+          `cited` names other code than its line, a blank line and `Cited: <path:line>` in a code span.
           Prints PAYLOAD <owner/repo#number> <path>, then COMMENT <finding> <path>:<line> <body> for each comment,
           the body on one line, each character of it that renders as nothing, such as U+202E or U+034F, shown as
           its escape, such as \\u202e, then DIGEST <sha256>; with --post, then PENDING <review id> <address>, then
@@ -26,7 +27,8 @@ Claude Code asks before running it.
           that fails after the post, is named on a line UNLISTED <reason> instead: the review was created, and edit
           then needs the comment's node ID from elsewhere. The request holds the body as it is.
   edit    The body of comment --comment, a GraphQL node ID, of the user's pending review of the pull request, set to
-          the text of --body-file (UTF-8), with one leading severity label removed.
+          the text of --body-file (UTF-8), with one leading severity label removed. It reads no record, so it adds or
+          removes no Cited line: the body is the file's text.
           Prints PAYLOAD <owner/repo#number> <path>, EDIT <node id> <path>:<line>, BODY <body on one line, as COMMENT
           shows one>, then DIGEST <sha256>; with --post, then EDITED <node id>.
 
@@ -55,6 +57,7 @@ import hashlib
 import re
 import sys
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -84,7 +87,14 @@ from review_github import (
     write_request,
 )
 from review_io import PersistenceError
-from review_records import FINDING_ID, validate_adapter_result, validate_record_pair
+from review_records import (
+    FINDING_ID,
+    cited_place,
+    cites_elsewhere,
+    code_span,
+    validate_adapter_result,
+    validate_record_pair,
+)
 from review_specialists import parse_unified_diff
 from review_vocabularies import SEVERITIES, SEVERITY_SECTIONS
 
@@ -151,12 +161,17 @@ def without_label(text: str) -> str:
     return text if label is None else text[label.end() :]
 
 
-def comment_body(name: str, title: str | None, body: str) -> str:
+def comment_body(name: str, title: str | None, body: str, finding: Mapping[str, Any] | None = None) -> str:
     """A comment's text: the title, a blank line, and the body, each without a leading severity label, or the body
-    alone without a title; refused when it holds no text or is longer than GitHub takes."""
+    alone without a title; then, for a `finding` whose `cited` names other code than the line the comment sits on, a
+    last paragraph `Cited: <path:line>` in a code span, so GitHub, which places a comment only on a line the pull
+    request changes, still points at the code, and a path can neither end the span nor mention anyone. Refused when
+    it holds no text or is longer than GitHub takes, the Cited line counted."""
     parts = [part for part in (without_label(title) if title else "", without_label(body)) if part.strip()]
     if not parts:
         raise PostError(f"{name} has no text but its severity label")
+    if finding is not None and cites_elsewhere(finding):
+        parts.append(f"Cited: {code_span(cited_place(finding['cited']))}")
     text = "\n\n".join(parts)
     if len(text) > BODY_LIMIT:
         raise PostError(f"{name}'s comment is {len(text)} characters, more than the {BODY_LIMIT} GitHub takes")
@@ -218,7 +233,7 @@ def record_findings(root: Path, repository: str, pull: int, version: int, names:
         raise PostError(f"review v{version} of {repository}#{pull} has no finding {', '.join(missing)}")
     picked = [findings[identifier] for _, identifier in chosen]
     return record["pull_request"]["head_sha"], [
-        Chosen(name, item["path"], item["line"], comment_body(name, item.get("title"), item["body"]))
+        Chosen(name, item["path"], item["line"], comment_body(name, item.get("title"), item["body"], item))
         for (name, _), item in zip(chosen, picked, strict=True)
     ]
 
@@ -256,7 +271,12 @@ def file_findings(path: Path, repository: str, pull: int, names: list[str]) -> t
     if missing:
         raise PostError(f"the findings file has no finding {', '.join(flat_text(name) for name in missing)}")
     return result["head_sha"], [
-        Chosen(name, findings[name]["path"], findings[name]["line"], comment_body(name, None, findings[name]["body"]))
+        Chosen(
+            name,
+            findings[name]["path"],
+            findings[name]["line"],
+            comment_body(name, None, findings[name]["body"], findings[name]),
+        )
         for name in names
     ]
 
