@@ -1106,17 +1106,17 @@ def refuse_name(name: str) -> None:
         )
 
 
-def first_folder(folders: tuple[str, ...], matches: Callable[[str], bool]) -> Path | None:
-    """The path of the first of `folders`, the names of nested folders, whose name `matches` accepts, or None."""
-    for depth, folder in enumerate(folders, start=1):
-        if matches(folder):
-            return Path(*folders[:depth])
+def unprintable_folder(relative: Path) -> Path | None:
+    """The shortest leading folder path of `relative` that a FOUND or CANDIDATE line, which prints the path after a
+    space, would not print as it is, or None. Each folder is judged where the line prints it, after the space or a
+    separator and before a separator, since a character such as a presentation selector shows or not by what is
+    before it."""
+    folders = relative.parts[:-1]
+    for depth in range(1, len(folders) + 1):
+        leading = Path(*folders[:depth])
+        if not prints_as_is(f" {leading}{os.sep}"):
+            return leading
     return None
-
-
-def unprintable(name: str) -> bool:
-    """Whether a folder's name would not print as it is between the slashes of a FOUND or CANDIDATE path."""
-    return not prints_as_is(f"/{name}/")
 
 
 def unsearched_lines(walk: Walk, top: Path, wanted: Callable[[str], bool]) -> list[str]:
@@ -1180,7 +1180,7 @@ def resolve(name: str, top: Path) -> list[str]:
             reason = flat_text(examined_reason(error))
             unsearched.append(f"UNSEARCHED {flat_text(str(relative))} the file cannot be examined: {reason}")
             continue
-        folder = first_folder(relative.parts[:-1], unprintable)
+        folder = unprintable_folder(relative)
         if folder is None:
             found.append(relative)
             continue

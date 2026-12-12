@@ -3632,6 +3632,29 @@ class ResolveTests(unittest.TestCase):
             self.resolve(),
         )
 
+    def test_a_top_folder_whose_name_starts_with_a_presentation_selector_is_named_unsearched(self) -> None:
+        # The FOUND line prints the path after a space, where the selector has no character to follow and shows as its
+        # escape; below a top folder it follows the separator and prints as it is.
+        self.write(chr(0xFE0F) + "notes/design.md", "docs/design.md")
+        self.assertEqual(
+            [
+                "UNSEARCHED " + chr(92) + "ufe0fnotes the folder's name holds a character a line shows only as a "
+                "space or an escape",
+                f"CANDIDATE {Path('docs/design.md')}",
+            ],
+            self.resolve(),
+        )
+        (self.top / "docs" / "design.md").unlink()
+        self.write("docs/" + chr(0xFE0F) + "deep/design.md")
+        self.assertEqual(
+            [
+                "UNSEARCHED " + chr(92) + "ufe0fnotes the folder's name holds a character a line shows only as a "
+                "space or an escape",
+                f"CANDIDATE {Path('docs', chr(0xFE0F) + 'deep', 'design.md')}",
+            ],
+            self.resolve(),
+        )
+
     @unittest.skipIf(sys.platform == "win32", "Windows drops a space at the end of a folder's name")
     def test_a_match_in_a_folder_whose_name_prints_as_it_is_between_slashes_is_found(self) -> None:
         self.write("two  spaces/trailing /" + chr(0x2764) + chr(0xFE0F) + "/design.md")
