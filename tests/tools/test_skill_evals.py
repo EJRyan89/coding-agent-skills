@@ -112,6 +112,9 @@ REVIEW_REPOSITORY_ROLES = {
     "open-spelling": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary"
     ),
+    "reader-drop": (
+        "documentation,documentation-drift,reader-change,sibling-search,skill-scripts,trust-boundary,untested-changes"
+    ),
     "tested-change": "documentation-drift,generic-review,sibling-search",
     "text-read-policy": "documentation-drift,sibling-search,validation-policy",
     "token-respelling": "generic-review,workflow-token",
@@ -4993,6 +4996,7 @@ REVIEW_REPOSITORY_EXPECTATIONS = {
     "missed-sibling": 1,
     "misstated-exit-status": 1,
     "open-spelling": 1,
+    "reader-drop": 1,
     "tested-change": 2,
     "text-read-policy": 1,
     "token-respelling": 1,
@@ -5074,10 +5078,10 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
 
 def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_whole_rows() -> None:
     # Each sweep's cases together are its skill's whole run: every scenario once, whose counts are the totals a full
-    # run's row gives, 28 for review-document and 21 for review-repository on each model.
+    # run's row gives, 28 for review-document and 22 for review-repository on each model.
     for skill, cases, total in (
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
-        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 21),
+        ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 22),
     ):
         assert [scenario.name for scenario in review_scenarios(skill)] == list(cases)
         assert sum(cases.values()) == total

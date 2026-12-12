@@ -61,6 +61,7 @@ from review_run import (
 from review_runtime import (
     GENERIC_SPECIALIST,
     MATERIALIZATION_FILE,
+    READS_EACH_FILE,
     SOURCE_SNAPSHOT_MANIFEST,
     RuntimeContractError,
     _snapshot_files,
@@ -72,9 +73,10 @@ from review_specialists import (
     holds_source_read,
     load_materialized_manifest,
     parse_unified_diff,
+    quoted_path,
     verify_generic_instructions,
 )
-from snapshot_manifest import configured_exclusions
+from snapshot_manifest import configured_exclusions, snapshot_sources
 from text_lines import program_lines
 
 # What the reviewer's checks raise when a file is not what prepare materialized, a refusal they word through
@@ -348,6 +350,21 @@ UNREAD_SOURCE = (
     "the reviewer read no file of the source snapshot, and its reviewer manifest holds this role to a source read "
     "(reads_source): its instructions read files under SOURCE_ROOT before they conclude; rerun the role"
 )
+# Why they refuse the result of a role its reviewer manifest holds to reading each file it reviews (READS_EACH_FILE)
+# when the attempt they judge did not read each of them, naming the first NAMED_UNREAD_FILES it did not read.
+UNREAD_FILES = (
+    "the reviewer did not read {files} under SOURCE_ROOT, and its reviewer manifest holds this role to reading each "
+    "file it reviews (reads_source: files); rerun the role"
+)
+NAMED_UNREAD_FILES = 3
+
+
+def unread_files_reason(paths: Sequence[str]) -> str:
+    """The reason a role held to reading each file it reviews is refused, naming the first NAMED_UNREAD_FILES of the
+    snapshot paths it did not read, each a JSON string as its prompt names it, then how many more there are."""
+    named = ", ".join(quoted_path(path) for path in paths[:NAMED_UNREAD_FILES])
+    more = len(paths) - NAMED_UNREAD_FILES
+    return UNREAD_FILES.format(files=named + (f" and {more} more" if more > 0 else ""))
 
 
 def planned_roles(run: Path, state: RunState, results: Mapping[str, Path] | None = None) -> list[dict[str, Any]]:
@@ -362,7 +379,10 @@ def unread_source_roles(
     run: Path, state: RunState, planned: Sequence[Mapping[str, Any]], roles: Sequence[str]
 ) -> dict[str, str]:
     """Each of `roles` that its reviewer manifest holds to a source read (`holds_source_read`) and whose current
-    attempt read no file of the source snapshot, with the reason its result is refused.
+    attempt read no file of the source snapshot, with the reason its result is refused; for a role held to reading
+    each file it reviews (READS_EACH_FILE), each whose attempt did not read every one of its files the snapshot holds,
+    where `snapshot_sources` says it holds it, with the reason naming those it did not read. Such a role none of whose
+    files the snapshot holds is held as any other: to reading a file of the snapshot.
 
     Whether a role is held is the plan's record, which prepare decided once (`source_read_exempt`): an incremental
     re-review, whose roles review files already reviewed or a small change by the operator's choice of scope, exempts
@@ -385,15 +405,21 @@ def unread_source_roles(
     held = [role for role in planned if role["id"] in roles and holds_source_read(role)]
     if not held:
         return {}
-    configured = configured_exclusions(run / "source")
+    source = run / "source"
+    configured = configured_exclusions(source)
     refused: dict[str, str] = {}
     for role in held:
         identity = role["id"]
         if role["files"] and all(path in configured for path in role["files"]):
             continue
         log = attempt_log(run, state, identity)
-        read = file_presence.is_present(log, other_is_absent=True) and bool(_read_log(log, run / "source")[0])
-        if not read:
+        read = _read_log(log, source)[0] if file_presence.is_present(log, other_is_absent=True) else {}
+        required = snapshot_sources(source, role["files"]) if role.get("reads_source") == READS_EACH_FILE else []
+        # Keyed as `_read_log` keys a logged path, so a path is compared as the file system compares it.
+        unread = [path for path in required if path_key(source.joinpath(path), textual=True) not in read]
+        if unread:
+            refused[identity] = unread_files_reason(unread)
+        elif not read:
             refused[identity] = UNREAD_SOURCE
     return refused
 

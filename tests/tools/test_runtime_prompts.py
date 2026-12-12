@@ -366,6 +366,7 @@ class RuntimePromptsTestCase(unittest.TestCase):
                 "review-insights/synthesis.txt",
                 "review-prs/copilot-entrypoint.txt",
                 "review-prs/generic-review.txt",
+                "review-repository/reader-change.txt",
                 "review-repository/sibling-spellings.txt",
             ],
             samples,
@@ -374,6 +375,15 @@ class RuntimePromptsTestCase(unittest.TestCase):
             text = (self.root / "docs" / "runtime-prompts" / sample).read_text(encoding="utf-8")
             self.assertRegex(text, r"reply with (?:exactly|only)\W+WROTE <temp>", sample)
             self.assertNotIn(str(runtime_prompts.REPOSITORY_ROOT), text, sample)
+        # The role held to reading each file it reviews is told which, at the path the snapshot holds it.
+        reader = (self.root / "docs" / "runtime-prompts" / "review-repository" / "reader-change.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "each changed file in your scope, so read\n  there each of these, at the path SOURCE_ROOT holds it, "
+            'each path a JSON string:\n  "skills/audit-ai-config/scripts/audit_ai_config.py"\n',
+            reader,
+        )
 
     def test_copilot_sample_pins_the_real_host_contract_and_staging_destination(self) -> None:
         text = runtime_prompts.normalized(runtime_prompts.copilot_entrypoint(self.root / "copilot"), self.root)
