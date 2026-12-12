@@ -25,7 +25,6 @@ import sys
 import tarfile
 import tempfile
 import threading
-import time
 import unittest
 from collections.abc import Callable, Sequence
 from datetime import date
@@ -38,6 +37,7 @@ from xml.parsers import expat
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import bounded_process
 import executable_locator
 import file_lock
 import review_batches
@@ -66,7 +66,14 @@ from review_operation import reviewed_head
 from review_records import Comment, ReviewRecord, payload_hash
 from review_runtime import materialize_source_snapshot, verify_github_tarball
 from test_review_archive import unlistable
-from test_review_documents import StubPdftotext, body_xml, paragraph, pdf_document, word_document
+from test_review_documents import (
+    OUTLASTING_SECONDS,
+    StubPdftotext,
+    body_xml,
+    paragraph,
+    pdf_document,
+    word_document,
+)
 from test_review_pipeline import checked_run_list, claim
 from test_review_post import NODE, FakeGitHub, PostFixture
 from test_review_source import short_alias, short_name
@@ -77,6 +84,8 @@ SELECTOR = "example/one#12"
 IDENTITY = ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid")
 POLICY = {"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3}
 AGENT = "a71dab35ebc1b97eb"  # the form Claude Code gives an agent ID
+# The extraction limit the slow PDF alone is given, which its stub, sleeping far longer, must run out.
+SLOW_PDF_SECONDS = 1.0
 
 Entries = dict[bytes, tuple[str, bytes]]  # raw path -> (mode, content); a link's content is its target
 
@@ -1129,7 +1138,7 @@ class DocumentExtractionTests(AdversarialFixture):
         stub = StubPdftotext(
             self,
             {"marker": b"REJECTED", "output": "partial", "status": 1},
-            {"marker": b"SLOW", "output": "Scope\n", "sleep": 30},
+            {"marker": b"SLOW", "output": "Scope\n", "sleep": OUTLASTING_SECONDS},
             {"marker": b"FLOOD", "repeat": 64},  # 4 MiB of text, were it all read
             output=f"Scope\n{planted}\n\f",
         )
@@ -1140,14 +1149,23 @@ class DocumentExtractionTests(AdversarialFixture):
             "docs/flood.pdf": pdf_document(["FLOOD"]),
         }
         self.pull_request(files({**hostile, "docs/spec.pdf": pdf_document(["Scope", planted])}))
-        started = time.monotonic()
+        # Only the slow PDF's extraction is given a short limit, which it must run out: every other extraction keeps
+        # the real one, which no runner's start-up of the tool comes near.
+        streaming = bounded_process.streaming  # the one review_documents imports
+
+        def limited(command: list[str], **limits: Any) -> contextlib.AbstractContextManager[Any]:
+            if b"SLOW" in Path(command[-2]).read_bytes():
+                limits = {**limits, "idle_timeout": SLOW_PDF_SECONDS, "timeout": SLOW_PDF_SECONDS}
+            return streaming(command, **limits)
+
         with (
             mock.patch.object(review_runtime, "MAX_CHANGED_FILE_BYTES", 4096),
-            mock.patch.object(review_documents, "PDF_EXTRACTION_SECONDS", 5.0),
+            mock.patch.object(review_documents, "streaming", side_effect=limited),
         ):
             ready = self.prepare()
-        self.assertLess(time.monotonic() - started, 60, "no document holds the review past the tool's time limit")
         given = {bytes.fromhex(call["document"]) for call in stub.calls()}
+        ended = {bytes.fromhex(call["document"]) for call in stub.calls(ended=True)}
+        self.assertNotIn(hostile["docs/slow.pdf"], ended, "no document holds the review past the tool's time limit")
         self.assertNotIn(hostile["docs/large.pdf"], given, "a PDF over the changed-file limit never reaches the tool")
         self.assertEqual(4, len(given))
         source = ready["run"] / "source"
@@ -1163,7 +1181,7 @@ class DocumentExtractionTests(AdversarialFixture):
         notes = "\n".join(ready["notes"])
         for path, reason in (
             ("docs/rejected.pdf", "pdftotext could not read it (exit status 1)"),
-            ("docs/slow.pdf", "pdftotext did not finish within 5 seconds"),
+            ("docs/slow.pdf", f"pdftotext did not finish within {review_documents.PDF_EXTRACTION_SECONDS:g} seconds"),
             ("docs/flood.pdf", "its text is over 1 MiB"),
         ):
             self.assertIn(f'the text of document "{path}" could not be extracted ({reason})', notes)

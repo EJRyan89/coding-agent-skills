@@ -157,6 +157,11 @@ class AdapterLineTests(unittest.TestCase):
 # Real listings, captured with their provenance in tests/fixtures/captured-output/provenance.json, with the throwaway
 # folder they were captured in written <temp> and the profile folder <home>; each is read here with both put back.
 CAPTURED = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "captured-output"
+# A close grace no passing test waits out: the deadline has already killed the program, so closing only reaps it, and
+# a listing that left its program running waits the whole grace and then kills it, which the test sees.
+OUTLASTING_GRACE = 60
+# Lines judged at a millisecond each, so at least ten seconds of judging, far past a one-second deadline.
+JUDGED_PAST_THE_DEADLINE = 10_000
 CAPTURED_TEMP = "C:\\captured\\temp" if platform_support.WINDOWS else "/captured/temp"
 CAPTURED_HOME = "C:\\captured\\profile" if platform_support.WINDOWS else "/captured/profile"
 
@@ -885,32 +890,42 @@ class ConverseTests(DeployerTestCase):
             self.talk(self.program("import sys\nsys.exit(2)\n"))
 
     def test_a_program_that_never_answers_is_stopped_at_the_timeout(self) -> None:
-        arguments = self.program("import time\ntime.sleep(60)\n")
-        started = time.monotonic()
-        with self.assertRaisesRegex(ListingError, r"^no answer within 1 seconds$"):
+        # The listing kills the program at its deadline, so closing finds it gone and never needs the kill that ends a
+        # grace run out, which a program sleeping far past the grace would need.
+        arguments = self.program("import time\ntime.sleep(600)\n")
+        with (
+            mock.patch.object(discovery, "CLOSE_GRACE", OUTLASTING_GRACE),
+            mock.patch.object(discovery, "_kill", wraps=discovery._kill) as killed,
+            self.assertRaisesRegex(ListingError, r"^no answer within 1 seconds$"),
+        ):
             self.talk(arguments, ['{"id": 0}'], answered=discovery.codex_answered, timeout=1)
-        self.assertLess(time.monotonic() - started, discovery.CLOSE_GRACE)
+        killed.assert_not_called()
 
     def test_a_program_whose_output_never_pauses_is_stopped_at_the_timeout(self) -> None:
         # Output that arrives faster than each line is judged keeps the queue full, so a deadline read only when the
         # queue was empty never came. Judging a line takes a millisecond here, so the program always stays ahead, and
-        # a line judged once ten seconds have passed is taken as the answer, so a listing that outlives its deadline
-        # fails this test rather than hanging it.
+        # the line judged after JUDGED_PAST_THE_DEADLINE, at least ten seconds of judging, is taken as the answer, so a
+        # listing that outlives its deadline fails this test rather than hanging it.
         arguments = self.program("""
             import sys
             while True:
                 sys.stdout.write("noise\\n" * 1000)
                 sys.stdout.flush()
         """)
-        started = time.monotonic()
+        judged: list[str] = []
 
-        def answered(_line: str) -> bool:
+        def answered(line: str) -> bool:
             time.sleep(0.001)
-            return time.monotonic() - started > 10
+            judged.append(line)
+            return len(judged) > JUDGED_PAST_THE_DEADLINE
 
-        with self.assertRaisesRegex(ListingError, r"^no answer within 1 seconds$"):
+        with (
+            mock.patch.object(discovery, "CLOSE_GRACE", OUTLASTING_GRACE),
+            mock.patch.object(discovery, "_kill", wraps=discovery._kill) as killed,
+            self.assertRaisesRegex(ListingError, r"^no answer within 1 seconds$"),
+        ):
             self.talk(arguments, ['{"id": 0}'], answered=answered, timeout=1)
-        self.assertLess(time.monotonic() - started, discovery.CLOSE_GRACE)
+        killed.assert_not_called()  # the deadline killed it, so closing waited for no grace
 
     def test_a_line_already_queued_when_the_deadline_passes_is_not_read(self) -> None:
         # Queue.get with no time left still returns a queued line, so an answer, or noise, read after the deadline was
@@ -957,7 +972,7 @@ class ConverseTests(DeployerTestCase):
             with self.subTest(answer=answer[:24]):
                 spelled = self.root / "answer.json"
                 spelled.write_text(answer, encoding="utf-8")
-                started = time.monotonic()
+                # A refusal waited out would end as the twenty-second timeout's message instead.
                 with mock.patch.object(discovery, "CLOSE_GRACE", 0.5), self.assertRaises(ListingError) as caught:
                     discovery.parse_codex(
                         self.talk(
@@ -968,7 +983,6 @@ class ConverseTests(DeployerTestCase):
                         )
                     )
                 self.assertEqual(f"its skills/list answer was refused: {reason}", str(caught.exception))
-                self.assertLess(time.monotonic() - started, 15, "the refused answer was waited out")
 
     def test_an_answer_whose_id_is_spelled_as_a_float_is_taken_as_an_integer_spelled_one_is(self) -> None:
         # One rule matches the id of a taken answer and of a refused one: a number equal to the request's.
@@ -1124,12 +1138,14 @@ class ConverseTests(DeployerTestCase):
         arguments = self.program("""
             import time
             print("done", flush=True)
-            time.sleep(60)
+            time.sleep(600)
         """)
-        started = time.monotonic()
-        with mock.patch.object(discovery, "CLOSE_GRACE", 0.5):
+        with (
+            mock.patch.object(discovery, "CLOSE_GRACE", 0.5),
+            mock.patch.object(discovery, "_kill", wraps=discovery._kill) as killed,
+        ):
             self.assertEqual(["done"], self.talk(arguments, ["ask"], answered=lambda line: line == "done\n"))
-        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(1, killed.call_count, "killed once its grace ran out, never waited out")
 
 
 class VerifyCommandTests(DeployerTestCase):

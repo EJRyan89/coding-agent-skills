@@ -24,7 +24,7 @@ import threading
 import time
 import types
 import unittest
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, override
@@ -249,6 +249,9 @@ def square(a):
 if __name__ == "__main__":
     print(square(int(sys.argv[1])))
 """
+# A fake clock's first reading, and the seconds it moves on by its second.
+CLOCK_START = 1000.0
+CLOCKED_SECONDS = 7.5
 CONTEXT_SUITE = """import subprocess
 import sys
 import unittest
@@ -1745,6 +1748,13 @@ class CoverageReachFixtures(unittest.TestCase):
         "    pathlib.Path(sys.argv[sys.argv.index('-o') + 1]).mkdir()\n"
     )
 
+    @contextlib.contextmanager
+    def clocked(self) -> Iterator[None]:
+        """The gate's clock read twice, CLOCKED_SECONDS apart, as the reach pass reads it around a suite's run."""
+        readings = iter((CLOCK_START, CLOCK_START + CLOCKED_SECONDS))
+        with mock.patch.object(mutation_gate, "time", types.SimpleNamespace(monotonic=lambda: next(readings))):
+            yield
+
     def reach(
         self,
         actions: dict[str, str],
@@ -1773,12 +1783,12 @@ class CoverageReachFixtures(unittest.TestCase):
                 return mutation_gate.coverage_reach(tree, suite, ["tools/calc.py"], 60.0)
 
     def test_a_suite_whose_coverage_data_is_combined_and_reported_is_measured(self) -> None:
-        result = self.reach({})
+        with self.clocked():
+            result = self.reach({})
         if not isinstance(result, Reach):
             self.fail(f"the reach was not measured: {result}")
         self.assertEqual({"tools/calc.py": frozenset()}, dict(result.lines))
-        self.assertIsInstance(result.seconds, float)
-        self.assertGreater(result.seconds, 0.0)
+        self.assertEqual(CLOCKED_SECONDS, result.seconds)  # the suite's run, between the clock's two readings
 
     @unittest.skipUnless(sys.platform in ("linux", "win32"), "only Linux and Windows bound a process's memory")
     def test_a_suite_that_needs_more_than_the_bound_unmutated_fails_unmutated(self) -> None:
@@ -1804,12 +1814,13 @@ class CoverageReachFixtures(unittest.TestCase):
 
     def test_a_suite_that_ran_no_line_of_the_modules_is_measured_and_reached_nothing(self) -> None:
         # coverage.py 7.16.2 prints this on stdout and exits 1 when nothing in the include list ran.
-        result = self.reach({"json": "fail 1 No data to report."})
+        with self.clocked():
+            result = self.reach({"json": "fail 1 No data to report."})
         if not isinstance(result, Reach):
             self.fail(f"the reach was not measured: {result}")
         self.assertEqual({"tools/calc.py": frozenset()}, dict(result.lines))
         self.assertEqual({}, dict(result.tests))
-        self.assertGreater(result.seconds, 0.0)
+        self.assertEqual(CLOCKED_SECONDS, result.seconds)
 
     def test_no_data_is_read_as_reaching_nothing_only_from_coverage_json_exiting_1_with_that_message_alone(
         self,
