@@ -335,37 +335,41 @@ def claude_imports_output(text: str) -> list[str]:
     return claude_imports_lines(audit_ai_config.read_claude_imports(text)) or ["no imports"]
 
 
-AUDIT_AI_CONFIG = "skills/audit-ai-config/scripts/"
-SKILL_CORE = "skills/ejryan89-skill-core/scripts/"
+AUDIT_AI_CONFIG_SCRIPTS = "skills/audit-ai-config/scripts/"
+SKILL_CORE_SCRIPTS = "skills/ejryan89-skill-core/scripts/"
 RECORDED: tuple[Recorded, ...] = (
     Recorded(
         "audit_ai_config.read_claude_imports",
         claude_imports_grid,
         claude_imports_output,
         (
-            f"{AUDIT_AI_CONFIG}audit_ai_config.py",
-            f"{AUDIT_AI_CONFIG}marked_block.py",
-            f"{SKILL_CORE}hidden_comments.py",
-            f"{SKILL_CORE}markdown_sections.py",
+            f"{AUDIT_AI_CONFIG_SCRIPTS}audit_ai_config.py",
+            f"{AUDIT_AI_CONFIG_SCRIPTS}marked_block.py",
+            f"{SKILL_CORE_SCRIPTS}hidden_comments.py",
+            f"{SKILL_CORE_SCRIPTS}markdown_sections.py",
         ),
     ),
     Recorded(
         "catalogue_tests.refusal",
         catalogue_grid,
         catalogue_output,
-        (f"{SKILL_CORE}catalogue_tests.py", f"{SKILL_CORE}python_names.py"),
+        (f"{SKILL_CORE_SCRIPTS}catalogue_tests.py", f"{SKILL_CORE_SCRIPTS}python_names.py"),
     ),
     Recorded(
         "frontmatter.parse",
         frontmatter_grid,
         frontmatter_output,
-        (f"{SKILL_CORE}frontmatter.py", f"{SKILL_CORE}json_reader.py", f"{SKILL_CORE}text_lines.py"),
+        (
+            f"{SKILL_CORE_SCRIPTS}frontmatter.py",
+            f"{SKILL_CORE_SCRIPTS}json_reader.py",
+            f"{SKILL_CORE_SCRIPTS}text_lines.py",
+        ),
     ),
     Recorded(
         "python_reader.parse",
         python_grid,
         python_output,
-        (f"{SKILL_CORE}python_reader.py", f"{SKILL_CORE}nesting_depth.py"),
+        (f"{SKILL_CORE_SCRIPTS}python_reader.py", f"{SKILL_CORE_SCRIPTS}nesting_depth.py"),
     ),
 )
 
