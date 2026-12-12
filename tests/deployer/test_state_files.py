@@ -10,13 +10,23 @@ from __future__ import annotations
 import errno
 import functools
 import json
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
 
-from harness import SOURCE_ID, ZERO_HASH, DeployerTestCase, install_entry, journal_line, probe_returning
+from harness import (
+    NO_WAITS,
+    SOURCE_ID,
+    ZERO_HASH,
+    DeployerTestCase,
+    install_entry,
+    journal_line,
+    meeting_a_replace,
+    probe_returning,
+)
 
 from deployer import discovery, fsops, manifest, platform_support, render, state_files
 from deployer.errors import DeployError, SourceRefusal
@@ -436,6 +446,90 @@ class StateFileTests(DeployerTestCase):
         refusal = f"ERROR: source.json at {shown(source_json)} is not a file."
         # The refusal ends with the step to put source.json back, which is_present no longer lets a caller leave out.
         self.deploy_fails("--all", "--dry-run", pattern=f"{refusal}\n{re.escape(SOURCE_JSON_REMEDY)}")
+
+
+class ReplacedManifestTests(DeployerTestCase):
+    """A read of the manifest that meets another deployment's replace of it, as `check` and `verify` may, holding no
+    lock: on Windows the open may be refused with PermissionError, or the name absent, for a moment."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha")
+        self.make_config()
+        self.deploy_ok("--all")
+
+    def load(self, *, replaced: bool) -> manifest.Manifest:
+        return manifest.load(self.manifest_file, replaced=replaced)
+
+    def assert_recorded(self, loaded: manifest.Manifest) -> None:
+        self.assertIsNotNone(loaded.source(SOURCE_ID))
+
+    def test_a_read_refused_while_another_deployment_replaces_the_manifest_is_tried_again(self) -> None:
+        for replaced in (True, False):
+            with self.subTest(replaced=replaced), meeting_a_replace(self.manifest_file, refused=2) as events:
+                self.assert_recorded(self.load(replaced=replaced))
+                self.assertEqual(["present", "refused", "refused", "read"], events)
+
+    def test_a_read_refused_after_every_wait_is_refused_with_the_reason(self) -> None:
+        with (
+            meeting_a_replace(self.manifest_file, refused=len(NO_WAITS) + 1) as events,
+            self.assertRaises(DeployError) as raised,
+        ):
+            self.load(replaced=True)
+        self.assertEqual(["present", *["refused"] * (len(NO_WAITS) + 1)], events)
+        self.assertEqual(
+            f"ERROR: Could not read the manifest: {platform_support.normalize(self.manifest_file)}: "
+            f"{os.strerror(errno.EACCES)}",
+            raised.exception.lines[0],
+        )
+
+    def test_a_name_hidden_by_the_replace_is_waited_out_only_by_a_read_that_holds_no_lock(self) -> None:
+        with meeting_a_replace(self.manifest_file, hidden=1) as events:
+            self.assert_recorded(self.load(replaced=True))
+        self.assertEqual(["absent", "present", "read"], events)
+        # A deployment reads it under the lock, which no other deployment's replace meets: nothing there is none. So
+        # does a caller that leaves `replaced` out, as a deployment and the dry run do.
+        reads: dict[str, Callable[[], manifest.Manifest]] = {
+            "replaced=False": lambda: self.load(replaced=False),
+            "by default": lambda: manifest.load(self.manifest_file),
+        }
+        for name, read in reads.items():
+            with self.subTest(name), meeting_a_replace(self.manifest_file, hidden=1) as events:
+                self.assertIsNone(read().source(SOURCE_ID))
+            self.assertEqual(["absent"], events)
+
+    def test_a_name_missing_where_no_replace_hides_it_is_none_at_once(self) -> None:
+        # macOS and Linux: a rename never hides the name it replaces, so nothing there is none without a wait.
+        with meeting_a_replace(self.manifest_file, hidden=1, name_hidden=False) as events:
+            self.assertIsNone(self.load(replaced=True).source(SOURCE_ID))
+        self.assertEqual(["absent"], events)
+
+    def test_a_name_hidden_between_the_check_and_the_read_is_waited_out_only_by_a_read_that_holds_no_lock(
+        self,
+    ) -> None:
+        with meeting_a_replace(self.manifest_file, refused=1, refusal=FileNotFoundError) as events:
+            self.assert_recorded(self.load(replaced=True))
+        self.assertEqual(["present", "refused", "read"], events)
+        with (
+            meeting_a_replace(self.manifest_file, refused=1, refusal=FileNotFoundError) as events,
+            self.assertRaises(DeployError) as raised,
+        ):
+            self.load(replaced=False)
+        self.assertEqual(["present", "refused"], events)
+        self.assertTrue(raised.exception.lines[0].startswith("ERROR: Could not read the manifest: "))
+
+    def test_a_directory_in_place_of_the_manifest_is_refused_at_once_by_a_read_that_holds_no_lock(self) -> None:
+        self.manifest_file.unlink()
+        self.manifest_file.mkdir()
+        with meeting_a_replace(self.manifest_file) as events, self.assertRaises(DeployError) as raised:
+            self.load(replaced=True)
+        self.assertEqual(
+            f"ERROR: The manifest at {platform_support.normalize(self.manifest_file)} is not a file.",
+            raised.exception.lines[0],
+        )
+        self.assertEqual([], events)
 
 
 class RenderedAndListedTests(DeployerTestCase):
