@@ -1041,6 +1041,24 @@ RATIO_TIMED_BY_ITSELF = (
             4,
             id="a duration handed to a helper inside an assertion, refused",
         ),
+        pytest.param(
+            "from time import monotonic as clock\n"
+            "def test_a() -> None:\n"
+            "    a = clock()\n"
+            "    assert_quick(clock() - a, 30)\n",
+            4,
+            id="a duration first among the arguments of an assertion unittest does not define",
+        ),
+        pytest.param(
+            "import unittest\n"
+            "from time import monotonic as clock\n"
+            "class C(unittest.TestCase):\n"
+            "    def test_a(self) -> None:\n"
+            "        a = clock()\n"
+            "        self.assertQuick(30, clock() - a)\n",
+            6,
+            id="a duration second among the arguments of a TestCase assertion unittest does not define",
+        ),
     ],
 )
 def test_an_assertion_that_holds_a_clock_duration_fails(source: str, line: int) -> None:
