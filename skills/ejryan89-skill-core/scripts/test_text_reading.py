@@ -423,8 +423,8 @@ reader = types.ModuleType("reader")
 vars(reader).update(
     re=re,
     NEWLINE=re.compile("\n"),
-    OPENER=re.compile("<!--"),
-    CLOSER=re.compile("-->"),
+    OPENER=re.compile("<<"),
+    CLOSER=re.compile(">>"),
     LEADING_BLANKS=re.compile("[ \t]*"),
     TABLE={"word": re.compile("[a-z]+")},
     PAIR=(re.compile("a"), "a"),
@@ -461,7 +461,7 @@ def lines_split_from_the_start(text: str) -> list[int]:
     return [len(text[:position].splitlines()) for position in range(len(text)) if text[position] == "x"]
 
 
-def comments_closed(text: str) -> int:
+def blocks_closed(text: str) -> int:
     """Each opener's closer, searched for from the opener."""
     closed, position = 0, 0
     while (opener := reader.OPENER.search(text, position)) is not None:
@@ -472,7 +472,7 @@ def comments_closed(text: str) -> int:
     return closed
 
 
-def comments_closed_from_the_start(text: str) -> int:
+def blocks_closed_from_the_start(text: str) -> int:
     """Each opener's closer, searched for from the text's start and skipped up to the opener."""
     closed, position = 0, 0
     while (opener := reader.OPENER.search(text, position)) is not None:
@@ -528,7 +528,7 @@ def held_in_a_tuple(text: str) -> int:
 
 LINES = "ab x\n" * 400
 LONG_LINES = ("a " * 200 + "\n") * 4
-COMMENTS = "<!-- a -->" * 400
+BLOCKS = "<< a >>" * 400
 WORDS = "a" * 400 + " "
 
 
@@ -536,7 +536,7 @@ WORDS = "a" * 400 + " "
     ("read", "text", "helpers"),
     [
         pytest.param(lines_numbered, LINES, ["line_starts"], id="line-starts-found-once"),
-        pytest.param(comments_closed, COMMENTS, [], id="closers-searched-from-each-opener"),
+        pytest.param(blocks_closed, BLOCKS, [], id="closers-searched-from-each-opener"),
         pytest.param(blanks_matched_per_line, "  a\n" * 400, ["line_starts"], id="a-failed-match-counts-one"),
     ],
 )
@@ -551,7 +551,7 @@ def test_a_linear_reading_reads_a_bounded_number_of_characters_per_character(
     [
         pytest.param(lines_counted_from_the_start, LINES, "str.count", id="counted-from-the-start"),
         pytest.param(lines_split_from_the_start, LINES, "slice", id="a-prefix-split-per-position"),
-        pytest.param(comments_closed_from_the_start, COMMENTS, "pattern", id="a-search-from-the-start-per-opener"),
+        pytest.param(blocks_closed_from_the_start, BLOCKS, "pattern", id="a-search-from-the-start-per-opener"),
         pytest.param(lines_rescanned, LONG_LINES, "str.count", id="a-line-from-splitlines-rescanned"),
         pytest.param(compiled_in_the_call, LINES, "pattern", id="a-pattern-compiled-in-the-call"),
         pytest.param(copied_by_an_fstring, LINES, "str.count", id="an-fstring-copy-rescanned"),
