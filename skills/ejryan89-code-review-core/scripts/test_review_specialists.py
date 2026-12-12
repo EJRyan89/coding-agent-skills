@@ -1993,6 +1993,7 @@ class SymbolicLinkPromptTests(unittest.TestCase):
         unheld = prompt()
         self.assertNotIn("Where the reviewer guard counts your reads", unheld)
         self.assertEqual(unheld, prompt(reads_source=False), "an undeclared role's prompt is unchanged")
+        self.assertEqual("", rs.reads_rule(role, ()), "a role not held is given no rule at all")
         self.assertNotIn(
             "Where the reviewer guard counts your reads",
             prompt(reads_source=True, dispositions_only=True),
@@ -2136,6 +2137,10 @@ class HeldSourcesTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeContractError, re.escape("source-snapshot.json.extracted must be")):
             snapshot_manifest.held_sources({**metadata, "extracted": ["docs/spec.pdf"]}, ["docs/spec.pdf"])
+        with self.assertRaisesRegex(
+            RuntimeContractError, re.escape("source-snapshot.json.extracted.docs/spec.pdf must be a non-empty string")
+        ):
+            snapshot_manifest.held_sources({**metadata, "extracted": {"docs/spec.pdf": 7}}, ["docs/spec.pdf"])
 
 
 class AnalyzerRuleTests(unittest.TestCase):
