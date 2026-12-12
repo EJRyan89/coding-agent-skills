@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 from flat_text import flat_text
 from suite_discovery import PYTEST_ENVIRONMENT, pytest_base, pytest_command, regression_suites
+from test_job_tree import SignalledTree
 
 from tools import python_diagnostics, unraisable_record
 
@@ -234,15 +235,26 @@ class SuiteTimeTests(unittest.TestCase):
         folder = suite_folder()
         self.addCleanup(shutil.rmtree, folder)
         suite = folder / "test_sleeping.py"
-        suite.write_bytes(b"import time\n\n\ndef test_sleeps() -> None:\n    time.sleep(60)\n")
+        begun = folder / "begun"
+        suite.write_text(
+            f"import pathlib, time\n\n\ndef test_sleeps() -> None:\n"
+            f"    pathlib.Path({str(begun)!r}).touch()\n    time.sleep(600)\n",
+            encoding="utf-8",
+        )
         record = folder / "record"
         record.mkdir()
         environment = python_diagnostics.child_environment(dict(os.environ), folder, record)
-        with mock.patch.object(python_diagnostics, "SUITE_SECONDS", 1.0):
+        # The limit starts once the test is running, so pytest's start-up never spends it, and the first wait on the
+        # suite is the one the limit ran out: a run that waited out the test's sleep would show another.
+        tree = SignalledTree(begun)
+        with (
+            mock.patch.object(python_diagnostics, "SUITE_SECONDS", 1.0),
+            mock.patch.object(python_diagnostics, "process_tree", return_value=tree),
+        ):
             outcome = python_diagnostics.run_suite(str(suite), environment, record)
         self.assertEqual("it ran past 1 seconds", outcome.failure)
         self.assertFalse(outcome.passed)
-        self.assertLess(outcome.seconds, 30)
+        tree.assert_ran_out(self, 1.0)
 
 
 class BaseFolderTests(unittest.TestCase):

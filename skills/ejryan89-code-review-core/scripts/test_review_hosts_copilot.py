@@ -12,7 +12,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -1269,17 +1268,19 @@ class CopilotProcessTests(unittest.TestCase):
         )
 
     def test_a_copilot_that_never_exits_is_killed_at_its_limit_with_the_program_it_started(self) -> None:
-        signal = self.folder / "copilot-started"
+        signal, outlived = self.folder / "copilot-started", self.folder / "child-outlived"
+        # The program sleeps far past the limit and only then creates `outlived`, so a call that waited for it, as one
+        # reading a pipe it holds to its end would, returns only once the file is there.
+        sleeper = f"import time; time.sleep(600); open({str(outlived)!r}, 'w').close()"
         program = (
             "import json, subprocess, sys, threading\n"
-            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+            f"child = subprocess.Popen([sys.executable, '-c', {sleeper!r}])\n"
             "print(json.dumps({'child': child.pid}), flush=True)\n"
             f"open({str(signal)!r}, 'w').close()\n"
             "threading.Event().wait()\n"
         )
         diagnostic = self.folder / "copilot-diagnostic.txt"
         tree = SignalledTree(signal, hidden_window=True)
-        started = time.monotonic()
         with (
             mock.patch.object(review_hosts, "COPILOT_TIMEOUT_SECONDS", SHORT_LIMIT_SECONDS),
             mock.patch.object(review_hosts, "process_tree", return_value=tree) as made,
@@ -1293,10 +1294,9 @@ class CopilotProcessTests(unittest.TestCase):
                 diagnostic,
                 stdin="prompt",
             )
-        refused = time.monotonic()
-        self.assertLess(refused - started, 60, "no wait on the program, which holds no pipe to wait on")
+        self.assertFalse(outlived.exists(), "no wait on the program, which holds no pipe to wait on")
         made.assert_called_once_with(hidden_window=True)
-        tree.assert_refused_at_the_limit(self, refused)
+        tree.assert_ran_out(self, SHORT_LIMIT_SECONDS)
         self.assertEqual(
             f"GitHub Copilot CLI timed out after {SHORT_LIMIT_SECONDS}s; see {diagnostic}", str(raised.exception)
         )

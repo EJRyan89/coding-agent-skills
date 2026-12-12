@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import json
 import os
@@ -9,7 +10,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
@@ -22,9 +22,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import run_dotnet_format as formatter
+from bounded_process import run_bounded
 from flat_text import flat_text
 from test_dotnet_format_targets import link_folder, recording_reaches, remove_link
 from test_folder_walk import reached
+from test_job_tree import SignalledTree
 
 INSTALL_HINT = "dotnet-format is not installed; install it with: dotnet tool install -g dotnet-format"
 SDK_INSTALL_HINT = (
@@ -270,28 +272,45 @@ class SubprocessRunnerTests(unittest.TestCase):
             self.assertEqual(root.resolve(), Path(directory).resolve())
         self.assertEqual((0, "", ["0", "never", "1"]), (result.returncode, stdin, prompts))
 
+    def signalled(self, signal: Path) -> SignalledTree:
+        """The tree the formatter's runs are held in for the rest of the test, which starts each time limit only once
+        the command has created `signal`, so how long start-up takes never decides whether the output came before the
+        limit refused it, and which records the waits that show the limit refused it. The formatter passes no tree, so
+        these tests hold the limit, never the kill: test_bounded_process holds the kill without a tree."""
+        tree = SignalledTree(signal)
+        self.enterContext(mock.patch.object(formatter, "run_bounded", functools.partial(run_bounded, tree=tree)))
+        return tree
+
     def test_a_run_past_the_timeout_is_stopped_and_marked(self) -> None:
-        script = "import time; print('partial', flush=True); time.sleep(60)"
-        result = formatter.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 2)
+        with tempfile.TemporaryDirectory() as temporary:
+            signal = Path(temporary) / "printed"
+            script = f"import time; print('partial', flush=True); open({str(signal)!r}, 'w').close(); time.sleep(600)"
+            tree = self.signalled(signal)
+            result = formatter.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 2)
         self.assertEqual((-1, True), (result.returncode, result.timed_out))
+        tree.assert_ran_out(self, 2)
         self.assertIn(b"partial", result.output)
 
     def test_a_build_host_left_holding_the_output_does_not_hold_the_timeout(self) -> None:
-        # The formatter starts a long-lived child that inherits its output, as an MSBuild node or build host can.
+        # The formatter starts a long-lived child that inherits its output, as an MSBuild node or build host can. The
+        # child sleeps far past the limit and only then creates `outlived`, so a run that waited for the output to end,
+        # as one reading a pipe the child holds would, returns only once the file is there.
         with tempfile.TemporaryDirectory() as temporary:
-            holder_pid = Path(temporary) / "holder.pid"
-            holder = "import time; time.sleep(30)"
+            holder_pid, signal = Path(temporary) / "holder.pid", Path(temporary) / "printed"
+            outlived = Path(temporary) / "outlived"
+            holder = f"import time; time.sleep(600); open({str(outlived)!r}, 'w').close()"
             script = (
                 "import subprocess, sys, time; "
                 f"holder = subprocess.Popen([sys.executable, '-c', {holder!r}]); "
                 f"open({str(holder_pid)!r}, 'w').write(str(holder.pid)); "
-                "print('loading', flush=True); time.sleep(60)"
+                f"print('loading', flush=True); open({str(signal)!r}, 'w').close(); time.sleep(600)"
             )
             self.addCleanup(stop_recorded_process, holder_pid)
-            started = time.monotonic()
+            tree = self.signalled(signal)
             result = formatter.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 2)
-            self.assertLess(time.monotonic() - started, 15)
+            self.assertFalse(outlived.exists(), "the run waited for the child holding its output")
         self.assertEqual((-1, True), (result.returncode, result.timed_out))
+        tree.assert_ran_out(self, 2)
         self.assertIn(b"loading", result.output)
 
 
