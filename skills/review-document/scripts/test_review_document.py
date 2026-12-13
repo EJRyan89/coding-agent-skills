@@ -487,6 +487,19 @@ class DocumentTestCase(unittest.TestCase):
 
 
 class CheckoutTests(DocumentTestCase):
+    def test_a_text_document_committed_with_crlf_is_compared_with_its_committed_version_as_lf(self) -> None:
+        # A checkout that commits CRLF line endings: the base is the committed text with its line endings as LF, as
+        # the document is, so only the edited line is a change.
+        checkout = self.checkout()
+        document = checkout / "docs" / "design" / "retention.md"
+        document.write_bytes(COMMITTED.replace(b"\n", b"\r\n"))
+        git(checkout, "commit", "--quiet", "--no-gpg-sign", "-am", "crlf")
+        document.write_bytes(COMMITTED.replace(b"30 days", b"90 days").replace(b"\n", b"\r\n"))
+        self.build(document)
+        fixture = self.output / "fixture"
+        self.assertEqual(COMMITTED, (fixture / "base" / "docs" / "design" / "retention.md").read_bytes())
+        self.assertEqual(["Exports are kept 90 days."], added(self.fixture_diff(fixture)))
+
     def test_an_uncommitted_edit_is_reviewed_against_the_committed_version(self) -> None:
         checkout = self.checkout()
         commit = git(checkout, "rev-parse", "HEAD")
@@ -2935,6 +2948,24 @@ class OutputTests(DocumentTestCase):
         expected = f"FAILED {full}; left {target / 'fixture'}, which could not be removed: Permission denied; left "
         self.assertTrue(lines[0].startswith(expected + f"{target}, which could not be removed: "), lines)
         self.assertTrue((target / "fixture").is_dir())
+
+    def test_made_folders_makes_the_folders_below_one_another_program_made_first_and_names_only_its_own(self) -> None:
+        # Between the make that finds the parent missing and the parent's own make, another program makes the parent:
+        # the folders below it are still made, and only they are the build's.
+        real = Path.mkdir
+        parent = self.root / "raced"
+        target = parent / "out"
+
+        def racing(path: Path, *arguments: Any, **options: Any) -> None:
+            if path == parent and not parent.exists():
+                real(parent)
+                raise FileExistsError(errno.EEXIST, "File exists")
+            real(path, *arguments, **options)
+
+        with mock.patch.object(Path, "mkdir", autospec=True, side_effect=racing):
+            made = review_document.made_folders(target)
+        self.assertEqual([target], [folder.path for folder in made])
+        self.assertTrue(target.is_dir())
 
     def test_made_folders_names_the_folders_it_made_and_none_for_one_there(self) -> None:
         there = self.root / "there"
