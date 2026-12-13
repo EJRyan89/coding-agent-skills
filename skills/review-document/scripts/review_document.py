@@ -43,9 +43,12 @@ Exit status:
 
 For a path, the head is the file as it is on disk, refused over the MAX_CHANGED_FILE_BYTES the snapshot reads of a
 changed file. The base is the version committed at HEAD when the file lies in a git checkout and is committed there,
-under the name git tracks it by, so the review covers the uncommitted change; otherwise, or with `--base none`, the base
-has no such file and the whole document is reviewed. A failure git reports reading the commit or the file fails the
-build with git's reason.
+under the name git tracks it by, a spelling differing only in case taken for it only where opening that spelling gives
+this file's own entry, as a file system that folds case does, never a second hard link, so the review covers the
+uncommitted change; otherwise, or with `--base none`, the base has no such file and the whole document is reviewed.
+Where git tracks such a spelling and whether it is this file cannot be told, as for a file with a second hard link or a
+folder on the way that cannot be listed, the BASE none reason says so, in place of the file not being committed. A
+failure git reports reading the commit or the file fails the build with git's reason.
 
 A pull request is named as owner/repo#number or by its URL, and validated as review-prs validates its --pull selectors.
 It is read as review-prs reads one, so a pull request closed without being merged fails, with `FAILED Pull request is
@@ -69,9 +72,14 @@ fixture's base tree, and pull.json records its `--stage`, one of ejryan89-code-r
 by default, whose fixed sentence prepare puts in that specialist's prompt; any other text file goes to the generic
 reviewer, and a stage given for one is refused. The default output is a new temporary directory, so nothing is
 written to a checkout unless `--output` names a folder inside one; `--output` must name a new or empty directory, so
-nothing already there is mixed with the review's files or replaced. On a FAT, exFAT, or SMB volume, macOS writes an
-AppleDouble `._<name>` sidecar beside each file and folder written there, which the fixture canary's walk of the two
-trees leaves out (ejryan89-skill-core's `apple_double.is_sidecar`), so it is never a document.
+nothing already there is mixed with the review's files or replaced. A build that fails removes the folders it made:
+each folder it made in the output directory, by its own make, which refuses a name already taken, whole with what it
+holds, and then the folders it made for the output directory, the folder itself and those above it, each by os.rmdir,
+so a folder another program or build wrote in stays. Each is removed only while the entry at its path is no link and
+has the device and file number it had when made, so a folder or link put in its place stays; the FAILED line names
+each one left, after the build's own reason. On a FAT, exFAT, or SMB
+volume, macOS writes an AppleDouble `._<name>` sidecar beside each file and folder written there, which the fixture
+canary's walk of the two trees leaves out (ejryan89-skill-core's `apple_double.is_sidecar`), so it is never a document.
 
 `resolve` takes a file name alone, with no folder, drive, or colon in it, and finds the files a program opens under that
 name: a file of that name in the working directory itself is the one found, and only otherwise is the tree below it
@@ -114,6 +122,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import filecmp
 import io
 import os
@@ -183,8 +192,9 @@ REPORT_NAME = "report.md"
 # The most folders `resolve` lists, the working directory included, before it stops and says where.
 RESOLVE_FOLDER_LIMIT = 10_000
 # What a double-quoted argument does not keep as it is in Bash or PowerShell, so an output directory whose path holds
-# one cannot be named in the PREPARE_ARGUMENTS line.
-UNQUOTABLE = frozenset('"$`\\')
+# one cannot be named in the PREPARE_ARGUMENTS line: PowerShell also ends one at a curly double quote, U+201C, U+201D,
+# or U+201E, which Bash keeps.
+UNQUOTABLE = frozenset('"$`\\\u201c\u201d\u201e')
 # The fields of a fixture's pull.json a record keeps under its pull_request, which together name the reviewed document.
 REVIEWED_FIELDS = ("number", "title", "base_ref", "head_ref")
 
@@ -194,13 +204,6 @@ LINE_SPLIT_ALLOWED = {
         "refuses a folder name holding any character str.splitlines breaks at, which is stricter than either shell's "
         "line end: such a name would break the line that quotes it somewhere"
     ),
-}
-
-# The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
-# each with why that is the answer it should give.
-PRESENCE_ALLOWED = {
-    "output_root": "removes the folder it made, part way filled, before raising the failure that stopped it, which an "
-    "error of the removal must not replace",
 }
 
 # The reads outside a tree a reader is bound to, each with why it lies outside: the module states which reads are
@@ -276,10 +279,12 @@ class Base:
 
 @dataclass(frozen=True)
 class Location:
-    """Where the document is: its path in the fixture, and the checkout holding it, if any."""
+    """Where the document is: its path in the fixture, and the checkout holding it, if any, and why a spelling git
+    tracks differing only in case could not be told to be this file, when one could not."""
 
     relative: str
     checkout: Path | None
+    untold: str | None = None
 
 
 @dataclass(frozen=True)
@@ -382,32 +387,75 @@ def locate(path: Path, git: GitClient) -> Location:
     relative = PurePosixPath(*path.relative_to(checkout).parts)
     if reader.key(checkout / relative.parts[0]) == reader.key(checkout / ".git"):
         raise DocumentError(f"{path} is inside the checkout's .git folder")
-    return Location(tracked_name(relative.as_posix(), path, reader, git), checkout)
+    name, untold = tracked_name(relative.as_posix(), reader, git)
+    return Location(name, checkout, untold)
 
 
-def same_file(reader: TreeReader, candidate: Path, path: Path) -> bool:
-    """Whether `candidate` and `path` lead to one file, each judged by `reader` first, so a name whose way leads out
-    of its tree, or that cannot be examined, is not the file."""
+def untold_reason(reader: TreeReader, entry: Path, part: str, name: str) -> str | None:
+    """Why opening `part`, a spelling of `entry`'s name in another case, cannot be told to give `entry`, once
+    `reader.opens_as` has answered that it does not: the folder lists one entry for both spellings, and the file has
+    a second hard link, which a folder that folds case shows under both spellings as a folder that keeps case shows
+    two links. None when the folder lists each spelling as an entry of its own, or nothing is there under `part`:
+    the tracked spelling is another file, or none. A listing or a status that fails raises its error."""
+    listed = {item.name for item in reader.listing(entry.parent)}
+    if part in listed and entry.name in listed:
+        return None
     try:
-        return os.path.samestat(reader.status(candidate), reader.status(path))
-    except OSError:
-        return False
+        there = reader.status(entry.parent / part)
+    except FileNotFoundError:
+        return None
+    here = reader.status(entry)
+    if os.path.samestat(here, there) and not stat.S_ISDIR(here.st_mode) and here.st_nlink > 1:
+        return f"git tracks {name}, and this file has a second hard link, so whether that is this file cannot be told"
+    return None
 
 
-def tracked_name(relative: str, path: Path, reader: TreeReader, git: GitClient) -> str:
-    """The name git tracks the file at `path` by: `relative` itself, or the one spelling of it, differing only in
-    case, that the index holds for the same file, as a file system that ignores case leaves a file renamed only by
-    case. `relative` when git tracks neither. Each spelling is looked at through `reader`, bound to the checkout, so a
-    tracked link leading out of it is never followed to compare it."""
+def tracked_spelling(reader: TreeReader, relative: str, name: str) -> tuple[bool, str | None]:
+    """Whether opening `name`, a tracked spelling of `relative` differing only in case, in the checkout gives the entry
+    at `relative`, each folder on the way and the file asked through `reader.opens_as` how its file system compares
+    names: a folder that folds case finds one entry under both spellings, while one that keeps case lists each as its
+    own, so a second hard link spelled in another case is never taken for the tracked name. When it does not, the
+    reason it cannot be told (`untold_reason`), or that a folder on the way cannot be listed or examined, as one the
+    reader refuses; None for a spelling that is another entry, or of another depth."""
+    given, tracked = PurePosixPath(relative).parts, PurePosixPath(name).parts
+    if len(given) != len(tracked):
+        return False, None
+    try:
+        for index, part in enumerate(tracked):
+            entry = reader.tree.joinpath(*given[: index + 1])
+            if not reader.opens_as(entry, part):
+                return False, untold_reason(reader, entry, part, name)
+    except OSError as exc:
+        return False, f"git tracks {name}, and whether that is this file cannot be told: {exc.strerror or exc}"
+    return True, None
+
+
+def tracked_name(relative: str, reader: TreeReader, git: GitClient) -> tuple[str, str | None]:
+    """The name git tracks the file at `relative` in the checkout by: `relative` itself, or the one spelling of it,
+    differing only in case, that opens as the same entry where the checkout's file system folds case
+    (`tracked_spelling`), as such a file system leaves a file renamed only by case. `relative` when git tracks neither,
+    and where the file system keeps case, since there a tracked spelling in another case is another file, even a hard
+    link to this one; with it, the reason a tracked spelling could not be told to be this file, when one could not,
+    which the base then gives in place of the file not being committed. Each spelling is looked at through `reader`,
+    bound to the checkout, so a tracked link leading out of it is never followed to compare it."""
     checkout = reader.tree
     listed = git.output(["ls-files", "-z", "--full-name", "--", f":(icase,literal){relative}"], directory=checkout)
     names = [name for name in listed.split("\0") if name]
     if relative in names:
-        return relative
-    same = [name for name in names if same_file(reader, checkout.joinpath(*PurePosixPath(name).parts), path)]
+        return relative, None
+    same: list[str] = []
+    untold: list[str] = []
+    for name in names:
+        found, reason = tracked_spelling(reader, relative, name)
+        if found:
+            same.append(name)
+        elif reason is not None:
+            untold.append(reason)
     if len(same) > 1:
         raise DocumentError(f"{relative} is tracked under several names that differ only in case: {', '.join(same)}")
-    return same[0] if same else relative
+    if same:
+        return same[0], None
+    return relative, untold[0] if untold else None
 
 
 def git_failure(exc: GitError, doing: str) -> GitError:
@@ -433,9 +481,12 @@ def committed_blob(commit: str, relative: str, checkout: Path, git: GitClient) -
     return None
 
 
-def committed_base(relative: str, checkout: Path, git: GitClient, *, text: bool) -> Base:
+def committed_base(
+    relative: str, checkout: Path, git: GitClient, *, text: bool, missing: str = "the file is not committed"
+) -> Base:
     """The document as committed at HEAD, a text file's with its line endings as LF, or no base when the checkout has
-    no commit yet or HEAD holds no file at `relative`. Any other failure to read either fails with git's reason."""
+    no commit yet or HEAD holds no file at `relative`, for the reason `missing` gives. Any other failure to read either
+    fails with git's reason."""
     try:
         commit = git.commit_of("HEAD", directory=checkout)
     except GitError as exc:
@@ -446,7 +497,7 @@ def committed_base(relative: str, checkout: Path, git: GitClient, *, text: bool)
         raise GitError("git could not read the checkout's HEAD commit: HEAD names no commit the repository holds")
     blob_id = committed_blob(commit, relative, checkout, git)
     if blob_id is None:
-        return Base(None, None, "the file is not committed")
+        return Base(None, None, missing)
     try:
         content = git.file_at(commit, relative, directory=checkout)
     except GitError as exc:
@@ -463,7 +514,8 @@ def choose_base(requested: str | None, location: Location, git: GitClient, *, te
         if requested == "committed":
             raise DocumentError("--base committed needs a file inside a git checkout")
         return Base(None, None, "the file is outside any git checkout")
-    base = committed_base(location.relative, location.checkout, git, text=text)
+    missing = location.untold or "the file is not committed"
+    base = committed_base(location.relative, location.checkout, git, text=text, missing=missing)
     if requested == "committed" and base.content is None:
         raise DocumentError(f"--base committed has nothing to compare with: {base.reason}")
     return base
@@ -687,18 +739,134 @@ def write_fixture(fixture: Path, document: Document, pull: dict[str, Any], stage
     ]
 
 
-@contextlib.contextmanager
-def output_root(directory: Path | None) -> Iterator[Path]:
-    """The output directory, or a new temporary one that is removed again when the build fails inside it."""
-    if directory is not None:
-        yield directory
-        return
-    root = resolved_path(tempfile.mkdtemp(prefix="review-document-", dir=private_folder.temporary_directory()))
+@dataclass(frozen=True)
+class Made:
+    """A folder a build made, at `path`, and the device and file number it had when made, so a folder put in its
+    place since, by a rename or a removal and a new make, is never taken for it."""
+
+    path: Path
+    identity: tuple[int, int] | None
+
+
+def folder_number(path: Path) -> tuple[int, int] | None:
+    """The device and file number of the folder at `path`, read through a tree reader bound to the folder holding it,
+    or None when a link or junction stands there, which is never a folder a build made."""
+    reader = TreeReader(path.parent)
+    if reader.is_link(path):
+        return None
+    status = reader.status(path)
+    return status.st_dev, status.st_ino
+
+
+def made_now(path: Path) -> Made:
+    """The folder at `path`, which a build has just made, as what it is (`folder_number`); one a link stands in for
+    by then is never removed. When it cannot be examined, the error is raised naming it as left, since it cannot be
+    told to be the folder made."""
     try:
-        refuse_unquotable(root)
-        yield root
-    except BaseException:
-        shutil.rmtree(root, ignore_errors=True)
+        return Made(path, folder_number(path))
+    except OSError as exc:
+        exc.add_note(f"left {path}, which could not be examined once made: {exc.strerror or exc}")
+        raise
+
+
+def make_folder(path: Path) -> Made:
+    """Make the folder `path`, refusing one already there, and record what it is (`made_now`)."""
+    path.mkdir()
+    return made_now(path)
+
+
+def left_behind(made: Made, *, whole: bool) -> list[str]:
+    """Remove `made`, a folder a build made, while the entry at its path is still that folder: `whole`, with all it
+    holds, as one made by the build's own make in the output directory; otherwise by os.rmdir, which refuses one that
+    holds anything. Name it as left behind, with the reason, when it is another entry now or could not be removed."""
+    try:
+        current = folder_number(made.path)
+        if current is None or current != made.identity:
+            return [f"left {made.path}, which is no longer the folder this build made"]
+        if whole:
+            shutil.rmtree(made.path)
+        else:
+            made.path.rmdir()
+    except OSError as exc:
+        return [f"left {made.path}, which could not be removed: {exc.strerror or exc}"]
+    return []
+
+
+def unmake(folders: list[Made]) -> list[str]:
+    """Remove each of `folders`, which a build made, deepest first, by os.rmdir, which refuses a folder that holds
+    anything, so a folder another program wrote in stays; each one left is named, with the reason."""
+    return [line for folder in reversed(folders) for line in left_behind(folder, whole=False)]
+
+
+def made_folders(directory: Path) -> list[Made]:
+    """Make `directory` and each folder above it that is not there yet, and return the folders made, topmost first,
+    or none when `directory` is there already. Each folder is asked by making it, so one that is there is never taken
+    for one made. Any other error of a make is raised, as is a missing anchor, such as a drive no volume holds, once
+    the folders made before it are removed again (`unmake`), each one left named on the error."""
+    pending: list[Path] = []
+    made: list[Made] = []
+    folder = directory
+    try:
+        while True:
+            try:
+                made.append(make_folder(folder))
+            except FileExistsError:
+                if not pending:
+                    return []
+                break
+            except FileNotFoundError:
+                if folder.parent == folder:
+                    raise
+                pending.append(folder)
+                folder = folder.parent
+                continue
+            break
+        # extend appends each folder as it is made, so one made before a make that fails is in `made` to remove.
+        made.extend(make_folder(below) for below in reversed(pending))
+    except BaseException as exc:
+        for line in unmake(made):
+            exc.add_note(line)
+        raise
+    return made
+
+
+@dataclass
+class Output:
+    """Where a build writes its fixtures: `root`, and each entry this build made there by its own make, which refuses
+    a name already taken, so a failed build removes what it made and nothing another program or build put there."""
+
+    root: Path
+    entries: list[Made] = dataclasses.field(default_factory=list)
+
+    def folder(self, name: str) -> Path:
+        """Make the folder `name` in the root, as this build's own, refusing it when it is there already."""
+        made = make_folder(self.root / name)
+        self.entries.append(made)
+        return made.path
+
+
+@contextlib.contextmanager
+def output_root(directory: Path | None) -> Iterator[Output]:
+    """The output directory, or a new temporary one, left as the build found it when the build fails inside it: each
+    entry the build made there (`Output.folder`) is removed whole, then each folder it made for the directory, the
+    temporary one, or an --output folder and the folders above it (`made_folders`), deepest first, by os.rmdir, so a
+    folder another program or build wrote in stays. Each is removed only while the entry at its path is the folder
+    the build made (`left_behind`). Each one left is named on the build's failure, which is raised."""
+    if directory is not None:
+        made = made_folders(directory)
+        root = directory
+    else:
+        root = resolved_path(tempfile.mkdtemp(prefix="review-document-", dir=private_folder.temporary_directory()))
+        made = [made_now(root)]
+    output = Output(root)
+    try:
+        if directory is None:
+            refuse_unquotable(root)
+        yield output
+    except BaseException as exc:
+        left = [line for entry in reversed(output.entries) for line in left_behind(entry, whole=True)]
+        for line in [*left, *unmake(made)]:
+            exc.add_note(line)
         raise
 
 
@@ -736,8 +904,9 @@ def build(
         "base_ref": f"committed {base.commit}" if base.commit else "none",
         "head_ref": "working tree",
     }
-    with output_root(directory) as root:
-        return [*write_fixture(root / "fixture", document, pull, stage), prepare_arguments([root / "fixture"])]
+    with output_root(directory) as written:
+        fixture = written.folder("fixture")
+        return [*write_fixture(fixture, document, pull, stage), prepare_arguments([fixture])]
 
 
 def _is_a_path(argument: str) -> bool:
@@ -910,11 +1079,13 @@ def build_pull(
         if added is not None:
             raise DocumentError(f"--base committed has nothing to compare with: {added} is added in the pull request")
     lines = [f"PULL {selector} base {pull.base} head {pull.head}"]
-    with output_root(directory) as root:
+    with output_root(directory) as written:
+        root = written.root
         refuse_crowded(root, len(routed))
         documents, skipped = pull_documents(github, pull, routed, requested, wanted, root)
         for index, document in enumerate(documents, start=1):
             whole = document.base.commit is None
+            written.folder(str(index))
             lines += write_fixture(
                 fixture_folder(root, index),
                 document,
@@ -1249,7 +1420,7 @@ def main(arguments: list[str] | None = None, git: GitClient | None = None, githu
         else:
             lines = report_command(parser, args)
     except (DocumentError, PipelineError, PersistenceError, GitError, GitHubError, OSError) as exc:
-        print(f"FAILED {flat_text(str(exc))}")
+        print(f"FAILED {flat_text('; '.join([str(exc), *getattr(exc, '__notes__', [])]))}")
         return 1
     print("\n".join(single_line(line) for line in lines))
     return 1 if any(line.startswith(("UNSEARCHED ", "UNREPORTED ")) for line in lines) else 0
