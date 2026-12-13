@@ -18,7 +18,7 @@ A finding needs one of these:
 
 Anything you cannot show either way is a question. Report it as a SUGGESTION whose title starts `Question:`, saying what would settle it.
 
-Anchor each finding on the added line of the fix it is about, since the open form's lines are often not added, and name the form or the site in the title. Name in `cited` the code the finding is about: for a reproduction, the head line where the open form reaches the result the issue's rule forbids; for a quoted line, that line; for a question, the fix's own added line.
+Anchor each finding on the added line of the fix it is about, since the open form's lines are often not added, and name the form or the site in the title. Name in `cited` the code the finding is about: for a reproduction, the head line where the open form reaches the result the issue's rule forbids; for a quoted line, that line.
 
 Do not report:
 

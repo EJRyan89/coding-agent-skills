@@ -45,8 +45,8 @@ Every line of its own is one fact:
     STATEMENT <file>:<line> <kind> <text> <changed file>
                                     a line that may still state what the change renamed or removed: its kind (path,
                                     identifier, option, word, or exit), the old text, and the changed file it was
-                                    removed from; nothing is printed when no line does; <line>
-                                    is numbered as git numbers it, at LF alone
+                                    removed from, <line> numbered as git numbers it, at LF alone; nothing is
+                                    printed when no line does
     UNSWEPT <path> <why>            a changed path the diff reader refuses as one that could name a file outside
                                     the checkout, so the sweep read no statement from it, or a file holding such a
                                     line whose path a line cannot print as it is, so no STATEMENT names it; printed
