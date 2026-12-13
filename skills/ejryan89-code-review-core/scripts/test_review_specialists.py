@@ -4269,26 +4269,29 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
 
     def test_a_merged_finding_keeps_the_cite_one_of_its_findings_gives_whatever_order_the_roles_ran_in(self) -> None:
         # db-review, which does not cite, and csharp-review, which cites the line db-review anchors on, report one
-        # issue at one site, so they merge; the merged finding names the code csharp-review cites, and quotes it, in
-        # either order, though its anchor stays the first finding's.
+        # issue at one site, so they merge; the merged finding names the code csharp-review cites in either order,
+        # though its anchor stays the first finding's. Its evidence quotes what the cite names beside that anchor:
+        # with db-review first, a one-line cite is the anchor's own added line, whose evidence it keeps.
         plan = self.plan()
         for role in plan["roles"]:
             role["files"] = sorted({*role["files"], "src/A.cs"})
-        self.write(plan, "db-review", [])
-        self.write(plan, "csharp-review", [self.cites({"path": "src/A.cs", "line": 3})])
-        alone = self.merged(plan, ["db-review", "csharp-review"])
-        self.write(
-            plan,
-            "db-review",
-            [{"path": "src/A.cs", "line": 3, "severity": "SUGGESTION", "body": "Reset leaves count stale"}],
-        )
-        for order in (["db-review", "csharp-review"], ["csharp-review", "db-review"]):
-            with self.subTest(order=order):
+        for anchor, cited, order, expected in (
+            (3, {"path": "src/A.cs", "line": 3}, ["db-review", "csharp-review"], (3, "src/A.cs:3 adds: class B {}")),
+            (3, {"path": "src/A.cs", "line": 3}, ["csharp-review", "db-review"], (2, "src/A.cs:3 holds: class B {}")),
+            (
+                2,
+                {"path": "src/A.cs", "line": 2, "end_line": 3},
+                ["db-review", "csharp-review"],
+                (2, "src/A.cs:2-3 holds: // Arrange"),
+            ),
+        ):
+            with self.subTest(cited=cited, order=order):
+                db = {"path": "src/A.cs", "line": anchor, "severity": "SUGGESTION", "body": "Reset leaves count stale"}
+                self.write(plan, "db-review", [db])
+                self.write(plan, "csharp-review", [self.cites(cited)])
                 merged = self.merged(plan, order)
-                self.assertEqual(
-                    (" + ".join(order), 3 if order[0] == "db-review" else 2), (merged["source"], merged["line"])
-                )
-                self.assertEqual((alone["cited"], alone["evidence"]), (merged.get("cited"), merged["evidence"]))
+                self.assertEqual(" + ".join(order), merged["source"])
+                self.assertEqual((*expected, cited), (merged["line"], merged["evidence"], merged.get("cited")))
 
     def test_a_merged_finding_whose_findings_cite_apart_keeps_the_first_cite(self) -> None:
         # Two cites that start at one site merge, and the first one's range and evidence stay.
