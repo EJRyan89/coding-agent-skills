@@ -534,6 +534,23 @@ class StatementSweepTests(ClonedRepository):
         code, found, rest = self.statements()
         self.assertEqual((0, [], self.base_line()), (code, found, rest[0]))
 
+    def test_a_markdown_line_after_a_lone_cr_is_named_and_left_out_as_git_numbers_it(self) -> None:
+        # git numbers a line at LF alone, as it numbers the change's added lines and as the drift reviewer's cited lines
+        # are read, so a lone CR, where Markdown also ends a line, moves no number.
+        stale = "# Sweeping\rCall `run_check` first.\n\nCall `run_check` again.\n"
+        self.based({"docs/carriage.md": stale})
+        self.write("tools/sweep.py", SWEEP_CHANGED)
+        self.write("docs/guide.md", GUIDE_CHANGED)
+        self.write("skills/alpha/SKILL.md", SKILL_CHANGED)
+        named = [
+            "STATEMENT docs/carriage.md:1 identifier run_check tools/sweep.py",
+            "STATEMENT docs/carriage.md:3 identifier run_check tools/sweep.py",
+        ]
+        self.assertEqual(named, self.statements()[1])
+        # The line the change adds is line 4 as git numbers it, and only it is left out.
+        self.write("docs/carriage.md", stale + "Call `run_check` last.\n")
+        self.assertEqual(named, self.statements()[1])
+
     def test_a_line_the_change_adds_a_record_a_sample_and_a_fixture_are_left_out(self) -> None:
         stale = "Call `run_check` from `tools/sweep.py`.\n"
         self.based(

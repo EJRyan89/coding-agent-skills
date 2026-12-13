@@ -706,6 +706,38 @@ class ConditionTests(unittest.TestCase):
             written,
         )
 
+    def test_a_passage_after_a_lone_cr_carries_the_line_git_numbers(self) -> None:
+        self.document(
+            "docs/guide.md",
+            "# Guide\rAn introduction.\n\nAfter a change, run `python -B tools/skill_evals.py --write`\n",
+        )
+        diff = changed("tools/skill_evals.py", ("", [" x = 1", "-y = 2", "+y = 3"]))
+        code, out, written = self.run_condition(diff)
+        self.assertEqual((0, "PASSAGES 1 given=1 excluded=0\n"), (code, out))
+        self.assertTrue(written.startswith("PASSAGE docs/guide.md:3 names skill_evals.py"), written)
+
+    def test_a_passage_and_a_statement_after_a_lone_cr_carry_the_line_git_numbers(self) -> None:
+        # The core quotes a cited line as git numbers it, at LF alone, so the line the condition names is that one.
+        self.document(
+            "docs/guide.md",
+            "# Sweeping\rRun sweep.py with --dry-run first.\n\nIt prints NOT_READY when work is left.\n",
+        )
+        code, out, written = self.run_condition(self.removal())
+        self.assertEqual((0, "PASSAGES 0 given=0 excluded=0\nSTATEMENTS 2 given=2\n"), (code, out))
+        self.assertEqual(
+            "STATEMENT docs/guide.md:1 states option --dry-run (removed from tools/sweep.py)\n"
+            "Run sweep.py with --dry-run first.\n\n"
+            "STATEMENT docs/guide.md:3 states word NOT_READY (removed from tools/sweep.py)\n"
+            "It prints NOT_READY when work is left.\n",
+            written,
+        )
+        # A line the pull request adds, numbered as the diff numbers it, line 3 here, states nothing.
+        added = changed("docs/guide.md", ("", ["+It prints NOT_READY when work is left."]))
+        self.assertIn("@@ -1,0 +1,1 @@", added)
+        code, out, written = self.run_condition(self.removal() + added.replace("@@ -1,0 +1,1 @@", "@@ -2,0 +3,1 @@"))
+        self.assertEqual((0, "PASSAGES 0 given=0 excluded=0\nSTATEMENTS 1 given=1\n"), (code, out))
+        self.assertTrue(written.startswith("STATEMENT docs/guide.md:1 states option --dry-run"), written)
+
     def test_a_line_the_pull_request_adds_states_nothing_and_the_route_closes(self) -> None:
         self.document("docs/guide.md", "sweep.py no longer takes --dry-run.\n")
         diff = self.removal() + changed("docs/guide.md", ("", ["+sweep.py no longer takes --dry-run."]))
@@ -918,7 +950,10 @@ class ConditionTests(unittest.TestCase):
         self.assertEqual(["docs/guide.md"], listed)
 
 
-def test_a_document_s_passages_end_where_commonmark_ends_a_line() -> None:
-    # A lone CR ends a line as LF does, so each heading is a passage of its own on its own line.
+def test_a_document_s_passages_end_where_commonmark_ends_a_line_and_are_numbered_as_git_numbers_lines() -> None:
+    # A lone CR ends a line as LF does, so each heading is a passage of its own, but a passage is numbered at LF alone,
+    # as git, the diff's hunks, and the code-review core's cited lines number it, so a finding can cite that line.
     units = [(unit.line, unit.text) for unit in doc_passages.units("# One\rtext\r\r# Two\r")]
-    assert units == [(1, "# One"), (2, "text"), (4, "# Two")]
+    assert units == [(1, "# One"), (1, "text"), (1, "# Two")]
+    units = [(unit.line, unit.text) for unit in doc_passages.units("# One\rtext\r\n\r\n# Two\n")]
+    assert units == [(1, "# One"), (1, "text"), (3, "# Two")]

@@ -10,7 +10,7 @@ For a fix, find the construct the change corrects in DIFF_FILE: the call, check,
 2. **No search.** A fix whose body has no `Siblings:` line, or one that names no pattern and scope.
 3. **A misstated outcome.** A hit the line calls not a sibling that is one, or one it calls fixed here that the diff leaves as it was.
 
-Anchor each finding on the added line of the fix it is about, since the twin's lines are not added; name the twin by its file, line, and name, and what it still does.
+Anchor each finding on the added line of the fix it is about, since the twin's lines are not added, and name in `cited` the code it is about: the twin's lines, which the body names with what it still does, or, for a missing search or a misstated outcome with no twin, the added line itself.
 
 Categories: `Missed sibling` for each of the above.
 

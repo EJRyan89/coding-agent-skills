@@ -45,7 +45,8 @@ Every line of its own is one fact:
     STATEMENT <file>:<line> <kind> <text> <changed file>
                                     a line that may still state what the change renamed or removed: its kind (path,
                                     identifier, option, word, or exit), the old text, and the changed file it was
-                                    removed from; nothing is printed when no line does
+                                    removed from; nothing is printed when no line does; <line>
+                                    is numbered as git numbers it, at LF alone
     UNSWEPT <path> <why>            a changed path the diff reader refuses as one that could name a file outside
                                     the checkout, so the sweep read no statement from it, or a file holding such a
                                     line whose path a line cannot print as it is, so no STATEMENT names it; printed
@@ -98,7 +99,7 @@ from pull_request import (
     top_of,
 )
 from python_reader import PythonRefused, parse
-from removed_statements import Statement, added_lines, search_terms, stated, statements
+from removed_statements import Statement, added_lines, search_terms, stated_at, statements
 from suite_names import is_suite_name
 from type_check_roots import (
     JOB_PREFIX,
@@ -373,9 +374,9 @@ def statement_lines(git: GitClient, top: Path, commit: str) -> list[str]:
             docstrings = docstring_lines(text)
             if docstrings is None:
                 continue
-            hits = [hit for hit in stated(text, found, skipped) if hit[0] in docstrings]
+            hits = stated_at(text, found, skipped, within=docstrings)
         else:
-            hits = stated(text, found, skipped)
+            hits = stated_at(text, found, skipped)
         if hits and not prints_as_is(name):
             lines.append(
                 f"UNSWEPT {name} holds a line that may state what the change renamed or removed, but its path holds a "
@@ -385,7 +386,7 @@ def statement_lines(git: GitClient, top: Path, commit: str) -> list[str]:
             continue
         hit_lines.extend(
             f"STATEMENT {name}:{number} {statement.kind} {statement.text} {statement.source}"
-            for number, statement in hits
+            for number, _, statement in hits
         )
     return lines + hit_lines
 

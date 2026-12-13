@@ -76,6 +76,8 @@ Scope rules (violating them invalidates your result):
   notice an issue elsewhere, drop it; do not re-anchor it to a nearby added line. An issue
   in your own added lines may rest on context from elsewhere in the pull request, such as a
   consumer the same pull request changed; report it on the added line it concerns.
+- Where your instructions report code outside your added lines on the added line it follows
+  from, that is no re-anchoring: name that code in the finding's `cited`.
 - Do not speculate about code you did not read, report compile errors, duplicate analyzer
   rules the repository enforces as errors, or request explanatory comments.
 
@@ -90,6 +92,7 @@ Write exactly one JSON object to RESULT_FILE and nothing else:
       "title": "<one-line headline naming the defect, at most 120 characters>",
       "category": "<one of the finding categories below>",
       "body": "<the issue and the rule it breaks>",
+      "cited": {"path": "<repository path>", "line": <first line>, "end_line": <last line>},
       "analyzer": {"coverage": "available | known | custom-candidate", "tool": "<analyzer>", "rule": "<rule>"},
       "repeats": <index of another finding above> | "<prior finding id>"}
   ],
@@ -132,6 +135,17 @@ rules run and how severely; read it only when a finding might qualify. Prefer th
 `tool` and `rule` never contain spaces.
 
 Give every finding a `category`: exactly one of `Correctness`, `Code-document drift`, `Documents disagree`, `Count or date in prose`, `Unheld invariant`, `Grant mismatch`, `Missing upgrade note`, `Misstated upgrade note`, `Unstated trust boundary`, `Test coverage`, `Missed sibling`, `Other`. It names the kind of problem the finding is, never the reviewer that raised it. Use `Other` only when no other category fits.
+
+Every finding gives `cited`, the code it is about, which may lie outside the diff: the file's
+repository path, never a path of SOURCE_ROOT's `source-snapshot-text` folder, and its first
+line, and `end_line`, its last, only when it names more than one. Number the lines as
+SOURCE_ROOT holds the file, fetching it first when SOURCE_ROOT lacks it, never as a copy under
+TRUSTED_ROOT numbers them: a resource there is read at the base, whose lines are not the
+head's. A finding about its own added line cites that line. Code the snapshot leaves out, such
+as agent configuration (CLAUDE.md, a SKILL.md, or Markdown in an agent folder), a document it
+holds as extracted text, or a file excluded for its size or kind, cannot be cited: cite the
+finding's own added line and name the site in its body. A cited file the snapshot does not
+hold, or a line past its end, is refused.
 Before replying, check RESULT_FILE with this command, one of the three commands you may run:
 python -B "<source>/skills/ejryan89-code-review-core/scripts/review_pipeline.py" validate-result --run "<temp>/run" --role "sibling-spellings"
 It prints VALID, or INVALID with the reason. On INVALID, fix RESULT_FILE and run it again; stop

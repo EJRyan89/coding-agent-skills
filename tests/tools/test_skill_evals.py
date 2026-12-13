@@ -739,6 +739,26 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual((shared.resolve(), None), (loaded["whole"].document, loaded["whole"].base))
         self.assertEqual("initial", loaded["whole"].mode)
 
+    def test_a_cited_needs_a_reviewer_that_cites_and_a_fixture_scenario(self) -> None:
+        # The generic reviewer's manifest sets no cites, so no run of it gives cited, and the expectation never passes.
+        found = {"kind": "finding", "path": "a.go", "lines": [1], "severity": "SHOULD_FIX"}
+        cited = {**found, "cited": {"path": "a.go", "lines": [1]}}
+        self.assertEqual(
+            "case: finding a.go:1 cites, but no reviewer of the scenario sets cites in its manifest, and only such a "
+            "reviewer gives cited",
+            self.load_error(scenario_spec(cited)),
+        )
+        # A document scenario's lines are its extracted text's, which a review never cites.
+        directory = write_scenario(self.root, "document", scenario_spec(cited, document="draft.md"))
+        (directory / "draft.md").write_text("# Draft\n", encoding="utf-8")
+        with self.assertRaises(ScenarioError) as raised:
+            skill_evals_scenarios.load_scenarios("demo", ["document"], root=self.root)
+        self.assertEqual(
+            "document: a finding's cited needs a fixture scenario: review-document reviews a document's extracted "
+            "text, which a review never cites",
+            str(raised.exception),
+        )
+
     def test_a_document_scenario_may_name_a_stage_the_skill_is_started_at(self) -> None:
         for number, (fields, stage) in enumerate(
             (({"document": "draft.md", "stage": "draft"}, "draft"), ({"document": "draft.md"}, None))
@@ -1185,6 +1205,54 @@ class FindingTests(unittest.TestCase):
         for malformed in ("", "  ", 5, None):
             with self.subTest(malformed=malformed), self.assertRaisesRegex(ScenarioError, "source must be a reviewer"):
                 skill_evals_scenarios.expectation({**self.spec, "source": malformed}, "initial")
+
+    def test_a_cited_passes_only_when_the_matched_finding_cites_that_path_from_a_listed_line(self) -> None:
+        # The cite is judged on the finding that meets the anchor, severity, and category, never on another finding,
+        # and its first line must be listed: a range that merely overlaps the listed lines starts elsewhere.
+        cited = {**self.spec, "cited": {"path": "labels.go", "lines": [7, 8]}}
+        at = {"path": "labels.go", "line": 8}
+        for found, passes in (
+            ([finding("store.go", 44, "SHOULD_FIX", cited=at)], True),
+            ([finding("store.go", 45, "MUST_FIX", cited={"path": "labels.go", "line": 7, "end_line": 9})], True),
+            ([finding("store.go", 44, "SHOULD_FIX")], False),
+            ([finding("store.go", 44, "SHOULD_FIX", cited={"path": "store.go", "line": 44})], False),
+            ([finding("store.go", 44, "SHOULD_FIX", cited={"path": "other.go", "line": 8})], False),
+            ([finding("store.go", 44, "SHOULD_FIX", cited={"path": "labels.go", "line": 6, "end_line": 8})], False),
+            ([finding("store.go", 44, "SUGGESTION", cited=at)], False),
+            ([finding("store.go", 44, "SHOULD_FIX"), finding("store.go", 50, "MUST_FIX", "F002", cited=at)], False),
+            ([finding("store.go", 44, "SHOULD_FIX"), finding("store.go", 45, "MUST_FIX", "F002", cited=at)], True),
+        ):
+            with self.subTest(found=found):
+                self.assertIs(passes, check(cited, record(found), "initial") is None)
+        self.assertIsNone(check(self.spec, record([finding("store.go", 44, "SHOULD_FIX")]), "initial"))
+
+    def test_a_cited_failure_names_what_each_finding_on_the_path_cites_and_the_label_names_the_cite(self) -> None:
+        cited = {**self.spec, "cited": {"path": "labels.go", "lines": [8]}}
+        found = [
+            finding("store.go", 44, "SHOULD_FIX"),
+            finding("store.go", 45, "MUST_FIX", "F002", cited={"path": "other.go", "line": 3, "end_line": 5}),
+        ]
+        self.assertEqual(
+            "no finding at least SHOULD_FIX citing labels.go:8 on those lines; findings on store.go: SHOULD_FIX at "
+            "line 44 citing nothing, MUST_FIX at line 45 citing other.go:3-5",
+            check(cited, record(found), "initial"),
+        )
+        self.assertEqual(
+            "finding store.go:44,45 SHOULD_FIX citing labels.go:8",
+            skill_evals_scenarios.expectation(cited, "initial").label,
+        )
+
+    def test_a_malformed_cited_is_refused(self) -> None:
+        for malformed, reason in (
+            ("labels.go:8", "cited must be an object with path and lines"),
+            ({"path": "labels.go"}, "cited must be an object with path and lines"),
+            ({"path": "labels.go", "lines": [8], "end_line": 9}, "cited must be an object with path and lines"),
+            ({"path": "../labels.go", "lines": [8]}, "path must be a plain relative path"),
+            ({"path": "labels.go", "lines": []}, "lines must be distinct positive line numbers"),
+            ({"path": "labels.go", "lines": [0]}, "lines must be distinct positive line numbers"),
+        ):
+            with self.subTest(malformed=malformed):
+                self.assertIn(reason, refusal({**self.spec, "cited": malformed}, "initial"))
 
 
 class NoFindingAboveTests(unittest.TestCase):
@@ -2454,7 +2522,8 @@ class ReviewerScenarioTests(unittest.TestCase):
             ("generic-review", False),
         ):
             with self.subTest(source=source):
-                found = finding(path, line, "MUST_FIX", category="Missed sibling", source=source)
+                cited = {"path": caught["cited"]["path"], "line": caught["cited"]["lines"][0]}
+                found = finding(path, line, "MUST_FIX", category="Missed sibling", source=source, cited=cited)
                 self.assertIs(passes, check(caught, record([found]), "initial") is None)
 
     def test_the_closed_spellings_control_fails_only_on_a_sibling_spellings_finding_above_should_fix(self) -> None:
@@ -2589,6 +2658,53 @@ class ReviewerScenarioTests(unittest.TestCase):
         )
         self.scoped_case({**found, "source": "trust-boundary"}, title="docs(code-review): flatten a status line")
         self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("review-repository", root=self.root)))
+
+    def test_a_cited_names_lines_of_a_head_file_a_review_can_quote_raised_by_a_reviewer_that_cites(self) -> None:
+        # Unlike the finding's own path, its cited path need hold no added line, but a review must be able to quote it:
+        # a file of the head, held under its HELD name here, of at least that many lines as the core counts them.
+        module = "skills/ejryan89-code-review-core/scripts/review_reporting.py"
+        found = {"kind": "finding", "path": module, "lines": [13], "severity": "SHOULD_FIX"}
+        by = {**found, "source": "sibling-spellings"}
+        self.scoped_case({**by, "cited": {"path": module, "lines": [18]}})
+        self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("review-repository", root=self.root)))
+        # The unchanged README is cited, though the change adds no line to it.
+        self.scoped_case({**by, "cited": {"path": "README.md", "lines": [1]}})
+        self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("review-repository", root=self.root)))
+        for cited, refused in (
+            (
+                {"path": module, "lines": [17, 19]},
+                f"case: cited {module}:17,19 is past the end of {module}, which has 18 lines",
+            ),
+            (
+                {"path": "skills/ejryan89-code-review-core/scripts/missing.py", "lines": [1]},
+                "case: cited skills/ejryan89-code-review-core/scripts/missing.py is no file of the scenario's head",
+            ),
+            (
+                {"path": "CLAUDE.md", "lines": [1]},
+                "case: cited CLAUDE.md is agent configuration, which a review's snapshot leaves out, so no finding "
+                "cites it",
+            ),
+            (
+                {"path": ".claude/skills/review-repository/SKILL.md", "lines": [1]},
+                "case: cited .claude/skills/review-repository/SKILL.md is agent configuration, which a review's "
+                "snapshot leaves out, so no finding cites it",
+            ),
+            (
+                {"path": "docs/retention.docx", "lines": [1]},
+                "case: cited docs/retention.docx is a document a review holds as its extracted text, so no finding "
+                "cites it",
+            ),
+        ):
+            with self.subTest(cited=cited):
+                self.scoped_case({**by, "cited": cited})
+                self.assertEqual(refused, self.refusal())
+        # A reviewer whose manifest entry does not set cites never gives cited, so the expectation could never pass.
+        self.scoped_case({**found, "source": "deployer", "cited": {"path": module, "lines": [18]}})
+        self.assertEqual(
+            f"case: finding {module}:13 by deployer cites, but deployer's manifest entry does not set cites, so it "
+            "never gives cited",
+            self.refusal(),
+        )
 
     def test_a_scoped_expectation_reaches_a_renamed_file_by_its_earlier_path(self) -> None:
         # Routing matches a renamed file by either of its paths, as the diff git computes between the trees names them.
@@ -2819,7 +2935,8 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
     `severities`, the prior record's, since a repeat may not be more severe than what it repeats. A document
     scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
     fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
-    its expectation leaves open is that."""
+    its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
+    of its lines."""
     severities = severities or {}
     expectations = spec["expectations"]
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
@@ -2831,6 +2948,9 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
             "title": "Planted",
             "body": "x",
             **({"category": item["category"]} if "category" in item else fallback),
+            **(
+                {"cited": {"path": item["cited"]["path"], "line": item["cited"]["lines"][0]}} if "cited" in item else {}
+            ),
         }
         for item in expectations
         if item["kind"] == "finding"
@@ -2907,6 +3027,7 @@ class Pipeline:
         plan = run / "work" / "plan.json"
         planned = json.loads(plan.read_text(encoding="utf-8"))["roles"] if plan.is_file() else []
         files = {role["id"]: set(role["files"]) for role in planned}
+        citing = {role["id"] for role in planned if role.get("cites")}
         # A reviewer held to a source read reads its files under SOURCE_ROOT, each where the snapshot holds it, and the
         # guard logs each read as the snapshot spells it.
         held = {role["id"] for role in planned if review_specialists.holds_source_read(role)}
@@ -2922,6 +3043,14 @@ class Pipeline:
             result = stub_result(spec, prior_severities(prepare))
             if role["id"] in files:
                 result["findings"] = [item for item in result["findings"] if item["path"] in files[role["id"]]]
+            # A role whose manifest sets cites names the code each finding is about, its own line when the scenario
+            # expects no other; any other role gives no cited, which check would refuse.
+            result["findings"] = [
+                {**item, "cited": item.get("cited", {"path": item["path"], "line": item["line"]})}
+                if role["id"] in citing
+                else {key: value for key, value in item.items() if key != "cited"}
+                for item in result["findings"]
+            ]
             Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
         return run, pull
 

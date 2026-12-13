@@ -193,13 +193,20 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual({2: "deux", 4: "four", 22: "y"}, statements.added_lines(files[0]))
 
 
+def stated(
+    text: str, found: list[statements.Statement], skipped: frozenset[int] = frozenset()
+) -> list[tuple[int, statements.Statement]]:
+    """Each line `stated_at` finds, as its number and the statement it states."""
+    return [(number, statement) for number, _, statement in statements.stated_at(text, found, skipped)]
+
+
 class StatedTests(unittest.TestCase):
     def test_an_option_counts_only_in_a_text_that_names_its_script(self) -> None:
         option = statements.Statement("option", "--dry-run", "tools/sweep.py")
-        self.assertEqual([(3, option)], statements.stated("# Guide\n\nRun `sweep.py --dry-run` first.\n", [option]))
-        self.assertEqual([], statements.stated("Run `other.py --dry-run` first.\n", [option]))
+        self.assertEqual([(3, option)], stated("# Guide\n\nRun `sweep.py --dry-run` first.\n", [option]))
+        self.assertEqual([], stated("Run `other.py --dry-run` first.\n", [option]))
         # A longer option is another option.
-        self.assertEqual([], statements.stated("Run `sweep.py --dry-run-all`.\n", [option]))
+        self.assertEqual([], stated("Run `sweep.py --dry-run-all`.\n", [option]))
 
     def test_an_exit_code_counts_only_after_an_exit_word(self) -> None:
         code = statements.Statement("exit", "3", "tools/sweep.py")
@@ -207,7 +214,7 @@ class StatedTests(unittest.TestCase):
             "`sweep.py` reads 3 files.\nIt exits 3 on a timeout.\nExit status 3 means stale.\n"
             "It exits with `3`.\nexit code 30\n"
         )
-        self.assertEqual([2, 3, 4], [number for number, _ in statements.stated(text, [code])])
+        self.assertEqual([2, 3, 4], [number for number, _ in stated(text, [code])])
 
     def test_a_path_and_an_identifier_count_in_any_text(self) -> None:
         path = statements.Statement("path", "tools/old_name.py", "tools/new_name.py")
@@ -217,16 +224,37 @@ class StatedTests(unittest.TestCase):
             "Call `runner.run_check()`.\n"
         )
         # An attribute of that name is another thing's.
-        self.assertEqual([(1, path), (3, name)], statements.stated(text, [path, name]))
+        self.assertEqual([(1, path), (3, name)], stated(text, [path, name]))
 
     def test_a_skipped_line_is_left_out(self) -> None:
         name = statements.Statement("identifier", "run_check", "tools/sweep.py")
-        self.assertEqual([(2, name)], statements.stated("run_check\nrun_check\n", [name], skipped=frozenset({1})))
+        self.assertEqual([(2, name)], stated("run_check\nrun_check\n", [name], skipped=frozenset({1})))
+
+    def test_stated_at_numbers_a_line_as_git_does_and_gives_the_line_that_states_it(self) -> None:
+        # A lone CR ends a line where CommonMark reads one, so each statement is still found on its own line, but git,
+        # the diff's added lines, and the code-review core's cited lines number lines at LF alone.
+        option = statements.Statement("option", "--dry-run", "tools/sweep.py")
+        first, again = "Run `sweep.py --dry-run` first.", "Run `sweep.py --dry-run` again."
+        text = f"# Guide\r{first}\r\n\n{again}\n"
+        self.assertEqual([(1, first, option), (3, again, option)], statements.stated_at(text, [option]))
+        # A skipped line is one git numbers so, as the change's added lines are.
+        self.assertEqual([(1, first, option)], statements.stated_at(text, [option], skipped=frozenset({3})))
+        self.assertEqual([(3, again, option)], statements.stated_at(text, [option], skipped=frozenset({1})))
+
+    def test_within_keeps_the_lines_python_numbers_so(self) -> None:
+        # A Python file's docstring lines are numbered as Python counts them, at a lone CR too, which git does not.
+        name = statements.Statement("identifier", "run_check", "tools/sweep.py")
+        text = '"""Calls run_check."""\rNAME = "run_check"\n"""Wraps run_check."""\n'
+        self.assertEqual(
+            [(1, '"""Calls run_check."""', name), (2, '"""Wraps run_check."""', name)],
+            statements.stated_at(text, [name], within=frozenset({1, 3})),
+        )
+        self.assertEqual([], statements.stated_at(text, [name], within=frozenset()))
 
     def test_a_word_is_a_whole_word(self) -> None:
         word = statements.Statement("word", "READY", "tools/sweep.py")
         text = "`sweep.py` prints READY.\nIt prints NOT_READY.\nIt prints READY_SOON.\n"
-        self.assertEqual([1], [number for number, _ in statements.stated(text, [word])])
+        self.assertEqual([1], [number for number, _ in stated(text, [word])])
 
     def test_the_search_terms_are_a_path_s_or_identifier_s_text_and_a_script_kind_s_script_once(self) -> None:
         self.assertEqual(
@@ -245,9 +273,7 @@ class StatedTests(unittest.TestCase):
     def test_a_line_stating_two_gives_each(self) -> None:
         code = statements.Statement("exit", "3", "tools/sweep.py")
         word = statements.Statement("word", "NOT_READY", "tools/sweep.py")
-        self.assertEqual(
-            [(1, code), (1, word)], statements.stated("`sweep.py` prints NOT_READY and exits 3.\n", [code, word])
-        )
+        self.assertEqual([(1, code), (1, word)], stated("`sweep.py` prints NOT_READY and exits 3.\n", [code, word]))
 
     def test_a_path_inside_a_longer_path_is_another_file_and_a_relative_link_is_the_same(self) -> None:
         path = statements.Statement("path", "CONTRIBUTING.md", ".github/CONTRIBUTING.md")
@@ -255,7 +281,7 @@ class StatedTests(unittest.TestCase):
             "See .github/CONTRIBUTING.md.\nSee [it](../CONTRIBUTING.md).\nSee ./CONTRIBUTING.md.\n"
             "See CONTRIBUTING.md.\n"
         )
-        self.assertEqual([2, 3, 4], [number for number, _ in statements.stated(text, [path])])
+        self.assertEqual([2, 3, 4], [number for number, _ in stated(text, [path])])
 
     def test_a_file_without_an_option_or_a_word_removed_is_never_read(self) -> None:
         files, _ = read_files(changed("tools/sweep.py", ["-def run_check():", "-  3  a timeout"]), ROOT)
@@ -276,10 +302,8 @@ class StatedTests(unittest.TestCase):
     def test_a_script_is_named_by_its_whole_file_name(self) -> None:
         word = statements.Statement("word", "STALE", "deployer/config.py")
         text = "`review_config.py` prints STALE.\n`config.pyc` prints STALE.\n"
-        self.assertEqual([], statements.stated(text, [word]))
-        self.assertEqual(
-            [(1, word)], statements.stated("`deployer/config.py` prints STALE.\n`config.py` too.\n", [word])
-        )
+        self.assertEqual([], stated(text, [word]))
+        self.assertEqual([(1, word)], stated("`deployer/config.py` prints STALE.\n`config.py` too.\n", [word]))
 
     def test_two_scripts_dropping_the_same_word_each_give_it(self) -> None:
         diff = changed("tools/first.py", ['-    print("STALE")']) + changed("tools/second.py", ['-    print("STALE")'])
@@ -288,4 +312,4 @@ class StatedTests(unittest.TestCase):
         files, _ = read_files(diff, ROOT)
         removed = statements.statements(files, lambda file: "")
         # A document naming only the second script still states its word.
-        self.assertEqual([(1, removed[1])], statements.stated("`second.py` prints STALE.\n", removed))
+        self.assertEqual([(1, removed[1])], stated("`second.py` prints STALE.\n", removed))

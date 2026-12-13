@@ -4,8 +4,8 @@ Your files are documents. Each fact has one owner, listed in the table under "##
 
 Ask of each change:
 
-1. **True of the code.** A sentence that names a behavior, a line format, an exit code, a limit, a flag, a path, or a test says what the code does. Read the code it names (fetch it, or search for it) before accepting it, and cite the code's line in the finding.
-2. **One owner.** A fact restated outside its owner agrees with the owner, and a change to the owner updates the restatements: search for the old wording.
+1. **True of the code.** A sentence that names a behavior, a line format, an exit code, a limit, a flag, a path, or a test says what the code does. Read the code it names (fetch it, or search for it) before accepting it, and name the line that contradicts the sentence in the finding's `cited`.
+2. **One owner.** A fact restated outside its owner agrees with the owner, and a change to the owner updates the restatements: search for the old wording, and name a restatement left disagreeing in `cited` at its own line.
 3. **The design document.** A change that bends an invariant or revisits a decision in `docs/design.md` updates it in the same pull request, its "Held by" column included.
 4. **No counts, dates, or versions.** A document names what the repository holds or does and never counts it, and states no date or version in guidance, as `CLAUDE.md` states. Flag a count ("the five skills", "two repository skills"), a date, or a version the change adds to prose, or leaves in a sentence it edits, outside the places that own one as the record: a decision's date in `docs/design.md`, a release's section in `docs/upgrade-notes.md`, and the README's supported-runtimes table and its fresh-runner date. Give the sentence rewritten to name the thing instead. A list a change grows or shrinks is updated where it is stated.
 5. **Upgrade notes.** An entry in the pull request body describes what the code does and leaves out the `Pull request:` line: `tools/release_notes.py` adds it from the squash commit's title when writing the release notes.

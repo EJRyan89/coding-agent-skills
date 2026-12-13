@@ -557,6 +557,18 @@ class ManifestTests(unittest.TestCase):
             {item["id"]: item["reads_source"] for item in MANIFEST["specialists"] if "reads_source" in item},
         )
 
+    def test_each_route_that_reports_code_outside_its_added_lines_cites_it_and_no_other_route_does(self) -> None:
+        # Each of these anchors a finding on an added line while it is about other code, a twin, an open spelling, a
+        # stale passage, a contradicted sentence, or the code a sentence misstates, so each names that code in cited,
+        # which check reads in the snapshot. A route that judges only its own added lines gives none.
+        citing = {"sibling-spellings", "sibling-search", "documentation-drift", "documentation", "trust-boundary"}
+        self.assertEqual(citing, {item["id"] for item in MANIFEST["specialists"] if item.get("cites")})
+        for item in MANIFEST["specialists"]:
+            profile = (REPOSITORY / item["profile"]).read_text(encoding="utf-8")
+            with self.subTest(route=item["id"]):
+                # The core's prompt asks a citing route for cited; its profile says which code each finding cites.
+                self.assertIs(item["id"] in citing, "`cited`" in profile)
+
     def test_the_reader_change_route_opens_on_the_source_files_of_the_recorded_readers_and_no_other(self) -> None:
         sources = list(READER_SOURCES)
         others = [
@@ -1193,11 +1205,14 @@ class DocumentationDriftScenarioTests(unittest.TestCase):
         self.assertIn("PASSAGE docs/exports.md:3 names export_sweep.sh (script in tools/export_sweep.sh)", written)
         head = (directory / "head" / "tools" / "export_sweep.sh").read_text(encoding="utf-8").splitlines()
         base = (directory / "base" / "tools" / "export_sweep.sh").read_text(encoding="utf-8").splitlines()
+        # Each finding cites the passage the condition hands the route, at the line it numbers it.
+        passages = {5: [3], 12: [5, 6]}
         for item in spec["expectations"]:
             with self.subTest(expectation=item):
                 self.assertEqual(("finding", "Code-document drift"), (item["kind"], item["category"]))
                 (line,) = item["lines"]
                 self.assertNotIn(head[line - 1], base, "the expectation sits on a line the change adds")
+                self.assertEqual({"path": "docs/exports.md", "lines": passages[line]}, item["cited"])
 
     def test_the_undocumented_change_closes_the_route(self) -> None:
         directory, spec, diff = self.scenario("undocumented-change")
@@ -1407,6 +1422,8 @@ class SiblingSearchTests(unittest.TestCase):
                     "lines": [7, 8, 9, 10],
                     "severity": "SHOULD_FIX",
                     "category": "Missed sibling",
+                    # The twin, remove_old_logs, which still deletes in a folder it never checks.
+                    "cited": {"path": "tools/report_clean.sh", "lines": [14, 15, 16, 17]},
                 }
             ],
             json.loads((directory / "scenario.json").read_text(encoding="utf-8"))["expectations"],
@@ -1446,6 +1463,8 @@ class SiblingSpellingsTests(unittest.TestCase):
                 "title_types": ["fix"],
                 # Neither the description nor the comments, so it reads the change without its author's account.
                 "inputs": ["closing-issues"],
+                # The open form's site, or the sibling's line, is named in cited, which check reads in the snapshot.
+                "cites": True,
             },
             {key: value for key, value in route_entry.items() if key not in {"id", "include"}},
         )
@@ -1517,6 +1536,8 @@ class SiblingSpellingsTests(unittest.TestCase):
                     "category": "Missed sibling",
                     # The reviewer given only the issue made the catch, not one that read the body's claim.
                     "source": "sibling-spellings",
+                    # Where the open spellings pass: flat_text's replacements, or the status line they reach.
+                    "cited": {"path": path, "lines": [11, 12, 13, 16, 17, 18]},
                 },
             ],
             expectations,
@@ -1584,6 +1605,9 @@ class SiblingSpellingsTests(unittest.TestCase):
                     "severity": "MUST_FIX",
                     "category": "Missed sibling",
                     "source": "sibling-spellings",
+                    # Where `--input` passes unread: the option tables that leave it out, the flag it never sets, the
+                    # GET the method then gives, and the read is_read then decides.
+                    "cited": {"path": path, "lines": [20, 21, 41, 52, 58, 59, 60, 61, 64, 65, 66, 67, 68]},
                 },
             ],
             expectations,
