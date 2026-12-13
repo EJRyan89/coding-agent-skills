@@ -30,9 +30,12 @@ counts as named when a test names the script's file name outside a comment, sinc
 PowerShell or Bash function when it names the script's file name and, outside a comment, the function as a whole word
 (a PowerShell one ignoring case), since a test calls a shell function from a string. A PowerShell comment is a block
 comment or a line whose `#` follows only the blanks pwsh skips, as pwsh reads it, so a line whose `#` follows a file,
-group, record, or unit separator is code. Two stated limits, which no code here writes: a PowerShell header after
-another statement's end on its line, as `;function Foo {`, is not read; and a NUL between `function` and the name
-is read as a blank, though pwsh reads it as the name's first character (`function\\0Foo` defines `\\0Foo`).
+group, record, or unit separator is code. Three stated limits, which no code here writes: a PowerShell header after
+another statement's end on its line, as `;function Foo {`, is not read; a NUL between `function` and the name is
+read as a blank, though pwsh reads it as the name's first character (`function\\0Foo` defines `\\0Foo`); and in a
+Python file with a lone CR, which Python ends a line at and git does not, a definition's lines are misread: Python
+numbers a line one higher than git for each lone CR before it, so the definition is matched to the wrong added lines
+and its `UNTESTED` line names a line git does not.
 
 It writes each unnamed definition as `UNTESTED <file>:<line> <kind> <name>, added lines <lines>, hunk <header>, tests
 of its file <tests>`, the tests that import its module or name its file, where a reviewer looks for one that reaches

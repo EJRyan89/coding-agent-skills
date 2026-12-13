@@ -35,6 +35,7 @@ import private_folder
 import skill_inventory
 import type_check_roots
 import whole_number
+from agent_configuration import held_code_path, is_agent_instruction_path
 from bash_syntax import BashSyntaxError
 from git_client import NO_HOOKS, GitClient, subprocess_runner
 from path_containment import resolved_path, within
@@ -52,7 +53,15 @@ from review_runtime import (
     declared_reviewer_files,
     validate_adapter_manifest,
 )
-from review_specialists import diff_block_sides, ignores_uncovered, parse_unified_diff, renamed_from, route, uncovered
+from review_specialists import (
+    cited_lines,
+    diff_block_sides,
+    ignores_uncovered,
+    parse_unified_diff,
+    renamed_from,
+    route,
+    uncovered,
+)
 from review_synthesis import TYPES as RECOMMENDATION_TYPES
 from review_vocabularies import DISPOSITIONS as RECORD_DISPOSITIONS
 from review_vocabularies import SEVERITY_RANK
@@ -263,9 +272,25 @@ def _raised_by(finding: Mapping[str, Any], source: str | None) -> bool:
     return source is None or source in source_parts(str(finding.get("source", "")))
 
 
+def _cited(value: object) -> tuple[str, tuple[int, ...]]:
+    """A `finding`'s `cited`: the path the finding must cite, and the lines its cite may start at."""
+    if not isinstance(value, Mapping) or set(value) != {"path", "lines"}:
+        raise ScenarioError(f"cited must be an object with path and lines, not {quote(str(value))}")
+    return _path(value["path"]), _lines(value["lines"])
+
+
+def _citing(cited: Mapping[str, Any] | None) -> str:
+    """What a finding cites, as `<path>:<line>` or `<path>:<line>-<end>`, or `nothing`."""
+    if not isinstance(cited, Mapping):
+        return "nothing"
+    line, end = cited.get("line"), cited.get("end_line")
+    return f"{cited.get('path')}:{line}" + (f"-{end}" if end is not None and end != line else "")
+
+
 def finding_expectation(spec: Mapping[str, object]) -> Expectation:
-    _fields(spec, {"kind", "path", "lines", "severity"}, frozenset({"category", "source"}))
+    _fields(spec, {"kind", "path", "lines", "severity"}, frozenset({"category", "source", "cited"}))
     path, lines = _path(spec["path"]), _lines(spec["lines"])
+    cited = _cited(spec["cited"]) if "cited" in spec else None
     severity = _choice(spec["severity"], SEVERITIES, "severity")
     category: str | None = None
     if "category" in spec:
@@ -277,7 +302,9 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
     def matches(finding: Mapping[str, Any]) -> bool:
         if not _raised_by(finding, source):
             return False
-        return category is None or str(finding.get("category", "")).casefold() == category.casefold()
+        if category is not None and str(finding.get("category", "")).casefold() != category.casefold():
+            return False
+        return cited is None or _cites(finding.get("cited"), cited)
 
     def check(record: Record) -> str | None:
         there = [finding for finding in findings(record) if finding["path"] == path]
@@ -292,11 +319,18 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
     def describe(finding: Mapping[str, Any]) -> str:
         kind = f" {finding.get('category')}" if category is not None else ""
         raised = f" by {finding.get('source')}" if source is not None else ""
-        return f"{finding['severity']}{kind}{raised} at line {finding['line']}"
+        citing = f" citing {_citing(finding.get('cited'))}" if cited is not None else ""
+        return f"{finding['severity']}{kind}{raised} at line {finding['line']}{citing}"
 
     wanted = severity if category is None else f"{severity} {category}"
     wanted = wanted if source is None else f"{wanted} by {source}"
+    wanted = wanted if cited is None else f"{wanted} citing {_where(*cited)}"
     return Expectation(f"finding {_where(path, lines)} {wanted}", check)
+
+
+def _cites(given: object, cited: tuple[str, tuple[int, ...]]) -> bool:
+    """Whether a finding's `cited`, as its record holds it, names the path `cited` names, from one of its lines."""
+    return isinstance(given, Mapping) and given.get("path") == cited[0] and given.get("line") in cited[1]
 
 
 def no_finding_above_expectation(spec: Mapping[str, object]) -> Expectation:
@@ -1021,6 +1055,64 @@ def unscoped_sources(expectations: Sequence[Mapping[str, Any]]) -> list[str]:
     ]
 
 
+def _quotable(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None:
+    """Refuse a `finding`'s `cited` no run could ever meet: in a document scenario, whose lines are a document's
+    extracted text; raised by a reviewer whose manifest entry does not set `cites`, which never gives one, or by any
+    reviewer when none of the scenario's sets it; or naming lines a review never quotes, as `cited_file` refuses them:
+    agent configuration the snapshot leaves out, a document it holds as extracted text, a path the fixture's head
+    lacks, or a line past its end, counted as `cited_lines` counts it. Unlike the finding's own path, a cited path
+    need hold no added line."""
+    citing = [item for item in spec["expectations"] if item["kind"] == "finding" and "cited" in item]
+    if not citing:
+        return
+    if scenario.document is not None:
+        raise ScenarioError(
+            "a finding's cited needs a fixture scenario: review-document reviews a document's extracted text, which a "
+            "review never cites"
+        )
+    manifest = scenario_manifest(spec, scenario.directory, checkout) or {}
+    cites = {str(item["id"]) for item in manifest.get("specialists", []) if item.get("cites")}
+    for item in citing:
+        where = _where(item["path"], tuple(sorted(item["lines"])))
+        source = item.get("source", "").strip() or None
+        if source is not None and source not in cites:
+            raise ScenarioError(
+                f"finding {where} by {source} cites, but {source}'s manifest entry does not set cites, so it never "
+                "gives cited"
+            )
+        if source is None and not cites:
+            raise ScenarioError(
+                f"finding {where} cites, but no reviewer of the scenario sets cites in its manifest, and only such a "
+                "reviewer gives cited"
+            )
+        _quoted(scenario.directory / "head", item["cited"]["path"], tuple(sorted(item["cited"]["lines"])))
+
+
+def _quoted(head: Path, path: str, lines: tuple[int, ...]) -> None:
+    """Refuse a cited path and lines of a fixture's head that a review never quotes (`_quotable`). A file held under
+    its HELD name is read there, as a run restores it. The path is matched to the head's files as they are named,
+    since the core finds a cited file by its path as the snapshot spells it, so another case is no file of the head,
+    though a file system that folds case opens it."""
+    if is_agent_instruction_path(path) and held_code_path(path) is None:
+        raise ScenarioError(
+            f"cited {path} is agent configuration, which a review's snapshot leaves out, so no finding cites it"
+        )
+    if document_format(path) is not None:
+        raise ScenarioError(f"cited {path} is a document a review holds as its extracted text, so no finding cites it")
+    named = {file.relative_to(head).as_posix(): file for file in _files_below(head)}
+    held = named.get(path) or named.get(f"{path}{HELD}")
+    if held is None:
+        raise ScenarioError(f"cited {path} is no file of the scenario's head")
+    try:
+        count = len(cited_lines(held.read_bytes()))
+    except OSError as exc:
+        raise ScenarioError(f"cannot read cited {path} in the scenario's head: {exc}") from exc
+    if lines[-1] > count:
+        raise ScenarioError(
+            f"cited {_where(path, lines)} is past the end of {path}, which has {count} line{'' if count == 1 else 's'}"
+        )
+
+
 def _judged(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None:
     """Refuse a fixture scenario whose change adds no line (`_adds`), unless it judges a re-review's dispositions
     (DISPOSITION_KINDS), and an expectation no review could ever judge:
@@ -1455,6 +1547,7 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
         held=held,
         pins=route_pins(spec, directory, checkout),
     )
+    _quotable(scenario, spec, checkout)
     _judged(scenario, spec, checkout)
     return scenario
 

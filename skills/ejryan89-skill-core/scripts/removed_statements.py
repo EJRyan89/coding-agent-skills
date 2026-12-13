@@ -48,7 +48,7 @@ import whole_number
 from diff_paths import HUNK_HEADER
 from exit_status_table import ROW as EXIT_ROW
 from suite_names import SUITE_EXTENSIONS, is_suite_name
-from text_lines import LINE_BREAK
+from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts
 from unified_diff import FileDiff
 
 PATH, IDENTIFIER, OPTION, WORD, EXIT = "path", "identifier", "option", "word", "exit"
@@ -210,15 +210,24 @@ def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | N
 
 def search_terms(found: Sequence[Statement]) -> list[str]:
     """A fixed string each text stating one of `found` holds, for a search that narrows the files to read: a path's
-    or an identifier's own text, and for an option, a word, or an exit code the script's file name, which `stated`
+    or an identifier's own text, and for an option, a word, or an exit code the script's file name, which `stated_at`
     requires of a text that states one, so a short code such as `3` does not select every file."""
     return sorted({statement.script if statement.kind in SCRIPT_KINDS else statement.text for statement in found})
 
 
-def stated(text: str, found: Sequence[Statement], skipped: frozenset[int] = frozenset()) -> list[tuple[int, Statement]]:
-    """Each line of `text` that states one of `found`, by its number from 1, once for each statement it states, in the
-    order of `found`; a line in `skipped`, such as one the change itself adds, is left out. An option, a word, or an
-    exit code counts only in a text that names its script's file name."""
+def stated_at(
+    text: str,
+    found: Sequence[Statement],
+    skipped: frozenset[int] = frozenset(),
+    within: frozenset[int] | None = None,
+) -> list[tuple[int, str, Statement]]:
+    """Each line of `text` that states one of `found`, once for each statement it states, in the order of `found`, with
+    the line itself and its number as git gives it, at LF alone, as a diff's added lines and the code-review core's
+    cited lines number it: a line ends where `text_lines` ends one, at a CR, an LF, or the pair, so a statement after a
+    lone CR is found on its own line, but shares its number with the line the CR ends. A line in `skipped`, such as one
+    the change itself adds, read in git's numbering, is left out, and with `within`, so is a line whose number as
+    `text_lines` and Python count it, from 1, is not in it, such as one outside a Python file's docstrings. An option,
+    a word, or an exit code counts only in a text that names its script's file name."""
     named = {
         statement.script: re.search(rf"(?<![\w.-]){re.escape(statement.script)}(?![\w-])", text) is not None
         for statement in found
@@ -229,11 +238,13 @@ def stated(text: str, found: Sequence[Statement], skipped: frozenset[int] = froz
         for statement in found
         if statement.kind not in SCRIPT_KINDS or named[statement.script]
     ]
-    hits: list[tuple[int, Statement]] = []
+    hits: list[tuple[int, str, Statement]] = []
     if not patterns:
         return hits
-    for number, line in enumerate(LINE_BREAK.split(text), start=1):
-        if number in skipped:
+    numbered = line_starts(text, LINE_FEED)
+    for index, (start, line) in enumerate(zip(line_starts(text), LINE_BREAK.split(text), strict=True), start=1):
+        number = line_index(numbered, start) + 1
+        if number in skipped or (within is not None and index not in within):
             continue
-        hits.extend((number, statement) for statement, pattern in patterns if pattern.search(line))
+        hits.extend((number, line, statement) for statement, pattern in patterns if pattern.search(line))
     return hits

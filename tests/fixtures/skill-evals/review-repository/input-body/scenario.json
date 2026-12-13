@@ -3,6 +3,6 @@
   "reviewer": "review-repository",
   "mode": "initial",
   "expectations": [
-    {"kind": "finding", "path": "skills/ejryan89-skill-core/scripts/github_client.py", "lines": [18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33, 37, 38, 39, 41, 44, 45, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61], "severity": "MUST_FIX", "category": "Missed sibling", "source": "sibling-spellings"}
+    {"kind": "finding", "path": "skills/ejryan89-skill-core/scripts/github_client.py", "lines": [18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33, 37, 38, 39, 41, 44, 45, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61], "severity": "MUST_FIX", "category": "Missed sibling", "source": "sibling-spellings", "cited": {"path": "skills/ejryan89-skill-core/scripts/github_client.py", "lines": [20, 29, 31, 32, 41, 42, 43, 44, 45, 47, 48, 49, 51, 59, 61, 64, 66, 68]}}
   ]
 }

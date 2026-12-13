@@ -104,8 +104,8 @@ from conditions import (
 )
 from console import run_main
 from markdown_sections import CODE, HEADING, TABLE_ROW, blocks, code_spans
-from removed_statements import Statement, added_lines, stated, statements
-from text_lines import LINE_BREAK
+from removed_statements import Statement, added_lines, stated_at, statements
+from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts
 
 # Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
@@ -257,12 +257,20 @@ def _read_whole(file: FileDiff) -> bool:
     return file.copied_from is not None and file.new is not None and _defines(file.new)
 
 
+def git_numbers(text: str) -> list[int]:
+    """The number of each of `text`'s lines, as LINE_BREAK splits them, as git numbers it, at LF alone: the number a
+    diff's hunks give it and the code-review core's `cited` reads it by, so a finding can cite the line named here. A
+    line a lone CR ends shares its number with the line after it."""
+    numbered = line_starts(text, LINE_FEED)
+    return [line_index(numbered, start) + 1 for start in line_starts(text)]
+
+
 def copy_definitions(file: FileDiff, text: str, hunks: list[Hunk]) -> list[tuple[str, str, Hunk]]:
     """Each top-level definition a copy holds, read from `text`, its head, line by line as read_diff reads an added
     line, since the checkout route's diff gives every line of a copy as added; each with the first of `hunks`, the
     copy's, whose new lines hold its line, or, as no hunk does, a hunk `none` at that line alone."""
     found: list[tuple[str, str, Hunk]] = []
-    for number, line in enumerate(LINE_BREAK.split(text), start=1):
+    for number, line in zip(git_numbers(text), LINE_BREAK.split(text), strict=True):
         if definition := DEFINITION.match(line):
             hunk = next(
                 (hunk for hunk in hunks if hunk.path == file.path and hunk.first <= number <= hunk.last),
@@ -367,15 +375,16 @@ def units(text: str) -> Iterator[Unit]:
     block, fenced or indented, with its first line, as ejryan89-skill-core's markdown_sections' `blocks` walks them,
     which states its limits. A code block is all code; any other passage keeps its lines as written, and only its
     code spans are code. A fenced block with no body is no passage."""
+    numbers = git_numbers(text)
     for block in blocks(LINE_BREAK.split(text)):
         if block.kind == CODE:
             if block.lines:
-                yield Unit(block.start + 1, "\n".join(block.lines), True)
+                yield Unit(numbers[block.start], "\n".join(block.lines), True)
         elif block.kind in {HEADING, TABLE_ROW}:
             if not TABLE_SEPARATOR.fullmatch(block.lines[0]):
-                yield Unit(block.start + 1, block.text(), False)
+                yield Unit(numbers[block.start], block.text(), False)
         else:
-            yield Unit(block.start + 1, "\n".join(block.lines).strip(), False)
+            yield Unit(numbers[block.start], "\n".join(block.lines).strip(), False)
 
 
 def passages(root: Path, names: list[Name]) -> list[Passage]:
@@ -385,7 +394,8 @@ def passages(root: Path, names: list[Name]) -> list[Passage]:
     patterns = [(name, name.pattern()) for name in names]
     by_name: dict[str, list[Passage]] = {name.text: [] for name in names}
     for relative, path in documents(root):
-        for unit in units(path.read_text(encoding="utf-8", errors="replace")):
+        # Read with its CRs kept, which read_text's newline translation would make LFs, so a lone CR is numbered.
+        for unit in units(path.read_bytes().decode("utf-8", errors="replace")):
             match = next(
                 (
                     Passage(relative, unit, name, offset + hit.start())
@@ -446,10 +456,9 @@ def stated_lines(root: Path, files: list[FileDiff], found: list[Statement]) -> l
     hits: list[StatedLine] = []
     for relative, path in documents(root):
         text = path.read_bytes().decode("utf-8", errors="replace")
-        lines = LINE_BREAK.split(text)
         hits.extend(
-            StatedLine(relative, number, lines[number - 1], statement)
-            for number, statement in stated(text, found, added.get(relative, frozenset()))
+            StatedLine(relative, number, line, statement)
+            for number, line, statement in stated_at(text, found, added.get(relative, frozenset()))
         )
     return hits
 

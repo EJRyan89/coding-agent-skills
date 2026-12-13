@@ -2836,8 +2836,10 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
                 merged.append(candidate)
                 continue
             # Keep the most severe finding's wording and category; on equal severity, the more detailed one. The
-            # first finding's anchor, cited code, and evidence stay, so where a merged finding points never depends
-            # on the order the roles ran in.
+            # first finding's anchor stays, and so does its cited code when it cites: a finding from a role that
+            # does not cite takes the cited code of the first merged one that does, so a merged finding names the
+            # code it is about whatever order the roles ran in. It takes that finding's evidence too unless the cite
+            # is its own anchor line, whose evidence it already holds.
             replaces = (SEVERITY_RANK[candidate["severity"]], len(candidate["body"])) > (
                 SEVERITY_RANK[duplicate["severity"]],
                 len(duplicate["body"]),
@@ -2845,6 +2847,10 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             if replaces:
                 for field in ("severity", "title", "body", "category"):
                     duplicate[field] = candidate[field]
+            if "cited" in candidate and "cited" not in duplicate:
+                duplicate["cited"] = candidate["cited"]
+                if cites_elsewhere(duplicate):
+                    duplicate["evidence"] = candidate["evidence"]
             # Analyzer coverage follows the kept wording, but a merged finding keeps whichever reviewer gave one.
             if "analyzer" in candidate and (replaces or "analyzer" not in duplicate):
                 duplicate["analyzer"] = candidate["analyzer"]

@@ -129,7 +129,8 @@
       ],
       "exclude": [],
       "resources": ["docs/code-review-operations-contract.md", "docs/parallel-sessions.md"],
-      "when": null
+      "when": null,
+      "cites": true
     },
     {
       "id": "documentation",
@@ -143,7 +144,8 @@
       ],
       "exclude": [],
       "resources": ["docs/implementing-changes.md"],
-      "when": null
+      "when": null,
+      "cites": true
     },
     {
       "id": "documentation-drift",
@@ -153,7 +155,8 @@
       "exclude": [],
       "resources": [],
       "when": "doc-passages",
-      "shares_files": true
+      "shares_files": true,
+      "cites": true
     },
     {
       "id": "untested-changes",
@@ -173,7 +176,8 @@
       "exclude": [],
       "resources": ["docs/implementing-changes.md"],
       "when": null,
-      "shares_files": true
+      "shares_files": true,
+      "cites": true
     },
     {
       "id": "sibling-spellings",
@@ -216,7 +220,8 @@
       "when": null,
       "shares_files": true,
       "title_types": ["fix"],
-      "inputs": ["closing-issues"]
+      "inputs": ["closing-issues"],
+      "cites": true
     },
     {
       "id": "upgrade-notes",
