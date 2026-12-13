@@ -1605,9 +1605,13 @@ class SiblingSpellingsTests(unittest.TestCase):
                     "severity": "MUST_FIX",
                     "category": "Missed sibling",
                     "source": "sibling-spellings",
-                    # Where `--input` passes unread: the option tables that leave it out, the flag it never sets, the
-                    # GET the method then gives, and the read is_read then decides.
-                    "cited": {"path": path, "lines": [20, 21, 41, 52, 58, 59, 60, 61, 64, 65, 66, 67, 68]},
+                    # The lines `gh api <path> --input <file>` passes through: the long-option table it is tested
+                    # against and misses, _may_take_next reading it, _method's walk over it, the GET that leaves, and
+                    # is_read's verdict; never the `fields = True` it does not reach.
+                    "cited": {
+                        "path": path,
+                        "lines": [20, 29, 31, 32, 41, 42, 43, 44, 45, 47, 48, 49, 51, 59, 61, 64, 66, 68],
+                    },
                 },
             ],
             expectations,

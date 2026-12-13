@@ -1090,24 +1090,20 @@ def _quotable(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> No
 
 def _quoted(head: Path, path: str, lines: tuple[int, ...]) -> None:
     """Refuse a cited path and lines of a fixture's head that a review never quotes (`_quotable`). A file held under
-    its HELD name is read there, as a run restores it."""
+    its HELD name is read there, as a run restores it. The path is matched to the head's files as they are named,
+    since the core finds a cited file by its path as the snapshot spells it, so another case is no file of the head,
+    though a file system that folds case opens it."""
     if is_agent_instruction_path(path) and held_code_path(path) is None:
         raise ScenarioError(
             f"cited {path} is agent configuration, which a review's snapshot leaves out, so no finding cites it"
         )
     if document_format(path) is not None:
         raise ScenarioError(f"cited {path} is a document a review holds as its extracted text, so no finding cites it")
+    named = {file.relative_to(head).as_posix(): file for file in _files_below(head)}
+    held = named.get(path) or named.get(f"{path}{HELD}")
+    if held is None:
+        raise ScenarioError(f"cited {path} is no file of the scenario's head")
     try:
-        held = next(
-            (
-                place
-                for place in (head / path, head / f"{path}{HELD}")
-                if file_presence.is_present(place, other_is_absent=True)
-            ),
-            None,
-        )
-        if held is None:
-            raise ScenarioError(f"cited {path} is no file of the scenario's head")
         count = len(cited_lines(held.read_bytes()))
     except OSError as exc:
         raise ScenarioError(f"cannot read cited {path} in the scenario's head: {exc}") from exc

@@ -2679,6 +2679,16 @@ class ReviewerScenarioTests(unittest.TestCase):
                 {"path": "skills/ejryan89-code-review-core/scripts/missing.py", "lines": [1]},
                 "case: cited skills/ejryan89-code-review-core/scripts/missing.py is no file of the scenario's head",
             ),
+            # The core finds a cited file by its path as the snapshot spells it, so another case is no file of the
+            # head, though a file system that folds case, as macOS's and Windows' do, opens it.
+            (
+                {"path": "readme.md", "lines": [1]},
+                "case: cited readme.md is no file of the scenario's head",
+            ),
+            (
+                {"path": module.upper(), "lines": [1]},
+                f"case: cited {module.upper()} is no file of the scenario's head",
+            ),
             (
                 {"path": "CLAUDE.md", "lines": [1]},
                 "case: cited CLAUDE.md is agent configuration, which a review's snapshot leaves out, so no finding "

@@ -210,7 +210,7 @@ def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | N
 
 def search_terms(found: Sequence[Statement]) -> list[str]:
     """A fixed string each text stating one of `found` holds, for a search that narrows the files to read: a path's
-    or an identifier's own text, and for an option, a word, or an exit code the script's file name, which `stated`
+    or an identifier's own text, and for an option, a word, or an exit code the script's file name, which `stated_at`
     requires of a text that states one, so a short code such as `3` does not select every file."""
     return sorted({statement.script if statement.kind in SCRIPT_KINDS else statement.text for statement in found})
 
