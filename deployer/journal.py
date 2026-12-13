@@ -22,7 +22,9 @@ from .errors import DEBUG_HINT, DeployError, see_recovery
 from .kinds import KINDS
 from .names import (
     BACKUP_SUFFIX,
+    CHECKING_SUFFIX,
     JOURNAL_FILE,
+    checking_name,
     deletion_name,
     safe_name_problem,
     spare_deletion_name,
@@ -479,18 +481,25 @@ def backup_disposition(paths: Paths, entry: BackupEntry) -> tuple[Disposition, s
 
 
 def keep_backup(
-    paths: Paths, run_id: str, entry: BackupEntry, before_move: Callable[[], None] | None = None
+    paths: Paths,
+    run_id: str,
+    entry: BackupEntry,
+    before_move: Callable[[], None] | None = None,
+    source: Path | None = None,
 ) -> str | None:
     """Move a committed run's transient backup into .backups/<run-id>/ in its root and return where it went, as that
     root names it, after running before_move, which journals the move. Should the folder not be made, the move fail, or
-    something already be there, the copy stays beside its item, a warning says why, and None is returned.
+    something already be there, the copy stays beside its item, a warning says why, and None is returned. `source` is
+    where the copy stands when that is not its transient backup name: its checking name, when it changed while the
+    deployer was deleting it and could not go back beside its item. The warning names that place, never a deletion
+    name.
 
     The run is committed, so its items stay, and no check before the commit covers what changes between it and this
     move. Every one of these ends the same way, after the commit as in recovery: the copy is never deleted, the run
     finishes, and the next deployment of the item refuses until the user moves the copy.
     """
     root, item = entry_root(entry), entry["item"]
-    transient = _item_path(paths, entry, BACKUP_SUFFIX)
+    transient = _item_path(paths, entry, BACKUP_SUFFIX) if source is None else source
     kept_at = f".backups/{run_id}/{item}"
     try:
         destination = prepare_backup_destination(paths, run_id, item, root)
@@ -524,19 +533,27 @@ def finish_backup(
     The run is committed, so a deletion that fails, such as of a file another program holds open, does not fail it:
     the copy stays beside its item, or what is left of it at its deletion name, named with the reason, as one
     keep_backup cannot move does. A copy is deleted only under its deletion name, so a deletion a kill stopped partway
-    is finished by recovery, never read as a change made after the plan.
+    is finished by recovery, never read as a change made after the plan, and only once _delete_backup has judged it
+    again at its checking name: one that changed there is kept as one that changed before is. A copy an earlier attempt
+    left at its checking name is first put back beside its item (_settle_checked_backup), so the decision is always
+    read from the copy as it now is. Where that copy cannot go back and is kept under .backups instead, that is the
+    place returned: both keep to the same .backups/<run-id>/<item>, which keep_backup never overwrites, so an item
+    has at most one.
     """
     item = entry["item"]
-    transient = _item_path(paths, entry, BACKUP_SUFFIX)
+    settled = _settle_checked_backup(paths, run_id, entry, before_move)
     disposition, why = backup_disposition(paths, entry)
+    source = None
     if disposition == "delete":
-        _delete_backup(item, transient, _deletion_path(paths, entry))
-        return disposition, None
+        found = _delete_backup(paths, entry)
+        if found is None:
+            return disposition, settled
+        disposition, why, source = found
     if disposition == "gone":
-        return disposition, None
-    kept_at = keep_backup(paths, run_id, entry, before_move)
+        return disposition, settled
+    kept_at = keep_backup(paths, run_id, entry, before_move, source)
     if kept_at is None:
-        return disposition, None
+        return disposition, settled
     if disposition == "hold":
         _warn(
             f"{item}'s previous copy holds {why}, which the deployer's comparison leaves out, so it was kept at "
@@ -617,34 +634,122 @@ def _free_deletion_name(deletion: Path, item: str) -> Path:
             return spare
 
 
-def _delete_copy(path: Path, deletion: Path, item: str) -> None:
-    """Delete path by renaming it to a deletion name first, so a kill or an error partway through leaves it whole at
-    path or what is left of it under a deletion name, which _finish_deletion completes, and never part of it at path,
-    where recovery would judge the remainder by its hash as a change the user made. While what an earlier deletion left
-    at the item's deletion name stays, path takes a spare deletion name instead, and is never deleted where it stands.
-    An OSError of the rename or the deletion is raised."""
-    _finish_deletion(deletion)
+def _checking_path(paths: Paths, entry: JournalEntry) -> Path:
+    return root_directory(paths, entry_root(entry)) / checking_name(entry["item"])
+
+
+def _delete_judged(checking: Path, deletion: Path, item: str) -> None:
+    """Delete a copy judged at its checking name the deployer's own: rename it to a deletion name, or a spare one while
+    what an earlier deletion left at the first stays, and delete it there, so a kill or an error partway leaves what is
+    left of it under a deletion name, which _finish_deletion completes, never part of it where recovery would judge
+    the remainder by its hash. An OSError of the rename or the deletion is raised."""
     spare = _free_deletion_name(deletion, item)
-    fsops.move(path, spare)
+    fsops.move(checking, spare)
     fsops.remove(spare)
 
 
-def _delete_backup(item: str, transient: Path, deletion: Path) -> None:
-    """Delete a committed run's transient backup as _delete_copy does. The run is committed, so a failure, such as of a
-    file another program holds open, does not fail it: the warning names where the copy, or what is left of it, stays.
+def _judged_backup(checking: Path, backup_hash: str) -> tuple[Disposition, str]:
+    """What backup_disposition decides for a copy, read again at its checking name: "delete" while it still matches
+    backup_hash and holds nothing the hash leaves out, "hold" with the first such name, and "keep" for one that
+    changed, or, with the reason, one that cannot be read."""
+    try:
+        if _hash_present(checking) != backup_hash:
+            return "keep", ""
+        held = hashing.left_out(checking)
+    except OSError as error:
+        return "keep", error.strerror or str(error)
+    except DeployError as refusal:
+        return "keep", refusal.lines[0].removeprefix("ERROR: ")
+    return ("hold", held[0]) if held else ("delete", "")
+
+
+def _settle_checked_backup(
+    paths: Paths, run_id: str, entry: BackupEntry, before_move: Callable[[], None] | None
+) -> str | None:
+    """Put back beside its item a copy an earlier attempt left at the item's checking name, killed after renaming it
+    there, so backup_disposition reads it as it now is: one that changed there is kept, never deleted unread. When it
+    cannot go back, since something stands at the transient backup name or the move fails, it is kept under .backups
+    by keep_backup from where it stands, whose warning names that place should it stay there, and where it was kept is
+    returned, else None. The run is committed, so a checking name whose stat fails fails nothing: a warning names it,
+    and _delete_backup's rename onto it is refused while anything stands there, so the backup is kept beside its
+    item rather than judged there."""
+    item = entry["item"]
+    checking = _checking_path(paths, entry)
+    try:
+        if not file_presence.is_occupied(checking):
+            return None
+    except OSError as error:
+        _warn(
+            f"Could not tell whether a copy of {item} the deployer was checking stays at "
+            f"{platform_support.normalize(checking)}: {error.strerror or error}. Check it, and move it out of the root "
+            f"if it is there. {see_recovery('Backups')}"
+        )
+        return None
+    try:
+        fsops.move(checking, _item_path(paths, entry, BACKUP_SUFFIX))
+    except OSError as error:
+        kept_at = keep_backup(paths, run_id, entry, before_move, checking)
+        if kept_at is not None:
+            _warn(
+                f"A copy of {item} the deployer was checking before deleting it could not go back beside it: "
+                f"{error.strerror or error}. It was kept at {kept_at}."
+            )
+        return kept_at
+    return None
+
+
+def _delete_backup(paths: Paths, entry: BackupEntry) -> tuple[Disposition, str, Path] | None:
+    """Delete a committed run's transient backup that backup_disposition found the run may delete, once it is judged
+    again at the item's checking name, where no writer reaching it by its path can change it. Returns None once it is
+    settled: deleted, or left where a warning names. Returns the disposition, its reason, and where the copy stands when
+    it changed there or holds what the hash leaves out, for finish_backup to keep it from there: back at its transient
+    backup name, or, should it not go back, at its checking name.
+
+    The run is committed, so a failure, such as of a file another program holds open, does not fail it: the warning
+    names where the copy, or what is left of it, stays, and never a deletion name for a copy not judged the run's.
+
+    A write made through a handle opened before the rename to the checking name, from a working directory inside
+    the copy, or while fsops.remove deletes it is not seen by the second look and is deleted with the copy: an open
+    defect, which the 2026-12-05 decision in docs/design.md names, not a limit.
     """
+    item = entry["item"]
+    transient = _item_path(paths, entry, BACKUP_SUFFIX)
+    checking = _checking_path(paths, entry)
+    deletion = _deletion_path(paths, entry)
     _finish_deletion(deletion)
     try:
         if not file_presence.is_occupied(transient):
-            return
-        spare = _free_deletion_name(deletion, item)
-        fsops.move(transient, spare)
+            return None
+        fsops.move(transient, checking)
     except OSError as error:
         _warn(
             f"{item}'s previous copy could not be deleted, so it stays at {platform_support.normalize(transient)}: "
             f"{error.strerror or error}. Delete it once nothing holds it open. {see_recovery('Backups')}"
         )
-        return
+        return None
+    disposition, why = _judged_backup(checking, entry["backup_hash"])
+    if disposition != "delete":
+        try:
+            fsops.move(checking, transient)
+        except OSError:
+            return disposition, why, checking
+        return disposition, why, transient
+    try:
+        spare = _free_deletion_name(deletion, item)
+        fsops.move(checking, spare)
+    except OSError as error:
+        # Back beside its item, where the next deployment of the item refuses until the user deletes it, or, should
+        # that fail too, at its checking name, which refuses it the same way: never under a deletion name unjudged.
+        stays = transient
+        try:
+            fsops.move(checking, transient)
+        except OSError:
+            stays = checking
+        _warn(
+            f"{item}'s previous copy could not be deleted, so it stays at {platform_support.normalize(stays)}: "
+            f"{error.strerror or error}. Delete it once nothing holds it open. {see_recovery('Backups')}"
+        )
+        return None
     try:
         fsops.remove(spare)
     except OSError as error:
@@ -653,6 +758,7 @@ def _delete_backup(item: str, transient: Path, deletion: Path) -> None:
             f"{platform_support.normalize(spare)}: {error.strerror or error}. Delete it once nothing holds it open. "
             f"{see_recovery('Backups')}"
         )
+    return None
 
 
 def _finish_backup(paths: Paths, run_id: str, entry: BackupEntry) -> bool:
@@ -728,17 +834,9 @@ def _complete_committed(paths: Paths, run_id: str, entries: list[JournalEntry]) 
 def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) -> bool:
     """Remove what the run installed; backup_hash is the hash of the copy it replaced, if it replaced one.
 
-    The copy is deleted by its deletion name, so an earlier rollback that stopped partway through deleting it left
-    what remains there, which this finishes, rather than a partial copy that matches neither hash. What an earlier
-    deletion left there that cannot be deleted is only named, so it never fails the rollback.
-
-    A copy that matches the hash the run recorded is deleted only while it holds nothing that hash leaves out
-    (hashing.left_out): a hash that leaves files out never decides alone that a copy may be deleted, so one holding
-    such a file, a `.pyc` written into it or a sidecar macOS wrote beside one of its files, is kept where it stands and
-    the step fails, naming each such file and `__pycache__` folder, so one removal of what it names lets the next
-    recovery roll the run back, or the user reconciles it by hand. A failed look at what it holds fails the step the
-    same way, through _guarded. What is written into the copy between that look and its rename to its deletion name is
-    deleted with it: a stated limit, as for the hash before it.
+    A copy an earlier attempt left at the item's checking name, killed while judging it there, is first put back at
+    the item's path, so the steps below judge it as they judge any copy there; with something standing at the path,
+    the step stops naming both, and nothing is moved or deleted. Nothing is ever deleted from the checking name unread.
 
     A copy that matches the replaced copy's hash, with no transient backup beside it, is one an earlier rollback put
     back, and is kept. That is tested before the staged hash, since an adopted item, or one force-replaced with a copy
@@ -748,13 +846,28 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
     matching both hashes is kept when nothing stands there, since its backup is gone by other hands, and when what
     stands there is not the replaced copy, such as a link, an item of another kind, or other content, which the backup
     step then refuses beside it; either way the copy holds what the copy the run replaced held, by the hash.
+
+    A copy that matches the hash the run recorded is deleted only while it holds nothing that hash leaves out
+    (hashing.left_out): a hash that leaves files out never decides alone that a copy may be deleted, so one holding
+    such a file, a `.pyc` written into it or a sidecar macOS wrote beside one of its files, is kept where it stands and
+    the step fails, naming each such file and `__pycache__` folder, so one removal of what it names lets the next
+    recovery roll the run back, or the user reconciles it by hand. A failed look at what it holds fails the step the
+    same way, through _guarded. The copy is then judged again at its checking name (_delete_checked), where nothing
+    that reaches it by its path can write, and only a copy proven the run's there is deleted.
     """
+    item = entry["item"]
     target = _item_path(paths, entry)
+    checking = _checking_path(paths, entry)
     deletion = _deletion_path(paths, entry)
+    if file_presence.is_occupied(checking):
+        if file_presence.is_occupied(target):
+            _warn(f"Both {item} and {checking_name(item)} exist during rollback")
+            return False
+        fsops.move(checking, target)
     actual = _hash_existing(target)
     if actual is None:
         if file_presence.is_occupied(target):
-            _warn(f"Unexpected state for {entry['item']} during rollback")
+            _warn(f"Unexpected state for {item} during rollback")
             return False
         # A kill partway through deleting the copy left the rest of it at its deletion name.
         _finish_deletion(deletion)
@@ -774,22 +887,74 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
         held = hashing.left_out(target)
         if held:
             _warn(
-                f"Cannot rollback install of {entry['item']}: it holds {', '.join(held)}, which the deployer's "
-                "comparison leaves out"
+                f"Cannot rollback install of {item}: it holds {', '.join(held)}, which the deployer's comparison "
+                "leaves out"
             )
             return False
-        _delete_copy(target, deletion, entry["item"])
+        return _delete_checked(target, checking, deletion, entry)
+    _warn(f"Cannot rollback install of {item} (hash mismatch)")
+    return False
+
+
+def _delete_checked(target: Path, checking: Path, deletion: Path, entry: InstallEntry) -> bool:
+    """Delete a copy the run installed, found unchanged at its path, once it is judged again at its checking name.
+
+    The rename takes the copy out of reach of every writer that finds it by its path, an editor, Python's bytecode
+    writer, or macOS writing a sidecar, so a write landing between the look at the path and the rename is seen here.
+    A copy still matching the staged hash and holding nothing the hash leaves out goes to a deletion name and is
+    deleted there (_delete_judged). Any other is put back at its path and the step fails with the line a copy changed
+    after the install gives; should something have taken the path meanwhile, it stays at the checking name and the
+    step stops naming both, for the next recovery or the user. A look that fails puts the copy back the same way and
+    raises its error for _guarded; should the put-back fail too, the copy stays at the checking name, where the next
+    recovery puts it back first. A kill at any point leaves the copy at its path, at its checking name, or, once
+    proven, under a deletion name, which _finish_deletion completes.
+
+    A write made through a handle opened before the rename to the checking name, from a working directory inside
+    the copy, or while fsops.remove deletes it is not seen by the second look and is deleted with the copy: an open
+    defect, which the 2026-12-05 decision in docs/design.md names, not a limit.
+    """
+    item = entry["item"]
+    _finish_deletion(deletion)
+    fsops.move(target, checking)
+    try:
+        actual = _hash_existing(checking)
+        held = hashing.left_out(checking) if actual == entry["staged_hash"] else []
+    except RECOVERY_FAILURES:
+        with contextlib.suppress(OSError):
+            fsops.move(checking, target)
+        raise
+    if actual == entry["staged_hash"] and not held:
+        _delete_judged(checking, deletion, item)
         return True
-    _warn(f"Cannot rollback install of {entry['item']} (hash mismatch)")
+    try:
+        fsops.move(checking, target)
+    except FileExistsError:
+        _warn(f"Both {item} and {checking_name(item)} exist during rollback")
+        return False
+    if held:
+        _warn(
+            f"Cannot rollback install of {item}: it holds {', '.join(held)}, which the deployer's comparison leaves out"
+        )
+    else:
+        _warn(f"Cannot rollback install of {item} (hash mismatch)")
     return False
 
 
 def _restore_backup(paths: Paths, entry: BackupEntry) -> bool:
+    """Put the copy the run replaced back at its item's path.
+
+    Not while a copy the run installed stands at the item's checking name, where a rollback that could neither delete
+    it nor put it back left it: the path is free only because that copy is away from it, and the next recovery puts it
+    back and judges it first, as _undo_install says, so the step stops and leaves the backup where it is.
+    """
     item = entry["item"]
     target = _item_path(paths, entry)
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
     transient_exists = file_presence.is_occupied(transient)
     target_exists = file_presence.is_occupied(target)
+    if transient_exists and not target_exists and file_presence.is_occupied(_checking_path(paths, entry)):
+        _warn(f"Cannot restore {item} while {checking_name(item)} exists during rollback")
+        return False
     if transient_exists and not target_exists:
         if _hash_existing(transient) != entry["backup_hash"]:
             _warn(f"Backup hash mismatch for {item} during rollback")
@@ -859,11 +1024,14 @@ def _print_manual_steps(run_dir: Path, run_id: str, committed_run: str | None) -
         state = f"  Run {run_id} was not committed to the manifest, so put back the copies it replaced."
     print(
         f"{state} A replaced copy sits beside its item as {transient_name('<name>')}; a retained backup is under "
-        f".backups/{run_id}/ in the same root.",
+        f".backups/{run_id}/ in the same root. A copy the deployer was checking before deleting it sits beside its "
+        f"item as {checking_name('<name>')}: compare it with the item, keep whichever copy you want, and move the "
+        "other out of the root.",
         file=sys.stderr,
     )
     print(
-        f"  When no {BACKUP_SUFFIX} remains, delete {platform_support.normalize(run_dir)} and rerun with --dry-run. "
+        f"  When no {BACKUP_SUFFIX} or {CHECKING_SUFFIX} remains, delete {platform_support.normalize(run_dir)} and "
+        "rerun with --dry-run. "
         f"{see_recovery('When recovery fails')}",
         file=sys.stderr,
     )
