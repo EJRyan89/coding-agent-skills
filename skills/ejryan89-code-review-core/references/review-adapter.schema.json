@@ -86,6 +86,26 @@
             },
             "if": { "properties": { "coverage": { "const": "custom-candidate" } } },
             "then": { "properties": { "rule": { "maxLength": 60, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } } }
+          },
+          "cited": {
+            "description": "The code the finding is about, which may lie outside the diff while the finding sits on an added line: a repository path, its first line, and end_line, its last, no earlier than line, only when it names more than one. The suite writes it for a specialist whose reviewer manifest sets cites, after checking that the review's source snapshot holds those lines; a repository entrypoint reviewer's result that gives it is refused.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "line"],
+            "properties": {
+              "path": {
+                "description": "A path a diff header may name: no leading slash or drive letter, no backslash, no empty, ., or .. segment, and no control character, U+007F to U+009F, U+2028, or U+2029. A blank one is a path, as git names a file by whitespace alone; an empty one is not.",
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?![A-Za-z]:)(?!(?:[^/]*/)*\\.\\.?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?:/[^/\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+)*$"
+              },
+              "line": { "type": "integer", "minimum": 1 },
+              "end_line": {
+                "description": "The cited code's last line, no earlier than line, which the validator checks against it.",
+                "type": "integer",
+                "minimum": 1
+              }
+            }
           }
         }
       }

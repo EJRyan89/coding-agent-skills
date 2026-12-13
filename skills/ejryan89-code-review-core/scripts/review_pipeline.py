@@ -85,6 +85,8 @@ from review_dispatch import (
     SCRIPT_END,
     check_run,
     checked_results,
+    cited_failure,
+    cited_source,
     count_reads,
     dispatch_copilot,
     guard_errors,
@@ -201,6 +203,7 @@ from review_snapshot import (
 )
 from review_source import source_commands
 from review_specialists import (
+    CitedFileError,
     assemble,
     build_plan,
     generic_instructions_hashes,
@@ -1096,6 +1099,24 @@ def remove_recorded_run(run: Path, recorded: dict[str, str], sleep: Callable[[fl
     return f"The recorded run {run} could not be removed ({error}); it is marked recorded, so delete it later."
 
 
+def _assembled(
+    run: Path, state: RunState, results: Mapping[str, Path], request_path: Path
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, str], dict[str, str]]:
+    """A specialist run's complete adapter result, which `finalize` writes, with its planned roles and each role's
+    model and own summary, every one read from the results check accepted, `results`. A cited file the snapshot cannot
+    give as it lists it fails finalize naming it."""
+    plan = read_plan(run, results)
+    request = read_json(request_path)
+    cited = cited_source(run, state, request)
+    try:
+        result = assemble(plan, request, cited)
+        if result["status"] != "complete":
+            raise PipelineError(result["summary"])
+        return result, plan["roles"], reviewer_models(plan, cited), role_summaries(plan, cited)
+    except CitedFileError as exc:
+        raise cited_failure("finalize", exc) from exc
+
+
 def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     """Commit a validated review. Nothing is archived unless every reviewer result is valid and the archive still
     holds the version prepare judged the review against."""
@@ -1111,7 +1132,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     verify_prepared(run, state)  # the prompts and inputs a subagent or the host read, which no seal holds
     # The copies check accepted, so a reviewer still writing its own file after check changes nothing recorded.
     results = checked_results(state)
-    errors = role_errors(run, state, results)
+    errors = role_errors(run, state, results, step="finalize")
     errors.update(guard_errors(run, state, results, errors))
     if errors:
         raise PipelineError("Reviewer results are invalid: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
@@ -1121,14 +1142,8 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     request_path = Path(state["request_path"])
     result_path = Path(state["result_path"])
     if state["kind"] != "entrypoint":
-        plan = read_plan(run, results)
-        result = assemble(plan, read_json(request_path))
-        if result["status"] != "complete":
-            raise PipelineError(result["summary"])
+        result, roles, models, summaries = _assembled(run, state, results, request_path)
         atomic_write_json(result_path, result)
-        roles = plan["roles"]
-        models = reviewer_models(plan)
-        summaries = role_summaries(plan)
     else:
         # The entrypoint reviewer writes the result itself, so the copy check accepted is what is read and recorded.
         result_path = results[state["roles"][0]["id"]]

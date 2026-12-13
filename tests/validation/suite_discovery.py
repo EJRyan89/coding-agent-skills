@@ -99,7 +99,7 @@ CONFTEST = "conftest.py"
 # and this stays below the least recorded test's seconds with room to grow, or recorded_shard_problems deals that test
 # beside others once its suite gains a test or two.
 TESTS_PER_SHARD = 8
-MAXIMUM_SHARDS = 8
+MAXIMUM_SHARDS = 9
 # The seconds a test takes run alone, recorded for a test that costs many times a typical one, by suite and then by
 # the test's name within the suite as pytest names it, `Class::test`, never a test `parametrize` expands, which pytest
 # collects only as its cases; any other test counts as one. The suite gets shards for its total, and conftest.py deals
