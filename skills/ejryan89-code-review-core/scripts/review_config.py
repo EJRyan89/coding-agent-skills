@@ -299,6 +299,16 @@ def safe_repository_path(value: str) -> bool:
     )
 
 
+def reviewable_path(value: str) -> str | None:
+    """The path as reviewers see it, or None when no prompt, work file, or link may carry it: empty, absolute,
+    with a backslash, an empty, `.`, or `..` segment, or a character `LINE_UNSAFE` matches."""
+    if not safe_repository_path(value) or LINE_UNSAFE.search(value):
+        return None
+    if any(part in {"", ".", ".."} for part in value.split("/")):
+        return None
+    return value
+
+
 def repository_folders(repository: str, under: Path | None = None) -> tuple[str, str]:
     """A repository identity's owner and name, each the name of a folder, as the review archive and a reviewer's
     manifest folder are built from them. A part no folder holds as written is refused, on every platform, so a folder
