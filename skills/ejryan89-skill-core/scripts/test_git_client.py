@@ -2567,3 +2567,25 @@ def test_a_line_separator_in_a_remote_s_line_starts_no_line_of_git_s_own() -> No
     remote = "remote: note\u2028"
     assert not git_client.transient_failure(GitResult(128, "", f"{remote}fatal: the remote end hung up unexpectedly\n"))
     assert not git_client.local_failure(f"{remote}error: could not lock config file .git/config: denied\n", None)
+
+
+def test_git_grep_s_option_grammar_is_the_one_git_grep_h_lists() -> None:
+    # Pinned against literals, as `git grep -h` lists its options, not against the constants under test: the long
+    # options and the letters that take a value, the letters among them that give a pattern, the letter whose value is
+    # optional and only attached, and the two options spelled with no dash.
+    valued_long = {"--max-count", "--max-depth", "--threads", "--context", "--after-context", "--before-context"}
+    assert valued_long == git_client.GREP_VALUED_LONG
+    assert {"e", "f", "A", "B", "C", "m"} == git_client.GREP_VALUED_SHORT
+    assert {"e", "f"} == git_client.GREP_PATTERN_SHORT
+    assert {"O"} == git_client.GREP_OPTIONAL_SHORT
+    assert {"(", ")"} == git_client.GREP_GROUPS
+    assert valued_long | {"-e", "-f", "-A", "-B", "-C", "-m"} == git_client.GREP_VALUED
+
+
+def test_the_grep_carrier_reads_grep_s_valued_letters_so_a_value_spelled_like_the_pager_runs_none() -> None:
+    grep = git_client.CARRIER_OPTIONS["grep"]
+    assert grep.valued is git_client.GREP_VALUED_SHORT
+    for word in ("-eO", "-fO", "-AO", "-BO", "-CO", "-mO", "-ne-O"):
+        assert git_client.carried_option([word, "x"], grep) is None, word
+    for word in ("-O", "-nO", "-Ovim", "--open-files-in-pager", "--open"):
+        assert git_client.carried_option([word, "x"], grep) == word, word

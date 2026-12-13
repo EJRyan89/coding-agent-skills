@@ -57,6 +57,7 @@ from git_client import (
     CONFIG_READ_ACTIONS,
     CONFIG_READ_OPTIONS,
     CONFIG_VALUE_OPTIONS,
+    GREP_VALUED,
     PLAIN_ACTIONS,
     CarrierOptions,
     GitError,
@@ -1730,9 +1731,8 @@ READ_ONLY_FORMS: dict[str, ReadOnlyForm] = {
             "--name-only -L --files-without-match -z --null -o --only-matching -c --count --no-color --break "
             "--heading -p --show-function -W --function-context --and --or --not -q --quiet --all-match"
         ),
-        valued=options(
-            "--max-depth -C --context -B --before-context -A --after-context --threads -f -e -m --max-count"
-        ),
+        # git grep's valued options, held once in git_client for every reader of a grep's words.
+        valued=GREP_VALUED,
         attached=options("--color"),
         counts=True,
     ),

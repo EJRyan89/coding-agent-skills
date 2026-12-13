@@ -30,6 +30,7 @@ import git_client
 import review_guard
 import review_runtime
 import review_source
+import whole_number
 from executable_locator import find_program
 from review_analyzers import reads_settings
 from review_guard import read_log
@@ -855,6 +856,38 @@ class SearchTests(LazySnapshotFixture):
             self.assertEqual([("src/unchanged.py", "1", "def help...")], self.search("def helper")[0])
         self.assertEqual(([], False), self.search("no such text anywhere"))
 
+    def test_a_path_holding_a_line_break_is_no_match_in_the_held_file_its_second_line_names(self) -> None:
+        # git grep prints a path unquoted with --null, so the record of `x\nsrc/changed.py` spans two lines and its
+        # second reads like a match in src/changed.py, the line the planted file holds. The snapshot leaves the path
+        # out as unsafe, so the search leaves its record out, and finds only what src/changed.py itself holds. The
+        # commit is built with `git mktree`, which takes any name, so the test runs on Windows too.
+        def tree(*entries: tuple[str, str, bytes]) -> str:
+            """The tree of (mode, object id, name) entries, written by git mktree, which takes any name."""
+            kinds = {"100644": "blob", "040000": "tree"}
+            records = b"".join(
+                f"{mode} {kinds[mode]} {object_id}\t".encode() + name + b"\0" for mode, object_id, name in entries
+            )
+            return git(self.checkout, "mktree", "-z", data=records)
+
+        changed = git(self.checkout, "hash-object", "-w", "--stdin", data=CHANGED.encode())
+        planted = git(self.checkout, "hash-object", "-w", "--stdin", data=b"# planted: helper is wrong\n")
+        source = tree(("100644", changed, b"changed.py"))
+        unsafe = tree(("100644", planted, b"changed.py"))
+        root = tree(("040000", source, b"src"), ("040000", unsafe, b"x\nsrc"))
+        commit = git(self.checkout, "commit-tree", root, "-m", "a path holding a line break")
+        for upfront in (None, lambda path: False):
+            destination = self.root / ("lazy" if upfront else "whole")
+            with self.subTest(lazy=upfront is not None):
+                snapshot = materialize_source_snapshot(
+                    self.checkout, REPOSITORY, commit, destination, changed_paths=["src/changed.py"], upfront=upfront
+                )
+                self.assertEqual({"x\nsrc/changed.py": "unsafe-path"}, snapshot["excluded_paths"])
+                checkout = self.checkout if upfront is not None else None
+                self.assertEqual(
+                    ([("src/changed.py", "2", "    return helper(sum(items))")], False),
+                    search_source(checkout, destination, "helper", repository=REPOSITORY, commit=commit),
+                )
+
     def test_a_matched_line_shows_a_carriage_return_or_nul_as_a_space_and_other_bytes_as_replacements(self) -> None:
         # A NUL past the binary probe leaves the file text; a CR within the line is shown, unlike its CRLF's.
         lead = b"x" * review_runtime.BINARY_PROBE_BYTES + b"\n"
@@ -920,6 +953,21 @@ class ScriptedStream:
 
     def stderr(self) -> str:
         return self.errors
+
+
+class BoundedStream(ScriptedStream):
+    """A git grep whose `output` is read as a pipe is: a read of `limit` bytes returns at most that many, up to and
+    including a newline, and a read with no limit the whole line. It records the limit of each read."""
+
+    def __init__(self, output: bytes) -> None:
+        super().__init__([], 0, "")
+        self.output = io.BytesIO(output)
+        self.limits: list[int | None] = []
+
+    @override
+    def readline(self, limit: int | None = None) -> bytes:
+        self.limits.append(limit)
+        return self.output.readline(-1 if limit is None else limit)
 
 
 class SearchErrorTests(LazySnapshotFixture):
@@ -990,6 +1038,219 @@ class SearchErrorTests(LazySnapshotFixture):
                 self.assertRaisesRegex(RuntimeContractError, f"git grep could not search every file: .*{missing}"),
             ):
                 search_source(self.checkout, self.source, pattern, repository=REPOSITORY, commit=self.head)
+
+
+class SearchRecordTests(LazySnapshotFixture):
+    """git grep prints each match as `<commit>:<path>`, a NUL, its line number, a NUL, and its text, on the checkout
+    route, and as `<path>` and the rest on the snapshot route. The search reads each record so, its path up to its NUL,
+    and refuses one of another shape, naming its path field alone, rather than passing over it or reading a hit at
+    another path. A stub stream gives each piece a limited read returns: one with no newline is a piece the read limit
+    cut, and the search reads on from the next."""
+
+    HIT = b"src/unchanged.py\x001\x00def helper(value):\n"
+
+    def scripted(self, checkout: Path | None, root: Path, lines: Sequence[bytes]) -> object:
+        return self.scripted_stream(checkout, root, ScriptedStream(lines, 0, ""))
+
+    def scripted_stream(self, checkout: Path | None, root: Path, stream: ScriptedStream) -> object:
+        real = git_client.GitClient
+
+        class Client:
+            def __init__(self, *, isolated: bool = False) -> None:
+                pass
+
+            def stream(self, arguments: Sequence[str], *, directory: Path, pattern: str | None = None) -> Any:
+                # The grep is scripted; the cat-file that tests a fetchable file's blob is git's own.
+                if pattern is None:
+                    return real().stream(arguments, directory=directory)
+                return contextlib.nullcontext(stream)
+
+        with mock.patch.object(review_runtime, "GitClient", Client):
+            return search_source(checkout, root, "helper", repository=REPOSITORY, commit=self.head)
+
+    def whole(self) -> Path:
+        whole = self.root / "whole"
+        materialize_source_snapshot(self.checkout, REPOSITORY, self.head, whole, changed_paths=["src/changed.py"])
+        return whole
+
+    def test_a_record_of_another_shape_fails_the_search_naming_its_path_field_and_never_its_text(self) -> None:
+        prefix = f"{self.head}:".encode()
+        for name, lines, field in (
+            ("one separator", [prefix + b"src/changed.py\x00secret text\n"], f"{self.head}:src/changed.py"),
+            ("no commit", [b"src/changed.py\x002\x00secret text\n"], "src/changed.py"),
+            ("another commit", [b"0" * 40 + b":src/changed.py\x002\x00secret text\n"], "0" * 40 + ":src/changed.py"),
+            (
+                "a word for a number",
+                [prefix + b"src/changed.py\x00two\x00secret text\n"],
+                f"{self.head}:src/changed.py",
+            ),
+            (
+                "a superscript",
+                [prefix + "src/changed.py\x00²\x00secret text\n".encode()],
+                f"{self.head}:src/changed.py",
+            ),
+            ("no number", [prefix + b"src/changed.py\x00\x00secret text\n"], f"{self.head}:src/changed.py"),
+            # A path field that is no UTF-8 is named with each such byte shown as U+FFFD.
+            (
+                "a path that is no UTF-8",
+                [prefix + b"src/\xffchanged.py\x00two\x00secret text\n"],
+                f"{self.head}:src/�changed.py",
+            ),
+            ("a number ending its line", [prefix + b"src/changed.py\x002\n", self.HIT], f"{self.head}:src/changed.py"),
+            # A record the read limit cut is held to its number as a whole one is.
+            ("a cut number", [prefix + b"src/changed.py\x00x2\x00secret", b" text\n"], f"{self.head}:src/changed.py"),
+            # The output ends inside a number the read limit cut.
+            ("an output ending in a number", [prefix + b"src/changed.py\x0012"], f"{self.head}:src/changed.py"),
+            # The output ends inside a record whose path ran past a line break.
+            ("an output ending in a path", [prefix + b"src/changed.py\n"], f"{self.head}:src/changed.py\n"),
+            # After a record the read limit cut, the next must start a record of its own.
+            ("no commit after a cut", [prefix + b"src/changed.py\x002\x00x", b"x\n", self.HIT], "src/unchanged.py"),
+            # A line with no NUL followed by one that starts a record: no path holds the id of the commit that holds
+            # it, so the second line is no part of a path, and the first is no record git prints.
+            (
+                "a line with no NUL before a record",
+                [prefix + b"src/changed.py has no NUL\n", prefix + self.HIT],
+                f"{self.head}:src/changed.py has no NUL\n",
+            ),
+            (
+                "a cut line with no NUL before a record",
+                [prefix + b"src/changed.py", b" has no NUL\n", prefix + self.HIT],
+                f"{self.head}:src/changed.py",
+            ),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(RuntimeContractError) as raised:
+                    self.scripted(self.checkout, self.source, lines)
+                self.assertEqual(f"git grep printed a line this cannot read: {field!r}", str(raised.exception))
+                self.assertNotIn("secret", str(raised.exception))
+
+    def test_a_record_of_another_shape_fails_the_snapshot_route_too(self) -> None:
+        whole = self.whole()
+        for name, lines, field in (
+            ("one separator", [b"src/changed.py\x00text\n"], "src/changed.py"),
+            ("a word for a number", [b"src/changed.py\x00two\x00text\n"], "src/changed.py"),
+            # No path the snapshot writes holds a line break, so a line with no NUL is no record there.
+            ("no separator", [b"src/changed.py text\n", self.HIT], "src/changed.py text\n"),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(RuntimeContractError) as raised:
+                    self.scripted(None, whole, lines)
+                self.assertEqual(f"git grep printed a line this cannot read: {field!r}", str(raised.exception))
+
+    def test_a_path_holding_a_line_break_is_read_whole_and_left_out_rather_than_read_as_another_path(self) -> None:
+        # git prints the path `x\nsrc/changed.py` unquoted, so its record spans two lines, the second looking like a
+        # match in src/changed.py. The snapshot cannot hold such a path, so the record is left out, and the hits
+        # around it are read.
+        prefix = f"{self.head}:".encode()
+        lines = [prefix + b"x\n", b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT]
+        self.assertEqual(
+            ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
+        )
+        # No path holds the id of the commit that holds it, so a second line starting `<commit>:` is no part of a
+        # path; the refusal test's "a line with no NUL before a record" refuses that form. A second line whose first
+        # bytes are as long as `<commit>:` but are not it, followed by a held path, is still the rest of the path.
+        other = b"x" * len(prefix)
+        lines = [prefix + b"x\n", other + b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT]
+        self.assertEqual(
+            ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
+        )
+        # A path whose line break follows a part the read limit cut is left out too, and so is one the read limit
+        # cuts alone.
+        for lines in (
+            [prefix + b"x" * 64, b"x\n", b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT],
+            [prefix + b"x" * 64, other + b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT],
+        ):
+            with self.subTest(lines=lines[:2]):
+                self.assertEqual(
+                    ([("src/unchanged.py", "1", "def helper(value):")], False),
+                    self.scripted(self.checkout, self.source, lines),
+                )
+
+    def test_a_number_past_the_digit_limit_is_refused_without_reading_on_to_its_end(self) -> None:
+        # Digits that run past whole_number.DIGIT_LIMIT across read limits are refused once they do, rather than read
+        # until a NUL or the end of the output.
+        prefix = f"{self.head}:".encode()
+        digits = [b"1" * 1000] * 10
+        stream = ScriptedStream([prefix + b"src/changed.py\x00" + b"1" * 100, *digits, b"\x00text\n"], 0, "")
+        with self.assertRaises(RuntimeContractError) as raised:
+            self.scripted_stream(self.checkout, self.source, stream)
+        self.assertEqual(
+            f"git grep printed a line this cannot read: {f'{self.head}:src/changed.py'!r}", str(raised.exception)
+        )
+        self.assertEqual([*digits[5:], b"\x00text\n"], stream.lines, "the pieces past the limit are never read")
+
+    def test_a_path_longer_than_any_the_snapshot_holds_is_read_past_the_read_limit_and_left_out(self) -> None:
+        prefix = f"{self.head}:".encode()
+        whole = self.whole()
+        for checkout, root, start in ((self.checkout, self.source, prefix), (None, whole, b"")):
+            with self.subTest(route="checkout" if checkout else "snapshot"):
+                lines = [start + b"a" * 64, b"a" * 64, b"a\x002\x00helper\n", start + self.HIT]
+                self.assertEqual(
+                    ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(checkout, root, lines)
+                )
+                # Its number may run past a read limit too.
+                lines = [start + b"a" * 64, b"a\x0012", b"3\x00helper\n", start + self.HIT]
+                self.assertEqual(
+                    ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(checkout, root, lines)
+                )
+
+    def test_a_match_whose_text_the_read_limit_cut_is_read_to_its_line_s_end(self) -> None:
+        prefix = f"{self.head}:".encode()
+        lines = [prefix + b"src/unchanged.py\x001\x00def helper", b"(value):\n", prefix + self.HIT]
+        self.assertEqual(
+            ([("src/unchanged.py", "1", "def helper"), ("src/unchanged.py", "1", "def helper(value):")], False),
+            self.scripted(self.checkout, self.source, lines),
+        )
+
+    def test_every_read_of_git_s_output_is_held_to_the_read_limit(self) -> None:
+        # A path or a line git prints may be of any length, so no read of its output is unbounded: a path longer than
+        # the limit, one holding a line break, and a line longer than the limit are each read on in pieces.
+        prefix = f"{self.head}:".encode()
+        stream = BoundedStream(
+            prefix
+            + b"a" * 5000
+            + b"\x001\x00helper\n"
+            + prefix
+            + b"x\nsrc/changed.py\x001\x00planted helper\n"
+            + prefix
+            + b"src/unchanged.py\x001\x00def helper(value):"
+            + b" y" * 5000
+            + b"\n"
+            + prefix
+            + self.HIT
+        )
+        long_line = ("def helper(value):" + " y" * 5000)[: review_runtime.MAX_MATCH_CHARACTERS] + "..."
+        self.assertEqual(
+            ([("src/unchanged.py", "1", long_line), ("src/unchanged.py", "1", "def helper(value):")], False),
+            self.scripted_stream(self.checkout, self.source, stream),
+        )
+        self.assertNotIn(None, stream.limits)
+
+    def test_a_matched_line_keeps_the_spaces_it_ends_with_and_loses_only_its_line_end(self) -> None:
+        prefix = f"{self.head}:".encode()
+        lines = [prefix + b"src/unchanged.py\x001\x00def helper(value): \t\r\n"]
+        self.assertEqual(
+            ([("src/unchanged.py", "1", "def helper(value): \t")], False),
+            self.scripted(self.checkout, self.source, lines),
+        )
+
+    def test_a_match_in_a_path_that_is_no_utf_8_is_left_out_and_the_search_reads_on(self) -> None:
+        # The snapshot leaves such a path out as `unsafe-path`, so no match in it is printed.
+        prefix = f"{self.head}:".encode()
+        lines = [prefix + b"src/\xffchanged.py\x001\x00helper\n", prefix + self.HIT]
+        self.assertEqual(
+            ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
+        )
+
+    def test_a_number_of_as_many_digits_as_a_whole_number_holds_is_read_across_read_limits(self) -> None:
+        prefix = f"{self.head}:".encode()
+        digits = b"1" * whole_number.DIGIT_LIMIT
+        pieces = [digits[start : start + 1000] for start in range(100, len(digits), 1000)]
+        lines = [prefix + b"src/changed.py\x00" + digits[:100], *pieces, b"\x00text helper\n"]
+        self.assertEqual(
+            ([("src/changed.py", digits.decode(), "text helper")], False),
+            self.scripted(self.checkout, self.source, lines),
+        )
 
 
 class SnapshotIsolationTests(LazySnapshotFixture):

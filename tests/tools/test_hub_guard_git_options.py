@@ -18,6 +18,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import git_client
+
 from tools import hub_guard
 
 # An option line of parse-options' help: an optional short letter, then a long option (perhaps with [no-]) or a short
@@ -288,6 +290,10 @@ class ReadOnlyCatalogueTests(unittest.TestCase):
         self.assertEqual("attached", help_options(row_help("tag"))["-n"][0])
         self.assertIn("delete branch", listed["-D"][1])
         self.assertEqual("flag", help_options(row_help("apply"))["--inaccurate-eof"][0])
+
+    def test_the_grep_row_takes_git_grep_s_valued_options_from_git_client(self) -> None:
+        # git_client holds git grep's option grammar once, which the tree_readers policy reads too.
+        self.assertIs(git_client.GREP_VALUED, hub_guard.READ_ONLY_FORMS["grep"].valued)
 
     def test_each_row_declares_only_options_git_lists_for_it_with_the_kind_git_reads(self) -> None:
         # An option git does not list may be an abbreviation it expands, and a valued option git reads as a flag would

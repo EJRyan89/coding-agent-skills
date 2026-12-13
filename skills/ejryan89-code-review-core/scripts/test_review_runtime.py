@@ -247,6 +247,39 @@ class RuntimeContractTests(unittest.TestCase):
             self.assertEqual("copilot-cli", resolve_runtime("copilot-cli", "claude-code"))
             self.assertEqual("codex", resolve_runtime("codex", None))
 
+    def test_a_tree_entry_whose_size_is_no_whole_number_is_an_unexpected_entry(self) -> None:
+        # str.isdigit takes a superscript two, which int() refuses, and an Arabic-Indic one, which int() reads; the size
+        # must be ASCII digits.
+        for size in ("\u00b2", "\u0661", "-1"):
+            listing = f"100644 blob {'a' * 40} {size}\tapp/a.py\0"
+
+            def runner(arguments: Sequence[str], timeout: float, listing: str = listing) -> GitResult:
+                if "ls-tree" in arguments:
+                    return GitResult(0, listing, "")
+                raise AssertionError(f"Unexpected command: {arguments}")
+
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as temporary:
+                with self.assertRaises(RuntimeContractError) as raised:
+                    review_runtime.measure_source_snapshot(
+                        Path(temporary) / "checkout", "b" * 40, destination=Path(temporary) / "measured", runner=runner
+                    )
+                self.assertEqual(f"git ls-tree printed an unexpected entry: {listing[:-1]!r}", str(raised.exception))
+
+    def test_a_tree_entry_of_another_kind_or_object_id_is_an_unexpected_entry(self) -> None:
+        for listing in (f"100644 tree {'a' * 40} 2\tapp/a.py\0", f"100644 blob {'g' * 40} 2\tapp/a.py\0"):
+
+            def runner(arguments: Sequence[str], timeout: float, listing: str = listing) -> GitResult:
+                if "ls-tree" in arguments:
+                    return GitResult(0, listing, "")
+                raise AssertionError(f"Unexpected command: {arguments}")
+
+            with self.subTest(listing=listing), tempfile.TemporaryDirectory() as temporary:
+                with self.assertRaises(RuntimeContractError) as raised:
+                    review_runtime.measure_source_snapshot(
+                        Path(temporary) / "checkout", "b" * 40, destination=Path(temporary) / "measured", runner=runner
+                    )
+                self.assertEqual(f"git ls-tree printed an unexpected entry: {listing[:-1]!r}", str(raised.exception))
+
     def test_git_symlink_entries_are_rejected_before_materialization(self) -> None:
         manifest = self._manifest()
 
@@ -1682,6 +1715,15 @@ class CommittedReadTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeContractError, f"^The checkout did not return the size of blob {blob}$"):
             review_runtime.read_blob(self.checkout, blob[:7], unsized, maximum=1024)
 
+        # A size with more digits than int() reads is refused as one, never a ValueError.
+        def overlong(arguments: Sequence[str], timeout: float) -> GitResult:
+            if list(arguments[3:5]) == ["cat-file", "-s"]:
+                return GitResult(0, "9" * 5000 + "\n", "")
+            return subprocess_runner(arguments, timeout)
+
+        with self.assertRaisesRegex(RuntimeContractError, f"^The checkout did not return the size of blob {blob}$"):
+            review_runtime.read_blob(self.checkout, blob[:7], overlong, maximum=1024)
+
     def failing(self, answers: Mapping[tuple[str, str], GitResult]) -> Callable[[Sequence[str], float], GitResult]:
         """A runner that gives each `cat-file` its answer in `answers`, by its option, and runs every other command."""
 
@@ -1798,6 +1840,26 @@ class BatchFailureTests(unittest.TestCase):
             self.read(b"", 128, "fatal: one\nfatal: two\n"),
         )
         self.assertEqual(f"git cat-file ended before it answered {self.BLOB}: exit code 128", self.read(b"", 128, ""))
+
+    def test_a_batch_answer_whose_size_has_more_digits_than_a_whole_number_holds_is_unexpected(self) -> None:
+        header = f"{self.BLOB} blob {'9' * 5000}\n".encode("ascii")
+        self.assertEqual(
+            f"git cat-file answered {self.BLOB} unexpectedly: {header[:200]!r}", self.read(header + b"a\n\n", 0, "")
+        )
+
+    def test_a_batch_answer_of_another_shape_is_unexpected(self) -> None:
+        for name, header in (
+            ("a size that is no ASCII", f"{self.BLOB} blob \u00b2\n".encode()),
+            ("another field", f"{self.BLOB} blob 2 extra\n".encode("ascii")),
+            ("no size", f"{self.BLOB} blob\n".encode("ascii")),
+            ("another kind", f"{self.BLOB} tree 2\n".encode("ascii")),
+            ("another object", f"{'0' * 40} blob 2\n".encode("ascii")),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    f"git cat-file answered {self.BLOB} unexpectedly: {header[:200]!r}",
+                    self.read(header + b"a\n\n", 0, ""),
+                )
 
     def test_a_batch_that_answers_and_then_fails_is_named_by_its_stderr_on_one_line_or_its_exit_code(self) -> None:
         answered = f"{self.BLOB} blob 2\na\n\n".encode("ascii")
