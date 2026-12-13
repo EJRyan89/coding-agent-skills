@@ -1231,10 +1231,14 @@ class FindingTests(unittest.TestCase):
         found = [
             finding("store.go", 44, "SHOULD_FIX"),
             finding("store.go", 45, "MUST_FIX", "F002", cited={"path": "other.go", "line": 3, "end_line": 5}),
+            # A cite of one line names that line alone, whether it gives no end_line or an end_line on the line.
+            finding("store.go", 44, "SUGGESTION", "F003", cited={"path": "other.go", "line": 6}),
+            finding("store.go", 45, "SUGGESTION", "F004", cited={"path": "other.go", "line": 7, "end_line": 7}),
         ]
         self.assertEqual(
             "no finding at least SHOULD_FIX citing labels.go:8 on those lines; findings on store.go: SHOULD_FIX at "
-            "line 44 citing nothing, MUST_FIX at line 45 citing other.go:3-5",
+            "line 44 citing nothing, MUST_FIX at line 45 citing other.go:3-5, SUGGESTION at line 44 citing "
+            "other.go:6, SUGGESTION at line 45 citing other.go:7",
             check(cited, record(found), "initial"),
         )
         self.assertEqual(
@@ -1244,7 +1248,8 @@ class FindingTests(unittest.TestCase):
 
     def test_a_malformed_cited_is_refused(self) -> None:
         for malformed, reason in (
-            ("labels.go:8", "cited must be an object with path and lines"),
+            # The refusal quotes the value it was given.
+            ("labels.go:8", 'cited must be an object with path and lines, not "labels.go:8"'),
             ({"path": "labels.go"}, "cited must be an object with path and lines"),
             ({"path": "labels.go", "lines": [8], "end_line": 9}, "cited must be an object with path and lines"),
             ({"path": "../labels.go", "lines": [8]}, "path must be a plain relative path"),
@@ -2708,6 +2713,10 @@ class ReviewerScenarioTests(unittest.TestCase):
             with self.subTest(cited=cited):
                 self.scoped_case({**by, "cited": cited})
                 self.assertEqual(refused, self.refusal())
+        # A file of one line is named in the singular.
+        directory = self.scoped_case({**by, "cited": {"path": "notes.txt", "lines": [2]}})
+        (directory / "head" / "notes.txt").write_text("one line\n", encoding="utf-8")
+        self.assertEqual("case: cited notes.txt:2 is past the end of notes.txt, which has 1 line", self.refusal())
         # A reviewer whose manifest entry does not set cites never gives cited, so the expectation could never pass.
         self.scoped_case({**found, "source": "deployer", "cited": {"path": module, "lines": [18]}})
         self.assertEqual(

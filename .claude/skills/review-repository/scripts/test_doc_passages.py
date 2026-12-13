@@ -35,7 +35,7 @@ class UnitTests(unittest.TestCase):
     def test_a_document_splits_into_headings_rows_items_paragraphs_and_fenced_blocks(self) -> None:
         text = (
             "# Title\n\nA paragraph\nthat wraps.\n\n- An item\n  that wraps.\n- Another item.\n\n"
-            "| A | B |\n| --- | :-: |\n| one | two |\n\n```bash\nrun it\n```\n"
+            "| A | B |\n| --- | :-: |\n| one | two |\n\n```bash\nrun it\nthen stop\n```\n"
         )
         self.assertEqual(
             [
@@ -45,7 +45,8 @@ class UnitTests(unittest.TestCase):
                 (8, "- Another item.", False),
                 (10, "| A | B |", False),
                 (12, "| one | two |", False),
-                (15, "run it", True),
+                # A code block keeps its lines, one to a line.
+                (15, "run it\nthen stop", True),
             ],
             [(unit.line, unit.text, unit.code) for unit in doc_passages.units(text)],
         )
