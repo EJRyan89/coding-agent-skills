@@ -4264,7 +4264,8 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
         """The one finding on src/A.cs the plan's results assemble to, with its roles run in `order`."""
         ordered = {**plan, "roles": sorted(plan["roles"], key=lambda role: order.index(role["id"]))}
         request = json.loads(self.request_path.read_text(encoding="utf-8"))
-        (found,) = [f for f in rs.assemble(ordered, request, self.source())["findings"] if f["path"] == "src/A.cs"]
+        findings: list[dict[str, Any]] = rs.assemble(ordered, request, self.source())["findings"]
+        (found,) = [finding for finding in findings if finding["path"] == "src/A.cs"]
         return found
 
     def test_a_merged_finding_keeps_the_cite_one_of_its_findings_gives_whatever_order_the_roles_ran_in(self) -> None:
