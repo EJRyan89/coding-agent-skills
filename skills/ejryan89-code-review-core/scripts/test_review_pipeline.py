@@ -4035,6 +4035,23 @@ class CitedPipelineTests(PipelineFixture):
         report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
         self.assertIn("> **Cited:** `review/rules.md:1`\n", report)
 
+    def test_check_fetches_cited_code_through_the_run_folder_on_the_snapshot_s_volume(self) -> None:
+        run = self.cited_ready({"path": "review/rules.md", "line": 1})
+        with mock.patch.object(tempfile, "mkstemp", wraps=tempfile.mkstemp) as made:
+            self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(run))[:2])
+        fetches = [call.kwargs.get("dir") for call in made.call_args_list if call.kwargs.get("prefix") == "fetch-"]
+        self.assertEqual([run.resolve()], [None if folder is None else Path(folder).resolve() for folder in fetches])
+
+    def test_an_assembly_that_is_not_complete_fails_finalize_with_its_summary(self) -> None:
+        run = self.cited_ready({"path": "review/rules.md", "line": 1})
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(run))[:2])
+        incomplete = {"status": "incomplete", "summary": "python-review gave no result"}
+        with mock.patch.object(rp, "assemble", return_value=incomplete):
+            code, out, _ = self.run_main("finalize", "--run", str(run))
+        self.assertEqual(1, code, out)
+        self.assertTrue(out.rstrip("\n").endswith(" python-review gave no result"), out)
+        self.assertFalse(self.archive.exists(), "nothing is recorded")
+
     # Literal: how a step that could not read a cited file as the snapshot lists it fails, after the step's name.
     UNREADABLE = (
         " could not read the code a finding cites: python-review: finding 0 cites app/service.py, which could not be "
