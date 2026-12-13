@@ -317,27 +317,18 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(["no keys"], reader_outputs.frontmatter_output("no frontmatter\n"))
 
     def test_read_claude_imports_records_each_list_that_names_a_path(self) -> None:
-        # A lone tag after a heading starts an HTML block.
-        self.assertEqual(['in_html: ["x.md"]'], reader_outputs.claude_imports_output("# Heading\n<span>\n@x.md\n"))
+        # A lone tag after a heading starts an HTML block, which may reach past a blank line.
+        self.assertEqual(
+            ['unknown: ["x.md"]', 'unknown_checked: ["x.md"]'],
+            reader_outputs.claude_imports_output("# Heading\n<span>\n@x.md\n"),
+        )
         self.assertEqual(['loaded: ["x.md"]'], reader_outputs.claude_imports_output("See @x.md\n"))
-        self.assertEqual(
-            ['in_unsure_markup: ["c.md", "c.md*"]'],
-            reader_outputs.claude_imports_output("[see *a] @c.md*\n\n> [see *a]: /u\n"),
-        )
-        self.assertEqual(
-            ['in_unsure_code: ["x.md"]', 'unsure_checked: ["x.md"]'], reader_outputs.claude_imports_output("> @x.md\n")
-        )
+        self.assertEqual(['unknown: ["c.md", "c.md*"]'], reader_outputs.claude_imports_output("See *a @c.md*\n"))
         self.assertEqual(["no imports"], reader_outputs.claude_imports_output(""))
-        every = audit_ai_config.ClaudeImports(["a"], ["b"], ["c"], ["d"], ["e"])
+        every = audit_ai_config.ClaudeImports(["a"], ["b"], ["c"])
         with mock.patch.object(audit_ai_config, "read_claude_imports", return_value=every):
             self.assertEqual(
-                [
-                    'loaded: ["a"]',
-                    'in_html: ["b"]',
-                    'in_unsure_code: ["c"]',
-                    'in_unsure_markup: ["d"]',
-                    'unsure_checked: ["e"]',
-                ],
+                ['loaded: ["a"]', 'unknown: ["b"]', 'unknown_checked: ["c"]'],
                 reader_outputs.claude_imports_output("x\n"),
             )
 
@@ -354,7 +345,6 @@ class ProjectionTest(unittest.TestCase):
 SOURCES = {
     "audit_ai_config.read_claude_imports": (
         "skills/audit-ai-config/scripts/audit_ai_config.py",
-        "skills/audit-ai-config/scripts/marked_block.py",
         "skills/ejryan89-skill-core/scripts/hidden_comments.py",
         "skills/ejryan89-skill-core/scripts/markdown_sections.py",
     ),

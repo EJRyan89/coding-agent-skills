@@ -1,710 +1,878 @@
 # What audit_ai_config.read_claude_imports returns on each of its forms. Written by python tools/reader_outputs.py --write.
 == after an ATX heading, </pre> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </pre> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </pre> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </pre> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </script> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </script> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </script> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </script> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </style> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </style> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </style> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </style> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </textarea> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </textarea> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </textarea> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </textarea> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, <pre> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, <pre> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, <pre> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, <pre> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </PRE> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </PRE> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </PRE> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </PRE> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </prefix> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </prefix> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </prefix> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </prefix> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </span> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </span> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </span> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after an ATX heading, </span> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </pre> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </pre> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </pre> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </pre> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </script> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </script> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </script> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </script> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </style> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </style> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </style> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </style> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </textarea> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </textarea> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </textarea> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </textarea> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, <pre> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, <pre> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, <pre> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, <pre> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </PRE> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </PRE> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </PRE> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </PRE> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </prefix> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </prefix> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </prefix> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </prefix> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </span> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </span> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </span> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a --- line, </span> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </pre> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </pre> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </pre> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </pre> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </script> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </script> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </script> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </script> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </style> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </style> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </style> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </style> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </textarea> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </textarea> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </textarea> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </textarea> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, <pre> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, <pre> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, <pre> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, <pre> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </PRE> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </PRE> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </PRE> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </PRE> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </prefix> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </prefix> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </prefix> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </prefix> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </span> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </span> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </span> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a *** break, </span> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </pre> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </pre> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </pre> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </pre> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </script> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </script> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </script> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </script> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </style> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </style> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </style> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </style> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </textarea> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </textarea> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </textarea> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </textarea> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, <pre> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, <pre> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, <pre> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, <pre> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </PRE> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </PRE> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </PRE> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </PRE> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </prefix> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </prefix> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </prefix> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </prefix> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </span> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </span> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </span> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a ___ break, </span> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </pre> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </pre> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </pre> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </pre> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </script> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </script> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </script> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </script> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </style> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </style> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </style> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </style> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </textarea> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </textarea> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </textarea> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </textarea> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, <pre> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, <pre> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, <pre> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, <pre> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </PRE> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </PRE> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </PRE> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </PRE> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </prefix> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </prefix> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </prefix> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </prefix> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </span> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </span> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </span> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with =, </span> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </pre> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </pre> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </pre> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </pre> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </script> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </script> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </script> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </script> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </style> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </style> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </style> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </style> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </textarea> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </textarea> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </textarea> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </textarea> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, <pre> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, <pre> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, <pre> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, <pre> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </PRE> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </PRE> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </PRE> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </PRE> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </prefix> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </prefix> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </prefix> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </prefix> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </span> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </span> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </span> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a setext heading underlined with -, </span> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </pre> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </pre> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </pre> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </pre> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </script> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </script> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </script> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </script> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </style> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </style> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </style> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </style> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </textarea> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </textarea> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </textarea> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </textarea> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, <pre> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, <pre> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, <pre> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, <pre> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </PRE> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </PRE> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </PRE> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </PRE> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </prefix> then >@x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </prefix> then @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </prefix> then > see @x.md
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </prefix> then - @x.md
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </span> then >@x.md
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </span> then @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </span> then > see @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == after a level-2 ATX heading, </span> then - @x.md
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3949 "- item\nUse `cat @x.md` here\n===\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "\n- a\nUse `cat @x.md` here\n===\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3950 "# Title\n<img src=\"logo.png\">\n@AGENTS.md\n"
-in_html: ["AGENTS.md"]
+unknown: ["AGENTS.md"]
+unknown_checked: ["AGENTS.md"]
 == #3950 "---\n<span>\n@x.md\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "# Heading\n<span>\n@missed.md\n"
-in_html: ["missed.md"]
+unknown: ["missed.md"]
+unknown_checked: ["missed.md"]
 == #3951 "- \nRun `cat @x.md` now\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3951 "-\n-\t\nRun `cat @x.md` now\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "- item\r\nUse `cat @x.md` here\r\n===\r\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "- item\rUse `cat @x.md` here\r===\r"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "\r\n- a\r\nUse `cat @x.md` here\r\n===\r\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "\r- a\rUse `cat @x.md` here\r===\r"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3950 "# Title\r\n<img src=\"logo.png\">\r\n@AGENTS.md\r\n"
-in_html: ["AGENTS.md"]
+unknown: ["AGENTS.md"]
+unknown_checked: ["AGENTS.md"]
 == #3950 "# Title\r<img src=\"logo.png\">\r@AGENTS.md\r"
-in_html: ["AGENTS.md"]
+unknown: ["AGENTS.md"]
+unknown_checked: ["AGENTS.md"]
 == #3950 "---\r\n<span>\r\n@x.md\r\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "---\r<span>\r@x.md\r"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "# Heading\r\n<span>\r\n@missed.md\r\n"
-in_html: ["missed.md"]
+unknown: ["missed.md"]
+unknown_checked: ["missed.md"]
 == #3950 "# Heading\r<span>\r@missed.md\r"
-in_html: ["missed.md"]
+unknown: ["missed.md"]
+unknown_checked: ["missed.md"]
 == #3951 "- \r\nRun `cat @x.md` now\r\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3951 "- \rRun `cat @x.md` now\r"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3951 "-\r\n-\t\r\nRun `cat @x.md` now\r\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3951 "-\r-\t\rRun `cat @x.md` now\r"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3975 "---\n\n- \nRun `cat --- @x.md` now\n"
 loaded: ["x.md`"]
 == #3975 "---\n\n-\t\nRun `git log --- @x.md` now\n"
 loaded: ["x.md`"]
 == #3975 "---\n\n# T\n<img src=\"logo.png\">\n---\n>@x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3975 "---\n\n***\n<span>\n---\n@x.md\n"
 loaded: ["x.md"]
 == #3975 "---\n<span>\n---\n@x.md\n"
 loaded: ["x.md"]
 == #3950 "Title\n---\n<img src=\"logo.png\">\n@AGENTS.md\n"
-in_html: ["AGENTS.md"]
+unknown: ["AGENTS.md"]
+unknown_checked: ["AGENTS.md"]
 == #3975 "<!-- c -->\n<span>\n@x.md\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "# T\n<span>\n>@x.md\n"
-no imports
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3949 "* item\nUse `cat @x.md` here\n===\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3975 "- a\n- \nRun `cat @x.md` now\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "+ item\nUse `cat @x.md` here\n===\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "1. item\nUse `cat @x.md` here\n===\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "2) item\nUse `cat @x.md` here\n===\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3949 "999999999. item\nUse `cat @x.md` here\n===\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3951 "- \nRun `cat @x.md now`\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3949 "- item\nUse `cat @x.md now` here\n===\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3951 "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- \nRun `cat @x.md now`\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3949 "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- item\nUse `cat @x.md now` here\n===\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "# Title\n<img src=\"logo.png\">\n@x.md\n\nText\n    <div>\n@x.md\n"
-loaded: ["x.md"]
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "Text\n    <div>\n@x.md\n\n# Title\n<img src=\"logo.png\">\n@x.md\n"
-loaded: ["x.md"]
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "# T\n<span>\n@x.md\n\n<b>\n<!--\n\n@x.md\n"
-loaded: ["x.md"]
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "# T\n<span>\n@x.md\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n"
-loaded: ["x.md"]
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n# T\n<span>\n@x.md\n"
-loaded: ["x.md"]
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3950 "---\n# H #\n<b a=\"x > y\">\nsee @n1.md\n \n # H\n<b  >\n<!--\n\n- @n8.md\nsee @n1.md\n"
-loaded: ["n8.md", "n1.md"]
-in_html: ["n1.md"]
+unknown: ["n1.md", "n8.md"]
+unknown_checked: ["n1.md", "n8.md"]
 == #3970 "- a\n> q `cat @x.md`\n"
-in_unsure_code: ["x.md", "x.md`"]
+unknown: ["x.md", "x.md`"]
 == #3970 "- a\n> q\nUse `cat @x.md`\n===\n"
-in_unsure_code: ["x.md", "x.md`"]
+unknown: ["x.md", "x.md`"]
 == #3972 "- \n  Run `cat @x.md` now\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3972 "1. \n   Run `cat @x.md` now\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3972 "> - \nRun `cat @x.md` now\n"
-in_unsure_code: ["x.md", "x.md`"]
+unknown: ["x.md", "x.md`"]
 == #3974 "- - b `cat @x.md`\n===\n"
-no imports
+unknown: ["x.md", "x.md`"]
 == #3974 "> - a\n>   - b `cat @x.md`\n>   ===\n"
-in_unsure_code: ["x.md", "x.md`"]
+unknown: ["x.md", "x.md`"]
 == #3979 "</pre>\n>@x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3979 "Intro\n\n</style>\n>@x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3979 "</prefix>\n>@x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3979 "</pre>\n+ m\n><pre></pre>\n` @w`\n"
-in_unsure_code: ["w", "w`"]
+unknown: ["w", "w`"]
 == #3979 "</pre>\n1) ``\n>~~~\n` @w`\n"
-in_unsure_code: ["w", "w`"]
+unknown: ["w", "w`"]
 == #3979 "1)\t</pre>\n\t\t0. # ` @d`\n"
-loaded: ["d`"]
+unknown: ["d", "d`"]
 == #3979 "<prefix>\n@not_raw.md\n"
-loaded: ["not_raw.md"]
+unknown: ["not_raw.md"]
+unknown_checked: ["not_raw.md"]
 == #3979 "<prefix>\n>@x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3986 "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3986 "---\n  <!-- c -->\n2. Run `cat @x.md now`\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3986 "Title\n===\n  <!-- c -->\n2. Run `cat @x.md now`\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3986 "<!-- a -->\n  <!-- c -->\n2. Run `cat @x.md now`\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3986 "<pre>x</pre>\n  <!-- c -->\n2. Run `cat @x.md now`\n"
-loaded: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3968 "-\n  Run `cat @x.md` now\n"
-loaded: ["x.md`"]
+unknown: ["x.md", "x.md`"]
 == #3968 "1.\n   Run `cat @x.md` now\n"
-loaded: ["x.md`"]
+unknown: ["x.md", "x.md`"]
 == #3969 "- a\n<span>\n@x.md\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3969 "- a\n  <span>\n  @x.md\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3969 "1. a\n<span>\n@x.md\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3969 "> - a\n> <span>\n> @x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3971 "[a]: /u\n<span>\n@x.md\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3971 "Text\n> <span>\n> @x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3971 "- a\n- <span>\n  @x.md\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3973 "> # T\n> <span>\n> @x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3973 "- # T\n  <span>\n  @x.md\n"
-in_html: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3973 "> ---\n> <span>\n> @x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3977 "> - a\n    # h `cat @h.md`\n"
-in_unsure_code: ["h.md", "h.md`"]
+unknown: ["h.md", "h.md`"]
 == #3977 "-\t@p.md\n>   ~~~\nUse `cat @x.md` here\n"
-in_unsure_code: ["p.md", "x.md", "x.md`"]
-unsure_checked: ["p.md"]
+unknown: ["p.md", "x.md", "x.md`"]
+unknown_checked: ["p.md"]
 == #3982 "---\nnote: see @x.md\n---\n# Title\n"
 no imports
 == #3982 "\ufeff---\nk: @x.md\n---\n"
@@ -712,36 +880,33 @@ no imports
 == #3982 "---\na\nb `x --- @y.md` c\n"
 loaded: ["y.md`"]
 == #3970 "> Note\n\n*see @docs/a_b_c_d_e_f_g_h_i.md*\n"
-in_unsure_code: ["docs/a_b_c_d_e_f_g_h_i.md", "docs/a_b_c_d_e_f_g_h_i.md*"]
+unknown: ["docs/a_b_c_d_e_f_g_h_i.md", "docs/a_b_c_d_e_f_g_h_i.md*"]
 == #3970 "> Note\n\n_see @docs/a_b_c_d_e_f_g_h_i.md_\n"
-in_unsure_code: ["docs/a_b_c_d_e_f_g_h_i.md", "docs/a_b_c_d_e_f_g_h_i.md_"]
+unknown: ["docs/a_b_c_d_e_f_g_h_i.md", "docs/a_b_c_d_e_f_g_h_i.md_"]
 == #3970 "> Note\n\n**@x_y_z_w_v_u_t_s_r_q.md**\n"
-in_unsure_code: ["x_y_z_w_v_u_t_s_r_q.md", "x_y_z_w_v_u_t_s_r_q.md*", "x_y_z_w_v_u_t_s_r_q.md**"]
+unknown: ["x_y_z_w_v_u_t_s_r_q.md", "x_y_z_w_v_u_t_s_r_q.md*", "x_y_z_w_v_u_t_s_r_q.md**"]
 == #3970 "> Note\n\nsee @docs/a\\_b.md now\n"
-in_unsure_code: ["docs/a"]
-unsure_checked: ["docs/a"]
+unknown: ["docs/a", "docs/a_b.md"]
 == #3970 "> Note\n\n@a_b_c_d_e_f_g_h_i_j_k_l.md and `cat @x.md`\n"
-in_unsure_code: ["a_b_c_d_e_f_g_h_i_j_k_l.md", "x.md", "x.md`"]
-unsure_checked: ["a_b_c_d_e_f_g_h_i_j_k_l.md"]
+unknown: ["a_b_c_d_e_f_g_h_i_j_k_l.md", "x.md", "x.md`"]
+unknown_checked: ["a_b_c_d_e_f_g_h_i_j_k_l.md"]
 == #3970 "> [!NOTE]\n> Read this.\n\n@docs/setup_guide_v2.md\n"
-in_unsure_code: ["docs/setup_guide_v2.md"]
-unsure_checked: ["docs/setup_guide_v2.md"]
+unknown: ["docs/setup_guide_v2.md"]
+unknown_checked: ["docs/setup_guide_v2.md"]
 == #3970 "> **Note:** see below.\n\n- @a.md\n- @b_c.md\n"
-in_unsure_code: ["a.md", "b_c.md"]
-unsure_checked: ["a.md", "b_c.md"]
+unknown: ["a.md", "b_c.md"]
+unknown_checked: ["a.md", "b_c.md"]
 == #3970 "- a\n  > q\n- @x.md\n"
-in_unsure_code: ["x.md"]
-unsure_checked: ["x.md"]
+unknown: ["x.md"]
+unknown_checked: ["x.md"]
 == #3970 "[@x.md]\n\n> q\n\n[@x.md]: /u\n"
-in_unsure_code: ["x.md", "x.md]:"]
-in_unsure_markup: ["x.md"]
+unknown: ["x.md", "x.md]", "x.md]:"]
 == #3970 "[see @x.md][r]\n\n> q\n[r]: /u\n"
-in_unsure_markup: ["x.md][r]", "x.md"]
+unknown: ["x.md", "x.md]", "x.md][r", "x.md][r]"]
 == #3970 "Intro @a.md\n\n> q\n\n@b.md\n"
 loaded: ["a.md"]
-in_unsure_code: ["b.md"]
-unsure_checked: ["b.md"]
+unknown: ["b.md"]
+unknown_checked: ["b.md"]
 == #3970 "@a.md\n> q\n@b.md\n"
-loaded: ["a.md"]
-in_unsure_code: ["b.md"]
-unsure_checked: ["b.md"]
+unknown: ["a.md", "b.md"]
+unknown_checked: ["a.md", "b.md"]

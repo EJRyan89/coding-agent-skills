@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -34,7 +33,6 @@ import link_probe
 import markdown_literal
 import pytest
 from folder_walk import SKIPPED_FOLDERS
-from marked_block import JS_SPACE
 from test_path_containment import resolving_as_python_312
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
@@ -5313,6 +5311,15 @@ class FileDerivedScopeTests(unittest.TestCase):
 SETTINGS = ".claude/settings.json"
 
 
+# Literal: the INFO naming the imports the audit does not place, with how to write one it places.
+UNKNOWN_IMPORTS = (
+    "Holds {} where the audit does not read the Markdown as Claude Code's lexer may, so whether each loads is unknown, "
+    "and one holding markup was not examined for a missing file; to import a file surely, write the import at a line's "
+    "start or after a space in a paragraph, heading, or list item at the line's start, with no `, >, ), or ] after it "
+    "in that paragraph, and above the file's first blockquote, HTML, indented fence, or link reference definition"
+)
+
+
 def claude_code_rows(files: dict[str, str | bytes]) -> list[tuple[str, str, str | None, str]]:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -5739,1025 +5746,177 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             claude_code_rows({"CLAUDE.md": text, "docs/present.md": "x"}),
         )
 
-    def test_an_import_inside_a_fence_is_none_as_markdown_reads_the_fence(self) -> None:
-        # A closing fence takes no info string, so a ``` text line is body; a fence a list item holds is still a
-        # fence; a shorter run of the opener's character, or the other character, closes nothing; and from a
-        # blockquote on, each import is named as unknown.
+    def test_an_import_is_placed_in_each_form_every_reading_of_marked_agrees_on(self) -> None:
+        # A paragraph's lines, an ATX heading's text, and a list item at the line's start with one space after its
+        # marker, its wrapped lines indented to its text, each scanned between its code spans, after a fence, a comment
+        # block, or a break or underline that starts its chunk; an @ in a code span loads nothing.
         cases = {
-            "```\n@inside.md\n``` text\n@still_inside.md\n```\n@outside.md\n": audit.ClaudeImports(["outside.md"], []),
-            "> ```\n> @quoted.md\n> ```\n@after.md\n": audit.ClaudeImports(
-                [], [], ["quoted.md", "after.md"], [], ["quoted.md", "after.md"]
-            ),
-            "- ```\n  @listed.md\n  ```\n@after.md\n": audit.ClaudeImports(["after.md"], []),
-            "````\n```\n@inner.md\n````\n@after.md\n": audit.ClaudeImports(["after.md"], []),
-            "~~~\n```\n@tilde.md\n~~~\n@after.md\n": audit.ClaudeImports(["after.md"], []),
-            "> ```\n> @quoted.md\n@after.md\n": audit.ClaudeImports(
-                [], [], ["quoted.md", "after.md"], [], ["quoted.md", "after.md"]
-            ),
-            "```\n@unclosed.md\n": audit.ClaudeImports([], []),
+            "@a.md\n": ["a.md"],
+            "See @a.md and @b.md for it.\nThen @c.md\n": ["a.md", "b.md", "c.md"],
+            "Text\n    @wrapped.md\n": ["wrapped.md"],
+            "# Rules @a.md\n## Style @b.md ##\n### C# @c.md#\n": ["a.md", "b.md", "c.md"],
+            "- @a.md\n* @b.md\n+ @c.md\n1. @d.md\n2) @e.md\n": ["a.md", "b.md", "c.md", "d.md", "e.md"],
+            "- First\n  @wrapped.md\n": ["wrapped.md"],
+            "Text\n- @interrupts.md\n1. @one.md\n": ["interrupts.md", "one.md"],
+            "Run `cat @x.md` then @y.md\n": ["y.md"],
+            "Keep ``a ` @in.md`` and `b`@after.md\n": ["after.md"],
+            "```\n@fenced.md\n```\n@after.md\n": ["after.md"],
+            "<!-- note -->\n@after.md\n": ["after.md"],
+            "***\n@after_break.md\n": ["after_break.md"],
+            "==\n@after_underline.md\n": ["after_underline.md"],
+            "See @My\\ Notes now.\n": ["My Notes"],
+            "Use snake_case and @a_b.md\n": ["a_b.md"],
+            # Markup before an import, with nothing after it that may close a construct around it, leaves it in a text
+            # token, so it loads in a paragraph, a heading, and a list item, read raw or not.
+            "**Style**: @docs/style.md\n": ["docs/style.md"],
+            "- **Style**: @docs/style.md\n": ["docs/style.md"],
+            "- See [guide](g.md) and @x.md\n": ["x.md"],
+            "See <b>x</b> @y.md\n": ["y.md"],
+            "# *Note* @n.md\n": ["n.md"],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
+                self.assertEqual(audit.ClaudeImports(expected), audit.read_claude_imports(text))
 
-    def test_an_import_inside_an_indented_code_block_is_none_as_markdown_reads_the_block(self) -> None:
-        # An indented code block is code, which Claude Code skips as it skips a fence; a line indented after a
-        # paragraph's text continues the paragraph, and a list item's content is indented as far as its text.
+    def test_an_import_in_a_form_the_reader_does_not_read_is_named_unknown_with_each_path(self) -> None:
+        # Each is a form one of marked's rules reads apart from the others, or a reading may: the reader places none of
+        # its imports and names each path it may load as, never passing one over.
         cases = {
-            "Text.\n\n    @indented.md\n": [],
-            "    @first.md\nText @after.md\n": ["after.md"],
-            "# Heading\n    @under_heading.md\n": [],
-            "Text\n    @continued.md\n": ["continued.md"],
-            "- item\n\n    @item_text.md\n\n      @item_code.md\n": ["item_text.md"],
-            "1.  item\n\n        @item_code.md\n": [],
-            ">     @quoted.md\n": [],
-            "\t@tabbed.md\n": [],
-            "    @a.md\n\n    @b.md\n\nText @c.md\n": ["c.md"],
-            "Keep ``@two `ticks`` literal and @kept.md.\n": ["kept.md."],
-            # A double run that no other matches is text, and the single backticks after it hold the import in code.
-            "Keep ``a` and @in_span.md `\n": [],
-            # A thematic break ends a paragraph as a heading does, and is no list item even spelled with bullets.
-            "***\n    @after_rule.md\n": [],
-            "* * *\n    @spaced_rule.md\n": [],
-            "- - -\n    @dashed_rule.md\n": [],
-            "Text\n___\n    @rule_after_text.md\n": [],
-            # A marker followed by five or more columns of space opens its item with indented code.
-            "-     @item_opens_code.md\n": [],
-            "1.      @ordered_opens_code.md\n       @still_code.md\n      @item_text.md\n": ["item_text.md"],
-            "-    @four_spaces_is_text.md\n": ["four_spaces_is_text.md"],
-            "    ***\n": [],
+            # Markup around the import, or after it, where a construct may close around it.
+            "See *@x.md*\n": ["x.md", "x.md*"],
+            "See [a @x.md](u)\n": ["x.md", "x.md]", "x.md](u", "x.md](u)"],
+            "See *a* @x.md and (more)\n": ["x.md"],
+            "See *a* @x.md -> y\n": ["x.md"],
+            "See *a* @x.md and `code`\n": ["x.md"],
+            "@_under.md\n": ["_under.md"],
+            "See @x.md\\*\n": ["x.md", "x.md*"],
+            "See @x.md\\ \n": ["x.md", "x.md "],
+            # Lines a list item or a heading may take, or a paragraph may read otherwise.
+            "- a\n  - @nested.md\n": ["nested.md"],
+            "- a\n@lazy.md\n": ["lazy.md"],
+            "-  @two_spaces.md\n": ["two_spaces.md"],
+            "- \n@after_empty_item.md\n": ["after_empty_item.md"],
+            "Text @x.md\n===\n": ["x.md"],
+            "Text @x.md\n---\n": ["x.md"],
+            "Text @x.md\n2. two\n": ["x.md"],
+            "Text @x.md\n\t\nmore\n": ["x.md"],
+            "Text\n# H\n=\n@x.md\n": ["x.md"],
+            "@x.md\n<!-- c -->\n": ["x.md"],
+            "    @indented.md\n": ["indented.md"],
+            "\u00a0@x.md\n": ["x.md"],
+            "See\u2028@x.md\n": ["x.md"],
         }
-        for text, expected in cases.items():
+        for text, paths in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(expected, audit.claude_imports(text))
+                reading = audit.read_claude_imports(text)
+                self.assertEqual([], reading.loaded)
+                self.assertEqual(paths, reading.unknown)
 
-    def test_an_import_in_a_list_item_s_code_span_or_markup_is_named_as_claude_code_reads_the_item_raw(self) -> None:
-        # Claude Code reads a list item's text token raw, code spans and markup included, besides its tokens, so an @
-        # after a space inside a span loads the path the closing backtick ends, and one inside emphasis loads both the
-        # path the * ends and the one emphasis closes; a paragraph's span, a heading's, and an @ right after a
-        # backtick load nothing; and from a blockquote on, each import is named as unknown.
-        cases = {
-            "- Use `cat @x.md` here\n": audit.ClaudeImports(["x.md`"], []),
-            "1. one\n   Use `cat @y.md` here\n": audit.ClaudeImports(["y.md`"], []),
-            "- a\nlazy `cat @z.md` here\n": audit.ClaudeImports(["z.md`"], []),
-            "> - Use `cat @q.md` here\n": audit.ClaudeImports([], [], ["q.md", "q.md`"]),
-            "- Use ``cat @two.md`` here\n": audit.ClaudeImports(["two.md``"], []),
-            "- *see @em.md*\n": audit.ClaudeImports(["em.md*", "em.md"], []),
-            "- `@literal.md`\n": audit.ClaudeImports([], []),
-            "- # head `cat @heading.md`\n": audit.ClaudeImports([], []),
-            "Use `cat @paragraph.md` here\n": audit.ClaudeImports([], []),
-            # A tab after the marker: Claude Code's lexer keeps a line indented as far as the marker ends.
-            "-\tInstall the tools.\n\n  Then run `cat @docs/setup.md`.\n": audit.ClaudeImports(["docs/setup.md`."], []),
-            "-\tInstall the tools.\n\n Then run `cat @docs/setup.md`.\n": audit.ClaudeImports(["docs/setup.md`."], []),
-            "1.\tInstall the tools.\n\n   Then run `cat @docs/setup.md`.\n": audit.ClaudeImports(
-                ["docs/setup.md`."], []
-            ),
-            "-\tInstall the tools.\n\nThen run `cat @docs/setup.md`.\n": audit.ClaudeImports([], []),
-            # A line after a blockquote stands at or after it, so its import is named as unknown; a heading or a fence
-            # ends the item.
-            "- Install.\n>\nThen run `cat @x.md` now\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-            "- `a\n>     m\n  b` @x.md `c`\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            "- Install.\n# H `cat @x.md`\n": audit.ClaudeImports([], []),
-            "- Install.\n\n```\nThen run `cat @x.md` now\n```\nAfter `cat @y.md` here\n": audit.ClaudeImports([], []),
-            # A setext heading's text in an item is read by its tokens, as an ATX heading's is.
-            "- Use `cat @x.md` here\n  ---\n": audit.ClaudeImports([], []),
-            "- Use `cat @x.md` here\n  ===\n": audit.ClaudeImports([], []),
-            # An empty list item is no setext underline.
-            "- Use `cat @x.md` here\n- \n": audit.ClaudeImports(["x.md`"], []),
-            "* Run `npm i @scope/pkg`\n- \n": audit.ClaudeImports(["scope/pkg`"], []),
-            "- Use `cat @x.md` here\n-  \n- b\n": audit.ClaudeImports(["x.md`"], []),
-            # A list item right after an HTML block or a block-level comment.
-            (
-                "1. Install the tools.\n\n<!-- TODO: verify on Windows -->\n2. Run `cat @docs/setup.md` next.\n"
-            ): audit.ClaudeImports(["docs/setup.md`"], []),
-            "<!-- note -->\n2. Run `cat @x.md` now\n": audit.ClaudeImports(["x.md`"], []),
-            "<!--\nnote\n-->\n2. Run `cat @x.md` now\n": audit.ClaudeImports(["x.md`"], []),
-            "<pre>\nx\n</pre>\n2. Run `cat @x.md` now\n": audit.ClaudeImports(["x.md`"], []),
-            "Text <!-- c -->\n2. Run `cat @x.md` now\n": audit.ClaudeImports([], []),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-        self.assertIn(
-            (
-                "WARNING",
-                "claude-memory",
-                "CLAUDE.md",
-                "Import @x.md` names no file, so nothing loads for it; Claude Code reads an import to the next space a "
-                "backslash does not escape, so the '`' it ends with is part of its path",
-            ),
-            claude_code_rows({"CLAUDE.md": "- Use `cat @x.md` here\n", "x.md": "x"}),
-        )
-        for underline in ("---", "==="):
-            with self.subTest(underline=underline):
-                rows = claude_code_rows({"CLAUDE.md": f"- Use `cat @x.md` here\n  {underline}\n", "x.md": "x"})
-                self.assertEqual([], [row for row in rows if row[0] == "WARNING"])
-
-    def test_an_import_after_a_code_span_that_crosses_a_line_break_is_named(self) -> None:
-        # A code span may cross a line break inside its paragraph, so the backticks after it pair on their own line,
-        # and an import between them is text; one inside a span that a line holds alone is still none; and from a
-        # blockquote on, each import is named as unknown.
-        cases = {
-            "`a\nb` @after.md `c`\n": audit.ClaudeImports(["after.md"], []),
-            "> `a\n> b` @quoted.md `c`\n": audit.ClaudeImports([], [], ["quoted.md"], [], ["quoted.md"]),
-            "# H `a\nUse `cat @span.md` here\n": audit.ClaudeImports([], []),
-            # A blockquote in a list item.
-            "- > Run `npm\n> test` first, then read @docs/testing.md and `make`.\n": audit.ClaudeImports(
-                [], [], ["docs/testing.md"], [], ["docs/testing.md"]
-            ),
-            "1. > Run `npm\n> test` first, then read @docs/testing.md and `make`.\n": audit.ClaudeImports(
-                [], [], ["docs/testing.md"], [], ["docs/testing.md"]
-            ),
-            "-\t> Run `npm\n> test` first, then read @docs/testing.md and `make`.\n": audit.ClaudeImports(
-                [], [], ["docs/testing.md"], [], ["docs/testing.md"]
-            ),
-            # A blank line holding a tab, which ends no paragraph for Claude Code's lexer.
-            "p `a\n\t\nb` c @tab.md `d`\n": audit.ClaudeImports(["tab.md"], []),
-            # A paragraph a blockquote's line of markers alone or a list item a space follows may start anew; and a
-            # list marker and a tab, which cannot interrupt a paragraph, so the @ right after its backtick starts no
-            # import.
-            "> x `a\n>\n> `@b.md\n> `@c.md\n": audit.ClaudeImports([], [], ["b.md", "c.md"], [], ["b.md", "c.md"]),
-            ">`\n>* `\n`@d.md\n": audit.ClaudeImports([], [], ["d.md"], [], ["d.md"]),
-            "> - x `a\n> - `@b.md\n  `@c.md\n": audit.ClaudeImports([], [], ["b.md", "c.md"], [], ["b.md", "c.md"]),
-            "Use `a\n```` `@b.md\n-\t`@d.md\n": audit.ClaudeImports(["b.md"], []),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-        # After indented code, the span from the second line's backtick to the third's holds @b.md, and @c.md starts
-        # the text after it; an @ right after a * that opens nothing, on the first line or the last, starts no import.
-        text = "      *@a.md b`\n=== `a --> @b.md\n-\t  `@c.md\n  `x` *@d.md\n"
-        self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports(text))
-
-    def test_an_import_on_a_line_a_code_block_may_hold_is_read_as_claude_code_reads_it(self) -> None:
-        # Beside a tab, a list marker alone, or a fence no line break follows, a line is code or text as Claude Code's
-        # lexer reads it; from a blockquote on, each import is named as unknown, and one written with no markup is
-        # still examined for a missing file.
-        cases = {
-            # A fence on a blockquote's last line, which no line break follows inside the quote.
-            "> quote\n> ~~~ @x.md\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            "> quote\n>  ``` @x.md\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            # An indented line after a quote a list item holds, or a list item a quote holds.
-            "- > quote\n>      code @x.md\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            "> - \n    - Text @y.md\n": audit.ClaudeImports([], [], ["y.md"], [], ["y.md"]),
-            "> - \n    @x.md\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            "- > ===\n>\n\t@x.md\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            # A list marker and a tab, which cannot interrupt a paragraph in Claude Code's lexer.
-            "Text\n-\t~~~ @x.md\n": audit.ClaudeImports(["x.md"], []),
-            # A fence-like line in a list item's continuation.
-            "-\t@a.md\n   ~~~\n2. @x.md\n": audit.ClaudeImports(["a.md", "x.md"], []),
-            # After a list marker alone.
-            "-\n   ~~~ @a.md\n1. @x.md\n": audit.ClaudeImports(["x.md"], []),
-            # Indented code after a blockquote.
-            "1) ~~~\n- - a\n> - b\n\n       code @x.md\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            # A list marker alone two lines above, after a blockquote.
-            "> --- a\n1.\n    code\n\n    --- @x.md\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            # Indented code after a blank line holding a tab, which Claude Code's lexer reads as the paragraph's.
-            "Text\n\t\n    @x.md\n": audit.ClaudeImports(["x.md"], []),
-            "Text\n\t\n\n    @x.md\n": audit.ClaudeImports([], []),
-            "Text\n\t\n```\n@x.md\n```\n": audit.ClaudeImports([], []),
-            # A fence opening on the last line, with no line break ending the file.
-            "quote\n~~~ @x.md": audit.ClaudeImports(["x.md"], []),
-            # Code no such line stands in or beside is code, but from a blockquote on.
-            "quote\n~~~ @x.md\n": audit.ClaudeImports([], []),
-            "```\n@x.md\n```\n": audit.ClaudeImports([], []),
-            "- Step:\n  ```bash\n  npm i @scope/pkg\n  ```\n": audit.ClaudeImports([], []),
-            "```make\nall:\n\t@echo hi\n```\n": audit.ClaudeImports([], []),
-            "> q\n\n```\n@x.md\n```\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            "Text\n\n    @x.md\n": audit.ClaudeImports([], []),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-        unknown = (
-            "INFO",
-            "claude-memory",
-            "CLAUDE.md",
-            "Holds @x.md in or after the file's first blockquote, or the list that holds it, whose lines Claude Code's "
-            "lexer reads its own way, so whether each loads is unknown and it was not examined for a missing file "
-            "unless written with no markup; write the import above that blockquote, and outside any list that holds "
-            "it, to import it",
-        )
-        missing = (
-            "WARNING",
-            "claude-memory",
-            "CLAUDE.md",
-            "Import @x.md stands in or after the file's first blockquote, or the list that holds it, whose lines "
-            "Claude Code's lexer reads its own way, so whether it loads is unknown; if it does, it names no file",
-        )
-        self.assertEqual([unknown, missing], claude_code_rows({"CLAUDE.md": "> quote\n> ~~~ @x.md\n"}))
-        self.assertEqual([unknown], claude_code_rows({"CLAUDE.md": "> quote\n> ~~~ @x.md\n", "x.md": "x"}))
+    def test_a_line_that_may_open_a_construct_past_a_blank_line_leaves_every_import_after_it_unknown(self) -> None:
+        # A blockquote, an HTML block, a link reference definition, an indented fence, a fence on the file's last line,
+        # and a comment that does not close may each reach past a blank line, so each import from its chunk to the
+        # file's end is named unknown; a refused chunk with none of them leaves the chunk after it read.
+        for opener in ("> quote", "<details>", "[a]: /u", "  ```", "- ```", "<!-- open", "1. <b>"):
+            with self.subTest(opener=opener):
+                reading = audit.read_claude_imports(f"@before.md\n\n{opener} @in.md\n\n@after.md\n")
+                self.assertEqual(["before.md"], reading.loaded)
+                self.assertEqual(["in.md", "after.md"], reading.unknown)
         self.assertEqual(
-            [
-                (
-                    "INFO",
-                    "claude-memory",
-                    "CLAUDE.md",
-                    "Holds @x.md, @x.md* in or after the file's first blockquote, or the list that holds it, whose "
-                    "lines Claude Code's lexer reads its own way, so whether each loads is unknown and it was not "
-                    "examined for a missing file unless written with no markup; write the import above that "
-                    "blockquote, and outside any list that holds it, to import it",
-                )
-            ],
-            claude_code_rows({"CLAUDE.md": "> quote\n*@x.md*\n"}),
-        )
-
-    def _assert_imports(self, cases: dict[str, audit.ClaudeImports]) -> None:
-        """Each text's reading."""
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-
-    def test_a_line_is_read_raw_exactly_where_claude_code_keeps_it_in_a_list_item(self) -> None:
-        # Each is checked against Claude Code's own lexer: a list item after HTML that resumes, and a line a heading or
-        # a fence ends the item before; and from a blockquote on, each import is named as unknown.
-        self._assert_imports(
-            {
-                "<pre>\nx\n</pre>\n2. Run `cat @x.md` now\n<pre>\n": audit.ClaudeImports(["x.md`"], []),
-                "- Install.\n# H\nThen run `cat @x.md` now\n": audit.ClaudeImports([], []),
-                "- Install.\n```\nx\n```\nThen run `cat @x.md` now\n": audit.ClaudeImports([], []),
-                "-\tInstall the tools.\n>\n\n  Then run `cat @x.md`.\n": audit.ClaudeImports(
-                    [], [], ["x.md", "x.md`."]
-                ),
-            }
-        )
-        # Where the reading before the port named more than Claude Code loads: a blockquote's line a list item holds,
-        # now named as unknown, and a line after an empty tab item that follows another item, which is a paragraph's,
-        # read by its tokens.
-        self._assert_imports(
-            {
-                "- >@x.md`a`\n": audit.ClaudeImports([], [], ["x.md", "x.md`a", "x.md`a`"]),
-                "- a\n-\t\nRun `cat @x.md` now\n": audit.ClaudeImports([], []),
-            }
-        )
-
-    def test_a_setext_heading_s_text_starts_where_claude_code_starts_it(self) -> None:
-        # A setext heading's text runs up from its underline to a blank line, a heading, or the line a marker opens,
-        # and an underline in a quote, a tab item, or less indented than the text is none; each as Claude Code reads it,
-        # and from a blockquote on, each import is named as unknown.
-        self._assert_imports(
-            {
-                "- Run `cat @x.md` now\n>\n\t-\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "- Use `cat @x.md` here\n  and more\n  ---\n": audit.ClaudeImports([], []),
-                "- Run `cat @x.md` now\n\nd\n> -\n": audit.ClaudeImports(["x.md`"], []),
-                "- # H\nUse `cat @x.md` here\n===\n": audit.ClaudeImports([], []),
-                "- Run `cat @x.md` now\ne\n\t=\n": audit.ClaudeImports([], []),
-                "-\tRun `cat @x.md` now\n-\t\n*\n    -\n": audit.ClaudeImports(["x.md`"], []),
-                "2. # H\n1.\t# H `cat @x.md`\n": audit.ClaudeImports([], []),
-                "\n- Run `cat @x.md` now\n  -\n": audit.ClaudeImports([], []),
-                "\n1. Run `cat @x.md` now\n-\n": audit.ClaudeImports(["x.md`"], []),
-                "1) `` Run `cat @x.md` now\n>\n -\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "`` ``\n>=\n2. Run `cat @x.md` now\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-            }
-        )
-        # An === at a line's start after the line of an item that follows another item underlines it, as Claude Code
-        # reads it, where the reading before the port read the line raw.
-        self._assert_imports({"- a\n- item\nUse `cat @x.md` here\n===\n": audit.ClaudeImports([], [])})
-
-    def test_a_line_of_equals_or_dashes_in_a_blockquote_leaves_the_import_named_as_unknown(self) -> None:
-        # A quoted line of -, =, or --- after a list item's line was once read as its setext underline whenever it
-        # stood as far in, so an import Claude Code loads was named nowhere. Each stands at or after a blockquote, so
-        # the import is named as unknown, with each path it may load as.
-        self._assert_imports(
-            {
-                "- Run `cat @x.md` now\n> -\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "- Run `cat @x.md` now\n> =\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "- Run `cat @x.md` now\n> ---\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "- Run `cat @x.md` now\n> ===\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "2. Run `cat @x.md` now\n>  -\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "Text\n- Run `cat @x.md` now\n> -\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "> - Run `cat @x.md` now\n> > -\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "> - Run `cat @x.md` now\n>>   =\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                # An underline outside the quote that holds the item, as far in as its text.
-                "> - Use `cat @x.md` here\n    -\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                # An underline in the text's own quotes.
-                "> - Use `cat @x.md` here\n>   ---\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "> - Use `cat @x.md` here\n>   ===\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "> > - Use `cat @x.md` here\n> >   ---\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "- > Use `cat @x.md` here\n  > ---\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-            }
-        )
-
-    def test_a_code_span_pairs_across_exactly_the_runs_claude_code_may_read_as_one_paragraph(self) -> None:
-        # The spans pair across a run's lines, which a heading, a fence-like line, or a list item ends and a code line
-        # Claude Code's lexer may read as text joins; each as Claude Code reads it, and from a blockquote on, each
-        # import is named as unknown.
-        self._assert_imports(
-            {
-                "`a\n`@x.md`\n# `b\n": audit.ClaudeImports(["x.md`"], []),
-                "`\n\t# `@x.md\n": audit.ClaudeImports(["x.md"], []),
-                "`\n    # `@x.md\n": audit.ClaudeImports(["x.md"], []),
-                "`a\n- Run `cat @x.md` now\n> -\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "Use `a\n\x0b```` `@b.md\n-\t`@d.md\n": audit.ClaudeImports(["b.md"], []),
-                "Use `a\nX```` `@b.md\n-\t`@d.md\n": audit.ClaudeImports(["b.md"], []),
-                "    ``` `\nb` @q.md `c\n": audit.ClaudeImports([], []),
-                "`\n`@x.md`\n`\n- `\n": audit.ClaudeImports(["x.md"], []),
-                "`\n>~~~`@x.md`\n`\n": audit.ClaudeImports([], [], ["x.md", "x.md`"]),
-                "`\n`@x.md`\n`\n```": audit.ClaudeImports(["x.md"], []),
-            }
-        )
-
-    def test_a_code_block_beside_a_tab_a_marker_or_the_file_s_end_is_read_as_claude_code_reads_it(self) -> None:
-        # A code block a line of it or of the stretch around it up to a blank line holds a tab or a marker alone, or
-        # the file ends on unended, was once named as unknown; each is read as Claude Code reads it, and from a
-        # blockquote on, each import is named as unknown.
-        self._assert_imports(
-            {
-                "Text\n~~~ @x.md\r": audit.ClaudeImports([], []),
-                "*\n`\n``` @x.md\n": audit.ClaudeImports([], []),
-                "\n> q\nText\n~~~ @x.md\n~~~\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-                "    @x.md\n>": audit.ClaudeImports([], []),
-                "    @x.md\nText\n\t`": audit.ClaudeImports([], []),
-                "`\n\n1.\t``` @x.md\na": audit.ClaudeImports([], []),
-                "    @x.md\nText\n\n>": audit.ClaudeImports([], []),
-                "- ~~~ @x.md\n\n- Text\n> q\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-                "\n\t`\n\n~~~ @x.md\n": audit.ClaudeImports([], []),
-                "\t@x.md\n\n": audit.ClaudeImports([], []),
-                "\n    @x.md\n>": audit.ClaudeImports([], []),
-                "``` @x.md\n```\n1.": audit.ClaudeImports([], []),
-                "\n2. ``` @x.md\n>": audit.ClaudeImports([], []),
-                "Run `cat @x.md` now\n~~~": audit.ClaudeImports([], []),
-                "\tText\nRun `cat @x.md` now\n": audit.ClaudeImports([], []),
-                "    @x.md\n": audit.ClaudeImports([], []),
-                "---\n    @x.md\n": audit.ClaudeImports([], []),
-            }
-        )
-
-    def test_an_import_in_code_after_a_blockquote_draws_the_hedged_missing_file_warning(self) -> None:
-        # From a blockquote on, Claude Code's lexer reads the lines its own way, so a path in a fenced code block there,
-        # which Claude Code may load nothing for, is named as unknown and, written with no markup, examined for a
-        # missing file, its WARNING saying whether it loads is unknown. A model of the blockquote would remove it.
-        cases = {
-            "> **Note:** read this\n\n```sh\nnpm i @types/node\n```\n": "types/node",
-            "Use pytest.\n\n> Tip\n\n```python\n@pytest.fixture\ndef f(): pass\n```\n": "pytest.fixture",
-        }
-        for text, path in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(audit.ClaudeImports([], [], [path], [], [path]), audit.read_claude_imports(text))
-                self.assertIn(
-                    (
-                        "WARNING",
-                        "claude-memory",
-                        "CLAUDE.md",
-                        f"Import @{path} stands in or after the file's first blockquote, or the list that holds it, "
-                        "whose lines Claude Code's lexer reads its own way, so whether it loads is unknown; if it "
-                        "does, it names no file",
-                    ),
-                    claude_code_rows({"CLAUDE.md": text}),
-                )
-
-    def test_an_import_above_a_list_that_holds_the_first_blockquote_is_named_as_unknown(self) -> None:
-        # The region from a blockquote on starts at the top-level block that holds it, so an import above the
-        # blockquote in the same list is named as unknown, as the finding says; one above the list is read.
-        self._assert_imports(
-            {
-                "- @above.md\n  > q\n- b\n": audit.ClaudeImports([], [], ["above.md"], [], ["above.md"]),
-                "@above.md\n\n- a\n  > q\n- b\n": audit.ClaudeImports(["above.md"], []),
-            }
-        )
-
-    def test_the_unsure_code_finding_names_each_import_separated_by_a_comma(self) -> None:
-        messages = [row[3] for row in claude_code_rows({"CLAUDE.md": "> quote\n> ~~~ @x.md @y.md\n"})]
-        self.assertTrue(
-            any(
-                message.startswith("Holds @x.md, @y.md in or after the file's first blockquote") for message in messages
-            ),
-            messages,
-        )
-
-    def test_an_import_inside_a_block_level_html_comment_is_none_as_the_memory_page_strips_the_comment(self) -> None:
-        # The memory page strips a block-level HTML comment before the file reaches the model, and Claude Code reads
-        # what its line holds after the comment's -->; a <!-- that code holds opens no comment; and from a blockquote
-        # on, each import is named as unknown.
-        cases = {
-            "<!-- Retired: @old.md -->\n@kept.md\n": audit.ClaudeImports(["kept.md"], []),
-            "<!--\n@a.md\n-->\n@b.md\n": audit.ClaudeImports(["b.md"], []),
-            "<!-- note --> @after.md\n": audit.ClaudeImports(["after.md"], []),
-            "> <!-- @quoted.md -->\n> @kept.md\n": audit.ClaudeImports(
-                [], [], ["quoted.md", "kept.md"], [], ["quoted.md", "kept.md"]
-            ),
-            "- <!-- @listed.md -->\n- @kept.md\n": audit.ClaudeImports(["kept.md"], []),
-            # A comment's <!-- stands up to three columns into what holds it, tabs read to CommonMark's stops.
-            "   <!-- @indented.md -->\n": audit.ClaudeImports([], []),
-            ">    <!-- @quote_indented.md -->\n": audit.ClaudeImports(
-                [], [], ["quote_indented.md"], [], ["quote_indented.md"]
-            ),
-            "-    <!-- @item_indented.md -->\n": audit.ClaudeImports([], []),
-            "-\t<!-- @tab_after_marker.md -->\n": audit.ClaudeImports([], []),
-            "> - > <!-- @nested.md -->\n": audit.ClaudeImports([], [], ["nested.md"], [], ["nested.md"]),
-            # A list item interrupts a paragraph only with a bullet or the number 1, and a blank line ends one.
-            "Text\n- <!-- @bullet.md -->\n": audit.ClaudeImports([], []),
-            "Text\n+  <!-- @plus.md -->\n": audit.ClaudeImports([], []),
-            "Text\n* <!-- @star.md -->\n": audit.ClaudeImports([], []),
-            "Text\n1. <!-- @one.md -->\n": audit.ClaudeImports([], []),
-            "Text\n1) <!-- @one_paren.md -->\n": audit.ClaudeImports([], []),
-            # A <!-- that interrupts a paragraph stands at the start of what holds it.
-            "Text\n<!-- @interrupting.md -->\n": audit.ClaudeImports([], []),
-            "> Text\n> <!-- @quoted_interrupting.md -->\n": audit.ClaudeImports(
-                [], [], ["quoted_interrupting.md"], [], ["quoted_interrupting.md"]
-            ),
-            "Text\n> - <!-- @nested_interrupting.md -->\n": audit.ClaudeImports(
-                [], [], ["nested_interrupting.md"], [], ["nested_interrupting.md"]
-            ),
-            "Text\n\n2. <!-- @after_blank.md -->\n": audit.ClaudeImports([], []),
-            # A comment over several lines stays block-level while each of them stays inside what holds it.
-            "> <!-- a\n> @quoted_on.md\n> -->\n@after.md\n": audit.ClaudeImports(
-                [], [], ["quoted_on.md", "after.md"], [], ["quoted_on.md", "after.md"]
-            ),
-            "- <!-- a\n\n  @listed_on.md\n  -->\n": audit.ClaudeImports([], []),
-            "<!--\n@unclosed.md\n": audit.ClaudeImports([], []),
-            "```\n<!--\n```\n@after_fence.md\n": audit.ClaudeImports(["after_fence.md"], []),
-            "`<!--` @after_span.md `-->`\n": audit.ClaudeImports(["after_span.md"], []),
-            # A comment is block-level by where its <!-- stands on its own line, on any line of the file.
-            "Text.\n\n<!-- @later.md -->\n@kept.md\n": audit.ClaudeImports(["kept.md"], []),
-            # What a comment holds starts no HTML block, even a tag on a line of its own.
-            "<!--\n<div>\n-->\n@after_comment.md\n": audit.ClaudeImports(["after_comment.md"], []),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-        self.assertEqual(
-            [
-                (
-                    "INFO",
-                    "claude-memory",
-                    "CLAUDE.md",
-                    "Imports @kept.md; imported files load together with this file, "
-                    "so they organize it without reducing its context cost",
-                )
-            ],
-            claude_code_rows({"CLAUDE.md": "<!-- Retired: @old.md -->\n\n@kept.md\n", "kept.md": "x"}),
-        )
-
-    def test_an_import_inside_other_html_is_set_apart_as_the_memory_page_does_not_say_whether_it_loads(self) -> None:
-        # An HTML block other than a comment's starts and ends as CommonMark reads it, and a comment within a line is
-        # no block-level one: the memory page says neither whether an import inside loads. From a blockquote on, each
-        # import is named as unknown.
-        cases = {
-            "<!-- Retired: @old.md -->\n\n<div>\n@inside_html_block.md\n</div>\n": audit.ClaudeImports(
-                [], ["inside_html_block.md"]
-            ),
-            "Text <!-- @inline.md --> and @kept.md\n": audit.ClaudeImports(["kept.md"], ["inline.md"]),
-            "Text <!--@tight.md--> here\n": audit.ClaudeImports([], ["tight.md"]),
-            "<div>\n@in.md\n\n@out.md\n": audit.ClaudeImports(["out.md"], ["in.md"]),
-            "Text\n<div>\n@interrupting.md\n": audit.ClaudeImports([], ["interrupting.md"]),
-            "<span>\n@tag_alone.md\n\n@out.md\n": audit.ClaudeImports(["out.md"], ["tag_alone.md"]),
-            "Text\n<span>\n@continued.md\n": audit.ClaudeImports(["continued.md"], []),
-            "<kbd>Ctrl</kbd> and @inline_tag.md\n": audit.ClaudeImports(["inline_tag.md"], []),
-            "<pre>\n@raw.md\n\n@still_raw.md\n</pre>\n@after.md\n": audit.ClaudeImports(
-                ["after.md"], ["raw.md", "still_raw.md"]
-            ),
-            "<script type=module>\n@script.md\n</SCRIPT>\n@after.md\n": audit.ClaudeImports(
-                ["after.md"], ["script.md"]
-            ),
-            "<style>\n@style.md\n</style>\n": audit.ClaudeImports([], ["style.md"]),
-            "<textarea>@textarea.md</textarea>\n@after.md\n": audit.ClaudeImports(["after.md"], ["textarea.md"]),
-            "<prefix>\n@not_raw.md\n": audit.ClaudeImports(["not_raw.md"], []),
-            "<?php\n@instruction.md\n?>\n@after.md\n": audit.ClaudeImports(["after.md"], ["instruction.md"]),
-            "<!DOCTYPE html>\n@after.md\n": audit.ClaudeImports(["after.md"], []),
-            "<!DOCTYPE\n@declaration.md\n>\n@after.md\n": audit.ClaudeImports(["after.md"], ["declaration.md"]),
-            "<DIV>\n@upper.md\n": audit.ClaudeImports([], ["upper.md"]),
-            "</div>\n@after_closing_block_tag.md\n": audit.ClaudeImports([], ["after_closing_block_tag.md"]),
-            "<hr/>\n@after_self_closing.md\n": audit.ClaudeImports([], ["after_self_closing.md"]),
-            '<span class="note" hidden>\n@attributes.md\n': audit.ClaudeImports([], ["attributes.md"]),
-            "</span>\n@after_closing_tag.md\n": audit.ClaudeImports([], ["after_closing_tag.md"]),
-            "<br/>\n@after_br.md\n": audit.ClaudeImports([], ["after_br.md"]),
-            # Each path both readings give alike comes first, then those of an import they read apart: an inline tag
-            # ends a.md's text for the inline lexer, never for the raw reading.
-            "<div>\n@a.md<b>x</b> @c.md\n</div>\n": audit.ClaudeImports([], ["c.md", "a.md", "a.md<b>x</b>"]),
-            "<span> and text\n@not_alone.md\n": audit.ClaudeImports(["not_alone.md"], []),
-            "<![CDATA[\n@cdata.md\n]]>\n@after.md\n": audit.ClaudeImports(["after.md"], ["cdata.md"]),
-            "> <div>\n> @quoted.md\n": audit.ClaudeImports([], [], ["quoted.md"], [], ["quoted.md"]),
-            "- <div>\n  @held.md\n": audit.ClaudeImports([], ["held.md"]),
-            "```\n<div>\n```\n@after_fence.md\n": audit.ClaudeImports(["after_fence.md"], []),
-            "```\nx\n```\n<span>\n@after_code.md\n": audit.ClaudeImports([], ["after_code.md"]),
-            "    <div>\n@after_indented.md\n": audit.ClaudeImports(["after_indented.md"], []),
-            # A fence-like line inside an HTML block is the block's, and the block runs on past it to a blank line.
-            "<div>\n```\n@fenced.md\n```\n@still_in.md\n\n@out.md\n": audit.ClaudeImports(
-                ["out.md"], ["fenced.md", "still_in.md"]
-            ),
-            "<div>\n@unclosed.md\n": audit.ClaudeImports([], ["unclosed.md"]),
-            "<pre>\n@unclosed_raw.md\n": audit.ClaudeImports([], ["unclosed_raw.md"]),
-            # An unclosed <!-- within a line is text, as CommonMark reads it; one on an HTML block's line runs on.
-            "Text <!-- @unclosed_inline.md\n": audit.ClaudeImports(["unclosed_inline.md"], []),
-            "<div> <!-- @unclosed_in_block.md\n": audit.ClaudeImports([], []),
-            # A comment an HTML block holds is that block's, even one that starts its line.
-            "<div> <!--@in_block_comment.md--> @in_block.md\n": audit.ClaudeImports([], ["in_block.md"]),
-            "<div>\n<!-- @comment_line_in_block.md -->\n</div>\n": audit.ClaudeImports([], []),
-            "<div>\n<!-- c -->\n@after_comment_in_block.md\n": audit.ClaudeImports([], ["after_comment_in_block.md"]),
-            "Text <!--> @after_empty.md\n": audit.ClaudeImports(["after_empty.md"], []),
-            # A comment within a line after a block-level one's line is no part of that block, and nor is a second
-            # comment on that line, whether the line opens the block or closes it.
-            "<!-- a -->\nText <!-- @next_line.md -->\n": audit.ClaudeImports([], ["next_line.md"]),
-            "<!-- a --> <!-- @second.md --> @after.md\n": audit.ClaudeImports(["after.md"], []),
-            "<!--\nx\n--> <!-- @on_closing_line.md -->\n": audit.ClaudeImports([], []),
-            # Only a comment's inside is read as one: its delimiters, and the text before it, are not.
-            "Text @ab<!-- c --> end\n": audit.ClaudeImports(["ab"], []),
-            "<div> <!--@one.md--> <!--@two.md-->\n": audit.ClaudeImports([], []),
-            # Conditions 1 to 6 interrupt a paragraph, and their names are read in any case; condition 7 does not.
-            "Text\n<pre>\n@interrupt_raw.md\n</pre>\n": audit.ClaudeImports([], ["interrupt_raw.md"]),
-            "Text\n<?php\n@interrupt_instruction.md\n?>\n": audit.ClaudeImports([], []),
-            "Text\n<!DOCTYPE\n@interrupt_declaration.md\n>\n": audit.ClaudeImports(["interrupt_declaration.md"], []),
-            "Text\n<![CDATA[\n@interrupt_cdata.md\n]]>\n": audit.ClaudeImports([], []),
-            "Text\n<DIV>\n@interrupt_upper.md\n": audit.ClaudeImports(["interrupt_upper.md"], []),
-            "<PRE>\n@upper_raw.md\n\n@still_upper_raw.md\n</PRE>\n": audit.ClaudeImports(
-                [], ["upper_raw.md", "still_upper_raw.md"]
-            ),
-            "<PRE/>\n@after_raw_name.md\n": audit.ClaudeImports(["after_raw_name.md"], []),
-            # A tag alone on a line starts a block after a blank line or a code block's line.
-            "Text\n\n<span>\n@after_blank.md\n": audit.ClaudeImports([], ["after_blank.md"]),
-            "    code\n<span>\n@after_indented_code.md\n": audit.ClaudeImports([], ["after_indented_code.md"]),
-            # A block ends at the line before a blank one, or at its closer's line, and the next line may start one.
-            "<div>\n\n@after_blank_end.md\n": audit.ClaudeImports(["after_blank_end.md"], []),
-            "<pre>\n</pre>\n<div>\n@next_block.md\n": audit.ClaudeImports([], ["next_block.md"]),
-            "<pre>\n</pre>\n\n<pre>\n@after_earlier_closer.md\n": audit.ClaudeImports([], ["after_earlier_closer.md"]),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-        self.assertEqual(
-            [
-                (
-                    "INFO",
-                    "claude-memory",
-                    "CLAUDE.md",
-                    "Holds @inside_html_block.md inside HTML other than a block-level comment, where the memory page "
-                    "does not say whether an import loads, so whether each loads is unknown and it was not examined; "
-                    "move it out of the HTML to import it, or into a code span to keep it literal",
-                )
-            ],
-            claude_code_rows({"CLAUDE.md": "<!-- Retired: @old.md -->\n\n<div>\n@inside_html_block.md\n</div>\n"}),
-        )
-
-    def test_each_block_level_tag_commonmark_names_starts_an_html_block_that_interrupts_a_paragraph(self) -> None:
-        # CommonMark's start condition 6, its list written out here rather than read from the module.
-        names = [
-            "address",
-            "article",
-            "aside",
-            "base",
-            "basefont",
-            "blockquote",
-            "body",
-            "caption",
-            "center",
-            "col",
-            "colgroup",
-            "dd",
-            "details",
-            "dialog",
-            "dir",
-            "div",
-            "dl",
-            "dt",
-            "fieldset",
-            "figcaption",
-            "figure",
-            "footer",
-            "form",
-            "frame",
-            "frameset",
-            "h1",
-            "h2",
-            "h3",
-            "h4",
-            "h5",
-            "h6",
-            "head",
-            "header",
-            "hr",
-            "html",
-            "iframe",
-            "legend",
-            "li",
-            "link",
-            "main",
-            "menu",
-            "menuitem",
-            "nav",
-            "noframes",
-            "ol",
-            "optgroup",
-            "option",
-            "p",
-            "param",
-            "search",
-            "section",
-            "summary",
-            "table",
-            "tbody",
-            "td",
-            "tfoot",
-            "th",
-            "thead",
-            "title",
-            "tr",
-            "track",
-            "ul",
-        ]
-        for name in names:
-            with self.subTest(name=name):
-                self.assertEqual(
-                    audit.ClaudeImports([], ["held.md"]), audit.read_claude_imports(f"Text\n<{name}>\n@held.md\n")
-                )
-        self.assertEqual(
-            audit.ClaudeImports(["continued.md"], []), audit.read_claude_imports("Text\n<span>\n@continued.md\n")
-        )
-
-    def test_an_empty_claude_md_has_no_imports_and_draws_no_finding(self) -> None:
-        # Its reading once raised IndexError, which stopped the audit.
-        self.assertEqual(audit.ClaudeImports([], [], [], []), audit.read_claude_imports(""))
-        self.assertEqual([], claude_code_rows({"CLAUDE.md": ""}))
-
-    def test_each_import_inside_html_is_named_in_one_line(self) -> None:
-        self.assertEqual(
-            [
-                (
-                    "INFO",
-                    "claude-memory",
-                    "CLAUDE.md",
-                    "Holds @a.md, @b.md inside HTML other than a block-level comment, where the memory page does not "
-                    "say whether an import loads, so whether each loads is unknown and it was not examined; move it "
-                    "out of the HTML to import it, or into a code span to keep it literal",
-                )
-            ],
-            claude_code_rows({"CLAUDE.md": "<div>\n@a.md @b.md\n"}),
-        )
-
-    def test_an_import_past_where_an_html_block_ends_is_reported_never_passed_over(self) -> None:
-        # Claude Code's lexer places each of these outside the HTML block a reading could put it in, so it is named, as
-        # loading or as unknown, and never passed over; and from a blockquote on, each import is named as unknown.
-        cases = {
-            # A comment block ends on the line its first --> is on, and a second <!-- there is within that line.
-            "<!--\nx\n--> <!-- @y.md\n@z.md\n": audit.ClaudeImports(["y.md", "z.md"], []),
-            "<!-- a --> <!-- @x.md\n@y.md\n": audit.ClaudeImports(["x.md", "y.md"], []),
-            "<!-- a\n--> <!-- b\n@c.md\n-->\n@d.md\n": audit.ClaudeImports(["c.md", "d.md"], []),
-            # An HTML block takes no lazy line, so the blockquote or list item that holds a comment ends before one.
-            "> <!-- a\n@lazy.md\n-->\n": audit.ClaudeImports([], [], ["lazy.md"], [], ["lazy.md"]),
-            "- <!-- a\n@lazy.md\n-->\n": audit.ClaudeImports([], []),
-            "- a\n\n  <!-- b\n@outside.md\n-->\n": audit.ClaudeImports(["outside.md"], []),
-            "> <!-- a\n  @indented_lazy.md\n  -->\n": audit.ClaudeImports(
-                [], [], ["indented_lazy.md"], [], ["indented_lazy.md"]
-            ),
-            "> <!-- a\n    > @no_quote_marker.md\n> -->\n": audit.ClaudeImports(
-                [], [], ["no_quote_marker.md"], [], ["no_quote_marker.md"]
-            ),
-            # Up to three columns: one four in that a list item would hold as a block is read as within a line.
-            "- a\n\n    <!-- @x.md -->\n": audit.ClaudeImports([], []),
-            "Text\n    > <!-- @x.md -->\n": audit.ClaudeImports([], ["x.md"]),
-            # A <!-- four or more columns into what holds it, tabs read to CommonMark's stops, continues a paragraph.
-            "- Text\n      <!-- @x.md -->\n": audit.ClaudeImports(["x.md"], ["x.md"]),
-            "1. Text\n       <!-- @x.md -->\n": audit.ClaudeImports(["x.md"], ["x.md"]),
-            "- Text\n  \t<!-- @x.md -->\n": audit.ClaudeImports(["x.md"], ["x.md"]),
-            "Text\n    <!-- @x.md -->\n": audit.ClaudeImports([], ["x.md"]),
-            "Text\n\t<!-- @x.md -->\n": audit.ClaudeImports([], ["x.md"]),
-            # A list item numbered other than 1 does not interrupt a paragraph, so its <!-- continues the paragraph.
-            "Text\n2. <!-- @x.md -->\n": audit.ClaudeImports([], ["x.md"]),
-            "> Text\n> 2. <!-- @x.md -->\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            "- Text\n  2. <!-- @x.md -->\n": audit.ClaudeImports([], []),
-            # Claude Code's lexer lets a list item interrupt a paragraph only with a bullet or the number 1, with no
-            # leading zero, and spaces after it, never a tab, so any other <!-- left open is text it reads.
-            "Text\n-\t<!-- @c.md\n": audit.ClaudeImports(["c.md"], []),
-            "Text\n1.\t<!-- @c.md\n": audit.ClaudeImports(["c.md"], []),
-            "Text\n*\t<!-- @c.md\n": audit.ClaudeImports(["c.md"], []),
-            "Text\n01. <!-- @c.md\n": audit.ClaudeImports(["c.md"], []),
-            "Text\n01. <!-- @closed.md -->\n": audit.ClaudeImports([], ["closed.md"]),
-            "> Text\n> -\t<!-- @c.md\n": audit.ClaudeImports([], [], ["c.md"], [], ["c.md"]),
-            "Text\n-\t<!-- @c.md\n\n    more -->\n@d.md\n": audit.ClaudeImports(["c.md", "d.md"], []),
-            # A line under one that interrupts a paragraph and could be a setext heading's underline makes the
-            # paragraph, the <!-- with it, a heading's text in Claude Code's lexer, so a comment cut there is read.
-            "Intro\n<!-- Retired imports:\n@old.md\n---\n@older.md\n-->\n@kept.md\n": audit.ClaudeImports(
-                ["old.md", "older.md", "kept.md"], []
-            ),
-            "Text\n<!-- @b.md\n---\n": audit.ClaudeImports(["b.md"], []),
-            "Text\n<!-- @b.md\n---  \n": audit.ClaudeImports(["b.md"], []),
-            "Text\n<!-- @b.md\nmore\n===\n": audit.ClaudeImports(["b.md"], []),
-            "> Text\n> <!-- @b.md\n> ---\n": audit.ClaudeImports([], [], ["b.md"], [], ["b.md"]),
-            # Claude Code's lexer lets no indented <!-- interrupt a paragraph, so one left open is text it reads.
-            "Text\n <!-- @x.md\n": audit.ClaudeImports(["x.md"], []),
-            "> Text\n>  <!-- @x.md\n": audit.ClaudeImports([], [], ["x.md"], [], ["x.md"]),
-            "Text\n- a\n   <!-- @x.md\n": audit.ClaudeImports([], []),
-            # A fence-like line an HTML block holds opens no code block past the block's end.
-            "<pre>\n```bash\nls\n</pre>\n\n@a.md\n": audit.ClaudeImports(["a.md"], []),
-            "<div>\n```\n</div>\n\n@a.md\n": audit.ClaudeImports(["a.md"], []),
-            "<div>\n```\n\n@a.md\n```\n": audit.ClaudeImports(["a.md"], []),
-            "<!--\n```\n-->\n@a.md\n": audit.ClaudeImports(["a.md"], []),
-            # Nor does one a comment's later line holds, a comment within a line or one that leaves its container.
-            " <!-- @a.md\n~~~\n-->\n@b.md\n": audit.ClaudeImports(["b.md"], []),
-            # A comment's first line keeps its own reading, so a heading there still lets a list item start after it.
-            "# H <!-- a -->\n2. two\n\n   ```\n@after.md\n": audit.ClaudeImports(["after.md"], []),
-            # A comment's blank line stays blank, so an indented line after it is code, as Claude Code reads it.
-            "> <!-- a\n\n    @code.md\n": audit.ClaudeImports([], [], ["code.md"], [], ["code.md"]),
-            # A comment within a line hides no HTML block's start, as CommonMark reads blocks before what is inline.
-            "Text <!--\n<pre> -->\n```\n</pre>\n@after.md\n": audit.ClaudeImports(["after.md"], []),
-            # A line is code only where both readings of an HTML block's lines say so: as a one-line block, after
-            # which a list item may start that ends a fence it holds, and as text, which an indented line continues.
-            "<!-- a -->\n2. two\n\n   ```\n@after.md\n": audit.ClaudeImports(["after.md"], []),
-            # A comment holding a tag on a line of its own, which the reading before the port read again until its
-            # readings agreed.
-            "<!--\n<div>\n-->\n@after_comment.md\n": audit.ClaudeImports(["after_comment.md"], []),
-            "<!--\n<div>\n-->\n```\n@fenced.md\n": audit.ClaudeImports([], []),
-            "<!--\n<div>\n-->\n```\n@x.md\n\n```\n@y.md\n": audit.ClaudeImports(["y.md"], []),
-            "<!-- @a.md\n<div>\n-->\n<!-- @c.md -->\n\nText <!-- @i.md -->\n": audit.ClaudeImports([], ["i.md"]),
-            "<!-- @a.md\n<div>\n-->\n<!-- @c.md -->\n": audit.ClaudeImports([], []),
-            "@first.md <!-- @i.md -->\n\n<!-- @a.md -->\n<!--\n<div>\n-->\n@b.md\n": audit.ClaudeImports(
-                ["first.md", "b.md"], ["i.md"]
-            ),
-            "<div> @x.md": audit.ClaudeImports([], ["x.md"]),
-            "<!X a\n<b> @x.md\n    @indented.md\n": audit.ClaudeImports(["x.md", "indented.md"], []),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-
-    def test_an_html_block_after_a_heading_or_a_break_is_read_as_claude_code_reads_it(self) -> None:
-        # A block CommonMark starts after a heading or a break with no blank line before it was once read as text,
-        # its import checked as loading; Claude Code's lexer starts the block, so its import is named as inside HTML.
-        # A quote's HTML block was once not ended where the quote ends; from a blockquote on, each import is named as
-        # unknown, and one written with no markup is still examined for a missing file.
-        held = (
-            "INFO",
-            "claude-memory",
-            "CLAUDE.md",
-            "Holds @held.md inside HTML other than a block-level comment, where the memory page does not say whether "
-            "an import loads, so whether each loads is unknown and it was not examined; move it out of the HTML to "
-            "import it, or into a code span to keep it literal",
-        )
-        for text in ("# Heading\n<span>\n@held.md\n", "Text\n***\n<span>\n@held.md\n"):
-            with self.subTest(text=text):
-                self.assertEqual(audit.ClaudeImports([], ["held.md"]), audit.read_claude_imports(text))
-                self.assertEqual([held], claude_code_rows({"CLAUDE.md": text}))
-        quoted = "> <div>\n@plain.md\n"
-        self.assertEqual(audit.ClaudeImports([], [], ["plain.md"], [], ["plain.md"]), audit.read_claude_imports(quoted))
-        self.assertEqual(
-            [
-                (
-                    "INFO",
-                    "claude-memory",
-                    "CLAUDE.md",
-                    "Holds @plain.md in or after the file's first blockquote, or the list that holds it, whose lines "
-                    "Claude Code's lexer reads its own way, so whether each loads is unknown and it was not examined "
-                    "for a missing file unless written with no markup; write the import above that blockquote, and "
-                    "outside any list that holds it, to import it",
-                ),
-                (
-                    "WARNING",
-                    "claude-memory",
-                    "CLAUDE.md",
-                    "Import @plain.md stands in or after the file's first blockquote, or the list that holds it, "
-                    "whose lines Claude Code's lexer reads its own way, so whether it loads is unknown; if it does, it "
-                    "names no file",
-                ),
-            ],
-            claude_code_rows({"CLAUDE.md": quoted}),
-        )
-
-    def test_an_import_after_a_separator_python_breaks_at_stays_on_its_line(self) -> None:
-        # CommonMark ends a line only at CR, LF, or CRLF, so a span opened before a line separator still holds it.
-        self.assertEqual([], audit.claude_imports("Run `cat\u2028@inside.md` here.\n"))
-        self.assertEqual(["after.md"], audit.claude_imports("Run `cat`\r@after.md\n"))
-
-    def test_an_import_path_runs_to_the_next_space_a_backslash_does_not_escape_as_claude_code_reads_it(self) -> None:
-        # Claude Code reads (?:^|\s)@((?:[^\s\\]|\\ )+), drops what follows a #, turns each "\ " into a space, and loads
-        # a path starting ./, ~/, or / (not / alone), or with an ASCII letter, digit, ".", "_", or "-".
-        cases = {
-            "See @docs/c++.md for the style rules.\n": ["docs/c++.md"],
-            "See @docs/notes(v2).md for notes.\n": ["docs/notes(v2).md"],
-            "- API conventions @Design\\ Docs/api-conventions.md\n": ["Design Docs/api-conventions.md"],
-            "See @docs/guide.md.\n": ["docs/guide.md."],
-            "See @docs/guide.md#setup and @#heading.\n": ["docs/guide.md"],
-            "See @docs\\guide.md\n": ["docs"],
-            "@/etc/rules.md @./local.md @~/home.md @.hidden @_under @-dash @9nine\n": [
-                "/etc/rules.md",
-                "./local.md",
-                "~/home.md",
-                ".hidden",
-                "_under",
-                "-dash",
-                "9nine",
-            ],
-            '@(v2).md @über.md @+plus @~name @/ @@twice @%pct @"Design Docs/api.md"\n': [],
-            "See @docs/über.md\n": ["docs/über.md"],
-            # JavaScript's \s holds U+FEFF and U+00A0, and not U+001C to U+001F, which Python's does.
-            "See @a.md\ufeffb @c.md\u00a0d @e\x1cf.md\n": ["a.md", "c.md", "e\x1cf.md"],
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.claude_imports(text))
-
-    def test_an_import_inline_markup_opens_ends_where_the_markup_closes(self) -> None:
-        # Claude Code reads each Markdown text token, so an import inside emphasis, link text, or an inline HTML tag
-        # ends where its token ends, and starts only at a token's start or after whitespace; an underscore run between
-        # letters opens and closes no emphasis. Claude Code lexes with GitHub's extensions off, so ~ is plain text, and
-        # an @ right after a ~, a *, a [, a ., or a ( that opens no token starts no import.
-        cases = {
-            "Read **@AGENTS.md** first.\n": ["AGENTS.md"],
-            "**Always read @AGENTS.md**\n": ["AGENTS.md"],
-            "*Important: follow @CONVENTIONS.md*\n": ["CONVENTIONS.md"],
-            "_See @docs/guide.md_\n": ["docs/guide.md"],
-            "Read *@Design\\ Docs/a.md*.\n": ["Design Docs/a.md"],
-            "Read __@my_rules.md__ and _@my_notes.md_.\n": ["my_rules.md", "my_notes.md"],
-            "In snake_case and my__dir, @y_z.md_ keeps its underscore.\n": ["y_z.md_"],
-            "Read ~~@old.md~~ no more.\n": [],
-            "Read ~@~/home.md~ and *@unclosed.md and [@unlinked.md\n": [],
-            "a.@c.md* (@d.md) x]@e.md\n": [],
-            "Read [@linked.md](https://example.com) too.\n": ["linked.md"],
-            "[see @linked.md](https://example.com)\n": ["linked.md"],
-            "Read <b>@bold.md</b> and <br>@after_tag.md and > @quoted.md\n": ["bold.md", "after_tag.md", "quoted.md"],
-            "<b>see @bold.md</b>\n": ["bold.md"],
-            # A closing tag is an HTML token whether or not a tag opened it, so it ends the path before it.
-            "<img src='x'/> @self_closed.md</b>\n": ["self_closed.md"],
-            "@a.md<b>@b.md and @c.md</b>@d.md\n": ["a.md", "b.md", "c.md", "d.md"],
-            "[x](https://example.com) then @after_link.md](y)\n": ["after_link.md](y)"],
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.claude_imports(text))
-        text = (
-            "**Always read @AGENTS.md**\n_See @docs/guide.md_\n[see @linked.md](https://example.com)\n"
-            "<b>see @bold.md</b>\n"
-        )
-        present = dict.fromkeys(("AGENTS.md", "docs/guide.md", "linked.md", "bold.md"), "x")
-        self.assertEqual(["INFO"], [row[0] for row in claude_code_rows({"CLAUDE.md": text, **present})])
-
-    def test_a_list_or_blockquote_marker_opens_no_markup_an_import_ends_at(self) -> None:
-        # A * list item marker opens no emphasis, so an import inside emphasis in a list item opened with one ends where
-        # that emphasis closes, as Claude Code's lexer reads it for every list marker, after a blockquote's > and
-        # inside a nested item too, on an item's first line and on a later one. The item's text is also read raw,
-        # which takes an import only after a space. From a blockquote on, each import is named as unknown.
-        cases = {
-            "* *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "* x *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "* *@c.md* @a.md\n": audit.ClaudeImports(["c.md", "a.md"], []),
-            "* **@c.md**\n": audit.ClaudeImports(["c.md"], []),
-            "* ***@c.md***\n": audit.ClaudeImports(["c.md"], []),
-            "* *@c.md**\n": audit.ClaudeImports(["c.md"], []),
-            "* _a_ *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "*\t*@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "*    *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "   * *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "> * *@c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            ">* *@c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            "> > * *@c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            "* * *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "- * *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "* - *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "1. * *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "* > *@c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            "Text\n* *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "- *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "+ *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "1. *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "10) *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "* _@c.md_\n": audit.ClaudeImports(["c.md"], []),
-            "* `x` *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "* a\n* *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "> * a\n> * *@c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            # A paragraph's later line, its markers blanked before it is lexed with the lines before it.
-            ">* a\n>* *@c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            "* a\n  *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "> a\n> *@c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            "- x\n  - *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-        # Inside a comment within a line, where whether any loads is unknown, the path is named as lexed and as read
-        # raw; read raw, an @ right after a * starts none.
-        self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- * *@c.md* -->\n").in_html)
-        self.assertEqual(["c.md"], audit.read_claude_imports("* x <!-- *@c.md* -->\n").in_html)
-
-    def test_an_import_beside_emphasis_is_placed_as_marked_pairs_its_delimiters(self) -> None:
-        # Claude Code's lexer pairs * and _ runs as marked does: from a run that can open, it searches on for runs that
-        # can close, a run before whitespace or after a letter closing, one after whitespace or before a letter opening,
-        # and one between punctuation, or for *, between letters, doing either; and by CommonMark's rule of three such
-        # a run closes nothing when the two lengths add up to a multiple of three and the opener's is not one. The run
-        # an opener follows decides it too: _ opens nothing right after a letter or a digit.
-        cases = {
-            # The lines the parity reading named wrongly. The first _ opens, the second, between a space and the @,
-            # opens and is closed by the path's, so c.md is a text token of its own.
-            "_a _@c.md_\n": audit.ClaudeImports(["c.md"], []),
-            "x _ _@c.md_\n": audit.ClaudeImports(["c.md"], []),
-            # ~ is plain text, so the path runs on through it.
-            "~a @c.md~\n": audit.ClaudeImports(["c.md~"], []),
-            # ** finds no closer of two, so it is text; its second * opens and the path's * closes.
-            "**a* @c.md*\n": audit.ClaudeImports(["c.md"], []),
-            # x* opens nothing before punctuation, so the @ follows a * in one text token.
-            "x*@c.md*\n": audit.ClaudeImports([], []),
-            # *a* and _b_ close themselves, so the last * closes nothing.
-            "*a* _b_ @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            # An escaped * is a token of its own, so the @ starts the text token after it.
-            "\\*@c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            "\\_@c.md_\n": audit.ClaudeImports(["c.md_"], []),
-            # The rule of three: *a** cannot close at the ** between letters, so the path's * closes.
-            "*a**@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "*a***@c.md**\n": audit.ClaudeImports(["c.md"], []),
-            "a**@c.md***\n": audit.ClaudeImports([], []),
-            # An _ run after a letter opens nothing.
-            "snake_case @x_y.md_\n": audit.ClaudeImports(["x_y.md_"], []),
-            "a_ @c.md_\n": audit.ClaudeImports(["c.md_"], []),
-            # Link text is lexed on its own, so a * inside it opens nothing outside.
-            "[*a](u) @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            "* [*@c.md*](u)\n": audit.ClaudeImports(["c.md"], []),
-            # A run that both may close and open is paired where an earlier one opened.
-            "*a *@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "*a*b* @c.md*x*\n": audit.ClaudeImports(["c.md"], []),
-            "See @docs/*draft*.md\n": audit.ClaudeImports(["docs/"], []),
-            "See @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            "*see `x` @c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "**see @c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "**bold** then @c.md**\n": audit.ClaudeImports(["c.md**"], []),
-            "`a\nb`*@c.md* `c`\n": audit.ClaudeImports(["c.md"], []),
-            "*a _*b_ @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            "_*a_ @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            # A comment within a line is an HTML token, its text masked as a link's is when the closer is sought.
-            "*Note<!-- todo -->* @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            "* `x`@c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            # What JavaScript's \s does not count as a space is a character like a letter to the lexer.
-            "**\x1c**@c.md**\n": audit.ClaudeImports(["c.md**"], []),
-            "*\x1c***\x1c* @c.md*\n": audit.ClaudeImports(["c.md"], []),
-            # A list item's text is read raw too, which names the whole path before the lexed one.
-            "* @c.md*x*\n": audit.ClaudeImports(["c.md*x*", "c.md"], []),
-            "* **a* @c.md*\n": audit.ClaudeImports(["c.md*", "c.md"], []),
-            "* x_*. @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-
-    def test_an_import_the_reading_cannot_place_is_named_as_unknown_with_each_path(self) -> None:
-        # Emphasis that runs across lines is paired as Claude Code's lexer pairs it, so the path is placed. A path read
-        # past its budget of work, as under emphasis nested too deep, and one after a backslash before punctuation
-        # beyond U+FFFF, where JavaScript's mask of the line is shorter than the line, are named as unknown with each
-        # path they may load as.
-        for text in ("*a\n@c.md*\n", "*a\nb @c.md*\n", "_a\n@c.md_\n", "*a\n\\* @c.md*\n"):
-            with self.subTest(text=text):
-                self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports(text))
-        cases = {
-            "*a " * 2_000 + "@c.md*_x" + " a*" * 2_000 + "\n": ["c.md", "c.md*", "c.md*_x"],
-            "\\\U0001f600 *@c.md*\n": ["c.md", "c.md*"],
-        }
-        for text, unsure in cases.items():
-            with self.subTest(text=text[:40]):
-                self.assertEqual(audit.ClaudeImports([], [], [], unsure), audit.read_claude_imports(text))
-        # A reference link is lexed only when the file defines its label. With [see *a] defined, its * is its link
-        # text's and opens nothing outside; undefined, that * opens emphasis the path's * closes.
-        self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports("[see *a] @c.md*\n"))
-        self.assertEqual(
-            audit.ClaudeImports(["c.md*"], []), audit.read_claude_imports("[see *a] @c.md*\n\n[see *a]: /u\n")
-        )
-        self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports("[r]*a @c.md*\n\n[r]: /u\n"))
-        # From a blockquote on, every path the import may load as is named as unknown.
-        self.assertEqual(
-            audit.ClaudeImports([], [], ["c.md", "c.md*"]), audit.read_claude_imports("> quote\n> ~~~ **a* @c.md*\n")
+            audit.ClaudeImports(["before.md"], ["x.md", "x.md*"]), audit.read_claude_imports("@before.md\n\n```@x.md*")
         )
         self.assertEqual(
-            [
-                (
-                    "INFO",
-                    "claude-memory",
-                    "CLAUDE.md",
-                    "Holds @c.md, @c.md*, the paths an import may load as where the audit could not finish reading the "
-                    "Markdown around it, as with markup nested too deep or too long to read, a backslash before a "
-                    "symbol beyond U+FFFF, or a reference link whose label is defined only after a blockquote, so "
-                    "whether each loads is unknown and it was not examined; write the import apart from *, _, [, and "
-                    "HTML to import it",
-                )
-            ],
-            claude_code_rows({"CLAUDE.md": "\\\U0001f600 *@c.md*\n"}),
+            audit.ClaudeImports(["after.md"], ["x.md", "x.md*"]),
+            audit.read_claude_imports("See *@x.md*\n\n@after.md\n"),
         )
-        # An import Claude Code does not start, right after a * run that closes nothing, draws no missing-file WARNING.
-        self.assertEqual([], claude_code_rows({"CLAUDE.md": "x*@c.md*\n"}))
-        # Inside HTML, where whether any loads is unknown anyway, each such path is named with the others.
-        self.assertEqual(["c.md", "c.md*"], audit.read_claude_imports("x <!-- **a* @c.md* -->\n").in_html)
 
-    def test_a_reference_label_is_defined_inside_a_container_in_any_case_and_with_any_run_of_spaces(self) -> None:
-        # marked keys a definition's label lowercased with each whitespace run as one space, and reads a definition
-        # inside a list item too. Each row defines the label of [see *a] in one such form, so its * opens nothing and
-        # the path's * is part of the path; a label the audit failed to find would leave c.md placed, as with no
-        # definition. A definition only a blockquote holds stands where Claude Code's lexer reads the lines its own
-        # way, so the reading with the label defined and the one without it disagree, and the import is named as
-        # unknown.
-        definitions = {
-            "in a list item": "- [see *a]: u",
-            "in capitals": "[SEE *A]: u",
-            "with a run of spaces": "[see   *a]: u",
-            "with a tab": "[see\t*a]: u",
+    def test_a_fence_at_a_line_s_start_is_skipped_to_the_closing_marked_reads(self) -> None:
+        # A closing fence takes no info string, so a ``` text line is body; a run of the other character, or a shorter
+        # one, closes nothing; up to three spaces may indent a closing; an opening with a backtick in its info is no
+        # fence; and a fence with no closing runs to the file's end.
+        cases = {
+            "```\n@inside.md\n``` text\n@still_inside.md\n```\n@outside.md\n": audit.ClaudeImports(["outside.md"]),
+            "````\n```\n@inner.md\n````\n@after.md\n": audit.ClaudeImports(["after.md"]),
+            "~~~\n```\n@tilde.md\n~~~~ \n@after.md\n": audit.ClaudeImports(["after.md"]),
+            "```\n@inside.md\n   ```\n@after.md\n": audit.ClaudeImports(["after.md"]),
+            "Text @a.md\n```\n@inside.md\n```\n@after.md\n": audit.ClaudeImports(["a.md", "after.md"]),
+            "``` a`b @x.md\n": audit.ClaudeImports(["x.md"]),
+            "```\n@unclosed.md\n": audit.ClaudeImports([]),
         }
-        self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports("[see *a] @c.md*\n"))
-        for form, definition in definitions.items():
-            with self.subTest(form=form):
-                text = f"[see *a] @c.md*\n\n{definition}\n"
-                self.assertEqual(audit.ClaudeImports(["c.md*"], []), audit.read_claude_imports(text))
-        for definition in ("> [see *a]: u", "> 1. [see *a]: u"):
-            with self.subTest(definition=definition):
-                text = f"[see *a] @c.md*\n\n{definition}\n"
-                self.assertEqual(audit.ClaudeImports([], [], [], ["c.md", "c.md*"]), audit.read_claude_imports(text))
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.read_claude_imports(text))
 
-    def test_the_ported_lexer_keeps_marked_s_copyright_and_permission_notice_as_marked_writes_it(self) -> None:
-        # The inline lexer is ported from marked, whose MIT licence requires its notice in every copy. A rename once
-        # rewrote two of its words; the notice is held here to the text of marked's LICENSE.md at v15.0.0, written out
-        # on its own rather than read from the module.
+    def test_a_comment_block_at_a_chunk_s_start_is_skipped_and_what_it_leaves_is_named_unknown(self) -> None:
+        # Claude Code reads what is left of an HTML block that opens with a comment once its comments are taken out,
+        # which the memory page does not promise; the block ends with the line its comment closes on.
+        cases = {
+            "<!-- a\n@inside.md\n-->\n@after.md\n": audit.ClaudeImports(["after.md"]),
+            "<!-- c --> @left.md\n\n@after.md\n": audit.ClaudeImports(["after.md"], ["left.md"], ["left.md"]),
+            "<!-- a --> @left.md <!-- b -->\n@after.md\n": audit.ClaudeImports(["after.md"], ["left.md"], ["left.md"]),
+            "<!--> @left.md\n@after.md\n": audit.ClaudeImports(["after.md"], ["left.md"], ["left.md"]),
+            "<!-- c -->\n\n\n@after.md\n": audit.ClaudeImports(["after.md"]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.read_claude_imports(text))
+
+    def test_a_list_item_s_raw_path_is_named_unknown_since_marked_s_releases_part_on_a_loose_list(self) -> None:
+        # Claude Code's walk reads a list item's text token raw, code spans included; marked v15.0.0 keeps a loose
+        # list's item text a text token and a later release makes it a paragraph, read only by its inline text, so a
+        # path only the raw reading gives may load or not, a blank line and another item making the list loose.
+        for text in ("- Use `cat @x.md` here\n", "- Use `cat @x.md` here\n\n- b\n", "- b\n\n- Use `cat @x.md` here\n"):
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports([], ["x.md`"], ["x.md`"]), audit.read_claude_imports(text))
+        self.assertEqual(audit.ClaudeImports(["y.md"]), audit.read_claude_imports("- `cat` @y.md\n\n- b\n"))
+
+    def test_an_unknown_import_names_each_path_its_markup_escapes_or_comments_may_end_it_at(self) -> None:
+        # Cut before each markup character but an escaped one, after each escaped space, and at its last cut point, an
+        # escaped punctuation character read as the character, and read again without its closed comments; an @
+        # inside an earlier import's path is read too. Only a path written with no markup is examined for a file.
+        cases = {
+            "> @a*b.md\n": (["a", "a*b.md"], []),
+            "> @a\\ b\\ c\n": (["a", "a ", "a b", "a b ", "a b c"], []),
+            "> @r.md>\\[a\n": (["r.md", "r.md>", "r.md>[a"], []),
+            "> @a(1)(2)(3)(4)(5)x\\*\n": (
+                [
+                    "a",
+                    "a(1",
+                    "a(1)",
+                    "a(1)(2",
+                    "a(1)(2)",
+                    "a(1)(2)(3",
+                    "a(1)(2)(3)",
+                    "a(1)(2)(3)(4",
+                    "a(1)(2)(3)(4)(5)x",
+                    "a(1)(2)(3)(4)(5)x*",
+                ],
+                [],
+            ),
+            "> @x.md<!-- c -->(\n": (["x.md", "x.md<", "x.md<!--", "x.md("], []),
+            "> `cat @x.md`@y.md\n": (["x.md", "x.md`@y.md", "y.md"], ["y.md"]),
+            "> @plain.md\n": (["plain.md"], ["plain.md"]),
+        }
+        for text, (paths, checked) in cases.items():
+            with self.subTest(text=text):
+                reading = audit.read_claude_imports(text)
+                self.assertEqual((sorted(paths), checked), (sorted(reading.unknown), reading.unknown_checked))
+
+    def test_what_a_run_of_unknown_imports_names_grows_with_the_run_never_with_its_square(self) -> None:
+        # Each of a run's first UNSURE_CUTS @s names its path to the run's end, and each later one only to the next @,
+        # so the characters named stay within a multiple of the run's length, where one path per @ to the run's end
+        # would name the square of it.
+        for count in (1000, 4000):
+            with self.subTest(count=count):
+                text = "> quote\n\n" + "@-" * count + "\n"
+                named = audit.read_claude_imports(text).unknown
+                self.assertEqual(audit.UNSURE_CUTS + 1, len(named))
+                self.assertIn("-", named)
+                self.assertLessEqual(sum(map(len, named)), (audit.UNSURE_CUTS + 1) * len(text))
+
+    def test_the_transcribed_rules_keep_marked_s_copyright_and_permission_notice_as_marked_writes_it(self) -> None:
+        # The fence and comment rules are transcribed from marked, whose MIT licence requires its notice in every copy.
+        # A rename once rewrote two of its words; the notice is held here to the text of marked's LICENSE.md at
+        # v15.0.0, written out on its own rather than read from the module.
         marked_notice = [
             "Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)",
             "Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)",
@@ -6786,676 +5945,62 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
         self.assertEqual(marked_notice, written)
         self.assertEqual(1, sum(line.startswith("# Copyright (c) 2018+, MarkedJS") for line in source))
 
-    def test_every_import_in_text_holding_an_escaped_symbol_beyond_u_ffff_is_named_as_unknown(self) -> None:
-        # JavaScript counts a character beyond U+FFFF as two, so Claude Code's lexer reads a backslash before one by
-        # halves. The audit names every import in the text that holds such an escape, the line alone and the paragraph
-        # it may be part of, as unknown: the imports before the escape and after it, on its line and on the paragraph's
-        # other lines, but not in another paragraph. A letter beyond U+FFFF is no escape, so it changes nothing.
-        cases = {
-            "@a.md \\\U0001f600 @b.md\n": audit.ClaudeImports([], [], [], ["a.md", "b.md"]),
-            "@a.md\n\\\U0001f600 b\n": audit.ClaudeImports([], [], [], ["a.md"]),
-            "@a.md\n\n\\\U0001f600 b\n": audit.ClaudeImports(["a.md"], []),
-            "\\\U00010000 @a.md\n": audit.ClaudeImports(["a.md"], []),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-
-    @staticmethod
-    def _lexer(text: str, opaque: dict[int, int] | None = None) -> audit._InlineLexer:
-        """A lexer over `text` read as one call reads its source, its columns its indexes, with work enough for any
-        test."""
-        piece = audit._Piece(text, list(range(len(text))), opaque or {})
-        return audit._InlineLexer(piece, frozenset(), audit._Budget(10**9))
-
-    def test_an_inline_link_s_destination_ends_where_marked_s_expression_ends_it(self) -> None:
-        # marked's inline link expression tries an angle-bracketed destination, then the run to whitespace, then that
-        # run up to its last ), then, after whitespace, an empty one, each followed by an optional quoted or
-        # parenthesized title and a ). Each row is the link's end and its destination as written.
-        cases = {
-            "[a](<u v>)": (10, "<u v>"),
-            "[a](u)": (6, "u"),
-            "[a](u))x": (7, "u)"),
-            "[a](u(v))": (9, "u(v)"),
-            "[a](u(v)w)x)": (12, "u(v)w)x"),
-            "[a](u\\))": (8, "u\\)"),
-            '[a](u "t")': (10, "u"),
-            "[a](u 't')": (10, "u"),
-            "[a](u (t))": (10, "u"),
-            "[a]( 'x y')": (11, ""),
-            "[a]()": (5, ""),
-            "[a]( )": (6, ""),
-            "[a](  u  )": (10, "u"),
-            "![i](u)": (7, "u"),
-            "[a](<u\\>)": (9, "<u\\>"),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                head = audit.LINK_HEAD.match(text)
-                assert head is not None
-                self.assertEqual(expected, self._lexer(text)._link_end(head))
-        head = audit.LINK_HEAD.match("[a](u v)")
-        assert head is not None
-        self.assertIsNone(self._lexer("[a](u v)")._link_end(head))
-
-    def test_an_inline_link_ends_at_its_destination_s_first_unbalanced_parenthesis_and_refuses_an_open_angle(
-        self,
-    ) -> None:
-        # marked trims a destination's spaces, ends a link whose destination holds an unbalanced ) there, and reads a
-        # destination that opens with < as no link unless it closes with a > no backslash escapes. A link that ends
-        # nowhere is left to the reference link reading, which, with no labels defined, ends nothing.
-        cases = {
-            "[a](u)": 6,
-            "[a](  u  )": 10,
-            "[a](u))x": 6,
-            "[a](u(v)w)x)": 10,
-            "[a](u\\))": 8,
-            "[a](u(v))": 9,
-            "![i](u))": 7,
-            "[a](<u>)": 8,
-            "[a](<u v>)": 10,
-            "[a](<u\\\\>)": 10,
-            "[a](<u\\>)": None,
-            "[a](<u)": None,
-            "[a](u v)": None,
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, self._lexer(text)._link(0))
-
-    def test_a_destination_s_closing_parenthesis_is_its_first_unbalanced_one_past_escapes(self) -> None:
-        cases = {"u": -1, "": -1, "(u)": -1, "u)": 1, "u(v))": 4, "u\\))": 3, "u(v)w)x)": 5, "\\(u)": 3}
-        for href, expected in cases.items():
-            with self.subTest(href=href):
-                self.assertEqual(expected, audit._closing_parenthesis(href))
-
-    def test_a_hard_line_break_and_an_autolink_are_tokens_of_their_own(self) -> None:
-        # Two spaces or a backslash before a line break that more text follows is a hard break; before the last line
-        # break it is text. An autolink, a URI or an email address between < and >, is one token, the @ it may hold
-        # included; text between < and > that is neither and no tag is no token.
-        cases = {
-            "a  \nb": {1: 4},
-            "a\\\nb": {1: 3},
-            "a  \n": {},
-            "<https://x.y/@c.md>": {0: 19},
-            "<a@b.co>": {0: 8},
-            "<1 b>": {},
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                lexer = self._lexer(text)
-                found = {at: end for at in range(len(text)) if (end := lexer._token(at, "")) is not None}
-                self.assertEqual(expected, found)
-        self.assertEqual(["c.md"], audit.read_claude_imports("a  \n@c.md\n").loaded)
-
-    def test_a_link_s_text_is_read_with_its_escaped_brackets_unescaped_and_its_html_spans_moved_with_it(self) -> None:
-        # The text of a link is lexed as a call of its own over the label with each \[ and \] read as the bracket
-        # alone, as marked unescapes them; each character keeps its column in the line, and an HTML span inside the
-        # label moves to where its characters now sit, while one past the label is left out.
-        text = "x [a\\]b <!-- c --> d](u) <!-- e -->"
-        comment, trailing = text.index("<!-- c"), text.index("<!-- e")
-        lexer = self._lexer(text, {comment: comment + len("<!-- c -->"), trailing: len(text)})
-        head = audit.LINK_HEAD.match(text, 2)
-        assert head is not None
-        piece = lexer._label_piece(head.start(1), head.group(1))
-        self.assertEqual("a]b <!-- c --> d", piece.text)
-        self.assertEqual([3, *range(5, 20)], piece.columns)
-        self.assertEqual({4: 14}, piece.opaque)
-        self.assertEqual(["c.md"], audit.read_claude_imports("[a\\] @c.md](u)\n").loaded)
-
-    def test_a_comment_or_declaration_ends_its_html_token_where_marked_ends_it(self) -> None:
-        # marked's comment ends at <!--> and <!---> as well as at -->, and a declaration such as <!DOCTYPE ...> at its
-        # first >; one that never closes is no token, so its text stays text.
-        cases = {
-            "<!-->x": 5,
-            "<!--->x": 6,
-            "<!-- a -->x": 10,
-            "<!DOCTYPE y>x": 12,
-            "<!DOCTYPE y x": None,
-            "<!-- a x": None,
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, self._lexer(text)._token(0, ""))
-
-    def test_a_search_for_a_comment_s_end_that_found_none_is_not_repeated_for_a_later_comment(self) -> None:
-        # Each <!-- searches for its -->; once a search finds none, a later <!-- reuses that answer, so a line of
-        # unclosed comments is read in time in proportion to its length.
-        lexer = self._lexer("<!-- a <!-- b <!-- c")
-        self.assertIsNone(lexer._tag(0))
-        left = lexer.budget.left
-        self.assertIsNone(lexer._tag(7))
-        self.assertIsNone(lexer._tag(14))
-        self.assertEqual(left, lexer.budget.left)
-
-    def test_a_reference_link_is_a_token_only_to_a_defined_label(self) -> None:
-        # With a label defined, [x] and [text][x] are links whose text is read as a call of its own; an undefined
-        # label, or a ! or [ that starts no reference, is left to be read as text.
-        piece = audit._Piece("! a [y] b [x] c [t][x] d", list(range(24)))
-        lexer = audit._InlineLexer(piece, frozenset({"x"}), audit._Budget(10**9))
-        self.assertEqual({0: None, 4: None, 10: 13, 16: 22}, {at: lexer._reference(at) for at in (0, 4, 10, 16)})
-        self.assertEqual(["x", "t"], [inner.text for inner in lexer.inner])
-        self.assertEqual([11, 17], [inner.columns[0] for inner in lexer.inner])
-
-    def test_emphasis_skips_a_closing_run_whose_length_with_the_opener_s_is_a_multiple_of_three(self) -> None:
-        # CommonMark's rule of three: in *x @c**d*, the ** both opens and closes, and 1 + 2 is a multiple of three, so
-        # it closes nothing, and the emphasis runs to the last *, keeping c**d in the path.
-        lexer = self._lexer("*x @c**d*")
-        self.assertEqual(9, lexer._emphasis(0, ""))
-        self.assertEqual(["x @c**d"], [inner.text for inner in lexer.inner])
-        self.assertEqual(["c**d"], audit.read_claude_imports("*x @c**d*\n").loaded)
-
-    def test_a_code_span_starts_only_at_a_backtick_and_ends_at_the_next_run_as_long(self) -> None:
-        self.assertIsNone(self._lexer("a`b`")._code_span(0))
-        self.assertEqual(3, self._lexer("`b` c")._code_span(0))
-        self.assertEqual(8, self._lexer("``a` b``")._code_span(0))
-        self.assertIsNone(self._lexer("``a`")._code_span(0))
-
-    def _text_tokens(
-        self, text: str, links: frozenset[str] = frozenset(), opaque: dict[int, int] | None = None
-    ) -> list[tuple[int, str]]:
-        """Every text token Claude Code's lexer makes of `text`, as `_inline_imports` lexes it, each as its column and
-        its text, in order of column, with work enough for any test and no more, so a lexer that stops advancing
-        fails."""
-        queue = [audit._Piece(text, list(range(len(text))), dict(opaque or {}))]
-        budget = audit._Budget(10**5)
-        tokens: list[tuple[int, str]] = []
-        while queue:
-            lexer = audit._InlineLexer(queue.pop(), links, budget)
-            lexer.lex()
-            queue.extend(lexer.inner)
-            tokens += [(lexer.piece.columns[start], lexer.text[start:end]) for start, end in lexer.texts]
-        return sorted(tokens)
-
-    def test_an_emphasis_closer_search_skips_a_lone_delimiter_inside_a_run_of_the_other_kind(self) -> None:
-        # marked skips a lone * between two __ runs, and a lone _ between two ** runs, when it searches for the run that
-        # closes an opener, so neither closes it.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("*a __b*c__ d @e.md*", frozenset(), None, [(1, "a "), (5, "b*c"), (10, " d @e.md")]),
-            ("_a **b_c** d @e.md_", frozenset(), None, [(1, "a "), (5, "b_c"), (10, " d @e.md")]),
-            ("*a __b*c__ @e.md* f", frozenset(), None, [(1, "a "), (5, "b*c"), (10, " @e.md"), (17, " f")]),
-            ("x *a __b*c__* @e.md", frozenset(), None, [(0, "x "), (3, "a "), (7, "b*c"), (13, " @e.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_a_defined_reference_s_label_is_masked_from_the_emphasis_search(self) -> None:
-        # A reference to a defined label, in its short, collapsed, or full form, is masked before the emphasis search,
-        # so a * in its label closes nothing outside it; an undefined one is not.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("*a [b*] @c.md*", frozenset({"b*"}), None, [(1, "a "), (4, "b*"), (7, " @c.md")]),
-            ("*a [b*][] @c.md*", frozenset({"b*"}), None, [(1, "a [b"), (6, "][] @c.md*")]),
-            ("*a [t][b*] @c.md*", frozenset({"b*"}), None, [(1, "a "), (4, "t"), (10, " @c.md")]),
-            ("*a [b*] @c.md*", frozenset(), None, [(1, "a [b"), (6, "] @c.md*")]),
-            ("*a [x] [b*] @c.md*", frozenset({"b*"}), None, [(1, "a [x] "), (8, "b*"), (11, " @c.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_an_escaped_punctuation_character_is_masked_and_a_trailing_backslash_is_text(self) -> None:
-        # Each backslash before punctuation masks both characters from the emphasis search, wherever it stands in the
-        # unit, and a backslash at the unit's end, or before another character, is left as text.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("@c.md x\\", frozenset(), None, [(0, "@c.md x\\")]),
-            ("\\* a \\* *b @c.md*", frozenset(), None, [(2, " a "), (7, " "), (9, "b @c.md")]),
-            ("*a @c.md \\**", frozenset(), None, [(1, "a @c.md ")]),
-            ("a\\\\*b @c.md*", frozenset(), None, [(0, "a"), (4, "b @c.md")]),
-            ("*a \\b @c.md*", frozenset(), None, [(1, "a \\b @c.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_each_html_form_marked_reads_is_one_token_and_a_non_ascii_tag_name_is_text(self) -> None:
-        # A processing instruction, a CDATA section, a declaration, a comment, an open or closing tag, and an autolink
-        # are each one token, so an @ right after one starts a text token; a CDATA section in lower case, and a tag name
-        # holding a letter beyond ASCII, are text.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("x <?a?>@c.md", frozenset(), None, [(0, "x "), (7, "@c.md")]),
-            ("x <![CDATA[a]]>@c.md", frozenset(), None, [(0, "x "), (15, "@c.md")]),
-            ("x <![cdata[a]]>@c.md", frozenset(), None, [(0, "x <![cdata[a]]>@c.md")]),
-            ("x <!DOCTYPE a>@c.md", frozenset(), None, [(0, "x "), (14, "@c.md")]),
-            ("x </aé>@c.md", frozenset(), None, [(0, "x </aé>@c.md")]),
-            ("x <aé>@c.md", frozenset(), None, [(0, "x <aé>@c.md")]),
-            ("<A@B.co>@c.md", frozenset(), None, [(8, "@c.md")]),
-            ("<a@b.CO>@c.md", frozenset(), None, [(8, "@c.md")]),
-            ("<b> x </b>@c.md", frozenset(), None, [(3, " x "), (10, "@c.md")]),
-            ("<a@b.co> x <c@d.co>@e.md", frozenset(), None, [(8, " x "), (19, "@e.md")]),
-            ("<!-- a --> x <b>@c.md", frozenset(), None, [(10, " x "), (16, "@c.md")]),
-            ("\\* x \\_y @c.md", frozenset(), None, [(2, " x "), (7, "y @c.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_two_comments_on_a_line_end_each_at_its_own_close(self) -> None:
-        # Each comment ends at the first --> after it, a comment with none is text, and a later search reuses an earlier
-        # one's answer only where it holds.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("<!-- a --> @c.md <!-- b -->", frozenset(), None, [(10, " @c.md ")]),
-            ("x <!-- a --> x <!-- b @c.md", frozenset(), None, [(0, "x "), (12, " x <!-- b @c.md")]),
-            ("x <!-- a --> @c.md <!-- b --> d", frozenset(), None, [(0, "x "), (12, " @c.md "), (29, " d")]),
-            ("x <!--> a -> @c.md", frozenset(), None, [(0, "x "), (7, " a -> @c.md")]),
-            ("x <!---> a @c.md", frozenset(), None, [(0, "x "), (8, " a @c.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_emphasis_pairs_runs_by_the_rule_of_three_and_wraps_its_text_in_the_delimiters_it_takes(self) -> None:
-        # A both-flanking closer is skipped where the opener's length is not a multiple of three but their sum is,
-        # however many such runs stand between, and the emphasis takes one delimiter a side where the shorter run is
-        # odd, two where it is even.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("***x @c***d***", frozenset(), None, [(3, "x @c"), (10, "d***")]),
-            ("*x @c**d**e*", frozenset(), None, [(1, "x @c"), (7, "d"), (10, "e")]),
-            ("**x @c***d*", frozenset(), None, [(2, "x @c"), (9, "d")]),
-            ("**x @c.md**", frozenset(), None, [(2, "x @c.md")]),
-            ("***x @c.md***", frozenset(), None, [(3, "x @c.md")]),
-            ("****x @c.md****", frozenset(), None, [(4, "x @c.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_links_in_one_run_of_text_each_end_at_their_own_parenthesis(self) -> None:
-        # Two inline links with no whitespace between them share where their destinations may stop, and each still ends
-        # at its own ), its destination's first unbalanced one, at any depth of nesting.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("[a](b)[c](d)@e.md", frozenset(), None, [(1, "a"), (7, "c"), (12, "@e.md")]),
-            ("[a](b)x[c](d @e.md", frozenset(), None, [(1, "a"), (6, "x[c](d @e.md")]),
-            ("[a](u((v)))x @c.md", frozenset(), None, [(1, "a"), (11, "x @c.md")]),
-            ("[a](u(v)) [b](w) @c.md", frozenset(), None, [(1, "a"), (9, " "), (11, "b"), (16, " @c.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_a_link_s_or_emphasis_s_text_keeps_the_html_spans_inside_it_at_its_edges(self) -> None:
-        # A comment inside a link's text or an emphasis's text, at its start, at its end, or within it, stays one span
-        # of the text lexed on its own; one before or after it is left out.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("*a <!-- *b --> @c.md*", frozenset(), {3: 14}, [(1, "a "), (14, " @c.md")]),
-            ("*<!-- c -->a @d.md*", frozenset(), {1: 11}, [(11, "a @d.md")]),
-            ("*a @d.md <!-- c -->*", frozenset(), {9: 19}, [(1, "a @d.md ")]),
-            ("[a <!-- c -->](u) @d.md", frozenset(), {3: 13}, [(1, "a "), (17, " @d.md")]),
-            ("[<!-- c --> a](u) @d.md", frozenset(), {1: 11}, [(11, " a"), (17, " @d.md")]),
-            ("<!-- c --> [a @d.md](u)", frozenset(), {0: 10}, [(10, " "), (12, "a @d.md")]),
-            ("[x [y] z @d.md](u)", frozenset(), None, [(1, "x [y] z @d.md")]),
-            ("[a\\[b @d.md](u)", frozenset(), None, [(1, "a[b @d.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_a_comment_cut_at_a_unit_s_edge_is_one_span_of_what_the_unit_holds_of_it(self) -> None:
-        # A comment that starts before the unit, or ends after it, is cut at the unit's edge, and what the unit holds of
-        # it is still one span, whatever its first character.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("[x] -->*a @c.md*", frozenset(), {0: 7}, [(8, "a @c.md")]),
-            ("*x --> *a @c.md*", frozenset(), {0: 6}, [(6, " "), (8, "a @c.md")]),
-            ("*a @c.md* <!-- x", frozenset(), {10: 16}, [(1, "a @c.md"), (9, " ")]),
-            ("x <> *a @c.md*", frozenset(), None, [(0, "x <> "), (6, "a @c.md")]),
-            ("`` *a @c.md*", frozenset(), None, [(0, "`` "), (4, "a @c.md")]),
-            ("a* <!", frozenset(), {3: 5}, [(0, "a* ")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_delimiter_runs_flank_by_the_class_of_each_neighbour(self) -> None:
-        # Whether a run opens or closes reads the class of the character on each side: whitespace, as JavaScript's \s
-        # names it, U+2000 included and U+200B not, punctuation or a symbol, or another character, a character beyond
-        # U+FFFF read as JavaScript reads half of it.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("a\u2000*b @c.md*", frozenset(), None, [(0, "a\u2000"), (3, "b @c.md")]),
-            ("a\u200b*b @c.md*", frozenset(), None, [(0, "a\u200b"), (3, "b @c.md")]),
-            ("X*a @c.md*X", frozenset(), None, [(0, "X"), (2, "a @c.md"), (10, "X")]),
-            ("😀*.a @c.md*", frozenset(), None, [(0, "😀*.a @c.md*")]),
-            ("😀_a @c.md_", frozenset(), None, [(0, "😀"), (2, "a @c.md")]),
-            ("𐀀_a @c.md_", frozenset(), None, [(0, "𐀀"), (2, "a @c.md")]),
-            ("\uffff_a @c.md_", frozenset(), None, [(0, "\uffff"), (2, "a @c.md")]),
-            ("x`y`_z @c.md_", frozenset(), None, [(0, "x"), (5, "z @c.md")]),
-            ("a* @c.md*", frozenset(), None, [(0, "a* @c.md*")]),
-            ("(*a @c.md*)", frozenset(), None, [(0, "("), (2, "a @c.md"), (10, ")")]),
-            ("a*(b @c.md*", frozenset(), None, [(0, "a*(b @c.md*")]),
-            ("!*?* @c.md", frozenset(), None, [(0, "!"), (2, "?"), (4, " @c.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_an_undefined_reference_and_an_escaped_backtick_leave_their_characters_as_text(self) -> None:
-        # An undefined reference's [ or ! is text, the next character lexed as its own, and a backtick run after an
-        # escaped backtick opens a code span only to a later run as long.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("[*a @c.md*]", frozenset(), None, [(0, "["), (2, "a @c.md"), (10, "]")]),
-            ("![*a @c.md*]", frozenset(), None, [(0, "!["), (3, "a @c.md"), (11, "]")]),
-            ("[x] *a @c.md*", frozenset({"y"}), None, [(0, "[x] "), (5, "a @c.md")]),
-            ("\\`` @c.md", frozenset(), None, [(2, "` @c.md")]),
-            ("\\``a`` @c.md", frozenset(), None, [(2, "`a`` @c.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_a_span_read_as_one_html_token_stays_one_and_is_masked_only_where_the_unit_cuts_it(self) -> None:
-        # A comment the caller reads as one HTML token is one token wherever it starts, inside a link's text or an
-        # emphasis's text included, even where it begins with a backslash or a backtick or where the lexer would end it
-        # earlier. Only a comment cut at the unit's edge is masked whole from the emphasis search; a whole one is masked
-        # as marked masks its source, so a delimiter after a > within it still closes emphasis.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("*a <!-- >x* --> @c.md*", frozenset(), {3: 15}, [(1, "a "), (11, " --> @c.md*")]),
-            ("**a @c.md* <!-- x*", frozenset(), {11: 18}, [(0, "*"), (2, "a @c.md"), (10, " ")]),
-            ("\\* @b.md -->", frozenset(), {0: 12}, []),
-            ("` @b.md -->", frozenset(), {0: 11}, []),
-            ("*<!-- >x* --> @c.md*", frozenset(), {1: 14}, [(14, "@c.md")]),
-            ("x y *a <!-- c --> @d.md*", frozenset(), {7: 17}, [(0, "x y "), (5, "a "), (17, " @d.md")]),
-            ("[<!---> a @b.md -->](u) @d.md", frozenset(), {1: 19}, [(23, " @d.md")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_an_html_form_closes_at_its_first_close_after_its_opening(self) -> None:
-        # A comment, a processing instruction, and a CDATA section each close at the first close after their opening, an
-        # empty one included, so text after that close is read.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("x <!----> @c.md -->", frozenset(), None, [(0, "x "), (9, " @c.md -->")]),
-            ("x <??> @c.md ?>", frozenset(), None, [(0, "x "), (6, " @c.md ?>")]),
-            ("x <![CDATA[]]> @c.md ]]>", frozenset(), None, [(0, "x "), (14, " @c.md ]]>")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_a_refused_link_is_text_and_a_link_cut_at_its_parenthesis_drops_the_spaces_before_it(self) -> None:
-        # A link whose angle-bracketed destination is refused is a reference or text, and a link cut at its
-        # destination's first unbalanced ) loses the whitespace that cut leaves at its end.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("[a](<b\\>) @c.md", frozenset({"x"}), None, [(0, "[a](<b"), (8, ") @c.md")]),
-            ('[a](  ) "t")', frozenset(), None, [(1, "a"), (4, '  ) "t")')]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_emphasis_closes_at_the_runs_marked_s_flanking_rules_let_close_with_the_delimiters_each_side_takes(
-        self,
-    ) -> None:
-        # A run closes or opens by the class of the character on each side, an underscore inside a ** pair and a run
-        # between whitespace closing nothing, and the delimiters each side takes follow the shorter run.
-        cases: list[tuple[str, frozenset[str], dict[int, int] | None, list[tuple[int, str]]]] = [
-            ("_a **b_ c** d @e.md_", frozenset(), None, [(1, "a "), (5, "b_ c"), (11, " d @e.md")]),
-            ("*a**b**c @d.md*****", frozenset(), None, [(1, "a"), (4, "b"), (7, "c @d.md****")]),
-            ("**a*b**", frozenset(), None, [(2, "a*b")]),
-            ("*a * @c.md*", frozenset(), None, [(1, "a * @c.md")]),
-            ("*a (*) @c.md*", frozenset(), None, [(1, "a ("), (5, ") @c.md*")]),
-        ]
-        for text, links, opaque, tokens in cases:
-            with self.subTest(text=text, links=links):
-                self.assertEqual(tokens, self._text_tokens(text, links, opaque))
-
-    def test_an_unclosed_html_form_or_a_link_with_no_parenthesis_left_is_text(self) -> None:
-        # A processing instruction or a CDATA section with no close is text, so an import in it loads; one that closes
-        # after the import holds it; and a link whose destination run holds no ) is text.
-        cases = {
-            "x <?a @c.md\n": audit.ClaudeImports(["c.md"], []),
-            "x <![CDATA[a @c.md\n": audit.ClaudeImports(["c.md"], []),
-            "?><?a @c.md ?>\n": audit.ClaudeImports([], []),
-            ") [a](b c @d.md\n": audit.ClaudeImports(["d.md"], []),
-        }
-        for text, imports in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(imports, audit.read_claude_imports(text))
-
-    def test_the_last_parenthesis_search_reuses_an_answer_only_where_it_still_holds(self) -> None:
-        lexer = self._lexer("a)b)c")
+    def test_the_unknown_imports_are_one_limitation_finding_the_relay_names(self) -> None:
+        # The INFO says how to write an import the audit places; a path written with no markup draws the hedged
+        # missing-file WARNING, and one holding markup is not examined.
+        text = "See *@a.md* first.\n\n> @docs/b.md\n"
+        unknown = UNKNOWN_IMPORTS.format("@a.md, @a.md*, @docs/b.md")
         self.assertEqual(
-            [3, -1, 3, 1],
             [
-                lexer._last_parenthesis(0, 5),
-                lexer._last_parenthesis(4, 5),
-                lexer._last_parenthesis(2, 5),
-                lexer._last_parenthesis(0, 3),
+                ("INFO", "limitation", "CLAUDE.md", unknown),
+                (
+                    "WARNING",
+                    "claude-memory",
+                    "CLAUDE.md",
+                    "Import @docs/b.md stands where the audit does not read the Markdown as Claude Code's lexer may, "
+                    "so whether it loads is unknown; if it does, it names no file",
+                ),
             ],
+            claude_code_rows({"CLAUDE.md": text}),
         )
-
-    def test_the_mask_covers_each_span_at_its_length_and_each_escaped_punctuation_character(self) -> None:
-        # marked's mask writes each skipped span as [aa…], a one-character span as a, keeping the source's length, and
-        # each backslash before punctuation, as the last two characters too, as ++.
-        masks = {
-            ("\\*a\\*", frozenset()): "++a++",
-            ("a\\*", frozenset()): "a++",
-            ("a\\", frozenset()): "a\\",
-            ("a\\b\\\\", frozenset()): "a\\b++",
-            ("`x` <b> [c](d) \\_", frozenset()): "[a] [a] [aaaa] ++",
-            ("[x] [y][x] \\*", frozenset({"x"})): "[a] [aaaa] ++",
-        }
-        for (text, links), mask in masks.items():
-            with self.subTest(text=text):
-                self.assertEqual(mask, audit._mask(text, links))
-        covered = {
-            ((1, 2),): "aacdef",
-            ((0, 2),): "[]cdef",
-            ((0, 3), (4, 5)): "[a]daf",
-            (): "abcdef",
-        }
-        for spans, text in covered.items():
-            with self.subTest(spans=spans):
-                self.assertEqual(text, audit._covered("abcdef", list(spans)))
-
-    def test_each_character_s_class_and_each_run_s_kind_are_read_as_marked_reads_them(self) -> None:
-        # JavaScript's \s names U+2000 to U+200A as whitespace and not U+200B; none, past an end, is whitespace. A run
-        # closes after other characters or before whitespace after punctuation, opens before other characters or
-        # before punctuation after whitespace, and may do either between punctuation, or, for *, between other
-        # characters.
-        space, punctuation, other = audit.SPACE_CLASS, audit.PUNCTUATION_CLASS, audit.OTHER_CLASS
+        self.assertTrue(audit.relayed(audit.Finding("INFO", "limitation", "CLAUDE.md", message=unknown)))
         self.assertEqual(
-            [space, other, space, space, space, other, punctuation, space],
-            [audit._class_of(character) for character in ["", "X", " ", "\u2000", "\u200a", "\u200b", ".", "\u00a0"]],
-        )
-        left, right, both = audit.LEFT_RUN, audit.RIGHT_RUN, audit.BOTH_RUN
-        kinds = {
-            "*": [[0, left, left], [right, both, left], [right, right, both]],
-            "_": [[0, left, left], [right, both, left], [right, right, 0]],
-        }
-        for character, table in kinds.items():
-            with self.subTest(character=character):
-                self.assertEqual(
-                    table,
-                    [
-                        [audit._run_kind(before, after, character) for after in (space, punctuation, other)]
-                        for before in (space, punctuation, other)
-                    ],
-                )
-
-    def test_an_unsure_paragraph_s_paths_are_named_in_the_order_written(self) -> None:
-        # Each import of a paragraph the inline lexer cannot read is named with each path it may load as, the path cut
-        # before each markup character in order and then whole, wherever in the paragraph the import stands.
-        cases = {
-            "x\n\n\\\U0001f600 @b.md\n": audit.ClaudeImports([], [], [], ["b.md"]),
-            "\\\U0001f600 c\n@a*b\n": audit.ClaudeImports([], [], [], ["a", "a*b"]),
-            "@a*b\n\\\U0001f600 c\n": audit.ClaudeImports([], [], [], ["a", "a*b"]),
-            "\\\U0001f600 @aXb*c\n": audit.ClaudeImports([], [], [], ["aXb", "aXb*c"]),
-        }
-        for text, expected in cases.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-
-    def test_an_unsure_import_s_paths_are_cut_at_its_first_markup_characters_only(self) -> None:
-        # An import the audit cannot place is named with the path it loads as when it ends before each character that
-        # may end it, but only before the first eight of them, and with its whole path: a path its author fills with
-        # markup would otherwise name a path per character, each as long as the path. An _ between letters or digits
-        # is no cut, since marked's emphasis neither opens nor closes there.
-        line = "\\\U0001f600 @a" + "*" * 8_000 + "\n"
-        expected = ["a" + "*" * stars for stars in range(8)] + ["a" + "*" * 8_000]
-        self.assertEqual(audit.ClaudeImports([], [], [], expected), audit.read_claude_imports(line))
-        self.assertEqual(
-            audit.ClaudeImports(
-                [],
-                [],
-                [],
-                [
-                    "a",
-                    "a*b_c",
-                    "a*b_c[d",
-                    "a*b_c[d]e",
-                    "a*b_c[d]e(f",
-                    "a*b_c[d]e(f)g",
-                    "a*b_c[d]e(f)g<h",
-                    "a*b_c[d]e(f)g<h>i",
-                    "a*b_c[d]e(f)g<h>i!j",
-                ],
-            ),
-            audit.read_claude_imports("\\\U0001f600 @a*b_c[d]e(f)g<h>i!j\n"),
+            [("INFO", "limitation", "CLAUDE.md", unknown)], claude_code_rows({"CLAUDE.md": text, "docs/b.md": "x"})
         )
 
-    def test_an_unsure_import_full_of_markup_is_cut_only_before_its_first_markup_characters(self) -> None:
-        # Each reading of the import tries a path cut before each of its first UNSURE_CUTS markup characters and the
-        # whole of it, however much markup it holds, so four times the markup is no more paths: a count, not a clock.
-        def tried(size: int) -> list[int]:
-            with mock.patch.object(audit, "_import_path", wraps=audit._import_path) as import_path:
-                audit.read_claude_imports("\\\U0001f600 @a" + "*_" * size + "\n")
-            return [len(call.args[0]) for call in import_path.call_args_list]
+    def test_an_empty_claude_md_has_no_imports_and_draws_no_finding(self) -> None:
+        # Its reading once raised IndexError, which stopped the audit.
+        self.assertEqual(audit.ClaudeImports([]), audit.read_claude_imports(""))
+        self.assertEqual([], claude_code_rows({"CLAUDE.md": ""}))
 
-        self.assertEqual([1, 2, 3, 4, 5, 6, 7, 8, 8_001] * 2, tried(4_000))
-        self.assertEqual([1, 2, 3, 4, 5, 6, 7, 8, 32_001] * 2, tried(16_000))
+    def test_an_import_after_a_separator_python_breaks_at_stays_on_its_line(self) -> None:
+        # CommonMark ends a line only at CR, LF, or CRLF, so a span opened before a line separator still holds it.
+        self.assertEqual([], audit.claude_imports("Run `cat\u2028@inside.md` here.\n"))
+        self.assertEqual(["after.md"], audit.claude_imports("Run `cat`\r@after.md\n"))
 
-    def test_a_line_past_its_budget_of_work_has_its_imports_named_as_unknown_never_placed(self) -> None:
-        # The reading stops when it has spent its budget, and names each import of the file as unknown with every path
-        # it may load as. With no work allowed per character, the least allowance that reads the file places the import
-        # as Claude Code does, and one unit less names it as unknown; no allowance names a path it does not place.
-        text = "*a **b @c.md** d*\n"
-
-        def read(allowance: int) -> audit.ClaudeImports:
-            with (
-                mock.patch.object(audit, "WORK_PER_CHARACTER", 0),
-                mock.patch.object(audit, "WORK_ALLOWANCE", allowance),
-            ):
-                return audit.read_claude_imports(text)
-
-        least = next(allowance for allowance in itertools.count() if read(allowance).loaded)
-        self.assertGreater(least, 0)
-        self.assertEqual(audit.ClaudeImports(["c.md"], []), read(least))
-        unsure = audit.ClaudeImports([], [], [], ["c.md", "c.md*", "c.md**"])
-        self.assertEqual(unsure, read(least - 1))
-        self.assertEqual(unsure, read(0))
-        # The budget a file is given leaves ordinary emphasis well inside it.
-        self.assertEqual(audit.ClaudeImports(["c.md"], []), audit.read_claude_imports(text))
-
-    def test_each_text_s_reading_needs_the_work_it_was_measured_at(self) -> None:
-        # The work each step of the lexers counts against the budget, pinned as the least allowance, with no work
-        # allowed per character, that reads each text as an unbounded budget reads it: the block lexer's charges, and
-        # the inline lexer's steps, each text running others: emphasis, links and their parentheses, comments, code
-        # spans, escapes, tags and references, the rule of three, a hard break, and defined labels.
-        least = {
-            "*a **b @c.md** d*\n": 101,
-            "[a](b)[c](d)@e.md [f](g(h)) i\n": 188,
-            "[a](<b>) [c]( d 'e') @f.md\n": 141,
-            "<!-- a --> x <!-- b --> @c.md <!-- d\n": 74,
-            "x <b> `c` \\* [e] ![f] @g.md\n": 113,
-            "_a __b_c__ d @e.md_ *f* **g**\n": 158,
-            "***x @c***d*** *e **f** g*\n": 150,
-            "x  \ny @c.md\n": 46,
-            "[t][b] *a [b*] @c.md*\n\n[b*]: u\n[b]: v\n": 140,
-            "![a](b c @d.md\n": 64,
-            "x <?a <![CDATA[b <!X @c.md\n": 156,
-            "[x][y] a [b @c.md\n": 74,
-            "*a**b @c.md\n": 54,
-            "*a *b *c @d.md\n": 67,
-            "@x [a](b[c](\n": 66,
-            "[x][y] a [*b @c.md*\n": 92,
-        }
-
-        def read(text: str, allowance: int) -> audit.ClaudeImports:
-            with (
-                mock.patch.object(audit, "WORK_PER_CHARACTER", 0),
-                mock.patch.object(audit, "WORK_ALLOWANCE", allowance),
-            ):
-                return audit.read_claude_imports(text)
-
-        for text, allowance in least.items():
-            with self.subTest(text=text):
-                whole = read(text, 10**5)
-                found = bisect_left(range(10**5), True, key=lambda allowance: read(text, allowance) == whole)
-                self.assertEqual(allowance, found)
-        # A text no unit holds, such as one starting with a hard break's spaces, spends the work it was measured at too.
-        spent = {"  \nab*c @d.md": 28, "x   \n": 12, "a  \n b": 12}
-        for text, work in spent.items():
-            with self.subTest(text=text):
-                lexer = self._lexer(text)
-                lexer.lex()
-                self.assertEqual(work, 10**9 - lexer.budget.left)
-
-    def test_a_file_is_given_a_budget_of_work_in_proportion_to_its_length(self) -> None:
-        # A file is given 128 units of work a character and 4,096 more, for its block and inline lexing together, so
-        # a long line of ordinary markup is read whole.
-        text = "*a @c.md*\n"
-        with mock.patch.object(audit, "_Budget", wraps=audit._Budget) as made:
-            audit.read_claude_imports(text)
-        made.assert_called_once_with(128 * len(text) + 4_096)
-        long_line = " ".join(["*a* **b** _c_ [d](e) `f`"] * 80) + " @g.md\n"
-        self.assertEqual(audit.ClaudeImports(["g.md"], []), audit.read_claude_imports(long_line))
-
-    def test_a_path_on_the_line_a_comment_ends_on_is_read_as_claude_code_reads_it(self) -> None:
-        # Claude Code reads the text after a block-level comment's --> as the HTML block's raw text, its markup kept,
-        # a comment block starting after a heading, a thematic break, or a list item's line as on its own, and a
-        # comment within a line as an inline one. The reading before the port named each such path as unknown; each
-        # is placed as Claude Code places it, and from a blockquote on, each import is named as unknown.
-        after_comment = {
-            "* <!-- c --> **Always read @c.md**\n": audit.ClaudeImports(["c.md**"], []),
-            "* <!-- c --> *a @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            "> * <!-- c --> ***a @c.md***\n": audit.ClaudeImports([], [], ["c.md", "c.md*", "c.md**", "c.md***"]),
-            "*\t<!-- c --> *a @c.md* b\n": audit.ClaudeImports(["c.md*"], []),
-            "<!-- c --> **Always read @c.md**\n": audit.ClaudeImports(["c.md**"], []),
-            ">\n <!-- c --> * *a @c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            "# H\n*\t<!-- c --> **read @c.md**\n": audit.ClaudeImports(["c.md**"], []),
-            "- x\n*\t<!-- c --> **read @c.md**\n": audit.ClaudeImports(["c.md**"], []),
-            "* x\n <!-- c --> * **read @c.md**\n": audit.ClaudeImports(["c.md**"], []),
-            "---\n2. <!-- c --> * *a @c.md*\n": audit.ClaudeImports(["c.md*"], []),
-            # A comment within a line, which Claude Code reads as inline.
-            "x <!-- c --> *a @c.md*\n": audit.ClaudeImports(["c.md"], []),
-            "*<!-- n -->@c.md*\n": audit.ClaudeImports(["c.md"], []),
-            # In the block's raw text, the @ after a * starts no import.
-            "<!-- x -->*@c.md*\n": audit.ClaudeImports([], []),
-            # Claude Code keeps the markup after the -->, and after a code span there loads nothing.
-            "<!-- c --> _read @c.md_\n": audit.ClaudeImports(["c.md_"], []),
-            "<!-- c --> [a @c.md](u)\n": audit.ClaudeImports(["c.md](u)"], []),
-            "<!-- c --> <b>a @c.md</b>\n": audit.ClaudeImports(["c.md</b>"], []),
-            "> <!-- c --> `x`@c.md\n": audit.ClaudeImports([], [], ["c.md"], [], ["c.md"]),
-            "- <!-- c --> _read @c.md_\n": audit.ClaudeImports(["c.md_"], []),
-            "# H\n<!-- c --> _read @c.md_\n": audit.ClaudeImports(["c.md_"], []),
-        }
-        for text, expected in after_comment.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-        # A ~ is plain text, so the path runs on through it.
-        self.assertEqual(["c.md~~"], audit.claude_imports("<!-- c --> ~~a @c.md~~\n"))
-
-    def test_a_path_holding_a_star_inside_html_is_named_with_and_without_its_star_run(self) -> None:
-        # Claude Code reads a list item's text raw, the inline HTML in it included, a processing instruction's, a
-        # declaration's, or CDATA's among them, and lexed, so it loads the path as each reading ends it; from a
-        # blockquote on, each import is named as unknown.
-        in_html = {
-            "* <?x?> **Always read @c.md**\n": audit.ClaudeImports(["c.md**", "c.md"], []),
-            "> * <?x?> *a @c.md*\n": audit.ClaudeImports([], [], ["c.md", "c.md*"]),
-            "*\t<![CDATA[x]]> ***a @c.md***\n": audit.ClaudeImports(["c.md***", "c.md"], []),
-            "* <!X> *a @c.md* b\n": audit.ClaudeImports(["c.md*", "c.md"], []),
-        }
-        for text, expected in in_html.items():
-            with self.subTest(text=text):
-                self.assertEqual(expected, audit.read_claude_imports(text))
-
-    def test_a_code_span_keeps_the_text_on_either_side_of_it_apart(self) -> None:
-        # A code span is a token of its own, so an import right after it, or text right after an import, is read as
-        # if a space stood there.
+    def test_an_import_path_runs_to_the_next_space_a_backslash_does_not_escape_as_claude_code_reads_it(self) -> None:
+        # Claude Code reads (?:^|\s)@((?:[^\s\\]|\\ )+), drops what follows a #, turns each "\ " into a space, and loads
+        # a path starting ./, ~/, or / (not / alone), or with an ASCII letter, digit, ".", "_", or "-".
         cases = {
-            "foo`x`@after_span.md\n": ["after_span.md"],
-            "@before_span.md`code`.\n": ["before_span.md"],
-            "Run `cat @inside.md` and @outside.md\n": ["outside.md"],
+            "See @docs/c++.md for the style rules.\n": ["docs/c++.md"],
+            "See @docs/notes(v2).md for notes.\n": ["docs/notes(v2).md"],
+            "- API conventions @Design\\ Docs/api-conventions.md\n": ["Design Docs/api-conventions.md"],
+            "See @docs/guide.md.\n": ["docs/guide.md."],
+            "See @docs/guide.md#setup and @#heading.\n": ["docs/guide.md"],
+            "See @docs\\guide.md\n": [],
+            # An _ after the @ may open emphasis, so @_under is named unknown rather than placed.
+            "@/etc/rules.md @./local.md @~/home.md @.hidden @_under @-dash @9nine\n": [
+                "/etc/rules.md",
+                "./local.md",
+                "~/home.md",
+                ".hidden",
+                "-dash",
+                "9nine",
+            ],
+            '@(v2).md @über.md @+plus @~name @/ @@twice @%pct @"Design Docs/api.md"\n': [],
+            "See @docs/über.md\n": ["docs/über.md"],
+            # JavaScript's \s holds U+FEFF and U+00A0, and not U+001C to U+001F, which Python's does.
+            "See @a.md\ufeffb @c.md\u00a0d @e\x1cf.md\n": ["a.md", "c.md", "e\x1cf.md"],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -7508,18 +6053,19 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
 
     def test_an_import_holding_a_control_character_is_not_examined_and_is_named_escaped(self) -> None:
         # NUL raises ValueError from a stat, and ESC would reach the reader's terminal: neither path is probed, and
-        # every line names it with its characters escaped.
+        # every line names it with its characters escaped, the unknown one's line too.
         text = "See @a\x00b.md and @c\x1b[31m.md and @d\x85e.md\n"
-        self.assertEqual(["a\x00b.md", "c\x1b[31m.md", "d\x85e.md"], audit.claude_imports(text))
+        self.assertEqual(["a\x00b.md", "d\x85e.md"], audit.claude_imports(text))
         rows = claude_code_rows({"CLAUDE.md": text})
         self.assertEqual(
             [
-                "Imports @a\\x00b.md, @c\\x1b[31m.md, @d\\x85e.md; imported files load together with this file, "
-                "so they organize it without reducing its context cost",
+                UNKNOWN_IMPORTS.format("@c\\x1b, @c\\x1b[31m.md"),
+                "Imports @a\\x00b.md, @d\\x85e.md; imported files load together with this file, so they organize it "
+                "without reducing its context cost",
                 *(
                     f"Import @{name} names a path holding a control character or a line separator, so it was not "
                     "examined and whether it loads is unknown"
-                    for name in ("a\\x00b.md", "c\\x1b[31m.md", "d\\x85e.md")
+                    for name in ("a\\x00b.md", "d\\x85e.md")
                 ),
             ],
             [row[3] for row in rows],
@@ -7580,190 +6126,210 @@ LINE_ENDS = ("\n", "\r\n", "\r")
 # each form, a form beside another line naming its path, and each change that breaks one of its conditions.
 FORM_ROWS: list[tuple[str, list[str], audit.ClaudeImports]] = [
     # The rows of the issues the gates were added for.
-    ("- item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("\n- a\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ('# Title\n<img src="logo.png">\n@AGENTS.md\n', [], audit.ClaudeImports([], ["AGENTS.md"])),
-    ("---\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("# Heading\n<span>\n@missed.md\n", [], audit.ClaudeImports([], ["missed.md"])),
-    ("- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
-    ("-\n-\t\nRun `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
+    ("- item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("\n- a\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ('# Title\n<img src="logo.png">\n@AGENTS.md\n', [], audit.ClaudeImports([], ["AGENTS.md"], ["AGENTS.md"])),
+    ("---\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# Heading\n<span>\n@missed.md\n", [], audit.ClaudeImports([], ["missed.md"], ["missed.md"])),
+    ("- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("-\n-\t\nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
     # A form beside another line that names the same path.
     (
         "- \nRun `cat @x.md now`\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
         ["x.md"],
-        audit.ClaudeImports(["x.md"], []),
+        audit.ClaudeImports([], ["x.md"], ["x.md"]),
     ),
     (
         "- item\nUse `cat @x.md now` here\n===\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
         ["x.md"],
-        audit.ClaudeImports(["x.md"], []),
+        audit.ClaudeImports([], ["x.md"], ["x.md"]),
     ),
     (
         "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- \nRun `cat @x.md now`\n",
         ["x.md"],
-        audit.ClaudeImports(["x.md"], []),
+        audit.ClaudeImports([], ["x.md"], ["x.md"]),
     ),
     (
         "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n- item\nUse `cat @x.md now` here\n===\n",
         ["x.md"],
-        audit.ClaudeImports(["x.md"], []),
+        audit.ClaudeImports([], ["x.md"], ["x.md"]),
     ),
     (
         '# Title\n<img src="logo.png">\n@x.md\n\nText\n    <div>\n@x.md\n',
         ["x.md"],
-        audit.ClaudeImports(["x.md"], ["x.md"]),
+        audit.ClaudeImports([], ["x.md"], ["x.md"]),
     ),
     (
         'Text\n    <div>\n@x.md\n\n# Title\n<img src="logo.png">\n@x.md\n',
         ["x.md"],
-        audit.ClaudeImports(["x.md"], ["x.md"]),
+        audit.ClaudeImports([], ["x.md"], ["x.md"]),
     ),
-    ("# T\n<span>\n@x.md\n\n<b>\n<!--\n\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], ["x.md"])),
+    ("# T\n<span>\n@x.md\n\n<b>\n<!--\n\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     (
         "# T\n<span>\n@x.md\n\n# T\n  <!-- c -->\n2. Run `cat @x.md now`\n",
         ["x.md"],
-        audit.ClaudeImports(["x.md"], ["x.md"]),
+        audit.ClaudeImports([], ["x.md"], ["x.md"]),
     ),
     (
         "# T\n  <!-- c -->\n2. Run `cat @x.md now`\n\n# T\n<span>\n@x.md\n",
         ["x.md"],
-        audit.ClaudeImports(["x.md"], ["x.md"]),
+        audit.ClaudeImports([], ["x.md"], ["x.md"]),
     ),
     (
         '---\n# H #\n<b a="x > y">\nsee @n1.md\n \n # H\n<b  >\n<!--\n\n- @n8.md\nsee @n1.md\n',
         ["n8.md", "n1.md"],
-        audit.ClaudeImports(["n8.md", "n1.md"], ["n1.md"]),
+        audit.ClaudeImports([], ["n1.md", "n8.md"], ["n1.md", "n8.md"]),
     ),
-    ("- \nRun `cat @x.md now`\n\nSee @*x.md*\n", [], audit.ClaudeImports([], [])),
-    ("- \nRun `cat @x.md now`\n\nSee @x\\_y.md\n", ["x"], audit.ClaudeImports(["x"], [])),
-    ("- \nRun `cat @x.md now`\nand `cat @x.md now`\n", [], audit.ClaudeImports([], [])),
-    ("# T\n<span>\n@x.md\n@x.md\n", [], audit.ClaudeImports([], ["x.md", "x.md"])),
-    ("- \nRun `cat @x.md now`\nsee @y.md\n", ["y.md"], audit.ClaudeImports(["y.md"], [])),
-    ("- \nRun `cat @x.md now`\n\nSee @x.md.bak\n", ["x.md.bak"], audit.ClaudeImports(["x.md.bak"], [])),
+    ("- \nRun `cat @x.md now`\n\nSee @*x.md*\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("- \nRun `cat @x.md now`\n\nSee @x\\_y.md\n", ["x"], audit.ClaudeImports([], ["x.md", "x", "x_y.md"], ["x.md"])),
+    ("- \nRun `cat @x.md now`\nand `cat @x.md now`\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<span>\n@x.md\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("- \nRun `cat @x.md now`\nsee @y.md\n", ["y.md"], audit.ClaudeImports([], ["x.md", "y.md"], ["x.md", "y.md"])),
+    ("- \nRun `cat @x.md now`\n\nSee @x.md.bak\n", ["x.md.bak"], audit.ClaudeImports(["x.md.bak"], ["x.md"], ["x.md"])),
     # A list item's lazy line under a setext underline, after each marker.
-    ("* item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("+ item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("1. item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("2) item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("999999999. item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- `cat @a.md` item\nsee @b.md\n= \n", ["b.md"], audit.ClaudeImports(["b.md"], [])),
+    ("* item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("+ item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("1. item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("2) item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("999999999. item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- `cat @a.md` item\nsee @b.md\n= \n", ["b.md"], audit.ClaudeImports([], ["a.md", "a.md`", "b.md"], ["b.md"])),
     # A lone tag after each kind of heading or break.
-    ("# T\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("# T\n<br/>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("# T\n</span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("# T\n<x_y a=1>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ('# T\n<img src="logo.png">\n@x.md\n', [], audit.ClaudeImports([], ["x.md"])),
-    ('# T\n<img src="logo.png" alt="Logo">\n@x.md\n', [], audit.ClaudeImports([], ["x.md"])),
-    ("# T\n<a href='x' title=y data-x>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ('# T\n<SPAN CLASS="a" />\n@x.md\n', [], audit.ClaudeImports([], ["x.md"])),
-    ("## T\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("***\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("___\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("Title\n===\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ('Title\n---\n<img src="logo.png">\n@AGENTS.md\n', [], audit.ClaudeImports([], ["AGENTS.md"])),
-    ("Text\n\n***\n<span>\nsee @x.md\nand @y.md\n\n@z.md\n", ["z.md"], audit.ClaudeImports(["z.md"], ["x.md", "y.md"])),
-    ("# T\n<span>\n>@x.md\n", [], audit.ClaudeImports([], [])),
+    ("# T\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<br/>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n</span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<x_y a=1>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ('# T\n<img src="logo.png">\n@x.md\n', [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ('# T\n<img src="logo.png" alt="Logo">\n@x.md\n', [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<a href='x' title=y data-x>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ('# T\n<SPAN CLASS="a" />\n@x.md\n', [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("## T\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("___\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ('Title\n---\n<img src="logo.png">\n@AGENTS.md\n', [], audit.ClaudeImports([], ["AGENTS.md"], ["AGENTS.md"])),
+    (
+        "Text\n\n***\n<span>\nsee @x.md\nand @y.md\n\n@z.md\n",
+        ["z.md"],
+        audit.ClaudeImports([], ["x.md", "y.md", "z.md"], ["x.md", "y.md", "z.md"]),
+    ),
+    ("# T\n<span>\n>@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     # The lines after a run of empty items.
-    ("1.\n2)\t\n+\nRun `cat @x.md` now\nthen @y.md\n", ["y.md"], audit.ClaudeImports(["y.md"], [])),
+    (
+        "1.\n2)\t\n+\nRun `cat @x.md` now\nthen @y.md\n",
+        ["y.md"],
+        audit.ClaudeImports([], ["x.md", "x.md`", "y.md"], ["y.md"]),
+    ),
     # An item that breaks one condition of the setext form.
-    ("Text\n- item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("  - item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat\t@x.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- `cat @x.md` item\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` here\n===\t\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` here\n---\n", ["x.md`"], audit.ClaudeImports(["x.md`"], [])),
-    ("- item\nUse `cat @x.md` # here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` ~ here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` * here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` = here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` < here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` > here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` | here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` -- here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` __ here\n===\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md`  here\n===\n", [], audit.ClaudeImports([], [])),
+    ("Text\n- item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("  - item\nUse `cat @x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat\t@x.md` here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- `cat @x.md` item\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` here\n===\t\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` here\n---\n", ["x.md`"], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` # here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` ~ here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` * here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` = here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` < here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` > here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` | here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` -- here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md` __ here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- item\nUse `cat @x.md`  here\n===\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
     # A line after an empty item that breaks one condition of the form.
-    ("- a\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
-    (" - \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
-    ("- \n7 runs `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
-    ("- \nRun\t`cat @x.md` now\n", [], audit.ClaudeImports([], [])),
-    ("Text\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
+    ("- a\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    (" - \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \n7 runs `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun\t`cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("Text\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
     # A lone tag that breaks one condition of the form.
-    ("Text\n***\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("Text\n<span>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("  # T\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("Two\nlines\n===\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("Title #\n===\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("# T\n<span>\n<!-- c -->\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("# T\n<span>\n@x.md\tsee\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("# T\n<span>\n@x.md\n\t\n@y.md\n", ["y.md"], audit.ClaudeImports(["y.md"], ["x.md"])),
-    ("# T\n<span>\n```\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("<!-- c -->\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("Text\n***\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Text\n<span>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("  # T\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Two\nlines\n===\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title #\n===\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<span>\n<!-- c -->\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<span>\n@x.md\tsee\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<span>\n@x.md\n\t\n@y.md\n", ["y.md"], audit.ClaudeImports([], ["x.md", "y.md"], ["x.md", "y.md"])),
+    ("# T\n<span>\n```\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("<!-- c -->\n<span>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     # A tag Claude Code's lexer does not read as one.
-    ('# T\n<img src="a"alt="b">\n@x.md\n', ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ('# T\n<img src="a"alt="b">\n>@x.md\n', ["x.md"], audit.ClaudeImports([], [], ["x.md"], [], ["x.md"])),
-    ('# T\n<a href="x" / >\n@x.md\n', ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ('# T\n<a href="x" / >\n>@x.md\n', ["x.md"], audit.ClaudeImports([], [], ["x.md"], [], ["x.md"])),
-    ("# T\n<img alt='it's'>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n<img alt='it's'>\n>@x.md\n", ["x.md"], audit.ClaudeImports([], [], ["x.md"], [], ["x.md"])),
-    ("# T\n<span =x>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n<span =x>\n>@x.md\n", ["x.md"], audit.ClaudeImports([], [], ["x.md"], [], ["x.md"])),
-    ("# T\n<span @x.md>\n@y.md\n", ["x.md>", "y.md"], audit.ClaudeImports(["x.md>", "y.md"], [])),
+    ('# T\n<img src="a"alt="b">\n@x.md\n', ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ('# T\n<img src="a"alt="b">\n>@x.md\n', ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ('# T\n<a href="x" / >\n@x.md\n', ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ('# T\n<a href="x" / >\n>@x.md\n', ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<img alt='it's'>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<img alt='it's'>\n>@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<span =x>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<span =x>\n>@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<span @x.md>\n@y.md\n", ["x.md>", "y.md"], audit.ClaudeImports([], ["x.md", "x.md>", "y.md"], ["y.md"])),
     # A raw text element's name after a heading.
-    ("# T\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n</style>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n</textarea>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n</PRE>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n</prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n<prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n<scripts>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("***\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("***\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("***\n</style>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("***\n</textarea>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("***\n</PRE>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("***\n</prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("***\n<prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("***\n<scripts>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n===\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n===\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n===\n</style>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n===\n</textarea>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n===\n</PRE>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n===\n</prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n===\n<prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n===\n<scripts>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n---\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n---\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n---\n</style>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n---\n</textarea>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n---\n</PRE>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n---\n</prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n---\n<prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("Title\n---\n<scripts>\n@x.md\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("# T\n<pre>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
-    ("# T\n<style>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"])),
+    ("# T\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n</style>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n</textarea>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n</PRE>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n</prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<scripts>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n</style>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n</textarea>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n</PRE>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n</prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n<prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("***\n<scripts>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n</style>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n</textarea>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n</PRE>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n</prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n<prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n===\n<scripts>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n---\n</pre>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n---\n</script>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n---\n</style>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n---\n</textarea>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n---\n</PRE>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n---\n</prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n---\n<prefix>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("Title\n---\n<scripts>\n@x.md\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<pre>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("# T\n<style>\n@x.md\n", [], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     # A form in code, HTML, or a comment.
-    ("```\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
-    ("<pre>\n- item\nUse `cat @x.md` here\n===\n</pre>\n", [], audit.ClaudeImports([], ["x.md`"])),
-    ("<!--\n# T\n<span>\n@x.md\n-->\n", [], audit.ClaudeImports([], [])),
-    ("<!-- c -->\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
+    ("```\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([])),
+    ("<pre>\n- item\nUse `cat @x.md` here\n===\n</pre>\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("<!--\n# T\n<span>\n@x.md\n-->\n", [], audit.ClaudeImports([])),
+    ("<!-- c -->\n- \nRun `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
     # Adjoining forms.
-    ("- \nRun `cat @x.md` now\n\n- item\nUse `cat @y.md` here\n===\n", [], audit.ClaudeImports([], [])),
-    ("# T\n<span>\n@x.md\n\n- \nRun `cat @y.md` now\n", [], audit.ClaudeImports([], ["x.md"])),
+    (
+        "- \nRun `cat @x.md` now\n\n- item\nUse `cat @y.md` here\n===\n",
+        [],
+        audit.ClaudeImports([], ["x.md", "x.md`", "y.md", "y.md`"]),
+    ),
+    (
+        "# T\n<span>\n@x.md\n\n- \nRun `cat @y.md` now\n",
+        [],
+        audit.ClaudeImports([], ["x.md", "y.md", "y.md`"], ["x.md"]),
+    ),
     # A path read raw from a list item's code span, beside markup that may pair it otherwise.
-    ("- \nRun @x.md now\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("- \nRun `cat` @x.md now\n", ["x.md"], audit.ClaudeImports(["x.md"], [])),
-    ("- \nRun `cat @x.md` now\nsee [c\n", [], audit.ClaudeImports([], [])),
-    ("- \nRun `cat @x.md` now \\ ok\n", [], audit.ClaudeImports([], [])),
-    ("- \nRun `cat @x.md` now <b\n", [], audit.ClaudeImports([], [])),
-    ("- \nRun `cat @x.md` now [b\n", [], audit.ClaudeImports([], [])),
-    ("- \nRun `a` and `cat @x.md` now\n", [], audit.ClaudeImports([], [])),
-    ("- \nRun ``cat @x.md`` now\n", [], audit.ClaudeImports([], [])),
-    ("- \nRun `cat @x.md` now\nsee `b` [c\n", [], audit.ClaudeImports([], [])),
-    ("- item\nUse `cat @x.md` here\n===\n\n- \nRun `a` and `b` @y.md\n", ["y.md"], audit.ClaudeImports(["y.md"], [])),
-    ("- \nRun `cat\nnow @x.md` here\n", [], audit.ClaudeImports([], [])),
+    ("- \nRun @x.md now\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("- \nRun `cat` @x.md now\n", ["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+    ("- \nRun `cat @x.md` now\nsee [c\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun `cat @x.md` now \\ ok\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun `cat @x.md` now <b\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun `cat @x.md` now [b\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun `a` and `cat @x.md` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    ("- \nRun ``cat @x.md`` now\n", [], audit.ClaudeImports([], ["x.md", "x.md`", "x.md``"])),
+    ("- \nRun `cat @x.md` now\nsee `b` [c\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
+    (
+        "- item\nUse `cat @x.md` here\n===\n\n- \nRun `a` and `b` @y.md\n",
+        ["y.md"],
+        audit.ClaudeImports([], ["x.md", "x.md`", "y.md"], ["y.md"]),
+    ),
+    ("- \nRun `cat\nnow @x.md` here\n", [], audit.ClaudeImports([], ["x.md", "x.md`"])),
 ]
 
 # The forms front matter decides, each with what Claude Code loads and the reading, with line feeds or carriage returns
@@ -7774,38 +6340,38 @@ FRONT_MATTER_FORM_ROWS: list[
 ] = [
     (
         "---\n- item\nUse `cat --- @x.md` here\n===\n",
-        (["x.md`"], audit.ClaudeImports(["x.md`"], [])),
-        ([], audit.ClaudeImports([], [])),
+        (["x.md`"], audit.ClaudeImports([], ["x.md", "x.md`"])),
+        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
     ),
     (
         "---\n\n- \nRun `cat --- @x.md` now\n",
-        (["x.md`"], audit.ClaudeImports(["x.md`"], [])),
-        ([], audit.ClaudeImports([], [])),
+        (["x.md`"], audit.ClaudeImports(["x.md`"])),
+        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
     ),
     (
         "---\n\n-\t\nRun `git log --- @x.md` now\n",
-        (["x.md`"], audit.ClaudeImports(["x.md`"], [])),
-        ([], audit.ClaudeImports([], [])),
+        (["x.md`"], audit.ClaudeImports(["x.md`"])),
+        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
     ),
     (
         '---\n\n# T\n<img src="logo.png">\n---\n>@x.md\n',
-        (["x.md"], audit.ClaudeImports([], [], ["x.md"], [], ["x.md"])),
-        ([], audit.ClaudeImports([], [])),
+        (["x.md"], audit.ClaudeImports([], ["x.md"], ["x.md"])),
+        ([], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ),
     (
         "---\n\n***\n<span>\n---\n@x.md\n",
-        (["x.md"], audit.ClaudeImports(["x.md"], [])),
-        ([], audit.ClaudeImports([], ["x.md"])),
+        (["x.md"], audit.ClaudeImports(["x.md"])),
+        ([], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ),
     (
         "---\n<span>\n---\n@x.md\n",
-        (["x.md"], audit.ClaudeImports(["x.md"], [])),
-        ([], audit.ClaudeImports([], ["x.md"])),
+        (["x.md"], audit.ClaudeImports(["x.md"])),
+        ([], audit.ClaudeImports([], ["x.md"], ["x.md"])),
     ),
     (
         "\ufeff---\nk: v\n---\n\n- \nRun `cat @x.md` now\n",
-        ([], audit.ClaudeImports([], [])),
-        ([], audit.ClaudeImports([], [])),
+        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
+        ([], audit.ClaudeImports([], ["x.md", "x.md`"])),
     ),
 ]
 
@@ -7814,12 +6380,13 @@ def assert_matches_loads(case: unittest.TestCase, loads: list[str], reading: aud
     """Every path the reading names as loading, as often, Claude Code loads, and every path it loads is named as
     loading or as unknown."""
     case.assertFalse(Counter(reading.loaded) - Counter(loads))
-    case.assertLessEqual(set(loads), {*reading.loaded, *reading.in_unsure_code, *reading.in_unsure_markup})
+    case.assertLessEqual(set(loads), {*reading.loaded, *reading.unknown})
 
 
 class ClaudeImportFormTests(unittest.TestCase):
-    """The forms in which the readings before the port read a CLAUDE.md otherwise than Claude Code's lexer, each read as
-    Claude Code loads it, in each line-end form."""
+    """The forms in which the readings before the port read a CLAUDE.md otherwise than Claude Code's lexer, each read
+    with no path placed that Claude Code does not load and every path it loads placed or named unknown, in each
+    line-end form."""
 
     def test_each_form_is_read_as_claude_code_loads_it(self) -> None:
         for text, loads, expected in FORM_ROWS:
@@ -10520,10 +9087,8 @@ def test_a_frontmatter_delimiter_is_judged_as_yaml_judges_a_document_marker(
     assert values == ({} if expected else {"name": "demo", "description": "Demo."})
 
 
-# INLINE_BREAK and the frontmatter entry pattern as they were written before each read a run of whitespace once, the
-# oracle each new spelling is held to: the break's lookahead read the run of JavaScript's spaces after each break again,
-# and the entry's lazy value, tried one character longer at a time, read the rest of a run inside it again at each step.
-QUADRATIC_INLINE_BREAK = re.compile(rf"(?: {{2,}}|\\)\n(?![{JS_SPACE}]*\Z)")
+# The frontmatter entry pattern as it was written before it read a run of whitespace once, the oracle its new spelling
+# is held to: its lazy value, tried one character longer at a time, read the rest of a run inside it again at each step.
 QUADRATIC_FRONTMATTER_ENTRY = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*?)[ \t]*$")
 
 
@@ -10532,41 +9097,6 @@ def _texts(prefixes: tuple[str, ...], alphabet: str, longest: int) -> Iterator[s
     for prefix in prefixes:
         for size in range(longest + 1):
             yield from (prefix + "".join(rest) for rest in itertools.product(alphabet, repeat=size))
-
-
-def test_a_break_is_read_where_marked_s_br_rule_with_its_lookahead_reads_one() -> None:
-    # U+FEFF is a space to JavaScript and not to Python, and U+001C to Python and not to JavaScript, so the alphabet
-    # tells a text's end read as JavaScript reads it from one read as Python's whitespace.
-    for text in _texts(("", "a"), " \\\n\v\u00a0\ufeff\x1ca", 6):
-        lexer = audit._InlineLexer(audit._Piece(text, list(range(len(text)))), frozenset(), audit._Budget(10**6))
-        for position in range(len(text)):
-            old = QUADRATIC_INLINE_BREAK.match(text, position)
-            assert lexer._break(position) == (old.end() if old else None), (text, position)
-
-
-class _CountingSpaces:
-    """A compiled pattern whose `match` also counts the spaces from where each call starts to the end of their run."""
-
-    def __init__(self, pattern: re.Pattern[str]) -> None:
-        self.pattern = pattern
-        self.spaces = 0
-
-    def match(self, text: str, position: int = 0) -> re.Match[str] | None:
-        rest = text[position:]
-        self.spaces += len(rest) - len(rest.lstrip(" "))
-        return self.pattern.match(text, position)
-
-
-def test_a_run_of_spaces_before_a_refused_break_is_read_once() -> None:
-    # Only JavaScript's spaces follow the line feed, so the break that starts the run is refused and the rest of the run
-    # is text: the break's and the text's patterns read the run a bounded number of times between them, never again
-    # from each of its spaces, so what they read stays within twice the run at each size.
-    for size in (1000, 4000):
-        breaks, stops = _CountingSpaces(audit.INLINE_BREAK), _CountingSpaces(audit.SPACES_BEFORE_BREAK)
-        with mock.patch.object(audit, "INLINE_BREAK", breaks), mock.patch.object(audit, "SPACES_BEFORE_BREAK", stops):
-            imports = audit.read_claude_imports("a @x.md" + " " * size + "\n\u00a0\n")
-        assert imports.loaded == ["x.md"]
-        assert breaks.spaces + stops.spaces <= 2 * size + 16, (size, breaks.spaces, stops.spaces)
 
 
 def test_a_frontmatter_entry_is_matched_as_the_lazy_pattern_matched_it() -> None:

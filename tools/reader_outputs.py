@@ -320,13 +320,7 @@ def claude_imports_grid() -> dict[str, str]:
 
 def claude_imports_lines(imports: audit_ai_config.ClaudeImports) -> list[str]:
     """Each list of a reading that names a path, as `<list>: <paths>`."""
-    lists = {
-        "loaded": imports.loaded,
-        "in_html": imports.in_html,
-        "in_unsure_code": imports.in_unsure_code,
-        "in_unsure_markup": imports.in_unsure_markup,
-        "unsure_checked": imports.unsure_checked,
-    }
+    lists = {"loaded": imports.loaded, "unknown": imports.unknown, "unknown_checked": imports.unknown_checked}
     return [f"{name}: {as_json(paths)}" for name, paths in lists.items() if paths]
 
 
@@ -344,7 +338,6 @@ RECORDED: tuple[Recorded, ...] = (
         claude_imports_output,
         (
             f"{AUDIT_AI_CONFIG_SCRIPTS}audit_ai_config.py",
-            f"{AUDIT_AI_CONFIG_SCRIPTS}marked_block.py",
             f"{SKILL_CORE_SCRIPTS}hidden_comments.py",
             f"{SKILL_CORE_SCRIPTS}markdown_sections.py",
         ),
