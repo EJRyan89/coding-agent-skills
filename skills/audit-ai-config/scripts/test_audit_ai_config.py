@@ -5315,8 +5315,11 @@ SETTINGS = ".claude/settings.json"
 UNKNOWN_IMPORTS = (
     "Holds {} where the audit does not read the Markdown as Claude Code's lexer may, so whether each loads is unknown, "
     "and one holding markup was not examined for a missing file; to import a file surely, write the import at a line's "
-    "start or after a space in a paragraph, heading, or list item at the line's start, with no `, >, ), or ] after it "
-    "in that paragraph, and above the file's first blockquote, HTML, indented fence, or link reference definition"
+    "start or after a space in a paragraph, heading, or list item at the line's start with one space after its "
+    "marker; with no *, _, [, ], (, ), <, >, !, `, or backslash in its path where that paragraph holds markup, and no "
+    "`, >, ), or ] after it there; with no underline or break line directly beneath it and a blank line before each "
+    "comment above it; and above the file's first blockquote, HTML, indented fence, or link reference definition; "
+    "known-limitations.md names each form the audit reads"
 )
 
 
@@ -5804,6 +5807,13 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "@x.md\n<!-- c -->\n": ["x.md"],
             "    @indented.md\n": ["indented.md"],
             "\u00a0@x.md\n": ["x.md"],
+            # Each breaks a condition the INFO names: markup in the path of a paragraph holding markup, more than
+            # one space after a marker, an underline beneath, and a comment with no blank line before it.
+            "See **x** and @docs/notes(v2).md\n": ["docs/notes", "docs/notes(v2", "docs/notes(v2).md"],
+            "Read **this**: @_shared/rules.md\n": ["_shared/rules.md"],
+            "-  @x.md\n": ["x.md"],
+            "@x.md\n---\n": ["x.md"],
+            "# Project\n<!-- note -->\n\n@docs/a.md\n": ["docs/a.md"],
             "See\u2028@x.md\n": ["x.md"],
         }
         for text, paths in cases.items():
@@ -5903,18 +5913,32 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
 
     def test_what_a_run_of_unknown_imports_names_grows_with_the_run_never_with_its_square(self) -> None:
         # Each of a run's first UNSURE_CUTS @s names its path to the run's end, and each later one only to the next @,
-        # so the characters named stay within a multiple of the run's length, where one path per @ to the run's end
-        # would name the square of it.
-        for count in (1000, 4000):
-            with self.subTest(count=count):
-                text = "> quote\n\n" + "@-" * count + "\n"
-                named = audit.read_claude_imports(text).unknown
-                self.assertEqual(audit.UNSURE_CUTS + 1, len(named))
-                self.assertIn("-", named)
-                self.assertLessEqual(sum(map(len, named)), (audit.UNSURE_CUTS + 1) * len(text))
+        # each cut at no more than UNSURE_CUTS + 1 points and whole, in each of four readings: as written, with tabs as
+        # spaces, and both without closed comments. So the characters named stay within that multiple of the text's
+        # length, and a text four times as long names no more than four times as much, where one path per @ to the
+        # run's end would name the square of it. A path cut late, after a long stretch, is the costliest shape.
+        bound = 4 * (audit.UNSURE_CUTS + 1) * (audit.UNSURE_CUTS + 2)
+        shapes: dict[str, Callable[[int], str]] = {
+            "@ run": lambda count: "@-" * count,
+            "late cuts": lambda count: "@-" * 8 + "a" * count + "*" * 9,
+            "late cuts after a comment": lambda count: "@-" * 8 + "<!---->" + "a" * count + "*" * 9,
+            "late cuts after tabs": lambda count: "@-\t" * 8 + "<!---->" + "a" * count + "\t*" * 9,
+        }
+        for name, shape in shapes.items():
+            with self.subTest(shape=name):
+                sizes = []
+                for count in (1000, 4000):
+                    text = "> quote\n\n" + shape(count) + "\n"
+                    named = sum(map(len, audit.read_claude_imports(text).unknown))
+                    self.assertLessEqual(named, bound * len(text))
+                    sizes.append(named)
+                self.assertLessEqual(sizes[1], 4 * sizes[0] + bound * 64)
+        paths = audit.read_claude_imports("> quote\n\n" + "@-" * 1000 + "\n").unknown
+        self.assertEqual(audit.UNSURE_CUTS + 1, len(paths))
+        self.assertIn("-", paths)
 
     def test_the_transcribed_rules_keep_marked_s_copyright_and_permission_notice_as_marked_writes_it(self) -> None:
-        # The fence and comment rules are transcribed from marked, whose MIT licence requires its notice in every copy.
+        # The import reader's rules are transcribed from marked, whose MIT licence requires its notice in every copy.
         # A rename once rewrote two of its words; the notice is held here to the text of marked's LICENSE.md at
         # v15.0.0, written out on its own rather than read from the module.
         marked_notice = [

@@ -135,19 +135,20 @@ A `HANDSHAKE_FAILED <name> source=<files> <reason>` line is reported as that ser
 
 ## CLAUDE.md imports outside the forms the audit reads are named as unknown
 
-Claude Code reads a `CLAUDE.md` file's imports through a lexer derived from marked, whose rules the audit's fence and
-comment rules are transcribed from, with marked's licence notice above them. The audit places an import only where
-every reading of those rules agrees on what Claude Code loads: in a paragraph, an ATX heading, or a list item at the
-line's start with one space after its marker and its wrapped lines indented to its text, read from a blank line, a
-fenced code block, or a comment block on. Where the text around the import holds markup that may open an inline
-construct, such as `*`, `[`, `<`, a backslash, or an `_` at a word's edge, the import is placed only when its path
-holds none of it and no `` ` ``, `>`, `)`, or `]` stands after it in the same paragraph, heading, or item.
+Claude Code reads a `CLAUDE.md` file's imports through a lexer derived from marked, whose rules the audit's line,
+heading, break, underline, list-marker, fence, and comment rules are transcribed from, with marked's licence notice
+above them. The audit places an import only where every reading of those rules agrees on what Claude Code loads: in
+a paragraph, an ATX heading, or a list item at the line's start with one space after its marker and its wrapped
+lines indented to its text, read from a blank line, a fenced code block, or a comment block on. Where the text
+around the import holds markup that may open an inline construct, such as `*`, `[`, `<`, a backslash, or an `_` at a
+word's edge, the import is placed only when its path holds none of it and no `` ` ``, `>`, `)`, or `]` stands after
+it in the same paragraph, heading, or item.
 
 Every other import is named in one `INFO`, never as loaded, with each path it may load as:
 
-- from a chunk of lines that may open a construct reaching past a blank line, a blockquote, HTML, a link reference
-  definition, a fence indented or after a list marker or on the file's last line, or a comment that does not close,
-  to the end of the file;
+- from a chunk of lines that may open a construct reaching past a blank line, a blockquote, HTML (a comment directly
+  under other text included), a link reference definition, a fence indented or after a list marker or on the file's
+  last line, or a comment that does not close, to the end of the file;
 - in a chunk holding any other line the audit does not read surely, such as a nested list item, a setext underline,
   or a line indented four spaces;
 - in a list item, a path only Claude Code's raw reading of the item gives, such as one in a code span, since Claude

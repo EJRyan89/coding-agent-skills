@@ -3566,19 +3566,6 @@ UNSURE_CUTS = 8
 # takes it only when a --- stands at or past the fourth character.
 FRONT_MATTER = re.compile(rf"---[{JS_SPACE}]*\n[\s\S]*?---[{JS_SPACE}]*\n?")
 
-# The forms of a line the import reader reads, each at the line's start, as marked v15.0.0's block rules read them with
-# GitHub's extensions off, each named after its rule in marked's rules.ts: a blank line, and one of tabs and spaces
-# (newline); an ATX heading's marks (heading); a thematic break (hr); a line of = or - (lheading's underline); a list
-# marker (list's bullet), and the one form of item the reader places imports in, a marker, one space, and text.
-BLANK_LINE = re.compile(r" *")
-SPACE_LINE = re.compile(r"[ \t]*")
-ATX_MARKS = re.compile(rf"#{{1,6}}(?=[{JS_SPACE}]|\Z)")
-THEMATIC_BREAK = re.compile(r"(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,}")
-UNDERLINE = re.compile(rf"[=-]+[{JS_SPACE}]*")
-LIST_BULLET = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])(?=[ \t]|\Z)")
-READ_ITEM = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)]) (?=[^ \t])")
-# The bullets that start a list inside a paragraph, as marked's paragraph rule reads them: an ordered one only at 1.
-INTERRUPTING_BULLETS = frozenset({"-", "*", "+", "1.", "1)"})
 # A line that may open a construct reaching past a blank line: a fence, an HTML block, or a blockquote, after any
 # indentation or list markers, or a link reference definition, whose title, and the line after its label, may cross
 # one. The reader names every import from such a line's chunk to the file's end as unknown.
@@ -3596,10 +3583,13 @@ INLINE_MARKUP = re.compile(rf"\\(?! [^{JS_SPACE}])|[<\[*]|(?<![A-Za-z0-9])_|_(?!
 # not, as in any other block.
 CONSTRUCT_CLOSERS = re.compile(r"[`>)\]]")
 
-# The two of marked's rules the import reader keeps, transcribed from marked v15.0.0 (https://github.com/markedjs/marked),
-# the lexer Claude Code's own Markdown lexer derives from: its fences rule's opening and closing, and the comment form
-# of its html rule, in rules.ts. marked's licence, from its LICENSE.md at v15.0.0, follows as it is written there, its
-# two sections each under its name, the second rewrapped to this file's width.
+# The rules of marked the import reader keeps, transcribed from marked v15.0.0 (https://github.com/markedjs/marked), the
+# lexer Claude Code's own Markdown lexer derives from: in rules.ts, its newline, heading, hr, lheading, and list
+# bullet rules (BLANK_LINE, SPACE_LINE, ATX_MARKS, THEMATIC_BREAK, UNDERLINE, LIST_BULLET, READ_ITEM, and
+# INTERRUPTING_BULLETS), its fences rule's opening and closing (FENCE_OPENING and `_fence_end`), and the comment form
+# of its html rule (COMMENT_BLOCK); and in Tokenizer.ts, its heading tokenizer's trim of a heading's text
+# (`_heading_text`). marked's licence, from its LICENSE.md at v15.0.0, follows as it is written there, its two
+# sections each under its name, the second rewrapped to this file's width.
 #
 # Marked:
 #
@@ -3648,6 +3638,19 @@ CONSTRUCT_CLOSERS = re.compile(r"[`>)\]]")
 # liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out
 # of the use of this software, even if advised of the possibility of such damage.
 #
+# The forms of a line the import reader reads, each at the line's start, as marked v15.0.0's block rules read them with
+# GitHub's extensions off, each named after its rule in marked's rules.ts: a blank line, and one of tabs and spaces
+# (newline); an ATX heading's marks (heading); a thematic break (hr); a line of = or - (lheading's underline); a list
+# marker (list's bullet), and the one form of item the reader places imports in, a marker, one space, and text.
+BLANK_LINE = re.compile(r" *")
+SPACE_LINE = re.compile(r"[ \t]*")
+ATX_MARKS = re.compile(rf"#{{1,6}}(?=[{JS_SPACE}]|\Z)")
+THEMATIC_BREAK = re.compile(r"(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,}")
+UNDERLINE = re.compile(rf"[=-]+[{JS_SPACE}]*")
+LIST_BULLET = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)])(?=[ \t]|\Z)")
+READ_ITEM = re.compile(r"(?:[-*+]|[0-9]{1,9}[.)]) (?=[^ \t])")
+# The bullets that start a list inside a paragraph, as marked's paragraph rule reads them: an ordered one only at 1.
+INTERRUPTING_BULLETS = frozenset({"-", "*", "+", "1.", "1)"})
 # A fence's opening at a line's start: backticks with none after them on the line, or tildes. Its closing is a line of
 # up to three spaces, the opening's run, any backticks or tildes, and spaces (`_fence_end`). marked's `$` is `\Z`.
 FENCE_OPENING = re.compile(r"`{3,}(?=[^`]*\Z)|~{3,}")
@@ -3965,13 +3968,10 @@ def _stands_in_text(text: str, match: re.Match[str], closer: int) -> str | None:
 
 
 def _without_closed_comments(raw: str) -> str:
-    """`raw` without each comment closed by `-->`, as JavaScript's replace with CLOSED_COMMENT gives it. Only the text
-    up to the last `-->` is searched: an opener after it closes nowhere, and searched, each such opener would read the
-    rest of the text again."""
-    end = raw.rfind(COMMENT_CLOSER)
-    if end == -1:
-        return raw
-    end += len(COMMENT_CLOSER)
+    """`raw`, which holds a `-->`, as each caller has checked, without each comment it closes, as JavaScript's replace
+    with CLOSED_COMMENT gives it. Only the text up to the last `-->` is searched: an opener after it closes nowhere,
+    and searched, each such opener would read the rest of the text again."""
+    end = raw.rfind(COMMENT_CLOSER) + len(COMMENT_CLOSER)
     return CLOSED_COMMENT.sub("", raw[:end]) + raw[end:]
 
 
@@ -4098,8 +4098,11 @@ def _unknown_imports_message(paths: list[str]) -> str:
         f"Holds {', '.join(_as_written(name) for name in paths)} where the audit does not read the Markdown as Claude "
         "Code's lexer may, so whether each loads is unknown, and one holding markup was not examined for a missing "
         "file; to import a file surely, write the import at a line's start or after a space in a paragraph, heading, "
-        "or list item at the line's start, with no `, >, ), or ] after it in that paragraph, and above the file's "
-        "first blockquote, HTML, indented fence, or link reference definition"
+        "or list item at the line's start with one space after its marker; with no *, _, [, ], (, ), <, >, !, `, or "
+        "backslash in its path where that paragraph holds markup, and no `, >, ), or ] after it there; with no "
+        "underline or break line directly beneath it and a blank line before each comment above it; and above the "
+        "file's first blockquote, HTML, indented fence, or link reference definition; known-limitations.md names "
+        "each form the audit reads"
     )
 
 
