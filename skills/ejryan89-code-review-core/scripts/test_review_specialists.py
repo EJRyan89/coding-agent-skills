@@ -4260,6 +4260,51 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
         (database,) = [finding for finding in result["findings"] if finding["path"] == "db/Procs.sql"]
         self.assertNotIn("cited", database)
 
+    def merged(self, plan: dict[str, Any], order: list[str]) -> dict[str, Any]:
+        """The one finding on src/A.cs the plan's results assemble to, with its roles run in `order`."""
+        ordered = {**plan, "roles": sorted(plan["roles"], key=lambda role: order.index(role["id"]))}
+        request = json.loads(self.request_path.read_text(encoding="utf-8"))
+        (found,) = [f for f in rs.assemble(ordered, request, self.source())["findings"] if f["path"] == "src/A.cs"]
+        return found
+
+    def test_a_merged_finding_keeps_the_cite_one_of_its_findings_gives_whatever_order_the_roles_ran_in(self) -> None:
+        # db-review, which does not cite, and csharp-review, which cites the line db-review anchors on, report one
+        # issue at one site, so they merge; the merged finding names the code csharp-review cites, and quotes it, in
+        # either order, though its anchor stays the first finding's.
+        plan = self.plan()
+        for role in plan["roles"]:
+            role["files"] = sorted({*role["files"], "src/A.cs"})
+        self.write(plan, "db-review", [])
+        self.write(plan, "csharp-review", [self.cites({"path": "src/A.cs", "line": 3})])
+        alone = self.merged(plan, ["db-review", "csharp-review"])
+        self.write(
+            plan,
+            "db-review",
+            [{"path": "src/A.cs", "line": 3, "severity": "SUGGESTION", "body": "Reset leaves count stale"}],
+        )
+        for order in (["db-review", "csharp-review"], ["csharp-review", "db-review"]):
+            with self.subTest(order=order):
+                merged = self.merged(plan, order)
+                self.assertEqual(
+                    (" + ".join(order), 3 if order[0] == "db-review" else 2), (merged["source"], merged["line"])
+                )
+                self.assertEqual((alone["cited"], alone["evidence"]), (merged.get("cited"), merged["evidence"]))
+
+    def test_a_merged_finding_whose_findings_cite_apart_keeps_the_first_cite(self) -> None:
+        # Two cites that start at one site merge, and the first one's range and evidence stay.
+        plan = self.plan()
+        for role in plan["roles"]:
+            role["files"] = sorted({*role["files"], "src/A.cs"})
+            role["cites"] = True
+        self.write(plan, "db-review", [self.cites({"path": "src/Other.cs", "line": 3}, line=3)])
+        self.write(plan, "csharp-review", [self.cites({"path": "src/Other.cs", "line": 3, "end_line": 4})])
+        for order, cited in (
+            (["db-review", "csharp-review"], {"path": "src/Other.cs", "line": 3}),
+            (["csharp-review", "db-review"], {"path": "src/Other.cs", "line": 3, "end_line": 4}),
+        ):
+            with self.subTest(order=order):
+                self.assertEqual(cited, self.merged(plan, order)["cited"])
+
     def test_a_finding_citing_its_own_added_line_keeps_that_line_as_its_evidence(self) -> None:
         result = self.assembled(self.cites({"path": "src/A.cs", "line": 2}))
         (csharp,) = [finding for finding in result["findings"] if finding["path"] == "src/A.cs"]
