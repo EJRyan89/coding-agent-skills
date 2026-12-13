@@ -2748,13 +2748,15 @@ def _grep_record(
     but a newline. So the path is read up to its NUL, past the read limit, and with `across_lines` past a line break;
     one that runs past either is given as None, since the snapshot holds no such path: a line break makes it an
     `unsafe-path` exclusion, and a read of `limit` bytes holds the prefix and the longest path the snapshot holds or
-    lists. What protects the reading after such a path is that the next match must start with `prefix` again. The
-    number is read up to its NUL, past the read limit too, and the rest of a text the read cut is read past.
+    lists. What protects the reading after such a path is that the next match must start with `prefix` again. A line
+    after a line break that starts with `prefix` is no part of a path, since no path holds the id of the commit that
+    holds it: it starts a record, so the line before it, which has no NUL, is no match git prints. The number is read
+    up to its NUL, past the read limit too, and the rest of a text the read cut is read past.
 
     Raises RuntimeContractError for output of any other shape, naming the path field alone, never a text, which may be
     an excluded file's: a match that does not start with `prefix`, a path that runs past a line break without
-    `across_lines`, a number that is no whole number or that a line break or the output ends, and output that ends
-    inside a path."""
+    `across_lines` or into a line that starts with `prefix`, a number that is no whole number or that a line break or
+    the output ends, and output that ends inside a path."""
     piece = stream.readline(limit)
     if not piece:
         return None
@@ -2765,8 +2767,9 @@ def _grep_record(
     while b"\0" not in piece:
         if piece.endswith(b"\n") and not across_lines:
             raise _unreadable_match(field)
+        ended = piece.endswith(b"\n")
         piece = stream.readline(limit)
-        if not piece:
+        if not piece or (ended and piece.startswith(prefix)):
             raise _unreadable_match(field)
         within = False
     name, _, rest = piece.partition(b"\0")

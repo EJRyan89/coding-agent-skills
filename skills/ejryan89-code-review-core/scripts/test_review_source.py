@@ -1105,6 +1105,18 @@ class SearchRecordTests(LazySnapshotFixture):
             ("an output ending in a path", [prefix + b"src/changed.py\n"], f"{self.head}:src/changed.py\n"),
             # After a record the read limit cut, the next must start a record of its own.
             ("no commit after a cut", [prefix + b"src/changed.py\x002\x00x", b"x\n", self.HIT], "src/unchanged.py"),
+            # A line with no NUL followed by one that starts a record: no path holds the id of the commit that holds
+            # it, so the second line is no part of a path, and the first is no record git prints.
+            (
+                "a line with no NUL before a record",
+                [prefix + b"src/changed.py has no NUL\n", prefix + self.HIT],
+                f"{self.head}:src/changed.py has no NUL\n",
+            ),
+            (
+                "a cut line with no NUL before a record",
+                [prefix + b"src/changed.py", b" has no NUL\n", prefix + self.HIT],
+                f"{self.head}:src/changed.py",
+            ),
         ):
             with self.subTest(name):
                 with self.assertRaises(RuntimeContractError) as raised:
@@ -1134,13 +1146,9 @@ class SearchRecordTests(LazySnapshotFixture):
         self.assertEqual(
             ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
         )
-        # The path `x\n<commit>:src/changed.py` makes its second line exactly a match in src/changed.py; it is still
-        # the rest of the path, read up to its NUL.
-        lines = [prefix + b"x\n", prefix + b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT]
-        self.assertEqual(
-            ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
-        )
-        # And so is one whose line break follows a part the read limit cut.
+        # No path holds the id of the commit that holds it, so a second line starting `<commit>:` is no part of a
+        # path; the refusal test's "a line with no NUL before a record" refuses that form.
+        # A path whose line break follows a part the read limit cut is left out too.
         lines = [prefix + b"x" * 64, b"x\n", b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT]
         self.assertEqual(
             ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
