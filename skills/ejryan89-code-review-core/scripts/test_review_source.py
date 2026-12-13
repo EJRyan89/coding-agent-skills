@@ -30,6 +30,7 @@ import git_client
 import review_guard
 import review_runtime
 import review_source
+import whole_number
 from executable_locator import find_program
 from review_analyzers import reads_settings
 from review_guard import read_log
@@ -954,6 +955,21 @@ class ScriptedStream:
         return self.errors
 
 
+class BoundedStream(ScriptedStream):
+    """A git grep whose `output` is read as a pipe is: a read of `limit` bytes returns at most that many, up to and
+    including a newline, and a read with no limit the whole line. It records the limit of each read."""
+
+    def __init__(self, output: bytes) -> None:
+        super().__init__([], 0, "")
+        self.output = io.BytesIO(output)
+        self.limits: list[int | None] = []
+
+    @override
+    def readline(self, limit: int | None = None) -> bytes:
+        self.limits.append(limit)
+        return self.output.readline(-1 if limit is None else limit)
+
+
 class SearchErrorTests(LazySnapshotFixture):
     """A git grep that could not read some of the files it was asked to search fails the search, on both routes."""
 
@@ -1074,6 +1090,12 @@ class SearchRecordTests(LazySnapshotFixture):
                 f"{self.head}:src/changed.py",
             ),
             ("no number", [prefix + b"src/changed.py\x00\x00secret text\n"], f"{self.head}:src/changed.py"),
+            # A path field that is no UTF-8 is named with each such byte shown as U+FFFD.
+            (
+                "a path that is no UTF-8",
+                [prefix + b"src/\xffchanged.py\x00two\x00secret text\n"],
+                f"{self.head}:src/�changed.py",
+            ),
             ("a number ending its line", [prefix + b"src/changed.py\x002\n", self.HIT], f"{self.head}:src/changed.py"),
             # A record the read limit cut is held to its number as a whole one is.
             ("a cut number", [prefix + b"src/changed.py\x00x2\x00secret", b" text\n"], f"{self.head}:src/changed.py"),
@@ -1157,6 +1179,56 @@ class SearchRecordTests(LazySnapshotFixture):
         lines = [prefix + b"src/unchanged.py\x001\x00def helper", b"(value):\n", prefix + self.HIT]
         self.assertEqual(
             ([("src/unchanged.py", "1", "def helper"), ("src/unchanged.py", "1", "def helper(value):")], False),
+            self.scripted(self.checkout, self.source, lines),
+        )
+
+    def test_every_read_of_git_s_output_is_held_to_the_read_limit(self) -> None:
+        # A path or a line git prints may be of any length, so no read of its output is unbounded: a path longer than
+        # the limit, one holding a line break, and a line longer than the limit are each read on in pieces.
+        prefix = f"{self.head}:".encode()
+        stream = BoundedStream(
+            prefix
+            + b"a" * 5000
+            + b"\x001\x00helper\n"
+            + prefix
+            + b"x\nsrc/changed.py\x001\x00planted helper\n"
+            + prefix
+            + b"src/unchanged.py\x001\x00def helper(value):"
+            + b" y" * 5000
+            + b"\n"
+            + prefix
+            + self.HIT
+        )
+        long_line = ("def helper(value):" + " y" * 5000)[: review_runtime.MAX_MATCH_CHARACTERS] + "..."
+        self.assertEqual(
+            ([("src/unchanged.py", "1", long_line), ("src/unchanged.py", "1", "def helper(value):")], False),
+            self.scripted_stream(self.checkout, self.source, stream),
+        )
+        self.assertNotIn(None, stream.limits)
+
+    def test_a_matched_line_keeps_the_spaces_it_ends_with_and_loses_only_its_line_end(self) -> None:
+        prefix = f"{self.head}:".encode()
+        lines = [prefix + b"src/unchanged.py\x001\x00def helper(value): \t\r\n"]
+        self.assertEqual(
+            ([("src/unchanged.py", "1", "def helper(value): \t")], False),
+            self.scripted(self.checkout, self.source, lines),
+        )
+
+    def test_a_match_in_a_path_that_is_no_utf_8_is_left_out_and_the_search_reads_on(self) -> None:
+        # The snapshot leaves such a path out as `unsafe-path`, so no match in it is printed.
+        prefix = f"{self.head}:".encode()
+        lines = [prefix + b"src/\xffchanged.py\x001\x00helper\n", prefix + self.HIT]
+        self.assertEqual(
+            ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
+        )
+
+    def test_a_number_of_as_many_digits_as_a_whole_number_holds_is_read_across_read_limits(self) -> None:
+        prefix = f"{self.head}:".encode()
+        digits = b"1" * whole_number.DIGIT_LIMIT
+        pieces = [digits[start : start + 1000] for start in range(100, len(digits), 1000)]
+        lines = [prefix + b"src/changed.py\x00" + digits[:100], *pieces, b"\x00text helper\n"]
+        self.assertEqual(
+            ([("src/changed.py", digits.decode(), "text helper")], False),
             self.scripted(self.checkout, self.source, lines),
         )
 
