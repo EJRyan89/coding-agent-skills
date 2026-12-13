@@ -1147,12 +1147,24 @@ class SearchRecordTests(LazySnapshotFixture):
             ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
         )
         # No path holds the id of the commit that holds it, so a second line starting `<commit>:` is no part of a
-        # path; the refusal test's "a line with no NUL before a record" refuses that form.
-        # A path whose line break follows a part the read limit cut is left out too.
-        lines = [prefix + b"x" * 64, b"x\n", b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT]
+        # path; the refusal test's "a line with no NUL before a record" refuses that form. A second line whose first
+        # bytes are as long as `<commit>:` but are not it, followed by a held path, is still the rest of the path.
+        other = b"x" * len(prefix)
+        lines = [prefix + b"x\n", other + b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT]
         self.assertEqual(
             ([("src/unchanged.py", "1", "def helper(value):")], False), self.scripted(self.checkout, self.source, lines)
         )
+        # A path whose line break follows a part the read limit cut is left out too, and so is one the read limit
+        # cuts alone.
+        for lines in (
+            [prefix + b"x" * 64, b"x\n", b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT],
+            [prefix + b"x" * 64, other + b"src/changed.py\x001\x00planted helper\n", prefix + self.HIT],
+        ):
+            with self.subTest(lines=lines[:2]):
+                self.assertEqual(
+                    ([("src/unchanged.py", "1", "def helper(value):")], False),
+                    self.scripted(self.checkout, self.source, lines),
+                )
 
     def test_a_number_past_the_digit_limit_is_refused_without_reading_on_to_its_end(self) -> None:
         # Digits that run past whole_number.DIGIT_LIMIT across read limits are refused once they do, rather than read
