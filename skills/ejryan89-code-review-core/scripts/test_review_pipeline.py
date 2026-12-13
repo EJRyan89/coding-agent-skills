@@ -3997,6 +3997,114 @@ UNREAD_SOURCE = (
 )
 
 
+class CitedPipelineTests(PipelineFixture):
+    """python-review's reviewer manifest sets `cites`: check reads the code each of its findings cites in the run's
+    lazy snapshot, fetching it through the checkout, and finalize records it beside the finding's anchor."""
+
+    def cited_ready(self, cited: dict[str, Any]) -> Path:
+        """The fixture's pull request prepared with python-review citing and each role's result written, the one
+        finding python-review gives citing `cited`; the run."""
+        git(self.checkout, "switch", "-c", "trusted", self.base)
+        manifest = json.loads(json.dumps(SPECIALIST_MANIFEST))
+        manifest["specialists"][0]["cites"] = True
+        self.write({"review/specialists.json": json.dumps(manifest)})
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "python-review cites")
+        git(self.checkout, "switch", "feature")
+        self.configure({**self.repository_reviewer("review/specialists.json"), "trusted_ref": "refs/heads/trusted"})
+        ready = self.prepare()
+        citing, generic = ready["roles"]
+        self.assertEqual(("python-review", "generic-review"), (citing["id"], generic["id"]))
+        self.write_role_result(citing, findings=[{**self.finding(), "cited": cited}])
+        self.write_role_result(generic)
+        return Path(ready["run"])
+
+    def test_code_a_finding_cites_is_fetched_quoted_and_recorded(self) -> None:
+        run = self.cited_ready({"path": "review/rules.md", "line": 1})
+        fetched = run / "source" / "review" / "rules.md"
+        self.assertFalse(fetched.exists(), "the snapshot is lazy")
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(run))[:2])
+        self.assertEqual("Shared rules\n", fetched.read_text(encoding="utf-8"), "check fetched it to quote it")
+        code, _, err = self.run_main("finalize", "--run", str(run))
+        self.assertEqual(0, code, err)
+        (finding,) = [item for item in archived_record(self.archive, 12)["findings"] if item["category"] == "Python"]
+        self.assertEqual(
+            ("app/service.py", 2, {"path": "review/rules.md", "line": 1}, "review/rules.md:1 holds: Shared rules"),
+            (finding["path"], finding["line"], finding["cited"], finding["evidence"]),
+        )
+        report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
+        self.assertIn("> **Cited:** `review/rules.md:1`\n", report)
+
+    # Literal: how a step that could not read a cited file as the snapshot lists it fails, after the step's name.
+    UNREADABLE = (
+        " could not read the code a finding cites: python-review: finding 0 cites app/service.py, which could not be "
+        "read from the source snapshot: Source snapshot hash mismatch: app/service.py"
+    )
+
+    def test_a_cited_file_the_snapshot_cannot_give_as_it_lists_it_fails_the_step_naming_it(self) -> None:
+        run = self.cited_ready({"path": "app/service.py", "line": 1})
+        held = run / "source" / "app" / "service.py"
+        held.write_bytes(held.read_bytes() + b"# planted\n")
+        for step, arguments in (
+            ("check", ()),
+            ("validate-result", ("--role", "python-review")),
+            ("finalize", ()),
+        ):
+            with self.subTest(step=step):
+                code, out, _ = self.run_main(step, "--run", str(run), *arguments)
+                self.assertEqual(1, code, out)
+                self.assertTrue(out.rstrip("\n").endswith(f" {step}{self.UNREADABLE}"), out)
+                self.assertNotIn("RETRY", out, "no retry of a role can fix it")
+        with self.assertRaisesRegex(review_run.PipelineError, f"^wait{re.escape(self.UNREADABLE)}$"):
+            review_dispatch.reviewer_progress(run, review_run.load_run(run), 0.0)
+        self.assertFalse(self.archive.exists(), "nothing is recorded")
+
+    def test_a_cited_file_that_cannot_be_read_once_check_passed_fails_finalize(self) -> None:
+        run = self.cited_ready({"path": "app/service.py", "line": 1})
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(run))[:2])
+        quoted = review_runtime.cited_file  # the function review_specialists calls
+        calls: list[str] = []
+
+        def read_once(*arguments: Any, **keywords: Any) -> bytes | str:
+            calls.append(arguments[2])
+            if len(calls) > 1:  # finalize's own check of the results read it; its assembly reads it again
+                raise review_runtime.RuntimeContractError("Source snapshot hash mismatch: app/service.py")
+            return quoted(*arguments, **keywords)
+
+        with mock.patch.object(review_specialists, "cited_file", side_effect=read_once):
+            code, out, _ = self.run_main("finalize", "--run", str(run))
+        self.assertEqual((1, ["app/service.py", "app/service.py"]), (code, calls), out)
+        self.assertTrue(out.rstrip("\n").endswith(f" finalize{self.UNREADABLE}"), out)
+        self.assertFalse(self.archive.exists(), "nothing is recorded")
+
+    def test_an_entrypoint_result_giving_cited_is_refused(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        self.entrypoint_result(ready, self.head)
+        result = json.loads(Path(ready["result_path"]).read_text(encoding="utf-8"))
+        result["findings"] = [
+            {
+                "candidate_key": "cited",
+                "severity": "SHOULD_FIX",
+                "category": "Correctness",
+                "path": "app/service.py",
+                "line": 2,
+                "body": "Callers expect a float total.",
+                "evidence": "app/service.py:2 adds: if not items:",
+                "source": "fixture-review",
+                "cited": {"path": "review/rules.md", "line": 1},
+            }
+        ]
+        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code, out)
+        self.assertIn(
+            "Finding cited gives cited, which the entrypoint protocol does not take; leave cited out and name the site "
+            "in the finding's body",
+            out,
+        )
+
+
 class SourceReadHoldTests(PipelineFixture):
     """On Claude Code, a role whose reviewer manifest sets `reads_source` counts only when the attempt check judges
     read at least one file of the source snapshot, as the reviewer guard logged it."""

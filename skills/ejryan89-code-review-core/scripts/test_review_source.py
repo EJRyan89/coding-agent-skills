@@ -34,15 +34,21 @@ from executable_locator import find_program
 from review_analyzers import reads_settings
 from review_guard import read_log
 from review_runtime import (
+    EXTRACTED_TEXT,
+    NOT_HELD,
+    SNAPSHOT_WRITTEN,
     BlobReader,
     RuntimeContractError,
     RuntimeContractFieldError,
+    SnapshotFull,
+    cited_file,
     fetch_source_file,
     git_blob_reader,
     materialize_source_snapshot,
     search_source,
     verify_source_snapshot,
 )
+from test_review_documents import paragraph, word_document
 from test_review_runtime_validation import directory_link
 
 REPOSITORY = "example/one"
@@ -130,6 +136,8 @@ class LazySnapshotFixture(unittest.TestCase):
     EXCLUDE: tuple[str, ...] = ()
     # Files the head commit holds besides build_checkout's own.
     EXTRA: ClassVar[dict[str, bytes]] = {}
+    # Paths the pull request changes besides src/changed.py, which the snapshot writes up front.
+    ALSO_CHANGED: ClassVar[tuple[str, ...]] = ()
 
     @override
     def setUp(self) -> None:
@@ -145,7 +153,7 @@ class LazySnapshotFixture(unittest.TestCase):
             REPOSITORY,
             self.head,
             self.source,
-            changed_paths=["src/changed.py"],
+            changed_paths=["src/changed.py", *self.ALSO_CHANGED],
             upfront=reads_settings,
             exclude=self.EXCLUDE,
         )
@@ -627,6 +635,159 @@ class SnapshotAliasTests(LazySnapshotFixture):
             self.assertNotIn(alias, manifest["source_hashes"])
             self.assertNotEqual(b"[tool.forged]\n", (source / "pyproject.toml").read_bytes())
             verify_source_snapshot(source, expected_repository=REPOSITORY, expected_commit=head)
+
+
+HOOK = b"import sys\nsys.exit(0)\n"
+
+
+class CitedFileTests(LazySnapshotFixture):
+    """`cited_file`, which `check` reads the code a finding's `cited` names through: the bytes the snapshot holds or
+    fetches for a repository path, or why no line of that path can be cited."""
+
+    EXTRA: ClassVar[dict[str, bytes]] = {
+        ".claude/hooks/tool.py": HOOK,
+        "docs/spec.docx": word_document(paragraph("Every helper doubles its value")),
+        "docs/caf\u00e9.md": b"Menu\n",
+    }
+    ALSO_CHANGED = ("docs/spec.docx",)
+
+    def cite(
+        self, relative: str, *, checkout: Path | None = None, blob_reader: BlobReader = git_blob_reader
+    ) -> bytes | str:
+        return cited_file(
+            self.checkout if checkout is None else checkout,
+            self.source,
+            relative,
+            repository=REPOSITORY,
+            commit=self.head,
+            staging=self.run_directory,
+            blob_reader=blob_reader,
+        )
+
+    def test_a_held_file_gives_its_bytes_and_a_listed_one_is_fetched_first(self) -> None:
+        self.assertEqual(CHANGED.encode(), self.cite("src/changed.py"))
+        self.assertNotIn("src/unchanged.py", self.held())
+        self.assertEqual(UNCHANGED.encode(), self.cite("src/unchanged.py"))
+        self.assertIn("src/unchanged.py", self.held(), "fetched as source-file fetches it")
+        self.assertEqual(UNCHANGED.encode(), self.cite("src/unchanged.py"), "and read as held after that")
+
+    def test_agent_folder_code_is_cited_by_its_repository_path_never_where_the_snapshot_holds_it(self) -> None:
+        self.assertEqual(HOOK, self.cite(".claude/hooks/tool.py"))
+        self.assertIn("source-snapshot-text/dot-claude/hooks/tool.py", self.held())
+        for relative in (
+            "source-snapshot-text/dot-claude/hooks/tool.py",
+            "Source-Snapshot-Text/dot-claude/hooks/tool.py",
+            "source-snapshot-text/docs/manual.pdf.txt",
+            "source-snapshot.json",
+            "SOURCE-SNAPSHOT.JSON",
+        ):
+            with self.subTest(path=relative):
+                self.assertEqual(SNAPSHOT_WRITTEN, self.cite(relative))
+
+    def test_a_document_held_as_extracted_text_is_never_quoted(self) -> None:
+        self.assertEqual(EXTRACTED_TEXT, self.cite("docs/spec.docx"))
+
+    def test_an_excluded_path_gives_its_reason_and_nothing_is_written(self) -> None:
+        listed = json.loads((self.source / "source-snapshot.json").read_text(encoding="utf-8"))
+        self.assertIn("assets/logo.bin", listed["fetchable"], "binary or not is decided by the fetch's answer")
+        before = self.held()
+        for relative, reason in (
+            ("CLAUDE.md", "agent-instruction"),
+            ("docs/big.txt", "file-size-limit"),
+            ("link-to-helper", "symbolic-link"),
+            ("assets/logo.bin", "binary"),
+        ):
+            with self.subTest(path=relative):
+                self.assertEqual(reason, self.cite(relative))
+        self.assertEqual(before, self.held())
+
+    def test_a_path_the_manifest_does_not_list_as_spelled_is_not_held_and_never_opened(self) -> None:
+        before = self.held()
+        for relative in ("missing.py", "SRC/changed.py", "SRC/unchanged.py", "src", "src/Changed.py"):
+            with self.subTest(path=relative):
+                self.assertEqual(NOT_HELD, self.cite(relative))
+        self.assertEqual(before, self.held())
+
+    def test_another_spelling_of_a_listed_or_held_path_is_not_held_and_never_opened(self) -> None:
+        self.assertEqual(b"Menu\n", self.cite("docs/caf\u00e9.md"), "the spelling the manifest lists")
+        before = self.held()
+        for relative in (
+            "docs/cafe\u0301.md",
+            "docs/CAF\u00c9.md",
+            "src/changed.py.",
+            "src/changed.py ",
+            "src./changed.py",
+            "src/CHANGE~1.PY",
+            "SRC~1/changed.py",
+            "src/unchanged.py.",
+            "src/UNCHAN~1.PY",
+        ):
+            with self.subTest(path=relative):
+                self.assertEqual(NOT_HELD, self.cite(relative))
+        self.assertEqual(before, self.held())
+
+    def test_a_manifest_holding_a_path_at_no_path_is_refused(self) -> None:
+        manifest = self.source / "source-snapshot.json"
+        metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        metadata[review_runtime.SNAPSHOT_HELD] = {"src/unchanged.py": 5}
+        manifest.write_text(json.dumps(metadata), encoding="utf-8")
+        with self.assertRaises(RuntimeContractError) as refused:
+            self.cite("src/unchanged.py")
+        self.assertEqual('Source snapshot holds "src/unchanged.py" at no path', str(refused.exception))
+
+    def test_a_fetched_file_is_checked_against_its_blob_again_as_it_is_read(self) -> None:
+        # Reached otherwise only when the file changes between the fetch's own check and this read.
+        forged = self.run_directory / "forged.py"
+        forged.write_bytes(b"def helper(value):\n    return 'injected'\n")
+        with (
+            mock.patch.object(review_runtime, "fetch_source_file", return_value=forged),
+            self.assertRaises(RuntimeContractError) as refused,
+        ):
+            self.cite("src/unchanged.py")
+        self.assertEqual("Source snapshot file does not match its blob: src/unchanged.py", str(refused.exception))
+
+    def test_a_held_file_whose_bytes_changed_is_refused(self) -> None:
+        (self.source / "src" / "changed.py").write_bytes(b"def total(items):\n    return 0\n")
+        with self.assertRaisesRegex(RuntimeContractError, "src/changed.py"):
+            self.cite("src/changed.py")
+
+    def test_a_fetch_the_checkout_answers_wrongly_or_cannot_make_is_refused(self) -> None:
+        def wrong(checkout: Path, blobs: Sequence[str]) -> list[bytes]:
+            return [b"def helper(value):\n    return 'injected'\n" for _ in blobs]
+
+        with self.assertRaisesRegex(RuntimeContractError, "does not hash to blob"):
+            self.cite("src/unchanged.py", blob_reader=wrong)
+        with self.assertRaisesRegex(RuntimeContractError, "names no checkout"):
+            cited_file(
+                None,
+                self.source,
+                "src/unchanged.py",
+                repository=REPOSITORY,
+                commit=self.head,
+                staging=self.run_directory,
+            )
+        self.assertNotIn("src/unchanged.py", self.held())
+
+    def test_a_fetch_past_the_size_limit_is_snapshot_full(self) -> None:
+        held = sum((self.source / path).stat().st_size for path in self.held() if path != "source-snapshot.json")
+        with (
+            mock.patch.object(review_runtime, "MAX_SOURCE_SNAPSHOT_BYTES", held + len(UNCHANGED) - 1),
+            self.assertRaisesRegex(SnapshotFull, "would exceed the size limit"),
+        ):
+            self.cite("src/unchanged.py")
+        self.assertNotIn("src/unchanged.py", self.held())
+
+    def test_a_snapshot_of_another_repository_or_commit_is_refused(self) -> None:
+        for repository, commit in (("example/other", self.head), (REPOSITORY, "d" * 40)):
+            with self.subTest(repository=repository, commit=commit), self.assertRaises(RuntimeContractError):
+                cited_file(
+                    self.checkout,
+                    self.source,
+                    "src/changed.py",
+                    repository=repository,
+                    commit=commit,
+                    staging=self.run_directory,
+                )
 
 
 class SearchTests(LazySnapshotFixture):

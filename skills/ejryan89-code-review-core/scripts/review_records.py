@@ -24,6 +24,7 @@ from review_config import (
     VerdictPolicy,
     is_unreviewed_suffix,
     read_source_root,
+    reviewable_path,
     safe_repository_path,
     validate_repository_identity,
     verdict_policy,
@@ -74,7 +75,12 @@ ADAPTER_PROTOCOL_VERSION = 1
 # share one rule without the reader importing the review runtime.
 SUITE_PROFILE_PREFIX = "suite:"
 FINDING_FIELDS = frozenset({"candidate_key", "severity", "category", "path", "line", "body", "evidence", "source"})
-OPTIONAL_FINDING_FIELDS = frozenset({"title", "analyzer", "repeats"})
+OPTIONAL_FINDING_FIELDS = frozenset({"title", "analyzer", "repeats", "cited"})
+# A finding's `cited`: the code it is about, by repository path and line, which may lie outside the diff while the
+# finding sits on an added line. The run's `check` holds it to a file the review's snapshot holds; a record outlives its
+# snapshot, so a record holds it to its shape alone.
+CITED_FIELDS = frozenset({"path", "line"})
+OPTIONAL_CITED_FIELDS = frozenset({"end_line"})
 # A record's finding may also say where in a changed document its line is, which the suite adds and no reviewer gives.
 RECORD_OPTIONAL_FINDING_FIELDS = OPTIONAL_FINDING_FIELDS | {"location"}
 MAX_LOCATION_CHARACTERS = 200
@@ -169,6 +175,14 @@ class Analyzer(TypedDict):
     rule: str
 
 
+class Cited(TypedDict):
+    """The code a finding is about: a repository path, its first line, and its last when it names more than one."""
+
+    path: str
+    line: int
+    end_line: NotRequired[int]
+
+
 class FindingReference(TypedDict):
     """A finding named by the review version it appeared in and its ID there."""
 
@@ -191,6 +205,7 @@ class AdapterFinding(TypedDict):
     title: NotRequired[str]
     analyzer: NotRequired[Analyzer]
     repeats: NotRequired[str]
+    cited: NotRequired[Cited]
     # Where in a changed document the finding's line is, which the suite adds once the result is validated.
     location: NotRequired[str]
 
@@ -209,6 +224,7 @@ class Finding(TypedDict):
     source: str
     title: NotRequired[str]
     analyzer: NotRequired[Analyzer]
+    cited: NotRequired[Cited]
     location: NotRequired[str]
     repeats: NotRequired[FindingReference]
 
@@ -457,6 +473,7 @@ class CarriedFinding(TypedDict):
     category: str
     path: str
     line: int
+    cited: NotRequired[Cited]
     title: NotRequired[str]
     body: str
     flags: NotRequired[list[CarriedFlag]]
@@ -543,6 +560,37 @@ def read_model(reader: FieldReader, value: object, path: str) -> str:
 def read_location(reader: FieldReader, value: object, path: str) -> str:
     """A finding's place in a changed document: one trimmed, non-blank line within the limit."""
     return reader.string(value, path, single_line=True, trimmed=True, maximum=MAX_LOCATION_CHARACTERS)
+
+
+def read_cited(reader: FieldReader, value: object, path: str) -> Cited:
+    """A finding's `cited`, by its shape: exactly a path a diff header may name, as `reviewable_path` judges one, a
+    first line, and, when given, a last line no earlier than the first. Whether the review's snapshot holds those
+    lines is the run's `check`'s to judge."""
+    cited = reader.json_object(value, path, required=CITED_FIELDS, optional=OPTIONAL_CITED_FIELDS)
+    relative = reader.repository_path(cited["path"], f"{path}.path")
+    if reviewable_path(relative) is None:
+        raise reader.fail(f"{path}.path", "a path a diff header may name", json_writer.dumps(relative))
+    line = reader.integer(cited["line"], f"{path}.line", minimum=1)
+    read: Cited = {"path": relative, "line": line}
+    if "end_line" in cited:
+        read["end_line"] = reader.integer(cited["end_line"], f"{path}.end_line", minimum=line)
+    return read
+
+
+def cited_place(cited: Cited) -> str:
+    """Where a finding's `cited` points, as a report and a posted comment name it: `path:line` or `path:line-end`."""
+    end = cited.get("end_line", cited["line"])
+    return f"{cited['path']}:{cited['line']}" + (f"-{end}" if end != cited["line"] else "")
+
+
+def cites_elsewhere(finding: Mapping[str, Any]) -> bool:
+    """Whether a finding's `cited` names other code than its own anchor line, which a report and a posted comment then
+    name; a `cited` of the anchor's own line, or none, adds nothing to the anchor."""
+    cited = finding.get("cited")
+    if cited is None:
+        return False
+    same_line = cited.get("end_line", cited["line"]) == cited["line"]
+    return not (cited["path"] == finding["path"] and cited["line"] == finding["line"] and same_line)
 
 
 def read_analyzer(reader: FieldReader, value: object, path: str) -> Analyzer:
@@ -713,6 +761,8 @@ def _validate_result_finding(finding: object, path: str, seen_keys: set[str]) ->
         read_title(READ, finding["title"], f"{path}.title")
     if "analyzer" in finding:
         read_analyzer(READ, finding["analyzer"], f"{path}.analyzer")
+    if "cited" in finding:
+        read_cited(READ, finding["cited"], f"{path}.cited")
     READ.one_of(finding["severity"], f"{path}.severity", SEVERITIES)
     for field in ("category", "path", "body", "evidence", "source"):
         _read_finding_text(finding, field, path)
@@ -824,6 +874,8 @@ def _record_finding(identifier: str, finding: AdapterFinding, identifiers: dict[
         recorded["title"] = finding["title"]
     if "analyzer" in finding:
         recorded["analyzer"] = finding["analyzer"]
+    if "cited" in finding:
+        recorded["cited"] = finding["cited"]
     if "location" in finding:
         recorded["location"] = finding["location"]
     if "repeats" in finding:
@@ -1035,6 +1087,9 @@ def carried_findings(records: Iterable[ReviewRecord], flags: Iterable[dict[str, 
         }
         if "title" not in finding:
             del item["title"]
+        # The code it is about, which a re-review judges it at, though it is still routed by its anchor's file.
+        if "cited" in finding:
+            item["cited"] = finding["cited"]
         if flags_on:
             item["flags"] = flags_on
         carried.append(item)
@@ -1356,7 +1411,7 @@ def _unread_source(review: Review, threshold: int | None) -> list[str]:
         return []
     changed = sum(patch["lines"] for patch in patches.values())
     unread = [
-        _code(reviewer["id"]) + _searched(reviewer.get("searches"))
+        code_span(reviewer["id"]) + _searched(reviewer.get("searches"))
         for reviewer in review.get("reviewers", [])
         if not reviewer["dispositions_only"] and reviewer.get("files_read") == 0
     ]
@@ -1402,11 +1457,11 @@ def describe_snapshot(snapshot: Snapshot) -> str:
 
 def describe_reviewer_source(adapter: Adapter) -> str:
     """Where the reviewer that ran came from, in one line, from a record's adapter that names its source."""
-    commit = _code(str(adapter["source_commit"])[:12])
+    commit = code_span(str(adapter["source_commit"])[:12])
     return {
         "generic": "the suite's generic reviewer",
         "trusted-ref": f"the configured trusted ref, at {commit}",
-        "reviewer-root": f"the configured trusted ref of {_code(adapter.get('source_root', ''))}, at {commit}",
+        "reviewer-root": f"the configured trusted ref of {code_span(adapter.get('source_root', ''))}, at {commit}",
         "base": f"the pull request's base, {commit}",
         "default-branch": f"the default branch's tip, {commit}, because the base predates the review skill",
         "generic-fallback": "the suite's generic reviewer, in place of a review skill the base predates",
@@ -2065,6 +2120,8 @@ def _validate_finding(value: object, path: str) -> None:
         read_title(READ, finding["title"], f"{path}.title")
     if "analyzer" in finding:
         read_analyzer(READ, finding["analyzer"], f"{path}.analyzer")
+    if "cited" in finding:
+        read_cited(READ, finding["cited"], f"{path}.cited")
     for field in ("candidate_key", "category", "path", "body", "evidence", "source"):
         _read_finding_text(finding, field, path)
     if not safe_repository_path(finding["path"]):
@@ -2160,7 +2217,7 @@ DISPOSITION_PHRASES: dict[Disposition, str] = {
 }
 
 
-def _code(text: str) -> str:
+def code_span(text: str) -> str:
     """Inline code span that survives backticks and line breaks in the text."""
     text = flat_text(text)
     fence = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
@@ -2177,7 +2234,7 @@ def _code_cell(text: str) -> str:
     """HTML code avoids Markdown table escape parity when a label contains both backslashes and pipes."""
     if "\\" in text and "|" in text:
         return f"<code>{_text(text)}</code>"
-    return _cell(_code(text))
+    return _cell(code_span(text))
 
 
 def _prose(text: str, *, table: bool = False) -> str:
@@ -2210,7 +2267,7 @@ def _comment_link(comment: Comment) -> str:
 
 
 def _evidence(text: str) -> str:
-    return "<br>".join(_code(line) if line else "" for line in text_lines(text))
+    return "<br>".join(code_span(line) if line else "" for line in text_lines(text))
 
 
 def _label(value: str) -> str:
@@ -2219,7 +2276,7 @@ def _label(value: str) -> str:
 
 def _analyzer_note(analyzer: Analyzer) -> str:
     """One sentence saying how an analyzer could catch a finding."""
-    tool, rule = _code(analyzer["tool"]), _code(analyzer["rule"])
+    tool, rule = code_span(analyzer["tool"]), code_span(analyzer["rule"])
     if analyzer["coverage"] == "available":
         return f"{rule} in {tool}, which the repository already has, would catch this if enforced."
     if analyzer["coverage"] == "known":
@@ -2369,6 +2426,10 @@ def _finding_block(
         evidence = [">", f"> **Evidence:** {_evidence(finding['evidence'])}"]
     if "analyzer" in finding:
         evidence.extend([">", f"> **Analyzer:** {_analyzer_note(finding['analyzer'])}"])
+    # The code the finding is about when it is not the anchor's own line, which is where to look.
+    if cites_elsewhere(finding):
+        location[-1] += "  "  # a Markdown hard break, so the two lines don't run together
+        location.append(f"> **Cited:** {code_span(cited_place(finding['cited']))}")
     # Each status line but the last ends in a Markdown hard break, so the lines don't run together.
     status = [
         f"> {part}" + ("  " if part and not part.endswith("<br>") else "")
@@ -2384,7 +2445,7 @@ def _finding_block(
         "",
         *status,
         *([">"] if status else []),
-        f"> **File:** {_code(finding['path'])}  ",
+        f"> **File:** {code_span(finding['path'])}  ",
         *location,
         ">",
         *_quote(finding["body"]),
@@ -2594,7 +2655,7 @@ def render_markdown(
             [
                 "> **Not reviewed in full:** these changed files were excluded by the repository's `snapshot_exclude`, "
                 "were too large, could not be represented safely, or were documents whose text could not be extracted, "
-                "so reviewers saw only their diff: " + ", ".join(_code(path) for path in unavailable) + ".",
+                "so reviewers saw only their diff: " + ", ".join(code_span(path) for path in unavailable) + ".",
                 "",
             ]
         )
@@ -2604,7 +2665,7 @@ def render_markdown(
             [
                 "> **Not read:** these changed files are binary files of a type the review does not read, so reviewers "
                 "saw only that they changed, and they do not make the review incomplete: "
-                + ", ".join(f"{_code(path)} ({_code(suffix)})" for path, suffix in unreviewed.items())
+                + ", ".join(f"{code_span(path)} ({code_span(suffix)})" for path, suffix in unreviewed.items())
                 + ".",
                 "",
             ]
@@ -2615,7 +2676,7 @@ def render_markdown(
             [
                 "> **Not reviewed:** no specialist covers these changed files, and the reviewer manifest sets "
                 "`uncovered` to `ignore`, so no reviewer saw them: "
-                + ", ".join(_code(path) for path in uncovered)
+                + ", ".join(code_span(path) for path in uncovered)
                 + ".",
                 "",
             ]
@@ -2731,7 +2792,7 @@ def _findings_section(ledger: _Ledger, re_review: bool) -> list[str]:
         for entry in closed:
             finding = ledger.raised(entry)
             title = f" {_text(finding['title'])}," if "title" in finding else ""
-            location = _code(f"{finding['path']}:{finding['line']}")
+            location = code_span(f"{finding['path']}:{finding['line']}")
             item = (
                 f"- **{display_id(entry['version'], entry['id'])}.** {_label(entry['severity'])} "
                 f"[{_text(entry['category'])}]{title} {location}. {ledger.judgment(entry)}"

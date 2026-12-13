@@ -672,6 +672,80 @@ class PostTests(PostFixture):
         self.assert_refused(github, self.review(github, "--findings-file", str(path), "A002"), "has no finding A002")
         self.assertEqual([], github.calls)
 
+    def test_a_finding_citing_other_code_names_it_in_a_last_code_span_paragraph(self) -> None:
+        cited = self.audit_finding("A001", "src/lock.py", 13, "Body.")
+        cited["cited"] = {"path": "src/a `@team`.py", "line": 3, "end_line": 5}
+        own = self.audit_finding("A002", "src/lock.py", 14, "Other.")
+        own["cited"] = {"path": "src/lock.py", "line": 14}
+        path = self.findings_file([cited, own])
+        code, draft = self.review(FakeGitHub(), "--findings-file", str(path), "A001", "A002")
+        self.assertEqual(0, code, draft)
+        github = FakeGitHub()
+        code, lines = self.review(github, "--findings-file", str(path), "--post", draft[-1][7:], "A001", "A002")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(
+            ["Body.\n\nCited: ``src/a `@team`.py:3-5``", "Other."],
+            [comment["body"] for comment in self.sent_payload(github)["comments"]],
+        )
+
+    def test_a_cited_path_holding_backticks_or_a_mention_stays_inside_its_code_span(self) -> None:
+        # GitHub links no mention inside a code span, and a span ends only at a run of backticks as long as its fence.
+        rendered = {
+            "src/```.py": "````src/```.py:2````",
+            "`lead.py": "`` `lead.py:2 ``",
+            "trail.py`": "``trail.py`:2``",
+            "src/\uff20team.py": "`src/\uff20team.py:2`",
+            "src/@team.py": "`src/@team.py:2`",
+            "@team/a.py": "`@team/a.py:2`",
+        }
+        findings = []
+        for index, relative in enumerate(rendered, start=1):
+            finding = self.audit_finding(f"A{index:03}", "src/lock.py", 13, "Body.")
+            finding["cited"] = {"path": relative, "line": 2}
+            findings.append(finding)
+        names = [f"A{index:03}" for index in range(1, len(rendered) + 1)]
+        path = self.findings_file(findings)
+        code, draft = self.review(FakeGitHub(), "--findings-file", str(path), *names)
+        self.assertEqual(0, code, draft)
+        github = FakeGitHub()
+        code, lines = self.review(github, "--findings-file", str(path), "--post", draft[-1][7:], *names)
+        self.assertEqual(0, code, lines)
+        bodies = [comment["body"] for comment in self.sent_payload(github)["comments"]]
+        for (relative, span), body in zip(rendered.items(), bodies, strict=True):
+            with self.subTest(path=relative):
+                self.assertEqual(f"Body.\n\nCited: {span}", body)
+                fence = span[: len(span) - len(span.lstrip("`"))]
+                inside = span[len(fence) : -len(fence)]
+                self.assertTrue(span.endswith(fence), span)
+                self.assertNotIn(fence, inside, "nothing inside ends the span early")
+                self.assertIn(relative, inside)
+
+    def test_a_saved_record_s_finding_citing_other_code_is_posted_with_its_cited_paragraph(self) -> None:
+        versions = copy.deepcopy(test_review_fixture.VERSIONS)
+        timeout, retry = versions[2]["findings"]
+        timeout["cited"] = {"path": "src/lock.py", "line": 14}
+        retry["cited"] = {"path": "src/limits.py", "line": 7, "end_line": 9}
+        shutil.rmtree(self.archive)
+        with mock.patch.object(test_review_fixture, "VERSIONS", versions):
+            test_review_fixture.commit_fixture(self.archive)
+        code, draft = self.review(FakeGitHub(), "--version", "3", "F001", "F002")
+        self.assertEqual(0, code, draft)
+        github = FakeGitHub()
+        code, lines = self.review(github, "--version", "3", "--post", draft[-1][7:], "F001", "F002")
+        self.assertEqual(0, code, lines)
+        own, elsewhere = (comment["body"] for comment in self.sent_payload(github)["comments"])
+        self.assertNotIn("Cited:", own, "a finding citing its own line adds nothing")
+        self.assertTrue(elsewhere.endswith("\n\nCited: `src/limits.py:7-9`"), elsewhere)
+
+    def test_the_cited_paragraph_counts_toward_the_body_limit(self) -> None:
+        finding = {"path": "src/lock.py", "line": 13, "cited": {"path": "src/other.py", "line": 2}}
+        cited = "\n\nCited: `src/other.py:2`"
+        fits = "x" * (review_post.BODY_LIMIT - len(cited))
+        self.assertEqual(fits + cited, review_post.comment_body("A001", None, fits, finding))
+        with self.assertRaisesRegex(review_post.PostError, "A001's comment is 65537 characters, more than the 65536"):
+            review_post.comment_body("A001", None, fits + "x", finding)
+        self.assertEqual(fits + "x", review_post.comment_body("A001", None, fits + "x"))
+
     def test_a_body_with_backslashes_and_backticks_arrives_unchanged(self) -> None:
         body = 'Use `re.compile(r"\\d+\\\\")`, not "\\n" in ```python\nprint("\\t")\n```.\n\n$HOME `$(x)` \\'
         path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, body)])
