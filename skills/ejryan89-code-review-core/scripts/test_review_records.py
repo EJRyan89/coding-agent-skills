@@ -344,6 +344,8 @@ class RecordTests(unittest.TestCase):
             ({"path": "a.cs", "line": 1, "column": 2}, "", "an object of known fields", 'unknown field "column"'),
             ({"path": "a.cs", "line": 0}, ".line", "an integer of at least 1", "integer 0"),
             ({"path": "a.cs", "line": 3, "end_line": 2}, ".end_line", "an integer of at least 3", "integer 2"),
+            ({"path": "", "line": 1}, ".path", "a non-empty string", "an empty string"),
+            ({"path": 7, "line": 1}, ".path", "a non-empty string", "integer 7"),
             ({"path": "../a.cs", "line": 1}, ".path", safe, '"../a.cs"'),
             # What a diff header may not name, `reviewable_path` judges: each would break the one line a report, a
             # prompt, or a comment gives it, or name no file of its own.

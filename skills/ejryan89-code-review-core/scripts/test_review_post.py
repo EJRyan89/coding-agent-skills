@@ -737,6 +737,24 @@ class PostTests(PostFixture):
         self.assertNotIn("Cited:", own, "a finding citing its own line adds nothing")
         self.assertTrue(elsewhere.endswith("\n\nCited: `src/limits.py:7-9`"), elsewhere)
 
+    def test_a_chosen_finding_with_only_its_severity_label_is_refused_naming_it(self) -> None:
+        path = self.findings_file([self.audit_finding("A001", "src/lock.py", 13, "MUST FIX:")])
+        github = FakeGitHub()
+        self.assert_refused(
+            github, self.review(github, "--findings-file", str(path), "A001"), "A001 has no text but its severity label"
+        )
+        versions = copy.deepcopy(test_review_fixture.VERSIONS)
+        timeout, _ = versions[2]["findings"]
+        timeout.pop("title", None)
+        timeout["body"] = "MUST FIX:"
+        shutil.rmtree(self.archive)
+        with mock.patch.object(test_review_fixture, "VERSIONS", versions):
+            test_review_fixture.commit_fixture(self.archive)
+        github = FakeGitHub()
+        self.assert_refused(
+            github, self.review(github, "--version", "3", "F001"), "F001 has no text but its severity label"
+        )
+
     def test_the_cited_paragraph_counts_toward_the_body_limit(self) -> None:
         finding = {"path": "src/lock.py", "line": 13, "cited": {"path": "src/other.py", "line": 2}}
         cited = "\n\nCited: `src/other.py:2`"

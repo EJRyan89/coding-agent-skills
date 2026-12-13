@@ -757,7 +757,7 @@ class CitedFileTests(LazySnapshotFixture):
 
         with self.assertRaisesRegex(RuntimeContractError, "does not hash to blob"):
             self.cite("src/unchanged.py", blob_reader=wrong)
-        with self.assertRaisesRegex(RuntimeContractError, "names no checkout"):
+        with self.assertRaises(RuntimeContractError) as unfetched:
             cited_file(
                 None,
                 self.source,
@@ -766,15 +766,19 @@ class CitedFileTests(LazySnapshotFixture):
                 commit=self.head,
                 staging=self.run_directory,
             )
+        self.assertEqual(
+            'Source snapshot lists "src/unchanged.py" to fetch but names no checkout', str(unfetched.exception)
+        )
         self.assertNotIn("src/unchanged.py", self.held())
 
     def test_a_fetch_past_the_size_limit_is_snapshot_full(self) -> None:
         held = sum((self.source / path).stat().st_size for path in self.held() if path != "source-snapshot.json")
         with (
             mock.patch.object(review_runtime, "MAX_SOURCE_SNAPSHOT_BYTES", held + len(UNCHANGED) - 1),
-            self.assertRaisesRegex(SnapshotFull, "would exceed the size limit"),
+            self.assertRaises(SnapshotFull) as full,
         ):
             self.cite("src/unchanged.py")
+        self.assertEqual("Source snapshot would exceed the size limit", str(full.exception))
         self.assertNotIn("src/unchanged.py", self.held())
 
     def test_a_snapshot_of_another_repository_or_commit_is_refused(self) -> None:
@@ -850,6 +854,22 @@ class SearchTests(LazySnapshotFixture):
         with mock.patch.object(review_runtime, "MAX_MATCH_CHARACTERS", 8):
             self.assertEqual([("src/unchanged.py", "1", "def help...")], self.search("def helper")[0])
         self.assertEqual(([], False), self.search("no such text anywhere"))
+
+    def test_a_matched_line_shows_a_carriage_return_or_nul_as_a_space_and_other_bytes_as_replacements(self) -> None:
+        # A NUL past the binary probe leaves the file text; a CR within the line is shown, unlike its CRLF's.
+        lead = b"x" * review_runtime.BINARY_PROBE_BYTES + b"\n"
+        (self.checkout / "src" / "mixed.txt").write_bytes(lead + b"needle \xff mid\r\0 tail\r\n")
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "mixed")
+        head = git(self.checkout, "rev-parse", "HEAD")
+        source = self.root / "mixed"
+        materialize_source_snapshot(
+            self.checkout, REPOSITORY, head, source, changed_paths=["src/changed.py"], upfront=reads_settings
+        )
+        self.assertEqual(
+            ([("src/mixed.txt", "2", "needle � mid   tail")], False),
+            search_source(self.checkout, source, "needle", repository=REPOSITORY, commit=head),
+        )
 
     def test_a_pattern_git_cannot_read_fails(self) -> None:
         with self.assertRaises(RuntimeContractError):
