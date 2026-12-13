@@ -127,7 +127,11 @@ NOT_HELD: dict[str, str] = {
     ),
     "review_documents._pdftotext": THROWAWAY,
     "powershell_commands.listed": THROWAWAY,
-    "review_document.output_root": THROWAWAY,
+    "review_document.left_behind": "removes, when a build fails, only the folders that build made by its own make, "
+    "which refuses a name already taken: a fixture folder in the output directory, and the temporary or --output "
+    "folders and those above them, by os.rmdir, which refuses one holding anything, so no file of the user's is "
+    "changed; a refusal before the build writes reaches none of them, so the fault corpus has none to hold, and "
+    "test_review_document.py's OutputTests hold it instead",
     "review_document.write_file": "writes a fixture into the --output folder, which must be new or empty, or a new "
     "temporary one",
     "review_synthesis.Staged.stage_run": "makes the synthesis agent's run folder, new for each report",
