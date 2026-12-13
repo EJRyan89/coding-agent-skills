@@ -99,6 +99,13 @@ import runtime_support
 from bash_syntax import BashSyntaxError, refusing
 from call_tables import PROCESS_STARTS
 from exit_tables import NOT_SCANNED
+from git_client import (
+    GREP_GROUPS,
+    GREP_OPTIONAL_SHORT,
+    GREP_PATTERN_SHORT,
+    GREP_VALUED_LONG,
+    GREP_VALUED_SHORT,
+)
 from git_subcommands import UNREAD_PART, bash_git_subcommands, powershell_program
 from path_containment import within
 from python_checks import rendered_text
@@ -137,29 +144,22 @@ CAT_FILE_ENTRIES = frozenset({"-e", "-s", "-t", "--batch-check"})
 CONVERTING_OPTIONS = frozenset({"--filters", "--textconv"})
 CAT_FILE = "cat-file"
 GIT = "git"
-# git grep's options that take the next word as their value, as -e and -f take a pattern and a file of them, and the
-# short ones among them, which take the rest of their word when it holds more, as -A3 does; -O takes the rest of its
-# word as an optional pager. ( and ) group patterns as options with no dash do. With no revision before `--`, or given
-# --no-index, grep reads the files of the working tree, unless --cached sends it to the index's blobs; --index or
-# --no-no-index undoes --no-index, and --no-cached undoes --cached, the last word deciding, as parse-options sets an
-# OPT_NEGBIT and an OPT_BOOL. Each git resolves an abbreviated long option against its own options, so a proper
-# prefix of any of these spellings, or of a valued option or its negation, is refused rather than read.
+# git grep's option grammar, which options take a value and how, is git_client's GREP_VALUED_LONG, GREP_VALUED_SHORT,
+# GREP_PATTERN_SHORT, GREP_OPTIONAL_SHORT, and GREP_GROUPS, held there once for this policy and the hub guard. With no
+# revision before `--`, or given --no-index, grep reads the files of the working tree, unless --cached sends it to the
+# index's blobs; --index or --no-no-index undoes --no-index, and --no-cached undoes --cached, the last word deciding, as
+# parse-options sets an OPT_NEGBIT and an OPT_BOOL. Each git resolves an abbreviated long option against its own
+# options, so a proper prefix of any of these spellings, or of a valued option or its negation, is refused rather than
+# read.
 GREP = "grep"
-GREP_VALUED_OPTIONS = frozenset(
-    {"--max-count", "--max-depth", "--threads", "--context", "--after-context", "--before-context"}
-)
-GREP_VALUED_SHORT = frozenset("efABCm")
-GREP_PATTERN_SHORT = frozenset("ef")
-GREP_OPTIONAL_SHORT = frozenset("O")
-GREP_GROUPS = frozenset({"(", ")"})
 GREP_FILES = "--no-index"
 GREP_NOT_FILES = frozenset({"--index", "--no-no-index"})
 GREP_INDEX = "--cached"
 GREP_NOT_INDEX = "--no-cached"
 GREP_SPELLED = frozenset(
     {GREP_FILES, *GREP_NOT_FILES, GREP_INDEX, GREP_NOT_INDEX}
-    | GREP_VALUED_OPTIONS
-    | {f"--no-{option[2:]}" for option in GREP_VALUED_OPTIONS}
+    | GREP_VALUED_LONG
+    | {f"--no-{option[2:]}" for option in GREP_VALUED_LONG}
 )
 # GitClient's method that reads a file's committed bytes at a commit, whose every call is a reader of them.
 FILE_AT = "file_at"
@@ -343,7 +343,7 @@ def _greps_working_tree(words: Sequence[str], line: int) -> bool:
             files = word == GREP_FILES
         elif word in (GREP_INDEX, GREP_NOT_INDEX):
             cached = word == GREP_INDEX
-        elif word in GREP_VALUED_OPTIONS:
+        elif word in GREP_VALUED_LONG:
             index += 1
         elif not word.startswith("--") and word not in GREP_GROUPS:
             gives, takes_next = _short_options(word)

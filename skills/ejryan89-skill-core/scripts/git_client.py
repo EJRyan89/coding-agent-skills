@@ -294,11 +294,25 @@ class CarrierOptions:
     valued: frozenset[str] = frozenset()
 
 
+# git grep's option grammar, as `git grep -h` lists it, held once for every reader of a grep's words: the hub guard's
+# grep row and the tree_readers validation policy, and CARRIER_OPTIONS below. The long options that take the next word
+# or a value after `=`; the letters that take the rest of their word when it holds more, as -A3 does, or else the next
+# word, of which -e and -f give the pattern, a pattern and a file of them; the letter that takes only the rest of its
+# word, as an optional pager; and ( and ), which group patterns as options spelled with no dash. GREP_VALUED spells
+# every valued option as a word does alone.
+GREP_VALUED_LONG = frozenset(
+    {"--max-count", "--max-depth", "--threads", "--context", "--after-context", "--before-context"}
+)
+GREP_VALUED_SHORT = frozenset("efABCm")
+GREP_PATTERN_SHORT = frozenset("ef")
+GREP_OPTIONAL_SHORT = frozenset("O")
+GREP_GROUPS = frozenset({"(", ")"})
+GREP_VALUED = GREP_VALUED_LONG | {f"-{letter}" for letter in GREP_VALUED_SHORT}
 # The options a plain client refuses, of the subcommands that take one, with every letter that takes a value bundled.
 # Each long option is named without its `--`, as git's option tables name it.
 CARRIER_OPTIONS = {
     "rebase": CarrierOptions(frozenset({"exec"}), frozenset("x"), frozenset("sXCSr")),
-    "grep": CarrierOptions(frozenset({"open-files-in-pager"}), frozenset("O"), frozenset("efABCm")),
+    "grep": CarrierOptions(frozenset({"open-files-in-pager"}), frozenset("O"), GREP_VALUED_SHORT),
     "fetch": CarrierOptions(frozenset({"upload-pack"})),
     "pull": CarrierOptions(frozenset({"upload-pack"})),
     "ls-remote": CarrierOptions(frozenset({"upload-pack", "exec"})),
