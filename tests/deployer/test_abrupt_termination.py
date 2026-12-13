@@ -34,7 +34,7 @@ from harness import REPOSITORY_ROOT, Deployment, Result, deployer, tree_state
 
 from deployer import hashing, journal
 from deployer.kinds import KINDS
-from deployer.names import JOURNAL_FILE, deletion_name, transient_name
+from deployer.names import JOURNAL_FILE, checking_name, deletion_name, transient_name
 
 __all__ = ["deployer"]
 
@@ -122,7 +122,10 @@ BEFORE_COMMIT = {
 # Each boundary from the manifest commit on, which recovery finishes.
 AFTER_COMMIT = {
     "the manifest is committed": Boundary("write_atomic", r"/\.deploy-manifest\.json$"),
-    "a displaced copy is half deleted": moved(re.escape(transient_name("alpha")), re.escape(deletion_name("alpha"))),
+    "a displaced copy is at its checking name": moved(
+        re.escape(transient_name("alpha")), re.escape(checking_name("alpha"))
+    ),
+    "a displaced copy is half deleted": moved(re.escape(checking_name("alpha")), re.escape(deletion_name("alpha"))),
     "the kept copy's move is journaled": journaled("preserve", "beta"),
     "the kept copy is moved under .backups": moved(BETA_AWAY, r"/\.backups/[^/]+/beta"),
     "the journal is deleted": Boundary("remove", f"/{re.escape(JOURNAL_FILE)}$"),
@@ -340,11 +343,23 @@ def test_a_run_killed_after_its_commit_is_finished(deployer: Deployment, name: s
     assert_deployed(deployer, before)
 
 
-def test_a_rollback_killed_partway_is_finished_by_the_next_recovery(deployer: Deployment) -> None:
+@pytest.mark.parametrize(
+    ("source", "destination"),
+    [
+        # The rollback judges what the run installed again at its checking name: this kill leaves it there unjudged.
+        (r"/\.claude/skills/beta", checking_name("beta")),
+        # It then removes it under its deletion name, so this kill leaves beta half deleted.
+        (checking_name("beta"), deletion_name("beta")),
+    ],
+    ids=["at its checking name", "half deleted"],
+)
+def test_a_rollback_killed_partway_is_finished_by_the_next_recovery(
+    deployer: Deployment, source: str, destination: str
+) -> None:
     before = prepare(deployer)
     run, _ = kill_at(deployer, BEFORE_COMMIT["the last item is installed"], *KILLED_RUN)
-    # The rollback removes what the run installed under its deletion name, so this kill leaves beta half deleted.
-    run_child(deployer, moved(r"/\.claude/skills/beta", re.escape(deletion_name("beta"))), changes_home=RECOVERS)
+    pattern = source if source.startswith("/") else re.escape(source)
+    run_child(deployer, moved(pattern, re.escape(destination)), changes_home=RECOVERS)
     assert not (deployer.skills_dir / "beta").exists()
     assert [path.name for path in deployer.paths.staging_root.iterdir()] == [run]
     recovered = recover(deployer, holder(deployer))

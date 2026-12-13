@@ -357,7 +357,7 @@ class StateFileTests(DeployerTestCase):
         self.write(kept / "SKILL.md", "What the run moved aside")
         shown_run = platform_support.normalize(run)
         cleanup = (
-            f"  When no .deploying-bak remains, delete {shown_run} and rerun with --dry-run. "
+            f"  When no .deploying-bak or .deploying-chk remains, delete {shown_run} and rerun with --dry-run. "
             'See "When recovery fails" in docs/recovery.md.'
         )
         for committed, state in (
@@ -374,7 +374,9 @@ class StateFileTests(DeployerTestCase):
                     result.stderr,
                     f"  ERROR: Run {RUN_ID}'s journal is not a file. Retaining {shown_run} for manual inspection.",
                     f"  Run {RUN_ID} {state} A replaced copy sits beside its item as <name>.deploying-bak; a retained "
-                    f"backup is under .backups/{RUN_ID}/ in the same root.",
+                    f"backup is under .backups/{RUN_ID}/ in the same root. A copy the deployer was checking before "
+                    "deleting it sits beside its item as .<name>.deploying-chk: compare it with the item, keep "
+                    "whichever copy you want, and move the other out of the root.",
                     cleanup,
                 )
                 self.assertTrue((kept / "SKILL.md").is_file())

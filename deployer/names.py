@@ -7,10 +7,12 @@ from .errors import SourceRefusal
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._ -]+$")
 # The deployer's own files beside an item: <item>.deploying-bak is its transient backup during a deployment (plan.py,
-# journal.py), .<item>.deploying-del a copy of it being deleted (journal.py), or .<item>.deploying-del.<token> while
-# something an earlier deletion left holds the first name, and .<file>.tmp.<suffix> an atomic write in progress
-# (fsops.py). No item may take any of these forms; a safe name never starts with a dot.
+# journal.py), .<item>.deploying-chk a copy of it the deployer judges again before it deletes it (journal.py),
+# .<item>.deploying-del a copy of it being deleted (journal.py), or .<item>.deploying-del.<token> while something an
+# earlier deletion left holds the first name, and .<file>.tmp.<suffix> an atomic write in progress (fsops.py). No item
+# may take any of these forms; a safe name never starts with a dot.
 BACKUP_SUFFIX = ".deploying-bak"
+CHECKING_SUFFIX = ".deploying-chk"
 DELETION_SUFFIX = ".deploying-del"
 # The token that tells one spare deletion name of an item from another: lowercase hex of a fixed length, which no
 # deletion name of another item can end in, since every one ends in DELETION_SUFFIX or in another such token.
@@ -31,6 +33,13 @@ SAFE_NAME_RULES = (
 def transient_name(item: str) -> str:
     """The name of item's transient backup, beside it while a deployment replaces it."""
     return f"{item}{BACKUP_SUFFIX}"
+
+
+def checking_name(item: str) -> str:
+    """The name a copy of item takes while the deployer judges again whether it may delete it: no writer that reaches
+    the copy by its item's path can change it there, and, unlike a deletion name, nothing deletes what stands there
+    unread, so a copy found there after a kill is judged again, and one that changed is put back."""
+    return f".{item}{CHECKING_SUFFIX}"
 
 
 def deletion_name(item: str) -> str:
