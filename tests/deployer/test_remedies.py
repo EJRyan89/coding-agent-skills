@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import process_identity
 from harness import (
+    CHECKING_STEP,
     DEPLOY_COMMAND,
     FAILS_PARTWAY,
     REPOSITORY_ROOT,
@@ -656,8 +657,11 @@ class RecoveryRemedyTests(RemedyTestCase):
             # Pinned against a literal: the first step a user reads.
             "  Run 20260101-000000-gone was not committed to the manifest, so put back the copies it replaced. "
             "A replaced copy sits beside its item as <name>.deploying-bak; a retained backup is under "
-            ".backups/20260101-000000-gone/ in the same root.",
-            f"  When no .deploying-bak remains, delete {forward(run)} and rerun with --dry-run. {SEE_RECOVERY_FAILED}",
+            ".backups/20260101-000000-gone/ in the same root. A copy the deployer was checking before deleting it "
+            "sits beside its item as .<name>.deploying-chk: compare it with the item, keep whichever copy you want, "
+            "and move the other out of the root.",
+            f"  When no .deploying-bak or .deploying-chk remains, delete {forward(run)} and rerun with --dry-run. "
+            f"{SEE_RECOVERY_FAILED}",
         )
         self.assert_refusal(
             result.output,
@@ -680,7 +684,7 @@ class RecoveryRemedyTests(RemedyTestCase):
             # Pinned against a literal: the first step a user reads.
             "  Run 20260101-000000-done was committed to the manifest, so keep the copies it installed. "
             "A replaced copy sits beside its item as <name>.deploying-bak; a retained backup is under "
-            ".backups/20260101-000000-done/ in the same root.",
+            f".backups/20260101-000000-done/ in the same root. {CHECKING_STEP}",
             manual_steps(run, committed=True)[1],
         )
 
