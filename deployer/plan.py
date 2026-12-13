@@ -19,7 +19,7 @@ from .arguments import PROG, usage_error
 from .context import Context
 from .errors import DeployError, SourceRefusal, see_recovery
 from .kinds import ADAPTER_KIND, AGENT_KIND, DEPENDENCY_KINDS, KINDS, MODIFIED, SHARED, SKILL, ItemKind
-from .names import JOURNAL_FILE, require_safe_name, transient_name
+from .names import JOURNAL_FILE, checking_name, require_safe_name, transient_name
 from .paths import Paths
 from .report import (
     ACTION_LABELS,
@@ -529,13 +529,28 @@ def _retained(context: Context, kind: ItemKind, survivors: list[str], staged: li
 
 
 def _ensure_transient_available(item: str, base: Path) -> None:
+    """Refuse an item whose transient backup name or checking name is taken, before the first change.
+
+    A run moves the item to its transient backup name, and a rollback or a finalization moves a copy it would delete to
+    its checking name, judging it there again. Something already at either name is no copy of this run's: a stale
+    backup, or a copy an earlier run could put nowhere else, or one the user made, which a run reaching it would take
+    for its own. A name whose stat fails raises here, refusing the plan.
+    """
     transient = base / transient_name(item)
-    # A stale backup whose stat fails raises here, refusing the plan, since the run's move could replace it.
     if file_presence.is_occupied(transient):
         raise DeployError(
             f"ERROR: Refusing to deploy '{item}': transient backup "
             f"already exists at {platform_support.normalize(transient)}",
             "Resolve or remove the stale backup after verifying its contents, then retry.",
+            see_recovery("Backups"),
+        )
+    checking = base / checking_name(item)
+    if file_presence.is_occupied(checking):
+        raise DeployError(
+            f"ERROR: Refusing to deploy '{item}': a copy the deployer was checking is at "
+            f"{platform_support.normalize(checking)}",
+            "Compare it with the item beside it, keep whichever copy you want, move the other out of the root, then "
+            "retry.",
             see_recovery("Backups"),
         )
 
