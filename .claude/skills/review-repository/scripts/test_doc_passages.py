@@ -466,6 +466,21 @@ class ConditionTests(unittest.TestCase):
                     self.run_condition(diff),
                 )
 
+    def test_a_copy_s_definition_after_a_lone_cr_is_named_at_the_line_git_numbers(self) -> None:
+        # A lone CR ends a line where Python reads it, so the copy is read line by line at it, but git numbers lines at
+        # LF alone: the class is on git's line 3, the fourth line read. A hunk none at its line names that line.
+        self.document("docs/guide.md", "Build a `Checker` first.\n")
+        self.document("tools/b.py", "X = 2\rY = 3\n\nclass Checker:\n    pass\n")
+        self.assertEqual(
+            (
+                0,
+                "PASSAGES 1 given=1 excluded=0\n",
+                "PASSAGE docs/guide.md:1 names Checker (class in tools/b.py, copied from tools/a.py), "
+                "hunk none at new lines 3-3\nBuild a `Checker` first.\n",
+            ),
+            self.run_condition(COPY),
+        )
+
     def test_a_copy_in_an_agent_folder_is_read_where_the_snapshot_holds_it(self) -> None:
         # The snapshot holds a code file kept in an agent folder at a path naming no agent folder, which its manifest
         # records, and never at its own path, so the copy's definitions are read there.

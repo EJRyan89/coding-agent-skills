@@ -2716,6 +2716,32 @@ class ReviewerScenarioTests(unittest.TestCase):
             self.refusal(),
         )
 
+    def test_a_cited_file_the_loader_cannot_read_is_refused_with_why(self) -> None:
+        module = "skills/ejryan89-code-review-core/scripts/review_reporting.py"
+        found = {
+            "kind": "finding",
+            "path": module,
+            "lines": [13],
+            "severity": "SHOULD_FIX",
+            "source": "sibling-spellings",
+        }
+        directory = self.scoped_case({**found, "cited": {"path": "README.md", "lines": [1]}})
+        error = OSError(errno.EACCES, "denied to the test")
+        cited = directory / "head" / "README.md"
+        read_bytes = Path.read_bytes
+
+        def refuse(path: Path) -> bytes:
+            if path == cited:
+                raise error
+            return read_bytes(path)
+
+        with mock.patch.object(Path, "read_bytes", refuse):
+            refused = self.refusal()
+        self.assertEqual(
+            f"case: cannot read cited README.md in the scenario's head: [Errno {errno.EACCES}] {error.strerror}",
+            refused,
+        )
+
     def test_a_scoped_expectation_reaches_a_renamed_file_by_its_earlier_path(self) -> None:
         # Routing matches a renamed file by either of its paths, as the diff git computes between the trees names them.
         policy = "".join(f"SPELLING_{number} = {number}\n" for number in range(20))
