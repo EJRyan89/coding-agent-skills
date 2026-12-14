@@ -678,9 +678,8 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             ".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n",
         }
         broken = [
-            "Codex: AGENTS.md redirects to CLAUDE.md, which is not at the root — the redirect is all Codex loads",
-            "Cloud agent: AGENTS.md redirects to CLAUDE.md, which is not at the root — the redirect is all Cloud agent "
-            "loads",
+            "Codex: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Codex loads",
+            "Cloud agent: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Cloud agent loads",
         ]
         result = self._audit(files)
         self.assertEqual("unconfigured", result.authority)
@@ -721,9 +720,11 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                 )
                 self.assertEqual(result_line, result.result)
 
-    def test_a_conforming_override_masks_only_a_claude_md_that_is_there(self) -> None:
+    def test_a_conforming_override_masks_the_project_claude_md_wherever_it_is(self) -> None:
+        # Claude Code reads the project CLAUDE.md at the root or at .claude/CLAUDE.md, so either is the CLAUDE.md an
+        # override masks.
         maintained = AGENTS_TEXT + "\n## Maintaining AI Agent Config\n\nBy hand.\n"
-        for claude, expected in ((True, "ERROR"), (False, "INFO")):
+        for claude in (True, False):
             with self.subTest(claude=claude), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 files: dict[str, str | bytes] = {".claude/CLAUDE.md": maintained, "AGENTS.override.md": AGENTS_TEXT}
@@ -731,9 +732,48 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                 result = audit.audit(root)
                 self.assertEqual("conforming", result.authority)
                 self.assertEqual(
-                    [expected],
+                    ["ERROR"],
                     [f.severity for f in result.findings if f.path == "AGENTS.override.md" and f.check == "layering"],
                 )
+
+    def test_a_claude_md_under_dot_claude_is_the_project_claude_md_a_root_agents_md_stands_beside(self) -> None:
+        # A .claude/CLAUDE.md alone keeps the findings a root CLAUDE.md draws: a redirect to it is the adapter, and a
+        # plain AGENTS.md leaves it unloaded.
+        maintained = AGENTS_TEXT + "\n## Maintaining AI Agent Config\n\nBy hand.\n"
+        cases: tuple[tuple[str, str, str, tuple[str, str | None, str], str], ...] = (
+            (
+                "conforming",
+                maintained,
+                REDIRECTING_AGENTS,
+                ("INFO", None, "Codex: AGENTS.md adapter redirects to CLAUDE.md"),
+                "COMPLIANT",
+            ),
+            (
+                "conforming",
+                maintained,
+                PLAIN_AGENTS,
+                ("WARNING", None, "Codex: non-redirecting AGENTS.md — CLAUDE.md not loaded through adapter"),
+                "COMPLIANT",
+            ),
+            (
+                "ambiguous",
+                AGENTS_TEXT,
+                REDIRECTING_AGENTS,
+                ("INFO", None, "Codex: AGENTS.md adapter redirects to CLAUDE.md"),
+                "COMPLIANT",
+            ),
+        )
+        for authority, claude, agents, codex, result_line in cases:
+            with self.subTest(authority=authority, agents=agents), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {".claude/CLAUDE.md": claude, "AGENTS.md": agents})
+                result = audit.audit(root)
+                self.assertEqual(authority, result.authority)
+                self.assertIn(
+                    codex,
+                    [(f.severity, f.path, f.message) for f in result.findings if f.message.startswith("Codex:")],
+                )
+                self.assertEqual(result_line, result.result)
 
     def test_a_repository_with_nothing_to_audit_runs_no_check_after_the_inventory(self) -> None:
         _write_fixture(self.root, {".github/workflows/ci.yml": "on: push\n", "README.md": "# Readme\n"})
@@ -9271,8 +9311,7 @@ class CodexLayeringTests(unittest.TestCase):
                 (
                     "ERROR",
                     "AGENTS.md",
-                    "Codex: AGENTS.md redirects to CLAUDE.md, which is not at the root — the redirect is all Codex "
-                    "loads",
+                    "Codex: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Codex loads",
                 )
             ],
             self._codex({"AGENTS.md": REDIRECTING_AGENTS}),

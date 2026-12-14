@@ -233,8 +233,9 @@ class AuditResult:
 
         Any ERROR is ERRORS, since the checks that found it ran. Without one the run is INCONCLUSIVE when the
         inventory found nothing to check (scope not-applicable), when outside the generator scheme no file shows a
-        runtime or surface (no-declared-scope), so no target-specific check ran, or when a manifest names another
-        canonical source, whose generated files the audit cannot check; else COMPLIANT.
+        runtime or surface (no-declared-scope), so no instruction-layering check ran for any runtime or surface, though
+        the checks of the files the repository holds, such as its Claude Code settings or MCP configuration, did, or
+        when a manifest names another canonical source, whose generated files the audit cannot check; else COMPLIANT.
         """
         if any(f.severity == "ERROR" for f in self.findings):
             return "ERRORS"
@@ -2791,6 +2792,12 @@ class InstructionSources:
     path_instructions: bool
     claude_rules: bool
 
+    @property
+    def project_claude_md(self) -> bool:
+        """Whether the repository holds the project CLAUDE.md, at its root or at .claude/CLAUDE.md, the two places
+        Claude Code's memory page reads it from, and so a CLAUDE.md for a redirect or a root file to stand beside."""
+        return self.claude_md or self.dot_claude_md
+
 
 def _instruction_sources(root: Path) -> InstructionSources:
     agents_md = found_file(root, root / "AGENTS.md")
@@ -2934,17 +2941,16 @@ def _codex_size(root: Path, name: str) -> list[Finding]:
 
 
 def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -> list[Finding]:
-    """A root AGENTS.md that only redirects to CLAUDE.md: the adapter, or, with no root CLAUDE.md, a redirect to
+    """A root AGENTS.md that only redirects to CLAUDE.md: the adapter, or, with no project CLAUDE.md, a redirect to
     nothing, which leaves the agent no instructions but the redirect, so a finding of severity `no_source`."""
-    if sources.claude_md:
+    if sources.project_claude_md:
         return [Finding("INFO", "layering", message=f"{agent}: AGENTS.md adapter redirects to CLAUDE.md")]
     return [
         Finding(
             no_source,
             "layering",
             "AGENTS.md",
-            message=f"{agent}: AGENTS.md redirects to CLAUDE.md, which is not at the root — the redirect is all "
-            f"{agent} loads",
+            message=f"{agent}: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all {agent} loads",
         )
     ]
 
@@ -2964,7 +2970,7 @@ def _codex_root_selection(
             no_source, "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"
         )
     name, holds_text = choice
-    if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects and sources.claude_md:
+    if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects and sources.project_claude_md:
         return _codex_layering_finding(
             "ERROR",
             "AGENTS.override.md masks the generated AGENTS.md adapter"
@@ -2979,8 +2985,8 @@ def _codex_root_selection(
         )
     if name == "AGENTS.md" and sources.agents_redirects:
         return _redirect_finding("Codex", sources, no_source)
-    if not sources.claude_md:
-        # Without a root CLAUDE.md there is none for the file Codex chooses to leave unloaded: it is the source.
+    if not sources.project_claude_md:
+        # Without a project CLAUDE.md there is none for the file Codex chooses to leave unloaded: it is the source.
         return _codex_layering_finding("INFO", f"Codex: effective root source: {name}", name)
     if name == "AGENTS.override.md":
         return _codex_layering_finding(
@@ -3107,8 +3113,8 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str = "ERROR"
     """The one root instruction file the cloud agent selects."""
     if sources.agents_md and sources.agents_redirects:
         return _redirect_finding("Cloud agent", sources, no_source)[0]
-    if sources.agents_md and not sources.claude_md:
-        # Without a root CLAUDE.md there is none for AGENTS.md to leave unloaded: it is the source.
+    if sources.agents_md and not sources.project_claude_md:
+        # Without a project CLAUDE.md there is none for AGENTS.md to leave unloaded: it is the source.
         return Finding("INFO", "layering", "AGENTS.md", message="Cloud agent: effective root source: AGENTS.md")
     if sources.agents_md:
         return Finding(
