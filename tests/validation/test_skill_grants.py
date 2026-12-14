@@ -16,6 +16,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from skill_roots import sibling_scripts
+
+sys.path.insert(0, str(sibling_scripts("audit-skill")))
+
+import skill_inventory
 from frontmatter import FrontmatterError
 from skill_grants import (
     GRANTS_DOC,
@@ -389,6 +394,33 @@ class SkillGrantsFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     "skills/unread/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
+                    "script the skill reaches exits with a code the inventory cannot read; give that exit an int "
+                    "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
+                    f"see {RESULTS_DOC}"
+                ],
+                status_line_problems(root),
+            )
+
+    def test_status_line_policy_reports_the_exit_unread_line_and_nothing_for_the_unread_exit_it_rests_on(self) -> None:
+        # An UNREAD_EXIT line names the exit an EXIT_UNREAD rests on by its expression as written, which may hold
+        # spaces, and has no finding of its own, so the policy reports the EXIT_UNREAD alone.
+        script = "import sys\n\ndef main(extra: int) -> None:\n    sys.exit(1 + extra)\n"
+        run = '---\nname: {0}\n---\n\n```bash\npython -B "${{CLAUDE_SKILL_DIR}}/scripts/widget.py"\n```\n\n{1}\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deploy-meta/spaced.json": "{}",
+                    "skills/spaced/scripts/widget.py": script,
+                    "skills/spaced/SKILL.md": run.format("spaced", "It exits 3 when the plan is stale."),
+                },
+            )
+            lines = skill_inventory.status_lines(root / "skills" / "spaced")
+            self.assertIn("1 + extra", next(line for line in lines if line.startswith("UNREAD_EXIT ")))
+            self.assertEqual(
+                [
+                    "skills/spaced/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
                     "script the skill reaches exits with a code the inventory cannot read; give that exit an int "
                     "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
                     f"see {RESULTS_DOC}"

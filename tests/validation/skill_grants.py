@@ -135,6 +135,8 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
 
     The comparison is the audit-skill inventory's status_lines, so the audit and this policy cannot disagree. A line
     the agent need not act on is named as such in the Markdown, which is how a reader learns it needs nothing.
+    An UNREAD_EXIT line has no finding of its own, as audit-skill's SKILL.md says: it names an exit an EXIT_UNREAD
+    rests on by its expression as written, which may hold spaces, so it is passed over before a line is split.
     """
     tops = (root, root.resolve())
 
@@ -149,6 +151,8 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
     for skill_md in files:
         for line in skill_inventory.status_lines(skill_md.parent):
             kind, _, detail = line.partition(" ")
+            if kind == "UNREAD_EXIT":
+                continue
             path, number, word = detail.rsplit(" ", 2)
             where = f"{shown(path)}:{number}"
             if kind == "UNEXPLAINED":
