@@ -8616,3 +8616,139 @@ def test_a_powershell_print_is_read_in_any_case(script: str, printed: dict[str, 
     # PowerShell reads command names in any case, but only the names as written printed a word, so the word read as
     # one no script prints.
     assert skill_inventory.shell_facts(script, ".ps1").lines == printed
+
+
+@pytest.mark.parametrize(
+    ("script", "reads", "expected"),
+    [
+        pytest.param("import os\nmodule = os\nmodule._exit(3)\n", None, (set(), [(2, "os")]), id="os used as a value"),
+        pytest.param("import sys\nprint(sys.exit.__name__)\n", None, (set(), []), id="an exit call's __name__"),
+        pytest.param("import sys\nprint(sys.exit.__qualname__)\n", None, (set(), []), id="an exit call's __qualname__"),
+        pytest.param("import sys\nprint(sys.exit.__module__)\n", None, (set(), []), id="an exit call's __module__"),
+        pytest.param("from os.path import *\n_exit(3)\n", None, (set(), []), id="a star import of a dotted module"),
+        pytest.param("from os import *\nexit(3)\n", None, ({3}, []), id="a star import that binds no exit's name"),
+        pytest.param(
+            "from helpers import *\nraise exit\n", every_module, (set(), []), id="a raise of an exit call's name"
+        ),
+        pytest.param(
+            "from yaml import *\nraise SystemExit\n",
+            None,
+            (set(), [(1, "yaml"), (2, "SystemExit")]),
+            id="a raise of SystemExit a star import may rebind",
+        ),
+        pytest.param(
+            "from os import *\nfrom os import _exit\n_exit(3)\n",
+            None,
+            (set(), [(3, "_exit")]),
+            id="a name a star import and an import both bind",
+        ),
+        pytest.param(
+            "import sys\ndef main():\n    if sys.argv:\n        return 3\n    return 4\nsys.exit(main())\n",
+            None,
+            ({3, 4}, []),
+            id="every return of a function",
+        ),
+        pytest.param("class A(B):\n    pass\nclass B(A):\n    pass\n", None, (set(), []), id="a cycle of bases"),
+        pytest.param(
+            "from yaml import Base\nclass Stop(Base, Exception):\n"
+            "    def __init__(self):\n        super().__init__(7)\n",
+            None,
+            (set(), [(1, "yaml"), (2, "Stop")]),
+            id="another module's base before one of Python's own",
+        ),
+        pytest.param(
+            "class Stale(Exception):\n    def __init__(self):\n        super().__init__('stale')\n",
+            None,
+            (set(), []),
+            id="a builtin base and an __init__ of its own",
+        ),
+        pytest.param(
+            "from yaml import *\nclass Stop(SystemExit):\n    def __init__(self):\n        super().__init__(7)\n"
+            "raise Stop()\n",
+            None,
+            (set(), [(1, "yaml"), (2, "Stop")]),
+            id="SystemExit a star import may rebind as a base",
+        ),
+        pytest.param(
+            "class Stop(SystemExit):\n    def __init__(self):\n        super().__init__(code=7)\nraise Stop()\n",
+            None,
+            ({1}, []),
+            id="SystemExit's code given by a keyword it refuses",
+        ),
+        pytest.param("def handle(error: SystemExit) -> None:\n    pass\n", None, (set(), []), id="an annotation"),
+        pytest.param("import os\nshow(os, 'sep')\n", None, (set(), [(2, "os")]), id="os given to another call"),
+        pytest.param("import os\nif hasattr(os, 'O_BINARY'):\n    pass\n", None, (set(), []), id="os given to hasattr"),
+        pytest.param(
+            "import builtins\nimport os\nbuiltins.hasattr(os, 'O_BINARY')\n",
+            None,
+            (set(), []),
+            id="os given to builtins.hasattr",
+        ),
+        pytest.param("import os\ndef f(module: os) -> None:\n    pass\n", None, (set(), []), id="os as an annotation"),
+        pytest.param(
+            "import sys\ndef run_main(*, main):\n    sys.exit(main())\ndef go():\n    return 3\nrun_main(main=go)\n",
+            None,
+            (set(), [(6, "run_main(main=go)")]),
+            id="a run_main of its own that takes its function by keyword alone",
+        ),
+        pytest.param(
+            "import helpers.runner\nhelpers.runner.run_main(go)\n",
+            every_module,
+            (set(), [(2, "helpers.runner.run_main")]),
+            id="a run_main of a module in a package",
+        ),
+    ],
+)
+def test_each_form_the_exit_reader_reads_gives_its_codes_and_its_unread_exits(
+    script: str, reads: Callable[[str], bool] | None, expected: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # Each form pins one reading the exit reader's lines decide: a module used as a value and the data attributes
+    # that run nothing, what a star import binds, every return of a function, a cycle of bases, the classes that set a
+    # code of their own, the annotations and calls a module or an exit call stays in sight in, and the run_main calls.
+    tree = ast.parse(script)
+    found = skill_inventory.exit_codes(tree) if reads is None else skill_inventory.exit_codes(tree, reads=reads)
+    assert found == expected
+
+
+def test_an_exit_is_read_through_as_many_calls_as_the_depth_limit_allows_and_unread_where_it_runs_past() -> None:
+    # A chain of the script's own functions is read through DEPTH_LIMIT calls, at any point in the script, and a chain
+    # one longer is unread at the call past the limit, so the depth each reading reaches is undone after it.
+    def chain(prefix: str, links: int, code: int) -> str:
+        calls = "".join(f"def {prefix}{index}():\n    return {prefix}{index + 1}()\n" for index in range(links - 1))
+        return calls + f"def {prefix}{links - 1}():\n    return {code}\n"
+
+    limit = nesting_depth.DEPTH_LIMIT
+    script = "import sys\n" + chain("f", limit, 3) + chain("g", limit + 1, 4) + "sys.exit(f0())\nsys.exit(g0())\n"
+    past = 1 + 2 * limit + 2 * limit
+    assert skill_inventory.exit_codes(ast.parse(script)) == ({3}, [(past, f"g{limit}()")])
+
+
+def test_the_scripts_a_script_reaches_are_each_leading_part_of_a_dotted_import_and_its_own_imports(
+    tmp_path: Path,
+) -> None:
+    # Each leading part of a dotted module an import names is a module of its own, a package's __init__ or a module
+    # beside it, and each module reached is read for its own imports in turn, from its own folder.
+    files = {
+        "main.py": "from pkg.mod import thing\nfrom helpers.sub import other\n",
+        "pkg/__init__.py": "",
+        "pkg/mod.py": "import deep\n",
+        "helpers.py": "",
+        "pkg/deep.py": "",
+    }
+    trees = {}
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        trees[skill_inventory.opened_path(path)] = ast.parse(text)
+    start = skill_inventory.opened_path(tmp_path / "main.py")
+    reached = skill_inventory.reached([start], [], trees)
+    assert sorted(path.relative_to(start.parent).as_posix() for path in reached) == sorted(files)
+
+
+def test_a_dotted_module_of_a_package_beside_the_script_is_not_read_as_python_s_own(tmp_path: Path) -> None:
+    # Python finds a package beside the script before its own module of that name, so neither the package nor a
+    # dotted module of it is Python's own.
+    script = tmp_path / "main.py"
+    reads = skill_inventory.module_reads(script, [], {}, frozenset({tmp_path / "email"}))
+    assert (reads("email"), reads("email.utils"), reads("json.decoder")) == (False, False, True)

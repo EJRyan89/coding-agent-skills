@@ -3285,7 +3285,7 @@ class NameScopes:
 
 
 # The modules an import may name that hold no SystemExit subclass: Python's own.
-STANDARD_MODULES = frozenset({*sys.stdlib_module_names, "builtins"})
+STANDARD_MODULES = sys.stdlib_module_names
 
 
 class CallTargets:
@@ -3761,10 +3761,7 @@ class ExitSites:
             return frozenset({written}), not foreign
         key = (id(owner), root.id)
         if key not in self.targets:
-            self.targets[key] = frozenset(
-                import_target(each.node, root.id) if each.kind == IMPORT else None
-                for each in self.scopes.sites.get(key, [])
-            )
+            self.targets[key] = frozenset(import_target(each.node, root.id) for each in self.scopes.sites[key])
         names = frozenset(
             written if target is None else builtin_spelling(target + rest) for target in self.targets[key]
         )
@@ -3794,7 +3791,7 @@ class ExitSites:
         rather than what it returns, among them."""
         if not isinstance(node, ast.Name) or self.scopes.owner(node) is not self.tree:
             return None
-        bindings = self.scopes.sites.get((id(self.tree), node.id), [])
+        bindings = self.scopes.sites[(id(self.tree), node.id)]
         if len(bindings) != 1 or not isinstance(bindings[0].node, ast.FunctionDef):
             return None
         return None if bindings[0].node.decorator_list else bindings[0].node
@@ -3976,7 +3973,7 @@ class ExitSites:
             if exit_calls.SYSTEM_EXIT in names:
                 bases.append(None if sure else [])
             elif isinstance(base, ast.Name) and self.scopes.owner(base) is self.tree:
-                bound = self.scopes.sites.get((id(self.tree), base.id), [])
+                bound = self.scopes.sites[(id(self.tree), base.id)]
                 if len(bound) == 1 and isinstance(bound[0].node, ast.ClassDef):
                     inner = self.exit_class(bound[0].node)
                     if inner is not None:
@@ -3988,11 +3985,7 @@ class ExitSites:
             return None
         codes: list[int] = []
         if len(node.bases) == 1 and keeps and bases == [None] and init is not None:
-            system_exit = ast.Name(id=exit_calls.SYSTEM_EXIT, ctx=ast.Load())
-            codes = self.exit_call(
-                ast.copy_location(ast.Call(func=system_exit, args=init.args, keywords=init.keywords), init),
-                exit_calls.SYSTEM_EXIT,
-            )
+            codes = self.exit_call(init, exit_calls.SYSTEM_EXIT)  # SystemExit's own arguments
         elif len(node.bases) == 1 and keeps and init is None and bases[0]:
             codes = list(bases[0] or [])
         if not codes:
@@ -4057,9 +4050,7 @@ class ExitSites:
         """The codes a call exits with: run_main's, an exit call's, and none for any other, with a call of a name that
         may be an exit call but surely is not one recorded unread, and a call of the script's own run_main kept in
         `runners` for once every exit is read, since only then has `passed_on` found each one that passes on."""
-        names, sure = (
-            self.readings(node.func) if isinstance(node.func, ast.Name | ast.Attribute) else (frozenset(), True)
-        )
+        names, sure = self.readings(node.func)
         if sure and names == {RUN_MAIN}:
             return self.ran(node, "main")
         if sure and len(names) == 1 and (function := next(iter(names))) in exit_calls.EXIT_CALLS:
@@ -4288,7 +4279,7 @@ def python_facts(
     if "run_main" in names:
         facts.words.add("FAILED")
         facts.codes |= RUN_MAIN_CODES
-    if any(found.module.partition(".")[0] == "argparse" for found in module_imports(tree)):
+    if any(found.module == "argparse" for found in module_imports(tree)):
         facts.codes.add(USAGE_CODE)
     return facts
 
