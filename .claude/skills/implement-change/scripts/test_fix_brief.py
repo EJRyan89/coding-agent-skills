@@ -643,6 +643,23 @@ def test_each_line_the_docstring_names_is_one_the_script_prints(
     assert keys == printed == {"ISSUE", "BRIEF", "FAILED"}
 
 
+# The pre-push run SKILL.md's step 7 asks for before every push, written out rather than read from the rules.
+PRE_PUSH = "`python -B .claude/skills/implement-change/scripts/local_checks.py --base origin/main`"
+
+
+def test_a_written_brief_names_the_pre_push_run_its_ready_and_its_statement_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = run(repository(tmp_path), tmp_path, monkeypatch, capsys, issue("The config is read twice."), "7")
+    assert result.code == 0
+    flat = re.sub(r"\s+", " ", result.brief)
+    assert PRE_PUSH in flat
+    assert "`--title-file '<title file>' --body-file '<body file>'`" in flat
+    assert "before every push" in flat
+    assert "`READY`" in flat
+    assert "`STATEMENT`" in flat
+
+
 def test_the_rules_name_the_exact_command_of_each_check_they_ask_for() -> None:
     """A pinned contract: the lines the prompt patterns "A prompt names the exact command for each check it asks for"
     and "A prompt reaches every rule its step must meet" rely on, each an independent literal."""
@@ -654,6 +671,7 @@ def test_the_rules_name_the_exact_command_of_each_check_they_ask_for() -> None:
         "`python -B tests/run_validation.py -k ruff`",
         "`python -B .claude/skills/implement-change/scripts/pull_request.py type-checks --base origin/main`",
         "`python -B tests/run_validation.py --pr-title '<title file>' --pr-body '<body file>'`",
+        PRE_PUSH,
     ):
         assert command in flat, command
     assert "Edit only by paths inside your own worktree, never in the main checkout" in flat
