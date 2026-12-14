@@ -368,6 +368,26 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                 self.assertTrue(any(message.startswith(codex) for message in layering), layering)
                 self.assertEqual([], [message for message in layering if "Copilot" in message])
 
+    def test_the_scope_finding_outside_the_scheme_names_only_what_the_layering_checks_cover(self) -> None:
+        # Outside the scheme a .github folder of workflows shows no Copilot surface, so the scope finding names the
+        # runtimes the layering checks cover and no Copilot surface they skip.
+        _write_fixture(self.root, {"AGENTS.md": AGENTS_TEXT, ".github/workflows/ci.yml": "on: push\n"})
+        result = audit.audit(self.root)
+        scope = [f.message for f in result.findings if f.check == "scope" and f.path is None]
+        self.assertEqual(("unconfigured", "file-derived"), (result.authority, result.scope_status))
+        self.assertEqual(1, len(scope), scope)
+        self.assertTrue(scope[0].endswith("what the repository's files show it serves: runtimes claude, codex"), scope)
+
+    def test_the_cloud_agents_effective_root_source_is_a_layering_finding(self) -> None:
+        _write_fixture(
+            self.root,
+            {"AGENTS.md": AGENTS_TEXT, ".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n"},
+        )
+        self.assertIn(
+            audit.Finding("INFO", "layering", "AGENTS.md", message="Cloud agent: effective root source: AGENTS.md"),
+            audit.audit(self.root).findings,
+        )
+
     def test_an_agents_md_only_repository_has_its_codex_hooks_checked(self) -> None:
         result = self._audit({"AGENTS.md": AGENTS_TEXT, ".codex/hooks.json": UNKNOWN_HOOK_EVENT})
         self.assertEqual(["codex-hook"], self._checks(result, "ERROR"))
