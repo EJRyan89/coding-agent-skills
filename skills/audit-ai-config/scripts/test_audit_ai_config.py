@@ -5277,9 +5277,9 @@ class GeneratedLayoutReferenceTests(unittest.TestCase):
         # The cloud agent's resolver selects its agent instruction file only, so its other columns are not compared.
         resolvers: dict[str, Callable[[Path, audit.InstructionSources], audit.Finding]] = {
             "JetBrains": lambda _, sources: audit._layering_jetbrains(sources)[0],
-            "Copilot app": lambda _, sources: audit._layering_copilot_cli(sources)[0],
-            "CLI": lambda _, sources: audit._layering_copilot_cli(sources)[0],
-            "Cloud agent": lambda _, sources: audit._cloud_agent_selection(sources),
+            "Copilot app": lambda _, sources: audit._layering_copilot_cli(sources, "ERROR")[0],
+            "CLI": lambda _, sources: audit._layering_copilot_cli(sources, "ERROR")[0],
+            "Cloud agent": lambda _, sources: audit._cloud_agent_selection(sources, "ERROR", scheme=True),
             "Code review": lambda root, sources: audit._layering_code_review(root, sources)[0],
         }
         columns: dict[str, dict[str, str | bytes]] = {

@@ -2958,7 +2958,7 @@ def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -
 
 
 def _codex_root_selection(
-    sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str = "ERROR", *, scheme: bool = True
+    sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
 ) -> list[Finding]:
     """The root file Codex chooses, and whether CLAUDE.md reaches it through that file.
 
@@ -3084,7 +3084,7 @@ def _nested_codex_instructions(root: Path, sources: InstructionSources) -> list[
     return findings
 
 
-def _layering_copilot_cli(sources: InstructionSources, no_source: str = "ERROR") -> list[Finding]:
+def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[Finding]:
     """The instruction files Copilot CLI and the Copilot app load: its command reference reads the rules under
     .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
     repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
@@ -3151,7 +3151,7 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
     ]
 
 
-def _cloud_agent_selection(sources: InstructionSources, no_source: str = "ERROR", *, scheme: bool = True) -> Finding:
+def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
     """The one root instruction file the cloud agent selects."""
     if sources.agents_md and sources.agents_redirects:
         return _redirect_finding("Cloud agent", sources, no_source)[0]
@@ -3182,9 +3182,7 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str = "ERROR"
     )
 
 
-def _layering_cloud_agent(
-    root: Path, sources: InstructionSources, no_source: str = "ERROR", *, scheme: bool = True
-) -> list[Finding]:
+def _layering_cloud_agent(root: Path, sources: InstructionSources, no_source: str, *, scheme: bool) -> list[Finding]:
     """The cloud agent's root selection, and the nested AGENTS.md files that supersede the root adapter, which is one
     only while the CLAUDE.md it redirects to is there: a redirect to a missing one is no source to supersede."""
     findings = [_cloud_agent_selection(sources, no_source, scheme=scheme)]
