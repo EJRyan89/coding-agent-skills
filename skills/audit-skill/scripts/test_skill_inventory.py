@@ -2362,6 +2362,29 @@ class StatusLineTests(TemporaryTestCase):
             self.status(folder),
         )
 
+    def test_a_run_main_of_the_skill_s_own_reached_other_than_by_its_plain_call_is_unread_never_a_mismatch(
+        self,
+    ) -> None:
+        # A run_main of the script's own exits with what its parameter returns, read only at the calls its module makes
+        # by its plain name: through an alias that exit was read nowhere, no code, and through an import of it from
+        # another module, though the importer's call was unread, the module's own reading left the exit to callers
+        # it never saw, so a stated 3 was a mismatch either way.
+        runner = "def run_main(main):\n    raise SystemExit(main())\n"
+        go = "def go():\n    return 3\n"
+        for case, script, extra, unread in (
+            ("an alias", runner + go + "runner = run_main\nrunner(go)\n", "", ("tool.py", 2, "main()")),
+            ("an import", "from runner import run_main\n" + go + "run_main(go)\n", runner, ("tool.py", 4, "run_main")),
+        ):
+            with self.subTest(case):
+                folder = self.skill("It exits 3 when the plan is stale.\n", script)
+                if extra:
+                    write(folder / "scripts" / "runner.py", extra)
+                name, line, written = unread
+                self.assertEqual(
+                    self.unread_at(folder, 3, (folder / "scripts" / name, line, written)), self.status(folder)
+                )
+                (folder / "scripts" / "runner.py").unlink(missing_ok=True)
+
     def test_no_unread_exit_is_named_when_every_stated_code_settles(self) -> None:
         folder = self.skill(
             "It exits 3 when the plan is stale.\n", "import sys\n\ndef stop(code):\n    sys.exit(code)\n\nsys.exit(3)\n"
@@ -7199,12 +7222,85 @@ def test_a_function_annotated_to_return_an_int_that_no_exit_reaches_gives_no_cod
         pytest.param(
             "def run_main(*words):\n    return 3\nrun_main('audit')\n", (set(), []), id="a script's own run_main"
         ),
+        pytest.param(
+            "def run_main(main):\n    raise SystemExit(main())\ndef go():\n    return 3\nrun_main(go)\n",
+            ({3}, []),
+            id="a script's own run_main passing on, called by its plain name",
+        ),
+        pytest.param(
+            "def run_main(main):\n    raise SystemExit(main())\ndef go():\n    return 3\nrunner = run_main\n"
+            "runner(go)\n",
+            (set(), [(2, "main()")]),
+            id="a script's own run_main passing on, through an alias",
+        ),
+        pytest.param(
+            "def run_main(main):\n    raise SystemExit(main())\ndef go():\n    return 3\nrun_main(go)\n"
+            "atexit.register(run_main, go)\n",
+            (set(), [(2, "main()")]),
+            id="a script's own run_main passing on, called and given away",
+        ),
+        pytest.param(
+            "@trace\ndef run_main(main):\n    raise SystemExit(main())\ndef go():\n    return 3\nrun_main(go)\n",
+            (set(), [(3, "main()")]),
+            id="a script's own decorated run_main",
+        ),
+        pytest.param(
+            "from runner import run_main\ndef go():\n    return 3\nrun_main(go)\n",
+            (set(), [(4, "run_main")]),
+            id="another module's run_main",
+        ),
+        pytest.param(
+            "import runner\ndef go():\n    return 3\nrunner.run_main(go)\n",
+            (set(), [(4, "runner.run_main")]),
+            id="another module's run_main by its module",
+        ),
+        pytest.param(
+            "from runner import run_main\nstart = run_main\n",
+            (set(), [(2, "run_main")]),
+            id="another module's run_main kept",
+        ),
     ],
 )
 def test_run_main_exits_with_what_the_function_it_runs_returns(
     script: str, expected: tuple[set[int], list[tuple[int, str]]]
 ) -> None:
     assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == expected
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param("from os import *\n_exit(3)\n", ({0, 1, 3}, []), id="an exit call a module of Python's own holds"),
+        pytest.param("from sys import *\nexit(3)\n", ({0, 1, 3}, []), id="sys's exit, which shadows the builtin"),
+        pytest.param("from json import *\n_exit(3)\n", ({0, 1}, []), id="a module of Python's own holding none"),
+        pytest.param(
+            "from os import *\n_exit = print\n_exit(3)\n",
+            ({0, 1}, [(3, "_exit")]),
+            id="a name the script binds too, their order unread",
+        ),
+        pytest.param(
+            "from helpers import *\n_exit(3)\n",
+            ({0, 1}, [(2, "_exit")]),
+            id="a module of the skill's, which may bind it",
+        ),
+    ],
+)
+def test_an_exit_call_a_star_import_binds_is_read_as_the_exit_call(
+    script: str, expected: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # A star import of os binds _exit, which a name no scope binds stands for: read as no exit, a stated 3 was a
+    # mismatch that the code would contradict.
+    facts = skill_inventory.python_facts(script, reads=every_module)
+    assert (facts.codes, facts.unread) == expected
+
+
+def test_a_decorated_function_s_returns_give_no_code_its_call_exits_with() -> None:
+    # A decorator may replace or wrap the function, so its returns were read as the code a call of it exits with,
+    # where the decorator's function gives it.
+    script = "import sys\ndef wrap(f):\n    return f\n@wrap\ndef main():\n    return 3\nsys.exit(main())\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(7, "main()")])
+    given = "from console import run_main\n@wrap\ndef main():\n    return 3\nrun_main(main)\n"
+    assert skill_inventory.exit_codes(ast.parse(given), reads=every_module) == (set(), [(5, "main")])
 
 
 def test_a_run_main_exiting_with_what_its_parameter_returns_is_read_where_it_is_called() -> None:

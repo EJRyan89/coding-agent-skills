@@ -249,7 +249,7 @@ $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding str
 `Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. UNPRINTED <file> <line> <word> is a
 word that leads a code span on a prose line about output (one that says print, line, output, report, ends with, or exit)
 that no script prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line> <code> is an exit code
-the prose states that no exit the inventory reads gives, when every exit of the scripts the skill reaches is read, and
+the prose states that no exit the inventory reads gives, when no exit of the scripts the skill reaches is unread, and
 EXIT_UNREAD <file> <line> <code> one when some exit of such a script is unread, which may give it, each followed by an
 UNREAD_EXIT <script> <line> <expression> line for every such exit, the expression as written on one line. The skill
 reaches its own scripts, those its commands run and the scripts beside them, and each ejryan89-skill-core module one of
@@ -3927,17 +3927,32 @@ class ExitSites:
 
     def readings(self, node: ast.expr) -> tuple[frozenset[str], bool]:
         """The dotted names a name or an attribute may stand for, and whether it surely stands for the one: through
-        the one import its scope binds its first name by, or as written where no scope binds it, a builtin's name,
-        unless a star import of a module other than Python's own may bind it too. A name its scope binds otherwise,
-        or more than once, may stand for each import's name and for its own as written, which a parameter or an
-        assignment named as an exit call, or a call before the assignment runs, reads as."""
+        the one import its scope binds its first name by, or as written where no scope binds it, a builtin's name.
+        A star import of one of Python's own modules binds the exit call that module holds under the name, as
+        `from os import *` binds `_exit`, which a name no scope binds stands for, and which a name the module binds
+        may stand for beside its own bindings, their order unread. A star import of any other module may bind any
+        name, so a name no scope binds may then stand for each exit call of its spelling too, unsurely. A name its
+        scope binds otherwise, or more than once, may stand for each import's name and for its own as written, which
+        a parameter or an assignment named as an exit call, or a call before the assignment runs, reads as."""
         root = dotted_root(node)
         if root is None:
             return frozenset(), True
-        written = builtin_spelling(qualified_name(node, {}))
+        qualified = qualified_name(node, {})
+        written = builtin_spelling(qualified)
+        rest = qualified[len(root.id) :]
+        starred = {
+            builtin_spelling(f"{star}.{root.id}") + rest
+            for star in self.scopes.stars
+            if star is not None and standard_module(star) and f"{star}.{root.id}" in exit_calls.EXIT_CALLS
+        }
         owner = self.scopes.owner(root)
         if owner is None:
             foreign = any(star is None or not standard_module(star) for star in self.scopes.stars)
+            if foreign and root.id in EXIT_CALL_NAMES:
+                spelled = {each + rest for each in exit_calls.EXIT_CALLS if each.rpartition(".")[2] == root.id}
+                return frozenset({written, *starred, *spelled}), False
+            if starred:
+                return frozenset(starred), len(starred) == 1
             return frozenset({written}), not foreign
         key = (id(owner), root.id)
         if key not in self.targets:
@@ -3945,10 +3960,11 @@ class ExitSites:
                 import_target(each.node, root.id) if each.kind == IMPORT else None
                 for each in self.scopes.sites.get(key, [])
             )
-        rest = qualified_name(node, {})[len(root.id) :]
         names = frozenset(
             written if target is None else builtin_spelling(target + rest) for target in self.targets[key]
         )
+        if starred and owner is self.tree:
+            return names | starred, False
         return names, None not in self.targets[key] and len(names) == 1
 
     def is_local(self, node: ast.Name) -> bool:
@@ -3967,14 +3983,15 @@ class ExitSites:
         return False
 
     def own_function(self, node: ast.expr) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
-        """The script's own module-level function a plain name stands for, bound once, by its `def`; None for any
-        other expression, a method, a nested function, and a name bound to a function among them."""
+        """The script's own module-level function a plain name stands for, bound once, by its `def` with no
+        decorator; None for any other expression, a method, a nested function, a name bound to a function, and a
+        decorated function, which its decorator may replace or wrap, among them."""
         if not isinstance(node, ast.Name) or self.scopes.owner(node) is not self.tree:
             return None
         bindings = self.scopes.sites.get((id(self.tree), node.id), [])
         if len(bindings) != 1 or not isinstance(bindings[0].node, ast.FunctionDef | ast.AsyncFunctionDef):
             return None
-        return bindings[0].node
+        return None if bindings[0].node.decorator_list else bindings[0].node
 
     def literal(self, node: ast.expr) -> list[int]:
         """The codes an exit expression gives: those of each arm of a conditional, read with a stack of its own, so a
@@ -4047,17 +4064,22 @@ class ExitSites:
         return self.returned[id(function)]
 
     def passed_on(self, node: ast.expr) -> bool:
-        """Whether an exit expression, in a module-level function named run_main, is a call of one of its parameters or
-        a local that only such calls bind, as ejryan89-skill-core's console.run_main exits with what the function it
-        runs returns: those codes are read where run_main, ejryan89-skill-core's or the script's own, is called, as
-        `ran` reads them, never here."""
+        """Whether an exit expression, in a module-level function named run_main that the module refers to only by
+        calling it by its plain name, is a call of one of its parameters or a local that only such calls bind, as
+        ejryan89-skill-core's console.run_main exits with what the function it runs returns: those codes are read
+        where run_main is called, ejryan89-skill-core's wherever an import names it and the script's own where its
+        module calls it, as `ran` reads them, never here. Another module's run_main called through an import is
+        unread at the call, as `call` reads it, and a run_main its own module refers to otherwise, as `runner =
+        run_main`, passes nothing on, so its exit is unread here."""
         holder = self.parents.get(id(node))
         while holder is not None and not isinstance(holder, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
             holder = self.parents.get(id(holder))
         if not isinstance(holder, ast.FunctionDef | ast.AsyncFunctionDef) or holder.name != RUN_MAIN.rpartition(".")[2]:
             return False
-        if self.parents.get(id(holder)) is not self.tree:
-            return False  # a method or a nested run_main is no function a call by its name reaches
+        if self.parents.get(id(holder)) is not self.tree or holder.decorator_list:
+            return False  # a method, a nested run_main, or a decorated one is no function a call by its name reaches
+        if not self.called_only(holder.name):
+            return False
         arguments = holder.args
         parameters = {each.arg for each in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]}
         if isinstance(node, ast.Call):
@@ -4078,6 +4100,20 @@ class ExitSites:
         if passes:
             self.passing.add(id(holder))
         return passes
+
+    def called_only(self, name: str) -> bool:
+        """Whether every reference to a module-level name, wherever the module's scopes read the module's binding of
+        it, is a call's own function, so each call `read` keeps in its runners is every way the function runs."""
+        references = (
+            each
+            for each in ast.walk(self.tree)
+            if isinstance(each, ast.Name) and each.id == name and self.scopes.owner(each) is self.tree
+        )
+        for each in references:
+            parent = self.parents.get(id(each))
+            if isinstance(each.ctx, ast.Load) and not (isinstance(parent, ast.Call) and parent.func is each):
+                return False
+        return True
 
     def ran(self, node: ast.Call, parameter: str) -> list[int]:
         """The codes a call of run_main exits with for the function it is given, first or by its parameter's
@@ -4213,7 +4249,7 @@ class ExitSites:
             return self.ran(node, "main")
         if sure and len(names) == 1 and (function := next(iter(names))) in exit_calls.EXIT_CALLS:
             return self.exit_call(node, function)
-        if names & EXIT_REFERENCES:
+        if names & EXIT_REFERENCES or any(map(other_run_main, names)):
             self.note(node, node.func)
         elif (own := self.own_function(node.func)) is not None and own.name == RUN_MAIN.rpartition(".")[2]:
             runners.append(node)
@@ -4238,7 +4274,7 @@ class ExitSites:
                     self.note(node, node.exc)
             if isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Load):
                 names = self.readings(node)[0]
-                exit_taken = names & EXIT_REFERENCES and not self.sighted(node)
+                exit_taken = (names & EXIT_REFERENCES or any(map(other_run_main, names))) and not self.sighted(node)
                 if exit_taken or (names & EXIT_MODULES and len(names) == 1 and self.module_taken(node)):
                     self.note(node, node)
         for node in runners:
@@ -4247,6 +4283,14 @@ class ExitSites:
                 arguments = [*function.args.posonlyargs, *function.args.args]
                 codes.update(self.ran(node, arguments[0].arg if arguments else ""))
         return codes
+
+
+def other_run_main(dotted: str) -> bool:
+    """Whether a dotted name an import gives is a run_main of a module other than ejryan89-skill-core's console and
+    Python's own, which may exit with what the function it is given returns, read nowhere: its module's own reading
+    leaves that exit to its callers, as `ExitSites.passed_on` reads it."""
+    module, _, name = dotted.rpartition(".")
+    return bool(module) and name == RUN_MAIN.rpartition(".")[2] and dotted != RUN_MAIN and not standard_module(module)
 
 
 def dotted_root(node: ast.expr) -> ast.Name | None:
@@ -4284,9 +4328,8 @@ def exit_codes(
     Stated limits: an exit reached through text exec or eval runs, or through a module importlib, __import__, or
     sys.modules gives, is not read; a SystemExit whose code is set after it is made, as `e = SystemExit(); e.code = 3`,
     is read as the code it was made with; a class below another module's SystemExit subclass that sets its own code is
-    read as that module reads its base; a builtin rebound through the builtins module, as `builtins.exit = print`, is
-    read as the builtin; and a star import of one of Python's own modules is read as binding no exit call otherwise
-    than as the builtin, as `sys` binds `exit`."""
+    read as that module reads its base; and a builtin rebound through the builtins module, as `builtins.exit = print`,
+    is read as the builtin."""
     reading = ExitSites(tree, locate, reads)
     codes = reading.read()
     return codes, list(reading.unread)
@@ -4659,10 +4702,11 @@ def script_facts(
     reads: ModuleRead = standard_module,
 ) -> ScriptFacts:
     """What a script prints and exits with, from its text, which the caller read or `require_text` reads, a Python
-    script's exit codes followed into each module `locate` finds, and a class an import names into each module
-    `classes` finds. One that is not UTF-8 text, not valid Python or
-    Python nested deeper than python_reader follows, or Bash the grammar refuses, fails: what it prints cannot be
-    measured, and reading it as printing nothing would compare the Markdown with less than the skill runs."""
+    script's exits read where they are written, as `exit_codes` reads them, with a constant an import names read in
+    each module `locate` finds, and each import `reads` reads as no module of the scan's or Python's own unread. One
+    that is not UTF-8 text, not valid Python or Python nested deeper than python_reader follows, or Bash the grammar
+    refuses, fails: what it prints cannot be measured, and reading it as printing nothing would compare the Markdown
+    with less than the skill runs."""
     if text is None:
         text = require_text(path)
     if path.suffix.casefold() != ".py":
