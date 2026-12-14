@@ -22,22 +22,21 @@ The report states its result on one line, before the `SUMMARY` lines; report by 
 
 | Line | Meaning | Report as |
 |---|---|---|
-| `RESULT COMPLIANT` | No `ERROR` findings and the authority is conforming | Compliant within statically verifiable scope |
+| `RESULT COMPLIANT` | No `ERROR` findings, and none of the `INCONCLUSIVE` reasons below applies | Compliant within statically verifiable scope |
 | `RESULT ERRORS` | One or more `ERROR` findings | Errors found |
-| `RESULT INCONCLUSIVE` | Authority is ambiguous, unconfigured, or an alternative source | Inconclusive; the conforming-only checks did not run |
+| `RESULT INCONCLUSIVE` | No `ERROR` findings, and the `SCOPE` or `AUTHORITY` line names what was left unjudged | Inconclusive, with the reason: `SCOPE not-applicable`, no agent configuration to audit; `SCOPE no-declared-scope` with an `AUTHORITY` other than `conforming`, no file shows a runtime or surface, so no instruction-layering check ran; `AUTHORITY alternative`, a manifest names another canonical source, whose generated files the audit does not check |
 | `FAILED <reason>` | There is no report, and the line names why | The failure, quoting the line |
 
-With `--json` there is no `RESULT` line: a non-conforming `authority` is inconclusive, otherwise `exitCode` `1` means errors found.
+With `--json` there is no `RESULT` line: `exitCode` `1` with an `ERROR` finding means errors found, and without one inconclusive.
 
 `${CLAUDE_SKILL_DIR}/references/audit-policy.md` explains what every check covers, `${CLAUDE_SKILL_DIR}/references/report-schema.md` the finding format, `${CLAUDE_SKILL_DIR}/references/generated-layout.md` the generated files a conforming repository holds, and `${CLAUDE_SKILL_DIR}/references/known-limitations.md` the limitations in full; read them only to answer a question the report raises.
 
 ## 2. Review instruction content (judgment)
 
-Only for a conforming repository, `Read` the instruction files the engine lists as effective sources for each targeted surface (the `layering` findings) and every file `Glob` matches for `.github/instructions/**/*.instructions.md`. A finding whose message ends `so the path printed names another file` names a file no `Read` opens by its printed path: say that file was not reviewed, and never read a path made from it. Report as `WARNING` findings of your own:
+`Read` the instruction files the engine lists as effective sources for each targeted surface (the `layering` findings) and every file `Glob` matches for `.github/instructions/**/*.instructions.md`. A finding whose message ends `so the path printed names another file` names a file no `Read` opens by its printed path: say that file was not reviewed, and never read a path made from it. Report as `WARNING` findings of your own:
 
 - instructions that contradict each other within one surface's effective set, such as two sources prescribing different build commands or formatting rules;
-- substantial overlap that duplicates `CLAUDE.md` guidance in a non-generated file, which will drift;
-- a missing dogfooding requirement, when the repository ships tools or rules that it should also apply to itself.
+- only where `AUTHORITY` is `conforming`: substantial overlap that duplicates `CLAUDE.md` guidance in a non-generated file, which will drift, and a missing dogfooding requirement, when the repository ships tools or rules that it should also apply to itself.
 
 Label these as your assessment, separate from the engine's findings, and do not change the engine's result because of them.
 
