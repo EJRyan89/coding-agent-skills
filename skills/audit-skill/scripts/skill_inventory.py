@@ -838,9 +838,6 @@ GETATTR_CALLS = frozenset({"getattr", "builtins.getattr"})
 # The prints a reference may stand for, by the dotted name its imports resolve it to: a reference to one that leaves
 # the reader's sight may print whatever a call of it is given.
 PRINT_REFERENCES = frozenset({"print", "builtins.print", "sys.stdout.write", "sys.stderr.write"})
-# The last names a reference to a print may end with, so a walk over a script's references asks CallTargets about
-# these, and the names an assignment binds, alone.
-REFERENCE_NAMES = frozenset(name.rpartition(".")[2] for name in PRINT_REFERENCES)
 # The calls that take a function or an exception class to compare it, never to run it.
 MATCHING_CALLS = frozenset({"isinstance", "issubclass", "raises", "assertRaises", "assertRaisesRegex", "suppress"})
 # ejryan89-skill-core's console.run_main, by the dotted name a script's imports resolve it to, which exits with what
@@ -3096,8 +3093,6 @@ VALUE, DEFINITION, IMPORT, OTHER = "value", "definition", "import", "other"
 # in the scope around it, and an assignment expression's name, which binds in the nearest scope around it that is no
 # comprehension.
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-# The scopes whose names are their own from their start, so a name one binds never reads as a builtin there.
-FUNCTION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, *COMPREHENSIONS)
 
 
 @dataclass(frozen=True)
@@ -3361,19 +3356,12 @@ class CallTargets:
         return next(iter(self.resolved(node)), "")
 
     def follows(self, node: ast.expr) -> bool:
-        """Whether CallTargets reads more into a reference than its text: one whose first name an assignment binds
-        where it is read, or one an import gives as a print under a name of its own, as `from builtins import print as
-        show` binds `show`."""
+        """Whether a reference may be a print: one whose first name an assignment binds where it is read, which
+        CallTargets follows to what it holds, or one its imports resolve to a print, under its own name or another, as
+        `print`, `sys.stdout.write`, and `from builtins import print as show`'s `show` are."""
         root = dotted_root(node)
         key = None if root is None else self.key(root)
         return (key is not None and key in self.bound) or any(name in PRINT_REFERENCES for name in self.resolved(node))
-
-    def builtin_first(self, key: tuple[int, str]) -> bool:
-        """Whether a name an assignment binds may read as the print it is named as before the assignment runs: in a
-        module's or a class's scope, where Python reads a name it has not yet bound as the builtin; a function's names
-        are its own from its start."""
-        scope, name = key
-        return name in REFERENCE_NAMES and not isinstance(self.names.scopes[scope], FUNCTION_SCOPES)
 
     def forms(self, node: ast.expr) -> list[ast.expr]:
         """The expressions a callable expression may stand for: itself, what each value an assignment binds a name to
@@ -3407,14 +3395,13 @@ class CallTargets:
     def kept(self, form: ast.expr) -> bool:
         """Whether a form may mean a function of its own, not only what an assignment binds it to: any but a name an
         assignment binds in the scope it is read in, unless that scope also binds it by a definition, an import, or
-        any other form, or it is named as a printing call is, or, in a module's or a class's scope, as an exit call or
-        a print is, which a name there reads as before the assignment runs."""
+        any other form, or it is named as a printing call is, as `print` and `write` are."""
         if not isinstance(form, ast.Name):
             return True
         key = self.key(form)
         if key is None or key not in self.bound:
             return True
-        return self.kinds[key] != {VALUE} or form.id in PRINTING_CALLS or self.builtin_first(key)
+        return self.kinds[key] != {VALUE} or form.id in PRINTING_CALLS
 
     def targets(self, function: ast.expr) -> list[CallTarget]:
         """Each function a call of `function` may run, as CallTarget gives it, by the forms the class names, but a
@@ -4129,8 +4116,8 @@ def escaping_references(tree: ast.Module, calls: CallTargets, parents: dict[int,
         holder = parents.get(id(node))
         if isinstance(holder, ast.Attribute) and holder.value is node:
             continue  # what holds an attribute is read as the attribute's own reference
-        if not (last_name(node) in REFERENCE_NAMES or calls.follows(node)):
-            continue  # a reference is read only where it may be a print or a form CallTargets follows
+        if not calls.follows(node):
+            continue  # a reference is read only where it may be a print: CallTargets follows it or reads it as one
         try:
             prints = any(
                 name in PRINT_REFERENCES for each in calls.targets(node) for name in calls.resolved(each.callee)

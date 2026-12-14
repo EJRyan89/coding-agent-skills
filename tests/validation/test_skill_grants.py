@@ -403,8 +403,9 @@ class SkillGrantsFixtures(unittest.TestCase):
 
     def test_status_line_policy_reports_the_exit_unread_line_and_nothing_for_the_unread_exit_it_rests_on(self) -> None:
         # An UNREAD_EXIT line names the exit an EXIT_UNREAD rests on by its expression as written, which may hold
-        # spaces, and has no finding of its own, so the policy reports the EXIT_UNREAD alone.
-        script = "import sys\n\ndef main(extra: int) -> None:\n    sys.exit(1 + extra)\n"
+        # spaces, and has no finding of its own, so the policy reports the EXIT_UNREAD and the UNEXPLAINED line after
+        # it, and nothing for the UNREAD_EXIT line between them.
+        script = 'import sys\n\ndef main(extra: int) -> None:\n    print("DONE")\n    sys.exit(1 + extra)\n'
         run = '---\nname: {0}\n---\n\n```bash\npython -B "${{CLAUDE_SKILL_DIR}}/scripts/widget.py"\n```\n\n{1}\n'
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -423,7 +424,9 @@ class SkillGrantsFixtures(unittest.TestCase):
                     "skills/spaced/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
                     "script the skill reaches exits with a code the inventory cannot read; give that exit an int "
                     "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
-                    f"see {RESULTS_DOC}"
+                    f"see {RESULTS_DOC}",
+                    "skills/spaced/scripts/widget.py:4 prints a line starting DONE, which skills/spaced/SKILL.md never "
+                    f"names; name it where the agent acts on it, or say why the agent need not; see {RESULTS_DOC}",
                 ],
                 status_line_problems(root),
             )

@@ -8760,3 +8760,46 @@ def test_a_print_imported_under_an_exit_call_s_name_that_leaves_sight_prints_wha
     # line printed through it where it was passed on was not read.
     script = f'from builtins import print as {alias}\nhandle({alias})\ndef go(report):\n    report("READY")\n'
     assert skill_inventory.python_facts(script).lines == {"READY": 4}
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param("p = print\nhandle(p)\n", {"READY": 4}, id="a print an assignment binds, given away"),
+        pytest.param("def f():\n    p = print\n    handle(p)\n", {"READY": 5}, id="a function's own binding of one"),
+        pytest.param("print.__doc__\n", {}, id="a print that holds an attribute"),
+        pytest.param("p = print\np.__doc__\n", {}, id="a bound print that holds an attribute"),
+        pytest.param(
+            "import sys\nsys.argv\nhandle(print)\n", {"READY": 5}, id="a print past a name holding an attribute"
+        ),
+    ],
+)
+def test_a_reference_to_a_print_leaves_sight_by_what_is_done_with_it_and_never_by_holding_an_attribute(
+    script: str, expected: dict[str, int]
+) -> None:
+    # A print that leaves sight may be any call, so a line a parameter's call prints is read; what holds an attribute
+    # is read as the attribute's own reference, and the walk reads every reference after it.
+    report = 'def go(report):\n    report("READY")\n'
+    assert skill_inventory.python_facts(script + report).lines == expected
+
+
+def test_each_attribute_a_print_is_kept_by_is_read_as_a_print_where_it_is_called() -> None:
+    # Every escaping reference adds the attributes it is kept by, so the first one's stays beside the last one's.
+    script = (
+        "class Report:\n    def __init__(self):\n        self.out = print\n        self.err = print\n"
+        '    def go(self):\n        self.out("READY")\n        self.err("DONE")\n'
+    )
+    assert skill_inventory.python_facts(script).lines == {"READY": 6, "DONE": 7}
+
+
+def test_a_reference_followed_past_the_depth_limit_may_be_a_print() -> None:
+    # The chain's links are written deeper than the reference, so the walk meets the reference first and follows the
+    # whole chain from it; a chain one link past the limit is read as one that may print, though it ends at len.
+    def script(length: int) -> str:
+        links = ["a0 = len", *(f"a{index} = a{index - 1}" for index in range(1, length))]
+        body = "".join(f"        {link}\n" for link in links)
+        return f'handle(a{length - 1})\nif True:\n    if True:\n{body}def go(report):\n    report("READY")\n'
+
+    limit = nesting_depth.DEPTH_LIMIT
+    assert skill_inventory.python_facts(script(limit)).lines == {}
+    assert skill_inventory.python_facts(script(limit + 1)).lines == {"READY": limit + 6}
