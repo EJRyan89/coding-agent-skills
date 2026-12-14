@@ -549,6 +549,91 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                 _assert_scope_status(self, result, "no-declared-scope")
                 self.assertEqual((1, "INCONCLUSIVE"), (result.exit_code, result.result))
 
+    # The maintainer's decision of 2026-12-14: outside the generator scheme a .github folder alone shows no Copilot
+    # surface, code review is out of scope, and a runtime or surface with no instruction source is a WARNING.
+
+    def test_a_github_folder_holding_only_workflows_shows_no_copilot_surface_outside_the_scheme(self) -> None:
+        for instructions in ("AGENTS.md", "CLAUDE.md"):
+            with self.subTest(instructions=instructions), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {instructions: AGENTS_TEXT, ".github/workflows/ci.yml": "on: push\n"})
+                result = audit.audit(root)
+                self.assertNotEqual("conforming", result.authority)
+                self.assertEqual([], [f.message for f in result.findings if "Copilot" in f.message])
+                self.assertEqual([], [f.message for f in result.findings if "Code review" in f.message])
+                self.assertEqual("COMPLIANT", result.result)
+
+    def test_code_review_is_checked_only_inside_the_scheme(self) -> None:
+        files: dict[str, str | bytes] = {"CLAUDE.md": AGENTS_TEXT, ".github/copilot-instructions.md": AGENTS_TEXT}
+        result = self._audit(files)
+        self.assertEqual("ambiguous", result.authority)
+        self.assertEqual([], [f for f in result.findings if f.message.startswith(("Code review", "Code-review"))])
+        self.assertNotIn("trust-boundary", [f.check for f in result.findings])
+        _write_fixture(self.root, {"CLAUDE.md": AGENTS_TEXT + "\n## Maintaining AI Agent Config\n\nBy hand.\n"})
+        result = audit.audit(self.root)
+        self.assertEqual("conforming", result.authority)
+        self.assertIn(
+            "Code review: effective sources: CLAUDE.md, .github/copilot-instructions.md",
+            [f.message for f in result.findings],
+        )
+
+    def test_each_file_of_copilot_s_own_shows_its_cli_outside_the_scheme(self) -> None:
+        for rel, content in (
+            (".github/copilot-instructions.md", AGENTS_TEXT),
+            (".github/mcp.json", '{"mcpServers": {}}\n'),
+            (".github/workflows/copilot-setup-steps.yml", "on: workflow_dispatch\n"),
+            (".github/agents/reviewer.agent.md", "---\ndescription: Reviews.\n---\nReview.\n"),
+            (".github/skills/demo/SKILL.md", "---\nname: demo\ndescription: A demo.\n---\nDo it.\n"),
+            (".github/instructions/python.instructions.md", '---\napplyTo: "**/*.py"\n---\nUse type hints.\n'),
+        ):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {rel: content, ".github/workflows/ci.yml": "on: push\n"})
+                self.assertTrue(audit.configures_copilot(root))
+                self.assertIn("copilot_cli", audit.derive_file_scope(root, scheme=False)["surfaces"])
+                self.assertNotIn("code_review", audit.derive_file_scope(root, scheme=False)["surfaces"])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            _write_fixture(root, {".github/workflows/ci.yml": "on: push\n", ".github/instructions/notes.md": "x\n"})
+            self.assertFalse(audit.configures_copilot(root))
+            self.assertEqual({}, audit.derive_file_scope(root, scheme=False))
+            self.assertEqual(
+                {"runtimes": [], "surfaces": ["copilot_cli", "code_review"]}, audit.derive_file_scope(root)
+            )
+
+    def test_a_runtime_with_no_instruction_source_is_a_warning_outside_the_scheme(self) -> None:
+        skill = "---\nname: demo\ndescription: A demo skill.\n---\nDo it.\n"
+        result = self._audit({".agents/skills/demo/SKILL.md": skill})
+        self.assertEqual("unconfigured", result.authority)
+        self.assertIn(
+            ("WARNING", "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"),
+            [(f.severity, f.message) for f in result.findings if f.check == "layering"],
+        )
+        self.assertEqual([], self._checks(result, "ERROR"))
+        self.assertEqual("COMPLIANT", result.result)
+
+    def test_a_copilot_surface_with_no_instruction_source_is_a_warning_outside_the_scheme(self) -> None:
+        result = self._audit({".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n"})
+        self.assertEqual(
+            [
+                ("WARNING", "Cloud agent: no AGENTS.md, CLAUDE.md, or GEMINI.md — no instructions available"),
+                ("WARNING", "Copilot CLI/app: no instruction sources available"),
+            ],
+            sorted((f.severity, f.message) for f in result.findings if "no instruction" in f.message),
+        )
+        self.assertEqual([], self._checks(result, "ERROR"))
+
+    def test_the_no_source_severity_is_an_error_only_inside_the_scheme(self) -> None:
+        self.assertEqual(("ERROR", "WARNING"), (audit.no_source_severity(True), audit.no_source_severity(False)))
+        for scheme, expected in ((True, "ERROR"), (False, "WARNING")):
+            with self.subTest(scheme=scheme):
+                found = audit.check_instruction_layering(
+                    self.root,
+                    {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]},
+                    scheme=scheme,
+                )
+                self.assertEqual([expected] * 3, [f.severity for f in found if "no instruction" in f.message], found)
+
     def test_a_repository_with_nothing_to_audit_runs_no_check_after_the_inventory(self) -> None:
         _write_fixture(self.root, {".github/workflows/ci.yml": "on: push\n", "README.md": "# Readme\n"})
         result = audit.audit(self.root)
