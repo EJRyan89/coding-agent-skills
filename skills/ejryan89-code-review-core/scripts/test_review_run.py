@@ -29,7 +29,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
     """A run.json as prepare writes it for an inline re-review by specialists, every optional field there, with
     `fields` in place of its own."""
     state: dict[str, Any] = {
-        "schema_version": 2,
+        "schema_version": 3,
         "selector": "example/one#12",
         "mode": "re-review",
         "canary": False,
@@ -251,6 +251,18 @@ def test_a_withheld_role_s_reads_load_and_an_empty_or_malformed_list_is_refused(
             review_run.load_run(tmp_path)
 
 
+def test_a_role_s_diff_loads_and_one_that_is_not_text_is_refused_naming_the_field(tmp_path: Path) -> None:
+    state = prepared_state()
+    state["roles"][0]["diff_file"] = str(tmp_path / "work" / "a.diff")
+    write_run(tmp_path, state)
+    assert str(tmp_path / "work" / "a.diff") == review_run.load_run(tmp_path)["roles"][0].get("diff_file")
+    for value in (5, "", None):
+        state["roles"][0]["diff_file"] = value
+        write_run(tmp_path, state)
+        with pytest.raises(ValueError, match=r"run\.roles\[0\]\.diff_file must be a non-empty string"):
+            review_run.load_run(tmp_path)
+
+
 def test_a_run_prepared_before_every_optional_field_loads_without_them(tmp_path: Path) -> None:
     state = {name: value for name, value in prepared_state().items() if name not in OPTIONAL_FIELDS}
     state["roles"] = [{key: role[key] for key in ("id", "prompt_file", "result_file")} for role in state["roles"]]
@@ -258,7 +270,7 @@ def test_a_run_prepared_before_every_optional_field_loads_without_them(tmp_path:
     write_run(tmp_path, state)
     assert state == review_run.load_run(tmp_path)
     assert set(OPTIONAL_FIELDS) == review_run.RUN_OPTIONAL_FIELDS
-    assert {"model", "effort", "reads", "retries"} == review_run.ROLE_OPTIONAL_FIELDS
+    assert {"model", "effort", "reads", "retries", "diff_file"} == review_run.ROLE_OPTIONAL_FIELDS
     assert {"source", "source_root", "source_commit", "source_hashes"} == review_run.ADAPTER_OPTIONAL_FIELDS
     assert {"prior_record"} == review_run.FIXTURE_OPTIONAL_FIELDS
 

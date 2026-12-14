@@ -156,7 +156,7 @@ class VersionBoundaryTests(unittest.TestCase):
                 self.assertEqual(f"FAILED {self.root} {message}\n", stdout.getvalue())
                 self.assertEqual("", stderr.getvalue())
         # A later version is refused as no prepared run, before the field it would read wrongly.
-        path.write_text(json.dumps({"schema_version": 3, "canary": "yes"}), encoding="utf-8")
+        path.write_text(json.dumps({"schema_version": 4, "canary": "yes"}), encoding="utf-8")
         with self.assertRaises(review_run.PipelineError) as caught:
             review_run.load_run(self.root)
         self.assertIs(review_run.PipelineError, type(caught.exception))

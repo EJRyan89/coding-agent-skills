@@ -431,6 +431,21 @@ class CrossSkillContractTests(unittest.TestCase):
                 # A hook that cannot start, times out, or exits with another status than 0 or 2 lets the call
                 # through unless it blocks on failure, which Claude Code honors from 2.1.295.
                 "          onFailure: block",
+                # The count of what each Read of the role's diff returned, which check holds a role to reading in
+                # full. It decides nothing, so it neither blocks nor denies: every error ends it with exit 0 and
+                # nothing counted, and it runs in the foreground, so a count lands before the reviewer's next call.
+                # Its `post` argument is set inside the code, since a plugin hook takes no argument after it.
+                "  PostToolUse:",
+                '    - matcher: "Read"',
+                "      hooks:",
+                "        - type: command",
+                "          command: >-",
+                '            {{PYTHON}} -I -B -c "import os, runpy, sys;',
+                "            sys.argv.append('post'); sys.excepthook = lambda kind, error, trace: os._exit(0);",
+                "            runpy.run_path(os.path.expanduser("
+                "'~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py'),",
+                "            run_name='__main__')\"",
+                "          timeout: 30",
             ],
             frontmatter_and_body(agent)[0].splitlines(),
         )

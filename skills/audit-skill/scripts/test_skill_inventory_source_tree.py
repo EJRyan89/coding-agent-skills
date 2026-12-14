@@ -153,6 +153,9 @@ def test_review_prs_names_the_reviewer_its_tools_model_and_guard() -> None:
         "AGENT_CLAUDE_MD code-review-reviewer omitted",
         "AGENT_HOOK code-review-reviewer PreToolUse Read|Grep|Glob|Write|Edit|Bash {{PYTHON}} timeout=30 "
         "on_failure=block",
+        # The count of what each Read of its diff returned, which decides nothing: a count that fails leaves the read
+        # uncounted, which runs the reviewer again and never passes it, so it blocks nothing.
+        "AGENT_HOOK code-review-reviewer PostToolUse Read {{PYTHON}} timeout=30 on_failure=default",
     ]
     assert "DECLARED agent code-review-reviewer via ejryan89-code-review-core" in lines(
         "inventory", skill, ("DECLARED",)

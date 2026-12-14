@@ -297,6 +297,15 @@ INPUT_RULES = (
     "  exactly the files listed above; apply the same filters to its content. Each hunk line starts\n"
     "  with its marker (`+` added, `-` removed, space for context), then the line's number in the\n"
     "  new version of the file (blank on removed lines), then ` | ` and the line's text.\n"
+)
+# What a role that reviews its files is told of reading its diff, after the rule above; a role that only settles its
+# prior findings is not told it, since nothing judges its read.
+DIFF_READ_RULE = (
+    "  Read all of DIFF_FILE, in pages with Read's offset and limit when it is long. When your\n"
+    "  reads are counted, the self-check names any lines of it you have not read, and a result from\n"
+    "  a review that did not read every line is run again once, then recorded as not read in full.\n"
+)
+INPUT_RULES_REST = (
     "- OTHER_CHANGES_FILE holds the diff of the other changed files listed above, numbered the same\n"
     "  way. Do not read it by default. Read it only when your instructions require judging a caller,\n"
     "  consumer, or contract outside your own files and that list includes such a file, and then\n"
@@ -497,6 +506,8 @@ def prompt(
         "<open_review_comments>\n" + (dumped(list(comments)) if comments else "none") + "\n</open_review_comments>\n"
         "\n"
         + INPUT_RULES
+        + ("" if dispositions_only else DIFF_READ_RULE)
+        + INPUT_RULES_REST
         + (CHECKOUT_RULE if checkout else "")
         + OUTPUT_RULES
         + (

@@ -1209,13 +1209,18 @@ class PipelineTestCase(DocumentTestCase):
         """Write the design reviewer's result of `run`, reporting `findings`, as its guarded subagent would."""
         role = review_run.load_run(run)["roles"][0]
         result = {"model": "fixture-model", "summary": "Reviewed.", "findings": findings, "prior_dispositions": []}
-        review_guard.read_log(run, role["id"], 0).touch()  # the guard's claim of the first attempt starts its log
+        # The guard's claim of the first attempt starts its log, and its PostToolUse hook logs the reviewer's one Read
+        # of the whole diff, which Read numbers one line past its line feeds.
+        total = Path(role["diff_file"]).read_bytes().count(b"\n") + 1
+        review_guard.read_log(run, role["id"], 0).write_text(
+            json.dumps(review_guard.diff_entry(1, total, total)) + "\n", encoding="utf-8"
+        )
         Path(role["result_file"]).write_text(json.dumps(result), encoding="utf-8")
 
     def finalized(self, runs: str) -> list[Path]:
         """Finalize the run list's valid runs and return the report each RECORDED line names, in order."""
         recorded = [fact for fact in self.pipeline("finalize", "--runs", runs) if fact.startswith("RECORDED ")]
-        return [Path(fact.split(" ", 7)[7]) for fact in recorded]
+        return [Path(fact.split(" ", 8)[8]) for fact in recorded]
 
     def review(self, document: str, line: int, fixture: Path | None = None) -> tuple[str, dict[str, Any]]:
         """Prepare the fixture `build` wrote, have the design reviewer report one finding on `line` of `document`'s

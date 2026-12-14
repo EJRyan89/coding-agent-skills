@@ -79,6 +79,7 @@ def make_run(folder: Path, roles: list[str], *, entrypoint: bool = False) -> Pat
                 "id": roles[0],
                 "prompt_file": str(folder / "reviewer.prompt.md"),
                 "result_file": str(folder / "result.json"),
+                "diff_file": str(folder / "pull.diff"),
             }
         ]
         if entrypoint
@@ -87,12 +88,13 @@ def make_run(folder: Path, roles: list[str], *, entrypoint: bool = False) -> Pat
                 "id": role,
                 "prompt_file": str(folder / "work" / f"{role}.prompt.md"),
                 "result_file": str(folder / "work" / f"{role}.result.json"),
+                "diff_file": str(folder / "work" / f"{role}.diff"),
             }
             for role in roles
         ]
     )
     attempts = {entry["id"]: 0 for entry in entries}
-    state = {"schema_version": 2, "roles": entries, "attempts": attempts}
+    state = {"schema_version": 3, "roles": entries, "attempts": attempts}
     (folder / "run.json").write_text(json.dumps(state), encoding="utf-8")
     # The snapshot holds the one file the tests read in it, so a read below it is a held path.
     write_manifest(folder / "source", source_hashes={"app/Service.cs": "b" * 64})
@@ -416,6 +418,18 @@ class WithheldInputTests(GuardFixture):
                 self.assertRegex(
                     str(caught.exception),
                     rf"^the review run {re.escape(str(self.run_directory))} could not be read: \S",
+                )
+
+    def test_a_role_whose_diff_is_not_text_denies_naming_the_field(self) -> None:
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        for value in (5, "", None):
+            with self.subTest(value=value):
+                state["roles"][1]["diff_file"] = value
+                (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+                with self.assertRaises(guard.Denied) as caught:
+                    guard._roles(self.run_directory)
+                self.assertIn(
+                    "could not be read: run.roles[1].diff_file must be a non-empty string", str(caught.exception)
                 )
 
     def test_a_run_json_whose_name_is_absent_for_a_moment_is_read_after_short_waits(self) -> None:
@@ -924,16 +938,33 @@ class ReadLogTests(GuardFixture):
         counted = guard.read_log(self.run_directory, "csharp-review", 0)
         counted.write_text(json.dumps("app/Role.cs") + "\n", encoding="utf-8")
         log = guard.read_log(self.run_directory, "sql-review", 0)
-        # Not a search either: an object with another key, or another value, or more keys.
-        shapes = ("[]", "1", "null", "true", '{"searched": "Grep"}', '{"search": 1}', '{"search": "Grep", "path": "a"}')
+        # Not a search either: an object with another key, or another value, or more keys; nor a read of the diff:
+        # one whose lines are not three whole numbers, first at least 1, in order, or with another key beside them.
+        shapes = (
+            "[]",
+            "1",
+            "null",
+            "true",
+            '{"searched": "Grep"}',
+            '{"search": 1}',
+            '{"search": "Grep", "path": "a"}',
+            '{"diff": [0, 1, 2]}',
+            '{"diff": [2, 1, 3]}',
+            '{"diff": [1, 3, 2]}',
+            '{"diff": [1, 2]}',
+            '{"diff": [1, true, 3]}',
+            '{"diff": [1, 2.0, 3]}',
+            '{"diff": "1-2"}',
+            '{"diff": [1, 2, 3], "search": "Grep"}',
+        )
         for shape in shapes:
             with self.subTest(shape):
                 log.write_text(f'"app/Service.cs"\n{{"search": "Grep"}}\n{shape}\n"app/Role.cs"\n', encoding="utf-8")
                 with self.assertRaises(review_run.PipelineError) as raised:
                     self.counts()
                 self.assertEqual(
-                    f"{log} line 3 is JSON but neither a snapshot path nor a search, the only entries the reviewer "
-                    "guard writes, so its reads cannot be counted",
+                    f"{log} line 3 is JSON but not a snapshot path, a search, or a read of the role's diff, the only "
+                    "entries the reviewer guard writes, so its reads cannot be counted",
                     str(raised.exception),
                 )
                 self.assertTrue(log.exists() and counted.exists(), "no log is removed")
@@ -1163,6 +1194,349 @@ class ReadLogTests(GuardFixture):
         self.assertEqual([], self.logged())
 
 
+def read_lines(data: bytes) -> list[str]:
+    """A file's lines as Claude Code's Read returns them: split at LF alone, each without one CR before its LF, the
+    first without a byte-order mark, and the empty line after a last LF included."""
+    lines = [line.removesuffix(b"\r").decode("utf-8") for line in data.split(b"\n")]
+    return [lines[0].removeprefix("\ufeff"), *lines[1:]]
+
+
+def returned(path: str | Path, first: int, lines: int) -> str:
+    """The content a Read of `lines` lines from line `first` returns: the file's own lines where the file exists, as
+    Read joins them, and synthetic text for a file the test never wrote."""
+    target = Path(path)
+    if not target.is_file():
+        return "".join(f"+ {number} | synthetic line\n" for number in range(first, first + lines))
+    return "\n".join(read_lines(target.read_bytes())[first - 1 : first - 1 + lines])
+
+
+def read_event(
+    path: str | Path, first: int, lines: int, total: int, *, agent: str | None = AGENT, cwd: Path | None = None
+) -> dict[str, Any]:
+    """A PostToolUse event of a Read, in the shape Claude Code gives it: `lines` lines returned from line `first` of a
+    file Read numbers `total` lines, with the file's own text as Read returns it."""
+    event: dict[str, Any] = {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+        "tool_input": {"file_path": str(path), "offset": first, "limit": lines},
+        "tool_response": {
+            "type": "text",
+            "file": {
+                "filePath": str(path),
+                "content": returned(path, first, lines),
+                "numLines": lines,
+                "startLine": first,
+                "totalLines": total,
+            },
+        },
+        "cwd": str(cwd or Path.cwd()),
+    }
+    if agent is not None:
+        event["agent_id"] = agent
+    return event
+
+
+class DiffReadCountTests(GuardFixture):
+    """The PostToolUse hook counts what each Read of a reviewer's own diff returned, as Claude Code's tool response
+    says, in the read log of the attempt it claimed, and never decides anything."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.diff = self.run_directory / "work" / "csharp-review.diff"
+        self.diff.write_text("".join(f"+ {number} | line\n" for number in range(1, 41)), encoding="utf-8")
+
+    def logged(self, role: str = "csharp-review", attempt: int = 0) -> list[Any]:
+        log = guard.read_log(self.run_directory, role, attempt)
+        return [json.loads(line) for line in log.read_text("utf-8").splitlines()] if log.is_file() else []
+
+    def test_each_read_of_the_diff_logs_the_lines_the_tool_returned(self) -> None:
+        self.claim()
+        guard.count_diff_read(read_event(self.diff, 1, 10, 41))
+        guard.count_diff_read(read_event(self.diff, 31, 11, 41))  # the last page holds the empty line after the LF
+        self.assertEqual([{"diff": [1, 10, 41]}, {"diff": [31, 41, 41]}], self.logged())
+
+    def test_a_whole_read_cut_to_its_first_page_counts_only_that_page(self) -> None:
+        # Claude Code cuts a whole read past its token cap to a first page and says so; only the page returned counts,
+        # whatever the Read asked for.
+        self.claim()
+        event = read_event(self.diff, 1, 12, 41)
+        event["tool_input"] = {"file_path": str(self.diff)}
+        event["tool_response"]["file"]["truncatedByTokenCap"] = True
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 12, 41]}], self.logged())
+
+    def test_a_line_the_token_cap_cut_short_is_not_credited(self) -> None:
+        # Claude Code cuts a whole read whose lines are too long to page at the token cap to its first characters,
+        # numbering the cut line as returned: only the lines it gave whole count, and a cut first line counts none.
+        self.claim()
+        self.diff.write_text("+ 1 | " + "x" * 5000 + "\n+ 2 | short\n", encoding="utf-8")
+        for case, content, logged in (
+            ("a cut first line", "+ 1 | " + "x" * 900, []),
+            ("a cut second line", "+ 1 | " + "x" * 5000 + "\n+ 2 | sh", [{"diff": [1, 1, 3]}]),
+        ):
+            with self.subTest(case=case):
+                before = len(self.logged())
+                event = read_event(self.diff, 1, content.count("\n") + 1, 3)
+                event["tool_input"] = {"file_path": str(self.diff)}
+                event["tool_response"]["file"].update(content=content, truncatedByTokenCap=True)
+                guard.count_diff_read(event)
+                self.assertEqual(logged, self.logged()[before:])
+
+    def test_a_response_whose_text_is_not_the_diffs_credits_only_the_lines_it_holds_whole(self) -> None:
+        self.claim()
+        for case, content, logged in (
+            ("other text", "+ 1 | something else", []),
+            ("not text", None, []),
+            ("fewer lines than it numbers", "+ 1 | line\n+ 2 | line", [{"diff": [1, 2, 41]}]),
+            ("a changed middle line", "+ 1 | line\n+ 2 | lime\n+ 3 | line", [{"diff": [1, 1, 41]}]),
+        ):
+            with self.subTest(case=case):
+                before = len(self.logged())
+                event = read_event(self.diff, 1, 3, 41)
+                event["tool_response"]["file"]["content"] = content
+                guard.count_diff_read(event)
+                self.assertEqual(logged, self.logged()[before:])
+
+    def test_a_read_that_numbered_the_diff_otherwise_is_logged_as_it_numbered_it(self) -> None:
+        # Its lines are not the diff's, so its text is not compared: the entry keeps the count it gave, which check and
+        # finalize credit nothing for and record as mismatched.
+        self.claim()
+        event = read_event(self.diff, 1, 3, 42)
+        event["tool_response"]["file"]["content"] = "a\nb\nc"
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 3, 42]}], self.logged())
+
+    def test_each_character_read_numbers_inside_a_line_is_credited_with_its_line(self) -> None:
+        # Claude Code's Read ends a line at LF alone, dropping one CR before it, and reads a byte-order mark as no
+        # text: a lone CR, the other characters str.splitlines breaks at, a CRLF, and a CR left before a CRLF stay in
+        # their lines, so a Read numbered as Read numbers is credited every line.
+        self.claim()
+        inside = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+        body = "".join(f"+ {number} | before{character}after\n" for number, character in enumerate(inside, 1))
+        self.diff.write_bytes(("\ufeff" + body + "+ 10 | crlf\r\n+ 11 | two\r\r\n").encode("utf-8"))
+        total = self.diff.read_bytes().count(b"\n") + 1
+        guard.count_diff_read(read_event(self.diff, 1, total, total))
+        self.assertEqual([{"diff": [1, total, total]}], self.logged())
+
+    def test_a_read_of_another_file_or_by_another_tool_counts_nothing(self) -> None:
+        self.claim()
+        other_changes = self.run_directory / "work" / "csharp-review.other-changes.diff"
+        other_changes.write_text("+ 1 | x\n", encoding="utf-8")
+        for path in (self.prompt(), other_changes, self.run_directory / "work" / "sql-review.diff"):
+            with self.subTest(path=path):
+                guard.count_diff_read(read_event(path, 1, 1, 2))
+        grep = {**read_event(self.diff, 1, 10, 41), "tool_name": "Grep"}
+        guard.count_diff_read(grep)
+        # The input names the diff but the response another file, and the other way round.
+        mixed = read_event(self.diff, 1, 10, 41)
+        mixed["tool_response"]["file"]["filePath"] = self.prompt()
+        guard.count_diff_read(mixed)
+        mixed = read_event(self.prompt(), 1, 10, 41)
+        mixed["tool_response"]["file"]["filePath"] = str(self.diff)
+        guard.count_diff_read(mixed)
+        self.assertEqual([], self.logged())
+
+    def test_a_response_the_hook_cannot_read_as_lines_returned_counts_nothing(self) -> None:
+        self.claim()
+        changes: dict[str, Any] = {
+            "no line returned": {"numLines": 0},
+            "line 0": {"startLine": 0},
+            "a negative count": {"numLines": -1},
+            "a count past the file": {"startLine": 40, "numLines": 3},
+            "a boolean": {"numLines": True},
+            "a string": {"startLine": "1"},
+            "a float": {"totalLines": 41.0},
+            "no total": {"totalLines": None},
+        }
+        for case, change in changes.items():
+            with self.subTest(case=case):
+                event = read_event(self.diff, 1, 10, 41)
+                event["tool_response"]["file"].update(change)
+                guard.count_diff_read(event)
+        for case, response in {
+            "an image": {"type": "image", "file": {}},
+            "no file": {"type": "text"},
+            "a list": [],
+        }.items():
+            with self.subTest(case=case):
+                guard.count_diff_read({**read_event(self.diff, 1, 10, 41), "tool_response": response})
+        guard.count_diff_read({**read_event(self.diff, 1, 10, 41), "tool_input": "not an object"})
+        self.assertEqual([], self.logged())
+
+    def test_a_count_past_the_file_counts_nothing_though_its_text_is_the_diffs_last_lines(self) -> None:
+        # The response's text is the diff's own from its first line, so only the numbers show the Read claims lines the
+        # diff does not hold: one past its end, and as many past it as it returned.
+        self.claim()
+        for case, (first, count) in {"one past its end": (2, 41), "its whole count past it": (40, 3)}.items():
+            with self.subTest(case=case):
+                event = read_event(self.diff, first, count, 41)
+                self.assertEqual(returned(self.diff, first, 41), event["tool_response"]["file"]["content"])
+                guard.count_diff_read(event)
+                self.assertEqual([], self.logged())
+
+    def test_a_path_given_relative_is_read_against_the_events_working_directory(self) -> None:
+        # The PreToolUse guard lets a Read name a path relative to the event's cwd, so the count reads it there too.
+        self.claim()
+        relative = str(self.diff.relative_to(self.run_directory))
+        event = read_event(self.diff, 1, 10, 41, cwd=self.run_directory)
+        event["tool_input"]["file_path"] = relative
+        event["tool_response"]["file"]["filePath"] = relative
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 10, 41]}], self.logged())
+        event["cwd"] = str(self.checkout)
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 10, 41]}], self.logged(), "read against another folder, it is another file")
+
+    def test_an_event_whose_cwd_is_missing_empty_or_not_text_still_counts_a_read_named_absolutely(self) -> None:
+        # The working directory only places a relative path, so an absolute one is read whatever the event gives.
+        self.claim()
+        for case, cwd in {"missing": None, "empty": "", "a number": 7, "a list": ["/"]}.items():
+            with self.subTest(case=case):
+                event = read_event(self.diff, 1, 10, 41)
+                if cwd is None:
+                    del event["cwd"]
+                else:
+                    event["cwd"] = cwd
+                before = len(self.logged())
+                guard.count_diff_read(event)
+                self.assertEqual([{"diff": [1, 10, 41]}], self.logged()[before:])
+
+    def test_a_byte_that_is_not_utf_8_is_read_as_the_replacement_character_read_gives(self) -> None:
+        # Claude Code's Read decodes a byte that is not UTF-8 as U+FFFD, so a line holding one is the diff's own line.
+        self.claim()
+        event = read_event(self.diff, 1, 3, 3)
+        self.diff.write_bytes(b"+ 1 | caf\xe9 \xff\n+ 2 | line\n")
+        event["tool_response"]["file"]["content"] = "+ 1 | caf\ufffd \ufffd\n+ 2 | line\n"
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 3, 3]}], self.logged())
+
+    def test_a_lone_cr_is_compared_inside_its_line_so_a_later_cut_line_is_still_found(self) -> None:
+        # The diff is numbered as Read numbers it, at LF alone, so its text is compared line by line rather than
+        # logged as numbered: a lone CR in the first line leaves the second, cut short, uncredited.
+        self.claim()
+        self.diff.write_bytes(b"+ 1 | a\rb\n+ 2 | two\n+ 3 | three\n")
+        event = read_event(self.diff, 1, 3, 4)
+        event["tool_response"]["file"]["content"] = "+ 1 | a\rb\n+ 2 | tw\n+ 3 | three"
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 1, 4]}], self.logged())
+
+    def test_an_unclaimed_set_aside_or_unnamed_agent_counts_nothing_and_is_never_denied(self) -> None:
+        guard.count_diff_read(read_event(self.diff, 1, 10, 41))  # no claim yet
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "the hook makes no claim")
+        self.assert_no_claim("the hook makes no claim")
+        self.claim()
+        for agent in (None, "", "not an id!"):
+            with self.subTest(agent=agent):
+                guard.count_diff_read(read_event(self.diff, 1, 10, 41, agent=agent))
+        self.set_aside()  # the claim now names an attempt the run moved past, which _load_claim denies
+        guard.count_diff_read(read_event(self.diff, 1, 10, 41))
+        self.assertEqual([], self.logged())
+        self.assertEqual([], self.logged(attempt=1))
+
+    def test_a_run_whose_role_names_no_diff_counts_nothing(self) -> None:
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        for role in state["roles"]:
+            del role["diff_file"]
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+        self.claim()
+        guard.count_diff_read(read_event(self.diff, 1, 10, 41))
+        self.assertEqual([], self.logged())
+
+    def test_as_a_plugins_hook_it_counts_only_the_plugins_reviewer(self) -> None:
+        self.claim()
+        for agent_type in ("Explore", "code-review-reviewer", None):
+            with self.subTest(agent_type=agent_type):
+                event = read_event(self.diff, 1, 10, 41)
+                if agent_type is not None:
+                    event["agent_type"] = agent_type
+                guard.count_diff_read(event, "a-suite")
+        self.assertEqual([], self.logged())
+        guard.count_diff_read(
+            {**read_event(self.diff, 1, 10, 41), "agent_type": "a-suite:code-review-reviewer"}, "a-suite"
+        )
+        self.assertEqual([{"diff": [1, 10, 41]}], self.logged())
+
+    def test_a_log_it_cannot_write_leaves_the_read_uncounted(self) -> None:
+        self.claim()
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        log.unlink()
+        log.mkdir()
+        guard.count_diff_read(read_event(self.diff, 1, 10, 41))
+        self.assertTrue(log.is_dir(), "the folder is left as it was")
+
+    def test_the_hook_prints_nothing_and_exits_0_whatever_it_is_given(self) -> None:
+        self.claim()
+        temporary = str(self.root)
+        variables = dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), temporary)
+        streams: dict[str, str | bytes] = {
+            "a read of the diff": json.dumps(read_event(self.diff, 1, 10, 41)),
+            "not JSON": "{",
+            "not an object": "[]",
+            "bytes that are not UTF-8": b"\xff\xfe",
+            "a read outside every root": json.dumps(read_event(self.checkout / "x.diff", 1, 1, 2)),
+        }
+        for case, stream in streams.items():
+            with self.subTest(case=case):
+                done = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPT_DIRECTORY / "review_guard.py"), guard.POST_ARGUMENT],
+                    input=stream.encode("utf-8") if isinstance(stream, str) else stream,
+                    capture_output=True,
+                    env={**os.environ, **variables},
+                    check=False,
+                )
+                self.assertEqual((0, b""), (done.returncode, done.stdout), done.stderr)
+        self.assertEqual(0, guard.post("{"))
+        for error in (OSError("the stream is closed"), ValueError("I/O operation on closed file")):
+            with self.subTest(error=type(error).__name__), mock.patch.object(sys, "stdin") as stdin:
+                stdin.read.side_effect = error
+                self.assertEqual(0, guard.post_hook())
+
+    def test_the_agents_post_tool_use_command_runs_this_hook(self) -> None:
+        # The command the reviewer agent declares, its profile path pointed at this guard and its Python at the one
+        # running the suite: it sets its own `post` argument inside its code, since a plugin hook takes none after it.
+        agent = (SCRIPT_DIRECTORY.parents[2] / "agents" / "code-review-reviewer.md").read_text(encoding="utf-8")
+        block = agent[agent.index("  PostToolUse:") : agent.index("\n---", agent.index("  PostToolUse:"))]
+        folded = block[block.index("command: >-\n") + len("command: >-\n") : block.index("timeout:")]
+        command = " ".join(line.strip() for line in folded.splitlines() if line.strip())
+        code = command[command.index('-c "') + len('-c "') : command.rindex('"')]
+        token = "{{" + "PYTHON}}"  # spelled apart, so the deployment's token check does not read this suite as using it
+        self.assertEqual(command, f'{token} -I -B -c "{code}"')
+        code = code.replace(
+            "~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py",
+            (SCRIPT_DIRECTORY / "review_guard.py").as_posix(),
+        )
+        # The guard claims the role in a process of its own, as Claude Code starts each hook, so both find the claim
+        # where a hook process does, under the temporary directory.
+        temporary = {**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(self.root))}
+        script = (SCRIPT_DIRECTORY / "review_guard.py").as_posix()
+        claim = {"tool_name": "Read", "tool_input": {"file_path": self.prompt()}, "cwd": str(self.checkout)}
+        for step, arguments, event in (
+            ("claim", ["-c", f"import runpy; runpy.run_path({script!r}, run_name='__main__')"], claim),
+            ("count", ["-c", code], read_event(self.diff, 1, 41, 41)),
+        ):
+            with self.subTest(step=step):
+                done = subprocess.run(
+                    [sys.executable, "-I", "-B", *arguments],
+                    input=json.dumps({**event, "agent_id": AGENT}).encode("utf-8"),
+                    capture_output=True,
+                    env=temporary,
+                    check=False,
+                )
+                self.assertEqual((0, b"", b""), (done.returncode, done.stdout, done.stderr))
+        self.assertEqual([{"diff": [1, 41, 41]}], self.logged())
+
+    def test_the_hook_is_its_own_entry_and_never_reaches_the_guards_decision(self) -> None:
+        # Its event never claims: a first Read of a prompt, which decide would take as a claim, counts nothing.
+        with (
+            mock.patch.object(guard, "decide", side_effect=AssertionError("decide")),
+            mock.patch.object(guard, "_claim", side_effect=AssertionError("_claim")),
+            mock.patch.object(guard, "_prune_claims", side_effect=AssertionError("_prune_claims")),
+        ):
+            self.assertEqual(0, guard.post(json.dumps(read_event(self.prompt(), 1, 1, 2))))
+        self.assert_no_claim("the hook makes no claim")
+
+
 class WriteTests(GuardFixture):
     def test_a_reviewer_writes_only_its_own_roles_result_in_its_own_run(self) -> None:
         self.claim()
@@ -1335,7 +1709,7 @@ class BashTests(GuardFixture):
             "result_file": str(run / "synthesis-result.json"),
             "self_check": "python -B review_insights.py synthesize --check",
         }
-        current = {"schema_version": 2, "roles": [role], "attempts": {"synthesis": 0}}
+        current = {"schema_version": 3, "roles": [role], "attempts": {"synthesis": 0}}
         earlier = (
             f"Code-review reviewer boundary: the review run {run} could not be read: the synthesis run was staged by "
             "an earlier release of review-insights; run report again."
@@ -1343,6 +1717,7 @@ class BashTests(GuardFixture):
         cases: list[tuple[dict[str, Any], str]] = [
             ({"roles": [role]}, earlier),
             ({**current, "schema_version": 1}, earlier),
+            ({**current, "schema_version": 2}, earlier),
             ({key: value for key, value in current.items() if key != "schema_version"}, earlier),
             (
                 {**current, "schema_version": "2"},
@@ -1350,7 +1725,7 @@ class BashTests(GuardFixture):
                 "no whole schema version; run report again.",
             ),
             (
-                {**current, "schema_version": 3},
+                {**current, "schema_version": 4},
                 f"Code-review reviewer boundary: the review run {run} could not be read: {run} is not a synthesis run "
                 "this release staged; run report again.",
             ),
@@ -1376,7 +1751,7 @@ class BashTests(GuardFixture):
             "self_check": check,
         }
         (run / "run.json").write_text(
-            json.dumps({"schema_version": 2, "roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8"
+            json.dumps({"schema_version": 3, "roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8"
         )
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=role["prompt_file"]))
         self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=f"  {check}  "))
@@ -1397,7 +1772,7 @@ class BashTests(GuardFixture):
         # Once recording spends the synthesis attempt this agent claimed, every call of it is denied as spent, and
         # only a fresh agent claims the next attempt through the same prompt.
         (run / "run.json").write_text(
-            json.dumps({"schema_version": 2, "roles": [role], "attempts": {"synthesis": 1}}), encoding="utf-8"
+            json.dumps({"schema_version": 3, "roles": [role], "attempts": {"synthesis": 1}}), encoding="utf-8"
         )
         spent = (
             "Code-review reviewer boundary: recording the synthesis already judged the attempt this agent claimed, so "
@@ -1608,7 +1983,7 @@ class BashTests(GuardFixture):
             "self_check": check,
         }
         (run / "run.json").write_text(
-            json.dumps({"schema_version": 2, "roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8"
+            json.dumps({"schema_version": 3, "roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8"
         )
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=role["prompt_file"]))
         self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=f"\t{check}\n"))
@@ -1658,7 +2033,7 @@ class ClaimTests(GuardFixture):
         for nested in planted:
             nested.mkdir(parents=True)
             role = {"id": "csharp-review", "prompt_file": str(nested / "p.md"), "result_file": str(chosen)}
-            nested_state = {"schema_version": 2, "roles": [role], "attempts": {"csharp-review": 0}}
+            nested_state = {"schema_version": 3, "roles": [role], "attempts": {"csharp-review": 0}}
             (nested / "run.json").write_text(json.dumps(nested_state), encoding="utf-8")
             with self.subTest(nested=nested):
                 self.assert_denied(
@@ -1729,9 +2104,10 @@ class ClaimTests(GuardFixture):
         # it, before or after a claim, and says to prepare the review again; a later version is no run it knows.
         state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
         cases = {
+            2: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
             1: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
             0: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
-            3: f"{self.run_directory} is not a prepared review run",
+            4: f"{self.run_directory} is not a prepared review run",
         }
         for version, reason in cases.items():
             (self.run_directory / "run.json").write_text(
@@ -2679,7 +3055,7 @@ class FieldKindTests(GuardFixture):
         ]
         # Each object holds this release's schema version, so the field it names is the one judged; the version
         # itself is one more field of a kind.
-        versioned = [{"schema_version": 2, **run} if isinstance(run, dict) and run else run for run in runs]
+        versioned = [{"schema_version": 3, **run} if isinstance(run, dict) and run else run for run in runs]
         versioned += [{"roles": [role]}, {"schema_version": None, "roles": [role]}, {"schema_version": "2"}]
         for run in versioned:
             with self.subTest(run=run):

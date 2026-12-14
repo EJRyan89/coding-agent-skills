@@ -6,7 +6,7 @@ import copy
 import hashlib
 import re
 import sys
-from collections.abc import Collection, Iterable, Mapping, Set
+from collections.abc import Collection, Iterable, Mapping, Sequence, Set
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, NotRequired, TypedDict, cast
@@ -50,11 +50,16 @@ from review_vocabularies import (
 from text_lines import text_lines
 from typed_fields import FieldError, FieldReader, describe
 
-RECORD_SCHEMA_VERSION = 3
+RECORD_SCHEMA_VERSION = 4
 # The record versions a reader accepts. A version 1 record, written before unreviewed files were recorded, has no
 # `review.coverage.unreviewed_files`; a version 2 record may. A version 2 record, written before flags could set a
-# finding aside, has no `review.flagged` and no APPROVED_WITH_FLAGGED verdict; a version 3 record may.
-READABLE_RECORD_VERSIONS = (1, 2, RECORD_SCHEMA_VERSION)
+# finding aside, has no `review.flagged` and no APPROVED_WITH_FLAGGED verdict; a version 3 record may. A version 3
+# record, written before a reviewer's reads of its diff were counted, has no reviewer `diff_read`, and is INCOMPLETE
+# only for an unavailable source; a version 4 record may have both, and is INCOMPLETE too for a reviewer that did not
+# read all of its diff.
+READABLE_RECORD_VERSIONS = (1, 2, 3, RECORD_SCHEMA_VERSION)
+# The first record version whose reviewers carry `diff_read`.
+DIFF_READ_VERSION = 4
 # Where the reviewer that ran came from, as its record's `review.adapter.source` says, with each one's scope: the
 # suite's generic reviewer the repository is configured with; a repository reviewer read at its trusted ref, at the pull
 # request's base, or at the default branch's tip because the base predates its review skill; a repository reviewer
@@ -111,6 +116,13 @@ REVIEWER_FIELDS = frozenset({"id", "category", "files", "findings", "retries", "
 # reviewer's `effort` is the reasoning effort the run started it at, absent where it started at the session's or its
 # agent's own, as an inline reviewer does, and in a record written before efforts were recorded.
 OPTIONAL_REVIEWER_FIELDS = frozenset({"seconds", "model", "effort", "summary", "files_read", "bytes_read", "searches"})
+# What a reviewer's `diff_read` holds: its diff's line count, the lines the reviewer guard counted it reading, each
+# range of lines it did not read, and, only as true, whether a Read numbered the diff with another line count, so no
+# read of it could be counted.
+DIFF_READ_FIELDS = frozenset({"lines", "read", "unread"})
+OPTIONAL_DIFF_READ_FIELDS = frozenset({"mismatched"})
+# How many of a reviewer's unread ranges a line names before it says how many more there are.
+NAMED_UNREAD_RANGES = 3
 READ_COUNT_FIELDS = ("files_read", "bytes_read")
 # What the Reviewers table's read columns measure, below the table of a record that has them.
 READ_COUNTS_LEGEND = (
@@ -359,8 +371,20 @@ class Coverage(TypedDict):
     unreviewed_files: NotRequired[dict[str, str]]
 
 
+class DiffRead(TypedDict):
+    """What a reviewer read of its diff, its DIFF_FILE, as the reviewer guard's PostToolUse hook counted it: the diff's
+    line count, the lines read, each range of lines not read, first and last, and, only as true, whether a Read
+    numbered the diff with another line count, so none of its reads could be counted."""
+
+    lines: int
+    read: int
+    unread: list[list[int]]
+    mismatched: NotRequired[bool]
+
+
 class ReviewerRun(TypedDict):
-    """One reviewer that ran. Its read counts are both null when no guard counted its reads."""
+    """One reviewer that ran. Its read counts are both null when no guard counted its reads, and so is its
+    `diff_read`."""
 
     id: str
     category: str
@@ -375,6 +399,7 @@ class ReviewerRun(TypedDict):
     files_read: NotRequired[int | None]
     bytes_read: NotRequired[int | None]
     searches: NotRequired[int | None]
+    diff_read: NotRequired[DiffRead | None]
 
 
 class DiffFallback(TypedDict):
@@ -1189,9 +1214,11 @@ def calculate_verdict(
     unavailable_sources: Iterable[str] = (),
     *,
     set_aside: Collection[str] = frozenset(),
+    unread_diff: bool = False,
 ) -> Verdict:
     """CHANGES_REQUESTED when the open ledger entries require it, counting none whose ledger ID is in `set_aside`;
-    else INCOMPLETE when changed source could not be reviewed in full; else APPROVED_WITH_FLAGGED when the entries
+    else INCOMPLETE when changed source could not be reviewed in full, or, with `unread_diff`, a reviewer did not read
+    all of its diff; else APPROVED_WITH_FLAGGED when the entries
     set aside would have required changes; else APPROVED. A blocking finding is never hidden by a coverage gap, and
     a flag never makes a plain approval. A finding carried from an earlier review counts until a review closes it,
     and a linked repeat counts once, as its entry."""
@@ -1203,7 +1230,7 @@ def calculate_verdict(
     ]
     if _requests_changes(counted, policy):
         return "CHANGES_REQUESTED"
-    if list(unavailable_sources):
+    if list(unavailable_sources) or unread_diff:
         return "INCOMPLETE"
     if _requests_changes([entry["severity"] for entry in opened], policy):
         return "APPROVED_WITH_FLAGGED"
@@ -1271,7 +1298,13 @@ def build_record(
             "mode": request["mode"],
             "reviewed_at": reviewed_at or datetime.now(UTC).isoformat(),
             "summary": adapter_result["summary"],
-            "verdict": calculate_verdict(ledger, verdict_policy(policy), unavailable, set_aside=set_aside),
+            "verdict": calculate_verdict(
+                ledger,
+                verdict_policy(policy),
+                unavailable,
+                set_aside=set_aside,
+                unread_diff=bool(partial_diff_readers(request.get("reviewers") or [])),
+            ),
             "counts": counts,
             "adapter": adapter,
         },
@@ -1428,6 +1461,37 @@ def _unread_source(review: Review, threshold: int | None) -> list[str]:
     ]
 
 
+def _diff_notes(review: Review) -> list[str]:
+    """The notes naming each reviewer that did not read all of its diff, with the lines it left, and each whose reads
+    of its diff no reviewer guard counted. A reviewer that only gave dispositions reviews nothing new, so it is in
+    neither; a record written before diffs were counted gives neither."""
+    reviewers = review.get("reviewers", [])
+    lines: list[str] = []
+    partial = partial_diff_readers(reviewers)
+    if partial:
+        named = [_partial_diff(reviewer["id"], reviewer["diff_read"]) for reviewer in partial]
+        lines += [f"> **Diff not read in full:** {'; '.join(named)}.", ""]
+    uncounted = [code_span(reviewer["id"]) for reviewer in uncounted_diff_readers(reviewers)]
+    if uncounted:
+        one = len(uncounted) == 1
+        lines += [
+            f"> **Diff read not counted:** no reviewer guard counted what {'reviewer' if one else 'reviewers'} "
+            f"{', '.join(uncounted)} read of {'its' if one else 'their'} diff, so whether "
+            f"{'it' if one else 'they'} read all of it is not known.",
+            "",
+        ]
+    return lines
+
+
+def _partial_diff(identity: str, diff: DiffRead) -> str:
+    """One reviewer as the Diff not read in full note names it."""
+    unread = unread_lines(diff["unread"])
+    said = f"{code_span(identity)} read {diff['read']} of its {diff['lines']} diff lines, not {unread}"
+    if diff.get("mismatched"):
+        said += " (a Read numbered its diff with another line count, so that read could not be counted)"
+    return said
+
+
 def _searched(searches: int | None) -> str:
     """What the No source read note says beside a reviewer of its searches: nothing for none."""
     if searches is None:
@@ -1503,13 +1567,14 @@ def _validate_timestamp(value: object) -> None:
         raise RecordError("Review timestamp is invalid") from exc
 
 
-def _validate_reviewers(value: object) -> None:
-    """The reviewers that ran: which files each covered, what it found, how often it was retried, and how
-    long it took."""
+def _validate_reviewers(value: object, version: int) -> None:
+    """The reviewers that ran: which files each covered, what it found, how often it was retried, how long it took,
+    and, from version 4, what each read of its diff."""
     seen: set[str] = set()
     for index, reviewer in enumerate(READ.array(value, "record.review.reviewers", nonempty=True)):
         path = f"record.review.reviewers[{index}]"
-        READ.json_object(reviewer, path, required=REVIEWER_FIELDS, optional=OPTIONAL_REVIEWER_FIELDS)
+        optional = OPTIONAL_REVIEWER_FIELDS | ({"diff_read"} if version >= DIFF_READ_VERSION else set())
+        READ.json_object(reviewer, path, required=REVIEWER_FIELDS, optional=optional)
         identifier = READ.string(reviewer["id"], f"{path}.id")
         if identifier in seen:
             raise RecordError("Review reviewer IDs must be unique non-empty strings")
@@ -1527,6 +1592,76 @@ def _validate_reviewers(value: object) -> None:
         if "summary" in reviewer:
             READ.string(reviewer["summary"], f"{path}.summary")
         _validate_read_counts(reviewer, path)
+        if "diff_read" in reviewer:
+            _validate_diff_read(reviewer["diff_read"], f"{path}.diff_read")
+
+
+def _validate_diff_read(value: object, path: str) -> None:
+    """A reviewer's `diff_read`: null, not counted, or its diff's line count, at least 1, since every diff holds a
+    file's `diff --git` line, the lines read, and its unread ranges, each a first and last line in order, apart and
+    ascending, within the diff, which together leave exactly the lines read; and `mismatched`, only ever true."""
+    if value is None:
+        return
+    diff = READ.json_object(value, path, required=DIFF_READ_FIELDS, optional=OPTIONAL_DIFF_READ_FIELDS)
+    lines = READ.integer(diff["lines"], f"{path}.lines", minimum=1)
+    read = READ.integer(diff["read"], f"{path}.read", minimum=0)
+    if read > lines:
+        raise RecordError(f"{path}.read must not exceed its lines")
+    previous = 0
+    unread = 0
+    for index, span in enumerate(READ.array(diff["unread"], f"{path}.unread")):
+        where = f"{path}.unread[{index}]"
+        pair = READ.array(span, where, lambda item, at: READ.integer(item, at, minimum=1))
+        if len(pair) != 2 or not previous < pair[0] <= pair[1] <= lines:
+            raise RecordError(f"{where} must be a first and last line, apart from and after the range before it")
+        first, last = pair
+        previous = last + 1
+        unread += last - first + 1
+    if read + unread != lines:
+        raise RecordError(f"{path} must leave unread exactly the lines it did not read")
+    if "mismatched" in diff and diff["mismatched"] is not True:
+        raise RecordError(f"{path}.mismatched must be true when given")
+
+
+def partial_diff_readers(reviewers: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The reviewers that did not read all of their diff, as their `diff_read` counts it: each that reviews files, not
+    only gives dispositions, whose count left a line unread. A reviewer whose reads were not counted is not one."""
+    return [
+        reviewer
+        for reviewer in reviewers
+        if not reviewer["dispositions_only"] and (reviewer.get("diff_read") or {}).get("unread")
+    ]
+
+
+def uncounted_diff_readers(reviewers: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The reviewers that review files whose reads of their diff were not counted, as no reviewer guard held them:
+    those whose `diff_read` is null. A record written before diffs were counted has none."""
+    return [
+        reviewer
+        for reviewer in reviewers
+        if not reviewer["dispositions_only"] and "diff_read" in reviewer and reviewer["diff_read"] is None
+    ]
+
+
+def diff_state(review: Mapping[str, Any]) -> str:
+    """What `finalize`'s RECORDED line says of the reviewers' reads of their diffs: `partial` when one that reviews
+    files did not read all of its diff, else `unknown` when one's reads were not counted, else `full`."""
+    reviewers = review.get("reviewers") or []
+    if partial_diff_readers(reviewers):
+        return "partial"
+    if uncounted_diff_readers(reviewers):
+        return "unknown"
+    return "full"
+
+
+def unread_lines(unread: Sequence[Sequence[int]]) -> str:
+    """Unread ranges of a diff as a line names them: `line 7` or `lines 851-2679`, then the next two, then how many
+    more there are."""
+    spans = [f"{first}" if first == last else f"{first}-{last}" for first, last in unread]
+    named = ", ".join(spans[:NAMED_UNREAD_RANGES])
+    more = len(spans) - NAMED_UNREAD_RANGES
+    single = len(unread) == 1 and unread[0][0] == unread[0][1]
+    return f"{'line' if single else 'lines'} {named}" + (f" and {more} more" if more > 0 else "")
 
 
 def _validate_read_counts(reviewer: dict[str, Any], path: str) -> None:
@@ -2017,8 +2152,12 @@ def _validate_coverage(review: dict[str, Any], version: int) -> None:
     unavailable = _read_path_set(coverage["unavailable_sources"], "record.review.coverage.unavailable_sources")
     _read_path_set(coverage.get("uncovered_files", []), "record.review.coverage.uncovered_files")
     _validate_unreviewed(coverage.get("unreviewed_files", {}), set(unavailable))
-    if review["verdict"] == "INCOMPLETE" and not unavailable:
-        raise RecordError("An INCOMPLETE review must list its unavailable sources")
+    partial = version >= DIFF_READ_VERSION and partial_diff_readers(review.get("reviewers") or [])
+    if review["verdict"] == "INCOMPLETE" and not unavailable and not partial:
+        raise RecordError(
+            "An INCOMPLETE review must list its unavailable sources"
+            + (", or name a reviewer that did not read all of its diff" if version >= DIFF_READ_VERSION else "")
+        )
 
 
 def _validate_unreviewed(value: object, unavailable: set[str]) -> None:
@@ -2054,7 +2193,7 @@ def _validate_review(review: dict[str, Any], version: int) -> None:
     if "snapshot" in review:
         _validate_snapshot(review["snapshot"])
     if "reviewers" in review:
-        _validate_reviewers(review["reviewers"])
+        _validate_reviewers(review["reviewers"], version)
     if "patches" in review:
         _validate_patches(review["patches"])
     READ.one_of(review["verdict"], "record.review.verdict", VERDICTS)
@@ -2681,6 +2820,7 @@ def render_markdown(
                 "",
             ]
         )
+    lines.extend(_diff_notes(review))
     lines.extend(_unread_source(review, unread_source_lines))
     lines.extend(["---", "", "## Summary", "", _summary(review), "", "## Findings", ""])
     lines.extend(_findings_section(ledger, re_review))

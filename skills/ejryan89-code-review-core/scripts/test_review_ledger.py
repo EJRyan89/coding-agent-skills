@@ -1567,9 +1567,9 @@ class FlaggedVerdictTests(unittest.TestCase):
         accepted = copy.deepcopy(records[2])
         accepted["review"]["flagged"] = {"v1:F001": ["RF-000001"], "v3:F002": ["RF-000007"]}
         self.assertIs(accepted, validate_record(accepted))
-        # A record that sets findings aside is written at version 3; a version 2 record, written before flags could,
-        # holds neither the field nor the verdict.
-        self.assertEqual([3, 3, 3], [record["schema_version"] for record in records])
+        # A record that sets findings aside is written at this release's version 4; a version 2 record, written before
+        # flags could, holds neither the field nor the verdict.
+        self.assertEqual([4, 4, 4], [record["schema_version"] for record in records])
         earlier = copy.deepcopy(records[2])
         earlier["schema_version"] = 2
         with self.assertRaisesRegex(RecordError, "flagged"):

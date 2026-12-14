@@ -700,7 +700,7 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
     ("unknown top-level key", _set(("extra",), 1), F, _unknown("record", "extra")),
     *(
         (f"schema_version {value}", _set(("schema_version",), value), R, "Unsupported or malformed review record")
-        for value in (0, 4)
+        for value in (0, 5)
     ),
     ("schema_version missing", _delete(("schema_version",)), F, "record.schema_version must be an integer, found null"),
     (
@@ -1398,7 +1398,7 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         "record.schema_version must be an integer, found boolean true",
     ),
-    ("schema_version", _set(("schema_version",), 4), R, "Unsupported or malformed review record"),
+    ("schema_version", _set(("schema_version",), 5), R, "Unsupported or malformed review record"),
     (
         "comments needed",
         _chain(_set(("github_comments",), None), _set(("comment_dispositions",), [])),
@@ -3692,3 +3692,132 @@ class SuiteProfileReferenceTests(unittest.TestCase):
         for path in ("docs/suite.md", "suites:design-review", "Suite:design-review", "a/suite:design-review"):
             with self.subTest(path):
                 self.assertFalse(is_suite_profile(path))
+
+
+# What a version 4 record says of a reviewer's reads of its diff, as finalize writes it; literal values.
+DIFF_PATH = "record.review.reviewers[0].diff_read"
+FULL_DIFF = {"lines": 17, "read": 17, "unread": []}
+PARTIAL_DIFF = {"lines": 17, "read": 13, "unread": [[4, 7]]}
+
+
+def _diff_record(diff_read: Any, *, version: int = 4, verdict: str = "APPROVED", **reviewer: Any) -> Any:
+    """A record of `version` with one finding-free reviewer whose `diff_read` is `diff_read`, with `verdict`."""
+    record = _record()
+    record["schema_version"] = version
+    record["findings"] = []
+    record["review"].update(
+        {"verdict": verdict, "counts": {"MUST_FIX": 0, "SHOULD_FIX": 0, "SUGGESTION": 0}, "summary": "Fine."}
+    )
+    record["review"]["reviewers"] = [{**REVIEWER, "findings": 0, "diff_read": diff_read, **reviewer}]
+    return record
+
+
+class DiffReadValidationTests(unittest.TestCase):
+    """From version 4 a reviewer may record what it read of its diff, and a reviewer that reviews files and did not
+    read all of its diff makes the review INCOMPLETE; no earlier version has the field or that reason."""
+
+    def assert_refused(self, record: Any, error: type[Exception], message: str) -> None:
+        with self.assertRaises(Exception) as caught:
+            validate_record(record)
+        self.assertIs(error, type(caught.exception))
+        self.assertEqual(message, str(caught.exception))
+
+    def test_a_version_4_record_holds_a_full_partial_or_uncounted_diff_read(self) -> None:
+        cases = {
+            "read in full": _diff_record(FULL_DIFF),
+            "not counted": _diff_record(None),
+            "partial, so INCOMPLETE": _diff_record(PARTIAL_DIFF, verdict="INCOMPLETE"),
+            "ranges named in order": _diff_record(
+                {"lines": 17, "read": 13, "unread": [[1, 1], [3, 4], [17, 17]]}, verdict="INCOMPLETE"
+            ),
+            "a read numbered otherwise": _diff_record(
+                {"lines": 17, "read": 0, "unread": [[1, 17]], "mismatched": True}, verdict="INCOMPLETE"
+            ),
+            # A reviewer that only gave dispositions is never judged by its diff read, so its gap leaves it APPROVED.
+            "a dispositions-only gap": _diff_record(PARTIAL_DIFF, dispositions_only=True),
+        }
+        for name, record in cases.items():
+            with self.subTest(name):
+                self.assertIs(record, validate_record(record))
+
+    def test_only_a_gap_in_a_reviewer_that_reviews_files_makes_a_review_incomplete(self) -> None:
+        message = (
+            "An INCOMPLETE review must list its unavailable sources, or name a reviewer that did not read all of its "
+            "diff"
+        )
+        for name, record in {
+            "read in full": _diff_record(FULL_DIFF, verdict="INCOMPLETE"),
+            "not counted": _diff_record(None, verdict="INCOMPLETE"),
+            "a dispositions-only gap": _diff_record(PARTIAL_DIFF, verdict="INCOMPLETE", dispositions_only=True),
+        }.items():
+            with self.subTest(name):
+                self.assert_refused(record, R, message)
+
+    def test_an_earlier_version_has_no_diff_read(self) -> None:
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                self.assert_refused(
+                    _diff_record(FULL_DIFF, version=version), F, _unknown("record.review.reviewers[0]", "diff_read")
+                )
+        # Without the field, an earlier version's INCOMPLETE still needs an unavailable source, in its own words.
+        record = _diff_record(None, version=3, verdict="INCOMPLETE")
+        del record["review"]["reviewers"][0]["diff_read"]
+        self.assert_refused(record, R, "An INCOMPLETE review must list its unavailable sources")
+
+    def test_a_diff_read_that_does_not_add_up_is_refused(self) -> None:
+        ranges = "must be a first and last line, apart from and after the range before it"
+        cases: dict[str, tuple[Any, type[Exception], str]] = {
+            # Every DIFF_FILE holds a file's `diff --git` line, so a diff of no lines is no diff a reviewer was given.
+            "an empty diff": ({"lines": 0, "read": 0, "unread": []}, F, _wrong(f"{DIFF_PATH}.lines", POSITIVE, 0)),
+            "unread ranges that are not a list": (
+                {"lines": 17, "read": 17, "unread": "none"},
+                F,
+                _wrong(f"{DIFF_PATH}.unread", "an array", "none"),
+            ),
+            "read past its lines": (
+                {"lines": 3, "read": 4, "unread": []},
+                R,
+                f"{DIFF_PATH}.read must not exceed its lines",
+            ),
+            "a range backwards": ({"lines": 17, "read": 15, "unread": [[5, 4]]}, R, f"{DIFF_PATH}.unread[0] {ranges}"),
+            "a range past the diff": (
+                {"lines": 17, "read": 15, "unread": [[17, 18]]},
+                R,
+                f"{DIFF_PATH}.unread[0] {ranges}",
+            ),
+            "ranges out of order": (
+                {"lines": 17, "read": 13, "unread": [[9, 10], [2, 3]]},
+                R,
+                f"{DIFF_PATH}.unread[1] {ranges}",
+            ),
+            "ranges that touch": (
+                {"lines": 17, "read": 13, "unread": [[2, 3], [4, 5]]},
+                R,
+                f"{DIFF_PATH}.unread[1] {ranges}",
+            ),
+            "a range of three": (
+                {"lines": 17, "read": 15, "unread": [[1, 2, 3]]},
+                R,
+                f"{DIFF_PATH}.unread[0] {ranges}",
+            ),
+            "a range from line 0": (
+                {"lines": 17, "read": 15, "unread": [[0, 1]]},
+                F,
+                _wrong(f"{DIFF_PATH}.unread[0][0]", POSITIVE, 0),
+            ),
+            "counts that leave lines over": (
+                {"lines": 17, "read": 10, "unread": [[4, 7]]},
+                R,
+                f"{DIFF_PATH} must leave unread exactly the lines it did not read",
+            ),
+            "mismatched false": (
+                {**FULL_DIFF, "mismatched": False},
+                R,
+                f"{DIFF_PATH}.mismatched must be true when given",
+            ),
+            "an unknown field": ({**FULL_DIFF, "pages": 2}, F, _unknown(DIFF_PATH, "pages")),
+            "a boolean count": ({**FULL_DIFF, "read": True}, F, _wrong(f"{DIFF_PATH}.read", COUNT, True)),
+        }
+        for name, (diff_read, error, message) in cases.items():
+            with self.subTest(name):
+                self.assert_refused(_diff_record(diff_read, verdict="INCOMPLETE"), error, message)

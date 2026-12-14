@@ -636,6 +636,7 @@ def record_fixtures() -> list[ReviewRecord]:
                     "files_read": 4,
                     "bytes_read": 2048,
                     "searches": 3,
+                    "diff_read": {"lines": 40, "read": 40, "unread": []},
                 },
                 {
                     "id": "database-review",
@@ -647,6 +648,7 @@ def record_fixtures() -> list[ReviewRecord]:
                     "summary": "Judged the prior finding.",
                     "files_read": None,
                     "bytes_read": None,
+                    "diff_read": {"lines": 12, "read": 0, "unread": [[1, 12]], "mismatched": True},
                 },
             ],
             patches={"src/file.cs": {"sha256": "c" * 64, "lines": 12}},

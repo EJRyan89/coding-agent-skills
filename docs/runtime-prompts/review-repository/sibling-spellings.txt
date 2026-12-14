@@ -31,6 +31,9 @@ Input contract (this replaces any instruction above about how to obtain the diff
   exactly the files listed above; apply the same filters to its content. Each hunk line starts
   with its marker (`+` added, `-` removed, space for context), then the line's number in the
   new version of the file (blank on removed lines), then ` | ` and the line's text.
+  Read all of DIFF_FILE, in pages with Read's offset and limit when it is long. When your
+  reads are counted, the self-check names any lines of it you have not read, and a result from
+  a review that did not read every line is run again once, then recorded as not read in full.
 - OTHER_CHANGES_FILE holds the diff of the other changed files listed above, numbered the same
   way. Do not read it by default. Read it only when your instructions require judging a caller,
   consumer, or contract outside your own files and that list includes such a file, and then
