@@ -8752,3 +8752,11 @@ def test_a_dotted_module_of_a_package_beside_the_script_is_not_read_as_python_s_
     script = tmp_path / "main.py"
     reads = skill_inventory.module_reads(script, [], {}, frozenset({tmp_path / "email"}))
     assert (reads("email"), reads("email.utils"), reads("json.decoder")) == (False, False, True)
+
+
+@pytest.mark.parametrize("alias", ["exit", "quit", "SystemExit"])
+def test_a_print_imported_under_an_exit_call_s_name_that_leaves_sight_prints_what_any_call_is_given(alias: str) -> None:
+    # A reference was read as an exit call's name first, so a print imported under one was read as no print, and a
+    # line printed through it where it was passed on was not read.
+    script = f'from builtins import print as {alias}\nhandle({alias})\ndef go(report):\n    report("READY")\n'
+    assert skill_inventory.python_facts(script).lines == {"READY": 4}

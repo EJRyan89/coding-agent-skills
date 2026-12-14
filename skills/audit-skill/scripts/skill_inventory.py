@@ -838,11 +838,9 @@ GETATTR_CALLS = frozenset({"getattr", "builtins.getattr"})
 # The prints a reference may stand for, by the dotted name its imports resolve it to: a reference to one that leaves
 # the reader's sight may print whatever a call of it is given.
 PRINT_REFERENCES = frozenset({"print", "builtins.print", "sys.stdout.write", "sys.stderr.write"})
-# The last names a reference to an exit call or a print may end with, so a walk over a script's references asks
-# CallTargets about these, and the names an assignment binds, alone.
-REFERENCE_NAMES = frozenset(
-    {name.rpartition(".")[2] for name in exit_calls.EXIT_CALLS} | {name.rpartition(".")[2] for name in PRINT_REFERENCES}
-)
+# The last names a reference to a print may end with, so a walk over a script's references asks CallTargets about
+# these, and the names an assignment binds, alone.
+REFERENCE_NAMES = frozenset(name.rpartition(".")[2] for name in PRINT_REFERENCES)
 # The calls that take a function or an exception class to compare it, never to run it.
 MATCHING_CALLS = frozenset({"isinstance", "issubclass", "raises", "assertRaises", "assertRaisesRegex", "suppress"})
 # ejryan89-skill-core's console.run_main, by the dotted name a script's imports resolve it to, which exits with what
@@ -850,18 +848,6 @@ MATCHING_CALLS = frozenset({"isinstance", "issubclass", "raises", "assertRaises"
 RUN_MAIN = f"{run_main.__module__}.{run_main.__name__}"
 # The last names an exit call may be called by, so a chosen object's attribute by any other name is no exit call.
 EXIT_CALL_NAMES = frozenset(name.rpartition(".")[2] for name in exit_calls.EXIT_CALLS)
-# The exit calls a name alone stands for as a builtin: exit, quit, and SystemExit, which a module or a class body
-# reads as the builtin until its own binding of the name runs.
-BUILTIN_EXITS = frozenset(name for name in exit_calls.EXIT_CALLS if "." not in name)
-# Each exit call a module holds, by the module and the attribute, as exit_calls' EXIT_CALLS names them: a getattr of
-# such a module given a name no literal spells may be one.
-MODULE_EXIT_CALLS = tuple(
-    sorted(
-        (module, attribute)
-        for module, _, attribute in (name.rpartition(".") for name in exit_calls.EXIT_CALLS)
-        if module
-    )
-)
 # What every entry point gets from ejryan89-skill-core's run_main, a FAILED line and exits 1 and 130, and from argparse,
 # 2.
 RUN_MAIN_CODES = frozenset({1, 130})
@@ -3294,11 +3280,12 @@ class CallTargets:
     the name in, as NameScopes resolves it, so a function's own binding hides the module's and one function's
     bindings are never another's, and an attribute of such a name; a getattr given a constant name, read as that
     attribute; a functools.partial, read as its function given the partial's arguments first; and, as functions a
-    value chooses, a getattr given any other name, which may be any of an exit module's exit calls, a subscript of a
-    name bound to a literal display, and a name bound to a value python_names' chosen_callee reads. A name bound to
-    anything else, such as a call's result or a parameter, is read as no function. Validation's policies read the
-    same forms through validation_support's resolved_calls in this repository's code; audit-skill reads them in any
-    repository's."""
+    value chooses, a subscript of a name bound to a literal display and a name bound to a value python_names'
+    chosen_callee reads. A name bound to anything else, such as a call's result or a parameter, and a getattr given a
+    name no literal spells, are read as no function. Validation's policies read the same forms through
+    validation_support's resolved_calls in this repository's code; audit-skill reads them in any repository's.
+    Stated limit: a print reached through a getattr given a name no literal spells, as `getattr(builtins, name)`, is
+    read as no function, so a line it prints is not read."""
 
     def __init__(self, tree: ast.Module) -> None:
         self.aliases = import_aliases(tree)
@@ -3356,9 +3343,8 @@ class CallTargets:
     def resolved(self, node: ast.expr) -> list[str]:
         """Each dotted name an expression may stand for through the imports its first name reads, as python_names'
         qualified_name gives it: as written for a builtin, and then through each module a star import names; through
-        each import of the scope that binds it, and as written too for an exit call a module or a class binds by its
-        builtin name, which a call there may read before the binding runs; and none for a name the script binds
-        otherwise or an expression that is no dotted name."""
+        each import of the scope that binds it; and none for a name the script binds otherwise or an expression that
+        is no dotted name."""
         root = dotted_root(node)
         if root is None:
             return []
@@ -3368,18 +3354,11 @@ class CallTargets:
             found = [text, *(f"{module}.{text}" for module in self.names.stars if module)]
         else:
             found = [qualified_name(node, {root.id: target}) for target in self.imports[key] if target]
-            if text in BUILTIN_EXITS and self.builtin_first(key):
-                found.append(text)  # read as the builtin until the binding runs
         return list(dict.fromkeys(map(builtin_spelling, found)))
 
     def dotted(self, node: ast.expr) -> str:
         """The first dotted name `resolved` gives, or "" for none."""
         return next(iter(self.resolved(node)), "")
-
-    def exit_name(self, function: ast.expr) -> str:
-        """The dotted name a callable expression stands for, as `resolved` gives it, an exit call's among them first."""
-        names = self.resolved(function)
-        return next((name for name in names if name in exit_calls.EXIT_CALLS), next(iter(names), ""))
 
     def follows(self, node: ast.expr) -> bool:
         """Whether CallTargets reads more into a reference than its text: one whose first name an assignment binds
@@ -3390,9 +3369,9 @@ class CallTargets:
         return (key is not None and key in self.bound) or any(name in PRINT_REFERENCES for name in self.resolved(node))
 
     def builtin_first(self, key: tuple[int, str]) -> bool:
-        """Whether a name an assignment binds may read as the exit call or the print it is named as before the
-        assignment runs: in a module's or a class's scope, where Python reads a name it has not yet bound as the
-        builtin; a function's names are its own from its start."""
+        """Whether a name an assignment binds may read as the print it is named as before the assignment runs: in a
+        module's or a class's scope, where Python reads a name it has not yet bound as the builtin; a function's names
+        are its own from its start."""
         scope, name = key
         return name in REFERENCE_NAMES and not isinstance(self.names.scopes[scope], FUNCTION_SCOPES)
 
@@ -3560,12 +3539,7 @@ class CallTargets:
         holder, name = call.args[0], call.args[1]
         if isinstance(name, ast.Constant) and isinstance(name.value, str):
             return self.targets(ast.Attribute(value=holder, attr=name.value, ctx=ast.Load()))
-        return [
-            CallTarget(ast.Attribute(value=form, attr=attribute, ctx=ast.Load()), chosen=True)
-            for form in self.forms(holder)
-            for module, attribute in MODULE_EXIT_CALLS
-            if module in self.resolved(form)
-        ]
+        return []
 
     def may_print(self, node: ast.AST | None) -> bool:
         """Whether a call may print what it takes: one that may run one of PRINTING_CALLS, through any form
@@ -4158,7 +4132,9 @@ def escaping_references(tree: ast.Module, calls: CallTargets, parents: dict[int,
         if not (last_name(node) in REFERENCE_NAMES or calls.follows(node)):
             continue  # a reference is read only where it may be a print or a form CallTargets follows
         try:
-            prints = bool({calls.exit_name(each.callee) for each in calls.targets(node)} & PRINT_REFERENCES)
+            prints = any(
+                name in PRINT_REFERENCES for each in calls.targets(node) for name in calls.resolved(each.callee)
+            )
         except FollowedTooDeep:
             prints = True  # a reference followed past the bound may be a print
         if prints and escapes(node, parents, calls):
