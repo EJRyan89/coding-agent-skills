@@ -7311,6 +7311,14 @@ def test_an_exit_call_a_star_import_binds_is_read_as_the_exit_call(
     assert (facts.codes, facts.unread) == expected
 
 
+def test_a_name_a_function_binds_beside_a_star_import_reads_as_its_own_binding() -> None:
+    # A star import binds module names only, so a function's own _exit is what its call reads, here print.
+    facts = skill_inventory.python_facts(
+        "from os import *\ndef stop():\n    _exit = print\n    _exit(3)\nstop()\n", reads=every_module
+    )
+    assert (facts.codes, facts.unread) == ({0, 1}, [])
+
+
 def test_a_star_import_of_python_s_own_beside_one_of_a_module_not_read_leaves_the_exit_unread() -> None:
     # Which star import binds _exit last is a matter of order the reader does not read, and yaml may bind it to
     # anything, so the call is unread, beside the import of the module the scan does not read.
@@ -7350,6 +7358,35 @@ def test_a_class_below_another_module_s_class_is_unread_where_it_sets_its_own_co
 ) -> None:
     facts = skill_inventory.python_facts(script, reads=every_module)
     assert (facts.codes, facts.unread) == expected
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param(
+            "import sys\ndef main():\n    return 3\ndef main():\n    return 4\nsys.exit(main())\n",
+            (set(), [(6, "main()")]),
+            id="bound twice",
+        ),
+        pytest.param(
+            "import sys\ndef main():\n    return 3\nmain = lambda: 4\nsys.exit(main())\n",
+            (set(), [(5, "main()")]),
+            id="rebound after its def",
+        ),
+        pytest.param(
+            "import sys\ndef main():\n    return 4\ndef outer():\n    def main():\n        return 3\n"
+            "    sys.exit(main())\nouter()\n",
+            (set(), [(7, "main()")]),
+            id="nested in another function, beside a module-level one of its name",
+        ),
+    ],
+)
+def test_a_call_of_a_function_bound_more_than_once_or_nested_is_unread_at_the_call(
+    script: str, expected: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # Only a module-level def bound once is read through its returns: which binding a call reads, or which function a
+    # nested name stands for, is not read, so the exit is unread where it is written, never the first def's code.
+    assert skill_inventory.exit_codes(ast.parse(script)) == expected
 
 
 def test_an_async_function_s_returns_give_no_code_its_call_exits_with() -> None:

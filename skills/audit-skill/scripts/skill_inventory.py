@@ -3951,7 +3951,7 @@ class ExitSites:
             foreign = any(star is None or not standard_module(star) for star in self.scopes.stars)
             if foreign and root.id in EXIT_CALL_NAMES:
                 spelled = {each + rest for each in exit_calls.EXIT_CALLS if each.rpartition(".")[2] == root.id}
-                return frozenset({written, *starred, *spelled}), False
+                return frozenset({written, *spelled}), False  # spelled holds every exit call starred may add
             if starred:
                 return frozenset(starred), len(starred) == 1
             return frozenset({written}), not foreign
