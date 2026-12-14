@@ -321,7 +321,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | dotnet-format | description | haiku | 1 | 2026-12-12 | agrees |
 | review-document | design-final | opus | 1 | 2026-12-14 | agrees |
 | review-insights | description | haiku | 1 | 2026-12-08 | agrees |
-| review-prs | re-review | haiku | 1 | 2026-12-14 | agrees |
+| review-prs | re-review | sonnet | 1 | 2026-12-14 | agrees |
 | review-repository | undocumented-change | sonnet | 1 | 2026-12-14 | agrees |
 | update-pr-dashboard | description | opus | 1 | 2026-11-22 | agrees |
 <!-- skill-evals-samples:end -->
