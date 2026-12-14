@@ -129,9 +129,9 @@ def skill_grant_problems(
 
 def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> list[str]:
     """Report each status line a skill's Markdown and its scripts disagree on: a line a script the skill runs prints
-    whose first word the Markdown never names, a status word the Markdown names as output that none of its scripts
-    prints, and an exit code it states that none of them uses, or none uses as far as the inventory reads when a script
-    the skill reaches exits with a code the inventory cannot read.
+    whose first word the Markdown never names, a status word the Markdown names as output that none of the scripts
+    the skill reaches prints, and an exit code it states that none of them uses, or none uses as far as the inventory
+    reads when one of them exits with a code the inventory cannot read.
 
     The comparison is the audit-skill inventory's status_lines, so the audit and this policy cannot disagree. A line
     the agent need not act on is named as such in the Markdown, which is how a reader learns it needs nothing.
@@ -162,11 +162,11 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
                 )
             elif kind == "UNPRINTED":
                 problems.append(
-                    f"{where} names {word} as output, which no script the skill reads prints; see {RESULTS_DOC}"
+                    f"{where} names {word} as output, which no script the skill reaches prints; see {RESULTS_DOC}"
                 )
             elif kind == "EXIT_MISMATCH":
                 problems.append(
-                    f"{where} states exit code {word}, which no script the skill reads exits with; see {RESULTS_DOC}"
+                    f"{where} states exit code {word}, which no script the skill reaches exits with; see {RESULTS_DOC}"
                 )
             elif kind == "EXIT_UNREAD":
                 problems.append(

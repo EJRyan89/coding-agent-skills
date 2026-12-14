@@ -248,13 +248,13 @@ comments, without pwsh: its exit keyword in any case where a statement starts, o
 $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
 `Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. UNPRINTED <file> <line> <word> is a
 word that leads a code span on a prose line about output (one that says print, line, output, report, ends with, or exit)
-that no script prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line> <code> is an exit code
-the prose states that no exit the inventory reads gives, when no exit of the scripts the skill reaches is unread, and
-EXIT_UNREAD <file> <line> <code> one when some exit of such a script is unread, which may give it. After the last of
-them comes one UNREAD_EXIT <script> <line> <expression> line for every such exit, sorted by script and line, the
-expression as written on one line. The skill
-reaches its own scripts, those its commands run and the scripts beside them, and each ejryan89-skill-core module one of
-those imports. UNEXPLAINED <script> <line> <word> is a line a script the Markdown runs starts with a word the
+that no script the skill reaches prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line>
+<code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches gives, when no
+exit of the scripts the skill reaches is unread, and EXIT_UNREAD <file> <line> <code> one when some exit of such a
+script is unread, which may give it. After the last of them comes one UNREAD_EXIT <script> <line> <expression> line for
+every such exit, sorted by script and line, the expression as written on one line. The skill reaches its own
+scripts, those its commands run and the scripts beside them, and each ejryan89-skill-core module one of those imports.
+UNEXPLAINED <script> <line> <word> is a line a script the Markdown runs starts with a word the
 Markdown never names, for a script in the skill's folder or outside every skills folder, such as a repository tool; a
 sibling skill's script is that skill's to explain. A skill with no script of its own that runs none prints none of
 these. SCRIPT_MISSING <file> <line> <script> is a command that runs, through ${CLAUDE_SKILL_DIR} or from the repository
@@ -4709,7 +4709,8 @@ def stated_code(digits: str) -> int | str:
 
 
 def stated_codes(path: Path, lines: list[str], codes: set[int], unread: bool = False) -> list[str]:
-    """An EXIT_MISMATCH line for each exit code a prose line states that no exit the inventory reads gives, or, when
+    """An EXIT_MISMATCH line for each exit code a prose line states that none of `codes` is, the codes the exits the
+    inventory reads in the scripts the skill reaches give, or, when
     `unread` says some exit the skill reaches has a code the inventory does not read, an EXIT_UNREAD line, since the
     code may be that one."""
     languages, _ = parse_fences(lines)
@@ -4728,7 +4729,8 @@ def status_lines(folder: Path) -> list[str]:
     The scripts read are the skill's own, every script its commands run and the scripts beside it, and
     ejryan89-skill-core's. The skill reaches each of them but an ejryan89-skill-core module none it reaches imports, as
     `reached` reads imports. UNPRINTED is a status word a code span names on a prose line about output that none of
-    them prints; EXIT_MISMATCH an exit code the prose states that no exit the inventory reads in them gives, when no
+    the scripts the skill reaches prints; EXIT_MISMATCH an exit code the prose states that no exit the inventory reads
+    in them gives, when no
     exit of the scripts the skill reaches is unread; EXIT_UNREAD one that no such exit gives when some exit of a script
     the skill reaches is unread, so the code may be that one, and, once after the last EXIT_UNREAD line, an
     UNREAD_EXIT <script> <line> <expression> line for every such exit, sorted by script and line, by the script, its
@@ -4771,10 +4773,10 @@ def status_lines(folder: Path) -> list[str]:
         found = script_facts(
             path, text, module_locator(path, cores, modules), module_reads(path, cores, trees, frozenset(packages))
         )
-        facts.words |= found.words
-        facts.prefixes |= found.prefixes
-        facts.codes |= found.codes
-        if path in reach:
+        if path in reach:  # only what the skill reaches prints or exits for it
+            facts.words |= found.words
+            facts.prefixes |= found.prefixes
+            facts.codes |= found.codes
             unread += [(shown_path(folder, path), number, single_line(written)) for number, written in found.unread]
         if path in runs:
             for word, number in found.lines.items():

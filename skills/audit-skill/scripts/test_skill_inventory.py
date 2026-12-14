@@ -2561,13 +2561,35 @@ class StatusLineTests(TemporaryTestCase):
             "the scripts beside a script the skill runs count, its suites never",
         )
 
-    def test_skill_cores_failed_line_counts_and_its_own_lines_do_too(self) -> None:
+    def test_skill_cores_failed_line_counts_and_its_own_lines_do_where_the_skill_reaches_them(self) -> None:
+        # Any ejryan89-skill-core script's lines settled a word the Markdown names, so a core module no script of the
+        # skill imports hid an UNPRINTED word; only a core module the skill reaches prints for it.
         folder = self.skill(
             "It prints `UNSAFE <path>` or `FAILED <reason>` lines.\n", 'from console import run_main\n\nprint("OK x")\n'
         )
-        self.assertEqual([f"UNPRINTED {(folder / 'SKILL.md').as_posix()} 4 UNSAFE"], self.status(folder))
+        unprinted = [f"UNPRINTED {(folder / 'SKILL.md').as_posix()} 4 UNSAFE"]
+        self.assertEqual(unprinted, self.status(folder))
         write(folder.parent / "ejryan89-skill-core" / "scripts" / "guard.py", 'print(f"UNSAFE {1}")\n')
+        self.assertEqual(unprinted, self.status(folder))
+        write(folder / "scripts" / "tool.py", 'from console import run_main\nimport guard\n\nprint("OK x")\n')
         self.assertEqual([], self.status(folder))
+
+    def test_a_skill_core_module_s_exit_settles_a_stated_code_only_where_the_skill_reaches_it(self) -> None:
+        # Any ejryan89-skill-core script's exits settled a code the Markdown states, so a core module no script of the
+        # skill imports hid an EXIT_MISMATCH; only a core module the skill reaches exits for it.
+        folder = self.skill("It exits 3 when the plan is stale.\n", "import sys\n\nsys.exit(4)\n")
+        write(
+            folder.parent / "ejryan89-skill-core" / "scripts" / "guard.py",
+            "import sys\n\ndef stop():\n    sys.exit(3)\n",
+        )
+        self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+        write(folder / "scripts" / "tool.py", "import sys\nimport guard\n\nguard.stop()\nsys.exit(4)\n")
+        self.assertEqual([], self.status(folder))
+        command = '```bash\npython -B "${CLAUDE_SKILL_DIR}/../ejryan89-skill-core/scripts/stop.py"\n```\n\n'
+        write(folder / "SKILL.md", f"---\nname: alpha\n---\n{command}It exits 3 when the plan is stale.\n")
+        write(folder / "scripts" / "tool.py", "import sys\n\nsys.exit(4)\n")
+        write(folder.parent / "ejryan89-skill-core" / "scripts" / "stop.py", "import sys\n\nsys.exit(3)\n")
+        self.assertEqual([], self.status(folder))  # a core script a command runs is reached
 
     def test_a_skill_that_holds_and_runs_no_script_compares_nothing(self) -> None:
         folder = self.skill("It prints `NOWHERE <x>` and exits 9.\n")

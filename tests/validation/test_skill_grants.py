@@ -362,9 +362,9 @@ class SkillGrantsFixtures(unittest.TestCase):
             )
             self.assertEqual(
                 [
-                    f"skills/drifted/SKILL.md:9 names GADGET_READY as output, which no script the skill reads prints; "
-                    f"see {RESULTS_DOC}",
-                    "skills/drifted/SKILL.md:9 states exit code 3, which no script the skill reads exits with; "
+                    "skills/drifted/SKILL.md:9 names GADGET_READY as output, which no script the skill reaches "
+                    f"prints; see {RESULTS_DOC}",
+                    "skills/drifted/SKILL.md:9 states exit code 3, which no script the skill reaches exits with; "
                     f"see {RESULTS_DOC}",
                     "skills/drifted/scripts/widget.py:2 prints a line starting WIDGET_DONE, which "
                     "skills/drifted/SKILL.md never names; name it where the agent acts on it, or say why the agent "
@@ -453,7 +453,7 @@ class SkillGrantsFixtures(unittest.TestCase):
             )
             self.assertEqual(
                 [
-                    "skills/reach/SKILL.md:9 states exit code 3, which no script the skill reads exits with; "
+                    "skills/reach/SKILL.md:9 states exit code 3, which no script the skill reaches exits with; "
                     f"see {RESULTS_DOC}"
                 ],
                 status_line_problems(root, [root / "skills" / "reach" / "SKILL.md"]),
