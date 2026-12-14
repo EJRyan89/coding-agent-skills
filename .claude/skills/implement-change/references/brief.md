@@ -33,6 +33,10 @@ Each rule below is held by the document it names; read that section when a rule 
     printed
   - the title and the body, given alone:
     `python -B tests/run_validation.py --pr-title '<title file>' --pr-body '<body file>'`
+  - before every push, the first included, on the final tree, in the background, until it prints `READY`:
+    `python -B .claude/skills/implement-change/scripts/local_checks.py --base origin/main`, adding
+    `--title-file '<title file>' --body-file '<body file>'` once those files exist; judge each `STATEMENT` line it
+    prints before the push (step 7 of the `implement-change` skill)
 - **Platforms.** A test whose result depends on the platform, such as path separators, links, junctions, file modes,
   case folding, or line endings, says which platforms it holds on, since continuous integration runs Windows, Linux,
   and macOS; a POSIX symbolic link test has its Windows counterpart or a skip that reads the platform alone. A test
