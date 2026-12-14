@@ -5793,6 +5793,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "Text\n1) @paren.md\n": ["paren.md"],
             "# Title\nSee @a.md\n": ["a.md"],
             "* * *\n@after_break.md\n": ["after_break.md"],
+            # A paragraph's line indented by one space continues it.
+            "Intro\n @b.md\n": ["b.md"],
             # An item's text starts after its marker, so a * marker is no emphasis in front of its code span; an
             # unpaired run of backticks pairs with nothing, and the code span after it still holds its @; and markup
             # inside a code span is code.
@@ -5900,6 +5902,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "-- ! >",
             "a>",
             "a > b",
+            "X > Y",
             "x<",
             "!<",
             "``",
