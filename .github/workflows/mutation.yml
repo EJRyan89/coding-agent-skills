@@ -5,9 +5,9 @@ name: Mutation
 # summary. It is not a required check; the summary is the record, which the author reads. A run its cap cuts short
 # fails the job, since it is no verdict. A body or title edit does not rerun it, since it reads neither.
 #
-# Each leg step rewrites its record after each mutant and uploads it whatever the step did, and the join reads a shard
-# whose step stopped before its end, or left no record, as having run the mutants it reached and no other, which fails
-# the job too.
+# Each leg step rewrites its record after each mutant and uploads it whatever the step did, its own time limit ending it
+# before the job's would, and the join reads a shard whose step stopped before its end, or left no record, as having
+# run the mutants it reached and no other, which fails the job too.
 #
 # mutmut refuses Windows, so one Linux job makes the mutants and hands them on as an artifact. The Linux leg runs every
 # module's mutants, and the Windows leg, which never runs mutmut, those of the modules whose behavior differs on Windows,
@@ -97,8 +97,9 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.select.outputs.linux) }}
     runs-on: ubuntu-latest
-    # tools/mutation_gate.py stops starting mutants at its own 40-minute cap; this leaves room for the setup and for the
-    # suites still running when the cap is reached.
+    # tools/mutation_gate.py stops starting mutants at its own 40-minute cap and cuts every suite still running at its
+    # stop, 8 minutes later (DEFAULT_MINUTES and STOP_GRACE_MINUTES); the run step's own limit leaves it room past
+    # that stop to end, and this one room for the setup and the upload.
     timeout-minutes: 60
     steps:
       - name: Check out source
@@ -148,13 +149,16 @@ jobs:
           name: mutation-mutants
           path: mutation
 
-      # Its record is written whole after each mutant, so a step stopped partway leaves the outcomes it reached.
+      # Its record is written whole after each mutant, so a step stopped partway leaves the outcomes it reached. Its own
+      # limit ends the step, not the job, so the upload after it still runs, as a job's limit would not let it.
       - name: Run the mutants
+        timeout-minutes: 52
         run: python -B tools/mutation_gate.py leg mutation --shard ${{ matrix.shard }}
 
-      # It uploads whatever the leg step did, so the outcomes a step stopped partway, or a job past its time limit,
-      # reached reach the join. A leg step that never started leaves no file, and this step fails on it; the join reads
-      # a shard with no record, as a runner's shutdown leaves one when no later step runs, as stopped before its first.
+      # It uploads whatever the leg step did, so the outcomes a step stopped partway, by its own time limit among other
+      # causes, reached reach the join; a job past its own time limit runs no later step, this one included. A leg step
+      # that never started leaves no file, and this step fails on it; the join reads a shard with no record, as a
+      # runner's shutdown or the job's limit leaves one when no later step runs, as stopped before its first.
       - name: Upload the outcomes
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -173,7 +177,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.select.outputs.windows) }}
     runs-on: windows-latest
-    # The same room around the gate's cap as the Linux leg.
+    # The same room around the gate's cap and stop as the Linux leg.
     timeout-minutes: 60
     steps:
       - name: Check out source
@@ -235,8 +239,10 @@ jobs:
           name: mutation-mutants
           path: mutation
 
-      # As on the Linux leg: the record is written after each mutant and uploaded whatever the step did.
+      # As on the Linux leg: the record is written after each mutant and uploaded whatever the step did, within the
+      # step's own limit.
       - name: Run the mutants
+        timeout-minutes: 52
         run: python -B tools/mutation_gate.py leg mutation --shard ${{ matrix.shard }}
 
       - name: Upload the outcomes
