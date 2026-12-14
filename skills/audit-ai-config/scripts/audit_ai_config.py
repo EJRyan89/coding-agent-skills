@@ -3566,10 +3566,13 @@ UNSURE_CUTS = 8
 # takes it only when a --- stands at or past the fourth character.
 FRONT_MATTER = re.compile(rf"---[{JS_SPACE}]*\n[\s\S]*?---[{JS_SPACE}]*\n?")
 
-# A line that may open a construct reaching past a blank line: a fence, an HTML block, or a blockquote, after any
-# indentation or list markers, or a link reference definition, whose title, and the line after its label, may cross
-# one. The reader names every import from such a line's chunk to the file's end as unknown.
-CROSSES_BLANKS = re.compile(r"[ \t>*+\-0-9.)]*(?:`{3}|~{3}|[<>])| {0,3}\[")
+# What may stand at a line's start before the opener of a construct reaching past a blank line: indentation, the
+# characters of list markers, and a blockquote's > (`_crosses_blanks`).
+OPENER_PREFIX = " \t>*+-0123456789.)"
+# The openers that may follow that prefix: a fence's, and an HTML block's.
+PREFIXED_OPENERS = ("```", "~~~", "<")
+# A link reference definition's label, after up to three spaces.
+LINK_LABEL = re.compile(r" {0,3}\[")
 # The JavaScript line terminators a split at line feeds leaves inside a line, where marked's `.` stops.
 LINE_TERMINATORS = re.compile("[\u2028\u2029]")
 # What may open an inline construct other than a code span, by marked's inline rules: an escape, a backslash before
@@ -3663,7 +3666,7 @@ LANGUAGE_READER_ALLOWED = {
 DUPLICATION_ALLOWED = {
     "find_fences": (
         "FENCE_OPENING is marked v15.0.0's fence opening, which Claude Code's import reader lexes with, and "
-        "CROSSES_BLANKS spells its run again to name a fence that may open past a blank line; "
+        "PREFIXED_OPENERS spells its run again to name a fence that may open past a blank line; "
         "skills/ejryan89-skill-core/scripts/markdown_sections.py's find_fences reads CommonMark's fences, which "
         "marked's rule parts from: its close takes any run of backticks or tildes after the opener's, and a fence a "
         "list item holds is read inside that item's own lexing"
@@ -3812,14 +3815,14 @@ class _ImportReading:
         """Read the chunk that starts at `index`, its lines up to a blank line or a fence that ends a paragraph; the
         index after it. Where every line is a form the reader reads (`_chunk_blocks`), each block's imports are placed
         by `_block_imports`; otherwise every import of the chunk is named unknown, and of the rest of the file too
-        when a line of the chunk may open a construct that reaches past a blank line (CROSSES_BLANKS)."""
+        when a line of the chunk may open a construct that reaches past a blank line (`_crosses_blanks`)."""
         end = index + 1
         while end < len(self.lines) and not _ends_chunk(self.lines, end):
             end += 1
         chunk = self.lines[index:end]
         blocks = _chunk_blocks(chunk)
         if blocks is None:
-            if any(CROSSES_BLANKS.match(line) for line in chunk):
+            if any(_crosses_blanks(line) for line in chunk):
                 return self.to_end(index)
             self.name_unknown("\n".join(chunk))
             return end
@@ -3832,6 +3835,16 @@ class _ImportReading:
     def result(self) -> ClaudeImports:
         unknown = [path for path in self.unknown if path not in self.loaded]
         return ClaudeImports(self.loaded, unknown, [path for path in unknown if self.unknown[path]])
+
+
+def _crosses_blanks(line: str) -> bool:
+    """Whether a line may open a construct reaching past a blank line, after any indentation and list markers
+    (OPENER_PREFIX): a blockquote, a > among them; a fence or an HTML block, its opener after them (PREFIXED_OPENERS);
+    or a link reference definition (LINK_LABEL), whose title, and the line after its label, may cross one. The reader
+    names every import from such a line's chunk to the file's end as unknown."""
+    opener = line.lstrip(OPENER_PREFIX)
+    quoted = ">" in line[: len(line) - len(opener)]
+    return quoted or opener.startswith(PREFIXED_OPENERS) or LINK_LABEL.match(line) is not None
 
 
 def _ends_chunk(lines: list[str], index: int) -> bool:

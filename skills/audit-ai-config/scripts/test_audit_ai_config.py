@@ -5870,6 +5870,54 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             audit.read_claude_imports("See *@x.md*\n\n@after.md\n"),
         )
 
+    def test_a_line_may_open_a_construct_past_a_blank_line_after_indentation_and_list_markers_alone(self) -> None:
+        # A > anywhere among a line's leading indentation and list-marker characters opens a blockquote, a fence or an
+        # HTML block opens right after them, and a link reference definition's label after up to three spaces; a >
+        # or a < after any other character, two backticks or tildes, and a label after four spaces, a tab, or a list
+        # marker open none.
+        opens = (
+            "> quote",
+            ">",
+            "- > quote",
+            "1. > x",
+            "  -> x",
+            "-->",
+            "99. >x",
+            "```",
+            "~~~",
+            "   ```",
+            "- ```",
+            "1) ~~~",
+            "<details>",
+            "* <b>",
+            "\t<",
+            ".)<",
+            "[a]: /u",
+            "   [a]",
+        )
+        stays = (
+            "--!>",
+            "-- ! >",
+            "a>",
+            "a > b",
+            "x<",
+            "!<",
+            "``",
+            "~~",
+            "- ``",
+            "    [a]",
+            "\t[a]",
+            "- [a]",
+            "text",
+            "",
+        )
+        for line in opens:
+            with self.subTest(line=line):
+                self.assertTrue(audit._crosses_blanks(line))
+        for line in stays:
+            with self.subTest(line=line):
+                self.assertFalse(audit._crosses_blanks(line))
+
     def test_a_fence_at_a_line_s_start_is_skipped_to_the_closing_marked_reads(self) -> None:
         # A closing fence takes no info string, so a ``` text line is body; a run of the other character, or a shorter
         # one, closes nothing; up to three spaces may indent a closing; an opening with a backtick in its info is no
