@@ -527,11 +527,32 @@ def _nested(lines: Sequence[str], key: str) -> str:
     return value
 
 
-def _guard_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
-    """The agent's one PreToolUse command hook, running the home's guard in place of the profile folder's."""
-    events = [line.strip() for line in lines if line.strip() and len(line) - len(line.lstrip(" ")) == 2]
-    if events != ["PreToolUse:"] or _nested(lines, "type") != "command":
-        raise AgentError("its hooks are not one PreToolUse command hook")
+# The agent's hook events, in the order its frontmatter declares them: the guard before each call, and the count of
+# each Read of the role's diff after it.
+HOOK_EVENTS = ("PreToolUse", "PostToolUse")
+
+
+def _event_blocks(lines: Sequence[str]) -> dict[str, list[str]]:
+    """The hook lines of each event the agent's `hooks` declares, keyed by the event: each event's own lines, so a key
+    each event's hook names, such as `command`, is read once in each. Raise AgentError unless the events are exactly
+    HOOK_EVENTS, in that order."""
+    blocks: dict[str, list[str]] = {}
+    events: list[str] = []
+    for line in lines:
+        if line.strip() and len(line) - len(line.lstrip(" ")) == 2:
+            events.append(line.strip())
+            blocks[line.strip().removesuffix(":")] = []
+        elif events:
+            blocks[events[-1].removesuffix(":")].append(line)
+    if events != [f"{event}:" for event in HOOK_EVENTS]:
+        raise AgentError("its hooks are not one PreToolUse and one PostToolUse command hook")
+    return blocks
+
+
+def _hook_command(lines: Sequence[str], home: Path) -> str:
+    """The one command hook of an event's lines, running the home's guard in place of the profile folder's."""
+    if _nested(lines, "type") != "command":
+        raise AgentError("its hooks are not one PreToolUse and one PostToolUse command hook")
     command = _nested(lines, "command")
     if command.count(PROFILE_GUARD) != 1:
         raise AgentError(f"its hook does not name {PROFILE_GUARD} once")
@@ -544,15 +565,69 @@ def _guard_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
     )
     if UNQUOTABLE.search(runtime_canary.forward(home)):
         raise AgentError(f"its hook cannot quote the home's path {runtime_canary.forward(home)}")
+    return command.replace(PROFILE_GUARD, runtime_canary.forward(guard))
+
+
+def _timeout(lines: Sequence[str]) -> int:
+    """An event's hook timeout, a whole number of seconds."""
     timeout = _nested(lines, "timeout")
-    seconds = whole_number.read(timeout, AgentError(f"its hook's timeout {timeout} is not a whole number of seconds"))
+    return whole_number.read(timeout, AgentError(f"its hook's timeout {timeout} is not a whole number of seconds"))
+
+
+def _guard_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
+    """The agent's one PreToolUse command hook, running the home's guard in place of the profile folder's."""
+    command = _hook_command(lines, home)
+    seconds = _timeout(lines)
     # A guard that cannot start or times out lets the call through unless its hook blocks on failure, so a session
     # never runs a reviewer whose hook does not.
     on_failure = _nested(lines, "onFailure")
     if on_failure != "block":
         raise AgentError(f"its hook's onFailure is {on_failure}, not block")
-    hook = {"type": "command", "command": command.replace(PROFILE_GUARD, runtime_canary.forward(guard))}
-    return {"matcher": _nested(lines, "matcher"), "hooks": [{**hook, "timeout": seconds, "onFailure": on_failure}]}
+    hook = {"type": "command", "command": command, "timeout": seconds, "onFailure": on_failure}
+    return {"matcher": _nested(lines, "matcher"), "hooks": [hook]}
+
+
+# The keys of the agent's PostToolUse hook the evaluation passes, and so the only ones it may hold: a key it would drop,
+# such as onFailure, would make the evaluated reviewer's hook another than the agent declares.
+COUNT_HOOK_KEYS = frozenset({"matcher", "hooks", "type", "command", "timeout"})
+HOOK_KEY = re.compile(r"([A-Za-z][A-Za-z0-9]*):(?:\s|$)")
+BLOCK_SCALAR = re.compile(r":\s*[>|][-+]?\s*$")
+
+
+def _hook_keys(lines: Sequence[str]) -> list[str]:
+    """Each key an event's hook lines name, a list item's included, leaving out the lines of a block scalar's value,
+    which are indented below its key."""
+    keys: list[str] = []
+    scalar_indent: int | None = None
+    for line in lines:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" -"))
+        if scalar_indent is not None and indent > scalar_indent:
+            continue
+        scalar_indent = None
+        key = HOOK_KEY.match(line[indent:])
+        if key is not None:
+            keys.append(key.group(1))
+            if BLOCK_SCALAR.search(line):
+                scalar_indent = indent
+    return keys
+
+
+def _count_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
+    """The agent's one PostToolUse command hook, counting each Read of the role's diff with the home's guard: its
+    matcher exactly `Read`, run in the foreground, never `async`, whose count a check could otherwise read before it
+    lands, and holding no key but those COUNT_HOOK_KEYS names, which the definition passes."""
+    matcher = _nested(lines, "matcher")
+    if matcher != "Read":
+        raise AgentError(f"its PostToolUse hook's matcher is {matcher}, not Read")
+    if any(line.lstrip(" -").startswith(("async:", "asyncRewake:")) for line in lines):
+        raise AgentError("its PostToolUse hook runs async")
+    extra = sorted(set(_hook_keys(lines)) - COUNT_HOOK_KEYS)
+    if extra:
+        raise AgentError(f"its PostToolUse hook names {', '.join(extra)}, which the evaluation does not pass")
+    hook = {"type": "command", "command": _hook_command(lines, home), "timeout": _timeout(lines)}
+    return {"matcher": matcher, "hooks": [hook]}
 
 
 def reviewer_agents(home: Path) -> dict[str, Any]:
@@ -576,12 +651,16 @@ def reviewer_agents(home: Path) -> dict[str, Any]:
             raise AgentError("it has no hooks")
         after = head[head.index("hooks:") + 1 :]
         hook_lines = list(itertools.takewhile(lambda line: not line or line[0] == " ", after))
+        blocks = _event_blocks(hook_lines)
         definition: dict[str, Any] = {
             "description": values.string("description"),
             "prompt": "\n".join(lines[body:]).strip("\n"),
             "tools": [tool.strip() for tool in (values.string("tools") or "").split(",")],
             "model": values.string("model"),
-            "hooks": {"PreToolUse": [_guard_hook(hook_lines, home)]},
+            "hooks": {
+                "PreToolUse": [_guard_hook(blocks["PreToolUse"], home)],
+                "PostToolUse": [_count_hook(blocks["PostToolUse"], home)],
+            },
         }
         if values.string("effort") is not None:
             definition["effort"] = values.string("effort")
@@ -928,9 +1007,17 @@ def guarded_lines(scenario: str, model: str, index: Index, run: Run) -> list[str
     if run.record is None or "review" not in run.record:
         return []
     return [
-        f"GUARDED {scenario} {model}{run_token(index)} {reviewer['id']} files_read={reviewer['files_read']}"
+        f"GUARDED {scenario} {model}{run_token(index)} {reviewer['id']} files_read={reviewer['files_read']} "
+        f"diff_read={diff_read(reviewer)}"
         for reviewer in review(run.record)["reviewers"]
     ]
+
+
+def diff_read(reviewer: Mapping[str, Any]) -> str:
+    """A reviewer's reads of its diff as its GUARDED line gives them: the lines read of its diff's lines, as `<n>/<L>`,
+    or `unknown` when the guard counted none, which makes the record count for nothing."""
+    counted = reviewer.get("diff_read")
+    return "unknown" if not isinstance(counted, dict) else f"{counted['read']}/{counted['lines']}"
 
 
 def prepare_home(home: Path, model: str, deploy: Callable[[Path, Path], tuple[int, str]]) -> str | None:

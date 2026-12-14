@@ -297,7 +297,8 @@ record as version 1, and version 1 otherwise: a run whose latest record is anoth
 no review of its own, and fails with that reason. The code-review configuration is written once per home at
 `.skill-evals/config.json`, which all runs in that home read. A record any of whose reviewers has a null `files_read`
 counts for nothing either: the guard's claim starts a role's read log, so a reviewer the guard held has a count, if
-only 0, and null means the boundary was never exercised.
+only 0, and null means the boundary was never exercised. Nor does one any of whose reviewers has a null or no
+`diff_read`: the guard's PostToolUse hook counts each Read of a role's diff, so null means that hook never ran.
 
 A run vouches for the checkout it deploys: a scenario's fixture is trusted input, as review_canary.py says, since its
 manifest names the condition scripts a review runs, and the homes run this checkout's skills, in sessions signed in as
@@ -333,9 +334,10 @@ otherwise as they are for one run:
                                                   line for each session of a trigger scenario's run
   REVIEWER <model> <model ID>[,<model ID>]        the models the reviewers ran on, and a trigger scenario's sessions,
                                                   or `none`
-  GUARDED <scenario> <model> <role> files_read=<n>
-                                                  a reviewer of a run that counts, which the guard held, and the
-                                                  snapshot files the guard counted it reading
+  GUARDED <scenario> <model> <role> files_read=<n> diff_read=<n>/<lines>
+                                                  a reviewer of a run that counts, which the guard held, the
+                                                  snapshot files the guard counted it reading, and the lines of its
+                                                  diff it counted read of the diff's lines, or `unknown`
   NOT_COUNTED <scenario> <model> <kind> "<reason>"
                                                   a record that counts for nothing, so each expectation of its
                                                   scenario and model fails with this kind and reason, but a by-name

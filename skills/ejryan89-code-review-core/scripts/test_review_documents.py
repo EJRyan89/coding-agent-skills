@@ -1367,7 +1367,7 @@ class PdfSnapshotTests(unittest.TestCase):
         request = {"repository": REPOSITORY, "pull_request": {"head_sha": self.head}}
         (run / "request.json").write_text(json.dumps(request), encoding="utf-8")
         state = {
-            "schema_version": 2,
+            "schema_version": 3,
             "request_path": str(run / "request.json"),
             "roles": [{"id": "generic-review"}],
             "attempts": {"generic-review": 0},

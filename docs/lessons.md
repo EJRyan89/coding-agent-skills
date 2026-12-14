@@ -535,9 +535,10 @@ or removed fails validation until its pattern follows it.
   when the listing leaves it out, so an absent field is never read as the answer that permits the write, and
   `tools.claude_stream:events`, the one reader of Claude Code's stream-json output, which refuses a line that is JSON
   but no event object, or JSON the shared JSON reader refuses, by its line, and `tools.runtime_canary:read_records`,
-  which refuses a records line that is JSON but no record object the same way, and `review_dispatch:_read_log`, which refuses a read log line that is
-  JSON but neither a path nor a search, by its line, and `review_batches:load_batch`, which reads a batch file whole
-  before the advance or prepare command uses any field of it.
+  which refuses a records line that is JSON but no record object the same way, and `review_dispatch:_log_entries`,
+  which refuses a read log line that is JSON but none of the guard's three entries, a snapshot path, a search, or a
+  read of the role's diff, by its line, and `review_batches:load_batch`, which reads a batch file whole before the
+  advance or prepare command uses any field of it.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_typed_fields.py::FieldReaderTests::test_an_object_holds_its_required_fields_and_no_unknown_one`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`, which
   fails a reader that answers on a field or a list item of another type it does not document taking,

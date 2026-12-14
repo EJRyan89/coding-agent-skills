@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from flat_text import single_line
-from review_records import Review, source_parts
+from review_records import DiffRead, Review, source_parts
 from review_run import ReadCount
 from review_runtime import NATIVE_EFFORT_RUNTIMES
 
@@ -25,13 +26,14 @@ def reviewer_summaries(
     efforts: dict[str, str] | None = None,
     own_summaries: dict[str, str] | None = None,
     reads: dict[str, ReadCount] | None = None,
+    diffs: Mapping[str, DiffRead | None] | None = None,
 ) -> list[dict[str, Any]]:
     """Which reviewers ran, the files each covered, the findings it raised, how often it was rerun, its time, the
-    effort it was started at where `efforts` names one, and the snapshot files it read and its searches of the
-    snapshot, and with `own_summaries`, its own summary.
+    effort it was started at where `efforts` names one, the snapshot files it read and its searches of the snapshot,
+    with `diffs`, what it read of its diff, and with `own_summaries`, its own summary.
 
     A finding merged from several specialists counts for each of them. With `reads`, a reviewer it does not count, as
-    no guard held it, reads null for every count: unknown, not zero.
+    no guard held it, reads null for every count: unknown, not zero; so does its `diff_read` with `diffs`.
     """
     summaries = []
     for role in roles:
@@ -61,6 +63,8 @@ def reviewer_summaries(
             summaries[-1]["files_read"] = None if counted is None else counted["files"]
             summaries[-1]["bytes_read"] = None if counted is None else counted["bytes"]
             summaries[-1]["searches"] = None if counted is None else counted["searches"]
+        if diffs is not None:
+            summaries[-1]["diff_read"] = diffs.get(role["id"])
     return summaries
 
 

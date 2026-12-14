@@ -454,7 +454,7 @@ class InputTests(SynthesisFixture):
         self.assertEqual({rs.PROMPT_NAME, rs.INPUT_NAME, "run.json"}, {path.name for path in run.iterdir()})
         self.assertEqual(
             {
-                "schema_version": 2,
+                "schema_version": 3,
                 "roles": [
                     {
                         "id": "synthesis",
@@ -2268,6 +2268,7 @@ class GuardTests(SynthesisFixture):
         }
         cases: list[tuple[dict[str, Any], str]] = [
             ({"roles": state["roles"]}, earlier),
+            ({**state, "schema_version": 2}, earlier),
             ({**state, "schema_version": 1}, earlier),
             ({**state, "schema_version": 0}, earlier),
             ({key: value for key, value in state.items() if key != "schema_version"}, earlier),
@@ -2276,7 +2277,7 @@ class GuardTests(SynthesisFixture):
                 f"FAILED the synthesis run {self.synthesis_run} names no whole schema version; run report again",
             ),
             (
-                {**state, "schema_version": 3},
+                {**state, "schema_version": 4},
                 f"FAILED {self.synthesis_run} is not a synthesis run this release staged; run report again",
             ),
             *(

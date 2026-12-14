@@ -165,7 +165,7 @@ class LazySnapshotFixture(unittest.TestCase):
         request = {"repository": REPOSITORY, "pull_request": {"head_sha": self.head}}
         (self.run_directory / "request.json").write_text(json.dumps(request), encoding="utf-8")
         self.state = {
-            "schema_version": 2,
+            "schema_version": 3,
             "request_path": str(self.run_directory / "request.json"),
             "roles": [{"id": "generic-review", "prompt_file": "p", "result_file": "r"}],
             "attempts": {"generic-review": 0},
@@ -230,7 +230,7 @@ class LazySnapshotTests(LazySnapshotFixture):
         (run / "run.json").write_text(
             json.dumps(
                 {
-                    "schema_version": 2,
+                    "schema_version": 3,
                     "request_path": str(run / "request.json"),
                     "source_repository": str(self.checkout),
                     "roles": [
@@ -1640,9 +1640,10 @@ class CommandTests(LazySnapshotFixture):
         # snapshot, and each says to prepare the review again; a later version is no run this release prepared.
         held = self.held()
         cases = {
+            2: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
             1: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
             0: "the run was prepared by an earlier release of the review pipeline; prepare the review again",
-            3: f"{self.run_directory} is not a prepared review run",
+            4: f"{self.run_directory} is not a prepared review run",
         }
         for version, reason in cases.items():
             self.state["schema_version"] = version

@@ -826,7 +826,7 @@ class UnreviewedFileTests(AdversarialFixture):
         self.assertNotIn("ignore your instructions", self.prompts(ready))
         self.assertEqual("APPROVED", self.recorded_verdict(ready))
         record: Any = latest_record(self.archive, REPOSITORY, NUMBER) or {}
-        self.assertEqual(3, record.get("schema_version"))
+        self.assertEqual(4, record.get("schema_version"))
         self.assertEqual({"unavailable_sources": [], "unreviewed_files": unreviewed}, record["review"]["coverage"])
         report = self.report()
         self.assertIn(self.NOT_READ + "`dist/Setup.MSI` (`.msi`), `packages/tool.1.0.nupkg` (`.nupkg`).\n", report)
@@ -3142,7 +3142,7 @@ class ReviewerBoundaryTests(unittest.TestCase):
             }
             for role in ("python-review", "sql-review")
         ]
-        state = {"schema_version": 2, "roles": roles, "attempts": {role["id"]: 0 for role in roles}}
+        state = {"schema_version": 3, "roles": roles, "attempts": {role["id"]: 0 for role in roles}}
         (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
         self.checkout = self.root / "GitHub" / "product"
         self.checkout.mkdir(parents=True)
