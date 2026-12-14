@@ -2903,11 +2903,13 @@ def _codex_layering_finding(severity: str, message: str, path: str | None = None
     return [Finding(severity=severity, check="layering", path=path, message=message)]
 
 
-def _layering_codex(root: Path, sources: InstructionSources, no_source: str = "ERROR") -> list[Finding]:
+def _layering_codex(
+    root: Path, sources: InstructionSources, no_source: str = "ERROR", *, scheme: bool = True
+) -> list[Finding]:
     """The root file Codex loads, whether CLAUDE.md reaches it through that file, and whether Codex reads it whole;
     with none, a finding of severity `no_source`."""
     choice = _codex_choice(root, root, _codex_fallback_filenames(root))
-    findings = _codex_root_selection(sources, choice, no_source)
+    findings = _codex_root_selection(sources, choice, no_source, scheme=scheme)
     if choice is not None and choice[1]:
         findings.extend(_codex_size(root, choice[0]))
     return findings
@@ -2956,9 +2958,14 @@ def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -
 
 
 def _codex_root_selection(
-    sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str = "ERROR"
+    sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str = "ERROR", *, scheme: bool = True
 ) -> list[Finding]:
-    """The root file Codex chooses, and whether CLAUDE.md reaches it through that file."""
+    """The root file Codex chooses, and whether CLAUDE.md reaches it through that file.
+
+    A root AGENTS.override.md beside the project CLAUDE.md masks it, an ERROR where the generator scheme governs the
+    repository. Outside the scheme, by the maintainer's decision, it is a WARNING where a root AGENTS.md redirects to
+    CLAUDE.md, which shows its author meant Codex to follow it, and otherwise an INFO, since nothing there declares
+    that Codex should read CLAUDE.md."""
     if choice is None:
         if sources.claude_md:
             return _codex_layering_finding(
@@ -2971,6 +2978,13 @@ def _codex_root_selection(
         )
     name, holds_text = choice
     if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects and sources.project_claude_md:
+        if not scheme:
+            return _codex_layering_finding(
+                "WARNING",
+                "AGENTS.override.md masks the AGENTS.md redirect to CLAUDE.md — Codex will not load CLAUDE.md through"
+                " the redirect",
+                name,
+            )
         return _codex_layering_finding(
             "ERROR",
             "AGENTS.override.md masks the generated AGENTS.md adapter"
@@ -2988,6 +3002,10 @@ def _codex_root_selection(
     if not sources.project_claude_md:
         # Without a project CLAUDE.md there is none for the file Codex chooses to leave unloaded: it is the source.
         return _codex_layering_finding("INFO", f"Codex: effective root source: {name}", name)
+    if name == "AGENTS.override.md" and not scheme:
+        return _codex_layering_finding(
+            "INFO", "Codex: effective root source: AGENTS.override.md, which Codex loads in place of CLAUDE.md", name
+        )
     if name == "AGENTS.override.md":
         return _codex_layering_finding(
             "ERROR",
@@ -3270,7 +3288,7 @@ def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: 
     no_source = no_source_severity(scheme)
     findings: list[Finding] = []
     if "codex" in set(manifest.get("runtimes", [])):
-        findings.extend(_layering_codex(root, sources, no_source))
+        findings.extend(_layering_codex(root, sources, no_source, scheme=scheme))
         findings.extend(_nested_codex_instructions(root, sources))
     elif not scheme and sources.claude_md:
         findings.append(_claude_md_unread_by_codex())

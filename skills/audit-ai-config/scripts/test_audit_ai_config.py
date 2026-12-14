@@ -503,7 +503,7 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             (
                 {"AGENTS.override.md": AGENTS_TEXT},
                 "AGENTS.override.md",
-                ("ERROR", "AGENTS.override.md masks CLAUDE.md"),
+                ("INFO", "Codex: effective root source: AGENTS.override.md, which Codex loads in place of CLAUDE.md"),
             ),
             (
                 {".codex/config.toml": fallback, "GUIDE.md": AGENTS_TEXT},
@@ -708,7 +708,7 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
 
     def test_an_override_beside_a_redirect_to_no_claude_md_leaves_the_result_definite(self) -> None:
         files: dict[str, str | bytes] = {"AGENTS.md": REDIRECTING_AGENTS, "AGENTS.override.md": AGENTS_TEXT}
-        for claude, severity, result_line in ((False, "INFO", "COMPLIANT"), (True, "ERROR", "ERRORS")):
+        for claude, severity, result_line in ((False, "INFO", "COMPLIANT"), (True, "WARNING", "COMPLIANT")):
             with self.subTest(claude=claude), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 _write_fixture(root, {**files, **({"CLAUDE.md": AGENTS_TEXT} if claude else {})})
@@ -719,6 +719,63 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                     [f.severity for f in result.findings if f.path == "AGENTS.override.md" and f.check == "layering"],
                 )
                 self.assertEqual(result_line, result.result)
+
+    def test_an_override_beside_the_project_claude_md_takes_the_maintainers_severity_by_the_scheme(self) -> None:
+        # The maintainer's decision: inside the generator scheme an override masking the project CLAUDE.md is an
+        # ERROR; outside it, a WARNING where a root AGENTS.md redirects to CLAUDE.md, since its author meant Codex to
+        # follow it, and otherwise an INFO, since nothing there declares that Codex should read CLAUDE.md.
+        maintaining = "\n## Maintaining AI Agent Config\n\nBy hand.\n"
+        outside = {
+            False: (
+                "INFO",
+                "Codex: effective root source: AGENTS.override.md, which Codex loads in place of CLAUDE.md",
+                "COMPLIANT",
+            ),
+            True: (
+                "WARNING",
+                "AGENTS.override.md masks the AGENTS.md redirect to CLAUDE.md — Codex will not load CLAUDE.md through"
+                " the redirect",
+                "COMPLIANT",
+            ),
+        }
+        inside = {
+            False: (
+                "ERROR",
+                "AGENTS.override.md masks CLAUDE.md — Codex loads the root override instead of AGENTS.md or a fallback",
+                "ERRORS",
+            ),
+            True: (
+                "ERROR",
+                "AGENTS.override.md masks the generated AGENTS.md adapter — Codex will not load CLAUDE.md through the "
+                "adapter",
+                "ERRORS",
+            ),
+        }
+        for place in ("CLAUDE.md", ".claude/CLAUDE.md"):
+            for redirect in (False, True):
+                for scheme, expected in ((False, outside[redirect]), (True, inside[redirect])):
+                    files: dict[str, str | bytes] = {
+                        place: AGENTS_TEXT + (maintaining if scheme else ""),
+                        "AGENTS.override.md": AGENTS_TEXT,
+                        **({"AGENTS.md": REDIRECTING_AGENTS} if redirect else {}),
+                    }
+                    with (
+                        self.subTest(place=place, redirect=redirect, scheme=scheme),
+                        tempfile.TemporaryDirectory() as folder,
+                    ):
+                        root = Path(folder)
+                        _write_fixture(root, files)
+                        result = audit.audit(root)
+                        self.assertEqual("conforming" if scheme else "ambiguous", result.authority)
+                        self.assertEqual(
+                            [expected[:2]],
+                            [
+                                (f.severity, f.message)
+                                for f in result.findings
+                                if f.path == "AGENTS.override.md" and f.check == "layering"
+                            ],
+                        )
+                        self.assertEqual(expected[2], result.result)
 
     def test_a_conforming_override_masks_the_project_claude_md_wherever_it_is(self) -> None:
         # Claude Code reads the project CLAUDE.md at the root or at .claude/CLAUDE.md, so either is the CLAUDE.md an
