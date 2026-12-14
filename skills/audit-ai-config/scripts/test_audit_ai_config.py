@@ -853,6 +853,72 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         )
         self.assertEqual("ERRORS", result.result)
 
+    def test_a_conforming_repository_without_a_claude_md_keeps_its_codex_and_cloud_agent_findings(self) -> None:
+        # A generator and its parity workflow make a repository conforming without a CLAUDE.md. The scheme requires
+        # one, so the findings that name it stand there as on main: the override masking it, a plain AGENTS.md leaving
+        # it unloaded, and the cloud agent's non-redirecting AGENTS.md.
+        scheme: dict[str, str | bytes] = {
+            ".github/scripts/ai_config.py": "SOURCE = 'CLAUDE.md'\n",
+            ".github/workflows/parity.yml": "steps:\n  - run: python .github/scripts/ai_config.py --check\n",
+            ".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n",
+        }
+        cases: tuple[tuple[str, list[tuple[str, str]]], ...] = (
+            (
+                "AGENTS.override.md",
+                [
+                    (
+                        "ERROR",
+                        "AGENTS.override.md masks CLAUDE.md — Codex loads the root override instead of AGENTS.md or a "
+                        "fallback",
+                    ),
+                    ("ERROR", "Cloud agent: no AGENTS.md, CLAUDE.md, or GEMINI.md — no instructions available"),
+                ],
+            ),
+            (
+                "AGENTS.md",
+                [
+                    ("INFO", "Cloud agent: non-redirecting AGENTS.md — CLAUDE.md not loaded directly"),
+                    ("WARNING", "Codex: non-redirecting AGENTS.md — CLAUDE.md not loaded through adapter"),
+                ],
+            ),
+        )
+        for name, expected in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {**scheme, name: AGENTS_TEXT})
+                result = audit.audit(root)
+                self.assertEqual("conforming", result.authority)
+                self.assertEqual(
+                    sorted(expected),
+                    sorted(
+                        (f.severity, f.message)
+                        for f in result.findings
+                        if f.check == "layering" and f.message.startswith(("Codex", "Cloud agent", "AGENTS.override"))
+                    ),
+                )
+
+    def test_a_redirect_to_a_missing_claude_md_is_no_root_adapter_for_a_nested_agents_md(self) -> None:
+        # A nested AGENTS.md conflicts with a root adapter only while the CLAUDE.md it redirects to is there, for Codex
+        # and the cloud agent alike, inside the generator scheme or outside it.
+        nested = [
+            "Nested AGENTS.md adds instructions alongside the root adapter in this subtree — review for conflicting or "
+            "redundant guidance",
+            "Nested AGENTS.md supersedes root adapter for cloud agent sessions in this subtree",
+        ]
+        for claude in (False, True):
+            for scheme in (False, True):
+                with self.subTest(claude=claude, scheme=scheme), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    files: dict[str, str | bytes] = {"AGENTS.md": REDIRECTING_AGENTS, "sub/AGENTS.md": AGENTS_TEXT}
+                    _write_fixture(root, {**files, **({"CLAUDE.md": AGENTS_TEXT} if claude else {})})
+                    found = audit.check_instruction_layering(
+                        root, {"runtimes": ["codex"], "surfaces": ["cloud_agent"]}, scheme=scheme
+                    )
+                    self.assertEqual(
+                        sorted(nested) if claude else [],
+                        sorted(f.message for f in found if f.path == "sub/AGENTS.md"),
+                    )
+
     def test_a_conforming_override_masks_the_project_claude_md_wherever_it_is(self) -> None:
         # Claude Code reads the project CLAUDE.md at the root or at .claude/CLAUDE.md, so either is the CLAUDE.md an
         # override masks.
@@ -3734,7 +3800,7 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
         ),
     ],
     "plain_agents_and_path_instructions": [
-        ("INFO", "layering", "AGENTS.md", "Codex: effective root source: AGENTS.md"),
+        ("WARNING", "layering", None, "Codex: non-redirecting AGENTS.md — CLAUDE.md not loaded through adapter"),
         ("INFO", "layering", None, "Copilot CLI/app: effective sources: AGENTS.md, .github/instructions"),
         (
             "WARNING",
@@ -3744,7 +3810,7 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
             "statically — .mcp.json silently skipped in untrusted directories",
         ),
         ("INFO", "layering", None, "JetBrains: path-specific instructions without .github/copilot-instructions.md"),
-        ("INFO", "layering", "AGENTS.md", "Cloud agent: effective root source: AGENTS.md"),
+        ("INFO", "layering", None, "Cloud agent: non-redirecting AGENTS.md — CLAUDE.md not loaded directly"),
         ("INFO", "layering", None, "Code review: effective sources: AGENTS.md, .github/instructions"),
         ("WARNING", "layering", None, "Code-review custom-instructions enablement cannot be verified statically"),
         (
@@ -9467,10 +9533,16 @@ class CodexLayeringTests(unittest.TestCase):
             self._codex({"AGENTS.md": REDIRECTING_AGENTS, "CLAUDE.md": "# Rules\n"}),
         )
         (self.root / "CLAUDE.md").unlink()
-        # A plain AGENTS.md leaves CLAUDE.md unloaded only where there is one; without one it is Codex's source.
+        # Inside the generator scheme, which requires its CLAUDE.md, a plain AGENTS.md leaves it unloaded whether or
+        # not it is there; outside the scheme, without one, the plain AGENTS.md is Codex's source.
+        self.assertEqual(
+            [("WARNING", None, "Codex: non-redirecting AGENTS.md — CLAUDE.md not loaded through adapter")],
+            self._codex({"AGENTS.md": PLAIN_AGENTS}),
+        )
+        outside = audit._layering_codex(self.root, audit._instruction_sources(self.root), "WARNING", scheme=False)
         self.assertEqual(
             [("INFO", "AGENTS.md", "Codex: effective root source: AGENTS.md")],
-            self._codex({"AGENTS.md": PLAIN_AGENTS}),
+            [(f.severity, f.path, f.message) for f in outside],
         )
         self.assertEqual(
             [("WARNING", None, "Codex: non-redirecting AGENTS.md — CLAUDE.md not loaded through adapter")],

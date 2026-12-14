@@ -3015,8 +3015,9 @@ def _codex_root_selection(
         )
     if name == "AGENTS.md" and sources.agents_redirects:
         return _redirect_finding("Codex", sources, no_source)
-    if not sources.project_claude_md:
-        # Without a project CLAUDE.md there is none for the file Codex chooses to leave unloaded: it is the source.
+    if not scheme and not sources.project_claude_md:
+        # Outside the generator scheme, without a project CLAUDE.md there is none for the file Codex chooses to leave
+        # unloaded: it is the source. The scheme requires its CLAUDE.md, so there these findings stand.
         return _codex_layering_finding("INFO", f"Codex: effective root source: {name}", name)
     if name == "AGENTS.override.md" and not scheme:
         return _codex_layering_finding(
@@ -3057,7 +3058,9 @@ def _nested_codex_instructions(root: Path, sources: InstructionSources) -> list[
         )
         for override in _nested_files(root, "AGENTS.override.md")
     ]
-    if not (sources.agents_md and sources.agents_redirects):
+    if not (sources.agents_md and sources.agents_redirects and sources.project_claude_md):
+        # A root adapter is one only while the CLAUDE.md it redirects to is there: a redirect to a missing one gives
+        # a nested AGENTS.md no root instructions to conflict with.
         return findings
     for nested in _nested_files(root, "AGENTS.md"):
         if found_file(root, nested.parent / "AGENTS.override.md"):
@@ -3148,12 +3151,13 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
     ]
 
 
-def _cloud_agent_selection(sources: InstructionSources, no_source: str = "ERROR") -> Finding:
+def _cloud_agent_selection(sources: InstructionSources, no_source: str = "ERROR", *, scheme: bool = True) -> Finding:
     """The one root instruction file the cloud agent selects."""
     if sources.agents_md and sources.agents_redirects:
         return _redirect_finding("Cloud agent", sources, no_source)[0]
-    if sources.agents_md and not sources.project_claude_md:
-        # Without a project CLAUDE.md there is none for AGENTS.md to leave unloaded: it is the source.
+    if not scheme and sources.agents_md and not sources.project_claude_md:
+        # Outside the generator scheme, without a project CLAUDE.md there is none for AGENTS.md to leave unloaded: it is
+        # the source. The scheme requires its CLAUDE.md, so there the finding that names it stands.
         return Finding("INFO", "layering", "AGENTS.md", message="Cloud agent: effective root source: AGENTS.md")
     if sources.agents_md:
         return Finding(
@@ -3178,10 +3182,13 @@ def _cloud_agent_selection(sources: InstructionSources, no_source: str = "ERROR"
     )
 
 
-def _layering_cloud_agent(root: Path, sources: InstructionSources, no_source: str = "ERROR") -> list[Finding]:
-    """The cloud agent's root selection, and the nested AGENTS.md files that supersede the root adapter."""
-    findings = [_cloud_agent_selection(sources, no_source)]
-    if sources.agents_md and sources.agents_redirects:
+def _layering_cloud_agent(
+    root: Path, sources: InstructionSources, no_source: str = "ERROR", *, scheme: bool = True
+) -> list[Finding]:
+    """The cloud agent's root selection, and the nested AGENTS.md files that supersede the root adapter, which is one
+    only while the CLAUDE.md it redirects to is there: a redirect to a missing one is no source to supersede."""
+    findings = [_cloud_agent_selection(sources, no_source, scheme=scheme)]
+    if sources.agents_md and sources.agents_redirects and sources.project_claude_md:
         findings.extend(
             Finding(
                 severity="WARNING",
@@ -3318,7 +3325,7 @@ def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: 
     if "jetbrains" in surfaces:
         findings.extend(_layering_jetbrains(sources))
     if "cloud_agent" in surfaces:
-        findings.extend(_layering_cloud_agent(root, sources, no_source))
+        findings.extend(_layering_cloud_agent(root, sources, no_source, scheme=scheme))
     if "code_review" in surfaces:
         findings.extend(_layering_code_review(root, sources))
     if {"copilot_cli", "copilot_app", "cloud_agent", "code_review"} & surfaces:
