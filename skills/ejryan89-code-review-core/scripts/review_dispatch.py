@@ -801,9 +801,11 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
 
 
 def validate_result(run: Path, role: str) -> str | None:
-    """Why check would reject this role's result for what it holds, or None. It only reads: no rename, no retry
-    counted. It is the reviewer's self-check, so it leaves the guard's claim to check: a reviewer is never told how to
-    show one."""
+    """Why check would reject this role's result for what it holds, or else the lines of its diff the role has not read,
+    or None. Check sets a result that left lines aside while the role has attempts left, and accepts it on the last
+    one, recording what it left unread; the self-check names those lines on every attempt, so a reviewer may still
+    read them. It only reads: no rename, no retry counted. It leaves the guard's claim to check: a reviewer is never
+    told how to show one."""
     run = resolved_path(run)
     state = load_run(run)
     if role not in {entry["id"] for entry in state["roles"]}:
