@@ -106,7 +106,7 @@ Each targeted surface is resolved with its own algorithm. A runtime or surface w
 
 | Surface | Sources it reads | Unsatisfied (`ERROR`) when |
 |---|---|---|
-| Codex | Per directory from root to cwd, the first that exists of `AGENTS.override.md`, `AGENTS.md`, and the names `project_doc_fallback_filenames` gives in `.codex/config.toml`, skipped when it holds only whitespace; `CLAUDE.md` only as such a name | No root `AGENTS.override.md`, `AGENTS.md`, or `CLAUDE.md` exists, the root file Codex chooses is empty, or a root `AGENTS.override.md` masks a root `CLAUDE.md` or the generated adapter |
+| Codex | Per directory from root to cwd, the first that exists of `AGENTS.override.md`, `AGENTS.md`, and the names `project_doc_fallback_filenames` gives in `.codex/config.toml`, skipped when it holds only whitespace; `CLAUDE.md` only as such a name | No root `AGENTS.override.md`, `AGENTS.md`, or `CLAUDE.md` exists, the root file Codex chooses is empty, or a root `AGENTS.override.md` masks a root `CLAUDE.md`, directly or through the generated adapter |
 | Copilot CLI/app | `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`, `GEMINI.md`, path-specific instructions, and the rules below `.claude/rules`, which its command reference reads as it reads path-specific instructions, combined | No source exists |
 | Cloud agent | Nearest `AGENTS.md`; without one, root `CLAUDE.md`, then `GEMINI.md` | None of them exists |
 | Code review | From the pull request's head branch: a non-redirecting root `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `REVIEW.md`, `.github/copilot-instructions.md`, path-specific instructions | None of them exists; an `AGENTS.md` that only redirects to `CLAUDE.md` counts only through the `CLAUDE.md` it names |

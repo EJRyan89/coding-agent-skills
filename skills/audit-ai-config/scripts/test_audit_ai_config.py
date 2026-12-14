@@ -707,6 +707,20 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             sorted(f.message for f in result.findings if "redirects to CLAUDE.md" in f.message),
         )
 
+    def test_an_override_beside_a_redirect_to_no_claude_md_leaves_the_result_definite(self) -> None:
+        files: dict[str, str | bytes] = {"AGENTS.md": REDIRECTING_AGENTS, "AGENTS.override.md": AGENTS_TEXT}
+        for claude, severity, result_line in ((False, "INFO", "COMPLIANT"), (True, "ERROR", "ERRORS")):
+            with self.subTest(claude=claude), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {**files, **({"CLAUDE.md": AGENTS_TEXT} if claude else {})})
+                result = audit.audit(root)
+                self.assertNotEqual("conforming", result.authority)
+                self.assertEqual(
+                    [severity],
+                    [f.severity for f in result.findings if f.path == "AGENTS.override.md" and f.check == "layering"],
+                )
+                self.assertEqual(result_line, result.result)
+
     def test_a_conforming_override_masks_only_a_claude_md_that_is_there(self) -> None:
         maintained = AGENTS_TEXT + "\n## Maintaining AI Agent Config\n\nBy hand.\n"
         for claude, expected in ((True, "ERROR"), (False, "INFO")):
@@ -9221,6 +9235,16 @@ class CodexLayeringTests(unittest.TestCase):
                     "through the adapter",
                 )
             ],
+            self._codex(
+                {"CLAUDE.md": "# Rules\n", "AGENTS.md": REDIRECTING_AGENTS, "AGENTS.override.md": "Override.\n"}
+            ),
+        )
+
+    def test_a_root_override_beside_a_redirect_to_no_claude_md_is_the_source(self) -> None:
+        # With no root CLAUDE.md there is nothing for the redirect to load, so the override masks nothing: it is the
+        # one root file Codex loads.
+        self.assertEqual(
+            [("INFO", "AGENTS.override.md", "Codex: effective root source: AGENTS.override.md")],
             self._codex({"AGENTS.md": REDIRECTING_AGENTS, "AGENTS.override.md": "Override.\n"}),
         )
 

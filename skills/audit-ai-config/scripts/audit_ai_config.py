@@ -2964,7 +2964,7 @@ def _codex_root_selection(
             no_source, "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"
         )
     name, holds_text = choice
-    if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects:
+    if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects and sources.claude_md:
         return _codex_layering_finding(
             "ERROR",
             "AGENTS.override.md masks the generated AGENTS.md adapter"
