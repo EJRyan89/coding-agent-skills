@@ -3569,6 +3569,23 @@ class RunPieceTests(unittest.TestCase):
                 self.assertEqual(0, ran.returncode, ran.output)
                 self.assertEqual(f"GUARD {(self.root / skill_evals_runs.GUARD).as_posix()}", ran.output.strip())
 
+    def test_a_hooks_keys_leave_out_the_lines_of_a_block_scalars_value(self) -> None:
+        # A folded command's lines are its value, so one that reads like a key is no key; the next line as indented as
+        # the command is the hook's next key again, and a blank line inside the value ends nothing.
+        lines = [
+            '    - matcher: "Read"',
+            "      hooks:",
+            "        - type: command",
+            "          command: >-",
+            "            python -c",
+            "",
+            "            async: true",
+            "          timeout: 30",
+        ]
+        self.assertEqual(["matcher", "hooks", "type", "command", "timeout"], skill_evals_runs._hook_keys(lines))
+        plain = [*lines[:3], "          command: echo", "          async: true"]
+        self.assertEqual(["matcher", "hooks", "type", "command", "async"], skill_evals_runs._hook_keys(plain))
+
     def test_an_agent_the_definition_cannot_carry_is_refused(self) -> None:
         source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8")
         profile_guard = "'~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py'"
@@ -3587,6 +3604,13 @@ class RunPieceTests(unittest.TestCase):
             ),
             "its PostToolUse hook runs async": source.replace(
                 "          timeout: 30\n---", "          timeout: 30\n          async: true\n---"
+            ),
+            # A key the definition would drop, on the hook or its matcher's item, so it is refused, never passed over.
+            "its PostToolUse hook names onFailure, which the evaluation does not pass": source.replace(
+                "          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"
+            ),
+            "its PostToolUse hook names if, which the evaluation does not pass": source.replace(
+                '    - matcher: "Read"\n', '    - matcher: "Read"\n      if: "Read(*.diff)"\n'
             ),
             "its hooks name onFailure 0 times, not once": source.replace("          onFailure: block\n", ""),
             "its hook's onFailure is continue, not block": source.replace("onFailure: block", "onFailure: continue"),

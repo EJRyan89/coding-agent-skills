@@ -276,8 +276,8 @@ def count_reads(run: Path, state: RunState) -> dict[str, ReadCount]:
     snapshot, as `review.snapshot.files` leaves it out, so reading it counts for nothing. A folder where a log should
     be is no log, as `claimed` reads it. A logged path where nothing is, or a folder, which a search names, is not a
     file read and counts for nothing; a log or a logged path it cannot stat raises the stat's OSError, and a log line
-    that is JSON but neither a path nor a search raises PipelineError naming its line, so the step fails naming it,
-    never a count short of a file the reviewer read."""
+    that is JSON but none of the guard's entries, as `_log_entries` reads them, raises PipelineError naming its line,
+    so the step fails naming it, never a count short of a file the reviewer read."""
     counts: dict[str, ReadCount] = {}
     for role in state["roles"]:
         identity = role["id"]

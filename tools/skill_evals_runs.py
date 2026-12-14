@@ -587,15 +587,45 @@ def _guard_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
     return {"matcher": _nested(lines, "matcher"), "hooks": [hook]}
 
 
+# The keys of the agent's PostToolUse hook the evaluation passes, and so the only ones it may hold: a key it would drop,
+# such as onFailure, would make the evaluated reviewer's hook another than the agent declares.
+COUNT_HOOK_KEYS = frozenset({"matcher", "hooks", "type", "command", "timeout"})
+HOOK_KEY = re.compile(r"([A-Za-z][A-Za-z0-9]*):(?:\s|$)")
+BLOCK_SCALAR = re.compile(r":\s*[>|][-+]?\s*$")
+
+
+def _hook_keys(lines: Sequence[str]) -> list[str]:
+    """Each key an event's hook lines name, a list item's included, leaving out the lines of a block scalar's value,
+    which are indented below its key."""
+    keys: list[str] = []
+    scalar_indent: int | None = None
+    for line in lines:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" -"))
+        if scalar_indent is not None and indent > scalar_indent:
+            continue
+        scalar_indent = None
+        key = HOOK_KEY.match(line[indent:])
+        if key is not None:
+            keys.append(key.group(1))
+            if BLOCK_SCALAR.search(line):
+                scalar_indent = indent
+    return keys
+
+
 def _count_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
     """The agent's one PostToolUse command hook, counting each Read of the role's diff with the home's guard: its
     matcher exactly `Read`, run in the foreground, never `async`, whose count a check could otherwise read before it
-    lands."""
+    lands, and holding no key but those COUNT_HOOK_KEYS names, which the definition passes."""
     matcher = _nested(lines, "matcher")
     if matcher != "Read":
         raise AgentError(f"its PostToolUse hook's matcher is {matcher}, not Read")
     if any(line.lstrip(" -").startswith(("async:", "asyncRewake:")) for line in lines):
         raise AgentError("its PostToolUse hook runs async")
+    extra = sorted(set(_hook_keys(lines)) - COUNT_HOOK_KEYS)
+    if extra:
+        raise AgentError(f"its PostToolUse hook names {', '.join(extra)}, which the evaluation does not pass")
     hook = {"type": "command", "command": _hook_command(lines, home), "timeout": _timeout(lines)}
     return {"matcher": matcher, "hooks": [hook]}
 

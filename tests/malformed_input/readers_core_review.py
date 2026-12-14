@@ -432,7 +432,8 @@ def _read_counts(path: Path) -> object:
 
 
 READ_LOG = b'"README.md"\n{"search": "README"}\n'
-# The cases whose line is JSON but neither a path string nor a search object, which count_reads refuses by its line
+# The cases whose line is JSON but none of the guard's entries, a path string, a search object, or a read of the role's
+# diff, which count_reads refuses by its line
 # with PipelineError: no writer of the log writes such a line, so the entries around it are not counted as whole.
 READ_LOG_OTHER_SHAPES = frozenset({"top_level_list", "top_level_null", "missing:search", "wrong_type:search"})
 # Every other case count_reads reads and counts the log of. A folder in the log's place is no log, as
@@ -885,8 +886,9 @@ READERS = [
         _guard_post,
         (Refused,),
         accepts={
-            "wrong_type:cwd": "a cwd that is not a string is taken as the hook's own working directory, as the "
-            "guard takes it, which the absolute paths of the Read never use",
+            "wrong_type:cwd": "the PreToolUse hook denies a Read whose event gives a cwd that is not a string, so "
+            "no such Read runs to be counted; were one counted, its absolute paths never use the working directory "
+            "the count falls back to",
             "wrong_type:tool_response.file.content": "it counts the lines by the response's numbers and never reads "
             "the text the Read returned",
         },
