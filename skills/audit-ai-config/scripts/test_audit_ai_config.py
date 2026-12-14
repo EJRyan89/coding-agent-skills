@@ -247,24 +247,32 @@ class ExitCodeTests(unittest.TestCase):
         self.assertEqual(1, result.exit_code)
         self.assertEqual("INCONCLUSIVE", result.result)
 
-    def test_ambiguous_is_inconclusive_with_exit_1(self) -> None:
+    def test_ambiguous_gets_the_support_checks_and_a_definite_result(self) -> None:
+        # A lone CLAUDE.md is one signal of the generator scheme, which selects only the scheme's own checks: every
+        # agent-support check runs, over the scope the repository's files show.
         (self.root / "CLAUDE.md").write_text("# CLAUDE.md\n", encoding="utf-8")
         result = audit.audit(self.root)
-        _assert_scope_status(self, result, "not-applicable")
-        self.assertEqual(1, result.exit_code)
-        self.assertEqual("INCONCLUSIVE", result.result)
+        self.assertEqual("ambiguous", result.authority)
+        _assert_scope_status(self, result, "file-derived")
+        self.assertEqual((0, "COMPLIANT"), (result.exit_code, result.result))
 
-    def test_alternative_is_inconclusive_with_exit_1(self) -> None:
-        (self.root / ".github").mkdir(parents=True)
-        manifest = {
-            "generatedBy": "custom_gen.py",
-            "canonicalSource": "AGENTS.md",
-        }
-        (self.root / ".github/ai-config-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    def test_alternative_without_errors_is_inconclusive_with_exit_1(self) -> None:
+        # Its generated files' drift from the source it names is not something the audit can judge, so a run whose
+        # support checks find no ERROR is put to the user, never passed.
+        _write_fixture(
+            self.root,
+            {
+                ".github/ai-config-manifest.json": json.dumps(
+                    {"generatedBy": "custom_gen.py", "canonicalSource": "AGENTS.md"}
+                ),
+                "AGENTS.md": "# Instructions\n\nRun the tests.\n",
+            },
+        )
         result = audit.audit(self.root)
-        _assert_scope_status(self, result, "not-applicable")
-        self.assertEqual(1, result.exit_code)
-        self.assertEqual("INCONCLUSIVE", result.result)
+        self.assertEqual("alternative", result.authority)
+        _assert_scope_status(self, result, "file-derived")
+        self.assertEqual([], [f for f in result.findings if f.severity == "ERROR"])
+        self.assertEqual((1, "INCONCLUSIVE"), (result.exit_code, result.result))
 
     def test_error_finding_exit_1(self) -> None:
         _setup_conforming_repo(self.root)
@@ -274,12 +282,279 @@ class ExitCodeTests(unittest.TestCase):
         self.assertEqual(1, result.exit_code)
         self.assertEqual("ERRORS", result.result)
 
-    def test_inconclusive_wins_over_error_findings(self) -> None:
-        result = audit.AuditResult(
-            authority="ambiguous",
-            findings=[audit.Finding(severity="ERROR", check="manifest")],
+    def test_error_findings_win_over_inconclusive(self) -> None:
+        # The checks ran, so their errors are definite, whatever left the rest of the run inconclusive.
+        for authority, scope in (
+            ("alternative", "file-derived"),
+            ("unconfigured", "no-declared-scope"),
+            ("unconfigured", "not-applicable"),
+        ):
+            with self.subTest(authority=authority, scope=scope):
+                result = audit.AuditResult(
+                    authority=authority, scope_status=scope, findings=[audit.Finding(severity="ERROR", check="mcp")]
+                )
+                self.assertEqual(("ERRORS", 1), (result.result, result.exit_code))
+                result.findings = [audit.Finding(severity="WARNING", check="mcp")]
+                self.assertEqual(("INCONCLUSIVE", 1), (result.result, result.exit_code))
+
+    def test_only_the_scheme_passes_a_repository_whose_files_show_no_runtime(self) -> None:
+        for authority, expected in (
+            ("conforming", "COMPLIANT"),
+            ("ambiguous", "INCONCLUSIVE"),
+            ("unconfigured", "INCONCLUSIVE"),
+        ):
+            with self.subTest(authority=authority):
+                result = audit.AuditResult(authority=authority, scope_status="no-declared-scope")
+                self.assertEqual(expected, result.result)
+        for scope in ("file-derived", "independently-derived", "manifest-declared-only"):
+            with self.subTest(scope=scope):
+                self.assertEqual("COMPLIANT", audit.AuditResult(authority="ambiguous", scope_status=scope).result)
+
+
+# ---------------------------------------------------------------------------
+# Layouts outside the generator scheme
+# ---------------------------------------------------------------------------
+
+# A Claude Code settings file and a Codex hooks file whose one hook names an event neither runtime's hooks page lists.
+UNKNOWN_HOOK_EVENT = '{"hooks": {"NoSuchEvent": [{"hooks": [{"type": "command", "command": "true", "timeout": 5}]}]}}\n'
+AGENTS_TEXT = "# Instructions\n\nRun the tests before a pull request.\n"
+
+
+class LayoutsOutsideTheSchemeTests(unittest.TestCase):
+    """The generator scheme's classification selects only the scheme's own checks: every agent-support check runs on
+    any repository with configuration to read, whatever its layout."""
+
+    @override
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    @override
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def _audit(self, files: dict[str, str | bytes]) -> audit.AuditResult:
+        _write_fixture(self.root, files)
+        return audit.audit(self.root)
+
+    @staticmethod
+    def _checks(result: audit.AuditResult, severity: str) -> list[str]:
+        return sorted(f.check for f in result.findings if f.severity == severity)
+
+    def test_an_agents_md_only_repository_gets_the_support_checks_and_a_definite_result(self) -> None:
+        result = self._audit({"AGENTS.md": AGENTS_TEXT})
+        self.assertEqual("unconfigured", result.authority)
+        _assert_scope_status(self, result, "file-derived")
+        self.assertIn(
+            ("INFO", "layering", "AGENTS.md", "Codex: effective root source: AGENTS.md"),
+            [(f.severity, f.check, f.path, f.message) for f in result.findings],
         )
-        self.assertEqual(("INCONCLUSIVE", 1), (result.result, result.exit_code))
+        self.assertEqual(([], []), (self._checks(result, "ERROR"), self._checks(result, "WARNING")))
+        self.assertEqual((0, "COMPLIANT"), (result.exit_code, result.result))
+
+    def test_an_agents_md_only_repository_has_its_codex_hooks_checked(self) -> None:
+        result = self._audit({"AGENTS.md": AGENTS_TEXT, ".codex/hooks.json": UNKNOWN_HOOK_EVENT})
+        self.assertEqual(["codex-hook"], self._checks(result, "ERROR"))
+        self.assertEqual((1, "ERRORS"), (result.exit_code, result.result))
+
+    def test_a_claude_md_only_repository_gets_a_definite_result_and_no_house_rule_warning(self) -> None:
+        # Its CLAUDE.md states no validation rule, which the behavioral check, a rule of the generator scheme's own
+        # repository, would warn about: outside the scheme it does not run.
+        result = self._audit({"CLAUDE.md": "# Instructions\n\nBe brief.\n"})
+        self.assertEqual("ambiguous", result.authority)
+        _assert_scope_status(self, result, "file-derived")
+        self.assertNotIn("behavioral", [f.check for f in result.findings])
+        self.assertEqual(([], []), (self._checks(result, "ERROR"), self._checks(result, "WARNING")))
+        self.assertEqual((0, "COMPLIANT"), (result.exit_code, result.result))
+
+    def test_a_claude_md_only_repository_has_its_claude_code_settings_checked(self) -> None:
+        result = self._audit({"CLAUDE.md": AGENTS_TEXT, ".claude/settings.json": UNKNOWN_HOOK_EVENT})
+        self.assertEqual(["claude-hook"], self._checks(result, "ERROR"))
+        self.assertEqual((1, "ERRORS"), (result.exit_code, result.result))
+
+    def test_a_repository_with_only_copilot_instruction_files_gets_copilot_layering_and_agent_rules(self) -> None:
+        files: dict[str, str | bytes] = {
+            ".github/copilot-instructions.md": AGENTS_TEXT,
+            ".github/instructions/python.instructions.md": '---\napplyTo: "**/*.py"\n---\nUse type hints.\n',
+        }
+        result = self._audit(files)
+        self.assertEqual("unconfigured", result.authority)
+        self.assertIn(
+            "Copilot CLI/app: effective sources: .github/copilot-instructions.md, .github/instructions",
+            [f.message for f in result.findings if f.check == "layering"],
+        )
+        self.assertEqual([], self._checks(result, "ERROR"))
+        self.assertEqual((0, "COMPLIANT"), (result.exit_code, result.result))
+        _write_fixture(self.root, {".github/agents/reviewer.md": "---\nname: reviewer\n---\nReview.\n"})
+        result = audit.audit(self.root)
+        self.assertIn("copilot-agent", self._checks(result, "ERROR"))
+        self.assertEqual("ERRORS", result.result)
+
+    def test_skills_kept_only_under_agents_skills_get_their_runtime_rules_and_no_orphan_warning(self) -> None:
+        # The orphan check reads an .agents/skills skill as a shim of the scheme's .claude/skills skill; outside the
+        # scheme, .agents/skills is where Codex reads a skill, so only the runtimes' own rules hold it.
+        result = self._audit(
+            {
+                "AGENTS.md": AGENTS_TEXT,
+                ".agents/skills/demo/SKILL.md": "---\nname: other\ndescription: A demo skill.\n---\nDo it.\n",
+            }
+        )
+        self.assertNotIn("orphan", [f.check for f in result.findings])
+        self.assertEqual(["codex-skill"], self._checks(result, "ERROR"))
+        self.assertEqual("ERRORS", result.result)
+
+    def test_a_nested_override_is_reported_in_an_agents_md_only_repository(self) -> None:
+        result = self._audit({"AGENTS.md": AGENTS_TEXT, "pkg/AGENTS.override.md": "# Package\n"})
+        self.assertIn(
+            ("WARNING", "layering", "pkg/AGENTS.override.md"),
+            [(f.severity, f.check, f.path) for f in result.findings],
+        )
+        self.assertEqual("COMPLIANT", result.result)
+
+    def test_mcp_configuration_is_checked_outside_the_scheme(self) -> None:
+        result = self._audit(
+            {"CLAUDE.md": AGENTS_TEXT, ".mcp.json": '{"mcpServers": {"remote": {"url": "https://example.invalid"}}}\n'}
+        )
+        self.assertEqual(["mcp"], self._checks(result, "ERROR"))
+        self.assertEqual("ERRORS", result.result)
+
+    def test_a_repository_outside_the_scheme_takes_its_scope_from_its_files(self) -> None:
+        # Neither a manifest the authority check does not accept nor a lone generator's TARGET_ values may narrow the
+        # scope: they are the scheme's declarations, and the scheme is not the authority here.
+        generator = '"""Reads CLAUDE.md."""\nTARGET_RUNTIMES = []\nTARGET_SURFACES = []\nTARGET_FEATURES = []\n'
+        for name, files in (
+            ("malformed manifest", {".github/ai-config-manifest.json": "{"}),
+            ("lone generator", {"scripts/ai_config.py": generator}),
+        ):
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    _write_fixture(root, {"AGENTS.md": AGENTS_TEXT, **files})
+                    result = audit.audit(root)
+                self.assertEqual("ambiguous" if "generator" in name else "unconfigured", result.authority)
+                _assert_scope_status(self, result, "file-derived")
+                self.assertIn(
+                    "Codex: effective root source: AGENTS.md",
+                    [f.message for f in result.findings if f.check == "layering"],
+                )
+
+    def test_an_alternative_authority_gets_the_support_checks(self) -> None:
+        result = self._audit(
+            {
+                ".github/ai-config-manifest.json": json.dumps(
+                    {"generatedBy": "gen.py", "canonicalSource": "AGENTS.md"}
+                ),
+                "AGENTS.md": AGENTS_TEXT,
+                ".claude/settings.json": UNKNOWN_HOOK_EVENT,
+            }
+        )
+        self.assertEqual("alternative", result.authority)
+        _assert_scope_status(self, result, "file-derived")
+        self.assertEqual(["claude-hook"], self._checks(result, "ERROR"))
+        self.assertEqual("ERRORS", result.result)
+
+    def test_an_alternative_manifest_is_never_read_as_the_schemes(self) -> None:
+        # classify_authority returns an alternative manifest unvalidated; a check that read its mcp_servers as the
+        # scheme's would fail on a value that is no list.
+        result = self._audit(
+            {
+                ".github/ai-config-manifest.json": json.dumps(
+                    {
+                        "generatedBy": "gen.py",
+                        "canonicalSource": "AGENTS.md",
+                        "mcp_servers": "x",
+                        "runtimes": "codex",
+                        "surfaces": 1,
+                        "artifacts": "AGENTS.md",
+                    }
+                ),
+                "AGENTS.md": AGENTS_TEXT,
+            }
+        )
+        self.assertEqual(("alternative", "INCONCLUSIVE"), (result.authority, result.result))
+        self.assertEqual([], self._checks(result, "ERROR"))
+
+    def test_codex_findings_that_presume_a_claude_md_fire_only_where_one_is(self) -> None:
+        fallback = 'project_doc_fallback_filenames = ["GUIDE.md"]\n'
+        for files, name, with_claude in (
+            ({"AGENTS.md": AGENTS_TEXT}, "AGENTS.md", ("WARNING", "Codex: non-redirecting AGENTS.md")),
+            (
+                {"AGENTS.override.md": AGENTS_TEXT},
+                "AGENTS.override.md",
+                ("ERROR", "AGENTS.override.md masks CLAUDE.md"),
+            ),
+            (
+                {".codex/config.toml": fallback, "GUIDE.md": AGENTS_TEXT},
+                "GUIDE.md",
+                ("WARNING", "Codex: no AGENTS.md, GUIDE.md loaded as a"),
+            ),
+        ):
+            for claude in (False, True):
+                with self.subTest(name=name, claude=claude), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    _write_fixture(root, {**files, **({"CLAUDE.md": AGENTS_TEXT} if claude else {})})
+                    codex = [
+                        (f.severity, f.path, f.message)
+                        for f in audit.audit(root).findings
+                        if f.check == "layering" and (f.message.startswith(("Codex", "AGENTS.override")))
+                    ]
+                    if claude:
+                        self.assertEqual(1, len(codex), codex)
+                        self.assertEqual(with_claude[0], codex[0][0])
+                        self.assertTrue(codex[0][2].startswith(with_claude[1]), codex)
+                    else:
+                        self.assertEqual([("INFO", name, f"Codex: effective root source: {name}")], codex)
+
+    def test_provenance_and_its_limitation_note_keep_to_the_scheme(self) -> None:
+        # A marker-bearing projection the manifest does not own is the generator scheme's fact, as an orphan is.
+        skill = f"---\nname: demo\ndescription: A demo.\n---\n<!-- {OWNERSHIP} -->\nDo it.\n"
+        agent = f"---\ndescription: Reviews.\n---\n<!-- {OWNERSHIP} -->\nReview.\n"
+        projections = {".github/skills/demo/SKILL.md": skill, ".github/agents/reviewer.md": agent}
+        note = "Generated Copilot projection is provenance-checked only, not reconstructed"
+        result = self._audit({"CLAUDE.md": AGENTS_TEXT, **projections})
+        self.assertEqual("ambiguous", result.authority)
+        self.assertEqual([], [f for f in result.findings if f.check == "provenance" or f.message == note])
+        _write_fixture(self.root, {"CLAUDE.md": AGENTS_TEXT + "\n## Maintaining AI Agent Config\n\nBy hand.\n"})
+        result = audit.audit(self.root)
+        self.assertEqual("conforming", result.authority)
+        for path in projections:
+            with self.subTest(path=path):
+                self.assertIn(
+                    ("ERROR", "provenance"), [(f.severity, f.check) for f in result.findings if f.path == path]
+                )
+                self.assertIn(("INFO", note), [(f.severity, f.message) for f in result.findings if f.path == path])
+
+    def test_a_repository_whose_files_show_no_runtime_is_inconclusive_outside_the_scheme(self) -> None:
+        # Only nested instruction files, or only a link that leads out: the inventory finds something, but no file
+        # shows a runtime or surface, so no target-specific check ran and the result is never COMPLIANT.
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+
+        def nested_only(root: Path) -> None:
+            _write_fixture(root, {"pkg/AGENTS.md": AGENTS_TEXT})
+
+        def link_out_only(root: Path) -> None:
+            _link_directory(Path(outside.name), root / "shared")
+
+        preparations: tuple[tuple[str, Callable[[Path], None]], ...] = (
+            ("nested only", nested_only),
+            ("link out only", link_out_only),
+        )
+        for name, prepare in preparations:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                prepare(root)
+                result = audit.audit(root)
+                self.assertTrue(any(f.check == "inventory" for f in result.findings), result.findings)
+                _assert_scope_status(self, result, "no-declared-scope")
+                self.assertEqual((1, "INCONCLUSIVE"), (result.exit_code, result.result))
+
+    def test_a_repository_with_nothing_to_audit_runs_no_check_after_the_inventory(self) -> None:
+        _write_fixture(self.root, {".github/workflows/ci.yml": "on: push\n", "README.md": "# Readme\n"})
+        result = audit.audit(self.root)
+        self.assertEqual(["authority"], [f.check for f in result.findings])
+        _assert_scope_status(self, result, "not-applicable")
+        self.assertEqual((1, "INCONCLUSIVE"), (result.exit_code, result.result))
 
 
 # ---------------------------------------------------------------------------
@@ -360,6 +635,17 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(1, lines.count("RESULT INCONCLUSIVE"), lines)
         self.assertEqual([], [line for line in lines if line.startswith("RESULT ") and line != "RESULT INCONCLUSIVE"])
         self.assertEqual("", errors)
+
+    def test_an_agents_md_only_repository_relays_a_definite_result(self) -> None:
+        (self.root / ".git").mkdir()
+        (self.root / "AGENTS.md").write_text("# Instructions\n\nRun the tests.\n", encoding="utf-8")
+        code, lines, errors = self._main("--relay", "--root", str(self.root))
+        self.assertEqual(("", 0), (errors, code))
+        self.assertEqual(
+            ["AUTHORITY\tunconfigured", "SCOPE\tfile-derived", "RESULT COMPLIANT"],
+            [line for line in lines if line.startswith(("AUTHORITY\t", "SCOPE\t", "RESULT "))],
+        )
+        self.assertIn("FINDING\tINFO\tlayering\tAGENTS.md\t\tCodex: effective root source: AGENTS.md", lines)
 
     def test_an_inconclusive_json_audit_exits_1_and_keeps_its_fields(self) -> None:
         (self.root / ".git").mkdir()
@@ -3089,7 +3375,7 @@ LAYERING_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
         ),
     ],
     "plain_agents_and_path_instructions": [
-        ("WARNING", "layering", None, "Codex: non-redirecting AGENTS.md — CLAUDE.md not loaded through adapter"),
+        ("INFO", "layering", "AGENTS.md", "Codex: effective root source: AGENTS.md"),
         ("INFO", "layering", None, "Copilot CLI/app: effective sources: AGENTS.md, .github/instructions"),
         (
             "WARNING",
@@ -4890,21 +5176,27 @@ class UnreadableConfigurationTests(unittest.TestCase):
                 self.assertIn("not a file", errors[0][1])
                 (self.root / rel).rmdir()
 
-    def test_a_directory_in_a_configuration_file_place_is_the_inventorys_error_where_its_check_does_not_run(
+    def test_a_directory_in_a_configuration_file_place_is_its_reading_checks_error_outside_the_scheme_too(
         self,
     ) -> None:
-        # A manifest naming AGENTS.md as the canonical source is an alternative authority, so no check after the
-        # classification runs, and the inventory's ERROR is the one report of the file.
+        # A manifest naming AGENTS.md as the canonical source is an alternative authority, which selects none of the
+        # generator scheme's checks but leaves every check that reads these files to run, so the reading check's
+        # ERROR is the one report of the file, as in a conforming repository.
         manifest = self.root / ".github/ai-config-manifest.json"
         manifest.write_text(json.dumps({"generatedBy": "gen.py", "canonicalSource": "AGENTS.md"}), encoding="utf-8")
-        for rel in (".mcp.json", ".claude/settings.json", ".codex/config.toml", ".codex/hooks.json"):
+        for rel, check in (
+            (".mcp.json", "mcp"),
+            (".claude/settings.json", "claude-settings"),
+            (".codex/config.toml", "mcp"),
+            (".codex/hooks.json", "codex-hook"),
+        ):
             with self.subTest(rel=rel):
                 (self.root / rel).mkdir(parents=True)
                 result = audit.audit(self.root)
                 errors = [(f.check, f.message) for f in result.findings if f.path == rel and f.severity == "ERROR"]
-                self.assertEqual("alternative", result.authority)
-                self.assertEqual(["inventory"], [check for check, _ in errors])
-                self.assertTrue(errors[0][1].startswith(UNREAD), errors)
+                self.assertEqual(("alternative", "ERRORS"), (result.authority, result.result))
+                self.assertEqual([check], [check for check, _ in errors])
+                self.assertIn("not a file", errors[0][1])
                 (self.root / rel).rmdir()
 
     def test_only_the_reading_checks_error_takes_the_place_of_the_inventorys(self) -> None:
@@ -8781,9 +9073,14 @@ class CodexLayeringTests(unittest.TestCase):
             [("INFO", None, "Codex: AGENTS.md adapter redirects to CLAUDE.md")],
             self._codex({"AGENTS.md": REDIRECTING_AGENTS}),
         )
+        # A plain AGENTS.md leaves CLAUDE.md unloaded only where there is one; without one it is Codex's source.
+        self.assertEqual(
+            [("INFO", "AGENTS.md", "Codex: effective root source: AGENTS.md")],
+            self._codex({"AGENTS.md": PLAIN_AGENTS}),
+        )
         self.assertEqual(
             [("WARNING", None, "Codex: non-redirecting AGENTS.md — CLAUDE.md not loaded through adapter")],
-            self._codex({"AGENTS.md": PLAIN_AGENTS}),
+            self._codex({"AGENTS.md": PLAIN_AGENTS, "CLAUDE.md": "# Rules\n"}),
         )
 
     def test_claude_md_is_loaded_only_as_a_configured_fallback(self) -> None:
@@ -8917,7 +9214,7 @@ class CodexLayeringTests(unittest.TestCase):
     def test_an_override_over_the_cap_is_reported_beside_the_mask(self) -> None:
         self.assertEqual(
             ["ERROR", "WARNING"],
-            [severity for severity, _, _ in self._codex({"AGENTS.override.md": "x" * 40000})],
+            [severity for severity, _, _ in self._codex({"AGENTS.override.md": "x" * 40000, "CLAUDE.md": "# Rules\n"})],
         )
 
     def test_a_fallback_that_is_not_a_plain_file_name_is_ignored_as_codex_ignores_it(self) -> None:
