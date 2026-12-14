@@ -2385,6 +2385,23 @@ class StatusLineTests(TemporaryTestCase):
                 )
                 (folder / "scripts" / "runner.py").unlink(missing_ok=True)
 
+    def test_a_class_below_another_module_s_class_that_sets_its_own_code_is_unread_never_a_mismatch(self) -> None:
+        # A class whose base another module gives, which may be a SystemExit subclass, and that sets its own code was
+        # read as no exit class: the module's reading of its base held 3, the class's own 7 was read nowhere, and a
+        # stated 7 was a mismatch though Python exits 7.
+        usage = "class Usage(SystemExit):\n    def __init__(self):\n        super().__init__(3)\n"
+        for case, body in (
+            ("by super given its base", "    def __init__(self):\n        super(Usage, self).__init__(7)\n"),
+            ("by its code", "    def __init__(self):\n        super().__init__()\n        self.code = 7\n"),
+        ):
+            with self.subTest(case):
+                script = f"from errors import Usage\n\nclass Stale(Usage):\n{body}\nraise Stale()\n"
+                folder = self.skill("It exits 7 when the plan is stale.\n", script)
+                write(folder / "scripts" / "errors.py", usage)
+                self.assertEqual(
+                    self.unread_at(folder, 7, (folder / "scripts" / "tool.py", 3, "Stale")), self.status(folder)
+                )
+
     def test_no_unread_exit_is_named_when_every_stated_code_settles(self) -> None:
         folder = self.skill(
             "It exits 3 when the plan is stale.\n", "import sys\n\ndef stop(code):\n    sys.exit(code)\n\nsys.exit(3)\n"
@@ -7292,6 +7309,55 @@ def test_an_exit_call_a_star_import_binds_is_read_as_the_exit_call(
     # mismatch that the code would contradict.
     facts = skill_inventory.python_facts(script, reads=every_module)
     assert (facts.codes, facts.unread) == expected
+
+
+def test_a_star_import_of_python_s_own_beside_one_of_a_module_not_read_leaves_the_exit_unread() -> None:
+    # Which star import binds _exit last is a matter of order the reader does not read, and yaml may bind it to
+    # anything, so the call is unread, beside the import of the module the scan does not read.
+    facts = skill_inventory.python_facts("from os import *\nfrom yaml import *\n_exit(3)\n")
+    assert (facts.codes, facts.unread) == ({0, 1}, [(2, "yaml"), (3, "_exit")])
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param(
+            "from errors import Usage\nclass Stale(Usage):\n    def __init__(self):\n        super().__init__(7)\n"
+            "raise Stale()\n",
+            ({0, 1}, [(2, "Stale")]),
+            id="an __init__ of its own",
+        ),
+        pytest.param(
+            "import errors\nclass Stale(errors.Usage):\n    code = 7\nraise Stale()\n",
+            ({0, 1}, [(2, "Stale")]),
+            id="a code of its own, by its module",
+        ),
+        pytest.param(
+            "from errors import Usage\nclass Stale(Usage):\n    pass\nraise Stale()\n",
+            ({0, 1}, []),
+            id="nothing of its own, which exits as its module reads its base",
+        ),
+        pytest.param(
+            "import argparse\nclass Keep(argparse.Action):\n    def __init__(self, *a):\n"
+            "        super().__init__(*a)\n",
+            ({0, 1, 2}, []),
+            id="a base of Python's own",
+        ),
+    ],
+)
+def test_a_class_below_another_module_s_class_is_unread_where_it_sets_its_own_code(
+    script: str, expected: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    facts = skill_inventory.python_facts(script, reads=every_module)
+    assert (facts.codes, facts.unread) == expected
+
+
+def test_an_async_function_s_returns_give_no_code_its_call_exits_with() -> None:
+    # A call of an async def gives a coroutine, which sys.exit prints and exits 1 with, so its returns are no code.
+    script = "import sys\nasync def main():\n    return 3\nsys.exit(main())\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(4, "main()")])
+    given = "from console import run_main\nasync def main():\n    return 3\nrun_main(main)\n"
+    assert skill_inventory.exit_codes(ast.parse(given), reads=every_module) == (set(), [(4, "main")])
 
 
 def test_a_decorated_function_s_returns_give_no_code_its_call_exits_with() -> None:

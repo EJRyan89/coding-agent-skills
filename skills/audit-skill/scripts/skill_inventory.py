@@ -250,8 +250,9 @@ $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding str
 word that leads a code span on a prose line about output (one that says print, line, output, report, ends with, or exit)
 that no script prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line> <code> is an exit code
 the prose states that no exit the inventory reads gives, when no exit of the scripts the skill reaches is unread, and
-EXIT_UNREAD <file> <line> <code> one when some exit of such a script is unread, which may give it, each followed by an
-UNREAD_EXIT <script> <line> <expression> line for every such exit, the expression as written on one line. The skill
+EXIT_UNREAD <file> <line> <code> one when some exit of such a script is unread, which may give it. After the last of
+them comes one UNREAD_EXIT <script> <line> <expression> line for every such exit, sorted by script and line, the
+expression as written on one line. The skill
 reaches its own scripts, those its commands run and the scripts beside them, and each ejryan89-skill-core module one of
 those imports. UNEXPLAINED <script> <line> <word> is a line a script the Markdown runs starts with a word the
 Markdown never names, for a script in the skill's folder or outside every skills folder, such as a repository tool; a
@@ -3982,14 +3983,15 @@ class ExitSites:
             holder = self.parents.get(id(holder))
         return False
 
-    def own_function(self, node: ast.expr) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    def own_function(self, node: ast.expr) -> ast.FunctionDef | None:
         """The script's own module-level function a plain name stands for, bound once, by its `def` with no
-        decorator; None for any other expression, a method, a nested function, a name bound to a function, and a
-        decorated function, which its decorator may replace or wrap, among them."""
+        decorator; None for any other expression, a method, a nested function, a name bound to a function, a
+        decorated function, which its decorator may replace or wrap, and an `async def`, whose call gives a coroutine
+        rather than what it returns, among them."""
         if not isinstance(node, ast.Name) or self.scopes.owner(node) is not self.tree:
             return None
         bindings = self.scopes.sites.get((id(self.tree), node.id), [])
-        if len(bindings) != 1 or not isinstance(bindings[0].node, ast.FunctionDef | ast.AsyncFunctionDef):
+        if len(bindings) != 1 or not isinstance(bindings[0].node, ast.FunctionDef):
             return None
         return None if bindings[0].node.decorator_list else bindings[0].node
 
@@ -4153,13 +4155,20 @@ class ExitSites:
         read as SystemExit's own argument, and one whose one base is such a class of the script's own, bound once,
         and that defines nothing `exiting_init` refuses, exits as its base does. Any other class with a base that is
         or may be SystemExit, or one of these, takes its code from its callers or sets it in a way the reader does
-        not read, so it is unread."""
+        not read, so it is unread, and so is a class with a base an import names from a module other than Python's
+        own that sets its own code, by an __init__ or anything else `exiting_init` does not read as keeping its
+        base's: that base may be a SystemExit subclass, whose own code its module's reading holds, but not this one's.
+        One that defines nothing of its own exits as that base does, which its module's reading holds."""
         if id(node) in self.classes:
             return self.classes[id(node)]
         self.classes[id(node)] = None  # a cycle of bases reads as no exit class
         bases: list[list[int] | None] = []
+        foreign = False
         for base in node.bases:
             names, sure = self.readings(base)
+            foreign |= any(
+                module and not standard_module(module) for module in (name.rpartition(".")[0] for name in names)
+            )
             if exit_calls.SYSTEM_EXIT in names:
                 bases.append(None if sure else [])
             elif isinstance(base, ast.Name) and self.scopes.owner(base) is self.tree:
@@ -4168,9 +4177,11 @@ class ExitSites:
                     inner = self.exit_class(bound[0].node)
                     if inner is not None:
                         bases.append(inner)
+        keeps, init = exiting_init(node)
+        if not bases and foreign and not (keeps and init is None):
+            bases.append([])  # another module's class, which may be a SystemExit subclass, given a code of its own
         if not bases:
             return None
-        keeps, init = exiting_init(node)
         codes: list[int] = []
         if len(node.bases) == 1 and keeps and bases == [None] and init is not None:
             system_exit = ast.Name(id=exit_calls.SYSTEM_EXIT, ctx=ast.Load())
@@ -4321,14 +4332,14 @@ def exit_codes(
     `ExitSites.sighted` reads one that stays in sight; `sys`, `os`, or `builtins` used as a value, as
     `ExitSites.module_taken` reads it, at the reference; a call or a raise of a name its scope binds otherwise than by
     one import, spelled as an exit call or bound by an import of one, as `exit = print` or `def stop(sys)` before
-    `sys.exit(3)`, at the call; a SystemExit subclass that takes its code from its callers, at its class; and an import
+    `sys.exit(3)`, at the call; a SystemExit subclass that takes its code from its callers, and a class with a base
+    another module gives that sets its own code, at its class; and an import
     of a module `reads` reads as neither the scan's nor Python's own, or a relative import, whose code may exit with
     any code, at the import. A function or a class an import names from a module the scan reads is not followed: that
     module's own exits are read where they are written, as `status_lines` reads each module a skill reaches.
     Stated limits: an exit reached through text exec or eval runs, or through a module importlib, __import__, or
     sys.modules gives, is not read; a SystemExit whose code is set after it is made, as `e = SystemExit(); e.code = 3`,
-    is read as the code it was made with; a class below another module's SystemExit subclass that sets its own code is
-    read as that module reads its base; and a builtin rebound through the builtins module, as `builtins.exit = print`,
+    is read as the code it was made with; and a builtin rebound through the builtins module, as `builtins.exit = print`,
     is read as the builtin."""
     reading = ExitSites(tree, locate, reads)
     codes = reading.read()
@@ -4999,13 +5010,14 @@ def status_lines(folder: Path) -> list[str]:
     The scripts read are the skill's own, every script its commands run and the scripts beside it, and
     ejryan89-skill-core's. The skill reaches each of them but an ejryan89-skill-core module none it reaches imports, as
     `reached` reads imports. UNPRINTED is a status word a code span names on a prose line about output that none of
-    them prints; EXIT_MISMATCH an exit code the prose states that no exit the inventory reads in them gives, when every
-    exit of the scripts the skill reaches is read; EXIT_UNREAD one that no such exit gives when some exit of a script
-    the skill reaches is unread, so the code may be that one, each followed by an UNREAD_EXIT <script> <line>
-    <expression> line for every such exit, by the script, its line, and the expression as written on one line, which
-    are what to read by hand; UNEXPLAINED a line that a script the skill runs, its own or a repository tool, starts
-    with a status word the Markdown never names; SCRIPT_MISSING a command naming a script that does not exist. A skill
-    with no script of its own that runs none has nothing else to compare.
+    them prints; EXIT_MISMATCH an exit code the prose states that no exit the inventory reads in them gives, when no
+    exit of the scripts the skill reaches is unread; EXIT_UNREAD one that no such exit gives when some exit of a script
+    the skill reaches is unread, so the code may be that one, and, once after the last EXIT_UNREAD line, an
+    UNREAD_EXIT <script> <line> <expression> line for every such exit, sorted by script and line, by the script, its
+    line, and the expression as written on one line, which are what to read by hand; UNEXPLAINED a line that a script
+    the skill runs, its own or a repository tool, starts with a status word the Markdown never names; SCRIPT_MISSING
+    a command naming a script that does not exist. A skill with no script of its own that runs none has nothing else
+    to compare.
     """
     markdown = skill_markdown(folder)
     root = repository_root(folder)
