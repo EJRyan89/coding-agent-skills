@@ -389,11 +389,39 @@ class SkillGrantsFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     "skills/unread/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
-                    "script the skill reads exits with a code the inventory cannot read; give that exit an int "
+                    "script the skill reaches exits with a code the inventory cannot read; give that exit an int "
                     "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
                     f"see {RESULTS_DOC}"
                 ],
                 status_line_problems(root),
+            )
+
+    def test_status_line_policy_fails_a_stated_code_as_absent_past_an_unread_exit_the_skill_does_not_reach(
+        self,
+    ) -> None:
+        # Any unread exit of any script read, ejryan89-skill-core's included, turned each stated code no read exit
+        # gives into EXIT_UNREAD, so an unread exit in a core module no script of the skill imports hid a code no
+        # script exits with.
+        script = "import sys\n\nsys.exit(4)\n"
+        helper = "import sys\n\ndef stop(code):\n    sys.exit(code)\n"
+        run = '---\nname: {0}\n---\n\n```bash\npython -B "${{CLAUDE_SKILL_DIR}}/scripts/widget.py"\n```\n\n{1}\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deploy-meta/reach.json": "{}",
+                    "skills/ejryan89-skill-core/scripts/helper.py": helper,
+                    "skills/reach/scripts/widget.py": script,
+                    "skills/reach/SKILL.md": run.format("reach", "It exits 3 when the plan is stale."),
+                },
+            )
+            self.assertEqual(
+                [
+                    "skills/reach/SKILL.md:9 states exit code 3, which no script the skill reads exits with; "
+                    f"see {RESULTS_DOC}"
+                ],
+                status_line_problems(root, [root / "skills" / "reach" / "SKILL.md"]),
             )
 
     def test_grant_policy_fails_a_sibling_grant_that_does_not_name_its_script(self) -> None:

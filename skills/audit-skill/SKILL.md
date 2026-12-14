@@ -93,8 +93,9 @@ Recommend a tested command under `scripts/` that prints one fact per line, so th
 The same command compares the status words the skill's Markdown names with what its scripts print and exit with; the script's docstring says which scripts it reads.
 
 - `UNPRINTED <file> <line> <word>` → **MUST FIX** when the word names a line the skill acts on: no script prints it, so the agent waits for a line that never comes. Recommend the word a script prints, or the script change. Drop it when the word names another program's line, a variable, or a value.
-- `EXIT_MISMATCH <file> <line> <code>` → **MUST FIX**: the prose states an exit code no script uses. Recommend the code a script exits with, or acting on the printed line instead.
-- `EXIT_UNREAD <file> <line> <code>` → read the scripts by hand: the prose states an exit code no exit the inventory read uses, and some script exits with a code the inventory could not read. **MUST FIX** as `EXIT_MISMATCH` when no script exits with the code; drop it when one does.
+- `EXIT_MISMATCH <file> <line> <code>` → **MUST FIX**: the prose states an exit code that no exit the inventory reads gives, and the inventory reads every exit of the scripts the skill reaches. Recommend the code a script exits with, or acting on the printed line instead.
+- `EXIT_UNREAD <file> <line> <code>` → read by hand only the exits the `UNREAD_EXIT` lines after it name: the prose states an exit code that no exit the inventory reads gives, and the inventory does not read those exits' codes. **MUST FIX** as `EXIT_MISMATCH` when none of them can give the code; drop it when one can.
+- `UNREAD_EXIT <script> <line> <expression>` → no finding of its own: an exit an `EXIT_UNREAD` rests on, or an import or a reference its code may come through, by its script, its line, and the expression as written, on one line.
 - `UNEXPLAINED <script> <line> <word>` → SUGGESTION: the agent meets a line it was not told about. Recommend naming it beside the command that prints it; drop it for a command the skill never runs, or one whose lines the body sends the agent to a list of.
 - `SCRIPT_MISSING <file> <line> <script>` → **MUST FIX**: the command runs a script that does not exist, so it fails on every run and its lines go uncompared. Recommend correcting the path or adding the script.
 
