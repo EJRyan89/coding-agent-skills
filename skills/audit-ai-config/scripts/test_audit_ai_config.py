@@ -5992,6 +5992,23 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             [("INFO", "limitation", "CLAUDE.md", unknown)], claude_code_rows({"CLAUDE.md": text, "docs/b.md": "x"})
         )
 
+    def test_an_import_in_an_html_block_is_unknown_and_a_missing_one_draws_the_hedged_warning(self) -> None:
+        # The reader no longer models HTML: Claude Code's recorded outputs load nothing in these blocks, so the path is
+        # named unknown, never loaded, and, written with no markup, examined for a missing file as any unknown one is.
+        warning = (
+            "WARNING",
+            "claude-memory",
+            "CLAUDE.md",
+            "Import @docs/b.md stands where the audit does not read the Markdown as Claude Code's lexer may, "
+            "so whether it loads is unknown; if it does, it names no file",
+        )
+        unknown = ("INFO", "limitation", "CLAUDE.md", UNKNOWN_IMPORTS.format("@docs/b.md"))
+        for text in ("# Project\n<pre>\n@docs/b.md\n", "# Project\n<details>\n\n@docs/b.md\n</details>\n"):
+            with self.subTest(text=text):
+                self.assertEqual(audit.ClaudeImports([], ["docs/b.md"], ["docs/b.md"]), audit.read_claude_imports(text))
+                self.assertEqual([unknown, warning], claude_code_rows({"CLAUDE.md": text}))
+                self.assertEqual([unknown], claude_code_rows({"CLAUDE.md": text, "docs/b.md": "x"}))
+
     def test_an_empty_claude_md_has_no_imports_and_draws_no_finding(self) -> None:
         # Its reading once raised IndexError, which stopped the audit.
         self.assertEqual(audit.ClaudeImports([]), audit.read_claude_imports(""))

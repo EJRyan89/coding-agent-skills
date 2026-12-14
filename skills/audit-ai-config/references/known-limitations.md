@@ -166,9 +166,10 @@ and each later one only to the next `@`. So a path cut at a ninth or later marku
 the path a ninth or later `@` of one unbroken run loads as through a later `@`, are not named.
 
 An import named as unknown is examined for a missing file only when it holds no markup, so that its whole path is the
-only one it may load as; then the missing-file `WARNING` says whether it loads is unknown. A path in code is examined
-too, such as `npm i @types/node` in a fenced code block after a blockquote, which may draw that `WARNING` though
-Claude Code loads nothing for it: it names an unknown, never a wrong result.
+only one it may load as; then the missing-file `WARNING` says whether it loads is unknown. A path in code or in an
+HTML block is examined too, such as `npm i @types/node` in a fenced code block after a blockquote, or `@docs/b.md`
+on the line after `<pre>`, which may draw that `WARNING` though Claude Code loads nothing for it: it names an unknown,
+never a wrong result.
 
 ## The CLAUDE.md reading is measured against one Claude Code version
 
