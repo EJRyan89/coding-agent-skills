@@ -29,7 +29,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
     """A run.json as prepare writes it for an inline re-review by specialists, every optional field there, with
     `fields` in place of its own."""
     state: dict[str, Any] = {
-        "schema_version": 2,
+        "schema_version": 3,
         "selector": "example/one#12",
         "mode": "re-review",
         "canary": False,
@@ -258,7 +258,7 @@ def test_a_run_prepared_before_every_optional_field_loads_without_them(tmp_path:
     write_run(tmp_path, state)
     assert state == review_run.load_run(tmp_path)
     assert set(OPTIONAL_FIELDS) == review_run.RUN_OPTIONAL_FIELDS
-    assert {"model", "effort", "reads", "retries"} == review_run.ROLE_OPTIONAL_FIELDS
+    assert {"model", "effort", "reads", "retries", "diff_file"} == review_run.ROLE_OPTIONAL_FIELDS
     assert {"source", "source_root", "source_commit", "source_hashes"} == review_run.ADAPTER_OPTIONAL_FIELDS
     assert {"prior_record"} == review_run.FIXTURE_OPTIONAL_FIELDS
 

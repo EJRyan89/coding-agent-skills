@@ -1551,6 +1551,7 @@ class RunListTests(MainCase):
                         "open": 2,
                         "flagged": 0,
                         "addressed": 0,
+                        "diff": "full",
                         "markdown": "review.md",
                     },
                     Path("run b"): {
@@ -1564,6 +1565,7 @@ class RunListTests(MainCase):
                         "open": 4,
                         "flagged": 1,
                         "addressed": 1,
+                        "diff": "partial",
                         "markdown": "canary.md",
                     },
                     Path("run c"): StateError("state locked"),
@@ -1574,13 +1576,14 @@ class RunListTests(MainCase):
             (
                 1,
                 "NOTE example/app#3 first note\n"
-                "RECORDED example/app#3 verdict=approve new=2 open=2 flagged=0 addressed=0 review.md\n"
+                "RECORDED example/app#3 verdict=approve new=2 open=2 flagged=0 addressed=0 diff=full review.md\n"
                 "CANARY example/app#5 canary root\n"
                 "SHA256 d1 record.json\n"
                 "SHA256 d2 review.md\n"
                 "STATS example/app#5 snapshot source=checkout files=2\n"
                 "STATS example/app#5 reviewer generic files_read=unknown\n"
-                "RECORDED example/app#5 verdict=request-changes new=0 open=4 flagged=1 addressed=1 canary.md\n"
+                "RECORDED example/app#5 verdict=request-changes new=0 open=4 flagged=1 addressed=1 diff=partial "
+                "canary.md\n"
                 "FAILED run c state locked\n",
                 "",
             ),
@@ -1604,11 +1607,12 @@ class RunListTests(MainCase):
                 "open": 0,
                 "flagged": 0,
                 "addressed": 0,
+                "diff": "full",
                 "markdown": "review.md",
             },
         )
         self.assertEqual(
-            (0, "RECORDED example/app#3 verdict=approve new=0 open=0 flagged=0 addressed=0 review.md\n", ""),
+            (0, "RECORDED example/app#3 verdict=approve new=0 open=0 flagged=0 addressed=0 diff=full review.md\n", ""),
             self.run_main("finalize", "--run", "run a"),
         )
 
@@ -1630,6 +1634,7 @@ class RunListTests(MainCase):
                     "open": 0,
                     "flagged": 0,
                     "addressed": 0,
+                    "diff": "full",
                     "markdown": "review.md",
                 },
             ),
@@ -1637,7 +1642,9 @@ class RunListTests(MainCase):
         }
         second = {
             "check": "ALL_VALID example/app#3\n",
-            "finalize": "RECORDED example/app#3 verdict=approve new=0 open=0 flagged=0 addressed=0 review.md\n",
+            "finalize": (
+                "RECORDED example/app#3 verdict=approve new=0 open=0 flagged=0 addressed=0 diff=full review.md\n"
+            ),
             "unfinalized": "",
         }
         for command, (name, success) in commands.items():
@@ -1743,6 +1750,7 @@ class RunListCommandTests(RunListCase):
             "open": 0,
             "flagged": 0,
             "addressed": 0,
+            "diff": "full",
             "markdown": "review.md",
         }
         stub = self.stub(
@@ -1751,7 +1759,7 @@ class RunListCommandTests(RunListCase):
         self.assertEqual(
             (
                 1,
-                "RECORDED example/app#1 verdict=approve new=0 open=0 flagged=0 addressed=0 review.md\n"
+                "RECORDED example/app#1 verdict=approve new=0 open=0 flagged=0 addressed=0 diff=full review.md\n"
                 "FAILED run c state locked\n",
                 "",
             ),
@@ -1776,6 +1784,7 @@ class RunListCommandTests(RunListCase):
             "open": 0,
             "flagged": 0,
             "addressed": 0,
+            "diff": "full",
             "markdown": "review 1.md",
         }
         self.stub("check_run", valid)
@@ -1809,7 +1818,7 @@ class RunListCommandTests(RunListCase):
         self.assertEqual(
             [
                 "ALL_VALID example/app#1\n",
-                "RECORDED example/app#1 verdict=approve new=0 open=0 flagged=0 addressed=0 review 1.md\n",
+                "RECORDED example/app#1 verdict=approve new=0 open=0 flagged=0 addressed=0 diff=full review 1.md\n",
                 "UNPREPARED fixture 3\n",
             ],
             [outcomes[True][index][1] for index in (2, 3, 4)],

@@ -19,6 +19,16 @@ hooks:
             run_name='__main__')"
           timeout: 30
           onFailure: block
+  PostToolUse:
+    - matcher: "Read"
+      hooks:
+        - type: command
+          command: >-
+            {{PYTHON}} -I -B -c "import os, runpy, sys;
+            sys.argv.append('post'); sys.excepthook = lambda kind, error, trace: os._exit(0);
+            runpy.run_path(os.path.expanduser('~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py'),
+            run_name='__main__')"
+          timeout: 30
 ---
 
 You run one role a code-review script prepared: a reviewer of a code review, or the review-insights synthesis. Your task names a prompt file. Read it first and follow it exactly: it is your complete task.

@@ -137,6 +137,9 @@ class RunRole(TypedDict):
     effort: NotRequired[str | None]
     reads: NotRequired[list[str]]
     retries: NotRequired[list[RoleAttempt]]
+    # The role's diff, its DIFF_FILE, whose reads the reviewer guard's PostToolUse hook counts; every role of a review
+    # run prepare writes names one.
+    diff_file: NotRequired[str]
 
 
 class ReadCount(TypedDict):
@@ -462,6 +465,8 @@ def _read_role(value: object, path: str) -> RunRole:
         role["reads"] = READ.array(entry["reads"], f"{path}.reads", READ.string, nonempty=True)
     if "retries" in entry:
         role["retries"] = READ.array(entry["retries"], f"{path}.retries", _read_attempt)
+    if "diff_file" in entry:
+        role["diff_file"] = READ.string(entry["diff_file"], f"{path}.diff_file")
     return role
 
 

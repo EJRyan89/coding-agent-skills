@@ -173,13 +173,22 @@ def names_model(name: str, model_id: str) -> bool:
 
 
 def unguarded(record: Record) -> str | None:
-    """Why the record shows a reviewer the reviewer guard did not hold, or None. The guard's claim starts the role's
-    read log, so a held reviewer's files_read is a count, if only 0; null means no guard ran."""
+    """Why the record shows a reviewer the reviewer guard did not hold, or whose reads of its diff it did not count,
+    or None. The guard's claim starts the role's read log, so a held reviewer's files_read is a count, if only 0; null
+    means no guard ran. Its PostToolUse hook counts each Read of the role's diff, so a held reviewer's diff_read is a
+    count too, if of no line; null, or none at all, means no hook counted it."""
     reviewers = review(record).get("reviewers")
     if not reviewers:
         return "the record names no reviewer"
     loose = [str(reviewer["id"]) for reviewer in reviewers if reviewer.get("files_read") is None]
-    return f"no reviewer guard held {', '.join(loose)}: its files_read is null" if loose else None
+    if loose:
+        return f"no reviewer guard held {', '.join(loose)}: its files_read is null"
+    uncounted = [str(reviewer["id"]) for reviewer in reviewers if reviewer.get("diff_read") is None]
+    return (
+        f"no reviewer guard counted the diff reads of {', '.join(uncounted)}: its diff_read is null"
+        if uncounted
+        else None
+    )
 
 
 def unreported_model(record: Record, model: str, pins: Sequence[RoutePin] = ()) -> str | None:

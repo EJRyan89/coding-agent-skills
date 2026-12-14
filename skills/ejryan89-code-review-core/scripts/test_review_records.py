@@ -32,6 +32,7 @@ from review_records import (
     render_markdown,
     review_identity,
     sha256_text,
+    unread_lines,
     valid_analyzer,
     validate_adapter_result,
     validate_record,
@@ -1057,3 +1058,20 @@ class CoveragePathTests(unittest.TestCase):
                     field_pattern(f"record.review.coverage.{field}[0]", "a non-empty string", "an empty string"),
                 ):
                     validate_record(record)
+
+
+class UnreadLinesTests(unittest.TestCase):
+    """How a report and a retry name the lines of a diff a reviewer left: the first three ranges, then how many more."""
+
+    def test_ranges_are_named_three_at_a_time_then_counted(self) -> None:
+        cases = {
+            "line 7": [[7, 7]],
+            "lines 851-2679": [[851, 2679]],
+            "lines 2, 4": [[2, 2], [4, 4]],
+            "lines 1-3, 5, 9-12": [[1, 3], [5, 5], [9, 12]],
+            "lines 1-3, 5, 9-12 and 1 more": [[1, 3], [5, 5], [9, 12], [20, 21]],
+            "lines 1, 3, 5 and 3 more": [[1, 1], [3, 3], [5, 5], [7, 7], [9, 9], [11, 11]],
+        }
+        for said, unread in cases.items():
+            with self.subTest(said):
+                self.assertEqual(said, unread_lines(unread))

@@ -240,11 +240,18 @@ def record(
     return value
 
 
+def guarded_lines(lines: Sequence[str]) -> list[str]:
+    """Each GUARDED line of `lines`, its `diff_read=<n>/<L>` written `diff_read=whole` where the reviewer read every
+    line of its diff, whatever the diff's length; a read of part of it keeps its count."""
+    return [re.sub(r" diff_read=(\d+)/\1$", " diff_read=whole", line) for line in lines if line.startswith("GUARDED ")]
+
+
 def contract_record(
     found: Sequence[dict[str, Any]] = (), model: str = "claude-haiku-5-5", files_read: int | None = 0
 ) -> ReviewRecord:
     """An initial review's record as finalize writes it, which ejryan89-code-review-core's record contract accepts: each
-    finding raised, by one reviewer that reports `model` and that the guard held, unless `files_read` is None."""
+    finding raised, by one reviewer that reports `model` and that the guard held, reading all of its diff, unless
+    `files_read` is None, when nothing counted either."""
     request = {
         "repository": "example/one",
         "pull_number": 1,
@@ -266,6 +273,7 @@ def contract_record(
                 "model": model,
                 "files_read": files_read,
                 "bytes_read": files_read,
+                "diff_read": None if files_read is None else {"lines": 4, "read": 4, "unread": []},
             }
         ],
     }
@@ -3081,8 +3089,12 @@ class Pipeline:
         for role in review_run.load_run(run)["roles"]:
             if guarded:
                 reads = [placed.get(path, path) for path in sorted(files[role["id"]])] if role["id"] in held else []
+                # It reads the whole of its diff too, which the guard's PostToolUse hook logs with Read's line count.
+                total = Path(role["diff_file"]).read_bytes().count(b"\n") + 1
                 review_guard.read_log(run, role["id"], 0).write_text(
-                    "".join(f"{json.dumps(path)}\n" for path in reads if path in snapshot["source_hashes"]),
+                    "".join(f"{json.dumps(path)}\n" for path in reads if path in snapshot["source_hashes"])
+                    + json.dumps(review_guard.diff_entry(1, total, total))
+                    + "\n",
                     encoding="utf-8",
                 )
             result = stub_result(spec, prior_severities(prepare))
@@ -3520,7 +3532,7 @@ class RunPieceTests(unittest.TestCase):
         self.assertEqual(["Read", "Grep", "Glob", "Write", "Edit", "Bash"], definition["tools"])
         self.assertEqual("claude-haiku-5-5", definition["model"])
         self.assertIs(True, definition["omitClaudeMd"])
-        self.assertEqual(["PreToolUse"], list(definition["hooks"]))
+        self.assertEqual(["PreToolUse", "PostToolUse"], list(definition["hooks"]))
         [group] = definition["hooks"]["PreToolUse"]
         self.assertEqual("Read|Grep|Glob|Write|Edit|Bash", group["matcher"])
         [hook] = group["hooks"]
@@ -3534,16 +3546,28 @@ class RunPieceTests(unittest.TestCase):
                 f'{platform_support.PYTHON} -I -B -c "import json, os, runpy, sys; sys.excepthook ='
             )
         )
+        # The count of each Read of the role's diff: the same guard as its own command, after each Read alone, in the
+        # foreground and never blocking, as nothing it does decides a call.
+        [count] = definition["hooks"]["PostToolUse"]
+        self.assertEqual("Read", count["matcher"])
+        [counted] = count["hooks"]
+        self.assertEqual({"type", "command", "timeout"}, set(counted))
+        self.assertEqual(("command", 30), (counted["type"], counted["timeout"]))
+        self.assertIn(f"runpy.run_path(os.path.expanduser('{guard}'),", counted["command"])
+        self.assertNotIn("~/", counted["command"])
+        self.assertIn("sys.argv.append('post');", counted["command"])
 
     def test_the_hook_command_runs_the_homes_guard_with_spaces_in_its_path(self) -> None:
         bash = platform_support.find_bash()
         self.assertIsNotNone(bash, "Git Bash is required")
         self.assertIn(" ", str(self.root))
         fake_deploy(self.root, self.root)
-        hook = skill_evals_runs.reviewer_agents(self.root)["code-review-reviewer"]["hooks"]["PreToolUse"][0]["hooks"][0]
-        ran = platform_support.run_tool([str(bash), "-c", hook["command"]])
-        self.assertEqual(0, ran.returncode, ran.output)
-        self.assertEqual(f"GUARD {(self.root / skill_evals_runs.GUARD).as_posix()}", ran.output.strip())
+        hooks = skill_evals_runs.reviewer_agents(self.root)["code-review-reviewer"]["hooks"]
+        for event in ("PreToolUse", "PostToolUse"):
+            with self.subTest(event=event):
+                ran = platform_support.run_tool([str(bash), "-c", hooks[event][0]["hooks"][0]["command"]])
+                self.assertEqual(0, ran.returncode, ran.output)
+                self.assertEqual(f"GUARD {(self.root / skill_evals_runs.GUARD).as_posix()}", ran.output.strip())
 
     def test_an_agent_the_definition_cannot_carry_is_refused(self) -> None:
         source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8")
@@ -3555,7 +3579,15 @@ class RunPieceTests(unittest.TestCase):
             "it is named other, not code-review-reviewer": source.replace("name: code-review-reviewer", "name: other"),
             "its hook does not name ~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py "
             "once": source.replace(profile_guard, "'~/elsewhere.py'"),
-            "its hooks are not one PreToolUse command hook": source.replace("  PreToolUse:", "  PostToolUse:"),
+            "its hooks are not one PreToolUse and one PostToolUse command hook": source.replace(
+                "  PreToolUse:", "  PostToolUse:"
+            ),
+            "its PostToolUse hook's matcher is Read|Grep, not Read": source.replace(
+                '    - matcher: "Read"\n', '    - matcher: "Read|Grep"\n'
+            ),
+            "its PostToolUse hook runs async": source.replace(
+                "          timeout: 30\n---", "          timeout: 30\n          async: true\n---"
+            ),
             "its hooks name onFailure 0 times, not once": source.replace("          onFailure: block\n", ""),
             "its hook's onFailure is continue, not block": source.replace("onFailure: block", "onFailure: continue"),
             "its hooks name type 2 times, not once": source.replace(
@@ -3577,6 +3609,26 @@ class RunPieceTests(unittest.TestCase):
                 fake_deploy(home, home)
                 (home / skill_evals_runs.REVIEWER_AGENT).write_text(text, encoding="utf-8")
                 with self.assertRaisesRegex(skill_evals_runs.AgentError, re.escape(reason)):
+                    skill_evals_runs.reviewer_agents(home)
+
+    def test_an_agent_without_its_count_or_with_its_hooks_the_other_way_round_is_refused(self) -> None:
+        source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8")
+        count = source.index("  PostToolUse:")
+        cases = {
+            "no count": source[:count] + source[source.index("---", count) :],
+            "the other way round": source.replace("  PreToolUse:", "  EARLIER:")
+            .replace("  PostToolUse:", "  PreToolUse:")
+            .replace("  EARLIER:", "  PostToolUse:"),
+            "a third event": source.replace("  PostToolUse:", "  Stop:\n    - matcher: x\n  PostToolUse:"),
+        }
+        for number, (case, text) in enumerate(cases.items()):
+            with self.subTest(case=case):
+                home = self.root / str(number)
+                fake_deploy(home, home)
+                (home / skill_evals_runs.REVIEWER_AGENT).write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(
+                    skill_evals_runs.AgentError, "its hooks are not one PreToolUse and one PostToolUse command hook$"
+                ):
                     skill_evals_runs.reviewer_agents(home)
 
     def test_a_home_without_the_guard_or_with_an_unquotable_path_is_refused(self) -> None:
@@ -3603,8 +3655,18 @@ class RunPieceTests(unittest.TestCase):
             value["review"]["reviewers"] = list(reviewers)
             return value
 
-        held = {"id": "generic-review", "files_read": 0, "bytes_read": 0}
+        held = {"id": "generic-review", "files_read": 0, "bytes_read": 0, "diff_read": {"lines": 2, "read": 1}}
         self.assertIsNone(skill_evals_records.unguarded(reviewed(held, {**held, "id": "security", "files_read": 3})))
+        # A reviewer the guard held whose reads of its diff its PostToolUse hook did not count.
+        for uncounted in (
+            {**held, "diff_read": None},
+            {key: value for key, value in held.items() if key != "diff_read"},
+        ):
+            with self.subTest(uncounted=uncounted):
+                self.assertEqual(
+                    "no reviewer guard counted the diff reads of generic-review: its diff_read is null",
+                    skill_evals_records.unguarded(reviewed(uncounted, {**held, "id": "security"})),
+                )
         self.assertEqual(
             "no reviewer guard held generic-review, security: its files_read is null",
             skill_evals_records.unguarded(
@@ -3804,8 +3866,8 @@ class CitationTests(unittest.TestCase):
                 "RUNTIME claude 2.1.291",
                 "REVIEWER sonnet claude-sonnet-5-5",
                 "REVIEWER haiku claude-opus-5-5",
-                "GUARDED clean sonnet generic files_read=0",
-                "GUARDED defects sonnet generic files_read=0",
+                "GUARDED clean sonnet generic files_read=0 diff_read=4/4",
+                "GUARDED defects sonnet generic files_read=0 diff_read=4/4",
                 'NOT_COUNTED clean haiku run "the run recorded no review"',
                 'NOT_COUNTED defects haiku record "same"',
                 'FAIL demo defects sonnet verdict CHANGES_REQUESTED judgment "verdict is ```APPROVED```"',
@@ -4276,14 +4338,13 @@ class EvaluateTests(unittest.TestCase):
         # A design scenario's manifest routes its one changed document to the suite's design specialist alone.
         role = {"design-clean": "design-review", "design-gaps": "design-review"}
         self.assertIn("REVIEWER haiku claude-haiku-5-5", lines)
-        guarded = [line for line in lines if line.startswith("GUARDED ")]
         self.assertEqual(
             [
-                f"GUARDED {scenario} {model} {role.get(scenario, 'generic-review')} files_read=0"
+                f"GUARDED {scenario} {model} {role.get(scenario, 'generic-review')} files_read=0 diff_read=whole"
                 for scenario in scenarios
                 for model in skill_evals_records.MODELS
             ],
-            guarded,
+            guarded_lines(lines),
         )
         self.assertEqual([], [line for line in lines if line.startswith(("FAIL", "NOT_COUNTED"))])
         self.assertIn("PASS review-prs re-review haiku ledger addressed=1 still_present=2", lines)
@@ -4310,7 +4371,7 @@ class EvaluateTests(unittest.TestCase):
                 "```text",
                 "RUNTIME claude 2.1.291",
                 *reviewers,
-                *guarded,
+                *[line for line in lines if line.startswith("GUARDED ")],
                 "```",
             ],
             self.cited,
@@ -4884,8 +4945,11 @@ class EvaluateTests(unittest.TestCase):
         transcript = self.homes / "haiku" / skill_evals_runs.STATE / "2" / "planted-defects" / "transcript.jsonl"
         self.assertIn(f"TRANSCRIPT planted-defects haiku run=2 {forward(transcript)}", lines)
         self.assertEqual(
-            [f"GUARDED planted-defects haiku run={index} generic-review files_read=0" for index in (1, 2, 3)],
-            [line for line in lines if line.startswith("GUARDED ")],
+            [
+                f"GUARDED planted-defects haiku run={index} generic-review files_read=0 diff_read=whole"
+                for index in (1, 2, 3)
+            ],
+            guarded_lines(lines),
         )
         failed = [line for line in lines if line.startswith("FAIL ")]
         self.assertEqual(
@@ -5140,9 +5204,12 @@ def test_a_document_scenario_runs_the_skill_on_its_staged_document(scenario: str
     }.get(scenario, "BASE none the file is outside any git checkout")
     case.assertEqual({f"{scenario} {model}" for model in models.values()}, set(claude.built))
     case.assertEqual([], [built[1] for built in claude.built.values() if not built[1].startswith(base)])
-    guarded = [line for line in lines if line.startswith("GUARDED ")]
     case.assertEqual(
-        [f"GUARDED {scenario} {model} design-review files_read=0" for model in skill_evals_records.MODELS], guarded
+        [
+            f"GUARDED {scenario} {model} design-review files_read=0 diff_read=whole"
+            for model in skill_evals_records.MODELS
+        ],
+        guarded_lines(lines),
     )
     case.assertEqual([], [line for line in lines if line.startswith("FAIL")])
     if scenario in REVIEW_DOCUMENT_PASSES:
@@ -5230,7 +5297,7 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
     guarded: dict[str, set[str]] = {}
     for line in lines:
         if line.startswith("GUARDED "):
-            _, ran, model, role, _ = line.split(" ")
+            _, ran, model, role, *_ = line.split(" ")
             guarded.setdefault(f"{ran} {model}", set()).add(role)
     case.assertEqual(
         {f"{scenario} {model}": REVIEW_REPOSITORY_ROLES[scenario] for scenario, model in runs},

@@ -88,6 +88,7 @@ from review_dispatch import (
     cited_failure,
     cited_source,
     count_reads,
+    diff_reads,
     dispatch_copilot,
     guard_errors,
     guard_runs,
@@ -136,6 +137,7 @@ from review_records import (
     Scope,
     carried_findings,
     describe_scope,
+    diff_state,
     ledger_history,
     ledger_summary,
     snapshot_seconds,
@@ -213,6 +215,7 @@ from review_specialists import (
     render_entrypoint_prompt,
     retry_files,
     reviewer_models,
+    role_diff_file,
     role_summaries,
 )
 
@@ -546,6 +549,7 @@ def _write_roles(
             "id": adapter["name"],
             "prompt_file": str(prompt_path),
             "result_file": str(result_path),
+            "diff_file": request["diff_path"],
         }
         if attempts:
             entrypoint_role["retries"] = [
@@ -587,6 +591,7 @@ def _write_roles(
             "result_file": planned["result_file"],
             "model": planned["model"],
             "effort": effort,
+            "diff_file": str(role_diff_file(run / "work", planned["id"])),
         }
         if "reads" in planned:
             role["reads"] = planned["reads"]
@@ -1139,6 +1144,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     seconds = reviewer_seconds(state, results)
     # Every attempt's read log, as it stands now: nothing is recorded, so a finalize stopped part way counts the same.
     reads = count_reads(run, state)
+    diffs = diff_reads(run, state)
     request_path = Path(state["request_path"])
     result_path = Path(state["result_path"])
     if state["kind"] != "entrypoint":
@@ -1169,6 +1175,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         efforts=started_efforts(state),
         own_summaries=summaries,
         reads=reads,
+        diffs=diffs,
     )
     config = load_config(Path(state["config_path"]))
     canary_root = (
@@ -1231,6 +1238,8 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         "open": sum(ledger["open"].values()),
         "flagged": len(record["review"].get("flagged", {})),
         "addressed": ledger["addressed"],
+        # Whether every reviewer that reviews files read all of its diff, as the reviewer guard counted it.
+        "diff": diff_state(record["review"]),
         "canary_root": canary_root,
         "hashes": {json_path: _sha256(json_path), markdown_path: _sha256(markdown_path)} if canary_root else {},
         "stats": stats_lines(record["review"]) if canary_root else [],
@@ -1882,7 +1891,8 @@ def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
         print(
             single_line(
                 f"RECORDED {result['selector']} verdict={result['verdict']} new={result['new']} open={result['open']} "
-                f"flagged={result['flagged']} addressed={result['addressed']} {result['markdown']}"
+                f"flagged={result['flagged']} addressed={result['addressed']} diff={result['diff']} "
+                f"{result['markdown']}"
             )
         )
     _save_run_list(args, runs)

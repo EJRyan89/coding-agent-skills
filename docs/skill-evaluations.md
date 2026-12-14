@@ -149,10 +149,13 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   sets that model's ID on the home's reviewer agent, and runs each scenario through the skill in a headless Claude
   Code session on the strongest model's ID, so only the reviewers' model varies. It sets IDs rather than Claude
   Code's aliases, since an alias can resolve to an older generation of the family. The session gets the home's
-  reviewer agent with `--agents`, its hook pointed at the home's reviewer guard, because Claude Code runs no hook of
-  an agent loaded from a folder whose workspace trust was never accepted, which a headless session's never is. A run
-  whose reviewers did not all run on that ID, a dated suffix allowed, or whose session ran on another, counts for
-  nothing, and so does one whose record shows a reviewer the guard did not hold (`files_read` null). The record is
+  reviewer agent with `--agents`, both its hooks, the guard before each call and the count of each Read of a role's
+  diff after it, pointed at the home's reviewer guard, because Claude Code runs no hook of an agent loaded from a
+  folder whose workspace trust was never accepted, which a headless session's never is. A run whose reviewers did not
+  all run on that ID, a dated suffix allowed, or whose session ran on another, counts for nothing, and so does one
+  whose record shows a reviewer the guard did not hold (`files_read` null) or whose diff reads it did not count
+  (`diff_read` null). Each `GUARDED` line gives a reviewer's `diff_read=<n>/<lines>`, which shows the count ran in the
+  subagent. The record is
   the pull request's latest in the run's canary root, read and validated by ejryan89-code-review-core's archive, and must be
   the version the run writes: 2 for a re-review, whose canary root first holds the prior record as version 1, and 1
   otherwise, so a run whose own record is missing or unreadable fails rather than being judged by the prior. The

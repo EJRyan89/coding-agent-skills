@@ -285,7 +285,10 @@ GIT = Tool("git", "Git", lambda: platform_support.find_program("git"), other_use
 # Tools `deploy.py check` reports so that its output alone answers a bug report: Git, and Claude Code, which no
 # deployment needs. 2.1.295 is the first Claude Code that honors a hook's
 # `onFailure: block`, which the code-review reviewer's guard declares so that a guard that cannot start, times out, or
-# exits with an unexpected status denies the call; an older one ignores the setting and lets that call through.
+# exits with an unexpected status denies the call; an older one ignores the setting and lets that call through. The
+# reviewer's second hook, after each Read, counts the lines the Read tool's response gives as returned; the floor is
+# not raised for it, since a Claude Code whose response gives no such lines has its reviewers' diff reads counted as
+# none, so each is run again once and its review recorded INCOMPLETE, never passed as read.
 REPORTED_TOOLS = (
     GIT,
     Tool(

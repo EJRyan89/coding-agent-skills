@@ -195,15 +195,54 @@ def archived_record(archive: Path, pull_number: int) -> ReviewRecord:
     return record
 
 
+def role_run(role: Mapping[str, Any]) -> Path:
+    """The run the role's prompt sits in."""
+    return next(folder for folder in Path(role["prompt_file"]).parents if (folder / review_run.RUN_FILE).is_file())
+
+
 def claim(role: Mapping[str, Any]) -> None:
     """Start the read log of the role's current attempt as the reviewer guard's claim of it does, where the guard runs:
-    a role of a Claude Code run whose reviewers start as native subagents, in the run its prompt sits in."""
-    run = next(folder for folder in Path(role["prompt_file"]).parents if (folder / review_run.RUN_FILE).is_file())
+    a role of a Claude Code run whose reviewers start as native subagents, in the run its prompt sits in; and log the
+    reviewer's read of the whole of its DIFF_FILE, as the guard's PostToolUse hook does, so the run is one whose
+    reviewers read their diff in full."""
+    run = role_run(role)
     state = review_run.load_run(run)
     if state["runtime"] == "claude-code" and review_run.run_dispatch(state) == "subagents":
         log = guard.read_log(run, role["id"], state["attempts"][role["id"]])
         log.parent.mkdir(exist_ok=True)
         log.touch()
+        diff = next(entry.get("diff_file") for entry in state["roles"] if entry["id"] == role["id"])
+        if diff is not None and Path(diff).is_file():
+            total = whole_read_total(Path(diff))
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(guard.diff_entry(1, total, total)) + "\n")
+
+
+def whole_read_total(diff: Path) -> int:
+    """The number of lines Claude Code's Read gives a file: one past its line feeds, the empty line after the last."""
+    return diff.read_bytes().count(b"\n") + 1
+
+
+def read_whole_diff(role: Mapping[str, Any], agent: str) -> None:
+    """The guard's PostToolUse hook counting a reviewer's one Read of the whole of its role's DIFF_FILE, with the
+    response Claude Code gives it; the role is the one `agent` claimed."""
+    run = role_run(role)
+    state = review_run.load_run(run)
+    diff = next(entry["diff_file"] for entry in state["roles"] if entry["id"] == role["id"])
+    total = whole_read_total(Path(diff))
+    guard.count_diff_read(
+        {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Read",
+            "tool_input": {"file_path": diff},
+            "tool_response": {
+                "type": "text",
+                "file": {"filePath": diff, "content": "", "numLines": total, "startLine": 1, "totalLines": total},
+            },
+            "cwd": str(run),
+            "agent_id": agent,
+        }
+    )
 
 
 def strip_artifacts(archive: Path, case: str) -> None:
@@ -957,7 +996,8 @@ class GenericReviewTests(PipelineFixture):
         self.assertEqual(0, code, err)
         report = pull_directory(self.archive, REPOSITORY, 12) / "review.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 flagged=0 addressed=0 {report}", out.splitlines()[-1]
+            f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 flagged=0 addressed=0 diff=full {report}",
+            out.splitlines()[-1],
         )
         record = archived_record(self.archive, 12)
         self.assertEqual(self.head, record["pull_request"]["head_sha"])
@@ -1144,6 +1184,8 @@ class GenericReviewTests(PipelineFixture):
                     "files_read": 0,
                     "bytes_read": 0,
                     "searches": 0,
+                    # Its reviewer read every line of its diff.
+                    "diff_read": {"lines": 17, "read": 17, "unread": []},
                 }
             ],
             record["review"]["reviewers"],
@@ -2565,7 +2607,9 @@ class ReReviewTests(PipelineFixture):
         self.write_role_result(ready["roles"][0], findings=[{**self.finding(), "severity": "MUST_FIX"}])
         code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
         self.assertEqual(0, code, err)
-        self.assertIn(f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=1 open=1 flagged=0 addressed=0 ", out)
+        self.assertIn(
+            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=1 open=1 flagged=0 addressed=0 diff=full ", out
+        )
         add_flag(
             self.flags_path,
             category="false-positive",
@@ -2589,7 +2633,7 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(0, code, err)
         report = pull_directory(self.archive, REPOSITORY, 12) / "review-v2.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=APPROVED_WITH_FLAGGED new=0 open=1 flagged=1 addressed=0 {report}",
+            f"RECORDED {SELECTOR} verdict=APPROVED_WITH_FLAGGED new=0 open=1 flagged=1 addressed=0 diff=full {report}",
             out.splitlines()[-1],
         )
         record = archived_record(self.archive, 12)
@@ -2667,7 +2711,7 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(first["app/service.py"], review["patches"]["app/service.py"])
         self.assertNotEqual(first["CLAUDE.md"], review["patches"]["CLAUDE.md"])
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        report = Path(recorded.split(" ", 7)[7]).read_text(encoding="utf-8")
+        report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
         self.assertIn(
             "| **Scope** | incremental&#44; 1 of 2 files and 2 of 4 changed lines differ from v1 &#40;requested "
             "incremental&#58; an incremental re&#45;review was requested&#41; |\n",
@@ -2693,7 +2737,7 @@ class ReReviewTests(PipelineFixture):
             code, out, err = self.run_main("finalize", "--run", run)
             self.assertEqual(0, code, err)
             # No new finding, yet the carried must-fix is still open, which the line says beside the verdict.
-            carried = f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=0 open=1 flagged=0 addressed=0 "
+            carried = f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=0 open=1 flagged=0 addressed=0 diff=full "
             self.assertTrue(out.splitlines()[-1].startswith(carried), out)
         record = archived_record(self.archive, 12)
         self.assertEqual(
@@ -2725,7 +2769,7 @@ class ReReviewTests(PipelineFixture):
         self.write_role_result(ready["roles"][0], findings=[must_fix, instructions])
         code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
         self.assertEqual(0, code, err)
-        initial = f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=2 open=2 flagged=0 addressed=0 "
+        initial = f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=2 open=2 flagged=0 addressed=0 diff=full "
         self.assertTrue(out.splitlines()[-1].startswith(initial), out)
         self.push({"CLAUDE.md": "Changed again\n"})
         code, out, err = self.run_main("prepare", "--re-review", SELECTOR, "--scope", "incremental")
@@ -2744,7 +2788,7 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(0, code, err)
         report = pull_directory(self.archive, REPOSITORY, 12) / "review-v2.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=1 open=2 flagged=0 addressed=1 {report}",
+            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=1 open=2 flagged=0 addressed=1 diff=full {report}",
             out.splitlines()[-1],
         )
         self.assertIn("| **Verdict** | CHANGES REQUESTED, 2 open since v1, 1 addressed |", report.read_text("utf-8"))
@@ -3144,6 +3188,7 @@ class RepositoryReviewerTests(PipelineFixture):
                     "files_read": 0,
                     "bytes_read": 0,
                     "searches": 0,
+                    "diff_read": {"lines": 16, "read": 16, "unread": []},
                 }
             ],
             record["review"]["reviewers"],
@@ -3397,6 +3442,7 @@ class ReadCountTests(PipelineFixture):
         for path in (role["prompt_file"], *(str(source / path) for path in paths)):
             event = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": str(self.root), "agent_id": agent}
             self.assertIsNone(guard.decide(event), path)
+        read_whole_diff(role, agent)
 
     def searched(self, role: dict[str, Any], agent: str, tool: str, *folders: str) -> None:
         """A guarded reviewer of `role` searching each snapshot folder with `tool`, as the hook sees the calls."""
@@ -3599,6 +3645,7 @@ class GuardClaimTests(PipelineFixture):
             "agent_id": "a71dab35ebc1b97eb",
         }
         self.assertIsNone(guard.decide(event), "the guard claims the role at its prompt")
+        read_whole_diff(role, "a71dab35ebc1b97eb")
         self.write_role_result(role, findings=[self.finding()], claimed=False)
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertTrue(guard.claimed(run, role["id"], 0), "check leaves the log where the guard wrote it")
@@ -3670,6 +3717,7 @@ class GuardClaimTests(PipelineFixture):
         for path in (role["prompt_file"], *(str(source / path) for path in paths)):
             event = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": str(self.root), "agent_id": agent}
             self.assertIsNone(guard.decide(event), path)
+        read_whole_diff(role, agent)
 
     def test_an_unclaimed_retry_of_a_role_check_accepted_is_refused(self) -> None:
         # check accepted the claimed attempt, and its log stays; a later set-aside and a retry no guard claimed must
@@ -3739,7 +3787,8 @@ class GuardClaimTests(PipelineFixture):
             "agent_id": "a71dab35ebc1b97eb",
         }
         self.assertIn("set this reviewer's role aside", guard.decide(event) or "")
-        self.assertEqual("", guard.read_log(run, role["id"], 0).read_text(encoding="utf-8"))
+        # The log holds only the reviewer's read of its whole diff, from before check set it aside.
+        self.assertEqual('{"diff": [1, 18, 18]}\n', guard.read_log(run, role["id"], 0).read_text(encoding="utf-8"))
         self.assertFalse(guard.claimed(run, role["id"], 1))
         state = review_run.load_run(run)
         self.assertEqual({role["id"]: UNGUARDED}, review_dispatch.unguarded_roles(run, state, [role["id"]]))
@@ -3965,8 +4014,11 @@ class GuardClaimTests(PipelineFixture):
             "agent_id": "a71dab35ebc1b97eb",
         }
         self.assertIn("set this reviewer's role aside", guard.decide(event) or "")
+        # Each log holds only its own reviewer's read of its whole diff.
+        whole = '{"diff": [1, 18, 18]}\n'
         self.assertEqual(
-            ("", ""), tuple(guard.read_log(run, role["id"], attempt).read_text(encoding="utf-8") for attempt in (0, 1))
+            (whole, whole),
+            tuple(guard.read_log(run, role["id"], attempt).read_text(encoding="utf-8") for attempt in (0, 1)),
         )
         self.assertEqual(
             {role["id"]: {"files": 0, "bytes": 0, "searches": 0}},
@@ -3987,6 +4039,238 @@ class GuardClaimTests(PipelineFixture):
         self.assertEqual(0, self.run_main("finalize", "--run", str(run))[0])
         reviewers = archived_record(self.archive, 12)["review"]["reviewers"]
         self.assertEqual({None}, {reviewer["files_read"] for reviewer in reviewers}, "no guard counted reads")
+
+
+class DiffReadTests(PipelineFixture):
+    """Where the reviewer guard counts reads, a reviewer that did not read every line of its DIFF_FILE is told the lines
+    it left by its self-check, its role is run again once by check, and a last attempt that still left lines is
+    accepted and recorded as not read in full: the review is INCOMPLETE and its report names the lines. The fixture's
+    generic reviewer has a diff of 17 lines, which Read numbers 18, the last the empty one after its final LF."""
+
+    FIRST = "a71dab35ebc1b97eb"
+    SECOND = "a73176509870d6114"
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        claims = mock.patch.object(guard, "CLAIMS", self.root / "claims")
+        claims.start()
+        self.addCleanup(claims.stop)
+
+    def claim_role(self, role: Mapping[str, Any], agent: str) -> None:
+        """The guard claims `role` for `agent` at its prompt, as a reviewer's first Read does."""
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": role["prompt_file"]},
+            "cwd": str(self.root),
+            "agent_id": agent,
+        }
+        self.assertIsNone(guard.decide(event))
+
+    def read_lines(self, role: Mapping[str, Any], agent: str, first: int, last: int, total: int = 18) -> None:
+        """The guard's PostToolUse hook counting a Read of lines `first` to `last` of the role's DIFF_FILE, which Read
+        numbers `total` lines."""
+        diff = next(entry["diff_file"] for entry in self.state(role)["roles"] if entry["id"] == role["id"])
+        guard.count_diff_read(
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Read",
+                "tool_input": {"file_path": diff, "offset": first, "limit": last - first + 1},
+                "tool_response": {
+                    "type": "text",
+                    "file": {
+                        "filePath": diff,
+                        "content": "",
+                        "numLines": last - first + 1,
+                        "startLine": first,
+                        "totalLines": total,
+                    },
+                },
+                "cwd": str(self.root),
+                "agent_id": agent,
+            }
+        )
+
+    @staticmethod
+    def state(role: Mapping[str, Any]) -> Any:
+        return review_run.load_run(role_run(role))
+
+    def recorded(self, run: Path) -> tuple[str, Any, str]:
+        """Finalize `run`: its RECORDED line, the one reviewer's record entry, and the report."""
+        code, out, err = self.run_main("finalize", "--run", str(run))
+        self.assertEqual(0, code, err)
+        [reviewer] = archived_record(self.archive, 12)["review"]["reviewers"]
+        report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
+        return out.splitlines()[-1], reviewer, report
+
+    def test_a_diff_read_in_overlapping_pages_is_read_in_full_and_the_record_is_unchanged(self) -> None:
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 10)
+        self.read_lines(role, self.FIRST, 6, 18)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, "VALID\n"), self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2])
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        line, reviewer, report = self.recorded(run)
+        report_path = pull_directory(self.archive, REPOSITORY, 12) / "review.md"
+        self.assertEqual(
+            f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 flagged=0 addressed=0 diff=full {report_path}", line
+        )
+        self.assertEqual({"lines": 17, "read": 17, "unread": []}, reviewer["diff_read"])
+        self.assertEqual(4, archived_record(self.archive, 12)["schema_version"])
+        self.assertNotIn("Diff not read in full", report)
+        self.assertNotIn("Diff read not counted", report)
+
+    def test_a_reviewer_that_stopped_early_is_told_the_lines_left_and_its_role_run_again(self) -> None:
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 5)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        reason = (
+            "the reviewer has not read lines 6-17 of its DIFF_FILE's 17 lines; read them, in pages with Read's offset "
+            "and limit, before you conclude"
+        )
+        self.assertEqual(
+            (1, f"INVALID generic-review: {reason}, then run this check again\n"),
+            self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2],
+        )
+        # Once the reviewer reads the rest, the self-check passes.
+        self.read_lines(role, self.FIRST, 6, 18)
+        self.assertEqual((0, "VALID\n"), self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2])
+
+    def test_check_runs_a_partial_read_again_once_then_records_the_lines_its_last_attempt_left(self) -> None:
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 5)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        code, out, _ = self.run_main("check", "--run", str(run))
+        retry = self.current(ready)
+        reason = (
+            "the reviewer has not read lines 6-17 of its DIFF_FILE's 17 lines; read them, in pages with Read's offset "
+            "and limit, before you conclude; rerun the role"
+        )
+        self.assertEqual((1, f"RETRY {SELECTOR} generic-review {retry['prompt_file']} {reason}\n"), (code, out))
+        # The retry is a reviewer of its own: what the first attempt read never counts for it, so lines 4 and 5,
+        # which only the first read, stay unread.
+        self.claim_role(retry, self.SECOND)
+        self.read_lines(retry, self.SECOND, 1, 3)
+        self.read_lines(retry, self.SECOND, 8, 18)
+        self.write_role_result(retry, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        line, reviewer, report = self.recorded(run)
+        report_path = pull_directory(self.archive, REPOSITORY, 12) / "review.md"
+        self.assertEqual(
+            f"RECORDED {SELECTOR} verdict=INCOMPLETE new=1 open=1 flagged=0 addressed=0 diff=partial {report_path}",
+            line,
+        )
+        self.assertEqual({"lines": 17, "read": 13, "unread": [[4, 7]]}, reviewer["diff_read"])
+        self.assertIn(
+            "> **Diff not read in full:** `generic-review` read 13 of its 17 diff lines, not lines 4-7.\n", report
+        )
+
+    def test_a_must_fix_still_requests_changes_whatever_the_diff_read(self) -> None:
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.write_role_result(role, findings=[{**self.finding(), "severity": "MUST_FIX"}], claimed=False)
+        self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
+        retry = self.current(ready)
+        self.claim_role(retry, self.SECOND)
+        self.read_lines(retry, self.SECOND, 1, 1)
+        self.write_role_result(retry, findings=[{**self.finding(), "severity": "MUST_FIX"}], claimed=False)
+        self.assertEqual(0, self.run_main("check", "--run", str(run))[0])
+        line, reviewer, report = self.recorded(run)
+        self.assertIn(" verdict=CHANGES_REQUESTED ", line)
+        self.assertIn(" diff=partial ", line)
+        self.assertEqual({"lines": 17, "read": 1, "unread": [[2, 17]]}, reviewer["diff_read"])
+        self.assertIn(
+            "> **Diff not read in full:** `generic-review` read 1 of its 17 diff lines, not lines 2-17.", report
+        )
+
+    def test_a_read_that_numbered_the_diff_otherwise_is_recorded_never_retried(self) -> None:
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 19, total=19)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, "VALID\n"), self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2])
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        line, reviewer, report = self.recorded(run)
+        self.assertIn(" verdict=INCOMPLETE ", line)
+        self.assertIn(" diff=partial ", line)
+        self.assertEqual({"lines": 17, "read": 0, "unread": [[1, 17]], "mismatched": True}, reviewer["diff_read"])
+        self.assertIn(
+            "> **Diff not read in full:** `generic-review` read 0 of its 17 diff lines, not lines 1-17 (a Read "
+            "numbered its diff with another line count, so that read could not be counted).",
+            report,
+        )
+
+    def test_a_role_that_only_gives_dispositions_is_never_held_to_its_diff(self) -> None:
+        self.configure(self.repository_reviewer("review/specialists.json"))
+        ready = self.prepare()
+        for role in ready["roles"]:
+            self.write_role_result(role, findings=[self.finding()] if role["id"] == "python-review" else [])
+        rp.finalize(ready["run"])
+        git(self.checkout, "commit", "--allow-empty", "-m", "unchanged")
+        self.github.pulls[12] = rest_pull(12, git(self.checkout, "rev-parse", "HEAD"), self.base)
+        ready = self.prepare(SELECTOR, re_review=True, scope="incremental")
+        self.assertEqual([("python-review", ["app/service.py"], True)], self.planned(ready["run"]))
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)  # and it reads nothing of its diff
+        disposition = {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "Unchanged."}
+        self.write_role_result(role, dispositions=[disposition], claimed=False)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        code, out, err = self.run_main("finalize", "--run", str(run))
+        self.assertEqual(0, code, err)
+        self.assertIn(" diff=full ", out)
+        self.assertNotEqual("INCOMPLETE", archived_record(self.archive, 12)["review"]["verdict"])
+
+    def test_an_entrypoint_reviewer_is_held_to_the_pull_request_s_diff(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.assertEqual(str(run / "diff.patch"), self.state(role)["roles"][0]["diff_file"])
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 2, total=17)
+        result = {
+            "protocol_version": 1,
+            "repository": REPOSITORY,
+            "pull_number": 12,
+            "head_sha": self.head,
+            "summary": "Fine.",
+            "reviewer": "fixture-review",
+            "status": "complete",
+            "findings": [],
+            "prior_dispositions": [],
+            "usage": None,
+        }
+        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+        reason = (
+            "the reviewer has not read lines 3-16 of its DIFF_FILE's 16 lines; read them, in pages with Read's offset "
+            "and limit, before you conclude; rerun the role"
+        )
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual(1, code)
+        self.assertIn(reason, out)
+
+    def test_an_unguarded_review_records_that_its_diff_reads_were_not_counted(self) -> None:
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        line, reviewer, report = self.recorded(run)
+        self.assertIn(" verdict=APPROVED ", line)
+        self.assertIn(" diff=unknown ", line)
+        self.assertIsNone(reviewer["diff_read"])
+        self.assertIn(
+            "> **Diff read not counted:** no reviewer guard counted what reviewer `generic-review` read of its diff, "
+            "so whether it read all of it is not known.",
+            report,
+        )
 
 
 # Literal: the reason check and finalize give for a role its reviewer manifest holds to a source read (reads_source)
@@ -4181,6 +4465,7 @@ class SourceReadHoldTests(PipelineFixture):
         for path in (role["prompt_file"], *(str(source / path) for path in paths)):
             event = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": str(self.root), "agent_id": agent}
             self.assertIsNone(guard.decide(event), path)
+        read_whole_diff(role, agent)
 
     def search(self, role: dict[str, Any], agent: str, path: str = "") -> None:
         """A guarded reviewer of `role` that searches the snapshot, or with `path` the one snapshot file there."""
@@ -4471,7 +4756,7 @@ class SourceReadHoldTests(PipelineFixture):
         reviewers = {item["id"]: item for item in record["review"]["reviewers"]}
         self.assertEqual((2, 0), (record["review"]["version"], reviewers[role["id"]]["files_read"]))
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        report = Path(recorded.split(" ", 7)[7]).read_text(encoding="utf-8")
+        report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
         self.assertIn(f"> **No source read:** reviewer `{role['id']}` read no file of the source", report)
 
     def test_an_incremental_pass_holds_a_role_that_reviews_a_file_no_reviewer_has_seen(self) -> None:
@@ -6545,7 +6830,7 @@ class ReviewerSourceTests(PipelineFixture):
         self.assertEqual({"unavailable_sources": [], "uncovered_files": ["CLAUDE.md"]}, record["review"]["coverage"])
         self.assertEqual([True], [role["dispositions_only"] for role in record["review"]["reviewers"]])
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        report = Path(recorded.split(" ", 7)[7]).read_text(encoding="utf-8")
+        report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
         self.assertIn("> **Not reviewed:**", report)
         self.assertIn("`CLAUDE.md`", report)
 
@@ -6705,7 +6990,7 @@ class ReviewerSourceTests(PipelineFixture):
         record = archived_record(self.archive, 12)
         self.assertEqual({"unavailable_sources": [], "uncovered_files": ["CLAUDE.md"]}, record["review"]["coverage"])
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        report = Path(recorded.split(" ", 7)[7]).read_text(encoding="utf-8")
+        report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
         self.assertIn(
             "> **Not reviewed:** no specialist covers these changed files, and the reviewer manifest sets "
             "`uncovered` to `ignore`, so no reviewer saw them: `CLAUDE.md`.",
@@ -6764,7 +7049,7 @@ class ReviewerSourceTests(PipelineFixture):
         # A record carries coverage only for a gap, so a fully reviewed change has none.
         self.assertNotIn("coverage", archived_record(self.archive, 12)["review"])
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        self.assertNotIn("Not reviewed", Path(recorded.split(" ", 7)[7]).read_text(encoding="utf-8"))
+        self.assertNotIn("Not reviewed", Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8"))
 
     def test_an_incremental_re_review_lists_a_never_reviewed_file_until_a_sharing_specialist_reviews_it(self) -> None:
         self.sharing_manifest(sharer_when="window", uncovered="ignore")
@@ -6781,7 +7066,7 @@ class ReviewerSourceTests(PipelineFixture):
             code, out, err = self.run_main("finalize", "--run", run)
             self.assertEqual(0, code, err)
             recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-            report = Path(recorded.split(" ", 7)[7]).read_text(encoding="utf-8")
+            report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
             return planned, archived_record(self.archive, 12)["review"].get("coverage"), report
 
         not_reviewed = (

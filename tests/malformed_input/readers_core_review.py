@@ -466,11 +466,50 @@ def _guard_event(path: Path) -> object:
 
 # A prepared run's roles, which _roles reads, and its restricted paths, which _restricted reads, each read apart.
 GUARD_ROLES = {
-    "schema_version": 2,
-    "roles": [{"id": "example", "prompt_file": "/run/prompt.md", "result_file": "/run/result.json"}],
+    "schema_version": 3,
+    "roles": [
+        {
+            "id": "example",
+            "prompt_file": "/run/prompt.md",
+            "result_file": "/run/result.json",
+            "diff_file": "/run/work/example.diff",
+        }
+    ],
     "attempts": {"example": 0},
 }
 GUARD_RESTRICTED = {"restricted": {"work/issues.json": ["example"]}}
+# A PostToolUse event for a Read of the claimed role's diff, as Claude Code gives it, which the count reads. The diff
+# lies under the temporary directory, where the guard takes every path it reads to lie, though nothing writes it.
+GUARD_RUN = Path(tempfile.gettempdir()) / "code-review-run-example"
+GUARD_DIFF = str(GUARD_RUN / "work" / "example.diff")
+GUARD_DIFF_READ = {
+    "tool_name": "Read",
+    "agent_id": "a71dab35ebc1b97eb",
+    "cwd": str(GUARD_RUN),
+    "tool_input": {"file_path": GUARD_DIFF},
+    "tool_response": {
+        "type": "text",
+        "file": {"filePath": GUARD_DIFF, "content": "+x\n", "numLines": 1, "startLine": 1, "totalLines": 2},
+    },
+}
+
+
+def _guard_post(path: Path) -> object:
+    """The PostToolUse count on the event as its hook gives it on stdin, for an agent claimed for a role whose diff is
+    GUARD_DIFF. It refuses by counting nothing, since it never decides a call, so an event it counts nothing of is
+    Refused."""
+    counted: list[object] = []
+    claim = (GUARD_RUN, {"id": "example", "diff_file": GUARD_DIFF})
+    with (
+        mock.patch.object(review_guard, "_load_claim", return_value=claim),
+        mock.patch.object(review_guard, "_append_entry", lambda _claim, entry: counted.append(entry)),
+    ):
+        review_guard.post(text_of(path))
+    if not counted:
+        raise Refused("the PostToolUse count counted nothing")
+    return counted
+
+
 # What a reviewer's own frontmatter leaves unsaid, the inspection takes as the widest a runtime would give it.
 NO_FRONTMATTER = "a document whose first line is not the opening rule has no frontmatter"
 REVIEWER_FRONTMATTER = {
@@ -838,6 +877,19 @@ READERS = [
             ("wrong_type:tool_input", "wrong_type:tool_input.todos"),
             "a tool the guard does not guard is let through before its input is read",
         ),
+    ),
+    Reader(
+        "review_guard.post",
+        "json",
+        _json(GUARD_DIFF_READ),
+        _guard_post,
+        (Refused,),
+        accepts={
+            "wrong_type:cwd": "a cwd that is not a string is taken as the hook's own working directory, as the "
+            "guard takes it, which the absolute paths of the Read never use",
+            "wrong_type:tool_response.file.content": "it counts the lines by the response's numbers and never reads "
+            "the text the Read returned",
+        },
     ),
     Reader(
         "review_guard._roles",

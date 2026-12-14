@@ -1,4 +1,5 @@
-"""PreToolUse hook for the code-review-reviewer subagent: keep a reviewer inside its own role of its review run.
+"""PreToolUse and PostToolUse hooks for the code-review-reviewer subagent: keep a reviewer inside its own role of its
+review run, and count what it read of its diff.
 
 A reviewer's prompt told it never to read the local checkout, and reviewers did anyway: they searched the live
 working copy and the whole workspace, which may hold another branch's code. This hook enforces the boundary the
@@ -72,6 +73,18 @@ its reviewer. So only a claim makes a log, and a read appends only to the log of
 there for good: no step moves or removes a log but the one that removes the run, so an attempt's log never stands for
 another attempt's claim.
 
+The PostToolUse hook, run as `review_guard.py post`, counts what a reviewer read of its own diff, the role's
+DIFF_FILE, which its `run.json` entry names as `diff_file`: after each Read of that file, it appends one diff entry,
+`{"diff": [first, last, total]}`, the lines Claude Code's own tool response says the Read returned, from its
+`startLine` and `numLines`, and the file's line count as Read numbers it, its `totalLines`. So a Read the tool
+rejected, which fires no PostToolUse, counts nothing, and one Claude Code cut to its first page, as it cuts a whole
+read past its token cap, counts only that page; no reviewer's text counts for anything. It never decides anything: it
+prints nothing and exits 0 whatever happens, since the Read has already run, and an event it cannot read, a claim it
+cannot load, or a log it cannot write leaves the read uncounted, which `check` and `finalize` take as a line not read.
+It reads only the claim, through `_load_claim`, and never makes one or prunes any. A Grep of the diff, and any read
+of OTHER_CHANGES_FILE, which a reviewer reads only in the part it needs, count nothing. What it counts is what Claude
+Code returned to the reviewer, not what stayed in its context, which compaction may later clear.
+
 Other tools pass. Anything the hook cannot evaluate is denied, a call without an agent ID included: a reviewer
 reading the wrong code, or writing another role's result, produces a plausible but wrong review, which is worse
 than a failed one that check reports and retries.
@@ -83,9 +96,10 @@ agent's; both pass. A subagent's call that carries no agent type cannot be place
 the plugin's reviewer, whose type Claude Code namespaces as `<plugin>:code-review-reviewer`, is held as above.
 
 Exit status:
-  0  the hook answered: a deny decision printed as JSON, or nothing, which lets the call through
-  1  a last line FAILED <reason>, a hook that failed: the reviewer agent's hook declares onFailure: block, so
-     Claude Code blocks the call, as it does when the hook cannot start or times out
+  0  the hook answered: a deny decision printed as JSON, or nothing, which lets the call through; `post` always
+     exits 0 and prints nothing, counting the read or leaving it uncounted
+  1  a last line FAILED <reason>, a PreToolUse hook that failed: the reviewer agent's hook declares onFailure: block,
+     so Claude Code blocks the call, as it does when the hook cannot start or times out
 """
 
 from __future__ import annotations
@@ -125,8 +139,12 @@ from typed_fields import FieldError, FieldReader
 
 EXIT_CONTRACT_EXEMPT = (
     "Claude Code PreToolUse hook protocol: prints a JSON decision or nothing and exits 0, unless run_main reports a "
-    "failure, which exits 1 and which the hook's onFailure: block turns into a blocked call"
+    "failure, which exits 1 and which the hook's onFailure: block turns into a blocked call; its PostToolUse hook, "
+    "`post`, prints nothing and exits 0"
 )
+# The argument that runs the PostToolUse hook, which counts a reviewer's reads of its diff, in place of the PreToolUse
+# guard: the agent's PostToolUse command passes it, so that hook never reaches `decide`, a claim, or a prune.
+POST_ARGUMENT = "post"
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REFERENCES = SCRIPT_DIRECTORY.parent / "references"
 PIPELINE = SCRIPT_DIRECTORY / "review_pipeline.py"
@@ -136,7 +154,7 @@ RUN_FILE = "run.json"
 # `review-insights` synthesis run `report` stages. Each reader of a review run, the pipeline's steps, the guard, and the
 # source commands, refuses another version through `run_version_refusal`, and each reader of a synthesis run, the guard
 # and recording, through `synthesis_run_refusal`, each naming the remedy for the run's own kind.
-RUN_SCHEMA_VERSION = 2
+RUN_SCHEMA_VERSION = 3
 # Why a run an earlier release prepared, whose schema version is below this one's, is not read, ending with the remedy:
 # its reviewers' read logs and counts are in a form this release does not read, so its claims cannot be judged.
 EARLIER_RUN = "was prepared by an earlier release of the review pipeline; prepare the review again"
@@ -352,6 +370,24 @@ def _existing(path: str, flags: int) -> int:
     return os.open(path, flags & ~os.O_CREAT)
 
 
+def diff_entry(first: int, last: int, total: int) -> dict[str, list[int]]:
+    """The read log's entry for one Read of the role's diff: the first and last line it returned, and the diff's line
+    count as Read numbered it."""
+    return {"diff": [first, last, total]}
+
+
+def is_diff_entry(entry: object) -> bool:
+    """Whether a log entry is a diff entry as `diff_entry` writes it: three whole numbers, the first at least 1, the
+    last at least the first, and the count at least the last."""
+    if not isinstance(entry, dict) or set(entry) != {"diff"}:
+        return False
+    span = entry["diff"]
+    if not isinstance(span, list) or len(span) != 3 or any(type(value) is not int for value in span):
+        return False
+    first, last, total = span
+    return bool(1 <= first <= last <= total)
+
+
 def search_entry(tool: str) -> dict[str, str]:
     """The read log's entry for one search of the snapshot by `tool`, beside the path it holds for each file read."""
     return {"search": tool}
@@ -388,7 +424,7 @@ def _log_read(tool: str, path: Path, claim: Claim) -> None:
     _append_entry(claim, entry)
 
 
-def _append_entry(claim: Claim, entry: str | dict[str, str]) -> None:
+def _append_entry(claim: Claim, entry: str | dict[str, str] | dict[str, list[int]]) -> None:
     """Append one entry to the read log of the attempt `claim` was made at, which `_load_claim` found to be the role's
     current one. A log it cannot write, or an entry the JSON writer refuses, leaves the read uncounted."""
     run, role = claim[0], claim[1]
@@ -528,8 +564,8 @@ def _unread_run(run: Path, error: Exception) -> Denied:
 
 def _role(value: Any, path: str) -> dict[str, Any]:
     """One role of a run: its ID, prompt file, and result file, each a non-empty string, the self-check it declares,
-    when it declares one, and the paths it may read, a non-empty list of them, when the run withholds a pull-request
-    text from it."""
+    when it declares one, the paths it may read, a non-empty list of them, when the run withholds a pull-request text
+    from it, and its diff, the DIFF_FILE whose reads the PostToolUse hook counts, when it reviews one."""
     role = READ.json_object(value, path)
     for field in ("id", "prompt_file", "result_file"):
         READ.string(role.get(field), f"{path}.{field}")
@@ -537,6 +573,8 @@ def _role(value: Any, path: str) -> dict[str, Any]:
         READ.string(role["self_check"], f"{path}.self_check")
     if "reads" in role:
         READ.array(role["reads"], f"{path}.reads", READ.string, nonempty=True)
+    if "diff_file" in role:
+        READ.string(role["diff_file"], f"{path}.diff_file")
     return role
 
 
@@ -1054,6 +1092,74 @@ def decide(event: dict[str, Any], plugin: str | None = PLUGIN) -> str | None:
     return None
 
 
+def count_diff_read(event: dict[str, Any], plugin: str | None = PLUGIN) -> None:
+    """Append a diff entry to the read log of the attempt the calling reviewer claimed, for a Read of its own role's
+    diff, from what Claude Code's tool response says the Read returned; do nothing for any other call. A call of
+    another agent, as the plugin's hook sees every session's, an unclaimed agent, and a claim that cannot be loaded
+    count nothing: the PostToolUse hook never decides anything, so a denial `_load_claim` or `_another_agents_call`
+    raises only leaves the read uncounted."""
+    try:
+        if event.get("tool_name") != "Read" or (plugin is not None and _another_agents_call(event, plugin)):
+            return
+        agent = event.get("agent_id")
+        if not isinstance(agent, str) or not AGENT_ID.fullmatch(agent):
+            return
+        claim = _load_claim(agent)
+        if claim is None:
+            return
+        span = _diff_span(event, claim)
+    except (Denied, OSError):
+        return
+    if span is not None:
+        _append_entry(claim, diff_entry(*span))
+
+
+def _diff_span(event: dict[str, Any], claim: Claim) -> tuple[int, int, int] | None:
+    """The first and last line a Read of the claimed role's diff returned, and the diff's line count as Read numbered
+    it, from the tool response; None for a Read of another file, a role with no diff, a response that is not the text
+    of that file, or one whose numbers are not whole numbers in order. A Read that returned no line counts none."""
+    diff = claim[1].get("diff_file")
+    tool_input, response = event.get("tool_input"), event.get("tool_response")
+    if not isinstance(diff, str) or not isinstance(tool_input, dict) or not isinstance(response, dict):
+        return None
+    cwd = Path(event["cwd"]) if isinstance(event.get("cwd"), str) and event["cwd"] else Path.cwd()
+    target = _path(diff, cwd)
+    file = response.get("file")
+    if response.get("type") != "text" or not isinstance(file, dict):
+        return None
+    if not all(_same(_path(named, cwd), target) for named in (tool_input.get("file_path"), file.get("filePath"))):
+        return None
+    first, count, total = (_whole(file.get(key)) for key in ("startLine", "numLines", "totalLines"))
+    if first is None or count is None or total is None or count < 1 or first < 1 or first + count - 1 > total:
+        return None
+    return first, first + count - 1, total
+
+
+def _whole(value: object) -> int | None:
+    """A tool response's number as a whole number, or None for anything else, a boolean included."""
+    return value if type(value) is int else None
+
+
+def post(stream: str) -> int:
+    """Count the Read the PostToolUse event on `stream` reports, if it is one of a reviewer's diff. It prints nothing
+    and returns 0 whatever happens: the Read has already run, and a read left uncounted is one `check` and `finalize`
+    take as not read."""
+    with contextlib.suppress(Exception):
+        event = json_reader.loads(stream)
+        if isinstance(event, dict):
+            count_diff_read(event)
+    return 0
+
+
+def post_hook() -> int:
+    """Answer the PostToolUse event on stdin, as `post` does; a stream that cannot be read counts nothing."""
+    try:
+        stream = sys.stdin.read()
+    except (OSError, ValueError):
+        return 0
+    return post(stream)
+
+
 def main(stream: str) -> int:
     try:
         try:
@@ -1085,5 +1191,12 @@ def hook() -> int:
     return main(stream)
 
 
+def entry() -> int:
+    """Run the PostToolUse count when the one argument is `post`, else answer the PreToolUse event."""
+    if sys.argv[1:] == [POST_ARGUMENT]:
+        return post_hook()
+    return hook()
+
+
 if __name__ == "__main__":
-    run_main(hook)
+    run_main(entry)
