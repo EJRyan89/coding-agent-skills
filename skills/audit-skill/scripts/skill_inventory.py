@@ -252,8 +252,8 @@ that no script the skill reaches prints, unless "such as" brings it in as an exa
 <code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches gives, when no
 exit of the scripts the skill reaches is unread, and EXIT_UNREAD <file> <line> <code> one when some exit of such a
 script is unread, which may give it. After the last of them comes one UNREAD_EXIT <script> <line> <expression> line for
-every such exit, sorted by script and line, the expression as written on one line. The skill reaches its own
-scripts, those its commands run and the scripts beside them, and each ejryan89-skill-core module one of those imports.
+every such exit, sorted by script and line, the expression as written on one line. The skill reaches its own scripts,
+those its commands run and the scripts beside them, and each ejryan89-skill-core script one of those imports or runs.
 UNEXPLAINED <script> <line> <word> is a line a script the Markdown runs starts with a word the
 Markdown never names, for a script in the skill's folder or outside every skills folder, such as a repository tool; a
 sibling skill's script is that skill's to explain. A skill with no script of its own that runs none prints none of
@@ -294,7 +294,7 @@ import re
 import sys
 import tempfile
 from collections import Counter, deque
-from collections.abc import Callable, Hashable, Iterable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import dropwhile, pairwise
@@ -361,7 +361,7 @@ from python_names import (
     qualified_name,
     type_parameter_names,
 )
-from skill_roots import skills_directory_holding
+from skill_roots import SKILL_CORE, skills_directory_holding
 from suite_names import is_suite_name
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, text_lines
 from tree_reader import TreeReader, TreeRefused
@@ -854,6 +854,9 @@ UNCAUGHT_CODE = 1
 # What the exit reader reads a reference to as an exit wherever the reference leaves its sight: an exit call, and
 # run_main, which exits with what the function it is given returns.
 EXIT_REFERENCES = exit_calls.EXIT_CALLS | {RUN_MAIN}
+# The calls that load a module or run a script by the name they are given, as importlib's import_module, Python's
+# `__import__`, and runpy's run_module and run_path do.
+DYNAMIC_LOADS = frozenset({"import_module", "__import__", "run_module", "run_path"})
 # The modules that hold an exit call, as exit_calls' EXIT_CALLS names them, any attribute of which a script may call
 # through the module as a value.
 EXIT_MODULES = frozenset(module for module, _, _ in (name.rpartition(".") for name in exit_calls.EXIT_CALLS) if module)
@@ -1007,6 +1010,7 @@ TREE_READ_ALLOWED = {
             "linked_files",
             "markdown_links",
             "module_path",
+            "named_scripts.by_name",
             "needs_evidence",
             "nested_flags",
             "outside_lines",
@@ -4468,7 +4472,7 @@ def python_constants(trees: dict[Path, ast.Module]) -> dict[Path, exit_constants
     return {path: exit_constants.read(tree, import_aliases(tree)) for path, tree in trees.items()}
 
 
-def module_path[T](path: Path, folders: list[Path], modules: dict[Path, T], dotted: str) -> Path | None:
+def module_path[T](path: Path, folders: list[Path], modules: Mapping[Path, T], dotted: str) -> Path | None:
     """The path of the module a script at `path` imports by its dotted name, as Python finds it from the script's
     own folder and then from `folders`, among `modules`, or None for one not among them."""
     relative = Path(*dotted.split("."))
@@ -4496,24 +4500,72 @@ def module_reads(
     return reads
 
 
-def reached(starts: list[Path], folders: list[Path], trees: dict[Path, ast.Module]) -> set[Path]:
-    """The scripts `starts` names and each Python module their imports reach, at any remove, among `trees`, as
-    module_path finds each dotted name an import names or binds, and each leading part of it, from the importing
-    script's folder and then from `folders`."""
+def reached(
+    starts: list[Path], folders: list[Path], trees: dict[Path, ast.Module], texts: Mapping[Path, str | None]
+) -> set[Path]:
+    """The scripts `starts` names and each script among `texts` they reach, at any remove: each Python module an
+    import reaches, as module_path finds each dotted name it names or binds, and each leading part of it, from the
+    importing script's folder and then from `folders`; and each script a script runs or loads by a name it writes, as
+    `named_scripts` reads it, or every script of `folders` where it runs or loads one by a name no literal gives."""
     found = set(starts)
     pending = list(starts)
     while pending:
         path = pending.pop()
-        if path not in trees:
-            continue
-        for statement in module_imports(trees[path]):
-            for dotted in {statement.module, *(target for _, target in statement.bindings)}:
-                parts = dotted.split(".")
-                for index in range(1, len(parts) + 1):
-                    module = module_path(path, folders, trees, ".".join(parts[:index]))
-                    if module is not None and module not in found:
-                        found.add(module)
-                        pending.append(module)
+        named = named_scripts(path, texts.get(path) or "", trees.get(path), folders, texts)
+        if path in trees:
+            for statement in module_imports(trees[path]):
+                for dotted in {statement.module, *(target for _, target in statement.bindings)}:
+                    parts = dotted.split(".")
+                    for index in range(1, len(parts) + 1):
+                        module = module_path(path, folders, trees, ".".join(parts[:index]))
+                        named |= set() if module is None else {module}
+        for script in named - found:
+            found.add(script)
+            pending.append(script)
+    return found
+
+
+def named_scripts(
+    path: Path, text: str, tree: ast.Module | None, folders: list[Path], scripts: Mapping[Path, object]
+) -> set[Path]:
+    """The scripts among `scripts` a script at `path` runs or loads by a name it writes, found by their file name in
+    the script's own folder and then in `folders`: for a Python script, each string but a docstring whose path ends
+    in a script's file name, as a subprocess's argument list or runpy's run_path names it, and each module a string
+    given to importlib's import_module, `__import__`, or runpy's run_module names, as module_path finds it; for any
+    other script, each script path a line outside its comments names, as a Bash or PowerShell command runs it. A
+    Python script that loads or runs one by anything but a string, and a line of any other that names the
+    ejryan89-skill-core folder but no script there, may reach any script of `folders`, so it reaches them all.
+    Stated limit: a script a Python script starts through a path no string names, as `CORE / name` given to a
+    subprocess, is not reached."""
+
+    def by_name(name: str) -> set[Path]:
+        return {
+            opened_path(folder / name) for folder in (path.parent, *folders) if opened_path(folder / name) in scripts
+        }
+
+    every = {script for script in scripts if any(within(script, folder, strict=True) for folder in folders)}
+    found: set[Path] = set()
+    if tree is None:
+        for line in text_lines(text):
+            if line.lstrip().startswith("#"):
+                continue  # a comment runs nothing
+            names = [re.split(r"[\\/]", match.group(0).strip("\"'"))[-1] for match in SCRIPT_FILE.finditer(line)]
+            named = {script for name in names for script in by_name(name)}
+            if not named and SKILL_CORE in line:
+                return every | found  # a core script by a name the line builds may be any of them
+            found |= named
+        return found
+    docstrings = docstring_ids(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and last_name(node.func) in DYNAMIC_LOADS:
+            given = node.args[0] if node.args else None
+            if not (isinstance(given, ast.Constant) and isinstance(given.value, str)):
+                return every  # a module or a script by a name no string gives may be any of them
+            module = None if last_name(node.func) == "run_path" else module_path(path, folders, scripts, given.value)
+            found |= set() if module is None else {module}
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            for match in SCRIPT_FILE.finditer(node.value):
+                found |= by_name(re.split(r"[\\/]", match.group(0))[-1])
     return found
 
 
@@ -4680,8 +4732,8 @@ def shown_path(folder: Path, path: Path) -> str:
 
 
 def stated_lines(folder: Path, path: Path, lines: list[str], printed: set[str], prefixes: set[str]) -> list[str]:
-    """Each status word a code span names on a prose line about output that no script prints, outside an example
-    introduced by "such as", and outside the words a printed prefix such as CONFIG_ may complete."""
+    """Each status word a code span names on a prose line about output that no script the skill reaches prints,
+    outside an example introduced by "such as", and outside the words a printed prefix such as CONFIG_ may complete."""
     output: list[str] = []
     languages, _ = parse_fences(lines)
     for index in range(body_start(lines), len(lines)):
@@ -4727,17 +4779,17 @@ def status_lines(folder: Path) -> list[str]:
     """Compare the status lines and exit codes a skill's Markdown names with what its scripts print and exit with.
 
     The scripts read are the skill's own, every script its commands run and the scripts beside it, and
-    ejryan89-skill-core's. The skill reaches each of them but an ejryan89-skill-core module none it reaches imports, as
-    `reached` reads imports. UNPRINTED is a status word a code span names on a prose line about output that none of
-    the scripts the skill reaches prints; EXIT_MISMATCH an exit code the prose states that no exit the inventory reads
-    in them gives, when no
-    exit of the scripts the skill reaches is unread; EXIT_UNREAD one that no such exit gives when some exit of a script
-    the skill reaches is unread, so the code may be that one, and, once after the last EXIT_UNREAD line, an
-    UNREAD_EXIT <script> <line> <expression> line for every such exit, sorted by script and line, by the script, its
-    line, and the expression as written on one line, which are what to read by hand; UNEXPLAINED a line that a script
-    the skill runs, its own or a repository tool, starts with a status word the Markdown never names; SCRIPT_MISSING
-    a command naming a script that does not exist. A skill with no script of its own that runs none has nothing else
-    to compare.
+    ejryan89-skill-core's. The skill reaches each of them but an ejryan89-skill-core script none it reaches imports or
+    runs, as `reached` reads them. Stated limit: a core script a Python script starts through a path no literal names is
+    not reached, so its words and codes do not settle a stated line. UNPRINTED is a status word a code span names on a
+    prose line about output that none of the scripts the skill reaches prints; EXIT_MISMATCH an exit code the prose
+    states that no exit the inventory reads in them gives, when no exit of the scripts the skill reaches is unread;
+    EXIT_UNREAD one that no such exit gives when some exit of a script the skill reaches is unread, so the code may be
+    that one, and, once after the last EXIT_UNREAD line, an UNREAD_EXIT <script> <line> <expression> line for every such
+    exit, sorted by script and line, by the script, its line, and the expression as written on one line, which are what
+    to read by hand; UNEXPLAINED a line that a script the skill runs, its own or a repository tool, starts with a status
+    word the Markdown never names; SCRIPT_MISSING a command naming a script that does not exist. A skill with no script
+    of its own that runs none has nothing else to compare.
     """
     markdown = skill_markdown(folder)
     root = repository_root(folder)
@@ -4767,7 +4819,7 @@ def status_lines(folder: Path) -> list[str]:
     texts = {path: script_text(folder, path) for path in dict.fromkeys(reading)}
     trees = python_trees(texts)
     modules = python_constants(trees)
-    reach = reached(starts, cores, trees)
+    reach = reached(starts, cores, trees, texts)
     unread: list[tuple[str, int, str]] = []
     for path, text in texts.items():
         found = script_facts(

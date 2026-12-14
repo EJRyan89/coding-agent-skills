@@ -8765,7 +8765,7 @@ def test_the_scripts_a_script_reaches_are_each_leading_part_of_a_dotted_import_a
         path.write_text(text, encoding="utf-8")
         trees[skill_inventory.opened_path(path)] = ast.parse(text)
     start = skill_inventory.opened_path(tmp_path / "main.py")
-    reached = skill_inventory.reached([start], [], trees)
+    reached = skill_inventory.reached([start], [], trees, {})
     assert sorted(path.relative_to(start.parent).as_posix() for path in reached) == sorted(files)
 
 
@@ -8833,3 +8833,60 @@ def test_the_modules_whose_value_the_exit_reader_reads_as_an_exit_are_those_exit
     # is derived from exit_calls' EXIT_CALLS, so an exit call of another module is read the same way once named there.
     assert {"builtins", "os", "sys"} == skill_inventory.EXIT_MODULES
     assert {name.rpartition(".")[0] for name in exit_calls.EXIT_CALLS} - {""} == skill_inventory.EXIT_MODULES
+
+
+CORE_PATH = '"$(dirname -- "$0")/../../ejryan89-skill-core/scripts'
+
+
+@pytest.mark.parametrize(
+    ("name", "script", "settled"),
+    [
+        pytest.param("tool.sh", f'python3 {CORE_PATH}/stop.py"\nexit 4\n', True, id="a Bash command runs it"),
+        pytest.param("tool.sh", f'python3 {CORE_PATH}/other.py"\nexit 4\n', False, id="a Bash command runs another"),
+        pytest.param("tool.sh", f'# python3 {CORE_PATH}/stop.py"\nexit 4\n', False, id="a Bash comment names it"),
+        pytest.param("tool.sh", f'python3 {CORE_PATH}/$1"\nexit 4\n', True, id="a Bash command builds a core name"),
+        pytest.param(
+            "tool.ps1",
+            '& python3 "$PSScriptRoot/../../ejryan89-skill-core/scripts/stop.py"\nexit 4\n',
+            True,
+            id="a PowerShell command runs it",
+        ),
+        pytest.param(
+            "tool.py",
+            'import subprocess\nimport sys\n\nsubprocess.run([sys.executable, "core/stop.py"])\nsys.exit(4)\n',
+            True,
+            id="a subprocess's argument list names it",
+        ),
+        pytest.param("tool.py", '"""Runs stop.py."""\nimport sys\n\nsys.exit(4)\n', False, id="a docstring names it"),
+        pytest.param(
+            "tool.py",
+            'import importlib\nimport sys\n\nimportlib.import_module("stop")\nsys.exit(4)\n',
+            True,
+            id="import_module names it",
+        ),
+        pytest.param(
+            "tool.py",
+            "import importlib\nimport sys\n\nimportlib.import_module(sys.argv[1])\nsys.exit(4)\n",
+            True,
+            id="import_module is given a name no string spells",
+        ),
+    ],
+)
+def test_a_core_script_a_skill_s_script_runs_or_loads_by_name_is_reached(
+    tmp_path: Path, name: str, script: str, settled: bool
+) -> None:
+    # Only Python imports reached a core script, so one a Bash or PowerShell command, a subprocess, or import_module
+    # names was unreached and its exit hid nothing; a name only a comment or a docstring gives runs nothing, and a
+    # load or a core path by a name no literal gives may be any core script, so each of them is reached.
+    folder = tmp_path / "skills" / "alpha"
+    files = {
+        folder / "SKILL.md": "---\nname: alpha\n---\nIt exits 3 when the plan is stale.\n",
+        folder / "scripts" / name: script,
+        tmp_path / "skills" / "ejryan89-skill-core" / "scripts" / "stop.py": "import sys\n\nsys.exit(3)\n",
+        tmp_path / "skills" / "ejryan89-skill-core" / "scripts" / "other.py": "import sys\n\nsys.exit(0)\n",
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    lines = [line.split(" ")[0] for line in skill_inventory.status_lines(folder) if line.startswith("EXIT_")]
+    assert lines == ([] if settled else ["EXIT_MISMATCH"])
