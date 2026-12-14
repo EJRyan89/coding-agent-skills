@@ -225,6 +225,15 @@
         "passage": "project_doc_max_bytes sets the maximum number of bytes Codex reads from its AGENTS.md instruction files."
       },
       {
+        "decision": "A root AGENTS.override.md beside the project CLAUDE.md, at the root or at .claude/CLAUDE.md, masks it, an ERROR where the generator scheme governs the repository; outside the scheme, by the maintainer's decision, it is a WARNING where a root AGENTS.md redirects to CLAUDE.md, which shows its author meant Codex to follow it, and otherwise an INFO, since nothing there declares that Codex should read CLAUDE.md: check 7 of references/audit-policy.md."
+      },
+      {
+        "decision": "Outside the generator scheme, a root CLAUDE.md where no file shows Codex is an INFO saying Codex loads none of its instructions, by the maintainer's decision, which names the root file, the one a Codex setting can load, so a .claude/CLAUDE.md alone draws no note: a fact about what Codex loads, which changes no result, and which the Codex root selection reports where a file shows Codex: check 7 of references/audit-policy.md."
+      },
+      {
+        "decision": "A runtime or surface with no instruction source it reads, a root AGENTS.md redirecting to a CLAUDE.md that is not there among them, is an ERROR where the generator scheme governs the repository and declares what it serves, and elsewhere a WARNING, by the maintainer's decision, since an agent with no instruction file still works, so the gap breaks nothing: check 7 of references/audit-policy.md."
+      },
+      {
         "decision": "A root instruction file over project_doc_max_bytes is a WARNING rather than an ERROR, because a user's own Codex configuration may set another cap, which a static audit cannot read: check 7 of references/audit-policy.md."
       },
       {
@@ -313,7 +322,7 @@
         "decision": "The manifest is editable, so the scope it declares is compared with the literal targets of a recognized generator, read without running it: check 3 of references/audit-policy.md."
       },
       {
-        "decision": "Without a manifest or a generator, the scope is the runtimes and surfaces the repository's own files show it serves, a CLAUDE.md, or a root AGENTS.md with no CLAUDE.local.md, for Claude Code, a root AGENTS.md, .codex, or .agents/skills for Codex, and a .github folder for Copilot's CLI, app, and code review, which read those files with no setting of the repository's own: check 3 of references/audit-policy.md."
+        "decision": "Without a manifest or a generator, and in every repository the generator scheme does not govern, the scope is the runtimes and surfaces the repository's own files show it serves: a CLAUDE.md, or a root AGENTS.md with no CLAUDE.local.md, for Claude Code; a root AGENTS.md, .codex, or .agents/skills for Codex; and, where the scheme governs, a .github folder for Copilot's CLI, app, and code review, which read those files with no setting of the repository's own. Outside the scheme, by the maintainer's decision, a .github folder alone, which most repositories hold for their workflows, shows no Copilot surface: Copilot's CLI and app need a file of Copilot's own, and code review on GitHub.com is outside the audit's compatibility window. By the same decision, an AGENTS.md or a CLAUDE.md alone, which Copilot's CLI and app read too, does not start their checks there, since on that one file they would mostly repeat Codex's findings: check 3 of references/audit-policy.md."
       },
       {
         "page": "https://code.claude.com/docs/en/memory",

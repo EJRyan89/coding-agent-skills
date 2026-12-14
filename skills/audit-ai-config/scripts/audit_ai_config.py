@@ -27,7 +27,8 @@ The Markdown and relay reports state the result on one line, before the SUMMARY 
 
     RESULT COMPLIANT      compliant within statically verifiable scope
     RESULT ERRORS         one or more ERROR-level findings
-    RESULT INCONCLUSIVE   ambiguous, unconfigured, or alternative authority
+    RESULT INCONCLUSIVE   no ERROR, but nothing to audit, no runtime the files show outside the generator scheme,
+                          or an alternative canonical source whose generated files the audit cannot check
 
 Exit status:
   0  RESULT COMPLIANT
@@ -228,11 +229,22 @@ class AuditResult:
 
     @property
     def result(self) -> str:
-        """COMPLIANT, ERRORS, or INCONCLUSIVE; the report prints it as a RESULT line."""
-        if self.authority in ("ambiguous", "unconfigured", "alternative"):
-            return "INCONCLUSIVE"
+        """COMPLIANT, ERRORS, or INCONCLUSIVE; the report prints it as a RESULT line.
+
+        Any ERROR is ERRORS, since the checks that found it ran. Without one the run is INCONCLUSIVE when the
+        inventory found nothing to check (scope not-applicable), when outside the generator scheme no file shows a
+        runtime or surface (no-declared-scope), so no instruction-layering check ran for any runtime or surface, though
+        the checks of the files the repository holds, such as its Claude Code settings or MCP configuration, did, or
+        when a manifest names another canonical source, whose generated files the audit cannot check; else COMPLIANT.
+        """
         if any(f.severity == "ERROR" for f in self.findings):
             return "ERRORS"
+        if (
+            self.scope_status == "not-applicable"
+            or self.authority == "alternative"
+            or (self.authority != "conforming" and self.scope_status == "no-declared-scope")
+        ):
+            return "INCONCLUSIVE"
         return "COMPLIANT"
 
     @property
@@ -1411,8 +1423,9 @@ def skill_walk(root: Path, directory: Path) -> Listing:
     return walk
 
 
-def check_copilot_configuration(root: Path, manifest: dict[str, Any]) -> list[Finding]:
-    """Statically validate Copilot-discovered repository skills and agents."""
+def check_copilot_configuration(root: Path, manifest: dict[str, Any], *, scheme: bool = True) -> list[Finding]:
+    """Statically validate Copilot-discovered repository skills and agents; with `scheme`, where the generator scheme is
+    the authority, also that each marker-bearing projection is the manifest's."""
     findings: list[Finding] = []
     manifest_paths = {
         artifact["path"]
@@ -1439,7 +1452,7 @@ def check_copilot_configuration(root: Path, manifest: dict[str, Any]) -> list[Fi
         for path in sorted(walk.paths):
             findings.extend(_validate_skill(path, root))
             if skill_dir == ".github/skills":
-                findings.extend(_provenance(root, path, "skill", manifest_paths))
+                findings.extend(_provenance(root, path, "skill", manifest_paths) if scheme else [])
             else:
                 findings.extend(_agent_skill_rules(path, root, skill_dir))
     for agent_dir in (".github/agents", ".claude/agents"):
@@ -1460,7 +1473,7 @@ def check_copilot_configuration(root: Path, manifest: dict[str, Any]) -> list[Fi
                 findings.extend(_validate_claude_agent(path, root, directory))
             else:
                 findings.extend(_validate_agent(path, root, directory))
-            findings.extend(_provenance(root, path, "agent", manifest_paths))
+            findings.extend(_provenance(root, path, "agent", manifest_paths) if scheme else [])
     return findings
 
 
@@ -1707,15 +1720,38 @@ def derive_generator_scope(root: Path) -> tuple[dict[str, list[str]] | None, str
     return None, "manifest-declared-only"
 
 
-def derive_file_scope(root: Path) -> dict[str, list[str]]:
+# The files and folders under .github that show a repository configures Copilot, for a repository outside the
+# generator scheme, where a .github folder alone, which most repositories hold for their workflows, shows nothing: its
+# instructions, its path-specific instructions, its custom agents and skills, its MCP configuration, and the cloud
+# agent's setup steps.
+COPILOT_SETUP_STEPS = ".github/workflows/copilot-setup-steps.yml"
+COPILOT_FILES = (".github/copilot-instructions.md", ".github/mcp.json", COPILOT_SETUP_STEPS)
+COPILOT_FOLDERS = (".github/agents", ".github/skills")
+
+
+def configures_copilot(root: Path) -> bool:
+    """Whether the repository configures Copilot by a file of its own: one of COPILOT_FILES, path-specific instructions,
+    or one of COPILOT_FOLDERS. The inventory reports each of these that cannot be examined."""
+    instructions = root / ".github/instructions"
+    return (
+        any(found_file(root, root / name) for name in COPILOT_FILES)
+        or any(found_folder(root, root / name) for name in COPILOT_FOLDERS)
+        or (found_folder(root, instructions) and bool(walk_files(root, instructions, _is_path_instructions).paths))
+    )
+
+
+def derive_file_scope(root: Path, *, scheme: bool = True) -> dict[str, list[str]]:
     """The runtimes and surfaces the repository's own files show it serves, for a repository without a manifest or a
-    recognized generator: check 3 of references/audit-policy.md.
+    recognized generator, or, without `scheme`, one outside the generator scheme: check 3 of
+    references/audit-policy.md.
 
     Claude Code by a CLAUDE.md where its memory page reads one, or by a root AGENTS.md, which the page has it read in
     place of a CLAUDE.md while no CLAUDE.local.md is present; Codex by a root AGENTS.md or AGENTS.override.md, a .codex
     folder, or skills under .agents/skills; and Copilot CLI and app and code review by a .github folder, since a
     repository hosted on GitHub has its CLAUDE.md and AGENTS.md read by them without any setting of its own. The cloud
-    agent needs its setup workflow.
+    agent needs its setup workflow. Outside the scheme a .github folder alone shows no Copilot surface: Copilot CLI and
+    app need a file of Copilot's own (`configures_copilot`), and code review, on GitHub.com, is outside the audit's
+    compatibility window there, by the maintainer's decision.
     JetBrains and VS Code read instructions only through settings and Copilot's own files, which no file shows, so only
     a manifest targets them.
     """
@@ -1732,9 +1768,9 @@ def derive_file_scope(root: Path) -> dict[str, list[str]]:
     ):
         runtimes.append("codex")
     surfaces: list[str] = []
-    if found_folder(root, root / ".github"):
-        surfaces.extend(("copilot_cli", "code_review"))
-        if found_file(root, root / ".github/workflows/copilot-setup-steps.yml"):
+    if found_folder(root, root / ".github") if scheme else configures_copilot(root):
+        surfaces.extend(("copilot_cli", "code_review") if scheme else ("copilot_cli",))
+        if found_file(root, root / COPILOT_SETUP_STEPS):
             surfaces.append("cloud_agent")
     return {"runtimes": runtimes, "surfaces": surfaces} if runtimes or surfaces else {}
 
@@ -1761,6 +1797,28 @@ def _file_scope_finding(scope: dict[str, list[str]]) -> tuple[str, Finding]:
     )
 
 
+def file_scope(root: Path, *, scheme: bool = True) -> tuple[str, list[Finding]]:
+    """The scope status the runtimes and surfaces the repository's files show give it, with the findings naming them:
+    a repository without the generator scheme's manifest or generator, or one outside the scheme, whose declarations
+    are no authority over it, which `scheme` false names. When the files show none, the finding says what was
+    skipped."""
+    scope = derive_file_scope(root, scheme=scheme)
+    status, finding = _file_scope_finding(scope)
+    findings = [finding]
+    if "claude" in scope.get("runtimes", ()) and not _has_claude_md(root):
+        findings.append(
+            Finding(
+                "INFO",
+                "scope",
+                CLAUDE_AGENTS_MD,
+                message=f"Claude Code reads {CLAUDE_AGENTS_MD} as the project's instructions, since no CLAUDE.md "
+                f"is present, from {CLAUDE_AGENTS_MD_SINCE} on and while no CLAUDE.local.md is; an earlier Claude "
+                "Code reads no project instructions here",
+            )
+        )
+    return status, findings
+
+
 def _manifest_is_there(root: Path) -> bool:
     """Whether a manifest is at its path: one that cannot be examined, or a folder in its place, is there, as
     _manifest_signal reports it malformed, never missing."""
@@ -1775,22 +1833,9 @@ def check_scope_and_roles(root: Path, manifest: dict[str, Any]) -> tuple[str, li
     derived, status = derive_generator_scope(root)
     manifest_exists = _manifest_is_there(root)
     if derived is None and not manifest_exists:
-        # With no manifest there is no editable scope that could narrow checks: the repository's files show the
-        # runtimes and surfaces it serves, or, when they show none, say what was skipped.
-        scope = derive_file_scope(root)
-        status, finding = _file_scope_finding(scope)
-        findings.append(finding)
-        if "claude" in scope.get("runtimes", ()) and not _has_claude_md(root):
-            findings.append(
-                Finding(
-                    "INFO",
-                    "scope",
-                    CLAUDE_AGENTS_MD,
-                    message=f"Claude Code reads {CLAUDE_AGENTS_MD} as the project's instructions, since no CLAUDE.md "
-                    f"is present, from {CLAUDE_AGENTS_MD_SINCE} on and while no CLAUDE.local.md is; an earlier Claude "
-                    "Code reads no project instructions here",
-                )
-            )
+        # With no manifest there is no editable scope that could narrow checks: the repository's files show it.
+        status, file_findings = file_scope(root)
+        findings.extend(file_findings)
     elif derived is None:
         findings.append(
             Finding(
@@ -2747,6 +2792,12 @@ class InstructionSources:
     path_instructions: bool
     claude_rules: bool
 
+    @property
+    def project_claude_md(self) -> bool:
+        """Whether the repository holds the project CLAUDE.md, at its root or at .claude/CLAUDE.md, the two places
+        Claude Code's memory page reads it from, and so a CLAUDE.md for a redirect or a root file to stand beside."""
+        return self.claude_md or self.dot_claude_md
+
 
 def _instruction_sources(root: Path) -> InstructionSources:
     agents_md = found_file(root, root / "AGENTS.md")
@@ -2841,14 +2892,24 @@ def _codex_choice(root: Path, directory: Path, fallbacks: list[str]) -> tuple[st
     return None
 
 
+def no_source_severity(scheme: bool) -> str:
+    """The severity of the layering finding that a runtime or surface in scope has no instruction source it can read:
+    an ERROR where the generator scheme governs the repository and declares what it serves; elsewhere a WARNING, by the
+    maintainer's decision, since an agent with no instruction file still works, so the gap breaks nothing."""
+    return "ERROR" if scheme else "WARNING"
+
+
 def _codex_layering_finding(severity: str, message: str, path: str | None = None) -> list[Finding]:
     return [Finding(severity=severity, check="layering", path=path, message=message)]
 
 
-def _layering_codex(root: Path, sources: InstructionSources) -> list[Finding]:
-    """The root file Codex loads, whether CLAUDE.md reaches it through that file, and whether Codex reads it whole."""
+def _layering_codex(
+    root: Path, sources: InstructionSources, no_source: str = "ERROR", *, scheme: bool = True
+) -> list[Finding]:
+    """The root file Codex loads, whether CLAUDE.md reaches it through that file, and whether Codex reads it whole;
+    with none, a finding of severity `no_source`."""
     choice = _codex_choice(root, root, _codex_fallback_filenames(root))
-    findings = _codex_root_selection(sources, choice)
+    findings = _codex_root_selection(sources, choice, no_source, scheme=scheme)
     if choice is not None and choice[1]:
         findings.extend(_codex_size(root, choice[0]))
     return findings
@@ -2881,8 +2942,30 @@ def _codex_size(root: Path, name: str) -> list[Finding]:
     )
 
 
-def _codex_root_selection(sources: InstructionSources, choice: tuple[str, bool] | None) -> list[Finding]:
-    """The root file Codex chooses, and whether CLAUDE.md reaches it through that file."""
+def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -> list[Finding]:
+    """A root AGENTS.md that only redirects to CLAUDE.md: the adapter, or, with no project CLAUDE.md, a redirect to
+    nothing, which leaves the agent no instructions but the redirect, so a finding of severity `no_source`."""
+    if sources.project_claude_md:
+        return [Finding("INFO", "layering", message=f"{agent}: AGENTS.md adapter redirects to CLAUDE.md")]
+    return [
+        Finding(
+            no_source,
+            "layering",
+            "AGENTS.md",
+            message=f"{agent}: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all {agent} loads",
+        )
+    ]
+
+
+def _codex_root_selection(
+    sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str, *, scheme: bool
+) -> list[Finding]:
+    """The root file Codex chooses, and whether CLAUDE.md reaches it through that file.
+
+    A root AGENTS.override.md beside the project CLAUDE.md masks it, an ERROR where the generator scheme governs the
+    repository. Outside the scheme, by the maintainer's decision, it is a WARNING where a root AGENTS.md redirects to
+    CLAUDE.md, which shows its author meant Codex to follow it, and otherwise an INFO, since nothing there declares
+    that Codex should read CLAUDE.md."""
     if choice is None:
         if sources.claude_md:
             return _codex_layering_finding(
@@ -2891,21 +2974,54 @@ def _codex_root_selection(sources: InstructionSources, choice: tuple[str, bool] 
                 " — Codex loads CLAUDE.md only when a user's own configuration names it",
             )
         return _codex_layering_finding(
-            "ERROR", "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"
+            no_source, "Codex: no AGENTS.override.md, AGENTS.md, or CLAUDE.md — no instructions available"
         )
     name, holds_text = choice
-    if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects:
+    if name == "AGENTS.override.md" and sources.agents_md and sources.agents_redirects and sources.project_claude_md:
+        if not scheme:
+            return _codex_layering_finding(
+                "WARNING",
+                "AGENTS.override.md masks the AGENTS.md redirect to CLAUDE.md — Codex will not load CLAUDE.md through"
+                " the redirect",
+                name,
+            )
         return _codex_layering_finding(
             "ERROR",
             "AGENTS.override.md masks the generated AGENTS.md adapter"
             " — Codex will not load CLAUDE.md through the adapter",
             name,
         )
-    if not holds_text:
+    if (
+        scheme
+        and name == "AGENTS.override.md"
+        and sources.agents_md
+        and sources.agents_redirects
+        and not sources.project_claude_md
+    ):
+        # The scheme requires the CLAUDE.md its adapter redirects to: the override masks the adapter, and with no
+        # CLAUDE.md the adapter would load nothing, so the missing source is the ERROR the override must not hide.
         return _codex_layering_finding(
             "ERROR",
+            "AGENTS.override.md masks the generated AGENTS.md adapter, and the CLAUDE.md the adapter redirects to is"
+            " missing",
+            name,
+        )
+    if not holds_text:
+        # A root file Codex chooses and skips leaves it no root instructions: a missing source.
+        return _codex_layering_finding(
+            no_source,
             f"Codex: the root {name} is empty — Codex chooses it, skips it, and loads no root instructions",
             name,
+        )
+    if name == "AGENTS.md" and sources.agents_redirects:
+        return _redirect_finding("Codex", sources, no_source)
+    if not scheme and not sources.project_claude_md:
+        # Outside the generator scheme, without a project CLAUDE.md there is none for the file Codex chooses to leave
+        # unloaded: it is the source. The scheme requires its CLAUDE.md, so there these findings stand.
+        return _codex_layering_finding("INFO", f"Codex: effective root source: {name}", name)
+    if name == "AGENTS.override.md" and not scheme:
+        return _codex_layering_finding(
+            "INFO", "Codex: effective root source: AGENTS.override.md, which Codex loads in place of CLAUDE.md", name
         )
     if name == "AGENTS.override.md":
         return _codex_layering_finding(
@@ -2913,8 +3029,6 @@ def _codex_root_selection(sources: InstructionSources, choice: tuple[str, bool] 
             "AGENTS.override.md masks CLAUDE.md — Codex loads the root override instead of AGENTS.md or a fallback",
             name,
         )
-    if name == "AGENTS.md" and sources.agents_redirects:
-        return _codex_layering_finding("INFO", "Codex: AGENTS.md adapter redirects to CLAUDE.md")
     if name == "AGENTS.md":
         return _codex_layering_finding(
             "WARNING", "Codex: non-redirecting AGENTS.md — CLAUDE.md not loaded through adapter"
@@ -2944,7 +3058,9 @@ def _nested_codex_instructions(root: Path, sources: InstructionSources) -> list[
         )
         for override in _nested_files(root, "AGENTS.override.md")
     ]
-    if not (sources.agents_md and sources.agents_redirects):
+    if not (sources.agents_md and sources.agents_redirects and sources.project_claude_md):
+        # A root adapter is one only while the CLAUDE.md it redirects to is there: a redirect to a missing one gives
+        # a nested AGENTS.md no root instructions to conflict with.
         return findings
     for nested in _nested_files(root, "AGENTS.md"):
         if found_file(root, nested.parent / "AGENTS.override.md"):
@@ -2968,15 +3084,18 @@ def _nested_codex_instructions(root: Path, sources: InstructionSources) -> list[
     return findings
 
 
-def _layering_copilot_cli(sources: InstructionSources) -> list[Finding]:
+def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[Finding]:
     """The instruction files Copilot CLI and the Copilot app load: its command reference reads the rules under
-    .claude/rules the way it reads .github/instructions."""
+    .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
+    repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
+    finding of severity `no_source`, as for Codex."""
+    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
     effective = [
         name
         for name, present in (
             ("CLAUDE.md", sources.claude_md),
             (".claude/CLAUDE.md", sources.dot_claude_md),
-            ("AGENTS.md", sources.agents_md),
+            ("AGENTS.md", sources.agents_md and not broken_redirect),
             (".github/copilot-instructions.md", sources.copilot_instructions),
             ("GEMINI.md", sources.gemini_md),
             (".github/instructions", sources.path_instructions),
@@ -2984,14 +3103,18 @@ def _layering_copilot_cli(sources: InstructionSources) -> list[Finding]:
         )
         if present
     ]
-    if effective:
+    if broken_redirect and not effective:
+        first = _redirect_finding("Copilot CLI/app", sources, no_source)[0]
+    elif effective:
         first = Finding(
             severity="INFO",
             check="layering",
             message=f"Copilot CLI/app: effective sources: {', '.join(effective)}",
         )
     else:
-        first = Finding(severity="ERROR", check="layering", message="Copilot CLI/app: no instruction sources available")
+        first = Finding(
+            severity=no_source, check="layering", message="Copilot CLI/app: no instruction sources available"
+        )
     return [
         first,
         Finding(
@@ -3028,12 +3151,14 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
     ]
 
 
-def _cloud_agent_selection(sources: InstructionSources) -> Finding:
+def _cloud_agent_selection(sources: InstructionSources, no_source: str, *, scheme: bool) -> Finding:
     """The one root instruction file the cloud agent selects."""
     if sources.agents_md and sources.agents_redirects:
-        return Finding(
-            severity="INFO", check="layering", message="Cloud agent: AGENTS.md adapter redirects to CLAUDE.md"
-        )
+        return _redirect_finding("Cloud agent", sources, no_source)[0]
+    if not scheme and sources.agents_md and not sources.project_claude_md:
+        # Outside the generator scheme, without a project CLAUDE.md there is none for AGENTS.md to leave unloaded: it is
+        # the source. The scheme requires its CLAUDE.md, so there the finding that names it stands.
+        return Finding("INFO", "layering", "AGENTS.md", message="Cloud agent: effective root source: AGENTS.md")
     if sources.agents_md:
         return Finding(
             severity="INFO",
@@ -3051,16 +3176,17 @@ def _cloud_agent_selection(sources: InstructionSources) -> Finding:
             message="Cloud agent: no AGENTS.md or CLAUDE.md, GEMINI.md selected as alternative",
         )
     return Finding(
-        severity="ERROR",
+        severity=no_source,
         check="layering",
         message="Cloud agent: no AGENTS.md, CLAUDE.md, or GEMINI.md — no instructions available",
     )
 
 
-def _layering_cloud_agent(root: Path, sources: InstructionSources) -> list[Finding]:
-    """The cloud agent's root selection, and the nested AGENTS.md files that supersede the root adapter."""
-    findings = [_cloud_agent_selection(sources)]
-    if sources.agents_md and sources.agents_redirects:
+def _layering_cloud_agent(root: Path, sources: InstructionSources, no_source: str, *, scheme: bool) -> list[Finding]:
+    """The cloud agent's root selection, and the nested AGENTS.md files that supersede the root adapter, which is one
+    only while the CLAUDE.md it redirects to is there: a redirect to a missing one is no source to supersede."""
+    findings = [_cloud_agent_selection(sources, no_source, scheme=scheme)]
+    if sources.agents_md and sources.agents_redirects and sources.project_claude_md:
         findings.extend(
             Finding(
                 severity="WARNING",
@@ -3167,22 +3293,37 @@ def _code_review_lengths(root: Path, names: list[str], sources: InstructionSourc
     return findings
 
 
-def check_instruction_layering(
-    root: Path,
-    manifest: dict[str, Any],
-) -> list[Finding]:
+def _claude_md_unread_by_codex() -> Finding:
+    """Outside the generator scheme, a root CLAUDE.md where no file shows Codex: a fact about what Codex loads, which
+    changes no result, by the maintainer's decision. Where a file shows Codex, its root selection reports the same."""
+    return Finding(
+        severity="INFO",
+        check="layering",
+        path="CLAUDE.md",
+        message="Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and"
+        f" CLAUDE.md only where .codex/config.toml names it in {CODEX_FALLBACK_SETTING}, and the repository has"
+        " none of them",
+    )
+
+
+def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: bool = True) -> list[Finding]:
+    """Each surface in scope resolved by its own algorithm; a runtime or surface with no source it reads is a finding
+    of `no_source_severity(scheme)`."""
     surfaces = set(manifest.get("surfaces", []))
     sources = _instruction_sources(root)
+    no_source = no_source_severity(scheme)
     findings: list[Finding] = []
     if "codex" in set(manifest.get("runtimes", [])):
-        findings.extend(_layering_codex(root, sources))
+        findings.extend(_layering_codex(root, sources, no_source, scheme=scheme))
         findings.extend(_nested_codex_instructions(root, sources))
+    elif not scheme and sources.claude_md:
+        findings.append(_claude_md_unread_by_codex())
     if {"copilot_cli", "copilot_app"} & surfaces:
-        findings.extend(_layering_copilot_cli(sources))
+        findings.extend(_layering_copilot_cli(sources, no_source))
     if "jetbrains" in surfaces:
         findings.extend(_layering_jetbrains(sources))
     if "cloud_agent" in surfaces:
-        findings.extend(_layering_cloud_agent(root, sources))
+        findings.extend(_layering_cloud_agent(root, sources, no_source, scheme=scheme))
     if "code_review" in surfaces:
         findings.extend(_layering_code_review(root, sources))
     if {"copilot_cli", "copilot_app", "cloud_agent", "code_review"} & surfaces:
@@ -4612,8 +4753,9 @@ def check_collisions(
 # ---------------------------------------------------------------------------
 
 
-def check_limitations(root: Path, manifest: dict[str, Any]) -> list[Finding]:
-    """Report each documented static-audit limitation this repository actually hits."""
+def check_limitations(root: Path, manifest: dict[str, Any], *, scheme: bool = True) -> list[Finding]:
+    """Report each documented static-audit limitation this repository actually hits; the provenance-only note on a
+    generated Copilot projection only with `scheme`, where the provenance check runs."""
     findings: list[Finding] = []
 
     def note(path: str | None, message: str) -> None:
@@ -4632,7 +4774,8 @@ def check_limitations(root: Path, manifest: dict[str, Any]) -> list[Finding]:
             ".github/ai-config-manifest.json",
             "Manifest predates copilot_sections; Copilot parity assumes the default sections",
         )
-    for directory in (".github/skills", ".github/agents"):
+    projection_folders = (".github/skills", ".github/agents") if scheme else ()
+    for directory in projection_folders:
         base = root / directory
         try:
             if not folder_at(root, base):
@@ -4686,8 +4829,8 @@ SELF_REPORTED_FILES: frozenset[str] = frozenset({*MCP_JSON_FILES, CODEX_CONFIG, 
 
 def _left_to_reading_check(findings: list[Finding]) -> list[Finding]:
     """The findings without the inventory's ERROR at one of SELF_REPORTED_FILES its own check reported as an ERROR,
-    so the path is reported once, by the check that reads it. Where that check did not run, as when the authority is
-    not conforming, the inventory's ERROR stays, so the file is never passed by."""
+    so the path is reported once, by the check that reads it. Where that check did not report it, the inventory's
+    ERROR stays, so the file is never passed by."""
     reported = {
         finding.path
         for finding in findings
@@ -4714,16 +4857,29 @@ def _one_finding_per_link(findings: list[Finding]) -> list[Finding]:
 
 
 def _authority_and_checks(root: Path, result: AuditResult) -> None:
-    """Classify the authority into `result`, then add the findings of checks 3 to 12 when it is conforming."""
-    # Step 2: Authority classification
+    """Classify the authority into `result`, then, when the inventory found anything to check, add the findings of
+    every agent-support check, and of the generator scheme's own checks where the scheme is the authority."""
+    # Step 2: Authority classification, which selects the generator scheme's checks and gates none of the others
     classification, manifest, authority_findings = classify_authority(root)
     result.authority = classification
     result.findings.extend(authority_findings)
+    if not any(finding.check == "inventory" for finding in result.findings):
+        return  # nothing to check: the scope stays not-applicable, and the result INCONCLUSIVE
+    if classification == "conforming":
+        _scheme_checks(root, result, manifest)
+    else:
+        # The scheme's declarations, a manifest or a generator's TARGET_ values, are no authority here: the files show
+        # the scope, and no check reads the manifest, which for an alternative source is unvalidated.
+        result.scope_status, scope_findings = file_scope(root, scheme=False)
+        result.findings.extend(scope_findings)
+        layering_scope = derive_file_scope(root, scheme=False)
+        result.findings.extend(_support_checks(root, {}, layering_scope, scheme=False))
+        result.findings.extend(check_limitations(root, {}, scheme=False))
 
-    # Steps 3-9 only apply to conforming repos
-    if classification != "conforming":
-        return
 
+def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any]) -> None:
+    """Checks 3 to 14 for a repository the generator scheme governs: the scheme's own checks around every
+    agent-support check."""
     # Vocabulary validation (before any checks that depend on manifest values)
     if manifest:
         result.findings.extend(validate_manifest_vocabulary(manifest))
@@ -4738,19 +4894,12 @@ def _authority_and_checks(root: Path, result: AuditResult) -> None:
     # Step 4: Orphan detection
     result.findings.extend(check_orphans(root, manifest))
 
-    # Step 5: MCP configuration
-    result.findings.extend(check_mcp(root, manifest or {}))
-
     # Step 6: Instruction layering, over the scope the repository's files show when nothing declares one. The
     # collision check below keeps to a declared scope: it guards a generator's writes, and without one nothing writes.
     layering_scope = derive_file_scope(root) if result.scope_status == "file-derived" else manifest or {}
-    result.findings.extend(check_instruction_layering(root, layering_scope))
+    result.findings.extend(_support_checks(root, manifest or {}, layering_scope, scheme=True))
 
-    result.findings.extend(check_copilot_configuration(root, manifest or {}))
-    result.findings.extend(check_claude_code(root))
-    result.findings.extend(check_codex(root))
-
-    # Step 7: Behavioral constraints
+    # Step 7: Behavioral constraints, the rules of the scheme's own repository
     result.findings.extend(check_behavioral_constraints(root))
 
     # Step 8: Ownership tracking
@@ -4761,6 +4910,22 @@ def _authority_and_checks(root: Path, result: AuditResult) -> None:
     result.findings.extend(check_collisions(root, manifest or {}))
 
     result.findings.extend(check_limitations(root, manifest or {}))
+
+
+def _support_checks(
+    root: Path, manifest: dict[str, Any], layering_scope: dict[str, Any], *, scheme: bool
+) -> list[Finding]:
+    """The agent-support checks, which run on any repository: MCP configuration, instruction layering over
+    `layering_scope`, skills and agents, and Claude Code's and Codex's project files. Outside the scheme the manifest
+    is empty and the provenance check does not run."""
+    return [
+        # Step 5: MCP configuration
+        *check_mcp(root, manifest),
+        *check_instruction_layering(root, layering_scope, scheme=scheme),
+        *check_copilot_configuration(root, manifest, scheme=scheme),
+        *check_claude_code(root),
+        *check_codex(root),
+    ]
 
 
 # ---------------------------------------------------------------------------
