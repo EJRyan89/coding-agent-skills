@@ -231,15 +231,21 @@ runs in one job and a large one gets its verdict in a shard's share of the time,
 stretch alone. The join reads each shard's outcomes as it would a whole leg's, and a
 shard whose record names another leg or shard, or holds another share stops it. A leg step rewrites its record after
 each mutant, marked as not ended until its last write, and its upload runs whatever the step did, so a step that failed,
-was cancelled, or ran past its time limit keeps the outcomes it reached; a shard that left no record, as a runner's
-shutdown leaves one, is read as stopped before its first mutant, its mutants not run, and the summary names each
-stopped step. Within a shard the mutants
+was cancelled, or ran past its own time limit keeps the outcomes it reached; a shard that left no record, as a
+runner's shutdown or the job's own time limit leaves one, since neither runs a later step, is read as stopped before
+its first mutant, its mutants not run, and the summary names each stopped step. Past the cap no suite starts, and
+each suite's bound is clipped to what is left before the gate's stop, `STOP_GRACE_MINUTES` past the cap and inside
+the leg step's own limit; a suite the stop cuts short judged nothing, so its mutant is not run. The stop holds a
+local run too, a whole run and the `unrun` step alike: a local run that left mutants not run so has still ended,
+and `unrun` refuses to resume a run that ended, so remove its local file to run them again. Within a shard the mutants
 run from one queue that takes one from each module in turn, and each shard is capped by `DEFAULT_MINUTES` in the gate.
 A run the cap cuts
 short, leaving a mutant not run, or a suite's reach unmeasured on a leg where a mutant it ran survived or went
 unreached, is unfinished: its summary's first line says so, naming each module's mutants not run and how many lie on
 lines that run at import, and the job fails. So is a run with a suite that failed unmutated on such a leg, which ran
-against no mutant there; fix what the log shows it failed on, then rerun the gate. A suite left unmeasured or failed
+against no mutant there; fix what the log shows it failed on, then rerun the gate. A suite named for coverage data
+written after `coverage combine`, or a reach folder left behind, started a process that outlived it: end that process
+within its test. A suite left unmeasured or failed
 beside only mutants killed on either leg opens no
 verdict, since nothing it could do changes a kill, so the run finishes and the summary says so beside the suite's name. An unfinished gate is not
 a verdict, whatever its table shows. Once a leg has measured its reach, before its mutants run, it estimates what they

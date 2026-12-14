@@ -14,34 +14,35 @@ spread across the shards that hold it, as dealt_shards deals them; `leg`, on Lin
 leg of them, or with --shard that shard's share, never running mutmut, and writes its outcomes to
 outcomes-<platform>.json, or outcomes-<platform>-<shard>.json, replacing the file whole before its reach pass, after it,
 and after each mutant, each mutant not yet reached written as not run and the record marked as not ended until its last
-write, so a step that failed, was cancelled, or ran past its job's time limit partway leaves the outcomes it reached for
-its upload, which runs whatever the step did; a runner's shutdown runs no later step, the upload included, so its shard
-leaves no record; and `join` reports them, reading each leg's whole record, or each shard the selection deals and no
-other, joined into the leg's, a record not ended, or a shard that left none, read as a step stopped before its end,
-whose mutants it had not reached did not run. The Linux leg runs every module's mutants, and the Windows leg those of
-each module whose behavior differs on Windows by design, as runs_on_windows selects it: one of PLATFORM_MODULES, one
-holding a PLATFORM_ALLOWED table, one importing one of PLATFORM_MODULES, or one whose code reads the platform in any
-expression: a token of any kind the platform policy's PLATFORM_TOKENS catalogues, such as sys.platform, msvcrt, or
-creationflags, or one of PLATFORM_VALUES, such as os.altsep. A mutant either leg killed counts as killed, and the
-summary names the legs that ran each module and each mutant one leg alone killed, so a mutant whose effect shows only on
-Windows is judged where it shows. It mutates the lines the pull request's commits add or change since the base
-(`origin/<GITHUB_BASE_REF>`, or origin/main, unless --base names another), as `git diff -U0` names them, in each module
-under deployer/, tools/, a skill's scripts/, or a repository skill's scripts/, in each validation policy directly under
-tests/validation/, whose fixture suite, tests/validation/test_<module>.py, reaches it as any suite reaches a module, and
-in each validation program directly under tests/, such as tests/run_validation.py, beside its own suite, leaving out
-suites, conftest.py, the suites' own fixtures elsewhere under tests/, and deleted files. mutmut's operators make the
-mutants, string literals included, each one mutation of the whole module, and mutmut's own line filter (the
-`covered_lines` of its `create_mutations`) makes them only of a node that starts on a changed line. Each mutant's text
-renders only the top-level statement holding its node, between the module's text before and after it, as mutant_texts
-makes it, so making a long module's many mutants takes time in their count rather than their count times its length.
-mutants.json records each mutant as its change, the span of the module's text it replaces and the text it puts there, as
-change_of finds it, so the record too grows with the mutants' count rather than with it times the module's length. A
-step that runs mutants rebuilds each from its module's text in its worktrees, which must be the text the selection's
-SHA-256 of it records, or it stops before any suite runs; a selection that records a mutant as the module's whole text,
-as an earlier release of the gate wrote it, stops a step that reads it, which names the rerun that makes one it reads.
-The gate keeps a mutant only when the first line it changes is a changed line too, so a mutation anchored on an
-expression that starts on an unchanged line, such as removing an argument from a call that opens above the change, is
-left out. A changed module whose changed lines yield no mutant is named in the summary, never left out of it.
+write, so a step that failed, was cancelled, or ran past its own time limit partway leaves the outcomes it reached for
+its upload, which runs whatever the step did; a runner's shutdown, or a job past its own time limit, runs no later step,
+the upload included, so its shard leaves no record; and `join` reports them, reading each leg's whole record, or each
+shard the selection deals and no other, joined into the leg's, a record not ended, or a shard that left none, read as a
+step stopped before its end, whose mutants it had not reached did not run. The Linux leg runs every module's mutants,
+and the Windows leg those of each module whose behavior differs on Windows by design, as runs_on_windows selects it: one
+of PLATFORM_MODULES, one holding a PLATFORM_ALLOWED table, one importing one of PLATFORM_MODULES, or one whose code
+reads the platform in any expression: a token of any kind the platform policy's PLATFORM_TOKENS catalogues, such as
+sys.platform, msvcrt, or creationflags, or one of PLATFORM_VALUES, such as os.altsep. A mutant either leg killed counts
+as killed, and the summary names the legs that ran each module and each mutant one leg alone killed, so a mutant whose
+effect shows only on Windows is judged where it shows. It mutates the lines the pull request's commits add or change
+since the base (`origin/<GITHUB_BASE_REF>`, or origin/main, unless --base names another), as `git diff -U0` names them,
+in each module under deployer/, tools/, a skill's scripts/, or a repository skill's scripts/, in each validation policy
+directly under tests/validation/, whose fixture suite, tests/validation/test_<module>.py, reaches it as any suite
+reaches a module, and in each validation program directly under tests/, such as tests/run_validation.py, beside its own
+suite, leaving out suites, conftest.py, the suites' own fixtures elsewhere under tests/, and deleted files. mutmut's
+operators make the mutants, string literals included, each one mutation of the whole module, and mutmut's own line
+filter (the `covered_lines` of its `create_mutations`) makes them only of a node that starts on a changed line. Each
+mutant's text renders only the top-level statement holding its node, between the module's text before and after it, as
+mutant_texts makes it, so making a long module's many mutants takes time in their count rather than their count times
+its length. mutants.json records each mutant as its change, the span of the module's text it replaces and the text it
+puts there, as change_of finds it, so the record too grows with the mutants' count rather than with it times the
+module's length. A step that runs mutants rebuilds each from its module's text in its worktrees, which must be the text
+the selection's SHA-256 of it records, or it stops before any suite runs; a selection that records a mutant as the
+module's whole text, as an earlier release of the gate wrote it, stops a step that reads it, which names the rerun that
+makes one it reads. The gate keeps a mutant only when the first line it changes is a changed line too, so a mutation
+anchored on an expression that starts on an unchanged line, such as removing an argument from a call that opens above
+the change, is left out. A changed module whose changed lines yield no mutant is named in the summary, never left out of
+it.
 
 mutmut's own runner is not used: it records which tests reach a function only inside its pytest process and finds a
 mutant by a module name it derives from the file's path, while the suites here reach most modules through the
@@ -66,7 +67,8 @@ that ran the statement, when its own test functions, or processes they started w
 suite when anything else ran it too, since a set-up, a fixture, an import, or a process started outside a test's call
 phase records no test of its own; a context naming no collected test of the suite, or a test function name more than one
 collected class holds, which an inherited test method would be, and a suite pytest cannot list run whole as well. The
-mutant is killed, or timed out when a suite runs past three times its unmutated time. Each process a suite's run starts,
+mutant is killed, or timed out when a suite runs past three times its unmutated time, unless the stop cut that
+bound short, which leaves the mutant not run. Each process a suite's run starts,
 unmutated or mutated, may hold at most MEMORY_BOUND bytes of data on Linux, as platform_support.memory_bounded bounds
 it, and commit at most as many on Windows, as the job object of platform_support.process_tree bounds it, so a mutant
 that allocates without end fails its suite with a MemoryError, which kills it, rather than exhausting the runner; macOS
@@ -80,7 +82,12 @@ run's own measured limits. A whole run in one process, without a step, runs on t
 as timed out. Each leg step refuses a HEAD that is not the commit the select step recorded. A mutant every one of those
 suites passes survived. A mutant in a statement no suite executed is not reached, and a suite that fails unmutated, or
 whose coverage data `coverage combine` or `coverage json` fails or times out on, or whose report holds no files object,
-is left out and named with the step and its output, never read as a suite that reached nothing. The Bash and PowerShell
+is left out and named with the step and its output, never read as a suite that reached nothing; so is one that left
+coverage data in its reach folder once its tests were listed, which a process it started wrote after `coverage
+combine` read the rest, or a reach folder that could not be removed, which such a process makes, as late_data and
+coverage_reach read them. Each folder a suite's processes can write into is removed afterwards as
+TemporaryDirectory removes one, and one that cannot be is logged with its entries and left behind rather than ending
+the leg. The Bash and PowerShell
 suites run no Python module and are not used.
 
 A line outside every function's body runs when the module is imported, which records no test function, so it would run
@@ -102,37 +109,41 @@ table no policy reads stops the gate, since nothing would check it.
 When no changed line yields a mutant, no suite runs. Otherwise each leg is bounded by --minutes (DEFAULT_MINUTES): the
 reach pass, over the suites that reach a module with a mutant, takes at most half of it, and the mutants then run from
 one queue that takes one mutant from each module in turn, each module's in line order, so a module late in the list
-starts as soon as the first. A mutant the cap leaves untested is counted as not run, and a suite whose reach the cap
-left unmeasured, one the reach pass's share left no time to start or whose unmutated run reached the time it left, is
-named; a suite that failed is named with its reason however late it ended. A mutant not run leaves the run
-unfinished, which is no verdict, and so do a leg's unmeasured suites, and its suites that failed unmutated, while a
+starts as soon as the first. Past the cap no suite starts, and every suite's bound is clipped to what is left before the
+stop, STOP_GRACE_MINUTES past the cap, which the workflow sets each leg step's own time limit beyond, so a suite still
+running at the cap ends before its step does and the step's record reaches its upload; a suite the stop cuts short
+judged nothing, so its mutant is not run. The stop holds a local run, `unrun` and a whole run alike, too: a local run
+that left a mutant not run so has still ended, and `unrun` resumes only a run that stopped before its end, so its local
+file is removed to run those mutants again. The reach pass gives each suite at most what its share left, so its suites
+and their coverage steps end long before the stop. A mutant the cap leaves untested is counted as not run, and a suite
+whose reach the cap left unmeasured, one the reach pass's share left no time to start or whose unmutated run reached the
+time it left, is named; a suite that failed is named with its reason however late it ended. A mutant not run leaves the
+run unfinished, which is no verdict, and so do a leg's unmeasured suites, and its suites that failed unmutated, while a
 mutant that leg ran survived or went unreached, since one of them might have killed it, on a CI leg as in a local run.
 Once a local run completed the leg, its own such suites hold open only the mutants it ran, since a survivor the CI leg
-judged with every suite and the local run never ran keeps the CI leg's verdict. A mutant killed
-on either leg keeps its verdict, so such suites beside only killed mutants leave the run finished, and the summary
-says so beside their names. An unfinished run's summary says so on its first line, naming each module's mutants not
-run and how many of them lie on lines that run at import, in a sentence for each cause, with its own advice: a leg step
-that stopped before its end, as LegRun.stopped records it, a local run that stopped before its end, or a cap, which
-alone leaves mutants not run where a step reached its end, its sentence also naming each such leg's count of
-unmeasured suites and of the mutants they leave open; then each leg's suites that failed unmutated and the mutants
-they leave open; then each module's mutants a CI leg timed out on with no local
-run to confirm it, which leave the run unfinished too, and each module's line names the cause of its own mutants not
-run. The summary's table counts confirmed and unconfirmed timeouts apart, and each module's kill
-ratio is its killed and confirmed timed-out mutants over every mutant it judged.
-Any exit but a pass whose output shows a MemoryError raised, as MEMORY_ERROR reads its lines, kills a mutant, the log
-saying so; otherwise pytest's exit for
-a failed test kills a mutant, and so does its interrupted exit when it failed to collect a test
-module, as a mutant that breaks an import does, or its usage error then, which it exits with instead when the run
-named the module's tests by node id, or when it failed to import a conftest.py, as a mutant that breaks a module the
-root conftest.py imports makes it, and its internal error when a SystemExit ended its import of a test module, as
-skill_roots.MissingSibling does when a mutant breaks a `sibling_scripts` call, since pytest lets that exception end
-its run rather than collecting it as a failed module. Any other exit, an interruption, another internal error, a usage
-error such as a node id it cannot resolve, no test collected, or one pytest does not document, such as a signal's,
-judges nothing: the mutant runs against the next suite, and is errored when none killed it, which leaves the run
-unfinished too, naming each such mutant. Each exit pytest and coverage.py document is read, as TESTS_FAILED_EXIT and
-the tables beside it say, or named in NOT_READ with why. The log, and a reach's reason for a suite that failed
-unmutated or a coverage step that failed, give an exit with the signal or the Windows status that ended the process
-beside it, as `pytest exited -9 (status SIGKILL)`, and a program's own exit as its number alone.
+judged with every suite and the local run never ran keeps the CI leg's verdict. A mutant killed on either leg keeps its
+verdict, so such suites beside only killed mutants leave the run finished, and the summary says so beside their names.
+An unfinished run's summary says so on its first line, naming each module's mutants not run and how many of them lie on
+lines that run at import, in a sentence for each cause, with its own advice: a leg step that stopped before its end, as
+LegRun.stopped records it, a local run that stopped before its end, or a cap, which alone leaves mutants not run where a
+step reached its end, its sentence also naming each such leg's count of unmeasured suites and of the mutants they leave
+open; then each leg's suites that failed unmutated and the mutants they leave open; then each module's mutants a CI leg
+timed out on with no local run to confirm it, which leave the run unfinished too, and each module's line names the cause
+of its own mutants not run. The summary's table counts confirmed and unconfirmed timeouts apart, and each module's kill
+ratio is its killed and confirmed timed-out mutants over every mutant it judged. Any exit but a pass whose output shows
+a MemoryError raised, as MEMORY_ERROR reads its lines, kills a mutant, the log saying so; otherwise pytest's exit for a
+failed test kills a mutant, and so does its interrupted exit when it failed to collect a test module, as a mutant that
+breaks an import does, or its usage error then, which it exits with instead when the run named the module's tests by
+node id, or when it failed to import a conftest.py, as a mutant that breaks a module the root conftest.py imports makes
+it, and its internal error when a SystemExit ended its import of a test module, as skill_roots.MissingSibling does when
+a mutant breaks a `sibling_scripts` call, since pytest lets that exception end its run rather than collecting it as a
+failed module. Any other exit, an interruption, another internal error, a usage error such as a node id it cannot
+resolve, no test collected, or one pytest does not document, such as a signal's, judges nothing: the mutant runs against
+the next suite, and is errored when none killed it, which leaves the run unfinished too, naming each such mutant. Each
+exit pytest and coverage.py document is read, as TESTS_FAILED_EXIT and the tables beside it say, or named in NOT_READ
+with why. The log, and a reach's reason for a suite that failed unmutated or a coverage step that failed, give an exit
+with the signal or the Windows status that ended the process beside it, as `pytest exited -9 (status SIGKILL)`, and a
+program's own exit as its number alone.
 
 Once a leg's reach pass ends, before its mutants run, it estimates what they need: each mutant at its first suite's
 unmutated seconds, shared out by the count of that suite's tests it runs when it runs only some, summed by module, in
@@ -274,6 +285,15 @@ REACH_SHARE = 0.5
 # that makes a loop endless is killed rather than waited on.
 SUITE_TIME_FACTOR = 3
 MINIMUM_SUITE_SECONDS = 60.0
+# How long past the cap a suite already running may go on: every suite's bound is clipped to what is left before
+# this stop, which .github/workflows/mutation.yml sets each leg's "Run the mutants" step's own time limit beyond,
+# so the step ends, and its record is uploaded, before its job's time limit, which would run no later step.
+STOP_GRACE_MINUTES = 8
+# The most entries of a scratch folder left behind that its log line names.
+SCRATCH_ENTRIES_SHOWN = 10
+# The name of a reach's coverage data file, which coverage.py suffixes with `.` and each measured process's own
+# name for the file that process writes, and `coverage combine` reads and deletes.
+COVERAGE_DATA = "data"
 # The most data, in bytes, each process of a suite's run may hold where platform_support.memory_bounded bounds it, on
 # Linux, and the most it may commit where platform_support.process_tree's job object bounds it, on Windows, the
 # unmutated reach run's as well as a mutant's, so a suite that needs more fails unmutated and is named. A
@@ -499,7 +519,7 @@ GATE_FILES = ("requirements/requirements-mutation.txt", ".github/workflows/mutat
 # Commands whose program the commands reader cannot read, by the scope that starts them, and why.
 COMMANDS_ALLOWED = {
     "run_suite": "starts pytest as the runner does, through suite_discovery.pytest_command",
-    "coverage_reach": "starts pytest as the runner does, through suite_discovery.pytest_command",
+    "measured_reach": "starts pytest as the runner does, through suite_discovery.pytest_command",
     "suite_tests": "starts pytest as the runner does, through suite_discovery.pytest_command",
 }
 INDIRECTION_ALLOWED = {
@@ -559,6 +579,9 @@ class Reach:
     tests: Mapping[str, Mapping[int, frozenset[str]]] = field(default_factory=dict)
     # How many tests pytest listed for the suite, 0 when it could not list them, which runs it whole.
     collected: int = 0
+    # Why the reach misses what a process the suite started ran, as coverage_reach finds it, which measure_reach
+    # names the suite as failed with; empty when nothing shows it does.
+    late: str = ""
 
 
 @dataclass(frozen=True)
@@ -1147,12 +1170,50 @@ def generator_problem(generate: Generator) -> str | None:
     return None
 
 
+def left_entries(folder: Path) -> str:
+    """What a scratch folder that could not be removed still holds, each entry by name and modification time, at most
+    SCRATCH_ENTRIES_SHOWN of them, or why it cannot be listed."""
+    try:
+        entries = sorted(folder.iterdir())
+        shown = [
+            f"{entry.name} (modified {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(entry.lstat().st_mtime))})"
+            for entry in entries[:SCRATCH_ENTRIES_SHOWN]
+        ]
+    except OSError as error:
+        return f"its entries cannot be listed: {error}"
+    more = len(entries) - len(shown)
+    return "its entries: " + ", ".join(shown) + (f", and {more} more" if more else "")
+
+
+def scratch_removal(scratch: tempfile.TemporaryDirectory[str]) -> str | None:
+    """Remove a scratch folder as TemporaryDirectory removes one, retrying an entry Windows refuses to delete as
+    read-only, and give None; or, when that fails, as it does when a process a run started writes into the folder
+    while it is removed, log the folder left behind with its entries and give the error, rather than ending the run
+    and every outcome it held."""
+    try:
+        scratch.cleanup()
+    except OSError as error:
+        print(f"left {scratch.name} behind: {error}; {left_entries(Path(scratch.name))}", flush=True)
+        return str(error)
+    return None
+
+
+@contextlib.contextmanager
+def scratch_folder(prefix: str) -> Iterator[Path]:
+    """A folder of its own in the temporary directory private_folder judged, removed afterwards by scratch_removal."""
+    scratch = tempfile.TemporaryDirectory(prefix=prefix, dir=private_folder.temporary_directory())
+    try:
+        yield Path(scratch.name)
+    finally:
+        scratch_removal(scratch)
+
+
 def measurement_problem(reach: ReachRunner) -> str | None:
     """Why the reach run cannot be trusted, or None when it measured the canary suite's own process and the process its
-    test started, and named each one's line with that test."""
+    test started, and named each one's line with that test. The canary is judged by those lines alone, so a reach
+    marked late, which a suite's measure_reach names as failed, never refuses a run whose canary's lines were named."""
     expected = frozenset({f"{MEASUREMENT_SUITE}::test_canary"})
-    with tempfile.TemporaryDirectory(prefix="mutation-canary-", dir=private_folder.temporary_directory()) as temporary:
-        tree = Path(temporary)
+    with scratch_folder("mutation-canary-") as tree:
         # The texts are ASCII, so their bytes are the same in every encoding a locale could choose.
         (tree / MEASUREMENT_MODULE).write_bytes(MEASUREMENT_SOURCE.encode())
         (tree / MEASUREMENT_SUITE).write_bytes(MEASUREMENT_TESTS.encode())
@@ -1197,17 +1258,17 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
     judges nothing and logs pytest's exit, with what it means when UNJUDGED_EXITS names it or the termination status
     exit_read names, and the start of its output. The node ids go to pytest in an argument file, which no command
     line's length limits."""
-    with tempfile.TemporaryDirectory(prefix="mutation-tests-", dir=private_folder.temporary_directory()) as temporary:
+    with scratch_folder("mutation-tests-") as temporary:
         target = suite
         if tests:
-            listed = Path(temporary) / "tests.txt"
+            listed = temporary / "tests.txt"
             listed.write_text("".join(f"{test}\n" for test in tests), encoding="utf-8")
             target = f"@{listed}"
         try:
             # Both streams go to one file in the order pytest wrote them, whose start and end are read back: pytest
             # names a failed collection and its own error at the start, and a MemoryError that ended it at the end,
             # however long its traceback.
-            with pytest_base() as basetemp, (Path(temporary) / "suite-output").open("w+b") as written:
+            with pytest_base() as basetemp, (temporary / "suite-output").open("w+b") as written:
                 finished = run_bounded(
                     platform_support.memory_bounded(
                         pytest_command(target, "-x", "-q", basetemp=basetemp), MEMORY_BOUND
@@ -1259,7 +1320,7 @@ def coverage_settings(folder: Path, files: Iterable[Path]) -> str:
     return "\n".join(
         [
             "[run]",
-            f"data_file = {folder / 'data'}",
+            f"data_file = {folder / COVERAGE_DATA}",
             "parallel = true",
             "dynamic_context = test_function",
             "context = ${PYTEST_CURRENT_TEST-}",
@@ -1411,79 +1472,120 @@ def output_end(output: bytes) -> str:
     return flat_text(output.decode("utf-8", "replace"))[-STEP_OUTPUT_CHARACTERS:]
 
 
+def late_data(folder: Path) -> str | None:
+    """Why a reach misses what a process its suite started ran, or None when nothing shows it does: coverage data
+    files left in the reach folder once the collection ended, which a measured process wrote after `coverage combine`
+    read and deleted every one there, or a listing of the folder that failed, which cannot show there are none."""
+    try:
+        names = sorted(entry.name for entry in folder.iterdir() if entry.name.startswith(f"{COVERAGE_DATA}."))
+    except OSError as error:
+        return (
+            f"left its reach folder unlisted, so coverage data written after {code('coverage combine')} cannot be "
+            + (f"ruled out: {error}")
+        )
+    if not names:
+        return None
+    return (
+        f"left coverage data a process it started wrote after {code('coverage combine')}, so its reach misses what "
+        f"that process ran: {code(', '.join(names))}"
+    )
+
+
 def coverage_reach(tree: Path, suite: str, modules: Sequence[str], timeout: float) -> Reach | ReachTimedOut | str:
     """Run a suite unmutated under coverage.py and give the lines of the changed modules it executed and the tests that
-    ran each, REACH_TIMED_OUT when the suite ran past `timeout`, or why not."""
-    python = [sys.executable, "-B", "-m"]
-    with tempfile.TemporaryDirectory(prefix="mutation-reach-", dir=private_folder.temporary_directory()) as temporary:
-        folder = Path(temporary)
-        settings = folder / "coveragerc"
-        settings.write_text(coverage_settings(folder, (tree / module for module in modules)), encoding="utf-8")
-        rcfile = f"--rcfile={settings}"
-        # coverage.py's .pth file starts the measurement of the suite's process, and of each process it starts, from
-        # the file. A test that runs the gate has its own PYTEST_CURRENT_TEST left out, so the suite's process gets
-        # no static context.
-        measured = {key: value for key, value in suite_environment().items() if key != "PYTEST_CURRENT_TEST"}
-        measured["COVERAGE_PROCESS_START"] = str(settings)
-        started = time.monotonic()
-        try:
-            # Both streams go to one file in the order pytest wrote them, and only its end is read back, where pytest
-            # gives its summary however long the output before it.
-            with pytest_base() as basetemp, (folder / "suite-output").open("w+b") as written:
-                finished = run_bounded(
-                    platform_support.memory_bounded(pytest_command(suite, "-q", basetemp=basetemp), MEMORY_BOUND),
-                    timeout,
-                    stdout=written,
-                    stderr=written,
-                    cwd=tree,
-                    env=measured,
-                    tree=platform_support.process_tree(memory_limit=MEMORY_BOUND, own_group=True),
-                )
-                written.seek(max(0, written.seek(0, os.SEEK_END) - OUTPUT_LIMIT))
-                end = written.read()
-        except subprocess.TimeoutExpired:
-            return REACH_TIMED_OUT
-        seconds = time.monotonic() - started
-        if finished.returncode != 0:
-            output = output_end(end)
-            ended = exit_read(finished.returncode)
-            return f"failed unmutated with exit code {ended}" + (f": {code(output)}" if output else "")
-        report = folder / "report.json"
-        for command in (["combine", rcfile, "-q"], ["json", rcfile, "-q", "--show-contexts", "-o", str(report)]):
-            step = f"coverage {command[0]}"
-            try:
-                done = run_bounded(
-                    [*python, "coverage", *command],
-                    MINIMUM_SUITE_SECONDS,
-                    cwd=tree,
-                    env=suite_environment(),
-                    output_limit=OUTPUT_LIMIT,
-                    tree=platform_support.process_tree(own_group=True),
-                )
-            except subprocess.TimeoutExpired:
-                return f"timed out in {code(step)}"
-            if done.returncode != 0:
-                output = output_end(done.stderr + done.stdout)
-                if command[0] == "json" and done.returncode == COVERAGE_ERROR_EXIT and output == NO_DATA_TO_REPORT:
-                    return Reach(seconds, {module: frozenset[int]() for module in modules})
-                return f"failed in {code(step)} with exit code {exit_read(done.returncode)}" + (
-                    f": {code(output)}" if output else ""
-                )
-        reason = file_presence.refusal_reason(report)
-        if reason == file_presence.MISSING:
-            return f"failed in {code('coverage json')}, which wrote no report"
-        if reason is not None:
-            return f"failed in {code('coverage json')}, whose report {reason}"
-        recorded = read_report(report)
-        if isinstance(recorded, str):
-            return f"failed in {code('coverage json')}, whose report {recorded}"
-        collected = suite_tests(tree, suite, folder / "collected.txt")
-        return Reach(
-            seconds,
-            executed_lines(recorded, tree, modules),
-            executed_tests(recorded, tree, modules, suite, collected) if collected else {},
-            len(collected),
+    ran each, REACH_TIMED_OUT when the suite ran past `timeout`, or why not. A Reach is marked late, as late_data
+    finds it, when a measured process wrote coverage data into the reach folder after `coverage combine` read it, or
+    when the folder could not be removed afterwards, as a process still writing into it makes it, since what that
+    process ran is missing from the reach either way."""
+    scratch = tempfile.TemporaryDirectory(prefix="mutation-reach-", dir=private_folder.temporary_directory())
+    try:
+        result = measured_reach(Path(scratch.name), tree, suite, modules, timeout)
+        late = late_data(Path(scratch.name)) if isinstance(result, Reach) else None
+    finally:
+        left = scratch_removal(scratch)
+    if not isinstance(result, Reach):
+        return result
+    if late:
+        return replace(result, late=late)
+    if left:
+        return replace(
+            result, late=f"left its reach folder behind, which a process it started wrote into after its run: {left}"
         )
+    return result
+
+
+def measured_reach(
+    folder: Path, tree: Path, suite: str, modules: Sequence[str], timeout: float
+) -> Reach | ReachTimedOut | str:
+    """coverage_reach's run of the suite and its coverage steps, with `folder` holding its data."""
+    python = [sys.executable, "-B", "-m"]
+    settings = folder / "coveragerc"
+    settings.write_text(coverage_settings(folder, (tree / module for module in modules)), encoding="utf-8")
+    rcfile = f"--rcfile={settings}"
+    # coverage.py's .pth file starts the measurement of the suite's process, and of each process it starts, from
+    # the file. A test that runs the gate has its own PYTEST_CURRENT_TEST left out, so the suite's process gets
+    # no static context.
+    measured = {key: value for key, value in suite_environment().items() if key != "PYTEST_CURRENT_TEST"}
+    measured["COVERAGE_PROCESS_START"] = str(settings)
+    started = time.monotonic()
+    try:
+        # Both streams go to one file in the order pytest wrote them, and only its end is read back, where pytest
+        # gives its summary however long the output before it.
+        with pytest_base() as basetemp, (folder / "suite-output").open("w+b") as written:
+            finished = run_bounded(
+                platform_support.memory_bounded(pytest_command(suite, "-q", basetemp=basetemp), MEMORY_BOUND),
+                timeout,
+                stdout=written,
+                stderr=written,
+                cwd=tree,
+                env=measured,
+                tree=platform_support.process_tree(memory_limit=MEMORY_BOUND, own_group=True),
+            )
+            written.seek(max(0, written.seek(0, os.SEEK_END) - OUTPUT_LIMIT))
+            end = written.read()
+    except subprocess.TimeoutExpired:
+        return REACH_TIMED_OUT
+    seconds = time.monotonic() - started
+    if finished.returncode != 0:
+        output = output_end(end)
+        ended = exit_read(finished.returncode)
+        return f"failed unmutated with exit code {ended}" + (f": {code(output)}" if output else "")
+    report = folder / "report.json"
+    for command in (["combine", rcfile, "-q"], ["json", rcfile, "-q", "--show-contexts", "-o", str(report)]):
+        step = f"coverage {command[0]}"
+        try:
+            done = run_bounded(
+                [*python, "coverage", *command],
+                MINIMUM_SUITE_SECONDS,
+                cwd=tree,
+                env=suite_environment(),
+                output_limit=OUTPUT_LIMIT,
+                tree=platform_support.process_tree(own_group=True),
+            )
+        except subprocess.TimeoutExpired:
+            return f"timed out in {code(step)}"
+        if done.returncode != 0:
+            output = output_end(done.stderr + done.stdout)
+            if command[0] == "json" and done.returncode == COVERAGE_ERROR_EXIT and output == NO_DATA_TO_REPORT:
+                return Reach(seconds, {module: frozenset[int]() for module in modules})
+            return f"failed in {code(step)} with exit code {exit_read(done.returncode)}" + (
+                f": {code(output)}" if output else ""
+            )
+    reason = file_presence.refusal_reason(report)
+    if reason == file_presence.MISSING:
+        return f"failed in {code('coverage json')}, which wrote no report"
+    if reason is not None:
+        return f"failed in {code('coverage json')}, whose report {reason}"
+    recorded = read_report(report)
+    if isinstance(recorded, str):
+        return f"failed in {code('coverage json')}, whose report {recorded}"
+    collected = suite_tests(tree, suite, folder / "collected.txt")
+    return Reach(
+        seconds,
+        executed_lines(recorded, tree, modules),
+        executed_tests(recorded, tree, modules, suite, collected) if collected else {},
+        len(collected),
+    )
 
 
 def suite_tests(tree: Path, suite: str, listing: Path) -> list[str]:
@@ -1584,6 +1686,8 @@ def measure_reach(
         result = reach(tree, ordered[index], modules, left)
         if isinstance(result, ReachTimedOut):
             return None
+        if isinstance(result, Reach) and result.late:
+            result = result.late
         print(f"reach {ordered[index]}: {result if isinstance(result, str) else 'measured'}", flush=True)
         return result
 
@@ -1638,7 +1742,9 @@ def try_mutant(
 ) -> Outcome:
     """Write a mutant into a worktree, run the suites that reach its line until one fails, each with the tests
     `suite_plan` selects, and put the module back. A suite that errored judged nothing, so the next one runs, and the
-    mutant errored when no later suite killed it."""
+    mutant errored when no later suite killed it. Each suite's bound is clipped to what is left before the stop, and
+    a suite timed out within a bound so clipped was cut short by the stop, which judges nothing: the mutant is not
+    run."""
     plan = suite_plan(mutant, reach)
     if not plan:
         return Outcome(mutant, NOT_REACHED)
@@ -1648,14 +1754,19 @@ def try_mutant(
     ran: list[str] = []
     tests: list[int] = []
     errored = False
+    stop = stop_deadline(deadline)
     try:
         for suite, selected in plan:
-            if clock() >= deadline:
+            now = clock()
+            if now >= deadline:
+                return Outcome(mutant, NOT_RUN, tuple(ran), tuple(tests))
+            bound = max(MINIMUM_SUITE_SECONDS, SUITE_TIME_FACTOR * reach[suite].seconds)
+            timeout = min(bound, stop - now)
+            result = run(tree, suite, timeout, selected)
+            if result == TIMED_OUT and timeout < bound:
                 return Outcome(mutant, NOT_RUN, tuple(ran), tuple(tests))
             ran.append(suite)
             tests.append(len(selected))
-            timeout = max(MINIMUM_SUITE_SECONDS, SUITE_TIME_FACTOR * reach[suite].seconds)
-            result = run(tree, suite, timeout, selected)
             if result == ERRORED:
                 errored = True
             elif result != PASSED:
@@ -1696,7 +1807,8 @@ def try_mutants(
     run: SuiteRunner,
     done: Callable[[int, Outcome], None] | None = None,
 ) -> list[Outcome]:
-    """Each mutant's outcome, those the deadline leaves untested counted as not run, each handed to `done` with its
+    """Each mutant's outcome, those the deadline leaves untested or the stop cuts short counted as not run, each handed
+    to `done` with its
     place in `mutants` as soon as it is known."""
 
     def attempt(tree: Path, index: int) -> Outcome:
@@ -1727,6 +1839,11 @@ def placed_outcomes(
 def run_deadline(started: float, minutes: int) -> float:
     """When the run's cap is reached, in the clock's seconds."""
     return started + minutes * 60
+
+
+def stop_deadline(deadline: float) -> float:
+    """When the run's stop is reached, STOP_GRACE_MINUTES past its cap `deadline`, in the clock's seconds."""
+    return deadline + STOP_GRACE_MINUTES * 60
 
 
 def reach_deadline(started: float, deadline: float) -> float:
@@ -3091,7 +3208,7 @@ class Gate:
                 "suites would judge them at another commit"
             )
         with (
-            tempfile.TemporaryDirectory(prefix="mutation-gate-", dir=private_folder.temporary_directory()) as temporary,
+            scratch_folder("mutation-gate-") as temporary,
             worktrees(self.root, self.workers, Path(temporary), self.git) as trees,
         ):
             ran = self.run_leg(
@@ -3116,7 +3233,7 @@ class Gate:
             raise RuntimeError(problem)
         started = self.clock()
         with (
-            tempfile.TemporaryDirectory(prefix="mutation-gate-", dir=private_folder.temporary_directory()) as temporary,
+            scratch_folder("mutation-gate-") as temporary,
             worktrees(self.root, self.workers, Path(temporary), self.git) as trees,
         ):
             report = self.mutate(trees, modules, started)
@@ -3199,7 +3316,7 @@ class Gate:
 
         started = self.clock()
         with (
-            tempfile.TemporaryDirectory(prefix="mutation-gate-", dir=private_folder.temporary_directory()) as temporary,
+            scratch_folder("mutation-gate-") as temporary,
             worktrees(self.root, self.workers, Path(temporary), self.git) as trees,
         ):
             ran = self.run_leg(
