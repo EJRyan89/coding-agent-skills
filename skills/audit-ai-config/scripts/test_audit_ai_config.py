@@ -352,6 +352,22 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         self.assertEqual(([], []), (self._checks(result, "ERROR"), self._checks(result, "WARNING")))
         self.assertEqual((0, "COMPLIANT"), (result.exit_code, result.result))
 
+    def test_an_agents_md_or_claude_md_alone_shows_codex_and_not_copilot_outside_the_scheme(self) -> None:
+        # The maintainer's decision: outside the generator scheme only a file of Copilot's own starts the Copilot
+        # CLI/app checks, which on an AGENTS.md or a CLAUDE.md alone would mostly repeat Codex's findings on it.
+        cases: tuple[tuple[dict[str, str | bytes], str], ...] = (
+            ({"AGENTS.md": AGENTS_TEXT}, "Codex: effective root source: AGENTS.md"),
+            ({"CLAUDE.md": AGENTS_TEXT}, "Codex: loads none of CLAUDE.md's instructions"),
+        )
+        for files, codex in cases:
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, files)
+                result = audit.audit(root)
+                layering = [f.message for f in result.findings if f.check == "layering"]
+                self.assertTrue(any(message.startswith(codex) for message in layering), layering)
+                self.assertEqual([], [message for message in layering if "Copilot" in message])
+
     def test_an_agents_md_only_repository_has_its_codex_hooks_checked(self) -> None:
         result = self._audit({"AGENTS.md": AGENTS_TEXT, ".codex/hooks.json": UNKNOWN_HOOK_EVENT})
         self.assertEqual(["codex-hook"], self._checks(result, "ERROR"))
