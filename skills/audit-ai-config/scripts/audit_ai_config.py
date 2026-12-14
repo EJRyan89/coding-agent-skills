@@ -1750,7 +1750,7 @@ def derive_file_scope(root: Path, *, scheme: bool = True) -> dict[str, list[str]
     repository hosted on GitHub has its CLAUDE.md and AGENTS.md read by them without any setting of its own. The cloud
     agent needs its setup workflow. Outside the scheme a .github folder alone shows no Copilot surface: Copilot CLI and
     app need a file of Copilot's own (`configures_copilot`), and code review, on GitHub.com, is outside the audit's
-    compatibility window there, by the maintainer's decision of 2026-12-14.
+    compatibility window there, by the maintainer's decision.
     JetBrains and VS Code read instructions only through settings and Copilot's own files, which no file shows, so only
     a manifest targets them.
     """
@@ -2888,8 +2888,7 @@ def _codex_choice(root: Path, directory: Path, fallbacks: list[str]) -> tuple[st
 def no_source_severity(scheme: bool) -> str:
     """The severity of the layering finding that a runtime or surface in scope has no instruction source it can read:
     an ERROR where the generator scheme governs the repository and declares what it serves; elsewhere a WARNING, by the
-    maintainer's decision of 2026-12-14, since an agent with no instruction file still works, so the gap breaks
-    nothing."""
+    maintainer's decision, since an agent with no instruction file still works, so the gap breaks nothing."""
     return "ERROR" if scheme else "WARNING"
 
 
@@ -2934,6 +2933,22 @@ def _codex_size(root: Path, name: str) -> list[Finding]:
     )
 
 
+def _redirect_finding(agent: str, sources: InstructionSources, no_source: str) -> list[Finding]:
+    """A root AGENTS.md that only redirects to CLAUDE.md: the adapter, or, with no root CLAUDE.md, a redirect to
+    nothing, which leaves the agent no instructions but the redirect, so a finding of severity `no_source`."""
+    if sources.claude_md:
+        return [Finding("INFO", "layering", message=f"{agent}: AGENTS.md adapter redirects to CLAUDE.md")]
+    return [
+        Finding(
+            no_source,
+            "layering",
+            "AGENTS.md",
+            message=f"{agent}: AGENTS.md redirects to CLAUDE.md, which is not at the root — the redirect is all "
+            f"{agent} loads",
+        )
+    ]
+
+
 def _codex_root_selection(
     sources: InstructionSources, choice: tuple[str, bool] | None, no_source: str = "ERROR"
 ) -> list[Finding]:
@@ -2963,7 +2978,7 @@ def _codex_root_selection(
             name,
         )
     if name == "AGENTS.md" and sources.agents_redirects:
-        return _codex_layering_finding("INFO", "Codex: AGENTS.md adapter redirects to CLAUDE.md")
+        return _redirect_finding("Codex", sources, no_source)
     if not sources.claude_md:
         # Without a root CLAUDE.md there is none for the file Codex chooses to leave unloaded: it is the source.
         return _codex_layering_finding("INFO", f"Codex: effective root source: {name}", name)
@@ -3091,9 +3106,10 @@ def _layering_jetbrains(sources: InstructionSources) -> list[Finding]:
 def _cloud_agent_selection(sources: InstructionSources, no_source: str = "ERROR") -> Finding:
     """The one root instruction file the cloud agent selects."""
     if sources.agents_md and sources.agents_redirects:
-        return Finding(
-            severity="INFO", check="layering", message="Cloud agent: AGENTS.md adapter redirects to CLAUDE.md"
-        )
+        return _redirect_finding("Cloud agent", sources, no_source)[0]
+    if sources.agents_md and not sources.claude_md:
+        # Without a root CLAUDE.md there is none for AGENTS.md to leave unloaded: it is the source.
+        return Finding("INFO", "layering", "AGENTS.md", message="Cloud agent: effective root source: AGENTS.md")
     if sources.agents_md:
         return Finding(
             severity="INFO",
