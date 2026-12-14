@@ -6945,6 +6945,11 @@ class StopFixtures(MutantTreeFixtures):
         self.assertEqual(Outcome(self.mutant, TIMED_OUT, ("tests/fast.py", self.LONG), (0, 0)), outcome)
         self.assertEqual(900.0, self.calls[-1][1])
 
+    def test_a_suite_due_to_start_at_the_cap_itself_does_not_start(self) -> None:
+        outcome = try_mutant(self.tree, self.mutant, self.long_reach(), 100.0, self.runner({}), lambda: 100.0)
+        self.assertEqual(Outcome(self.mutant, NOT_RUN), outcome)
+        self.assertEqual([], self.calls)
+
     def test_the_clock_is_read_once_for_each_suite(self) -> None:
         times = iter([99.0, 99.5])
         outcome = try_mutant(self.tree, self.mutant, self.long_reach(), 100.0, self.runner({}), lambda: next(times))
@@ -6956,16 +6961,26 @@ class ReachCalls:
     """A bounded runner standing in for pytest and coverage.py in coverage_reach, recording each bound it is handed,
     with `late` written into the reach folder as a measured process would after `coverage combine`."""
 
-    def __init__(self, late: Sequence[str] = ()) -> None:
+    def __init__(
+        self, late: Sequence[str] = (), failing: Mapping[str, int] | None = None, suite: tuple[int, bytes] = (0, b"")
+    ) -> None:
         self.bounds: list[tuple[str, float]] = []
         self.late = late
+        self.failing = failing or {}
+        self.suite = suite
         self.folder: Path | None = None
+        self.settings = b""
+        self.limits: dict[str, object] = {}
 
     def __call__(self, command: Sequence[str], timeout: float, **keywords: Any) -> Finished:
         environment = keywords.get("env") or {}
         if "COVERAGE_PROCESS_START" in environment:
             self.folder = Path(environment["COVERAGE_PROCESS_START"]).parent
+            self.settings = Path(environment["COVERAGE_PROCESS_START"]).read_bytes()
             self.bounds.append(("suite", timeout))
+            keywords["stdout"].write(self.suite[1])
+            if self.suite[0]:
+                return Finished(self.suite[0], b"", b"")
         elif "--collect-only" in command:
             self.bounds.append(("collection", timeout))
             keywords["stdout"].write(b"tests/x.py::test_a\n")
@@ -6975,6 +6990,9 @@ class ReachCalls:
         else:
             step = command[command.index("coverage") + 1]
             self.bounds.append((step, timeout))
+            self.limits[step] = keywords.get("output_limit")
+            if step in self.failing:
+                return Finished(self.failing[step], b"", b"")
             if step == "json":
                 Path(command[command.index("-o") + 1]).write_text(json.dumps({"files": {}}), encoding="utf-8")
         return Finished(0, b"", b"")
@@ -6999,25 +7017,54 @@ def test_a_suite_the_reach_pass_starts_last_ends_every_bounded_call_before_the_s
 
 
 def test_coverage_data_written_after_the_combine_marks_the_reach_late_and_none_leaves_it_whole() -> None:
-    with mock.patch.object(mutation_gate, "run_bounded", ReachCalls(["data.host.4242.Xyz"])):
+    with mock.patch.object(mutation_gate, "run_bounded", ReachCalls(["data.host.4242.Xyz", "data.host.4243.Abc"])):
         late = mutation_gate.coverage_reach(Path("tree"), "tests/x.py", ["tools/calc.py"], 42.0)
     assert isinstance(late, Reach)
     assert late.late == (
         "left coverage data a process it started wrote after `coverage combine`, so its reach misses what that "
-        "process ran: `data.host.4242.Xyz`"
+        "process ran: `data.host.4242.Xyz, data.host.4243.Abc`"
     )
     # The combined data file, the settings, the output, the report, and the listing are the run's own.
-    with mock.patch.object(mutation_gate, "run_bounded", ReachCalls()):
+    calls = ReachCalls()
+    with mock.patch.object(mutation_gate, "run_bounded", calls):
         whole = mutation_gate.coverage_reach(Path("tree"), "tests/x.py", ["tools/calc.py"], 42.0)
     assert isinstance(whole, Reach)
-    assert whole.late == ""
+    assert (whole.late, whole.collected) == ("", 1)
+    # Each coverage step's output is read back no further than the limit, so a long one ends with the cut's note.
+    assert calls.limits == {"combine": mutation_gate.OUTPUT_LIMIT, "json": mutation_gate.OUTPUT_LIMIT}
+
+
+def test_a_coverage_step_that_fails_with_no_output_is_named_by_its_exit_alone() -> None:
+    with mock.patch.object(mutation_gate, "run_bounded", ReachCalls(failing={"combine": 3})):
+        result = mutation_gate.coverage_reach(Path("tree"), "tests/x.py", ["tools/calc.py"], 42.0)
+    assert result == "failed in `coverage combine` with exit code 3"
+
+
+def test_a_failed_reach_quotes_the_end_of_the_last_output_limit_of_what_its_suite_wrote() -> None:
+    # Of output one byte past the limit, the first byte is not read back, so the reason quotes the second alone.
+    written = b"YZ" + b" " * (mutation_gate.OUTPUT_LIMIT - 1)
+    with mock.patch.object(mutation_gate, "run_bounded", ReachCalls(suite=(1, written))):
+        result = mutation_gate.coverage_reach(Path("tree"), "tests/x.py", ["tools/calc.py"], 42.0)
+    assert result == "failed unmutated with exit code 1: `Z`"
+
+
+def test_the_reach_settings_are_written_in_utf_8_whatever_the_locale() -> None:
+    # coverage.py reads its configuration as UTF-8, so a path outside ASCII is written so on every platform.
+    calls = ReachCalls()
+    with mock.patch.object(mutation_gate, "run_bounded", calls):
+        mutation_gate.coverage_reach(Path("tr\u00e9e"), "tests/x.py", ["tools/calc.py"], 42.0)
+    assert "tr\u00e9e" in calls.settings.decode("utf-8")
+
+
+# The error a failing removal raises, whose own text the tests read back rather than the platform's wording.
+INJECTED_REMOVAL = OSError(errno.ENOTEMPTY, "Directory not empty (injected)")
 
 
 def failing_cleanup(prefix: str, removes: bool = True) -> Any:
     """TemporaryDirectory.cleanup failing for a folder whose name starts with `prefix`, as a process writing into it
     makes it fail, having removed the folder first when `removes`; every other folder is removed as before."""
     real = tempfile.TemporaryDirectory.cleanup
-    error = OSError(errno.ENOTEMPTY, "Directory not empty (injected)")
+    error = INJECTED_REMOVAL
 
     def cleanup(self: tempfile.TemporaryDirectory[str]) -> None:
         if not Path(self.name).name.startswith(prefix):
@@ -7036,14 +7083,12 @@ def test_a_reach_folder_that_cannot_be_removed_marks_the_reach_late_and_is_logge
     with mock.patch.object(mutation_gate, "run_bounded", ReachCalls()), failing_cleanup("mutation-reach-"):
         late = mutation_gate.coverage_reach(Path("tree"), "tests/x.py", ["tools/calc.py"], 42.0)
     assert isinstance(late, Reach)
+    assert (
+        late.late
+        == f"left its reach folder behind, which a process it started wrote into after its run: {INJECTED_REMOVAL}"
+    )
     assert re.fullmatch(
-        r"left its reach folder behind, which a process it started wrote into after its run: "
-        r"\[Errno \d+\] Directory not empty \(injected\)",
-        late.late,
-    ), late.late
-    assert re.fullmatch(
-        r"left .*mutation-reach-\w+ behind: \[Errno \d+\] Directory not empty \(injected\); its entries cannot be "
-        r"listed: .*\n",
+        rf"left .*mutation-reach-\w+ behind: {re.escape(str(INJECTED_REMOVAL))}; its entries cannot be listed: .*\n",
         capsys.readouterr().out,
     )
 
@@ -7077,21 +7122,24 @@ def test_the_canary_is_judged_by_its_lines_alone_so_a_late_write_in_its_folder_n
     )
 
 
-def test_a_scratch_folder_that_cannot_be_removed_is_logged_with_its_entries_and_the_run_goes_on(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_a_scratch_folder_that_cannot_be_removed_is_logged_with_its_entries_and_the_run_goes_on() -> None:
+    output = FlushRecorder()
     with (
+        contextlib.redirect_stdout(output),
         failing_cleanup("mutation-scratch-", removes=False),
         mutation_gate.scratch_folder("mutation-scratch-") as folder,
     ):
-        (folder / "data.host.7.Abc").write_bytes(b"")
-        (folder / "suite-output").write_bytes(b"")
+        for name, seconds in (("data.host.7.Abc", 1_000_000_000), ("suite-output", 1_700_000_000)):
+            (folder / name).write_bytes(b"")
+            os.utime(folder / name, (seconds, seconds))
     try:
-        assert re.fullmatch(
-            r"left .*mutation-scratch-\w+ behind: \[Errno \d+\] Directory not empty \(injected\); its entries: "
-            r"data\.host\.7\.Abc \(modified \S+\), suite-output \(modified \S+\)\n",
-            capsys.readouterr().out,
+        expected = (
+            f"left {folder} behind: {INJECTED_REMOVAL}; its entries: data.host.7.Abc (modified 2001-09-09T01:46:40Z), "
+            "suite-output (modified 2023-11-14T22:13:20Z)\n"
         )
+        assert output.getvalue() == expected
+        # The line reaches the live log as it is printed, not when the run ends.
+        assert output.flushed == [expected]
     finally:
         shutil.rmtree(folder)
 
@@ -7158,15 +7206,13 @@ def test_each_legs_run_step_ends_after_the_gates_stop_and_before_its_job_so_the_
 
 
 def test_a_reach_folder_that_cannot_be_listed_cannot_rule_out_late_data() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        missing = Path(temporary) / "gone"
-        assert mutation_gate.late_data(missing) is not None
-        reason = str(mutation_gate.late_data(missing))
-    assert re.fullmatch(
-        r"left its reach folder unlisted, so coverage data written after `coverage combine` cannot be ruled out: "
-        r"\[Errno \d+\] .*",
-        reason,
-    ), reason
+    error = PermissionError(errno.EACCES, "Permission denied (injected)")
+    with tempfile.TemporaryDirectory() as temporary, mock.patch.object(Path, "iterdir", side_effect=error):
+        reason = mutation_gate.late_data(Path(temporary))
+    assert reason == (
+        "left its reach folder unlisted, so coverage data written after `coverage combine` cannot be ruled out: "
+        f"{error}"
+    )
 
 
 def test_a_scratch_folder_left_behind_names_its_first_entries_and_counts_the_rest() -> None:
