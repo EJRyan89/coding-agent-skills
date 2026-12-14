@@ -417,6 +417,14 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         result = self._audit({"CLAUDE.md": AGENTS_TEXT})
         self.assertIn(note, [(f.severity, f.check, f.path, f.message) for f in result.findings])
         self.assertEqual((0, "COMPLIANT"), (result.exit_code, result.result))
+        # The decision names the root CLAUDE.md, the one a Codex setting can load: a .claude/CLAUDE.md alone draws no
+        # note (check 7 of references/audit-policy.md).
+        with tempfile.TemporaryDirectory() as folder:
+            dot_claude = Path(folder)
+            _write_fixture(dot_claude, {".claude/CLAUDE.md": AGENTS_TEXT})
+            alone = audit.audit(dot_claude)
+            self.assertEqual([], [f.message for f in alone.findings if f.message.startswith("Codex: loads none")])
+            self.assertEqual((0, "COMPLIANT"), (alone.exit_code, alone.result))
         named = self._audit({".codex/config.toml": 'project_doc_fallback_filenames = ["CLAUDE.md"]\n'})
         self.assertNotIn(note[3], [f.message for f in named.findings])
         self.assertIn(

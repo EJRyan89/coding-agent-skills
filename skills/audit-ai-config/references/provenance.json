@@ -228,7 +228,7 @@
         "decision": "A root AGENTS.override.md beside the project CLAUDE.md, at the root or at .claude/CLAUDE.md, masks it, an ERROR where the generator scheme governs the repository; outside the scheme, by the maintainer's decision, it is a WARNING where a root AGENTS.md redirects to CLAUDE.md, which shows its author meant Codex to follow it, and otherwise an INFO, since nothing there declares that Codex should read CLAUDE.md: check 7 of references/audit-policy.md."
       },
       {
-        "decision": "Outside the generator scheme, a root CLAUDE.md where no file shows Codex is an INFO saying Codex loads none of its instructions, by the maintainer's decision: a fact about what Codex loads, which changes no result, and which the Codex root selection reports where a file shows Codex: check 7 of references/audit-policy.md."
+        "decision": "Outside the generator scheme, a root CLAUDE.md where no file shows Codex is an INFO saying Codex loads none of its instructions, by the maintainer's decision, which names the root file, the one a Codex setting can load, so a .claude/CLAUDE.md alone draws no note: a fact about what Codex loads, which changes no result, and which the Codex root selection reports where a file shows Codex: check 7 of references/audit-policy.md."
       },
       {
         "decision": "A runtime or surface with no instruction source it reads, a root AGENTS.md redirecting to a CLAUDE.md that is not there among them, is an ERROR where the generator scheme governs the repository and declares what it serves, and elsewhere a WARNING, by the maintainer's decision, since an agent with no instruction file still works, so the gap breaks nothing: check 7 of references/audit-policy.md."
