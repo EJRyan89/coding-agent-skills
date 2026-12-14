@@ -7215,11 +7215,13 @@ def test_a_reach_folder_that_cannot_be_listed_cannot_rule_out_late_data() -> Non
     )
 
 
-def test_a_scratch_folder_left_behind_names_its_first_entries_and_counts_the_rest() -> None:
+def test_a_scratch_folder_left_behind_names_its_first_ten_entries_in_order_and_counts_the_rest() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
-        for name in ("c", "a", "b"):
-            (folder / name).write_bytes(b"")
-        with mock.patch.object(mutation_gate, "SCRATCH_ENTRIES_SHOWN", 2):
-            listed = mutation_gate.left_entries(folder)
-    assert re.fullmatch(r"its entries: a \(modified \S+Z\), b \(modified \S+Z\), and 1 more", listed), listed
+        # Written in reverse, so the listing's own order is what puts them in name order.
+        for index in reversed(range(12)):
+            (folder / f"e{index:02d}").write_bytes(b"")
+            os.utime(folder / f"e{index:02d}", (1_000_000_000, 1_000_000_000))
+        listed = mutation_gate.left_entries(folder)
+    shown = ", ".join(f"e{index:02d} (modified 2001-09-09T01:46:40Z)" for index in range(10))
+    assert listed == f"its entries: {shown}, and 2 more"
