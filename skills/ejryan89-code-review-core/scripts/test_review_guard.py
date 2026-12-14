@@ -1182,11 +1182,27 @@ class ReadLogTests(GuardFixture):
         self.assertEqual([], self.logged())
 
 
+def read_lines(data: bytes) -> list[str]:
+    """A file's lines as Claude Code's Read returns them: split at LF alone, each without one CR before its LF, the
+    first without a byte-order mark, and the empty line after a last LF included."""
+    lines = [line.removesuffix(b"\r").decode("utf-8") for line in data.split(b"\n")]
+    return [lines[0].removeprefix("\ufeff"), *lines[1:]]
+
+
+def returned(path: str | Path, first: int, lines: int) -> str:
+    """The content a Read of `lines` lines from line `first` returns: the file's own lines where the file exists, as
+    Read joins them, and synthetic text for a file the test never wrote."""
+    target = Path(path)
+    if not target.is_file():
+        return "".join(f"+ {number} | synthetic line\n" for number in range(first, first + lines))
+    return "\n".join(read_lines(target.read_bytes())[first - 1 : first - 1 + lines])
+
+
 def read_event(
     path: str | Path, first: int, lines: int, total: int, *, agent: str | None = AGENT, cwd: Path | None = None
 ) -> dict[str, Any]:
-    """A PostToolUse event of a Read, in the shape Claude Code gives it, with synthetic content: `lines` lines
-    returned from line `first` of a file Read numbers `total` lines."""
+    """A PostToolUse event of a Read, in the shape Claude Code gives it: `lines` lines returned from line `first` of a
+    file Read numbers `total` lines, with the file's own text as Read returns it."""
     event: dict[str, Any] = {
         "hook_event_name": "PostToolUse",
         "tool_name": "Read",
@@ -1195,7 +1211,7 @@ def read_event(
             "type": "text",
             "file": {
                 "filePath": str(path),
-                "content": "".join(f"+ {number} | synthetic line\n" for number in range(first, first + lines)),
+                "content": returned(path, first, lines),
                 "numLines": lines,
                 "startLine": first,
                 "totalLines": total,
@@ -1237,6 +1253,59 @@ class DiffReadCountTests(GuardFixture):
         event["tool_response"]["file"]["truncatedByTokenCap"] = True
         guard.count_diff_read(event)
         self.assertEqual([{"diff": [1, 12, 41]}], self.logged())
+
+    def test_a_line_the_token_cap_cut_short_is_not_credited(self) -> None:
+        # Claude Code cuts a whole read whose lines are too long to page at the token cap to its first characters,
+        # numbering the cut line as returned: only the lines it gave whole count, and a cut first line counts none.
+        self.claim()
+        self.diff.write_text("+ 1 | " + "x" * 5000 + "\n+ 2 | short\n", encoding="utf-8")
+        for case, content, logged in (
+            ("a cut first line", "+ 1 | " + "x" * 900, []),
+            ("a cut second line", "+ 1 | " + "x" * 5000 + "\n+ 2 | sh", [{"diff": [1, 1, 3]}]),
+        ):
+            with self.subTest(case=case):
+                before = len(self.logged())
+                event = read_event(self.diff, 1, content.count("\n") + 1, 3)
+                event["tool_input"] = {"file_path": str(self.diff)}
+                event["tool_response"]["file"].update(content=content, truncatedByTokenCap=True)
+                guard.count_diff_read(event)
+                self.assertEqual(logged, self.logged()[before:])
+
+    def test_a_response_whose_text_is_not_the_diffs_credits_only_the_lines_it_holds_whole(self) -> None:
+        self.claim()
+        for case, content, logged in (
+            ("other text", "+ 1 | something else", []),
+            ("not text", None, []),
+            ("fewer lines than it numbers", "+ 1 | line\n+ 2 | line", [{"diff": [1, 2, 41]}]),
+            ("a changed middle line", "+ 1 | line\n+ 2 | lime\n+ 3 | line", [{"diff": [1, 1, 41]}]),
+        ):
+            with self.subTest(case=case):
+                before = len(self.logged())
+                event = read_event(self.diff, 1, 3, 41)
+                event["tool_response"]["file"]["content"] = content
+                guard.count_diff_read(event)
+                self.assertEqual(logged, self.logged()[before:])
+
+    def test_a_read_that_numbered_the_diff_otherwise_is_logged_as_it_numbered_it(self) -> None:
+        # Its lines are not the diff's, so its text is not compared: the entry keeps the count it gave, which check and
+        # finalize credit nothing for and record as mismatched.
+        self.claim()
+        event = read_event(self.diff, 1, 3, 42)
+        event["tool_response"]["file"]["content"] = "a\nb\nc"
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 3, 42]}], self.logged())
+
+    def test_each_character_read_numbers_inside_a_line_is_credited_with_its_line(self) -> None:
+        # Claude Code's Read ends a line at LF alone, dropping one CR before it, and reads a byte-order mark as no
+        # text: a lone CR, the other characters str.splitlines breaks at, a CRLF, and a CR left before a CRLF stay in
+        # their lines, so a Read numbered as Read numbers is credited every line.
+        self.claim()
+        inside = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+        body = "".join(f"+ {number} | before{character}after\n" for number, character in enumerate(inside, 1))
+        self.diff.write_bytes(("\ufeff" + body + "+ 10 | crlf\r\n+ 11 | two\r\r\n").encode("utf-8"))
+        total = self.diff.read_bytes().count(b"\n") + 1
+        guard.count_diff_read(read_event(self.diff, 1, total, total))
+        self.assertEqual([{"diff": [1, total, total]}], self.logged())
 
     def test_a_read_of_another_file_or_by_another_tool_counts_nothing(self) -> None:
         self.claim()

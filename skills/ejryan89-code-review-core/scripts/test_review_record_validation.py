@@ -3726,7 +3726,6 @@ class DiffReadValidationTests(unittest.TestCase):
         cases = {
             "read in full": _diff_record(FULL_DIFF),
             "not counted": _diff_record(None),
-            "an empty diff": _diff_record({"lines": 0, "read": 0, "unread": []}),
             "partial, so INCOMPLETE": _diff_record(PARTIAL_DIFF, verdict="INCOMPLETE"),
             "ranges named in order": _diff_record(
                 {"lines": 17, "read": 13, "unread": [[1, 1], [3, 4], [17, 17]]}, verdict="INCOMPLETE"
@@ -3768,6 +3767,8 @@ class DiffReadValidationTests(unittest.TestCase):
     def test_a_diff_read_that_does_not_add_up_is_refused(self) -> None:
         ranges = "must be a first and last line, apart from and after the range before it"
         cases: dict[str, tuple[Any, type[Exception], str]] = {
+            # Every DIFF_FILE holds a file's `diff --git` line, so a diff of no lines is no diff a reviewer was given.
+            "an empty diff": ({"lines": 0, "read": 0, "unread": []}, F, _wrong(f"{DIFF_PATH}.lines", POSITIVE, 0)),
             "read past its lines": (
                 {"lines": 3, "read": 4, "unread": []},
                 R,

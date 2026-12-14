@@ -1597,13 +1597,13 @@ def _validate_reviewers(value: object, version: int) -> None:
 
 
 def _validate_diff_read(value: object, path: str) -> None:
-    """A reviewer's `diff_read`: null, not counted, or its diff's line count, the lines read, and its unread ranges,
-    each a first and last line in order, apart and ascending, within the diff, which together leave exactly the lines
-    read; and `mismatched`, only ever true."""
+    """A reviewer's `diff_read`: null, not counted, or its diff's line count, at least 1, since every diff holds a
+    file's `diff --git` line, the lines read, and its unread ranges, each a first and last line in order, apart and
+    ascending, within the diff, which together leave exactly the lines read; and `mismatched`, only ever true."""
     if value is None:
         return
     diff = READ.json_object(value, path, required=DIFF_READ_FIELDS, optional=OPTIONAL_DIFF_READ_FIELDS)
-    lines = READ.integer(diff["lines"], f"{path}.lines", minimum=0)
+    lines = READ.integer(diff["lines"], f"{path}.lines", minimum=1)
     read = READ.integer(diff["read"], f"{path}.read", minimum=0)
     if read > lines:
         raise RecordError(f"{path}.read must not exceed its lines")

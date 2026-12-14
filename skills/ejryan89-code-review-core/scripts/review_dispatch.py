@@ -373,17 +373,21 @@ def diff_coverage(run: Path, state: RunState, role: RunRole) -> DiffRead | None:
     where nothing counted it: a run no guard holds, a role whose run.json entry names no diff, or an attempt with no
     log, which `unguarded_roles` refuses.
 
-    A logged read is credited for the lines it returned only when the line count it logged is the diff's as Read
-    numbers it: a Read that numbered the diff otherwise, as one that also breaks lines at a lone CR would, gives line
-    numbers that are not the diff's, so it is credited nothing and the result says `mismatched`. Only the current
-    attempt's log counts; an earlier attempt's reads were another reviewer's. A log it cannot read, or a diff, raises
-    OSError, and a log line of another shape PipelineError, never a read of nothing."""
+    A logged read is credited for the lines it returned whole only when the line count it logged is the diff's as Read
+    numbers it, at line feeds alone: a Read that numbered the diff otherwise, as a later Read that also broke lines
+    elsewhere would, gives line numbers that are not the diff's, so it is credited nothing and the result says
+    `mismatched`. Only the current attempt's log counts; an earlier attempt's reads were another reviewer's. A log it
+    cannot read, or a diff, raises OSError, and a log line of another shape, or an empty diff, PipelineError, never a
+    read of nothing: prepare writes no diff without a file's `diff --git` line, so an empty one is a run file changed
+    after it, with no line a reviewer could read."""
     if not guard_runs(state["runtime"], run_dispatch(state)) or "diff_file" not in role:
         return None
     log = attempt_log(run, state, role["id"])
     if not file_presence.is_present(log, other_is_absent=True):
         return None
     lines, numbered = _diff_line_counts(Path(role["diff_file"]))
+    if not lines:
+        raise PipelineError(f"{role['id']}'s DIFF_FILE {role['diff_file']} is empty")
     # Each entry is_diff_entry accepts is a dict holding three whole numbers in order.
     spans = [cast("dict[str, list[int]]", entry)["diff"] for _, entry in _log_entries(log) if is_diff_entry(entry)]
     credited = sorted((first, min(last, lines)) for first, last, total in spans if total == numbered and first <= lines)

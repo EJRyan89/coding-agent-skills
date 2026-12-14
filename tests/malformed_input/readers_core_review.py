@@ -480,7 +480,8 @@ GUARD_ROLES = {
 }
 GUARD_RESTRICTED = {"restricted": {"work/issues.json": ["example"]}}
 # A PostToolUse event for a Read of the claimed role's diff, as Claude Code gives it, which the count reads. The diff
-# lies under the temporary directory, where the guard takes every path it reads to lie, though nothing writes it.
+# lies under the temporary directory, where the guard takes every path it reads to lie, though nothing writes it: the
+# count is given its lines, GUARD_DIFF_LINES, in place of reading it.
 GUARD_RUN = Path(tempfile.gettempdir()) / "code-review-run-example"
 GUARD_DIFF = str(GUARD_RUN / "work" / "example.diff")
 GUARD_DIFF_READ = {
@@ -493,6 +494,7 @@ GUARD_DIFF_READ = {
         "file": {"filePath": GUARD_DIFF, "content": "+x\n", "numLines": 1, "startLine": 1, "totalLines": 2},
     },
 }
+GUARD_DIFF_LINES = ["+x", ""]
 
 
 def _guard_post(path: Path) -> object:
@@ -503,6 +505,7 @@ def _guard_post(path: Path) -> object:
     claim = (GUARD_RUN, {"id": "example", "diff_file": GUARD_DIFF})
     with (
         mock.patch.object(review_guard, "_load_claim", return_value=claim),
+        mock.patch.object(review_guard, "_diff_lines", return_value=GUARD_DIFF_LINES),
         mock.patch.object(review_guard, "_append_entry", lambda _claim, entry: counted.append(entry)),
     ):
         review_guard.post(text_of(path))
@@ -889,8 +892,6 @@ READERS = [
             "wrong_type:cwd": "the PreToolUse hook denies a Read whose event gives a cwd that is not a string, so "
             "no such Read runs to be counted; were one counted, its absolute paths never use the working directory "
             "the count falls back to",
-            "wrong_type:tool_response.file.content": "it counts the lines by the response's numbers and never reads "
-            "the text the Read returned",
         },
     ),
     Reader(

@@ -135,6 +135,7 @@ from path_containment import may_lie_in, relative_within, resolved_path, within
 from path_keys import path_key, same_parts
 from skill_roots import plugin_name
 from snapshot_manifest import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError, snapshot_paths
+from text_lines import LINE_FEED, line_starts
 from typed_fields import FieldError, FieldReader
 
 EXIT_CONTRACT_EXEMPT = (
@@ -1115,9 +1116,17 @@ def count_diff_read(event: dict[str, Any], plugin: str | None = PLUGIN) -> None:
 
 
 def _diff_span(event: dict[str, Any], claim: Claim) -> tuple[int, int, int] | None:
-    """The first and last line a Read of the claimed role's diff returned, and the diff's line count as Read numbered
-    it, from the tool response; None for a Read of another file, a role with no diff, a response that is not the text
-    of that file, or one whose numbers are not whole numbers in order. A Read that returned no line counts none."""
+    """The first and last line a Read of the claimed role's diff returned whole, and the diff's line count as Read
+    numbered it, from the tool response; None for a Read of another file, a role with no diff, a response that is not
+    the text of that file, one whose numbers are not whole numbers in order, or one that holds no line of the diff
+    whole. A Read that returned no line counts none.
+
+    A Read that numbered the diff as its line feeds do is credited only the lines, from its first, whose text in the
+    response is the diff's own line: Claude Code cuts a whole read past its token cap inside a line it cannot page and
+    still numbers that line as returned, and a line it gave in part is one the reviewer did not read. A Read that
+    numbered it otherwise is logged as it numbered it, its lines not the diff's, which check and finalize credit
+    nothing for. The diff is read once for each Read of it that a claimed reviewer makes, and a diff that cannot be
+    read raises OSError, which leaves the Read uncounted."""
     diff = claim[1].get("diff_file")
     tool_input, response = event.get("tool_input"), event.get("tool_response")
     if not isinstance(diff, str) or not isinstance(tool_input, dict) or not isinstance(response, dict):
@@ -1132,7 +1141,32 @@ def _diff_span(event: dict[str, Any], claim: Claim) -> tuple[int, int, int] | No
     first, count, total = (_whole(file.get(key)) for key in ("startLine", "numLines", "totalLines"))
     if first is None or count is None or total is None or count < 1 or first < 1 or first + count - 1 > total:
         return None
-    return first, first + count - 1, total
+    own = _diff_lines(target)
+    if total != len(own):
+        return first, first + count - 1, total
+    content = file.get("content")
+    given = _read_lines(content)[:count] if isinstance(content, str) else []
+    held = 0
+    while held < len(given) and given[held] == own[first - 1 + held]:
+        held += 1
+    return (first, first + held - 1, total) if held else None
+
+
+def _diff_lines(diff: Path) -> list[str]:
+    """The diff's lines as Claude Code's Read gives them: numbered as `_read_lines` numbers them, each without one CR
+    before its LF, and the first without a byte-order mark. A diff that cannot be read raises OSError."""
+    own = [line.removesuffix("\r") for line in _read_lines(diff.read_bytes().decode("utf-8", errors="replace"))]
+    return [own[0].removeprefix("\ufeff"), *own[1:]]
+
+
+def _read_lines(text: str) -> list[str]:
+    """`text`'s lines as Claude Code's Read numbers them: ended at a line feed alone, every other character, a lone
+    CR, U+2028, and the rest that str.splitlines breaks at included, part of its line, and the empty line after a
+    last line feed counted."""
+    starts = line_starts(text, LINE_FEED)
+    return [
+        text[start:end] for start, end in zip(starts, [start - 1 for start in starts[1:]] + [len(text)], strict=True)
+    ]
 
 
 def _whole(value: object) -> int | None:

@@ -223,6 +223,13 @@ def whole_read_total(diff: Path) -> int:
     return diff.read_bytes().count(b"\n") + 1
 
 
+def returned_text(diff: Path, first: int, last: int) -> str:
+    """The text Claude Code's Read returns of lines `first` to `last` of `diff`: its own lines, split at LF alone,
+    each without one CR before its LF, joined as Read joins them."""
+    lines = [line.removesuffix(b"\r").decode("utf-8") for line in diff.read_bytes().split(b"\n")]
+    return "\n".join(lines[first - 1 : last])
+
+
 def read_whole_diff(role: Mapping[str, Any], agent: str) -> None:
     """The guard's PostToolUse hook counting a reviewer's one Read of the whole of its role's DIFF_FILE, with the
     response Claude Code gives it; the role is the one `agent` claimed."""
@@ -237,7 +244,13 @@ def read_whole_diff(role: Mapping[str, Any], agent: str) -> None:
             "tool_input": {"file_path": diff},
             "tool_response": {
                 "type": "text",
-                "file": {"filePath": diff, "content": "", "numLines": total, "startLine": 1, "totalLines": total},
+                "file": {
+                    "filePath": diff,
+                    "content": returned_text(Path(diff), 1, total),
+                    "numLines": total,
+                    "startLine": 1,
+                    "totalLines": total,
+                },
             },
             "cwd": str(run),
             "agent_id": agent,
@@ -4080,7 +4093,7 @@ class DiffReadTests(PipelineFixture):
                     "type": "text",
                     "file": {
                         "filePath": diff,
-                        "content": "",
+                        "content": returned_text(Path(diff), first, last),
                         "numLines": last - first + 1,
                         "startLine": first,
                         "totalLines": total,
@@ -4207,6 +4220,39 @@ class DiffReadTests(PipelineFixture):
             "numbered its diff with another line count, so that read could not be counted).",
             report,
         )
+
+    def test_a_diff_holding_every_character_read_keeps_inside_a_line_is_read_in_full(self) -> None:
+        # Claude Code's Read ends a line at LF alone, so a lone CR, a CRLF, and the characters str.splitlines breaks at
+        # stay in their lines: Read numbers the diff as its LFs do, and reading it whole is reading it in full.
+        inside = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+        text = "".join(f"value_{number} = 'before{character}after'\n" for number, character in enumerate(inside, 1))
+        self.push({"app/breaks.py": text + "crlf = 1\r\n"})
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        data = Path(self.state(role)["roles"][0]["diff_file"]).read_bytes()
+        self.assertTrue(all(character.encode("utf-8") in data for character in inside), "the diff holds each one")
+        total = data.count(b"\n") + 1
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, total, total=total)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        line, reviewer, _ = self.recorded(run)
+        self.assertIn(" diff=full ", line)
+        self.assertEqual({"lines": total - 1, "read": total - 1, "unread": []}, reviewer["diff_read"])
+
+    def test_an_empty_diff_file_is_refused_never_counted_as_read(self) -> None:
+        # Prepare never writes one, since it refuses a pull request that changes no files, and check refuses a run file
+        # changed after it: an empty DIFF_FILE is refused where its reads are counted too, never read in full.
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        state = self.state(role)
+        diff = Path(state["roles"][0]["diff_file"])
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 18)
+        diff.write_bytes(b"")
+        with self.assertRaises(review_run.PipelineError) as caught:
+            review_dispatch.diff_coverage(run, state, state["roles"][0])
+        self.assertEqual(f"generic-review's DIFF_FILE {diff} is empty", str(caught.exception))
 
     def test_a_role_that_only_gives_dispositions_is_never_held_to_its_diff(self) -> None:
         self.configure(self.repository_reviewer("review/specialists.json"))
