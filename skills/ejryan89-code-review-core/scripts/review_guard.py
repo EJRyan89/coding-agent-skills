@@ -1122,8 +1122,9 @@ def _diff_span(event: dict[str, Any], claim: Claim) -> tuple[int, int, int] | No
     whole. A Read that returned no line counts none.
 
     A Read that numbered the diff as its line feeds do is credited only the lines, from its first, whose text in the
-    response is the diff's own line: Claude Code cuts a whole read past its token cap inside a line it cannot page and
-    still numbers that line as returned, and a line it gave in part is one the reviewer did not read. A Read that
+    response is the diff's own line: a line Read gave in part, as Claude Code gives one when it cuts a whole read past
+    its token cap inside a line it cannot page and still numbers that line as returned, is one the reviewer did not
+    read, whatever cut it. A Read that
     numbered it otherwise is logged as it numbered it, its lines not the diff's, which check and finalize credit
     nothing for. The diff is read once for each Read of it that a claimed reviewer makes, and a diff that cannot be
     read raises OSError, which leaves the Read uncounted."""
