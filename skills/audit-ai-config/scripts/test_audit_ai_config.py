@@ -677,24 +677,27 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             "AGENTS.md": redirect,
             ".github/workflows/copilot-setup-steps.yml": "on: workflow_dispatch\n",
         }
+        # The setup steps show the cloud agent and Copilot CLI, whose combined sources hold nothing but the redirect.
         broken = [
-            "Codex: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Codex loads",
             "Cloud agent: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Cloud agent loads",
+            "Codex: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Codex loads",
+            "Copilot CLI/app: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Copilot "
+            "CLI/app loads",
         ]
         result = self._audit(files)
         self.assertEqual("unconfigured", result.authority)
         self.assertEqual(
             [("WARNING", "AGENTS.md", message) for message in broken],
-            [(f.severity, f.path, f.message) for f in result.findings if "redirects to CLAUDE.md" in f.message],
+            sorted((f.severity, f.path, f.message) for f in result.findings if "redirects to CLAUDE.md" in f.message),
         )
         self.assertEqual([], self._checks(result, "ERROR"))
         # Inside the scheme, where it declares what it serves, the same broken redirect is an ERROR.
         found = audit.check_instruction_layering(
-            self.root, {"runtimes": ["codex"], "surfaces": ["cloud_agent"]}, scheme=True
+            self.root, {"runtimes": ["codex"], "surfaces": ["copilot_cli", "cloud_agent"]}, scheme=True
         )
         self.assertEqual(
             [("ERROR", message) for message in broken],
-            [(f.severity, f.message) for f in found if "redirects to CLAUDE.md" in f.message],
+            sorted((f.severity, f.message) for f in found if "redirects to CLAUDE.md" in f.message),
         )
         _write_fixture(self.root, {"CLAUDE.md": AGENTS_TEXT})
         result = audit.audit(self.root)
@@ -776,6 +779,79 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
                             ],
                         )
                         self.assertEqual(expected[2], result.result)
+
+    def test_an_empty_root_file_codex_chooses_is_a_missing_source_of_the_schemes_severity(self) -> None:
+        # Codex chooses an empty root file and skips it, so it loads no root instructions: a missing source, an ERROR
+        # inside the generator scheme and a WARNING outside it.
+        message = "Codex: the root {} is empty — Codex chooses it, skips it, and loads no root instructions"
+        for name in ("AGENTS.md", "AGENTS.override.md"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _write_fixture(root, {name: " \n"})
+                result = audit.audit(root)
+                self.assertEqual(
+                    [("WARNING", name, message.format(name))],
+                    [(f.severity, f.path, f.message) for f in result.findings if f.message.startswith("Codex")],
+                )
+                self.assertEqual("COMPLIANT", result.result)
+                inside = audit.check_instruction_layering(root, {"runtimes": ["codex"]}, scheme=True)
+                self.assertEqual(
+                    [("ERROR", message.format(name))],
+                    [(f.severity, f.message) for f in inside if f.message.startswith("Codex")],
+                )
+
+    def test_copilot_cli_counts_a_redirect_to_a_missing_claude_md_as_no_source(self) -> None:
+        # Copilot CLI and app combine their sources, so a redirect to a CLAUDE.md the repository does not hold adds
+        # nothing: beside another source it is left out, and alone it is all they load.
+        mcp = {".github/mcp.json": '{"mcpServers": {}}\n'}
+        instructions = {".github/copilot-instructions.md": AGENTS_TEXT}
+        alone = (
+            "WARNING",
+            "Copilot CLI/app: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Copilot CLI/app "
+            "loads",
+        )
+        beside = ("INFO", "Copilot CLI/app: effective sources: .github/copilot-instructions.md")
+        held = ("INFO", "Copilot CLI/app: effective sources: CLAUDE.md, AGENTS.md")
+        for extra, claude, expected in ((mcp, False, alone), (instructions, False, beside), (mcp, True, held)):
+            with self.subTest(extra=extra, claude=claude), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                files: dict[str, str | bytes] = {"AGENTS.md": REDIRECTING_AGENTS, **extra}
+                _write_fixture(root, {**files, **({"CLAUDE.md": AGENTS_TEXT} if claude else {})})
+                result = audit.audit(root)
+                self.assertEqual(
+                    [expected],
+                    [
+                        (f.severity, f.message)
+                        for f in result.findings
+                        if f.message.startswith("Copilot CLI/app:") and "folder trust" not in f.message
+                    ],
+                )
+                self.assertEqual("COMPLIANT", result.result)
+
+    def test_a_conforming_override_over_the_adapter_keeps_the_missing_claude_md_an_error(self) -> None:
+        # The scheme requires the CLAUDE.md its adapter redirects to. A generator and its parity workflow make the
+        # repository conforming without one; with Copilot's own instructions code review has a source, so the
+        # override's finding is the one ERROR that reports the missing CLAUDE.md.
+        files: dict[str, str | bytes] = {
+            ".github/scripts/ai_config.py": "SOURCE = 'CLAUDE.md'\n",
+            ".github/workflows/parity.yml": "steps:\n  - run: python .github/scripts/ai_config.py --check\n",
+            ".github/copilot-instructions.md": AGENTS_TEXT,
+            "AGENTS.md": REDIRECTING_AGENTS,
+            "AGENTS.override.md": AGENTS_TEXT,
+        }
+        result = self._audit(files)
+        self.assertEqual("conforming", result.authority)
+        self.assertEqual(
+            [
+                (
+                    "AGENTS.override.md",
+                    "AGENTS.override.md masks the generated AGENTS.md adapter, and the CLAUDE.md the adapter redirects "
+                    "to is missing",
+                )
+            ],
+            [(f.path, f.message) for f in result.findings if f.severity == "ERROR"],
+        )
+        self.assertEqual("ERRORS", result.result)
 
     def test_a_conforming_override_masks_the_project_claude_md_wherever_it_is(self) -> None:
         # Claude Code reads the project CLAUDE.md at the root or at .claude/CLAUDE.md, so either is the CLAUDE.md an
@@ -9338,11 +9414,24 @@ class CodexLayeringTests(unittest.TestCase):
         )
 
     def test_a_root_override_beside_a_redirect_to_no_claude_md_is_the_source(self) -> None:
-        # With no root CLAUDE.md there is nothing for the redirect to load, so the override masks nothing: it is the
-        # one root file Codex loads.
+        # With no project CLAUDE.md there is nothing for the redirect to load, so outside the generator scheme the
+        # override masks nothing: it is the one root file Codex loads. The scheme requires the CLAUDE.md its adapter
+        # redirects to, so there the missing CLAUDE.md is the ERROR the override must not hide.
+        self.assertEqual(
+            [
+                (
+                    "ERROR",
+                    "AGENTS.override.md",
+                    "AGENTS.override.md masks the generated AGENTS.md adapter, and the CLAUDE.md the adapter redirects "
+                    "to is missing",
+                )
+            ],
+            self._codex({"AGENTS.md": REDIRECTING_AGENTS, "AGENTS.override.md": "Override.\n"}),
+        )
+        outside = audit._layering_codex(self.root, audit._instruction_sources(self.root), "WARNING", scheme=False)
         self.assertEqual(
             [("INFO", "AGENTS.override.md", "Codex: effective root source: AGENTS.override.md")],
-            self._codex({"AGENTS.md": REDIRECTING_AGENTS, "AGENTS.override.md": "Override.\n"}),
+            [(f.severity, f.path, f.message) for f in outside],
         )
 
     def test_an_empty_file_codex_chooses_is_skipped_without_trying_the_next(self) -> None:

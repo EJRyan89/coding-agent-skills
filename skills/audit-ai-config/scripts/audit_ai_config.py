@@ -2991,9 +2991,25 @@ def _codex_root_selection(
             " — Codex will not load CLAUDE.md through the adapter",
             name,
         )
-    if not holds_text:
+    if (
+        scheme
+        and name == "AGENTS.override.md"
+        and sources.agents_md
+        and sources.agents_redirects
+        and not sources.project_claude_md
+    ):
+        # The scheme requires the CLAUDE.md its adapter redirects to: the override masks the adapter, and with no
+        # CLAUDE.md the adapter would load nothing, so the missing source is the ERROR the override must not hide.
         return _codex_layering_finding(
             "ERROR",
+            "AGENTS.override.md masks the generated AGENTS.md adapter, and the CLAUDE.md the adapter redirects to is"
+            " missing",
+            name,
+        )
+    if not holds_text:
+        # A root file Codex chooses and skips leaves it no root instructions: a missing source.
+        return _codex_layering_finding(
+            no_source,
             f"Codex: the root {name} is empty — Codex chooses it, skips it, and loads no root instructions",
             name,
         )
@@ -3067,13 +3083,16 @@ def _nested_codex_instructions(root: Path, sources: InstructionSources) -> list[
 
 def _layering_copilot_cli(sources: InstructionSources, no_source: str = "ERROR") -> list[Finding]:
     """The instruction files Copilot CLI and the Copilot app load: its command reference reads the rules under
-    .claude/rules the way it reads .github/instructions."""
+    .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
+    repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
+    finding of severity `no_source`, as for Codex."""
+    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
     effective = [
         name
         for name, present in (
             ("CLAUDE.md", sources.claude_md),
             (".claude/CLAUDE.md", sources.dot_claude_md),
-            ("AGENTS.md", sources.agents_md),
+            ("AGENTS.md", sources.agents_md and not broken_redirect),
             (".github/copilot-instructions.md", sources.copilot_instructions),
             ("GEMINI.md", sources.gemini_md),
             (".github/instructions", sources.path_instructions),
@@ -3081,7 +3100,9 @@ def _layering_copilot_cli(sources: InstructionSources, no_source: str = "ERROR")
         )
         if present
     ]
-    if effective:
+    if broken_redirect and not effective:
+        first = _redirect_finding("Copilot CLI/app", sources, no_source)[0]
+    elif effective:
         first = Finding(
             severity="INFO",
             check="layering",
