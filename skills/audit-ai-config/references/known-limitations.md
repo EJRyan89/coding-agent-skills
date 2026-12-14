@@ -38,9 +38,11 @@ report is explicitly `manifest-declared-only` and emits a warning naming the rea
 a structurally valid but narrowed manifest can still suppress checks. When no manifest exists either,
 no editable scope exists to narrow, and the report is `file-derived`: the layering checks cover the
 runtimes and surfaces the repository's files show it serves, which an informational finding names.
-That reading is a heuristic: a `.github` folder stands for Copilot's CLI, app, and code review, though
-a repository on GitHub may not use them, and JetBrains and VS Code, which only settings and Copilot's
-own files show, are never covered without a manifest. When no file shows a runtime or surface, the
+That reading is a heuristic: in a conforming repository a `.github` folder stands for Copilot's CLI,
+app, and code review, though a repository on GitHub may not use them; in any other repository Copilot's
+CLI and app are covered only when one of Copilot's own files shows them, and code review never is; and
+JetBrains and VS Code, which only settings and Copilot's own files show, are never covered without a
+manifest. When no file shows a runtime or surface, the
 report is `no-declared-scope`. A future independently trusted configuration artifact could close that
 remaining gap.
 

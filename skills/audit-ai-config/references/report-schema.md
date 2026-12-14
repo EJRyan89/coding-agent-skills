@@ -29,7 +29,7 @@ The Markdown, relay, and JSON reports include repository `authority` plus `scope
   runtimes and surfaces the layering checks cover, which a `scope` `INFO` names (check 3 of `audit-policy.md`);
 - `no-declared-scope` when there is neither a manifest nor a recognized generator, and no file shows a runtime or
   surface;
-- `not-applicable` before authority is conforming.
+- `not-applicable` when the inventory found nothing to check, so no check after authority classification ran.
 
 ## Finding Structure
 
@@ -60,12 +60,13 @@ the exit code, which `ERRORS` and `INCONCLUSIVE` share:
 |---|---|---|
 | `RESULT COMPLIANT` | `0` | Compliant within statically verifiable scope |
 | `RESULT ERRORS` | `1` | One or more `ERROR`-level findings |
-| `RESULT INCONCLUSIVE` | `1` | Ambiguous, unconfigured, or alternative authority; cannot confirm compliance or non-compliance |
+| `RESULT INCONCLUSIVE` | `1` | No `ERROR` finding, but nothing to audit (`not-applicable`), no runtime or surface the files show outside the generator scheme (`no-declared-scope`), or an alternative canonical source whose generated files the audit cannot check; cannot confirm compliance or non-compliance |
 | `FAILED <reason>` | `1` | No report; the line names why |
 | (usage text on stderr) | `2` | A usage error: arguments the engine rejects |
 
-Ambiguous repositories must not return `0`. `INCONCLUSIVE` takes precedence over `ERROR` findings. JSON output has no
-`RESULT` line: a non-conforming `authority` is inconclusive, otherwise `exitCode` `1` means `ERROR` findings.
+A run that leaves something unjudged must not return `0`. `ERROR` findings take precedence over `INCONCLUSIVE`, since
+the checks that found them ran. JSON output has no `RESULT` line: `exitCode` `1` with an `ERROR` finding means `ERRORS`,
+and without one `INCONCLUSIVE`.
 
 ## Ordering
 
