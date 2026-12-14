@@ -137,12 +137,14 @@ A `HANDSHAKE_FAILED <name> source=<files> <reason>` line is reported as that ser
 
 Claude Code reads a `CLAUDE.md` file's imports through a lexer derived from marked, whose rules the audit's line,
 heading, break, underline, list-marker, fence, and comment rules are transcribed from, with marked's licence notice
-above them. The audit places an import only where every reading of those rules agrees on what Claude Code loads: in
-a paragraph, an ATX heading, or a list item at the line's start with one space after its marker and its wrapped
-lines indented to its text, read from a blank line, a fenced code block, or a comment block on. Where the text
-around the import holds markup that may open an inline construct, such as `*`, `[`, `<`, a backslash, or an `_` at a
-word's edge, the import is placed only when its path holds none of it and no `` ` ``, `>`, `)`, or `]` stands after
-it in the same paragraph, heading, or item.
+above them. Past the front matter Claude Code's loader takes off, the audit places an import only where every reading
+of those rules agrees on what Claude Code loads: in a paragraph, an ATX heading, or a list item at the line's start
+with one space after its marker and its wrapped lines indented to its text, read from a blank line, a fenced code
+block, or a comment block on. A code block or a code span holds no import, and a comment block is skipped. Where the
+text around the import holds markup that may open an inline construct, such as `*`, `[`, `<`, a backslash, or an `_`
+at a word's edge, the import is placed only when its path holds none of it and no `` ` ``, `>`, `)`, or `]` stands
+after it in the same paragraph, heading, or item: so `**Style**: @docs/style.md` and `- See [guide](g.md) and @x.md`
+name their paths, while `See *@x.md*` names none.
 
 Every other import is named in one `INFO`, never as loaded, with each path it may load as:
 
