@@ -6012,6 +6012,30 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(expected, audit.read_claude_imports(text))
 
+    def test_an_inline_html_form_left_open_before_an_import_leaves_it_placed_and_one_closed_after_it_unknown(
+        self,
+    ) -> None:
+        # marked's inline rules close a comment only at -->, since its inline comment drops the block rule's end of
+        # text, an open tag, a declaration, and an autolink only at >, a processing instruction at ?>, and CDATA at
+        # ]]>; left open, each is text, so the import after it loads, as Claude Code's recorded loads of a paragraph's
+        # `see <!-- @x.md` show. Closed after the import, each may hold it, so the import is named unknown.
+        for opener in ("<!--", "<a", "<?", "<!X", "<![CDATA[", "<http://u"):
+            with self.subTest(opener=opener):
+                self.assertEqual(audit.ClaudeImports(["a.md"]), audit.read_claude_imports(f"See {opener} @a.md now\n"))
+        self.assertEqual(audit.ClaudeImports(["a.md"]), audit.read_claude_imports("See <!-- x\n@a.md\n"))
+        cases = {
+            "See <!-- @a.md -->\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
+            "See <!-- x\n@a.md -->\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
+            "See <a @a.md>\n": audit.ClaudeImports([], ["a.md", "a.md>"]),
+            "See <? @a.md ?>\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
+            "See <!X @a.md>\n": audit.ClaudeImports([], ["a.md", "a.md>"]),
+            "See <![CDATA[ @a.md ]]>\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
+            "See <http://u @a.md>\n": audit.ClaudeImports([], ["a.md", "a.md>"]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.read_claude_imports(text))
+
     def test_a_heading_s_closing_marks_are_taken_off_only_where_they_stand_alone_or_after_a_space(self) -> None:
         # As marked's heading tokenizer takes them: after an escaped space, the closing # goes and the trimmed text
         # ends at a backslash, which leaves the path unknown; a # after any other character stays, and so does the

@@ -150,7 +150,8 @@ Every other import is named in one `INFO`, never as loaded, with each path it ma
 
 - from a chunk of lines that may open a construct reaching past a blank line, a blockquote, HTML (a comment directly
   under other text included), a link reference definition, a fence indented or after a list marker or on the file's
-  last line, or a comment that does not close, to the end of the file;
+  last line, or a comment that does not close, to the end of the file, an import on a line before the opening one in
+  the same chunk included, such as `@a.md` in `@a.md` followed by `> q`;
 - in a chunk holding any other line the audit does not read surely, such as a nested list item, a setext underline,
   or a line indented four spaces;
 - in a list item, a path only Claude Code's raw reading of the item gives, such as one in a code span, since Claude
