@@ -854,8 +854,9 @@ UNCAUGHT_CODE = 1
 # What the exit reader reads a reference to as an exit wherever the reference leaves its sight: an exit call, and
 # run_main, which exits with what the function it is given returns.
 EXIT_REFERENCES = exit_calls.EXIT_CALLS | {RUN_MAIN}
-# The modules that hold an exit call, any attribute of which a script may call through the module as a value.
-EXIT_MODULES = frozenset({"sys", "os", "builtins"})
+# The modules that hold an exit call, as exit_calls' EXIT_CALLS names them, any attribute of which a script may call
+# through the module as a value.
+EXIT_MODULES = frozenset(module for module, _, _ in (name.rpartition(".") for name in exit_calls.EXIT_CALLS) if module)
 # The attributes Python gives every function and class that hold data, which reading runs nothing.
 DATA_ATTRIBUTES = frozenset({"__name__", "__qualname__", "__module__", "__doc__"})
 # Lines that bound what a subagent sends back; without one, every reply lands in the orchestrator's context.

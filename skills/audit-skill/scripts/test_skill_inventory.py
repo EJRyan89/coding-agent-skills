@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import check_provenance
 import command_wrappers
 import dotnet_solution
+import exit_calls
 import exit_constants
 import git_subcommands
 import markdown_sections
@@ -8803,3 +8804,10 @@ def test_a_reference_followed_past_the_depth_limit_may_be_a_print() -> None:
     limit = nesting_depth.DEPTH_LIMIT
     assert skill_inventory.python_facts(script(limit)).lines == {}
     assert skill_inventory.python_facts(script(limit + 1)).lines == {"READY": limit + 6}
+
+
+def test_the_modules_whose_value_the_exit_reader_reads_as_an_exit_are_those_exit_calls_names() -> None:
+    # The exit reader reads sys, os, and builtins taken as a value as an exit, since each holds an exit call; the set
+    # is derived from exit_calls' EXIT_CALLS, so an exit call of another module is read the same way once named there.
+    assert {"builtins", "os", "sys"} == skill_inventory.EXIT_MODULES
+    assert {name.rpartition(".")[0] for name in exit_calls.EXIT_CALLS} - {""} == skill_inventory.EXIT_MODULES
