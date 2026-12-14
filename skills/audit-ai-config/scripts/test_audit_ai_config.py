@@ -5776,6 +5776,29 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "- See [guide](g.md) and @x.md\n": ["x.md"],
             "See <b>x</b> @y.md\n": ["y.md"],
             "# *Note* @n.md\n": ["n.md"],
+            # A line may start with any letter, and a path hold any, U+200B and U+001C included: neither is a
+            # JavaScript space, so neither starts a refused line, ends a path, or is trimmed off a heading.
+            "Xavier wrote @a.md\n": ["a.md"],
+            "See @notes/XY.md\n": ["notes/XY.md"],
+            "​See @a.md\n": ["a.md"],
+            "# @a.md\x1c\n": ["a.md\x1c"],
+            # A byte order mark is taken off, and a line of tabs and spaces where a chunk would start is passed over.
+            "﻿@a.md\n": ["a.md"],
+            "\t\n@a.md\n": ["a.md"],
+            # Each bullet marked lets interrupt a paragraph starts an item, and a paragraph starts under a heading or a
+            # break of any of the break's characters.
+            "Text\n* @star.md\n": ["star.md"],
+            "Text\n+ @plus.md\n": ["plus.md"],
+            "Text\n1. @one.md\n": ["one.md"],
+            "Text\n1) @paren.md\n": ["paren.md"],
+            "# Title\nSee @a.md\n": ["a.md"],
+            "* * *\n@after_break.md\n": ["after_break.md"],
+            # An item's text starts after its marker, so a * marker is no emphasis in front of its code span; an
+            # unpaired run of backticks pairs with nothing, and the code span after it still holds its @; and markup
+            # inside a code span is code.
+            "* @a.md `x`\n": ["a.md"],
+            "`` ` @b.md` @a.md\n": ["a.md"],
+            "`*` @a.md `x`\n": ["a.md"],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -5815,6 +5838,14 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "@x.md\n---\n": ["x.md"],
             "# Project\n<!-- note -->\n\n@docs/a.md\n": ["docs/a.md"],
             "See\u2028@x.md\n": ["x.md"],
+            # A line starting with a JavaScript space, U+2000 among them; an item's line indented short of its text;
+            # a paragraph's line indented by a tab after a space; an _ at a paragraph's start before a code span; and a
+            # fence on the file's last line, with no line feed after it, which ends no paragraph.
+            "\u2000@x.md\n": ["x.md"],
+            "- @a.md\n @b.md\n": ["a.md", "b.md"],
+            "Intro @a.md\n \t@b.md\n": ["a.md", "b.md"],
+            "_ @a.md `x`\n": ["a.md"],
+            "@a.md\n```": ["a.md"],
         }
         for text, paths in cases.items():
             with self.subTest(text=text):
@@ -5851,6 +5882,9 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "Text @a.md\n```\n@inside.md\n```\n@after.md\n": audit.ClaudeImports(["a.md", "after.md"]),
             "``` a`b @x.md\n": audit.ClaudeImports(["x.md"]),
             "```\n@unclosed.md\n": audit.ClaudeImports([]),
+            "```\n```\n@after.md\n": audit.ClaudeImports(["after.md"]),
+            "```\n@unclosed.md": audit.ClaudeImports([]),
+            "@a.md\n```\n": audit.ClaudeImports(["a.md"]),
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -5865,6 +5899,9 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "<!-- a --> @left.md <!-- b -->\n@after.md\n": audit.ClaudeImports(["after.md"], ["left.md"], ["left.md"]),
             "<!--> @left.md\n@after.md\n": audit.ClaudeImports(["after.md"], ["left.md"], ["left.md"]),
             "<!-- c -->\n\n\n@after.md\n": audit.ClaudeImports(["after.md"]),
+            "<!-- a -->\n\n<!-- b --> @left.md\n": audit.ClaudeImports([], ["left.md"], ["left.md"]),
+            "<!-- a --><!-- @in.md --> @left.md\n": audit.ClaudeImports([], ["left.md"], ["left.md"]),
+            "<!-- a\n--> @left.md": audit.ClaudeImports([], ["left.md"], ["left.md"]),
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -5910,6 +5947,42 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             with self.subTest(text=text):
                 reading = audit.read_claude_imports(text)
                 self.assertEqual((sorted(paths), checked), (sorted(reading.unknown), reading.unknown_checked))
+
+    def test_unknown_paths_keep_their_order_and_are_examined_when_any_reading_writes_them_with_no_markup(self) -> None:
+        # Paths are named in the order of their @s, each @'s paths from both readings, as written and with tabs read as
+        # spaces; a path is examined for a file when any @ in any reading writes it with no markup, as a backslash
+        # before a tab does as written, where the path ends at the backslash. An @ after a letter starts no import,
+        # and an @ in a fence before a line that leaves the rest unknown is named by neither.
+        cases = {
+            "> @docs/b.md @docs/b.md*\n": audit.ClaudeImports([], ["docs/b.md", "docs/b.md*"], ["docs/b.md"]),
+            "> @x\\\ty @z\n": audit.ClaudeImports([], ["x", "x ", "x y", "z"], ["x", "z"]),
+            "x@docs/a.md *b*\n": audit.ClaudeImports([]),
+            "Intro\n X@b.md\n": audit.ClaudeImports([]),
+            "```\n\n\n\n@f.md\n```\n> quote\n": audit.ClaudeImports([]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.read_claude_imports(text))
+
+    def test_a_heading_s_closing_marks_are_taken_off_only_where_they_stand_alone_or_after_a_space(self) -> None:
+        # As marked's heading tokenizer takes them: after an escaped space, the closing # goes and the trimmed text
+        # ends at a backslash, which leaves the path unknown; a # after any other character stays, and so does the
+        # trailing U+001C, which is no JavaScript space.
+        cases = {
+            "# @a.md\\ #\n": audit.ClaudeImports([], ["a.md"], ["a.md"]),
+            "# @a.md\\#\n": audit.ClaudeImports([], ["a.md"]),
+            "# @a\\ X#\n": audit.ClaudeImports(["a X"]),
+            "# @a.md\x1c #\n": audit.ClaudeImports(["a.md\x1c"]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.read_claude_imports(text))
+
+    def test_a_line_of_nested_list_markers_is_read_past_its_first_marker_only(self) -> None:
+        # An item's text that is an item too is refused at once, so a line of more markers than Python's recursion
+        # limit is named unknown rather than read one nested marker at a time.
+        text = "- " * (2 * sys.getrecursionlimit()) + "@a.md\n"
+        self.assertEqual(audit.ClaudeImports([], ["a.md"], ["a.md"]), audit.read_claude_imports(text))
 
     def test_what_a_run_of_unknown_imports_names_grows_with_the_run_never_with_its_square(self) -> None:
         # Each of a run's first UNSURE_CUTS @s names its path to the run's end, and each later one only to the next @,
