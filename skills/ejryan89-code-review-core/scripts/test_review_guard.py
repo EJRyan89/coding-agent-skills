@@ -420,6 +420,18 @@ class WithheldInputTests(GuardFixture):
                     rf"^the review run {re.escape(str(self.run_directory))} could not be read: \S",
                 )
 
+    def test_a_role_whose_diff_is_not_text_denies_naming_the_field(self) -> None:
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        for value in (5, "", None):
+            with self.subTest(value=value):
+                state["roles"][1]["diff_file"] = value
+                (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+                with self.assertRaises(guard.Denied) as caught:
+                    guard._roles(self.run_directory)
+                self.assertIn(
+                    "could not be read: run.roles[1].diff_file must be a non-empty string", str(caught.exception)
+                )
+
     def test_a_run_json_whose_name_is_absent_for_a_moment_is_read_after_short_waits(self) -> None:
         # Holds on every platform, by injected refusals: `check` replaces run.json while the guard reads it, and on
         # Windows the replace may hide the name for a moment, in bursts under load, so each of the guard's reads of
@@ -1352,6 +1364,63 @@ class DiffReadCountTests(GuardFixture):
         guard.count_diff_read({**read_event(self.diff, 1, 10, 41), "tool_input": "not an object"})
         self.assertEqual([], self.logged())
 
+    def test_a_count_past_the_file_counts_nothing_though_its_text_is_the_diffs_last_lines(self) -> None:
+        # The response's text is the diff's own from its first line, so only the numbers show the Read claims lines the
+        # diff does not hold: one past its end, and as many past it as it returned.
+        self.claim()
+        for case, (first, count) in {"one past its end": (2, 41), "its whole count past it": (40, 3)}.items():
+            with self.subTest(case=case):
+                event = read_event(self.diff, first, count, 41)
+                self.assertEqual(returned(self.diff, first, 41), event["tool_response"]["file"]["content"])
+                guard.count_diff_read(event)
+                self.assertEqual([], self.logged())
+
+    def test_a_path_given_relative_is_read_against_the_events_working_directory(self) -> None:
+        # The PreToolUse guard lets a Read name a path relative to the event's cwd, so the count reads it there too.
+        self.claim()
+        relative = str(self.diff.relative_to(self.run_directory))
+        event = read_event(self.diff, 1, 10, 41, cwd=self.run_directory)
+        event["tool_input"]["file_path"] = relative
+        event["tool_response"]["file"]["filePath"] = relative
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 10, 41]}], self.logged())
+        event["cwd"] = str(self.checkout)
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 10, 41]}], self.logged(), "read against another folder, it is another file")
+
+    def test_an_event_whose_cwd_is_missing_empty_or_not_text_still_counts_a_read_named_absolutely(self) -> None:
+        # The working directory only places a relative path, so an absolute one is read whatever the event gives.
+        self.claim()
+        for case, cwd in {"missing": None, "empty": "", "a number": 7, "a list": ["/"]}.items():
+            with self.subTest(case=case):
+                event = read_event(self.diff, 1, 10, 41)
+                if cwd is None:
+                    del event["cwd"]
+                else:
+                    event["cwd"] = cwd
+                before = len(self.logged())
+                guard.count_diff_read(event)
+                self.assertEqual([{"diff": [1, 10, 41]}], self.logged()[before:])
+
+    def test_a_byte_that_is_not_utf_8_is_read_as_the_replacement_character_read_gives(self) -> None:
+        # Claude Code's Read decodes a byte that is not UTF-8 as U+FFFD, so a line holding one is the diff's own line.
+        self.claim()
+        event = read_event(self.diff, 1, 3, 3)
+        self.diff.write_bytes(b"+ 1 | caf\xe9 \xff\n+ 2 | line\n")
+        event["tool_response"]["file"]["content"] = "+ 1 | caf\ufffd \ufffd\n+ 2 | line\n"
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 3, 3]}], self.logged())
+
+    def test_a_lone_cr_is_compared_inside_its_line_so_a_later_cut_line_is_still_found(self) -> None:
+        # The diff is numbered as Read numbers it, at LF alone, so its text is compared line by line rather than
+        # logged as numbered: a lone CR in the first line leaves the second, cut short, uncredited.
+        self.claim()
+        self.diff.write_bytes(b"+ 1 | a\rb\n+ 2 | two\n+ 3 | three\n")
+        event = read_event(self.diff, 1, 3, 4)
+        event["tool_response"]["file"]["content"] = "+ 1 | a\rb\n+ 2 | tw\n+ 3 | three"
+        guard.count_diff_read(event)
+        self.assertEqual([{"diff": [1, 1, 4]}], self.logged())
+
     def test_an_unclaimed_set_aside_or_unnamed_agent_counts_nothing_and_is_never_denied(self) -> None:
         guard.count_diff_read(read_event(self.diff, 1, 10, 41))  # no claim yet
         self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "the hook makes no claim")
@@ -1418,6 +1487,10 @@ class DiffReadCountTests(GuardFixture):
                 )
                 self.assertEqual((0, b""), (done.returncode, done.stdout), done.stderr)
         self.assertEqual(0, guard.post("{"))
+        for error in (OSError("the stream is closed"), ValueError("I/O operation on closed file")):
+            with self.subTest(error=type(error).__name__), mock.patch.object(sys, "stdin") as stdin:
+                stdin.read.side_effect = error
+                self.assertEqual(0, guard.post_hook())
 
     def test_the_agents_post_tool_use_command_runs_this_hook(self) -> None:
         # The command the reviewer agent declares, its profile path pointed at this guard and its Python at the one

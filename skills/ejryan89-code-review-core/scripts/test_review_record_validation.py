@@ -3769,6 +3769,11 @@ class DiffReadValidationTests(unittest.TestCase):
         cases: dict[str, tuple[Any, type[Exception], str]] = {
             # Every DIFF_FILE holds a file's `diff --git` line, so a diff of no lines is no diff a reviewer was given.
             "an empty diff": ({"lines": 0, "read": 0, "unread": []}, F, _wrong(f"{DIFF_PATH}.lines", POSITIVE, 0)),
+            "unread ranges that are not a list": (
+                {"lines": 17, "read": 17, "unread": "none"},
+                F,
+                _wrong(f"{DIFF_PATH}.unread", "an array", "none"),
+            ),
             "read past its lines": (
                 {"lines": 3, "read": 4, "unread": []},
                 R,

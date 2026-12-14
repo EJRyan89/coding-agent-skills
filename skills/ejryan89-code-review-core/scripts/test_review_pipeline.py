@@ -4254,6 +4254,66 @@ class DiffReadTests(PipelineFixture):
             review_dispatch.diff_coverage(run, state, state["roles"][0])
         self.assertEqual(f"generic-review's DIFF_FILE {diff} is empty", str(caught.exception))
 
+    def test_the_last_line_alone_is_unread_until_a_read_that_starts_on_it(self) -> None:
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        state = self.state(role)
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 16)
+        self.assertEqual(
+            {"lines": 17, "read": 16, "unread": [[17, 17]]},
+            review_dispatch.diff_coverage(run, state, state["roles"][0]),
+        )
+        self.read_lines(role, self.FIRST, 17, 18)
+        self.assertEqual(
+            {"lines": 17, "read": 17, "unread": []}, review_dispatch.diff_coverage(run, state, state["roles"][0])
+        )
+
+    def test_a_diff_whose_last_line_has_no_line_feed_is_held_to_that_line_too(self) -> None:
+        # Prepare ends every DIFF_FILE in a line feed; one without counts its last line, which Read numbers as its own.
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        state = self.state(role)
+        diff = Path(state["roles"][0]["diff_file"])
+        diff.write_bytes(b"diff --git a/x b/x\n+ 1 | one\n+ 2 | two")
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 2, total=3)
+        self.assertEqual(
+            {"lines": 3, "read": 2, "unread": [[3, 3]]}, review_dispatch.diff_coverage(run, state, state["roles"][0])
+        )
+        self.read_lines(role, self.FIRST, 3, 3, total=3)
+        self.assertEqual(
+            {"lines": 3, "read": 3, "unread": []}, review_dispatch.diff_coverage(run, state, state["roles"][0])
+        )
+
+    def test_a_role_with_no_diff_or_a_log_that_is_not_a_file_has_no_count(self) -> None:
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        state = self.state(role)
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 5)
+        entry = {key: value for key, value in state["roles"][0].items() if key != "diff_file"}
+        self.assertIsNone(review_dispatch.diff_coverage(run, state, entry))  # type: ignore[arg-type]  # a role with no diff_file
+        log = review_dispatch.attempt_log(run, state, role["id"])
+        log.unlink()
+        log.mkdir()
+        self.assertIsNone(review_dispatch.diff_coverage(run, state, state["roles"][0]))
+
+    def test_each_named_role_that_left_lines_is_held_whatever_the_roles_before_it(self) -> None:
+        self.configure(self.repository_reviewer("review/specialists.json"))
+        ready = self.prepare()
+        run = Path(ready["run"])
+        roles = ready["roles"]
+        self.assertEqual(2, len(roles))
+        for role, agent in zip(roles, (self.FIRST, self.SECOND), strict=True):
+            diff = next(entry["diff_file"] for entry in self.state(role)["roles"] if entry["id"] == role["id"])
+            self.claim_role(role, agent)
+            self.read_lines(role, agent, 1, 1, total=Path(diff).read_bytes().count(b"\n") + 1)
+        state = self.state(roles[0])
+        first, second = (role["id"] for role in state["roles"])
+        self.assertEqual([second], list(review_dispatch.unread_diff_roles(run, state, [second])))
+        self.assertEqual({first, second}, set(review_dispatch.unread_diff_roles(run, state, [first, second])))
+
     def test_a_role_that_only_gives_dispositions_is_never_held_to_its_diff(self) -> None:
         self.configure(self.repository_reviewer("review/specialists.json"))
         ready = self.prepare()
@@ -4268,6 +4328,7 @@ class DiffReadTests(PipelineFixture):
         self.claim_role(role, self.FIRST)  # and it reads nothing of its diff
         disposition = {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "Unchanged."}
         self.write_role_result(role, dispositions=[disposition], claimed=False)
+        self.assertEqual((0, "VALID\n"), self.run_main("validate-result", "--run", str(run), "--role", role["id"])[:2])
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         code, out, err = self.run_main("finalize", "--run", str(run))
         self.assertEqual(0, code, err)

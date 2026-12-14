@@ -409,10 +409,10 @@ def diff_coverage(run: Path, state: RunState, role: RunRole) -> DiffRead | None:
     return coverage
 
 
-def judged_diff_roles(run: Path, state: RunState, results: Mapping[str, Path] | None = None) -> list[RunRole]:
+def judged_diff_roles(run: Path, state: RunState) -> list[RunRole]:
     """The roles whose reads of their diff are judged: each that reviews files, which a role that only gives
     dispositions does not, as the plan records it; an entrypoint run's one reviewer is always judged."""
-    planned = {role["id"]: role for role in planned_roles(run, state, results)}
+    planned = {role["id"]: role for role in planned_roles(run, state)}
     return [
         role for role in state["roles"] if role["id"] not in planned or not planned[role["id"]]["dispositions_only"]
     ]
@@ -434,12 +434,12 @@ def unread_diff_reason(coverage: DiffRead | None) -> str | None:
     return UNREAD_DIFF.format(lines=unread_lines(coverage["unread"]), total=coverage["lines"])
 
 
-def unread_diff_roles(run: Path, state: RunState, results: Mapping[str, Path], roles: Sequence[str]) -> dict[str, str]:
+def unread_diff_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[str, str]:
     """Each of `roles` that did not read all of its diff, on an attempt `check` may still retry, with the reason it
     is set aside: a retry is a fresh reviewer told the lines left. On its last attempt such a role is accepted, and
     finalize records what it left unread, so a partial read never fails the review by itself."""
     refused: dict[str, str] = {}
-    for role in judged_diff_roles(run, state, results):
+    for role in judged_diff_roles(run, state):
         if role["id"] not in roles or state["attempts"][role["id"]] >= MAX_RETRIES:
             continue
         reason = unread_diff_reason(diff_coverage(run, state, role))
@@ -756,9 +756,7 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
             if role["id"] not in errors and role["id"] not in state.get("accepted", {}):
                 errors[role["id"]] = "result file appeared while check ran, after it looked for one; rerun the role"
     errors.update(guard_errors(run, state, results, errors))
-    errors.update(
-        unread_diff_roles(run, state, results, [role["id"] for role in state["roles"] if role["id"] not in errors])
-    )
+    errors.update(unread_diff_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
     retry: list[RunRole] = []
     failed: dict[str, str] = {}
     seal = state.get("seal")  # an inline run's

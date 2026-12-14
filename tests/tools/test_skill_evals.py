@@ -3605,6 +3605,9 @@ class RunPieceTests(unittest.TestCase):
             "its PostToolUse hook runs async": source.replace(
                 "          timeout: 30\n---", "          timeout: 30\n          async: true\n---"
             ),
+            "its PostToolUse hook names if, onFailure, which the evaluation does not pass": source.replace(
+                '    - matcher: "Read"\n', '    - matcher: "Read"\n      if: "Read(*.diff)"\n'
+            ).replace("          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"),
             # A key the definition would drop, on the hook or its matcher's item, so it is refused, never passed over.
             "its PostToolUse hook names onFailure, which the evaluation does not pass": source.replace(
                 "          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"
@@ -3632,7 +3635,22 @@ class RunPieceTests(unittest.TestCase):
                 home = self.root / str(number)
                 fake_deploy(home, home)
                 (home / skill_evals_runs.REVIEWER_AGENT).write_text(text, encoding="utf-8")
-                with self.assertRaisesRegex(skill_evals_runs.AgentError, re.escape(reason)):
+                with self.assertRaisesRegex(skill_evals_runs.AgentError, rf"^{re.escape(reason)}$"):
+                    skill_evals_runs.reviewer_agents(home)
+        # The same key opening its list item, and the other way Claude Code runs a hook in the background.
+        for case, text in {
+            "the key opens its item": source.replace(
+                '    - matcher: "Read"\n', '    - async: true\n      matcher: "Read"\n'
+            ),
+            "it rewakes": source.replace(
+                "          timeout: 30\n---", "          timeout: 30\n          asyncRewake: true\n---"
+            ),
+        }.items():
+            with self.subTest(async_case=case):
+                home = self.root / f"async-{case}"
+                fake_deploy(home, home)
+                (home / skill_evals_runs.REVIEWER_AGENT).write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(skill_evals_runs.AgentError, "^its PostToolUse hook runs async$"):
                     skill_evals_runs.reviewer_agents(home)
 
     def test_an_agent_without_its_count_or_with_its_hooks_the_other_way_round_is_refused(self) -> None:
@@ -3644,6 +3662,8 @@ class RunPieceTests(unittest.TestCase):
             .replace("  PostToolUse:", "  PreToolUse:")
             .replace("  EARLIER:", "  PostToolUse:"),
             "a third event": source.replace("  PostToolUse:", "  Stop:\n    - matcher: x\n  PostToolUse:"),
+            "a count that is no command": source[:count]
+            + source[count:].replace("- type: command", "- type: prompt", 1),
         }
         for number, (case, text) in enumerate(cases.items()):
             with self.subTest(case=case):
@@ -3681,6 +3701,14 @@ class RunPieceTests(unittest.TestCase):
 
         held = {"id": "generic-review", "files_read": 0, "bytes_read": 0, "diff_read": {"lines": 2, "read": 1}}
         self.assertIsNone(skill_evals_records.unguarded(reviewed(held, {**held, "id": "security", "files_read": 3})))
+        self.assertEqual("1/2", skill_evals_runs.diff_read(held))
+        self.assertEqual("unknown", skill_evals_runs.diff_read({**held, "diff_read": None}))
+        self.assertEqual(
+            "no reviewer guard counted the diff reads of generic-review, security: its diff_read is null",
+            skill_evals_records.unguarded(
+                reviewed({**held, "diff_read": None}, {**held, "id": "security", "diff_read": None})
+            ),
+        )
         # A reviewer the guard held whose reads of its diff its PostToolUse hook did not count.
         for uncounted in (
             {**held, "diff_read": None},

@@ -10,11 +10,12 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import review_records
 from review_config import verdict_policy
 from review_records import (
     READ,
@@ -1075,3 +1076,30 @@ class UnreadLinesTests(unittest.TestCase):
         for said, unread in cases.items():
             with self.subTest(said):
                 self.assertEqual(said, unread_lines(unread))
+
+    def test_the_notes_name_every_reviewer_that_left_lines_and_every_one_not_counted(self) -> None:
+        def reviewer(identity: str, diff_read: object, *, dispositions_only: bool = False) -> dict[str, Any]:
+            return {"id": identity, "dispositions_only": dispositions_only, "diff_read": diff_read}
+
+        left = {"lines": 17, "read": 13, "unread": [[4, 7]]}
+        review = {
+            "reviewers": [
+                reviewer("python-review", left),
+                reviewer("generic-review", {"lines": 9, "read": 8, "unread": [[9, 9]]}),
+                reviewer("design-review", None),
+                reviewer("docs-review", None),
+                reviewer("dispositions", None, dispositions_only=True),
+                reviewer("whole", {"lines": 3, "read": 3, "unread": []}),
+            ]
+        }
+        self.assertEqual(
+            [
+                "> **Diff not read in full:** `python-review` read 13 of its 17 diff lines, not lines 4-7; "
+                "`generic-review` read 8 of its 9 diff lines, not line 9.",
+                "",
+                "> **Diff read not counted:** no reviewer guard counted what reviewers `design-review`, `docs-review` "
+                "read of their diff, so whether they read all of it is not known.",
+                "",
+            ],
+            review_records._diff_notes(cast("review_records.Review", review)),
+        )

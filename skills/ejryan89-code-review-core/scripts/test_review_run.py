@@ -251,6 +251,18 @@ def test_a_withheld_role_s_reads_load_and_an_empty_or_malformed_list_is_refused(
             review_run.load_run(tmp_path)
 
 
+def test_a_role_s_diff_loads_and_one_that_is_not_text_is_refused_naming_the_field(tmp_path: Path) -> None:
+    state = prepared_state()
+    state["roles"][0]["diff_file"] = str(tmp_path / "work" / "a.diff")
+    write_run(tmp_path, state)
+    assert str(tmp_path / "work" / "a.diff") == review_run.load_run(tmp_path)["roles"][0].get("diff_file")
+    for value in (5, "", None):
+        state["roles"][0]["diff_file"] = value
+        write_run(tmp_path, state)
+        with pytest.raises(ValueError, match=r"run\.roles\[0\]\.diff_file must be a non-empty string"):
+            review_run.load_run(tmp_path)
+
+
 def test_a_run_prepared_before_every_optional_field_loads_without_them(tmp_path: Path) -> None:
     state = {name: value for name, value in prepared_state().items() if name not in OPTIONAL_FIELDS}
     state["roles"] = [{key: role[key] for key in ("id", "prompt_file", "result_file")} for role in state["roles"]]
