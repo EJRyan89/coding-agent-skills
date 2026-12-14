@@ -367,6 +367,28 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
         self.assertEqual(([], []), (self._checks(result, "ERROR"), self._checks(result, "WARNING")))
         self.assertEqual((0, "COMPLIANT"), (result.exit_code, result.result))
 
+    def test_a_claude_md_only_repository_is_told_codex_loads_none_of_it_and_its_result_is_unchanged(self) -> None:
+        # The maintainer's decision: a fact about what Codex loads, an INFO that changes no result, and only where no
+        # file shows Codex, whose root selection otherwise reports it, a .codex/config.toml naming CLAUDE.md among them.
+        note = (
+            "INFO",
+            "layering",
+            "CLAUDE.md",
+            "Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and CLAUDE.md"
+            " only where .codex/config.toml names it in project_doc_fallback_filenames, and the repository has none"
+            " of them",
+        )
+        result = self._audit({"CLAUDE.md": AGENTS_TEXT})
+        self.assertIn(note, [(f.severity, f.check, f.path, f.message) for f in result.findings])
+        self.assertEqual((0, "COMPLIANT"), (result.exit_code, result.result))
+        named = self._audit({".codex/config.toml": 'project_doc_fallback_filenames = ["CLAUDE.md"]\n'})
+        self.assertNotIn(note[3], [f.message for f in named.findings])
+        self.assertIn(
+            "Codex: no AGENTS.md, CLAUDE.md loaded as a project_doc_fallback_filenames entry in .codex/config.toml",
+            [f.message for f in named.findings],
+        )
+        self.assertNotIn(note[3], [f.message for f in audit.check_instruction_layering(self.root, {}, scheme=True)])
+
     def test_a_claude_md_only_repository_has_its_claude_code_settings_checked(self) -> None:
         result = self._audit({"CLAUDE.md": AGENTS_TEXT, ".claude/settings.json": UNKNOWN_HOOK_EVENT})
         self.assertEqual(["claude-hook"], self._checks(result, "ERROR"))

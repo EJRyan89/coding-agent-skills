@@ -3243,6 +3243,19 @@ def _code_review_lengths(root: Path, names: list[str], sources: InstructionSourc
     return findings
 
 
+def _claude_md_unread_by_codex() -> Finding:
+    """Outside the generator scheme, a root CLAUDE.md where no file shows Codex: a fact about what Codex loads, which
+    changes no result, by the maintainer's decision. Where a file shows Codex, its root selection reports the same."""
+    return Finding(
+        severity="INFO",
+        check="layering",
+        path="CLAUDE.md",
+        message="Codex: loads none of CLAUDE.md's instructions — it reads AGENTS.override.md or AGENTS.md, and"
+        f" CLAUDE.md only where .codex/config.toml names it in {CODEX_FALLBACK_SETTING}, and the repository has"
+        " none of them",
+    )
+
+
 def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: bool = True) -> list[Finding]:
     """Each surface in scope resolved by its own algorithm; a runtime or surface with no source it reads is a finding
     of `no_source_severity(scheme)`."""
@@ -3253,6 +3266,8 @@ def check_instruction_layering(root: Path, manifest: dict[str, Any], *, scheme: 
     if "codex" in set(manifest.get("runtimes", [])):
         findings.extend(_layering_codex(root, sources, no_source))
         findings.extend(_nested_codex_instructions(root, sources))
+    elif not scheme and sources.claude_md:
+        findings.append(_claude_md_unread_by_codex())
     if {"copilot_cli", "copilot_app"} & surfaces:
         findings.extend(_layering_copilot_cli(sources, no_source))
     if "jetbrains" in surfaces:

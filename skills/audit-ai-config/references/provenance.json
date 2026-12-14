@@ -225,6 +225,9 @@
         "passage": "project_doc_max_bytes sets the maximum number of bytes Codex reads from its AGENTS.md instruction files."
       },
       {
+        "decision": "Outside the generator scheme, a root CLAUDE.md where no file shows Codex is an INFO saying Codex loads none of its instructions, by the maintainer's decision: a fact about what Codex loads, which changes no result, and which the Codex root selection reports where a file shows Codex: check 7 of references/audit-policy.md."
+      },
+      {
         "decision": "A runtime or surface with no instruction source it reads, a root AGENTS.md redirecting to a CLAUDE.md that is not there among them, is an ERROR where the generator scheme governs the repository and declares what it serves, and elsewhere a WARNING, by the maintainer's decision, since an agent with no instruction file still works, so the gap breaks nothing: check 7 of references/audit-policy.md."
       },
       {
