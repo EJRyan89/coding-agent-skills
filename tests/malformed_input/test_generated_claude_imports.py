@@ -1,15 +1,15 @@
 """audit-ai-config's CLAUDE.md import reader, held to what Claude Code loads.
 
-The reader (read_claude_imports) reads a CLAUDE.md through its port of marked v15.0.0's block lexer, the lexer Claude
-Code's own derives from, and the walk Claude Code's import reader takes over its tokens. This suite holds it from three
-sides:
+The reader (read_claude_imports) places an import only in the forms of a CLAUDE.md that every reading of marked
+v15.0.0's rules agrees on, marked being the lexer Claude Code's own derives from, and names every other import as
+unknown. This suite holds it from three sides:
 
 - tools/reader_outputs.py records what read_claude_imports returns on a fixed set of documents: a grid of lone tags
   after each kind of heading and break, and in its forms file the rows of the issues the reading closes and earlier
   readings' reproductions. Validation fails while the record is stale, as for every recorded reader.
 - tests/fixtures/claude-imports/claude-code-loads.json records what Claude Code loads for each of those documents, and
-  port-acceptance.json the same for the rows of the issues the port closes, the rows its reviews asked for, the forms
-  where marked v15.0.0 and Claude Code's lexer part, each cut down to what still parts them, a seeded sample of
+  port-acceptance.json the same for the rows of the issues the earlier port closed, the rows its reviews asked for, the
+  forms where marked v15.0.0 and Claude Code's lexer part, each cut down to what still parts them, a seeded sample of
   generated documents, the documents recorded for the readings before the port, and each line-end form of the import
   form rows test_audit_ai_config.py holds. Both hold Claude Code's outputs only, never its code: each document was read
   offline with the lexer of the Claude Code version it names and its loader's front-matter split, which takes a leading
@@ -21,8 +21,7 @@ sides:
   through that version's lexer the same way, and write each document's text and the paths its import reader loads, with
   the version, in each file's shape.
 - The generated property: any text joined from the pieces of Markdown's blocks and the characters JavaScript and Python
-  read apart lexes without raising, its top-level steps take the text in order up to a blockquote or its end, and its
-  tokens' raw text is what those steps took.
+  read apart is read without raising, and each import the reader places is written in the text as it names it.
 
 Every generated test runs deterministically, as "Generated tests" in docs/dependency-updates.md says. The empty text
 is always among the examples, since its reading once raised IndexError.
@@ -50,7 +49,6 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
 
 import audit_ai_config
-import marked_block
 
 from tools import reader_outputs
 
@@ -122,11 +120,10 @@ def test_claude_code_s_loads_are_recorded_for_every_recorded_document_once() -> 
 VERSION = re.compile(r"\b[0-9]+(?:\.[0-9]+)+\b")
 
 
-def port_problems(loads: list[str], imports: audit_ai_config.ClaudeImports) -> list[str]:
+def reading_problems(loads: list[str], imports: audit_ai_config.ClaudeImports) -> list[str]:
     """Where a reading parts from what Claude Code loads: a path it loads that the reading names neither as loading nor
-    as unknown, and one the reading names as loading that it does not load. The inside-HTML INFO counts as neither."""
-    unknown = set(imports.in_unsure_code) | set(imports.in_unsure_markup)
-    dropped = [f"drops {path}" for path in loads if path not in imports.loaded and path not in unknown]
+    as unknown, and one the reading names as loading that it does not load."""
+    dropped = [f"drops {path}" for path in loads if path not in imports.loaded and path not in imports.unknown]
     named = [f"loads {path}, which Claude Code does not" for path in dict.fromkeys(imports.loaded) if path not in loads]
     return dropped + named
 
@@ -134,15 +131,15 @@ def port_problems(loads: list[str], imports: audit_ai_config.ClaudeImports) -> l
 @pytest.mark.parametrize("name", ["claude-code-loads.json", "port-acceptance.json"])
 def test_the_reader_reads_every_recorded_document_as_claude_code_loads_it_or_names_it_unknown(name: str) -> None:
     """The reader on the recorded documents, and on those port-acceptance.json records the same way: the rows of the
-    issues it closes, the forms where marked v15.0.0 and Claude Code's lexer part, each cut down to what still parts
-    them, a seeded sample of generated documents, the documents recorded for the readings before the port, and the
-    import form rows' line-end forms."""
+    issues the port it replaces closed, the forms where marked v15.0.0 and Claude Code's lexer part, each cut down to
+    what still parts them, a seeded sample of generated documents, the documents recorded for the readings before the
+    port, and the import form rows' line-end forms."""
     problems = {}
     for index, document in enumerate(recorded(name)):
         text, loads = document["text"], document["loads"]
         assert isinstance(text, str)
         assert isinstance(loads, list)
-        if found := port_problems(loads, audit_ai_config.read_claude_imports(text)):
+        if found := reading_problems(loads, audit_ai_config.read_claude_imports(text)):
             problems[index] = found
     assert problems == {}
 
@@ -156,14 +153,13 @@ def test_port_acceptance_holds_every_document_it_was_written_with() -> None:
     assert len(recorded("port-acceptance.json")) == PORT_ACCEPTANCE_DOCUMENTS
 
 
-def test_the_port_s_check_refuses_a_dropped_path_and_one_claude_code_does_not_load() -> None:
+def test_the_reading_check_refuses_a_dropped_path_and_one_claude_code_does_not_load() -> None:
     imports = audit_ai_config.ClaudeImports
-    assert port_problems(["a.md"], imports(["a.md"], [])) == []
-    assert port_problems(["a.md"], imports([], [], ["a.md"])) == []
-    assert port_problems(["a.md"], imports([], [], [], ["a.md"])) == []
-    assert port_problems([], imports([], [], ["b.md"], ["c.md"])) == []
-    assert port_problems(["a.md"], imports([], ["a.md"])) == ["drops a.md"]
-    assert port_problems(["a.md"], imports(["a.md", "b.md", "b.md"], [])) == ["loads b.md, which Claude Code does not"]
+    assert reading_problems(["a.md"], imports(["a.md"])) == []
+    assert reading_problems(["a.md"], imports([], ["a.md"])) == []
+    assert reading_problems([], imports([], ["b.md"], ["b.md"])) == []
+    assert reading_problems(["a.md"], imports([], [], ["a.md"])) == ["drops a.md"]
+    assert reading_problems(["a.md"], imports(["a.md", "b.md", "b.md"])) == ["loads b.md, which Claude Code does not"]
 
 
 def newest_claude_code(readme: str) -> str:
@@ -245,18 +241,9 @@ BLOCK_PIECES = (
 @GENERATED
 @given(text=st.lists(st.sampled_from(BLOCK_PIECES + JS_APART), max_size=40).map("".join))
 @example(text="")
-def test_the_port_lexes_any_text_whole_up_to_a_blockquote_and_never_raises(text: str) -> None:
-    """The top-level steps take the text from its start to the blockquote, or its end, each where the one before it
-    stopped, so every @ stands in one token or after the blockquote; the tokens' raws are those steps' text but the
-    definitions', a space of one character after a token written as the line feed marked merges into it; and the
-    reading never raises."""
-    audit_ai_config._port_imports(text)
-    lexed = marked_block.lex(audit_ai_config._lexed_body(text), lambda work: None)
-    end = len(lexed.src) if lexed.quote_at is None else lexed.quote_at
-    assert [start for _, start, _ in lexed.consumed] == [0, *(stop for _, _, stop in lexed.consumed)][:-1]
-    assert (lexed.consumed[-1][2] if lexed.consumed else 0) == end
-    taken: list[str] = []
-    for kind, start, stop in lexed.consumed:
-        if kind != "def":
-            taken.append("\n" if kind == "space" and stop - start == 1 and taken else lexed.src[start:stop])
-    assert "".join(token.raw for token in lexed.tokens) == "".join(taken)
+def test_the_reader_reads_any_text_and_places_only_an_import_written_in_it(text: str) -> None:
+    """The reading never raises, and each path it places stands in the text after an @ as written, its spaces escaped,
+    so it never places a path its rules made up."""
+    body = audit_ai_config._lexed_body(text).replace("\r\n", "\n").replace("\r", "\n")
+    for path in audit_ai_config.read_claude_imports(text).loaded:
+        assert "@" + path.replace(" ", "\\ ") in body, path

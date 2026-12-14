@@ -22,8 +22,7 @@ The engine reports each limitation below that applies to the audited repository 
 - Read-only contract
 - Behavioral checks are heuristics
 - The MCP handshake covers stdio servers only
-- CLAUDE.md imports from a blockquote on are named as unknown
-- Some other CLAUDE.md imports are named as unknown
+- CLAUDE.md imports outside the forms the audit reads are named as unknown
 - The CLAUDE.md reading is measured against one Claude Code version
 
 ## Scope integrity is conditional
@@ -134,51 +133,48 @@ The engine checks suppression language, workaround rules, and quality-gate state
 
 A `HANDSHAKE_FAILED <name> source=<files> <reason>` line is reported as that server's failure, whatever its reason. `timed out waiting for a response` or `timed out sending a request` means the server did not answer, or stopped reading, within `--timeout`; `tools/list returned a nextCursor over 4096 characters` means it sent a paging cursor too long to send back; and `the server's response to <method> was refused: <reason>` means it answered `initialize` or `tools/list` with JSON the handshake does not read, such as a repeated key, `NaN`, or a lone surrogate, which the reason names.
 
-## CLAUDE.md imports from a blockquote on are named as unknown
+## CLAUDE.md imports outside the forms the audit reads are named as unknown
 
-The audit reads a `CLAUDE.md` file as Claude Code's lexer does, with a port of the marked release it derives from, which
-the port's licence notice names, and the walk Claude Code's import reader takes over its tokens. The one place the two
-lexers part is the blockquote: Claude Code's lexer reads a blockquote's lines, and the lines after one, its own way.
-So from the first top-level block in which marked would start a blockquote, a blockquote a list item holds included,
-to the end of the file, the audit models nothing:
+Claude Code reads a `CLAUDE.md` file's imports through a lexer derived from marked, whose rules the audit's line,
+heading, break, underline, list-marker, fence, and comment rules are transcribed from, with marked's licence notice
+above them. Past the front matter Claude Code's loader takes off, the audit places an import only where every reading
+of those rules agrees on what Claude Code loads: in a paragraph, an ATX heading, or a list item at the line's start
+with one space after its marker and its wrapped lines indented to its text, read from a blank line, a fenced code
+block, or a comment block on. A code block or a code span holds no import, and a comment block is skipped. Where the
+text around the import holds markup that may open an inline construct, such as `*`, `[`, `<`, a backslash, or an `_`
+at a word's edge, the import is placed only when its path holds none of it and no `` ` ``, `>`, `)`, or `]` stands
+after it in the same paragraph, heading, or item: so `**Style**: @docs/style.md` and `- See [guide](g.md) and @x.md`
+name their paths, while `See *@x.md*` names none.
 
-- every import there is named in an `INFO` as standing in or after the file's first blockquote, or the list that
-  holds it, never as loaded, with the path it loads as when it ends before each of the first eight characters that
-  may end it, such as `*` or `[`, and the path as written to its end, read once as written and once with each tab as
-  a space;
-- such an import is examined for a missing file only when it holds none of those characters, an `_` inside a word
-  apart, so that its whole path is the only one it may load as. A path in code is examined too, a fenced code block
-  included, such as `npm i @types/node` in a shell block after a blockquote, so until the audit models the blockquote
-  it may draw the missing-file `WARNING` though Claude Code loads nothing for it. The `WARNING` says the import stands
-  in or after the first blockquote, so whether it loads is unknown: it names an unknown, never a wrong result;
-- a link reference label the region defines may turn a bracket before the region into a link, so each paragraph before
-  the region is read with and without the labels the region may define, and an import the two readings place apart is
-  named as unknown with each path.
+Every other import is named in one `INFO`, never as loaded, with each path it may load as:
 
-An import above the top-level block that holds the first blockquote, such as the list a quoted list item belongs
-to, is read as Claude Code reads it. A file with no blockquote is read as Claude Code reads it throughout.
+- from a chunk of lines that may open a construct reaching past a blank line, a blockquote, HTML (a comment directly
+  under other text included), a link reference definition, a fence indented or after a list marker or on the file's
+  last line, or a comment that does not close, to the end of the file, an import on a line before the opening one in
+  the same chunk included, such as `@a.md` in `@a.md` followed by `> q`;
+- in a chunk holding any other line the audit does not read surely, such as a nested list item, a setext underline,
+  or a line indented four spaces;
+- in a list item, a path only Claude Code's raw reading of the item gives, such as one in a code span, since Claude
+  Code's walk reads an item's text raw where it stays a text token, which marked's releases part on for a loose list,
+  one a blank line and another item make;
+- what a comment block leaves once its closed comments are taken out.
 
-## Some other CLAUDE.md imports are named as unknown
+The paths named run to the next space a backslash does not escape, cut before each of the first eight markup
+characters a backslash does not escape and after each escaped space, cut at the last such point, and whole, with an
+escaped punctuation character read as the character, each read as written, with each tab as a space, and with its
+closed comments taken out. Of a run of `@` with no space between them, the first eight name the path to the run's end
+and each later one only to the next `@`. So a path cut at a ninth or later markup character other than the last, and
+the path a ninth or later `@` of one unbroken run loads as through a later `@`, are not named.
 
-The audit stops reading a file and names every import in it as unknown, with each path it may load as, cut as above,
-when:
-
-- the file's Markdown takes more work to read than a budget in proportion to its length, as with emphasis nested
-  thousands of levels deep, so the audit's reading stays in proportion to the file;
-- its lists nest deeper than the port reads, which is far deeper than any file a person writes. A blockquote, however
-  deep, opens the region the section above names instead.
-
-A paragraph, a heading, or a list item's text that holds a backslash before punctuation or a symbol beyond U+FFFF,
-such as an emoji, has its imports named as unknown the same way, and the rest of the file is read: JavaScript, which
-Claude Code's lexer runs in, counts such a character as two and reads the escape by halves. A list item's text is
-also read raw, as Claude Code reads it, so an import there still loads. A backslash before a letter or a digit beyond
-U+FFFF escapes nothing, so it changes nothing.
-
-No import named as unknown this way is examined for a missing file.
+An import named as unknown is examined for a missing file only when it holds no markup, so that its whole path is the
+only one it may load as; then the missing-file `WARNING` says whether it loads is unknown. A path in code or in an
+HTML block is examined too, such as `npm i @types/node` in a fenced code block after a blockquote, or `@docs/b.md`
+on the line after `<pre>`, which may draw that `WARNING` though Claude Code loads nothing for it: it names an unknown,
+never a wrong result.
 
 ## The CLAUDE.md reading is measured against one Claude Code version
 
-The port was compared, document by document, with what one Claude Code version's import reader loads: the version
+The reading was compared, document by document, with what one Claude Code version's import reader loads: the version
 the README's supported-runtimes table names, which the recorded fixtures name too. So an older Claude Code the table
 supports was not measured, since its lexer cannot be compared with the measured one, and the import walk the
 comparison read was transcribed from Claude Code's behaviour and checked against recorded rows, not against a session

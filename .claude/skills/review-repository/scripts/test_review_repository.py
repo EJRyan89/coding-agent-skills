@@ -56,10 +56,8 @@ PIPELINE_SCRIPTS = "skills/ejryan89-code-review-core/scripts"
 INSIGHTS_SCRIPTS = "skills/review-insights/scripts"
 EXAMINING_SCRIPTS = (
     "skills/audit-ai-config/scripts/audit_ai_config.py",
-    "skills/audit-ai-config/scripts/marked_block.py",
     "skills/audit-ai-config/scripts/mcp_handshake.py",
     "skills/audit-ai-config/scripts/test_audit_ai_config.py",
-    "skills/audit-ai-config/scripts/test_marked_block.py",
     "skills/audit-ai-config/scripts/test_mcp_handshake.py",
     "skills/dotnet-dependencies/scripts/ask_sdk.py",
     "skills/dotnet-dependencies/scripts/dependency_graph.py",
@@ -319,7 +317,6 @@ PROFILE_SECTIONS = {
 # which tests/tools/test_reader_outputs.py holds to the readers' declared sources.
 READER_SOURCES = (
     "skills/audit-ai-config/scripts/audit_ai_config.py",
-    "skills/audit-ai-config/scripts/marked_block.py",
     "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
     "skills/ejryan89-skill-core/scripts/frontmatter.py",
     "skills/ejryan89-skill-core/scripts/hidden_comments.py",

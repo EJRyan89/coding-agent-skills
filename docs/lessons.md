@@ -642,7 +642,7 @@ or removed fails validation until its pattern follows it.
   which holds the deployer's token refusal to the line an editor shows,
   `tests/deployer/test_frontmatter.py::DocumentTests::test_a_line_breaks_only_where_yaml_breaks_one`,
   `tests/deployer/test_frontmatter.py::DocumentTests::test_the_delimiter_is_three_hyphens_and_yaml_whitespace_alone`, and
-  `skills/audit-ai-config/scripts/test_audit_ai_config.py::ClaudeCodeConfigurationTests::test_an_import_inside_an_indented_code_block_is_none_as_markdown_reads_the_block`,
+  `skills/audit-ai-config/scripts/test_audit_ai_config.py::ClaudeCodeConfigurationTests::test_a_line_that_may_open_a_construct_past_a_blank_line_leaves_every_import_after_it_unknown`, which holds the CLAUDE.md import reader closed on each form marked's readings may part on,
   `skills/ejryan89-skill-core/scripts/test_runtime_support.py::test_only_a_call_that_starts_git_names_a_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_runtime_support.py::test_a_helper_of_the_script_named_for_git_that_starts_none_names_no_subcommand`,
   and `skills/ejryan89-skill-core/scripts/test_forms_considered.py::test_the_section_is_the_one_github_renders`, which
