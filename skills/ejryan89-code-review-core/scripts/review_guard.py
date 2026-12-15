@@ -430,8 +430,6 @@ def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tu
         if _held(log):
             raise AttemptHeld from None
         return ()
-    except atomic_file.UnfinishedCopyError as exc:  # the log is in place when made, its copy left for no reader
-        return (log,) if exc.made else ()
     except OSError:
         return ()
     return (log,)
