@@ -4536,12 +4536,17 @@ def named_scripts(
     Python script that loads or runs one by anything but a string, and a line of any other that names the
     ejryan89-skill-core folder but no script there, may reach any script of `folders`, so it reaches them all.
     Stated limit: a script a Python script starts through a path no string names, as `CORE / name` given to a
-    subprocess, is not reached."""
+    subprocess, is not reached. A name that carries a drive or a colon, as `C:stop.py`, names no script of these
+    folders, since Windows joins it to its drive rather than to the folder, so it is never resolved."""
+    resolved: dict[str, set[Path]] = {}
 
     def by_name(name: str) -> set[Path]:
-        return {
-            opened_path(folder / name) for folder in (path.parent, *folders) if opened_path(folder / name) in scripts
-        }
+        """The scripts among `scripts` a file name names in the script's folder and in `folders`, each name resolved
+        once."""
+        if name not in resolved:
+            places = [] if ":" in name else [opened_path(folder / name) for folder in (path.parent, *folders)]
+            resolved[name] = {place for place in places if place in scripts}
+        return resolved[name]
 
     every = {script for script in scripts if any(within(script, folder, strict=True) for folder in folders)}
     found: set[Path] = set()

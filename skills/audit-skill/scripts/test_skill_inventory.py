@@ -8845,6 +8845,7 @@ CORE_PATH = '"$(dirname -- "$0")/../../ejryan89-skill-core/scripts'
         pytest.param("tool.sh", f'python3 {CORE_PATH}/other.py"\nexit 4\n', False, id="a Bash command runs another"),
         pytest.param("tool.sh", f'# python3 {CORE_PATH}/stop.py"\nexit 4\n', False, id="a Bash comment names it"),
         pytest.param("tool.sh", f'python3 {CORE_PATH}/$1"\nexit 4\n', True, id="a Bash command builds a core name"),
+        pytest.param("tool.sh", "python3 C:stop.py\nexit 4\n", False, id="a Bash command names it with a drive"),
         pytest.param(
             "tool.ps1",
             '& python3 "$PSScriptRoot/../../ejryan89-skill-core/scripts/stop.py"\nexit 4\n',
@@ -8877,7 +8878,8 @@ def test_a_core_script_a_skill_s_script_runs_or_loads_by_name_is_reached(
 ) -> None:
     # Only Python imports reached a core script, so one a Bash or PowerShell command, a subprocess, or import_module
     # names was unreached and its exit hid nothing; a name only a comment or a docstring gives runs nothing, and a
-    # load or a core path by a name no literal gives may be any core script, so each of them is reached.
+    # load or a core path by a name no literal gives may be any core script, so each of them is reached. A name with
+    # a drive, which Windows joins to its drive rather than to the folder, is never resolved, so it reaches nothing.
     folder = tmp_path / "skills" / "alpha"
     files = {
         folder / "SKILL.md": "---\nname: alpha\n---\nIt exits 3 when the plan is stale.\n",
@@ -8890,3 +8892,23 @@ def test_a_core_script_a_skill_s_script_runs_or_loads_by_name_is_reached(
         path.write_text(text, encoding="utf-8")
     lines = [line.split(" ")[0] for line in skill_inventory.status_lines(folder) if line.startswith("EXIT_")]
     assert lines == ([] if settled else ["EXIT_MISMATCH"])
+
+
+def test_a_name_a_script_runs_is_resolved_once_and_never_with_a_drive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows joins `C:stop.py` to its drive's current folder rather than to the folder, so resolving it would read a
+    # place outside the skill and core folders; a name the script repeats is resolved once per folder.
+    core = tmp_path / "core"
+    stop = core / "stop.py"
+    resolved: list[Path] = []
+    opened = skill_inventory.opened_path
+
+    def recording(path: Path) -> Path:
+        resolved.append(path)
+        return opened(path)
+
+    monkeypatch.setattr(skill_inventory, "opened_path", recording)
+    text = 'python3 "$CORE/stop.py"\npython3 "$CORE/stop.py"\npython3 C:stop.py\n'
+    found = skill_inventory.named_scripts(tmp_path / "tool.sh", text, None, [core], {opened(stop): None})
+    assert (found, sorted(path.name for path in resolved)) == ({opened(stop)}, ["stop.py", "stop.py"])
