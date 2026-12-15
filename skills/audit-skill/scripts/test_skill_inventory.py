@@ -2492,6 +2492,67 @@ class StatusLineTests(TemporaryTestCase):
                     [line for line in lines if "input.json" in line or "a.txt" in line or "STALE" in line],
                 )
 
+    def test_an_interpreter_given_inline_code_runs_no_script(self) -> None:
+        # The word after an inline-code option is code, never a script, but the scan skipped the option and read its
+        # code as the script, so code holding a slash was a missing script.
+        for command in (
+            "node -e \"require('./x')\"",
+            "node --eval \"require('./lib/x')\"",
+            "node -p \"require('./lib/x')\"",
+            "node --print=1 ${CLAUDE_SKILL_DIR}/scripts/run.js",
+            'ruby -e "puts 1/2"',
+            'ruby -we "puts 1/2" ${CLAUDE_SKILL_DIR}/scripts/run.rb',
+            "perl -E 'say 1/2'",
+            "perl -ne 'print if m{a/b}' ${CLAUDE_SKILL_DIR}/scripts/run.pl",
+            "php -r 'echo 1/2;'",
+            "deno eval 'console.log(1/2)'",
+            "bun -e 'console.log(1/2)'",
+            "tsx --eval 'console.log(1/2)'",
+            "ts-node -e 'console.log(1/2)'",
+            "lua -e 'print(1/2)'",
+            "Rscript -e 'cat(1/2)'",
+        ):
+            with self.subTest(command):
+                folder = self.skill("Run `" + command + "`.\n", "import sys\n\nsys.exit(0)\n")
+                for name in ("run.js", "run.rb", "run.pl"):
+                    write(folder / "scripts" / name, 'puts "FRESH"\n')
+                self.assertEqual([], skill_inventory.interpreted_scripts(command, folder, folder.parent.parent))
+                code, lines, error = run("scan", str(folder))
+                self.assertEqual((0, ""), (code, error))
+                self.assertEqual([], [line for line in lines if line.startswith("SCRIPT_MISSING ")])
+
+    def test_an_interpreter_option_that_takes_a_value_never_gives_it_as_the_script(self) -> None:
+        # The value of an option such as node's -r was read as the script: a module was a missing script, and the
+        # script after it was not reached.
+        for command, name in (
+            ("node -r dotenv/config ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("node --require dotenv/config ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("node --require ${CLAUDE_SKILL_DIR}/scripts/setup.js ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("node --import tsx/esm ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("node --require=dotenv/config ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("ruby -r json/add/core ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
+            ("ruby -C some/dir ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
+            ("perl -M Data::Dumper ${CLAUDE_SKILL_DIR}/scripts/run.pl", "run.pl"),
+            ("perl -I some/lib ${CLAUDE_SKILL_DIR}/scripts/run.pl", "run.pl"),
+            ("php -d memory_limit=1G -f ${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
+            ("php -c conf/php.ini ${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
+            ("ts-node -P config/tsconfig.json ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("deno run -c conf/deno.json ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("bun --preload @swc/register ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("lua -l lib/util ${CLAUDE_SKILL_DIR}/scripts/run.lua", "run.lua"),
+        ):
+            with self.subTest(command):
+                folder = self.skill("Run `" + command + "`.\n", "import sys\n\nsys.exit(0)\n")
+                write(folder / "scripts" / name, 'puts "FRESH"\n')
+                write(folder / "scripts" / "setup.js", 'console.log("SETUP")\n')
+                self.assertEqual(
+                    ["${CLAUDE_SKILL_DIR}/scripts/" + name],
+                    skill_inventory.interpreted_scripts(command, folder, folder.parent.parent),
+                )
+                code, lines, error = run("scan", str(folder))
+                self.assertEqual((0, ""), (code, error))
+                self.assertEqual([], [line for line in lines if line.startswith("SCRIPT_MISSING ")])
+
     def test_an_interpreter_names_a_script_from_the_repository_root_and_none_without_a_folder(self) -> None:
         folder = self.skill("Run `ruby scripts/check.rb`. It prints `FRESH`.\n", "import sys\n\nsys.exit(0)\n")
         root = folder.parent.parent

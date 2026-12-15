@@ -353,6 +353,7 @@ from markdown_sections import (
     session_commands,
 )
 from module_assignments import assigned_names, sole_assignment
+from option_reader import OptionTable, option_table, option_word
 from path_containment import resolved_path, within
 from path_keys import path_key
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
@@ -541,7 +542,8 @@ INTERPRETER = re.compile(
 INTERPRETER_WORD = re.compile(r"[|;&`)]|\"[^\"]*\"?|'[^']*'?|[^\s\"'|;&`)]+")
 # The interpreters of the languages the inventory does not read, named as a command word, quoted or not, with or
 # without a folder, before the script they run, whatever its suffix: Node and its runners, Deno, Bun, Ruby, Perl, PHP,
-# R, and Lua. interpreted_scripts reads its first word past its options as the script, and the rest as its arguments.
+# R, and Lua. interpreted_scripts reads its first word past its options and their values (INTERPRETER_OPTIONS) as
+# the script, and the rest as its arguments.
 OTHER_INTERPRETER = re.compile(
     r"(?<![\w.{}$/\\-])[\"']?(?:[\w.:~/\\-]*[/\\])?"
     r"(node|nodejs|deno|bun|tsx|ts-node|ruby|perl|php|rscript|lua)(?:\.exe)?[\"']?(?=\s|$|[`|;&)])",
@@ -549,6 +551,73 @@ OTHER_INTERPRETER = re.compile(
 )
 # The subcommands that come before the script a runner such as Deno or Bun runs.
 INTERPRETER_SUBCOMMANDS = frozenset({"run"})
+
+
+class InterpreterOptions(NamedTuple):
+    """The options of an interpreter OTHER_INTERPRETER names, in getopt's spelling as option_reader reads it: table
+    names each option that takes a value, and the letters a bundle may hold; inline the options whose value is code,
+    which runs no script file; and script the options whose value is the script, as php's -f."""
+
+    table: OptionTable
+    inline: frozenset[str] = frozenset()
+    script: frozenset[str] = frozenset()
+
+
+# Each interpreter's options that take a value, as its manual lists them, so that value is never read as its script,
+# with the options that run code given inline. An option a table does not list is taken to take no value, as Deno's
+# --allow-read does.
+NODE_INLINE = frozenset({"-e", "--eval", "-p", "--print"})
+INTERPRETER_OPTIONS = {
+    "node": InterpreterOptions(
+        option_table(
+            "e:p:r:C:",
+            "eval= print= require= import= loader= experimental-loader= conditions= input-type= env-file= title= "
+            "icu-data-dir= openssl-config= redirect-warnings= disable-warning= watch-path=",
+        ),
+        NODE_INLINE,
+    ),
+    "deno": InterpreterOptions(option_table("c:r::L:", "config= import-map= lock= cert= location= seed= log-level=")),
+    "bun": InterpreterOptions(
+        option_table(
+            "e:p:r:d:l:",
+            "eval= print= preload= cwd= env-file= config= tsconfig-override= conditions= define= loader= main-fields=",
+        ),
+        NODE_INLINE,
+    ),
+    "tsx": InterpreterOptions(
+        option_table("e:p:r:C:", "eval= print= require= import= tsconfig= conditions= env-file="), NODE_INLINE
+    ),
+    "ts-node": InterpreterOptions(
+        option_table(
+            "e:p:r:P:C:O:I:D:",
+            "eval= print= require= project= compiler= compiler-options= ignore= ignore-diagnostics= dir= cwd= "
+            "scope-dir= compiler-host=",
+        ),
+        NODE_INLINE,
+    ),
+    "ruby": InterpreterOptions(
+        option_table(
+            "0::C:E:F:I:W::X:e:i::r:x::acdhlnpsSvwy",
+            "enable= disable= encoding= external-encoding= internal-encoding= dump= backtrace-limit= crash-report=",
+        ),
+        frozenset({"-e"}),
+    ),
+    "perl": InterpreterOptions(
+        option_table("0::C::D::d::E:F::I:M:m:V::e:i::l::x::acfhnpsStTuUvwWX"), frozenset({"-e", "-E"})
+    ),
+    "php": InterpreterOptions(
+        option_table(
+            "c:d:z:f:r:B:R:E:F:S:t:anlsCHqiwhvem",
+            "php-ini= define= zend-extension= file= run= process-begin= process-code= process-end= process-file= "
+            "rf= rc= re= rz= ri=",
+        ),
+        frozenset({"-r", "--run", "-B", "--process-begin", "-R", "--process-code", "-E", "--process-end"}),
+        frozenset({"-f", "--file", "-F", "--process-file"}),
+    ),
+    "rscript": InterpreterOptions(option_table("e:", "default-packages="), frozenset({"-e"})),
+    "lua": InterpreterOptions(option_table("e:l:ivEW"), frozenset({"-e"})),
+}
+INTERPRETER_OPTIONS["nodejs"] = INTERPRETER_OPTIONS["node"]
 # Python's options that take a value, as the next word when written alone, and the Windows launcher's version
 # selectors, such as -3 or -3.11-64, which come before Python's own options.
 PYTHON_VALUE_OPTIONS = frozenset({"X", "W"})
@@ -4779,20 +4848,24 @@ def command_scripts(
 
 
 def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[str]:
-    """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: its
-    first word past its options, a runner's `run`, and a folder an option's value names, which script_is_present
-    tells, and the words after it are the script's arguments, never a script. That word is named only when it is a
-    path through the skill-directory variable, or from the repository root with a folder in it; any other, as a bare
-    `check.js`, a variable, or `-e`'s code, names none. A script named in the skill folder that a link leads out of
-    is named unread, for command_scripts to pass over."""
+    """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: the word
+    `interpreter_operand` finds past its options, and the words after it are the script's arguments, never a script.
+    That word is named only when it is a path through the skill-directory variable, or from the repository root with a
+    folder in it; any other, as a bare `check.js` or a variable, names none, and so does inline code, as `-e`'s. A
+    folder there, which script_is_present tells, is the value of an option the interpreter's table does not list, so
+    the reading goes on past it. A script named in the skill folder that a link leads out of is named unread, for
+    command_scripts to pass over."""
     found: list[str] = []
     for match in OTHER_INTERPRETER.finditer(command):
+        words: list[str] = []
         for word in INTERPRETER_WORD.findall(command, match.end()):
             if word in ("|", ";", "&", "`", ")"):
                 break
-            text = word.strip("\"'")
-            if text.startswith("-") or text in INTERPRETER_SUBCOMMANDS:
-                continue
+            words.append(word.strip("\"'"))
+        options = INTERPRETER_OPTIONS[match.group(1).lower()]
+        index = interpreter_operand(options, words, 0)
+        while index is not None:
+            text = words[index]
             if text.startswith(SKILL_DIR_PREFIX):
                 path = folder / text.removeprefix(SKILL_DIR_PREFIX)
             elif root is not None and "/" in text and not text.startswith(("$", "~", "/")):
@@ -4802,11 +4875,40 @@ def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[s
             if not passed_over(folder, path):
                 try:
                     script_is_present(path)
-                except NotAFile:  # a folder, as an option's value may name
+                except NotAFile:  # a folder, an option's value its table does not list
+                    index = interpreter_operand(options, words, index + 1)
                     continue
             found.append(text)
             break
     return found
+
+
+def interpreter_operand(options: InterpreterOptions, words: list[str], start: int) -> int | None:
+    """The index among an interpreter's words, from `start`, of the first that is no option, option value, or runner's
+    `run`, read by option_reader's option_word as getopt reads it, a bundle and an attached value included; or None
+    when an inline-code option comes first, so the command runs no script file, or the words end. The value of a
+    script option, as php's -f, is that word; an option the table does not list is taken to take no value."""
+    index = start
+    while index < len(words):
+        word = words[index]
+        if word == "--":
+            return index + 1 if index + 1 < len(words) else None
+        if word in INTERPRETER_SUBCOMMANDS:
+            index += 1
+            continue
+        if len(word) < 2 or not word.startswith("-"):
+            return index
+        read = option_word(options.table, word)
+        if read is None:
+            index += 1
+            continue
+        taken, valued, _ = read
+        if valued in options.inline:
+            return None
+        if valued in options.script:
+            return index + 1 if taken and index + 1 < len(words) else None
+        index += 1 + taken
+    return None
 
 
 # The containment tests that are not decisions, each with why it does not call path_containment.
