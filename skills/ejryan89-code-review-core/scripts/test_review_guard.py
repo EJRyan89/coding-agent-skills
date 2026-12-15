@@ -154,10 +154,11 @@ class GuardFixture(unittest.TestCase):
         guard.read_log(self.run_directory, role, 0).unlink()
 
     def forget_claims(self) -> None:
-        """Remove every claim and every read log of the fixture's runs, as though no reviewer had claimed anything."""
+        """Remove every claim, and every read log and reservation marker of the fixture's runs, as though no reviewer
+        had claimed anything."""
         shutil.rmtree(self.claims, ignore_errors=True)
         for run in (self.run_directory, self.other_run):
-            for log in (run / "work").glob("reads-*.log"):
+            for log in (*(run / "work").glob("reads-*.log"), *(run / "work").glob("reads-*.log.reserving")):
                 log.unlink()
 
     def set_aside(self, role: str = "csharp-review") -> tuple[str, str]:
@@ -2413,7 +2414,7 @@ class ClaimTests(GuardFixture):
             ("part way through the write", self.full_disk_part_way()),
         ):
             with self.subTest(fault=fault):
-                shutil.rmtree(self.claims, ignore_errors=True)
+                self.forget_claims()
                 with contextlib.ExitStack() as stack:
                     for patch in patches:
                         stack.enter_context(patch)
@@ -2428,7 +2429,6 @@ class ClaimTests(GuardFixture):
                 self.claim()
                 self.assertEqual(claim, json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")))
                 self.assertTrue(guard.claimed(self.run_directory, "csharp-review", 0))
-                guard.read_log(self.run_directory, "csharp-review", 0).unlink()
 
     def full_disk_after_the_create(self) -> list[Any]:
         """os.open creating a file in the claims folder other than the prune's lock, then failing as a full disk does,
