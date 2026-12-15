@@ -30,11 +30,13 @@ from harness import (
     DeployerTestCase,
     Result,
     git,
+    make_directory_link,
     recorded_temporary_directories,
 )
 from test_private_folder import recording_temporary_folders
+from test_special_files import make_fifo
 
-from deployer import fsops, platform_support, render, source_ref, tools
+from deployer import fsops, hashing, platform_support, render, source_ref, tools
 from deployer.errors import DeployError, SourceRefusal
 from deployer.source import SOURCE_JSON_REMEDY
 
@@ -54,7 +56,13 @@ def commit_step(commit: str) -> str:
 ATTRIBUTE_INDEX_PREFIX = "deploy-at-attributes-"
 # The deployer's modules whose refusals the --at export path reaches through source.discover, plan's shared-asset and
 # ownership checks, and rendering, where every refusal of the tree's content must be a SourceRefusal.
-REACHED_MODULES = ("deployer/source.py", "deployer/plan.py", "deployer/render.py", "deployer/names.py")
+REACHED_MODULES = (
+    "deployer/source.py",
+    "deployer/plan.py",
+    "deployer/render.py",
+    "deployer/names.py",
+    "deployer/hashing.py",
+)
 # Each raise site among them that stays a plain DeployError, by its module, its innermost function, and its last line
 # as written, with why it is not of the tree's content, so --at keeps its step.
 # Stated limits, none of which these modules write: the guard reads DeployError and state_files.is_present by those
@@ -73,8 +81,16 @@ NOT_CONTENT = {
         "reject_linked_worktree",
         "'Deploy from the main checkout on main instead. See docs/parallel-sessions.md.'",
     ): "where the checkout lies, not what the tree holds",
-    ("deployer/source.py", "_reject_links", "COMPLETE_CHECKOUT"): "a folder that cannot be listed, the machine's fault",
+    (
+        "deployer/source.py",
+        "_reject_links",
+        "COMPLETE_CHECKOUT",
+    ): "a skills folder that is there but cannot be listed, the machine's fault",
     ("deployer/source.py", "discover", "DEBUG_HINT"): "a value json_writer would not write, which no source.json holds",
+    ("deployer/hashing.py", "_refusal", "step"): "a tree of the home's, read without of_source",
+    ("deployer/hashing.py", "_refuse_unlisted", "UNLISTED_REMEDY"): "a folder it cannot list, the machine's fault",
+    ("deployer/hashing.py", "hash_path", "read_tree: path"): "a copy in the home, which recovery and the journal hash",
+    ("deployer/plan.py", "_tree_diff", "read_tree: destination"): "the home's deployed copy the dry run compares",
     ("deployer/plan.py", "_check_dependency", "first"): "a dependency the home lacks or no source owns",
     ("deployer/plan.py", "_check_dependency", "is_present: first"): "a dependency in the home that is no file",
     ("deployer/plan.py", "_check_dependency", "redeploy"): "an owner's record in the manifest",
@@ -111,8 +127,10 @@ UNCLASSIFIED = "<lines not written out>"
 
 def refusal_sites(module: str, text: str) -> tuple[set[tuple[str, str, str]], int]:
     """Each plain DeployError a module constructs, by its module, its innermost function, and its last line as
-    written, and how many SourceRefusals it constructs. A refusal whose last line is unpacked, or that has none, is
-    named by UNCLASSIFIED, so it is never taken for an allowed site."""
+    written, and how many SourceRefusals it constructs. A call of state_files.is_present or hashing.read_tree counts as
+    one when told of_source=True, and is otherwise a plain site, named by its step or by the tree it reads. A refusal
+    whose last line is unpacked, or that has none, is named by UNCLASSIFIED, so it is never taken for an allowed site.
+    """
     plain: set[tuple[str, str, str]] = set()
     content = 0
 
@@ -137,6 +155,16 @@ def refusal_sites(module: str, text: str) -> tuple[set[tuple[str, str, str]], in
                     content += source
                     if not source:
                         plain.add((module, function, f"is_present: {step}"))
+                if called == "read_tree":
+                    # hashing.read_tree refuses what a tree holds as the source's content only when told of_source, so
+                    # a call without it, the home's copy read, is a plain refusal, named by the tree it reads.
+                    source = any(
+                        word.arg == "of_source" and ast.unparse(word.value) == "True" for word in child.keywords
+                    )
+                    tree = ast.unparse(child.args[0]) if child.args else UNCLASSIFIED
+                    content += source
+                    if not source:
+                        plain.add((module, function, f"read_tree: {tree}"))
             visit(child, inner)
 
     visit(ast.parse(text), "<module>")
@@ -165,6 +193,10 @@ class SourceRefusalTests(unittest.TestCase):
             "    raise errors.DeployError(*lines)\n"
             "def _owned(path):\n"
             '    return state_files.is_present(path, "The asset", "Add it.")\n'
+            "def _shipped(directory):\n"
+            "    return hashing.read_tree(directory)\n"
+            "def _hashed(path):\n"
+            "    return read_tree(path, of_source=False)\n"
         )
         self.assertEqual(
             (
@@ -172,6 +204,8 @@ class SourceRefusalTests(unittest.TestCase):
                     ("m.py", "_load", "'Fix deploy-meta.'"),
                     ("m.py", "_unpacked", UNCLASSIFIED),
                     ("m.py", "_owned", "is_present: 'Add it.'"),
+                    ("m.py", "_shipped", "read_tree: directory"),
+                    ("m.py", "_hashed", "read_tree: path"),
                 },
                 0,
             ),
@@ -184,13 +218,67 @@ class SourceRefusalTests(unittest.TestCase):
             '    raise DeployError("ERROR: Tools missing", "This run installed nothing.")\n'
             "def _owned(path):\n"
             '    return state_files.is_present(path, "The asset", "Add it.", of_source=True)\n'
+            "def shipped_files(directory):\n"
+            "    return hashing.read_tree(directory, of_source=True)\n"
         )
         plain, content = refusal_sites("deployer/render.py", conforming)
         self.assertEqual(
-            ({("deployer/render.py", "_require_tools", "'This run installed nothing.'")}, 2),
+            ({("deployer/render.py", "_require_tools", "'This run installed nothing.'")}, 3),
             (plain, content),
         )
         self.assertLessEqual(plain, set(NOT_CONTENT))
+
+    def test_a_source_tree_s_hashing_refusals_are_source_refusals_and_a_home_tree_s_are_plain(self) -> None:
+        # rendering reads the source's skill folders with of_source; plan and the journal read the home's without it.
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary) / "alpha"
+            tree.mkdir()
+            target = Path(temporary) / "elsewhere"
+            target.mkdir()
+            make_directory_link(tree / "linked", target)
+            with self.assertRaises(SourceRefusal) as source_read:
+                hashing.read_tree(tree, of_source=True)
+            self.assertEqual(hashing.LINKED_REMEDY, source_read.exception.lines[-1])
+            with self.assertRaises(DeployError) as home_read:
+                hashing.read_tree(tree)
+            self.assertNotIsInstance(home_read.exception, SourceRefusal)
+            self.assertEqual(source_read.exception.lines, home_read.exception.lines)
+            # Rendering reads a source skill's folder as the source's.
+            with self.assertRaises(SourceRefusal) as rendered:
+                render.shipped_files(tree)
+            self.assertEqual(source_read.exception.lines, rendered.exception.lines)
+            # A name UTF-8 cannot encode, which a commit can hold and Linux checks out as its bytes.
+            unencodable = tree / "notes-\udcff.md"
+            with self.assertRaises(SourceRefusal) as source_name:
+                hashing._hashable_name(tree, unencodable, of_source=True)
+            self.assertEqual(hashing.UNENCODABLE_REMEDY, source_name.exception.lines[-1])
+            with self.assertRaises(DeployError) as home_name:
+                hashing._hashable_name(tree, unencodable)
+            self.assertNotIsInstance(home_name.exception, SourceRefusal)
+            # read_tree hands of_source on to the name check of each file it reads.
+            named = Path(temporary) / "named"
+            named.mkdir()
+            (named / "notes.md").write_text("Notes\n", encoding="utf-8")
+            for of_source in (True, False):
+                with (
+                    self.subTest(of_source=of_source),
+                    mock.patch.object(hashing, "_hashable_name", wraps=hashing._hashable_name) as checked,
+                ):
+                    hashing.read_tree(named, of_source=of_source)
+                    checked.assert_called_once_with(named, named / "notes.md", of_source=of_source)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows makes no FIFO")
+    def test_a_source_tree_s_special_file_is_a_source_refusal_and_a_home_tree_s_is_plain(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary) / "alpha"
+            tree.mkdir()
+            make_fifo(tree / "pipe")
+            with self.assertRaises(SourceRefusal) as source_read:
+                hashing.read_tree(tree, of_source=True)
+            with self.assertRaises(DeployError) as home_read:
+                hashing.read_tree(tree)
+            self.assertNotIsInstance(home_read.exception, SourceRefusal)
+            self.assertEqual(source_read.exception.lines, home_read.exception.lines)
 
     def test_only_a_pinned_run_gives_a_refusal_of_the_tree_the_step_naming_its_commit(self) -> None:
         refusal = SourceRefusal("ERROR: What is wrong", "  a finding", "Fix the file in the checkout.")
@@ -1152,6 +1240,40 @@ class DeployAtTests(DeployerTestCase):
             "ERROR: Agent 'helper' frontmatter name 'other' does not match its file name",
             "Set name to 'helper' in agents/helper.md's frontmatter",
         )
+
+    def a_folder_replaced_by_a_file(self, folder: str, checkout_step: str) -> None:
+        """Hold that a commit with a file in a source folder's place is refused as what it holds, as a file in agents/'s
+        place is: no incomplete or unreadable checkout, so the checkout's step names the folder, and --at's the
+        commit."""
+
+        def replaced() -> None:
+            git(self.source, "rm", "-q", "-r", folder)
+            self.write(self.source / folder, "a file in the folder's place\n")
+
+        self.refused_at_its_commit(replaced, f"ERROR: {folder} is not a directory: ", checkout_step)
+
+    def test_a_ref_whose_skills_is_a_file_is_refused_with_a_step_naming_its_commit(self) -> None:
+        self.a_folder_replaced_by_a_file("skills", "Replace it with a folder holding each skill as skills/<name>/")
+
+    def test_a_ref_whose_deploy_meta_is_a_file_is_refused_with_a_step_naming_its_commit(self) -> None:
+        self.a_folder_replaced_by_a_file(
+            "deploy-meta", "Replace it with a folder holding each skill's metadata as deploy-meta/<name>.json"
+        )
+
+    def test_a_ref_without_skills_is_refused_with_a_step_naming_its_commit(self) -> None:
+        # A commit whose skills/ holds only empty folders exports with none, since git tracks no empty folder.
+        self.refused_at_its_commit(
+            lambda: git(self.source, "rm", "-q", "-r", "skills"),
+            "ERROR: No skills folder at ",
+            "Add a skills folder holding each skill as skills/<name>/",
+        )
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux keeps a file name that is not UTF-8 as its bytes")
+    def test_a_ref_whose_skill_holds_a_name_that_is_not_utf8_is_refused_with_a_step_naming_its_commit(self) -> None:
+        def misnamed() -> None:
+            self.write(self.source / "skills" / "alpha" / os.fsdecode(b"notes-\xff.md"), "Notes\n")
+
+        self.refused_at_its_commit(misnamed, "is not valid UTF-8", hashing.UNENCODABLE_REMEDY)
 
     def test_a_ref_whose_shared_assets_the_deployer_refuses_is_refused_with_a_step_naming_its_commit(self) -> None:
         self.refused_at_its_commit(
