@@ -428,6 +428,27 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 filesystem_write_problems(root),
             )
 
+    def test_filesystem_write_policy_counts_the_no_replace_renames_outside_fsops(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            renames = (
+                "import ctypes_bindings\n"
+                "renaming = ctypes_bindings.no_replace_rename()\n"
+                'renaming.renamex_np(b"a", b"b", 4)\n'
+                'renaming.renameat2(-100, b"a", -100, b"b", 1)\n'
+            )
+            for relative in ("deployer/fsops.py", "deployer/journal.py"):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text(renames, encoding="utf-8")
+            route = "; route it through deployer/fsops.py"
+            self.assertEqual(
+                [
+                    f"deployer/journal.py:3 writes with renamex_np{route}",
+                    f"deployer/journal.py:4 writes with renameat2{route}",
+                ],
+                filesystem_write_problems(root),
+            )
+
     def test_filesystem_write_policy_resolves_imports_temporary_files_os_open_flags_and_held_modes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -75,7 +75,7 @@ ReturnedCall = Literal[
     "PssWalkMarkerFree",
     "PssWalkSnapshot",
 ]
-ErrnoCall = Literal["sysctlbyname"]
+ErrnoCall = Literal["renameat2", "renamex_np", "sysctlbyname"]
 SilentCall = Literal["GetCurrentProcess", "RtlAreLongPathsEnabled"]
 LAST_ERROR = "the thread's last Windows error"
 RETURNED = "the error code it returns"
@@ -87,6 +87,16 @@ CONVENTIONS: dict[str, str] = {
     **dict.fromkeys(get_args(ErrnoCall), ERRNO),
     **dict.fromkeys(get_args(SilentCall), SILENT),
 }
+# The platform, by sys.platform, whose C library declares each function that reports a failure by errno, which
+# `errno_after` reads it on.
+ERRNO_PLATFORMS: dict[str, str] = {"renameat2": "linux", "renamex_np": "darwin", "sysctlbyname": "darwin"}
+
+# The flags of the renames that refuse an existing destination, as the C libraries define them: macOS's renamex_np
+# takes RENAME_EXCL (<stdio.h>), and Linux's renameat2 takes RENAME_NOREPLACE (<linux/fs.h>) with AT_FDCWD
+# (<fcntl.h>) as each directory, so a path is read as rename reads it, from the working directory.
+RENAME_EXCL = 0x00000004
+RENAME_NOREPLACE = 1
+AT_FDCWD = -100
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +234,15 @@ class Libc:
     """The C library function declared here."""
 
     sysctlbyname: Callable[..., Any]
+
+
+@dataclass(frozen=True, slots=True)
+class NoReplaceRename:
+    """The C library's rename that refuses an existing destination itself, atomically: renamex_np on macOS, and
+    renameat2 on Linux; the other platform's is None."""
+
+    renamex_np: Callable[..., Any] | None
+    renameat2: Callable[..., Any] | None
 
 
 @functools.cache
@@ -382,6 +401,26 @@ def libc() -> Libc:
     return Libc(sysctlbyname=library.sysctlbyname)
 
 
+def no_replace_rename() -> NoReplaceRename:
+    """The C library this process is linked to, keeping the errno each call sets, with this platform's rename that
+    refuses an existing destination declared: renamex_np on macOS, which macOS 10.12 added, and renameat2 on Linux,
+    which glibc 2.28 added. Raises OSError on any other platform, Windows included, whose own rename refuses an
+    existing destination, and when the C library lacks the function, as an older glibc or another C library may."""
+    if sys.platform not in ("darwin", "linux"):
+        raise OSError("a rename that refuses an existing destination is declared only on macOS and Linux")
+    library = ctypes.CDLL(None, use_errno=True)
+    try:
+        if sys.platform == "darwin":
+            library.renamex_np.restype = ctypes.c_int
+            library.renamex_np.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+            return NoReplaceRename(renamex_np=library.renamex_np, renameat2=None)
+        library.renameat2.restype = ctypes.c_int
+        library.renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        return NoReplaceRename(renamex_np=None, renameat2=library.renameat2)
+    except AttributeError as missing:
+        raise OSError(f"the C library lacks a function declared here: {missing}") from missing
+
+
 def _convention(call: str, kind: str) -> None:
     """Raise ValueError unless `call` is a function declared here that reports a failure by `kind`."""
     declared = CONVENTIONS.get(call)
@@ -424,9 +463,9 @@ def _failure(call: str, error: int) -> OSError:
 
 
 def errno_after(call: ErrnoCall) -> int:
-    """The errno the calling thread's last call, `call`, set; raises OSError off macOS, the one platform whose C library
-    `libc()` declares a function of."""
+    """The errno the calling thread's last call, `call`, set; raises OSError off the platform whose C library declares
+    it here (ERRNO_PLATFORMS)."""
     _convention(call, ERRNO)
-    if sys.platform != "darwin":
-        raise OSError("errno is read only on macOS, after a function libc() declares")
+    if sys.platform != ERRNO_PLATFORMS[call]:
+        raise OSError(f"errno is read after {call} only where the C library declares it here")
     return ctypes.get_errno()

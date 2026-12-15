@@ -470,6 +470,10 @@ FILESYSTEM_WRITES: dict[str, frozenset[str]] = {
             # An archive's members, extracted from a tarfile.TarFile or a zipfile.ZipFile.
             "extractall",
             "extract",
+            # The C library's renames that refuse an existing destination, called on the record
+            # ejryan89-skill-core's ctypes_bindings.no_replace_rename hands out.
+            "renamex_np",
+            "renameat2",
         }
     ),
     "qualified": frozenset(
