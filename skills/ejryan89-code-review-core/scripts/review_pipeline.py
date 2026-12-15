@@ -422,16 +422,22 @@ def _write_request(
     write_adapter_request(request_path, request)
 
 
-def _make_run(run: Path, given: Path | None, *, runtime: str, inline: bool) -> None:
-    """Make the run's folder, and refuse, before the snapshot is fetched, a run whose prompts would give its reviewers
-    a self-check or source command naming a run or script path their double quotes cannot keep, by rendering each,
-    which raises the refusal naming the path and the remedy. A run whose entrypoint the Copilot CLI host reviews gives
-    no command, since that host renders its prompt again without them."""
-    # A given run directory is made by the path as given, which never creates a folder through a link.
-    (run if given is None else given).mkdir(parents=True, exist_ok=True)
-    if choose_dispatch(runtime, "entrypoint", inline=inline) != "copilot-host":
+def _make_run(run: Path, given: Path | None, *, runtime: str, inline: bool, generic: bool) -> None:
+    """Refuse a run whose prompts would give its reviewers a self-check or source command naming a run or script path
+    their double quotes cannot keep, by rendering each, which raises the refusal naming the path and the remedy, and
+    only then make the run's folder, so a refused run directory is never made; all before the snapshot is fetched.
+
+    The commands are rendered by the dispatch the run's reviewers will have: the `generic` reviewer's, and a repository
+    reviewer's as an entrypoint, which only reading its manifest, after the snapshot, tells. Only an entrypoint the
+    Copilot CLI host reviews gives no command, since that host renders its prompt again without them. So a repository
+    reviewer on Copilot CLI, not inline, whose manifest turns out to name specialists, or that falls back to the generic
+    reviewer, is the one run refused for such a path only once `_write_roles` renders its commands, after the
+    snapshot."""
+    if choose_dispatch(runtime, "generic" if generic else "entrypoint", inline=inline) != "copilot-host":
         self_check_command(run, "role")
         source_commands(run, "role", script=command_script("review_source.py"))
+    # A given run directory is made by the path as given, which never creates a folder through a link.
+    (run if given is None else given).mkdir(parents=True, exist_ok=True)
 
 
 def _source_commands(run: Path, role: str, script: str, lazy: bool) -> tuple[str | None, str]:
@@ -927,7 +933,7 @@ def _prepare_run(
         else _given_run(run_directory)
     )
     try:
-        _make_run(run, run_directory, runtime=runtime, inline=inline)
+        _make_run(run, run_directory, runtime=runtime, inline=inline, generic=review.reviewer["scope"] == "generic")
         guidance_root = _guidance_root(config, run)
         diff_path = run / "diff.patch"
         parsed, changed, gaps, patches, comments, fallback, omitted = review.read_diff(diff_path)

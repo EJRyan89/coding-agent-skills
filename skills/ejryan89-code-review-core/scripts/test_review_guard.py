@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import atomic_file
 import file_lock
+import json_reader
 import json_writer
 import path_containment
 import path_keys
@@ -48,6 +49,8 @@ from test_review_runtime_validation import directory_link
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REAL_LINK = os.link
 REAL_UNLINK = Path.unlink
+# The reason a gone run's run.json reads as, raised by the test itself, since the operating system's wording differs.
+RUN_GONE = "no run there, as the test says"
 REAL_REPLACE = Path.replace
 REAL_LSTAT = Path.lstat
 AGENT = "a71dab35ebc1b97eb"  # the form Claude Code gives an agent ID
@@ -69,6 +72,19 @@ def age_by(path: Path, seconds: float) -> None:
     """Move `path`'s modification time `seconds` further into the past."""
     status = path.stat()
     os.utime(path, (status.st_atime - seconds, status.st_mtime - seconds))
+
+
+def gone_runs_unread() -> Any:
+    """The guard's JSON file reader, with a read of the run.json of a `code-review-run-gone`, a run that is gone,
+    raising the test's own error, RUN_GONE."""
+    read_file = json_reader.read_file
+
+    def read(path: Path, **options: Any) -> Any:
+        if (path.parent.name, path.name) == ("code-review-run-gone", guard.RUN_FILE):
+            raise FileNotFoundError(errno.ENOENT, RUN_GONE, str(path))
+        return read_file(path, **options)
+
+    return read
 
 
 def make_run(folder: Path, roles: list[str], *, entrypoint: bool = False) -> Path:
@@ -971,6 +987,19 @@ class LocalPathTests(GuardFixture):
         self.assertIsNone(self.decide("Bash", command=command))
         self.assertIsNone(
             self.decide("Read", file_path=str(core / "scripts" / ".." / "references" / "generic-reviewer.md"))
+        )
+
+    def test_a_dot_dot_out_of_the_skills_folder_itself_is_denied_by_its_text(self) -> None:
+        # No grant or prompt steps out of the skills folder itself, and the folder above it is no longer one only the
+        # user can write, so a link there could name another folder than the text does.
+        self.claim()
+        core = SCRIPT_DIRECTORY.parent
+        script = core.parent / ".." / core.parent.name / core.name / "scripts" / "review_pipeline.py"
+        command = review_run.SELF_CHECK_COMMAND.format(script=script, run=self.run_directory, role="csharp-review")
+        self.assert_denied(self.decide("Bash", command=command), "give the path without '..'")
+        self.assert_denied(
+            self.decide("Read", file_path=str(core.parent / ".." / core.parent.name / core.name / "SKILL.md")),
+            "give the path without '..'",
         )
 
     def test_a_dot_dot_after_a_link_in_the_skills_folder_must_name_one_path_by_either_reading(self) -> None:
@@ -2930,9 +2959,7 @@ class PruneTests(GuardFixture):
             json.dumps({"run": str(gone), "role": "csharp-review", "attempt": 0}),
             encoding="utf-8",
         )
-        return stale, (
-            f"Code-review reviewer boundary: the review run {gone} could not be read: {os.strerror(errno.ENOENT)}."
-        )
+        return stale, f"Code-review reviewer boundary: the review run {gone} could not be read: {RUN_GONE}."
 
     def test_an_agent_whose_run_is_gone_claims_no_other_run_once_another_claim_prunes_its_own(self) -> None:
         # The agent has read what the pull request holds under its claim, so a run it claimed after its own was
@@ -2961,15 +2988,6 @@ class PruneTests(GuardFixture):
         self.assertFalse((self.claims / f"{AGENT}.json").exists(), "no claim is made")
         self.claim(run=later, agent=THIRD_AGENT)
         self.assertIsNone(self.decide("Write", agent=THIRD_AGENT, file_path=self.result(run=later)))
-
-    def retired(self) -> Path:
-        """AGENT's claim of the fixture's run, retired by another reviewer's first read once the run is gone; the
-        later run that agent would claim is returned."""
-        self.claim()
-        shutil.rmtree(self.run_directory)
-        self.claim(run=self.other_run, agent=OTHER_AGENT)
-        self.assertTrue((self.claims / guard.RETIRED_FOLDER / f"{AGENT}.json").is_file())
-        return make_run(self.root / "code-review-run-ghi", ["csharp-review"])
 
     def test_a_claim_whose_move_fails_is_kept_and_its_agent_still_denied(self) -> None:
         self.claim()
@@ -3024,6 +3042,53 @@ class PruneTests(GuardFixture):
         lines = guard.read_log(self.run_directory, "sql-review", 0).read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.dumps(guard.ENDED_ENTRY)], lines[-1:])
 
+    def test_a_claim_retired_between_the_stop_hook_s_look_and_its_read_still_marks_its_attempt_ended(self) -> None:
+        # A prune may retire the claim while the Stop hook reads it: the hook reads the claim's own name first and,
+        # finding it gone, reads the retired one.
+        self.claim(agent=OTHER_AGENT, role="sql-review")
+        claim = self.claims / f"{OTHER_AGENT}.json"
+        read_file = json_reader.read_file
+
+        def retired_meanwhile(path: Path, **options: Any) -> Any:
+            if path.name == claim.name and path.parent.name != guard.RETIRED_FOLDER and claim.exists():
+                (self.claims / guard.RETIRED_FOLDER).mkdir(exist_ok=True)
+                REAL_REPLACE(claim, self.claims / guard.RETIRED_FOLDER / claim.name)
+            return read_file(path, **options)
+
+        with mock.patch.object(json_reader, "read_file", retired_meanwhile):
+            self.assertEqual(0, guard.stop(json.dumps({"agent_id": OTHER_AGENT}), None))
+        lines = guard.read_log(self.run_directory, "sql-review", 0).read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.dumps(guard.ENDED_ENTRY)], lines[-1:])
+
+    def test_a_retired_claim_marks_nothing_in_a_run_that_is_not_the_user_s_own_or_holds_no_run_json(self) -> None:
+        # A retired claim names a run a prune found gone. Another account may make a folder by that name in a shared
+        # temporary directory, with a log there that links to a file of this user's, so its end is marked only in a
+        # folder this user owns, that no one else may write, that is no link, and that holds its run.json.
+        kinds = ["its run.json is gone"]
+        if sys.platform != "win32":  # Windows mode bits say nothing about who may write a folder
+            kinds += ["others may write it", "it is a link"]
+        for index, kind in enumerate(kinds):
+            with self.subTest(kind=kind):
+                run = make_run(self.root / f"code-review-run-retired-{index}", ["sql-review"])
+                self.claim("sql-review", run=run, agent=OTHER_AGENT)
+                (self.claims / guard.RETIRED_FOLDER).mkdir(exist_ok=True)
+                claim = self.claims / f"{OTHER_AGENT}.json"
+                REAL_REPLACE(claim, self.claims / guard.RETIRED_FOLDER / claim.name)
+                log = guard.read_log(run, "sql-review", 0)
+                before = log.read_text(encoding="utf-8")
+                if kind == "its run.json is gone":
+                    (run / guard.RUN_FILE).unlink()
+                elif kind == "others may write it":
+                    run.chmod(0o777)
+                else:
+                    real = run.with_name(f"{run.name}-real")
+                    run.rename(real)
+                    run.symlink_to(real, target_is_directory=True)
+                    log = guard.read_log(real, "sql-review", 0)
+                self.assertEqual(0, guard.stop(json.dumps({"agent_id": OTHER_AGENT}), None))
+                self.assertEqual(before, log.read_text(encoding="utf-8"), "no end is marked")
+                (self.claims / guard.RETIRED_FOLDER / claim.name).unlink()
+
     def test_no_guard_prunes_while_another_does_so_a_claim_made_meanwhile_is_never_removed(self) -> None:
         # Guard A judges agent X's claim one to prune. Just before A removes or retires it, guard B prunes it and X's
         # next read would claim anew at the same path. A holds the prune's lock, so B leaves the prune to A and claims,
@@ -3053,6 +3118,7 @@ class PruneTests(GuardFixture):
                 with (
                     mock.patch.object(Path, "unlink", unlink_after_the_race),
                     mock.patch.object(Path, "replace", replace_after_the_race),
+                    mock.patch.object(json_reader, "read_file", gone_runs_unread()),
                 ):
                     self.claim()
                 self.assertEqual(

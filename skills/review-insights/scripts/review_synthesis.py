@@ -57,7 +57,15 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from path_containment import resolved_path
 from review_config import safe_repository_path
-from review_guard import RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION, UNGUARDED, claimed, synthesis_run_refusal
+from review_guard import (
+    RUN_FILE,
+    RUN_PREFIX,
+    RUN_SCHEMA_VERSION,
+    UNGUARDED,
+    claimed,
+    quoted_value_refusal,
+    synthesis_run_refusal,
+)
 from review_guidance import Guidance, is_prose
 from review_io import PersistenceError, atomic_write_text, read_json
 from review_records import (
@@ -693,8 +701,26 @@ def staged_inputs(
     return digest, {directory / CONTEXT_NAME: context_text, directory / INPUT_NAME: seal_line + body}
 
 
+# What to do about a path the synthesis's self-check names that its double quotes cannot keep, by the path it is.
+UNQUOTABLE_REMEDIES = {
+    "script": "install the skills in a folder whose path holds none",
+    "report": "write the report in a folder whose path holds none",
+    "result": "set TMPDIR, or TEMP on Windows, to a folder whose path holds none, since report stages the run there",
+}
+
+
 def check_command(script: Path, report_path: Path, result: Path) -> str:
-    """The synthesis's self-check, exactly as its prompt gives it and its run declares it to the reviewer guard."""
+    """The synthesis's self-check, exactly as its prompt gives it and its run declares it to the reviewer guard. The
+    guard allows the declared text exactly, so a path a shell would read otherwise inside its double quotes, as the
+    reviewer guard's `quoted_value_refusal` names it, is refused as a PersistenceError naming it and the remedy: the
+    shell would run another command than the one the guard judged."""
+    for which, path in (("script", script), ("report", report_path), ("result", result)):
+        refusal = quoted_value_refusal(str(path))
+        if refusal is not None:
+            raise PersistenceError(
+                f"the synthesis {which} path {str(path)!r} {refusal}, which its self-check's double quotes do not keep "
+                f"in Bash and PowerShell, so the synthesis agent could not run it; {UNQUOTABLE_REMEDIES[which]}"
+            )
     return f'{PYTHON} -B "{script}" synthesize --report "{report_path}" --result "{result}" --check'
 
 

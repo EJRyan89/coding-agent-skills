@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import shlex
 import shutil
@@ -540,6 +541,47 @@ class InputTests(SynthesisFixture):
         self.assertEqual(
             [("owner/repo", "Style", 5, 5)],
             [(line["repository"], line["category"], line["groups"], line["findings"]) for line in remaining],
+        )
+
+
+class UnquotableSynthesisTests(SynthesisFixture):
+    """The synthesis's self-check names the script, the report, and its result in double quotes, inside which Bash and
+    PowerShell expand a dollar sign and a backtick, and which the guard allows only as its run declares it, so a shell
+    would run another command than the one the guard judged. Such a path is refused before the run is staged."""
+
+    def test_a_report_whose_path_the_self_check_s_quotes_cannot_keep_is_refused_and_stages_no_run(self) -> None:
+        summary = self.root / "svc$x"
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config["summary_root"] = str(summary)
+        self.config_path.write_text(json.dumps(config), encoding="utf-8")
+        result = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31")
+        self.assertFailed(result, f"the synthesis report path '{summary}{os.sep}")
+        self.assertIn(
+            "holds a dollar sign, which its self-check's double quotes do not keep in Bash and PowerShell", result[1]
+        )
+        self.assertEqual([], list(self.temporary.iterdir()), "no run is staged")
+        self.assertEqual([], [path for path in summary.rglob("*") if path.is_file()], "no report is written")
+
+    def test_each_path_the_self_check_names_is_refused_naming_it_and_its_remedy(self) -> None:
+        kept = self.root / "kept"
+        odd = self.root / "a`b"
+        for which, given, remedy in (
+            ("script", {"script": odd / "s.py"}, "install the skills in a folder whose path holds none"),
+            ("report", {"report_path": odd / "r.json"}, "write the report in a folder whose path holds none"),
+            ("result", {"result": odd / "result.json"}, "set TMPDIR, or TEMP on Windows, to a folder"),
+        ):
+            arguments = {"script": kept / "s.py", "report_path": kept / "r.json", "result": kept / "result.json"}
+            arguments.update(given)
+            with self.subTest(which=which), self.assertRaises(PersistenceError) as raised:
+                rs.check_command(arguments["script"], arguments["report_path"], arguments["result"])
+            message = str(raised.exception)
+            self.assertIn(f"the synthesis {which} path {str(next(iter(given.values())))!r} holds a backtick", message)
+            self.assertIn(remedy, message)
+        self.assertEqual(
+            f'{PYTHON} -B "{kept / "s.py"}" synthesize --report "{kept / "r.json"}" '
+            f'--result "{kept / "result.json"}" --check',
+            rs.check_command(kept / "s.py", kept / "r.json", kept / "result.json"),
+            "a path the quotes keep gives the command as before",
         )
 
 

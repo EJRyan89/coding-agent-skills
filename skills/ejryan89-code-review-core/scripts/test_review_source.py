@@ -1802,6 +1802,7 @@ class UnquotablePathTests(unittest.TestCase):
             "$": "holds a dollar sign",
             "\r": "holds a line break",
             "\n": "holds a line break",
+            "\\\\": "holds two backslashes in a row",
         }
         for character, reason in refused.items():
             with self.subTest(character=character):
@@ -1839,6 +1840,7 @@ class UnquotablePathTests(unittest.TestCase):
             "/t/a\nb",
             "/t/a\\",
             "/t/a\\b",
+            "/t/a\\\\b",
             "C:\\t\\a",
         ):
             with self.subTest(value=value):

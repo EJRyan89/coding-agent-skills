@@ -40,12 +40,12 @@ prompt describes. It reads the hook event as JSON on stdin and prints a deny dec
   the value, which argparse could read as a second run or role. Claude Code asks before it runs a command in which a
   `$` stands before a letter, even in single quotes, so a pattern holding one is denied with the step to write it as
   `[$]`; a path holding one, which has no other spelling, is allowed and is asked about. The script and the run are
-  in double quotes, and may hold no double quote (ASCII or PowerShell's smart variants), backtick, dollar sign, or
-  line break, nor end in a backslash, which would escape the closing quote; `prepare` refuses, before any reviewer
-  starts, a run whose run or script path breaks that rule (`unquotable_command_path`). Each command is read as the
-  reviewer wrote it, less the ASCII spaces, tabs, and line feeds at either end, so a character Bash keeps there, such
-  as a form feed, a carriage return, U+001C to U+001F, U+0085, or a Unicode space, is read, and no allowed form holds
-  it.
+  in double quotes, and may hold no double quote (ASCII or PowerShell's smart variants), backtick, dollar sign, line
+  break, or two backslashes in a row, which Bash reads as one, nor end in a backslash, which would escape the closing
+  quote; `prepare` refuses, before any reviewer starts, a run whose run or script path breaks that rule
+  (`unquotable_command_path`). Each command is read as the reviewer wrote it, less the ASCII spaces, tabs, and line
+  feeds at either end, so a character Bash keeps there, such as a form feed, a carriage return, U+001C to U+001F,
+  U+0085, or a Unicode space, is read, and no allowed form holds it.
   The guarded reviewer exposes Bash, not PowerShell; its values conservatively exclude delimiters from either shell.
 - A role whose `run.json` entry declares its `self_check`, as the review-insights synthesis run does, runs that one
   command, exactly as declared, and none of the reviewer commands above. The run's author is the script that made
@@ -211,13 +211,9 @@ SOURCE = "source"  # the run's source snapshot
 GLOB_SPECIAL = frozenset("*?[]{}!\\")
 READ_TOOLS = {"Read", "Grep", "Glob"}
 WRITE_TOOLS = {"Write", "Edit"}
-# A quoted script or run in any allowed command. No quoted value may end in a backslash, which would escape its closing
-# quote and leave what follows outside quotes, though the path still normalizes to the known script or run.
-SHELL_BREAKS = r'"`$\r\n\u201c\u201d\u201e'
-QUOTED_VALUE = rf"[^{SHELL_BREAKS}]*[^{SHELL_BREAKS}\\]"
-# Each character SHELL_BREAKS holds, named as `quoted_value_refusal` names it: Bash and PowerShell expand a dollar sign
-# and a backtick inside double quotes, a double quote, or in PowerShell a curly one, ends them, and a line break ends
-# the command.
+# Each character no quoted script or run may hold, named as `quoted_value_refusal` names it: Bash and PowerShell expand
+# a dollar sign and a backtick inside double quotes, a double quote, or in PowerShell a curly one, ends them, and a line
+# break ends the command.
 QUOTE_BREAK_NAMES = {
     '"': "a double quote",
     "\u201c": "a curly double quote",
@@ -228,6 +224,14 @@ QUOTE_BREAK_NAMES = {
     "\r": "a line break",
     "\n": "a line break",
 }
+SHELL_BREAKS = "".join(re.escape(character) for character in QUOTE_BREAK_NAMES)
+# Two backslashes in a row, which Bash and zsh read inside double quotes as one, so the shell would pass another path
+# than the one the guard judged by its text.
+DOUBLE_BACKSLASH = "\\\\"
+# A quoted script or run in any allowed command: none of SHELL_BREAKS, no DOUBLE_BACKSLASH, and no backslash at its end,
+# which would escape its closing quote and leave what follows outside quotes, though the path still normalizes to the
+# known script or run.
+QUOTED_VALUE = rf"(?:[^{SHELL_BREAKS}\\]|\\(?!\\))*[^{SHELL_BREAKS}\\]"
 # Each command names Python as review-prs's rendered grant does, by the platform's command.
 SELF_CHECK = re.compile(
     rf'^{re.escape(PYTHON)} -B "(?P<script>{QUOTED_VALUE})" validate-result --run "(?P<run>{QUOTED_VALUE})" '
@@ -364,8 +368,10 @@ def _spellings(root: Path) -> tuple[Path, ...]:
 # This skill's folder, which holds the references and the scripts the allowed commands run.
 SKILL_ROOTS = _spellings(Path(__file__).absolute().parents[1])
 # The folder holding this skill, the only one a `..` may step back out of a folder in: review-prs's grant names this
-# skill's scripts from its own folder, `${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/`. It is the user's
-# own, as the deployer or a plugin install made it, even in a throwaway home under the temporary directory.
+# skill's scripts from its own folder, `${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/`. A `..` there is
+# allowed where both readings of the path agree, which rests on the folder being the user's alone, as the deployer or
+# a plugin install made it, even in a throwaway home under the temporary directory: anyone else who could write in it
+# could replace the guard and the scripts its allowed commands run.
 SKILLS_FOLDERS = _spellings(Path(__file__).absolute().parents[2])
 
 
@@ -665,16 +671,16 @@ def _given(value: Any, cwd: Path) -> tuple[Path, Path]:
 
 
 def _refuse_stepping_out(path: Path) -> None:
-    """Deny, by its text alone, an absolute path in which a `..` steps back out of a folder that does not lie in the
-    folder holding this skill (`SKILLS_FOLDERS`): a link there could make the folder the `..` names by following it
-    another than the one its text names. The folder a `..` steps out of is the path before it, normalized by its
-    text."""
+    """Deny, by its text alone, an absolute path in which a `..` steps back out of a folder that does not lie strictly
+    inside the folder holding this skill (`SKILLS_FOLDERS`), the folder itself included, whose parent is no longer one
+    only the user can write: a link there could make the folder the `..` names by following it another than the one
+    its text names. The folder a `..` steps out of is the path before it, normalized by its text."""
     folder = Path(path.anchor)
     for part in path.parts[1:]:
         if part != "..":
             folder /= part
             continue
-        if not any(within(folder, root) for root in SKILLS_FOLDERS):
+        if not any(within(folder, root, strict=True) for root in SKILLS_FOLDERS):
             raise Denied(
                 f"give the path without '..': {path} steps back out of {folder}, and a link there could name another "
                 "folder than its text does"
@@ -903,10 +909,9 @@ def _prune_claims(claims: Path) -> None:
     is `LEFTOVER_COPY_AGE` old.
 
     A prune removes or retires only the file it judged, so a claim made after it judged the path is never removed. It
-    holds the
-    lock of `PRUNE_LOCK` throughout, so no other guard prunes meanwhile: only a prune removes a claim, and a create
-    never replaces one, so while the lock is held nothing can put a newer claim where a judged one is. A guard that
-    finds the lock held leaves the prune to its holder, and one whose lock cannot be opened, or is refused for a
+    holds the lock of `PRUNE_LOCK` throughout, so no other guard prunes meanwhile: only a prune removes a claim, and a
+    create never replaces one, so while the lock is held nothing can put a newer claim where a judged one is. A guard
+    that finds the lock held leaves the prune to its holder, and one whose lock cannot be opened, or is refused for a
     reason that may pass, leaves it to a later claim; pruning is only clearing away, so neither denies the call. A file
     system that offers no lock at all lets no guard hold it, so each prunes unlocked there. Each removal is checked
     too: `_prune` removes a file only while its path still names the one judged. Where no lock holds, as on such a
@@ -1293,6 +1298,8 @@ def quoted_value_refusal(value: str) -> str | None:
     if re.fullmatch(QUOTED_VALUE, value):
         return None
     held = sorted({name for character, name in QUOTE_BREAK_NAMES.items() if character in value})
+    if DOUBLE_BACKSLASH in value:
+        held.append("two backslashes in a row")
     if held:
         return "holds " + " and ".join(held)
     return "ends in a backslash" if value else "is empty"
@@ -1567,9 +1574,12 @@ def stop(stream: str, plugin: str | None = PLUGIN) -> int:
 
     The claim is read as it stands, not through `_load_claim`, which refuses one whose attempt the run has moved past:
     the reviewer check set aside marks the end of the attempt it claimed, never its retry's, whose log is the retry's
-    own claim's. A claim the prune retired is read where it was moved, so an attempt whose run.json a prune read as gone
-    while the run stayed still gets its mark. A mark only appends to a log that is there, as every read's does, so it
-    never shows a claim."""
+    own claim's. A claim the prune retired is read where it was moved, once its own name is found gone, so an attempt
+    whose run.json a prune read as gone while the run stayed still gets its mark. Its run is one the prune found gone,
+    which another account may have made again in a shared temporary directory, with a log there that links to a file
+    of this user's, so a retired claim marks only a run whose folder `private_folder` finds this user's own, no link
+    and written by no one else, and that holds its run.json (`_own_run`). A mark only appends to a log that is there,
+    as every read's does, so it never shows a claim."""
     with contextlib.suppress(Exception):
         event = json_reader.loads(stream)
         if not isinstance(event, dict) or (plugin is not None and _another_agents_call(event, plugin)):
@@ -1577,18 +1587,39 @@ def stop(stream: str, plugin: str | None = PLUGIN) -> int:
         agent = event.get("agent_id")
         if not isinstance(agent, str) or not AGENT_ID.fullmatch(agent):
             return 0
-        claims = claims_folder()
-        claim_path = claims / f"{agent}.json"
-        if file_presence.refusal_reason(claim_path) == file_presence.MISSING:  # a prune retired it
-            claim_path = claims / RETIRED_FOLDER / f"{agent}.json"
-        stored = json_reader.read_file(claim_path)
+        found = _stopped_claim(claims_folder(), agent)
+        if found is None:
+            return 0
+        stored, retired = found
         claim = READ.json_object(stored, "claim")
-        run = READ.string(claim.get("run"), "claim.run")
+        run = Path(READ.string(claim.get("run"), "claim.run"))
         role = READ.string(claim.get("role"), "claim.role")
         attempt = READ.integer(claim.get("attempt"), "claim.attempt", minimum=0)
-        if ROLE_ID.fullmatch(role):
-            append_to_log(read_log(Path(run), role, attempt), json_writer.dumps(ENDED_ENTRY) + "\n")
+        if ROLE_ID.fullmatch(role) and (not retired or _own_run(run)):
+            append_to_log(read_log(run, role, attempt), json_writer.dumps(ENDED_ENTRY) + "\n")
     return 0
+
+
+def _stopped_claim(claims: Path, agent: str) -> tuple[Any, bool] | None:
+    """The claim of the agent that stopped, read from its own name, else, once that is found gone, from the name a
+    prune retired it to, with whether it was retired; None for a claim at its own name that cannot be read, and a
+    retired one that cannot be read raises, so neither marks anything."""
+    try:
+        return json_reader.read_file(claims / f"{agent}.json"), False
+    except FileNotFoundError:
+        pass  # a prune retired it, before or while this hook read it, or the agent never claimed
+    except (OSError, ValueError):
+        return None
+    return json_reader.read_file(claims / RETIRED_FOLDER / f"{agent}.json"), True
+
+
+def _own_run(run: Path) -> bool:
+    """Whether `run`, a retired claim's run, is a folder `private_folder` finds this user's own, no link and written by
+    no one else, that holds its run.json, so a mark of its log reaches no file of another account's making. A run it
+    cannot stat, or whose run.json it cannot tell is there, raises, which `stop` takes as a mark it cannot make."""
+    return private_folder.refusal(run, os.lstat(run), private_folder.user_id()) is None and (
+        atomic_file.present_when_replaced(run / RUN_FILE)
+    )
 
 
 def stop_hook() -> int:

@@ -1500,6 +1500,13 @@ class InitialReviewTests(PrepareFixture):
         )
         self.assertEqual("", printed)
         self.assertEqual([], list(odd.iterdir()), "the run made for it is removed")
+        # A run directory the caller gives is refused before it is made, so none is left behind.
+        given = self.root / "svc$y" / "run"
+        with mock.patch.object(rp, "_snapshot", side_effect=AssertionError("the snapshot was fetched")):
+            error, message, _ = self.refused(run_directory=given)
+        self.assertEqual(review_run.PipelineError, error, message)
+        self.assertIn("the review run path '<root>/svc$y/run' holds a dollar sign", message)
+        self.assertFalse(given.parent.exists(), "nothing is made for a refused run")
 
     def test_a_given_run_directory_is_made_with_every_missing_folder_above_it(self) -> None:
         self.run_dir = self.root / "new" / "deeper" / "run"
@@ -2739,9 +2746,38 @@ class RepositoryReviewerTests(PrepareFixture):
         self.run_dir = self.root / "svc$x" / "run"
         result, _ = self.prepare(host="copilot-cli")
         self.assertEqual(("ready", "copilot-host"), (result["status"], result["dispatch"]))
-        prompt = self.text_file("reviewer.prompt.md")
-        for command in ("validate-result", "source-search", "source-file"):
-            self.assertNotIn(command, prompt)
+        for prompt_file in ("reviewer.prompt.md", "reviewer.retry-1.prompt.md"):  # a retry's prompt too
+            prompt = self.text_file(prompt_file)
+            for command in ("validate-result", "source-search", "source-file"):
+                with self.subTest(prompt=prompt_file, command=command):
+                    self.assertNotIn(command, prompt)
+
+    def test_a_copilot_cli_run_whose_reviewers_work_inline_gives_commands_and_refuses_a_path_they_cannot_quote(
+        self,
+    ) -> None:
+        # Only an entrypoint the Copilot CLI host reviews gives no command. The generic reviewer, and an entrypoint
+        # reviewed inline, run on Copilot CLI in the session itself, whose prompts give both commands, so a run whose
+        # path their quotes cannot keep is refused before the snapshot is fetched, and nothing is made for it.
+        for name, manifest, inline, prompt_file in (
+            ("the generic reviewer", None, False, "work/generic-review.prompt.md"),
+            ("an entrypoint reviewed inline", "review/entrypoint.json", True, "reviewer.prompt.md"),
+        ):
+            with self.subTest(reviewer=name):
+                if manifest is not None:
+                    self.configure(self.repository(manifest))
+                self.runtime = "copilot-cli"
+                self.run_dir = self.root / f"run {name}"
+                result, _ = self.prepare(host="copilot-cli", inline=inline)
+                self.assertEqual("inline", result["dispatch"])
+                prompt = self.text_file(prompt_file)
+                for command in ("validate-result", "source-search"):
+                    self.assertIn(command, prompt)
+                odd = self.root / f"svc$ {name}" / "run"
+                with mock.patch.object(rp, "_snapshot", side_effect=AssertionError("the snapshot was fetched")):
+                    error, message, _ = self.refused(host="copilot-cli", inline=inline, run_directory=odd)
+                self.assertEqual(review_run.PipelineError, error, message)
+                self.assertIn("holds a dollar sign", message)
+                self.assertFalse(odd.parent.exists(), "nothing is made for a refused run")
 
     def test_a_condition_that_declares_no_reads_reads_the_whole_snapshot(self) -> None:
         # The condition opens a file the pull request does not change, as a condition script may.
