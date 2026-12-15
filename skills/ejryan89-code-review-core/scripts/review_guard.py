@@ -302,7 +302,10 @@ NO_HARD_LINKS = (
 # Why a first read of a role's prompt is denied when another reviewer already holds the role's current attempt: one
 # attempt is one reviewer's, so no reads count toward another's result. It tells the reviewer to stop nothing, since an
 # agent's own parallel first read, racing its claim, may see it too.
-ANOTHER_REVIEWER = "another reviewer holds this attempt at the role {role}"
+ANOTHER_REVIEWER = (
+    "this attempt at the role {role} is being claimed, or another reviewer holds it; if your task named this prompt "
+    "file, read it again"
+)
 
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
@@ -387,9 +390,10 @@ class AttemptHeld(Exception):
 def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> Path | None:
     """Create the read log of the attempt at the role a claim is being made at, exclusively, so a reviewer the guard
     held is told from one no guard held, which has none, and one attempt is one claim's: a log already there, a file,
-    raises AttemptHeld. With `stops`, the log is created holding STOPS_ENTRY, whole or not at all through
-    `atomic_file.create_bytes`, so no reader ever sees a tracked claim's log without its mark, which would read as an
-    untracked attempt; without it, empty.
+    raises AttemptHeld. With `stops`, the log is created holding STOPS_ENTRY through `atomic_file.create_bytes`, whole
+    or not at all where the run folder's file system has hard links, so no reader sees a tracked claim's log without
+    its mark; where it refuses them, the log is reserved empty and then filled, and a check in that moment reads it as
+    an untracked attempt, judged as one claimed before the mark existed. Without `stops`, the log is created empty.
 
     Returns the log it created, or None where it made none: a role ID no log is named for, a log it could not create,
     or something other than a file in its place, which leaves the claim with no log, as every earlier release left it,
@@ -399,7 +403,9 @@ def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> Pa
     log = read_log(run, role, attempt)
     try:
         if stops:
-            atomic_file.create_bytes(log, STOPS_LINE)
+            # A run folder whose file system refuses the hard link puts the log in place in two steps, empty for a
+            # moment, which check reads as an untracked claim, judged as one made before the mark.
+            atomic_file.create_bytes(log, STOPS_LINE, allow_empty_reservation=True)
         else:
             with contextlib.suppress(FileExistsError):  # a `work` that is not a folder fails the create below
                 log.parent.mkdir()

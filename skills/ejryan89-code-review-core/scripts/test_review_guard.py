@@ -2480,7 +2480,10 @@ class ClaimTests(GuardFixture):
             "role": "csharp-review",
             "attempt": 0,
         }
-        held = "Code-review reviewer boundary: another reviewer holds this attempt at the role csharp-review."
+        held = (
+            "Code-review reviewer boundary: this attempt at the role csharp-review is being claimed, or another "
+            "reviewer holds it; if your task named this prompt file, read it again."
+        )
         ran: list[str] = []
         # The prune's lock is opened before the log is reserved; the claim's copy is written after it.
         for step, parallel_reason in (
@@ -3507,6 +3510,111 @@ class AttemptMarkTests(GuardFixture):
         log = guard.read_log(run or self.run_directory, role, attempt)
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
+    def agent_code(self, event: str) -> str:
+        """The Python code of the reviewer agent's own hook command for `event`, as its frontmatter declares it, its
+        profile path pointed at this guard."""
+        agent = (SCRIPT_DIRECTORY.parents[2] / "agents" / "code-review-reviewer.md").read_text(encoding="utf-8")
+        start = agent.index(f"\n  {event}:\n")
+        ends = [agent.find(mark, start + 1) for mark in ("\n  PreToolUse:", "\n  PostToolUse:", "\n  Stop:", "\n---")]
+        block = agent[start : min(end for end in ends if end != -1)]
+        folded = block[block.index("command: >-\n") + len("command: >-\n") : block.index("timeout:")]
+        command = " ".join(line.strip() for line in folded.splitlines() if line.strip())
+        code = command[command.index('-c "') + len('-c "') : command.rindex('"')]
+        token = "{{" + "PYTHON}}"  # spelled apart, so the deployment's token check does not read this suite as using it
+        self.assertEqual(command, f'{token} -I -B -c "{code}"')
+        return code.replace(
+            "~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py",
+            (SCRIPT_DIRECTORY / "review_guard.py").as_posix(),
+        )
+
+    def test_the_agents_own_pre_tool_use_and_stop_commands_track_a_claim_then_mark_its_end(self) -> None:
+        # The commands the reviewer agent declares, each in a process of its own as Claude Code starts a hook, both
+        # finding the claims folder under the temporary directory: the PreToolUse command's `stops` argument tracks the
+        # claim it makes, and the Stop command, which prints nothing and exits 0, marks that claim's end.
+        temporary = {**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(self.root))}
+        claim = {"tool_name": "Read", "tool_input": {"file_path": self.prompt()}, "cwd": str(self.outside_cwd)}
+        end = {"hook_event_name": "SubagentStop", "agent_type": "code-review-reviewer"}
+        for event, hook, expected in (
+            ("PreToolUse", claim, [self.STOPS]),
+            ("Stop", end, [self.STOPS, self.ENDED]),
+        ):
+            with self.subTest(event=event):
+                done = subprocess.run(
+                    [sys.executable, "-I", "-B", "-c", self.agent_code(event)],
+                    input=json.dumps({**hook, "agent_id": AGENT}).encode("utf-8"),
+                    capture_output=True,
+                    env=temporary,
+                    check=False,
+                )
+                self.assertEqual((0, b"", b""), (done.returncode, done.stdout, done.stderr))
+                self.assertEqual(expected, self.entries())
+
+    def claim_event(self, agent: str = AGENT) -> dict[str, object]:
+        return {
+            "tool_name": "Read",
+            "tool_input": {"file_path": self.prompt()},
+            "cwd": str(self.outside_cwd),
+            "agent_id": agent,
+        }
+
+    def test_an_interrupt_as_the_claim_is_written_removes_its_reservation_so_the_next_reviewer_claims(self) -> None:
+        # The tracked log is reserved before the claim is written; a claim the interrupt left unmade must not keep it,
+        # or every reviewer of the attempt would be refused it until the reviewer limit.
+        create = atomic_file.create_bytes
+
+        def interrupted(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                raise KeyboardInterrupt
+            create(path, data, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_bytes", interrupted), self.assertRaises(KeyboardInterrupt):
+            guard.decide(self.claim_event(), stops=True)
+        self.assert_no_claim("the interrupted claim is not made")
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "its reservation is removed")
+        self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    def test_a_log_made_whose_copy_was_left_is_removed_when_the_claim_then_fails(self) -> None:
+        # The log's create put it in place but could not remove the copy it was written through; the log stands, so a
+        # claim that then fails must remove it like any log it reserved.
+        create = atomic_file.create_bytes
+
+        def leaving_a_copy(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+            create(path, data, **kwargs)
+            copy = path.with_name(f".{path.name}.copy")
+            raise atomic_file.UnfinishedCopyError(
+                target=path, copy=copy, failure=OSError("removal"), removal=OSError("held"), made=True
+            )
+
+        with mock.patch.object(atomic_file, "create_bytes", leaving_a_copy):
+            self.assertIsNotNone(guard.decide(self.claim_event(), stops=True))
+        self.assert_no_claim("the failed claim is not made")
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "the log it made is removed")
+        self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    def test_a_run_folder_that_refuses_hard_links_still_tracks_the_claim(self) -> None:
+        # A tracked log is created whole through a hard link, which the run's folder may refuse where the claims
+        # folder, on another file system, does not; the log is then reserved empty and filled, so the claim is still
+        # made and still tracked, as a run folder that never refuses one leaves it.
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        link = os.link
+
+        def refusing_the_log(source: Any, destination: Any, *args: Any, **kwargs: Any) -> None:
+            if Path(destination) == log:
+                raise OSError(errno.EXDEV, os.strerror(errno.EXDEV), str(source), None, str(destination))
+            link(source, destination, *args, **kwargs)
+
+        with mock.patch.object(os, "link", refusing_the_log):
+            self.tracked_claim()
+        self.assertEqual([self.STOPS], self.entries())
+        self.assertEqual(
+            {"run": str(self.run_directory), "role": "csharp-review", "attempt": 0},
+            json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
+        )
+
     def test_a_tracked_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
         self.tracked_claim()
         self.assertEqual([self.STOPS], self.entries())
@@ -3608,7 +3716,7 @@ class AttemptMarkTests(GuardFixture):
         for stops in (True, False):
             with self.subTest(stops=stops):
                 reason = guard.decide({**event, "agent_id": OTHER_AGENT}, stops=stops)
-                self.assert_denied(reason, "another reviewer holds this attempt")
+                self.assert_denied(reason, "is being claimed, or another reviewer holds it")
                 self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "the second reviewer claims nothing")
                 self.assert_denied(
                     self.decide("Write", agent=OTHER_AGENT, file_path=retry_result), "read the prompt file"

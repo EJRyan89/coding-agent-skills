@@ -1374,25 +1374,40 @@ HELPER_STOP = (
 
 
 @pytest.mark.parametrize(
-    ("matcher", "problems"),
+    ("event", "matcher", "problems"),
     [
-        ("^suite:helper$", []),
+        ("SubagentStop", "^suite:helper$", []),
         (
+            "SubagentStop",
             "^suite:other$",
-            ['plugin suite: hooks/hooks.json holds matcher: "^suite:other$", which no agent declares'],
+            ['plugin suite: hooks/hooks.json holds SubagentStop: - matcher: "^suite:other$", which no agent declares'],
+        ),
+        # The end mark under another event, or kept as the agent's own Stop, which a plugin's hooks file runs for the
+        # main session's end, is held by its event, never by the matcher's text alone.
+        (
+            "PreToolUse",
+            "^suite:helper$",
+            ['plugin suite: hooks/hooks.json holds PreToolUse: - matcher: "^suite:helper$", which no agent declares'],
+        ),
+        (
+            "Stop",
+            "^suite:helper$",
+            ['plugin suite: hooks/hooks.json holds Stop: - matcher: "^suite:helper$", which no agent declares'],
         ),
     ],
 )
 def test_plugin_policy_holds_an_agents_stop_hook_to_its_subagent_stop_matching_that_agent(
-    tmp_path: Path, matcher: str, problems: list[str]
+    tmp_path: Path, event: str, matcher: str, problems: list[str]
 ) -> None:
     # The plugin carries an agent's own Stop hook as SubagentStop, which runs for every subagent, so it matches the
-    # agent by its namespaced type; a matcher naming any other agent is one no agent declares.
+    # agent by its namespaced type; a matcher naming any other agent, or that hook under any other event, is one no
+    # agent declares.
     agent = f"---\nname: helper\ntools: Read\n{HELPER_HOOKS}{HELPER_STOP}---\n\nHelp.\n"
     write_plugin_sources(tmp_path, {**PLUGIN_SOURCES, "agents/helper.md": agent})
     files = plugin_files()
     stop = {"type": "command", "command": HELPER_COMMAND, "timeout": 30}
-    hooks = {**PLUGIN_HOOK_FILE["hooks"], "SubagentStop": [{"matcher": matcher, "hooks": [stop]}]}
+    hooks = {**PLUGIN_HOOK_FILE["hooks"]}
+    hooks[event] = [*hooks.get(event, []), {"matcher": matcher, "hooks": [stop]}]
     files["hooks/hooks.json"] = json.dumps({"hooks": hooks}).encode()
     assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == problems
 

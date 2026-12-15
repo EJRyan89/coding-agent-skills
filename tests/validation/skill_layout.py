@@ -994,28 +994,27 @@ def _without_hooks(text: str) -> tuple[str, str]:
 
 
 def _agent_hooks(plugin: str, path: str, expected: bytes) -> tuple[bytes, str]:
-    """A plugin agent's expected definition, without its hooks, and those hooks on one line, with the matcher its own
-    Stop hook takes: the plugin runs it as SubagentStop matching that agent alone, by its namespaced type, anchored at
-    both ends, since an agent's Stop names no matcher of its own."""
+    """A plugin agent's expected definition, without its hooks, and those hooks on one line as the plugin's hooks file
+    holds them: its own Stop hook as SubagentStop matching that agent alone, by its namespaced type, anchored at both
+    ends, since an agent's Stop names no matcher of its own."""
     kept, hooks = _without_hooks(expected.decode("utf-8"))
-    if " Stop: " in f" {hooks} ":
-        hooks = f'{hooks} matcher: "^{plugin}:{PurePosixPath(path).stem}$"'
-    return kept.encode("utf-8"), hooks
+    matcher = f'SubagentStop: - matcher: "^{plugin}:{PurePosixPath(path).stem}$" hooks:'
+    return kept.encode("utf-8"), hooks.replace(" Stop: - hooks:", f" {matcher}")
 
 
 def _hook_problems(name: str, hooks: bytes, declared: str) -> list[str]:
     """What a plugin's hooks file holds that its agents' declared hooks, with the pinned paths, do not."""
     try:
         document = json_reader.loads(hooks)
-        entries = [entry for event in document["hooks"].values() for entry in event]
-        handlers = [(entry["matcher"], handler) for entry in entries for handler in entry["hooks"]]
+        entries = [(event, entry) for event, listed in document["hooks"].items() for entry in listed]
+        handlers = [(event, entry["matcher"], handler) for event, entry in entries for handler in entry["hooks"]]
     except (ValueError, KeyError, TypeError, AttributeError):
         return [f"plugin {name}: {PLUGIN_HOOKS} is not a hooks file of matchers and handlers"]
     expected = _answered(declared.encode()).decode()
     for deployed, plugin in PLUGIN_HOOK_PATHS.items():
         expected = expected.replace(deployed, plugin)
     found = []
-    for matcher, handler in handlers:
+    for event, matcher, handler in handlers:
         command = str(handler.get("command", ""))
         arguments = command.rpartition('"${p:-python3}" ')[2]
         if PLUGIN_HOOK_START.format(arguments) == command:
@@ -1026,12 +1025,13 @@ def _hook_problems(name: str, hooks: bytes, declared: str) -> list[str]:
                 "Python may not give, so the hook blocks every call it matches there"
             )
         command = " ".join(command.split())
-        fields = [f'matcher: "{matcher}"', f"command: >- {command}"]
+        # The matcher with its event, so a handler under another event than the agent declares it is refused.
+        fields = [f'{event}: - matcher: "{matcher}"', f"command: >- {command}"]
         fields += [f"{key}: {handler[key]}" for key in ("type", "timeout", "onFailure") if key in handler]
         found += [
             f"plugin {name}: {PLUGIN_HOOKS} holds {field[:60]}, which no agent declares"
             for field in fields
-            if field not in expected
+            if f" {field}" not in f" {expected}"  # whole fields: `Stop:` is no `SubagentStop:`
         ]
     return found
 

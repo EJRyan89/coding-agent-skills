@@ -2270,6 +2270,27 @@ class PendingAttemptTests(PipelineFixture):
         self.assertEqual(1, code)
         self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
 
+    def test_a_result_that_appears_while_check_runs_is_set_aside_though_its_reviewer_is_running(self) -> None:
+        # check never judged it, having found none to copy; it is set aside at once, not held, since no copy of it
+        # exists for a later check to settle on.
+        ready = self.prepare_now()
+        role = ready["roles"][0]
+        self.tracked(role)
+        take = review_dispatch.take_results
+
+        def late(state: Any) -> dict[str, Path]:
+            paths = take(state)
+            self.write_role_result(role, claimed=False)  # a valid result, written once check found none
+            return paths
+
+        with mock.patch.object(review_dispatch, "take_results", side_effect=late):
+            code, out = self.check(ready)
+        retry = self.current(ready)
+        self.assertEqual(
+            (1, f"RETRY {SELECTOR} generic-review {retry['prompt_file']} {review_dispatch.APPEARED}\n"), (code, out)
+        )
+        self.assertEqual(1, self.attempts(ready), "the attempt is spent")
+
     def test_an_unsettled_result_of_a_running_reviewer_is_held_on_every_attempt(self) -> None:
         running = f"RUNNING {SELECTOR} generic-review 0s\n"
         with self.subTest("attempt 0, an invalid result"):
@@ -4983,12 +5004,13 @@ class SourceReadHoldTests(PipelineFixture):
         self.ready = ready
         return ready
 
-    def read(self, role: dict[str, Any], agent: str, *paths: str) -> None:
-        """A guarded reviewer of `role` that reads its prompt, then each snapshot path."""
+    def read(self, role: dict[str, Any], agent: str, *paths: str, stops: bool = False) -> None:
+        """A guarded reviewer of `role` that reads its prompt, then each snapshot path; with `stops`, claimed through
+        the agent's tracked command, so check knows it is still running until its end is marked."""
         source = Path(role["prompt_file"]).parents[1] / "source"
         for path in (role["prompt_file"], *(str(source / path) for path in paths)):
             event = {"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": str(self.root), "agent_id": agent}
-            self.assertIsNone(guard.decide(event), path)
+            self.assertIsNone(guard.decide(event, stops=stops), path)
         read_whole_diff(role, agent)
 
     def search(self, role: dict[str, Any], agent: str, path: str = "") -> None:
@@ -5023,6 +5045,21 @@ class SourceReadHoldTests(PipelineFixture):
             (1, f"FAILED {SELECTOR} {held['id']} {UNREAD_SOURCE}\n", ""), self.run_main("check", "--run", str(run))
         )
         self.assertEqual([], list_versions(pull_directory(self.archive, REPOSITORY, 12)))
+
+    def test_a_tracked_reviewer_still_running_whose_result_read_no_source_file_is_retried_at_once(self) -> None:
+        # The guard's log shows the attempt read no source file, which no later read of a reviewer whose result passes
+        # its self-check takes back, so check does not wait for its end.
+        run, held, generic = self.held()
+        self.read(held, "a71dab35ebc1b97eb", stops=True)  # its prompt alone, and no end marked
+        self.read(generic, "a73176509870d6114")
+        self.results(held, generic)
+        code, out, _ = self.run_main("check", "--run", str(run))
+        retry = self.current(self.ready)
+        self.assertEqual(
+            (1, f"RETRY {SELECTOR} {held['id']} {retry['prompt_file']} {UNREAD_SOURCE}"), (code, out.splitlines()[0])
+        )
+        self.assertNotIn("RUNNING", out)
+        self.assertEqual(1, review_run.load_run(run)["attempts"][held["id"]], "the attempt is spent")
 
     def test_searches_alone_are_no_source_read(self) -> None:
         run, held, generic = self.held()
@@ -5144,7 +5181,7 @@ class SourceReadHoldTests(PipelineFixture):
         self.search(held, "a71dab35ebc1b97eb")
         second = {"cwd": str(self.root), "agent_id": "a73176509870d6114"}
         claimed = guard.decide({"tool_name": "Read", "tool_input": {"file_path": held["prompt_file"]}, **second})
-        self.assertIn("another reviewer holds this attempt", claimed or "")
+        self.assertIn("is being claimed, or another reviewer holds it", claimed or "")
         source = str(Path(held["prompt_file"]).parents[1] / "source")
         searched = guard.decide({"tool_name": "Grep", "tool_input": {"pattern": "x", "path": source}, **second})
         self.assertIn("read the prompt file", searched or "")

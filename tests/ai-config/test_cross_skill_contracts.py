@@ -893,14 +893,26 @@ class CrossSkillContractTests(unittest.TestCase):
     def test_check_s_retry_and_running_lines_are_read_alike_by_both_review_skills(self) -> None:
         # check hands the same RETRY out again while no reviewer has started the attempt, so a caller that
         # already started one for it starts no second; and RUNNING names any reviewer still going, a subagent as well
-        # as a Copilot CLI host, which the caller waits for before it checks again. Pinned on step 4 alone.
+        # as a Copilot CLI host, which the caller waits for before it checks again. Pinned on step 4 alone. The
+        # condition is keyed to that reason, never to the prompt file, which a Copilot CLI host's role and an inline
+        # role keep from one attempt to the next: a caller keyed to the file would never start their retry.
         for name in ("review-prs", "review-document"):
             with self.subTest(skill=name):
                 skill = (REPOSITORY_ROOT / f"skills/{name}/SKILL.md").read_text(encoding="utf-8-sig")
                 check = skill.split("\n4. **Check**", 1)[1].split("\n5. **", 1)[0]
-                self.assertIn("if you have not already started one for it", check)
+                self.assertIn(
+                    "When the reason is `no reviewer has started this attempt; start one if you have not started it`, "
+                    "start one only if you have not already started one for that role since the `check` before this "
+                    "one; for any other reason, always start one.",
+                    check,
+                )
+                self.assertNotIn("if you have not already started one for it", check)
                 self.assertIn("`RUNNING <selector> <id> <seconds>s` means a reviewer of that run is still going", check)
                 self.assertIn("`wait-reviewers`", check)
+        # wait-reviewers refuses an inline run, so review-document waits with it only for its subagents.
+        document = (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
+        check = document.split("\n4. **Check**", 1)[1].split("\n5. **", 1)[0]
+        self.assertNotIn("(or, inline, `next-role` until `INLINE_DONE`), wait for it with `wait-reviewers`", check)
         pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py"
         self.assertIn(
             '"no reviewer has started this attempt; start one if you have not started it"',
