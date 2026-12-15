@@ -38,7 +38,7 @@ from deployer import (
     verify,
 )
 from deployer.context import Context
-from deployer.errors import DeployError
+from deployer.errors import DeployError, SourceRefusal
 from deployer.kinds import AGENT_KIND, SKILL
 from deployer.names import BACKUP_SUFFIX, transient_name
 from deployer.render import CODEX_METADATA
@@ -713,15 +713,16 @@ class DeployerPresenceTests(DeployerTestCase):
             )
         self.assertIn(f"ERROR: Could not read the skill source: {forward(meta)}: Access is denied\n", result.output)
         self.assertTrue((self.skills_dir / "alpha" / "SKILL.md").is_file())
-        # The folder's *.json entries are listed in order, a file where the folder stands is refused, and no folder at
-        # all is no metadata.
+        # The folder's *.json entries are listed in order, a file where the folder stands is refused as what the
+        # source holds, and no folder at all is no metadata.
         (meta / "notes.txt").write_text("", encoding="utf-8")
         self.assertEqual([meta / "alpha.json", meta / "beta.json"], source._metadata_files(meta))
         shutil.rmtree(meta)
         self.assertEqual([], source._metadata_files(meta))
         meta.write_text("", encoding="utf-8")
-        with self.assertRaises(file_presence.NotADirectory):
+        with self.assertRaises(SourceRefusal) as raised:
             source._metadata_files(meta)
+        self.assertEqual(f"ERROR: deploy-meta is not a directory: {forward(meta)}", raised.exception.lines[0])
 
     def test_the_metadata_listing_and_the_tree_read_leave_out_a_sidecar_and_keep_any_other_dot_underscore_file(
         self,
