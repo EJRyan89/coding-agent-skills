@@ -61,6 +61,10 @@ UNREADABLE_CLAIM = (
     "Code-review reviewer boundary: this reviewer's claim could not be read; run the role again with a fresh "
     "reviewer, which claims it anew."
 )
+RETIRED_CLAIM = (
+    "Code-review reviewer boundary: the guard retired this reviewer's claim, its review run gone or the claim "
+    "unreadable; stop, and write nothing more: a rerun is a fresh reviewer's."
+)
 # The age, in seconds, past which a claim that does not parse is pruned: the guard's UNREADABLE_CLAIM_AGE.
 UNREADABLE_CLAIM_AGE = 600
 # The age, in seconds, past which a copy a killed create left beside the claims is pruned: LEFTOVER_COPY_AGE.
@@ -2500,7 +2504,7 @@ class ClaimTests(GuardFixture):
         (self.claims / f"{AGENT}.json").write_text(json.dumps({"run": str(self.run_directory)}), encoding="utf-8")
         self.assert_denied(self.decide("Write", file_path=self.result()))
 
-    def test_a_run_or_claim_the_parser_refuses_denies_as_unreadable_and_is_pruned_only_once_it_is_old(self) -> None:
+    def test_a_run_or_claim_the_parser_refuses_denies_as_unreadable_and_is_retired_only_once_it_is_old(self) -> None:
         run_file = self.run_directory / "run.json"
         run = run_file.read_bytes()
         stale = self.claims / f"{OTHER_AGENT}.json"
@@ -2518,7 +2522,7 @@ class ClaimTests(GuardFixture):
                 self.assertEqual(UNREADABLE_CLAIM, self.decide("Write", file_path=self.result()))
                 (self.claims / f"{AGENT}.json").unlink()
                 # A new claim prunes claims whose run is gone; one it cannot read is kept while a guard may still be
-                # writing it, and pruned once it is old.
+                # writing it, and retired once it is old.
                 stale.write_bytes(content)
                 self.claim()
                 self.assertEqual(content, stale.read_bytes())
@@ -2526,6 +2530,8 @@ class ClaimTests(GuardFixture):
                 age_by(stale, UNREADABLE_CLAIM_AGE)
                 self.claim()
                 self.assertFalse(stale.exists())
+                self.assertEqual(content, (self.claims / "retired" / stale.name).read_bytes())
+                self.assertEqual(RETIRED_CLAIM, self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt()))
                 self.unclaim()
 
     def test_a_claim_whose_write_fails_after_the_create_or_part_way_leaves_none_and_a_retry_claims(self) -> None:
@@ -2752,9 +2758,11 @@ class ClaimTests(GuardFixture):
         self.assertEqual([], sorted(self.claims.glob(f".{AGENT}.json.*.tmp")), "a later claim prunes the old copy")
         self.assertEqual(claim, json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")))
 
-    def test_an_older_guard_s_empty_or_partial_claim_denies_naming_the_remedy_and_is_pruned_once_old(self) -> None:
+    def test_an_older_guard_s_empty_or_partial_claim_denies_naming_the_remedy_and_is_retired_once_old(self) -> None:
         # An older guard created a claim and then wrote it, so a write that failed or was killed left it empty or
-        # partial. Its own agent is denied with the remedy; a new claim prunes it once no guard can still be writing it.
+        # partial. Its own agent is denied with the remedy; a new claim retires it once no guard can still be writing
+        # it, and its agent stays denied for good, as one whose run is gone does: a claim that once was whole may have
+        # let that agent read what a pull request holds.
         whole = json.dumps(
             {
                 "run": str(self.run_directory),
@@ -2779,12 +2787,19 @@ class ClaimTests(GuardFixture):
                 age_by(broken, 120)
                 self.unclaim()  # one attempt is one reviewer's
                 self.claim(agent="a000000000000000f")
-                self.assertFalse(broken.exists(), "an old claim is pruned")
-                # Every call of its agent was denied, so its next read is a first read, of any role's prompt, as a
-                # fresh agent's is, and then holds it to that role alone.
-                self.claim("sql-review", agent=OTHER_AGENT)
-                self.assert_denied(self.decide("Write", agent=OTHER_AGENT, file_path=self.result()), "write only")
-                self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=self.result("sql-review")))
+                self.assertFalse(broken.exists(), "an old claim is retired")
+                self.assertEqual(content, (self.claims / "retired" / f"{OTHER_AGENT}.json").read_bytes())
+                for tool, tool_input in (
+                    ("Read", {"file_path": self.prompt("sql-review")}),
+                    ("Read", {"file_path": self.prompt(run=self.other_run)}),
+                    ("Write", {"file_path": self.result("sql-review")}),
+                ):
+                    with self.subTest(tool=tool, tool_input=tool_input):
+                        self.assertEqual(RETIRED_CLAIM, self.decide(tool, agent=OTHER_AGENT, **tool_input))
+                self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "its agent makes no claim")
+                fresh = "a0000000000000e0f"
+                self.claim("sql-review", agent=fresh)
+                self.assertIsNone(self.decide("Write", agent=fresh, file_path=self.result("sql-review")))
 
     def test_a_claim_on_a_role_the_run_no_longer_has_denies(self) -> None:
         self.claim()
@@ -2945,7 +2960,7 @@ class PruneTests(GuardFixture):
     the cause and the remedy."""
 
     def stale_claim(self, kind: str) -> tuple[Path, str]:
-        """Agent OTHER_AGENT's claim, of `kind`, which a prune removes, in an otherwise empty claims folder, with the
+        """Agent OTHER_AGENT's claim, of `kind`, which a prune retires, in an otherwise empty claims folder, with the
         reason its agent's own read is denied while the claim is there."""
         self.forget_claims()
         self.claims.mkdir()
@@ -2978,10 +2993,7 @@ class PruneTests(GuardFixture):
             ("Write", {"file_path": self.result(run=later)}),
         ):
             with self.subTest(tool=tool, tool_input=tool_input):
-                self.assert_denied(
-                    self.decide(tool, **tool_input),
-                    "the review run this reviewer claimed is gone; stop, and write nothing more",
-                )
+                self.assertEqual(RETIRED_CLAIM, self.decide(tool, **tool_input))
         log = guard.read_log(later, "csharp-review", 0)
         self.assertFalse(log.exists(), "the later run's attempt is left to its reviewer")
         self.assertFalse(guard.reservation_marker(log).exists(), "and no reservation of it is made")
@@ -3093,8 +3105,8 @@ class PruneTests(GuardFixture):
         # Guard A judges agent X's claim one to prune. Just before A removes or retires it, guard B prunes it and X's
         # next read would claim anew at the same path. A holds the prune's lock, so B leaves the prune to A and claims,
         # and X's read is judged against the claim still there; without the lock, A would remove the claim X's read was
-        # just let through on, and X's next read would be a first read again. Once A has pruned it, X's next read of
-        # an unparseable claim is a first read, and of a claim whose run is gone is denied, its claim retired.
+        # just let through on, and X's next read would be a first read again. Once A has pruned it, X's next read is
+        # denied, its claim retired, whether its run is gone or its claim does not parse.
         for kind in STALE_CLAIMS:
             with self.subTest(kind=kind):
                 stale, denied = self.stale_claim(kind)
@@ -3126,22 +3138,12 @@ class PruneTests(GuardFixture):
                 )
                 self.assertFalse(stale.exists(), "A prunes the claim it judged")
                 self.unclaim("sql-review", THIRD_AGENT)  # one attempt is one reviewer's
-                if kind == "of a run that is gone":
-                    self.assert_denied(
-                        self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt("sql-review")), "is gone; stop"
-                    )
-                    self.assertFalse(stale.exists(), "a retired agent claims nothing")
-                    self.assertFalse(guard.claimed(self.run_directory, "sql-review", 0))
-                    continue
-                self.claim("sql-review", agent=OTHER_AGENT)
                 self.assertEqual(
-                    {
-                        "run": str(self.run_directory),
-                        "role": "sql-review",
-                        "attempt": 0,
-                    },
-                    json.loads(stale.read_text(encoding="utf-8")),
+                    RETIRED_CLAIM, self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt("sql-review"))
                 )
+                self.assertFalse(stale.exists(), "a retired agent claims nothing")
+                self.assertFalse(guard.claimed(self.run_directory, "sql-review", 0))
+                (self.claims / guard.RETIRED_FOLDER / stale.name).unlink()
 
     @unittest.skipIf(
         sys.platform == "win32",

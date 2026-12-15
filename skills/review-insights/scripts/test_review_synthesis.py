@@ -562,6 +562,31 @@ class UnquotableSynthesisTests(SynthesisFixture):
         self.assertEqual([], list(self.temporary.iterdir()), "no run is staged")
         self.assertEqual([], [path for path in summary.rglob("*") if path.is_file()], "no report is written")
 
+    def test_a_path_the_self_check_s_quotes_cannot_keep_is_refused_before_any_run_folder_is_made(self) -> None:
+        # The run's result lies in a folder the temporary directory holds, so a temporary directory whose path the
+        # quotes cannot keep is refused as the report's path is: before the run's folder is made, not made and removed.
+        kept = self.temporary
+        odd = self.root / "tmp`x"
+        odd.mkdir()
+        summary = self.root / "svc$x"
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        for which, temporary, summary_root, refused in (
+            ("report", kept, summary, f"the synthesis report path '{summary}{os.sep}"),
+            ("temporary directory", odd, self.root / "summaries", f"the synthesis temporary directory path '{odd}'"),
+        ):
+            config["summary_root"] = str(summary_root)
+            self.config_path.write_text(json.dumps(config), encoding="utf-8")
+            with self.subTest(which=which):
+                with (
+                    mock.patch.object(tempfile, "tempdir", str(temporary)),
+                    mock.patch.object(tempfile, "mkdtemp", wraps=tempfile.mkdtemp) as made,
+                ):
+                    result = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31")
+                self.assertFailed(result, refused)
+                self.assertIn("which its self-check's double quotes do not keep in Bash and PowerShell", result[1])
+                made.assert_not_called()
+                self.assertEqual([], list(temporary.iterdir()), "no run folder is left")
+
     def test_each_path_the_self_check_names_is_refused_naming_it_and_its_remedy(self) -> None:
         kept = self.root / "kept"
         odd = self.root / "a`b"

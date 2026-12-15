@@ -43,9 +43,12 @@ prompt describes. It reads the hook event as JSON on stdin and prints a deny dec
   in double quotes, and may hold no double quote (ASCII or PowerShell's smart variants), backtick, dollar sign, line
   break, or two backslashes in a row, which Bash reads as one, nor end in a backslash, which would escape the closing
   quote; `prepare` refuses, before any reviewer starts, a run whose run or script path breaks that rule
-  (`unquotable_command_path`). Each command is read as the reviewer wrote it, less the ASCII spaces, tabs, and line
-  feeds at either end, so a character Bash keeps there, such as a form feed, a carriage return, U+001C to U+001F,
-  U+0085, or a Unicode space, is read, and no allowed form holds it.
+  (`unquotable_command_path`), before it makes the run's folder. The one exception is a repository reviewer on
+  Copilot CLI, not inline, whose host gives no command: a run whose manifest turns out to name specialists, or that
+  falls back to the generic reviewer, is refused only once its roles' commands are rendered, after the snapshot, as
+  `_make_run` in review_pipeline.py says. Each command is read as the reviewer wrote it, less the ASCII spaces,
+  tabs, and line feeds at either end, so a character Bash keeps there, such as a form feed, a carriage return,
+  U+001C to U+001F, U+0085, or a Unicode space, is read, and no allowed form holds it.
   The guarded reviewer exposes Bash, not PowerShell; its values conservatively exclude delimiters from either shell.
 - A role whose `run.json` entry declares its `self_check`, as the review-insights synthesis run does, runs that one
   command, exactly as declared, and none of the reviewer commands above. The run's author is the script that made
@@ -68,10 +71,11 @@ then remove, as where a file system refuses it while another reader holds the cl
 the copy is pruned with the leftovers of failed claims. The create puts the claim in place by a hard link, so a claims
 folder whose file system has none denies every first read, naming that remedy; the create's empty reservation is never
 allowed, since a claim seen empty would deny its reviewer as unreadable. Each first read prunes, under a lock, the
-claims whose run is gone and the leftovers of failed claims, and prunes only a file it judged, so a claim made after
-the judgment is never pruned. A claim whose run is gone is retired, never removed: the prune moves it into the claims
-folder's `retired` folder, and every later call of its agent is denied naming that its run is gone, a first read of
-another run's prompt included, since that agent may have read what a pull request holds, which must never choose a run.
+claims whose run is gone, the claims that do not parse once old, and the leftovers of failed claims, and prunes only
+a file it judged, so a claim made after the judgment is never pruned. Such a claim is retired, never removed: the
+prune moves it into the claims folder's `retired` folder, and every later call of its agent is denied naming that the
+guard retired its claim, a first read of another run's prompt included, since that agent may have read what a pull
+request holds, which must never choose a run.
 The guard never removes a retired claim, so it relies on Claude Code never giving two agents one ID while the claims
 folder keeps it. An operating system's cleaner of the folder may remove it, as macOS cleans its temporary directory of
 files left unread for days, a Linux login session's runtime directory goes at logout, and Windows' Storage Sense
@@ -319,11 +323,15 @@ SPENT = (
     "recording the synthesis already judged the attempt this agent claimed, so a rerun is a fresh agent's; stop, and "
     "write nothing more"
 )
-# Why a reviewer is denied every call once a prune retired its claim, its run gone: it may have read what a pull request
-# holds, so it never claims another run. The guard tells reviewers apart by the agent ID alone, so this also holds an
-# agent of a later session that Claude Code gave the same ID, which it never does, while the claim stays retired.
-RETIRED = "the review run this reviewer claimed is gone; stop, and write nothing more: a rerun is a fresh reviewer's"
-# The folder in the claims folder a claim whose run is gone is moved into, never removed from by the guard.
+# Why a reviewer is denied every call once a prune retired its claim, its run gone or the claim unreadable once old: it
+# may have read what a pull request holds, so it never claims another run. The guard tells reviewers apart by the agent
+# ID alone, so this also holds an agent of a later session that Claude Code gave the same ID, which it never does, while
+# the claim stays retired.
+RETIRED = (
+    "the guard retired this reviewer's claim, its review run gone or the claim unreadable; stop, and write nothing "
+    "more: a rerun is a fresh reviewer's"
+)
+# The folder in the claims folder a retired claim is moved into, never removed from by the guard.
 RETIRED_FOLDER = "retired"
 # Why a reviewer is denied every call when an earlier release of the guard made its claim, binding it to a prompt
 # rather than an attempt, so no call can be judged against it.
@@ -850,10 +858,8 @@ def _load_claim(agent: str) -> Claim | None:
 
     A claim that does not parse, or holds a field of the wrong kind, denies its agent's calls while it is there,
     naming the remedy, a fresh reviewer, rather than reading as no claim: no call can be judged against it, and an
-    older guard beside this one may still be writing it in two steps. `_prune_claims` removes it once it is old, which
-    widens no reviewer's reads, since no version of the guard let a call through under such a claim: this one creates
-    a claim whole or not at all, and an older one denied, or was blocked on, the call whose write failed or was killed
-    part way."""
+    older guard beside this one may still be writing it in two steps. `_prune_claims` retires it once it is old, so
+    its agent stays denied: a claim that was whole once may have let that agent read what a pull request holds."""
     claims = claims_folder()
     try:
         claim = json_reader.read_file(claims / f"{agent}.json")
@@ -893,20 +899,16 @@ def _refuse_retired(claims: Path, agent: str) -> None:
 
 def _prune_claims(claims: Path) -> None:
     """Retire each claim in `claims`, the folder claims_folder found the user's own, whose run is gone: finalize
-    removes a run's folder, run.json with it. A retired claim is moved into `RETIRED_FOLDER`, where `_load_claim` finds
+    removes a run's folder, run.json with it; and each that does not parse, or holds a field of the wrong kind, once
+    its modification time is `UNREADABLE_CLAIM_AGE` old. A younger one is kept, since an older guard beside this one
+    may still be writing it in two steps. A retired claim is moved into `RETIRED_FOLDER`, where `_load_claim` finds
     it and denies its agent every call, so an agent that may have read a pull request's content never makes a first
     read again; a folder that cannot be made, or a move that fails, keeps the claim where it is, which denies the agent
     as one whose run cannot be read. A claim whose run.json it cannot stat, or finds something else in place of, is
     kept: the error leaves it, as one it cannot read or stat is.
 
-    A claim that does not parse, or holds a field of the wrong kind, is removed once its modification time is
-    `UNREADABLE_CLAIM_AGE` old, so it is not kept for good. Its agent's next read is then a first read again, which may
-    claim any role, another than the prompt it first asked for included. That widens no reviewer's reads, as
-    `_load_claim` says: no call of that agent was ever let through, its claiming read included, so it has read nothing
-    a pull request holds that could choose the role, just as a fresh agent has not. A younger one is kept, since an
-    older guard beside this one may still be writing it in two steps. A copy a killed create left beside a claim, or
-    one a made claim's create could not remove, named `LEFTOVER_COPY`, is never read as one, and is removed once it
-    is `LEFTOVER_COPY_AGE` old.
+    A copy a killed create left beside a claim, or one a made claim's create could not remove, named `LEFTOVER_COPY`,
+    is never read as one, and is removed once it is `LEFTOVER_COPY_AGE` old.
 
     A prune removes or retires only the file it judged, so a claim made after it judged the path is never removed. It
     holds the lock of `PRUNE_LOCK` throughout, so no other guard prunes meanwhile: only a prune removes a claim, and a
@@ -971,8 +973,9 @@ def _prune(path: Path, stale: Callable[[os.stat_result, BinaryIO], str]) -> None
 
 
 def _retire(claim: Path) -> None:
-    """Move a claim whose run is gone into `RETIRED_FOLDER`, made owner only inside the user's own claims folder, by
-    one rename, so its agent's claim is never missing from both names. An OSError keeps the claim."""
+    """Move a claim whose run is gone, or that is unreadable and old, into `RETIRED_FOLDER`, made owner only inside
+    the user's own claims folder, by one rename, so its agent's claim is never missing from both names. An OSError
+    keeps the claim."""
     retired = claim.parent / RETIRED_FOLDER
     with contextlib.suppress(FileExistsError):  # a file in its place fails the move below
         retired.mkdir(mode=0o700)
@@ -980,8 +983,8 @@ def _retire(claim: Path) -> None:
 
 
 def _stale_claim(status: os.stat_result, content: BinaryIO) -> str:
-    """What a prune does with a claim: retire one whose run's run.json is gone, remove one that does not parse, or
-    holds a field of the wrong kind, once its modification time is `UNREADABLE_CLAIM_AGE` old, and keep any other.
+    """What a prune does with a claim: retire one whose run's run.json is gone, and one that does not parse, or holds
+    a field of the wrong kind, once its modification time is `UNREADABLE_CLAIM_AGE` old, and keep any other.
     The check for the run's `run.json` is `atomic_file.present_when_replaced`'s, since `check` replaces the file while
     another agent's first read prunes claims, so on Windows a live reviewer's claim is never pruned for a name hidden
     for a moment. A run whose folder is gone, as finalize leaves it, is gone at once, never waited out: a replace hides
@@ -990,7 +993,7 @@ def _stale_claim(status: os.stat_result, content: BinaryIO) -> str:
         claim = json_reader.loads(content.read().decode("utf-8"))
         run = READ.string(READ.json_object(claim, "claim").get("run"), "claim.run", empty=True)
     except (ValueError, FieldError):
-        return REMOVE if time.time() - status.st_mtime >= UNREADABLE_CLAIM_AGE else KEEP
+        return RETIRE if time.time() - status.st_mtime >= UNREADABLE_CLAIM_AGE else KEEP
     folder = Path(run)
     try:
         if not file_presence.is_directory(folder):
