@@ -397,9 +397,12 @@ class WithheldInputTests(GuardFixture):
             "attempt": 0,
         }
         (self.claims / f"{AGENT}.json").write_text(json.dumps(claim), encoding="utf-8")
+        prompt = Path(self.prompt("csharp-review"))
         with self.assertRaises(guard.Denied) as caught:
-            guard._claim(AGENT, Path(self.prompt("csharp-review")))
-        self.assertIn("the inputs your prompt names", str(caught.exception))
+            guard._claim(AGENT, prompt)
+        self.assertEqual(
+            f"Read may only look at the inputs your prompt names; {prompt} is not one of them", str(caught.exception)
+        )
         guard._claim(AGENT, Path(self.prompt("sql-review")))  # its own prompt, which its reads name
 
     def test_the_closing_issues_reach_only_the_roles_the_run_gives_them(self) -> None:
@@ -3716,6 +3719,78 @@ class AttemptMarkTests(GuardFixture):
         self.assert_no_claim("the claim is not made")
         self.assertTrue(log.is_dir())
         self.assertFalse(self.marker().exists())
+
+    def test_a_log_create_that_fails_but_for_hard_links_is_denied_not_reserved_through_the_marker(self) -> None:
+        # Only a refused hard link takes the marker's way; any other failure denies the claim, though a second create
+        # would succeed, so the claim is not made in a way its own failure did not choose.
+        log = self.log()
+        create = atomic_file.create_bytes
+        failure = OSError(errno.EIO, "injected I/O failure", str(log))
+        failed: list[Path] = []
+
+        def failing_once(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path == log and not failed:
+                failed.append(path)
+                raise failure
+            create(path, data, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_bytes", failing_once):
+            reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual(f"{self.UNLOGGED}{failure}.", reason)
+        self.assert_no_claim("the claim is not made")
+        self.assertFalse(log.exists())
+        self.assertFalse(self.marker().exists(), "no marker is made")
+
+    def test_a_tracked_claim_of_a_role_whose_id_names_no_log_is_denied_naming_it(self) -> None:
+        # A role ID the read log's name cannot hold names no log, so a tracked claim of it, which needs its log, is
+        # denied naming the ID.
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        state["roles"][0]["id"] = "C#-review"
+        state["attempts"] = {"C#-review": 0, "sql-review": 0}
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+        reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual(f"{self.UNLOGGED}no read log is named for the role ID 'C#-review'.", reason)
+        self.assert_no_claim("the claim is not made")
+
+    def test_a_claim_whose_create_finds_one_already_there_removes_its_log(self) -> None:
+        # A claim file appeared after the agent was found to hold none: the log this call reserved is removed, so the
+        # attempt is left for a claim that is made, and with no claim then read, the call is denied as an unreadable
+        # claim.
+        create = atomic_file.create_bytes
+
+        def claim_already_there(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                raise FileExistsError(errno.EEXIST, "injected: the claim is there", str(path))
+            create(path, data, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_bytes", claim_already_there):
+            reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual(UNREADABLE_CLAIM, reason)
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "the log it reserved is removed")
+        self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    @contextlib.contextmanager
+    def claim_found_late(self) -> Iterator[None]:
+        """The agent's claim not yet in place when the call first looks for it, as when its own parallel first read
+        puts it there, and in place from the next look on."""
+        load = guard._load_claim
+        looked: list[str] = []
+
+        def late(agent: str) -> Any:
+            looked.append(agent)
+            return None if len(looked) == 1 else load(agent)
+
+        with mock.patch.object(guard, "_load_claim", late):
+            yield
+
+    def test_a_first_read_that_finds_its_attempt_held_by_the_agents_own_claim_is_allowed(self) -> None:
+        # The claim the agent's parallel first read put in place holds the attempt this read finds held, so the read
+        # is judged against that claim, and allowed, rather than refused as another reviewer's.
+        self.tracked_claim()
+        with self.claim_found_late():
+            self.assertIsNone(guard.decide(self.claim_event(), stops=True))
+        self.assertEqual([self.STOPS], self.entries(), "the log is the claim's, as it made it")
 
     def test_an_unfinished_copy_of_the_fallback_s_log_keeps_its_marker_only_with_the_log(self) -> None:
         # Made, the log is in place and stays with its marker until a failed claim removes both; not made, there is no

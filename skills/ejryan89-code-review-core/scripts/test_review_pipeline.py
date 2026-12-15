@@ -2551,6 +2551,20 @@ class PendingAttemptTests(PipelineFixture):
         self.assertEqual((1, 1), (code, self.attempts(ready)), "overdue from its dispatch, so spent")
         self.assertEqual({"generic-review": {"attempt": 1, "at": self.clock.now}}, self.state(ready)["offered"])
 
+    def test_a_folder_where_an_attempts_log_or_marker_goes_is_read_as_no_claim(self) -> None:
+        # The guard makes neither a folder, so one in either place holds no claim: the attempt has not started and is
+        # handed out again, unspent.
+        for place in ("log", "marker"):
+            with self.subTest(place=place):
+                ready = self.prepare_now()
+                role = ready["roles"][0]
+                folder = self.log(role) if place == "log" else self.marker(role)
+                folder.mkdir(parents=True)
+                code, out = self.check(ready)
+                self.assertEqual(f"RETRY {SELECTOR} generic-review {role['prompt_file']} {NOT_STARTED}\n", out)
+                self.assertEqual((1, 0), (code, self.attempts(ready)))
+                self.assertTrue(folder.is_dir())
+
     def test_a_run_with_no_hand_out_recorded_is_never_overdue_and_counts_no_time(self) -> None:
         ready = self.prepare_now()
         prompt = ready["roles"][0]["prompt_file"]

@@ -3640,6 +3640,9 @@ class RunPieceTests(unittest.TestCase):
             "its Stop hook runs async": source.replace(
                 "          timeout: 30\n---", "          timeout: 30\n          async: true\n---"
             ),
+            "its Stop hook names matcher, onFailure, which the evaluation does not pass": source.replace(
+                "  Stop:\n    - hooks:", '  Stop:\n    - matcher: "x"\n      hooks:'
+            ).replace("          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"),
             "it has no hooks": re.sub(r"hooks:\n(?: .*\n)+", "", source),
             # A digit str.isdigit() passes and int() refuses, and a number past the interpreter's digit limit.
             "its hook's timeout \u00b2 is not a whole number of seconds": source.replace(
@@ -3671,6 +3674,21 @@ class RunPieceTests(unittest.TestCase):
                 fake_deploy(home, home)
                 (home / skill_evals_runs.REVIEWER_AGENT).write_text(text, encoding="utf-8")
                 with self.assertRaisesRegex(skill_evals_runs.AgentError, "^its PostToolUse hook runs async$"):
+                    skill_evals_runs.reviewer_agents(home)
+        # The Stop hook is refused the same two ways.
+        for case, text in {
+            "the key opens its item": source.replace(
+                "  Stop:\n    - hooks:", "  Stop:\n    - async: true\n      hooks:"
+            ),
+            "it rewakes": source.replace(
+                "          timeout: 30\n---", "          timeout: 30\n          asyncRewake: true\n---"
+            ),
+        }.items():
+            with self.subTest(stop_async_case=case):
+                home = self.root / f"stop-async-{case}"
+                fake_deploy(home, home)
+                (home / skill_evals_runs.REVIEWER_AGENT).write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(skill_evals_runs.AgentError, "^its Stop hook runs async$"):
                     skill_evals_runs.reviewer_agents(home)
 
     def test_an_agent_without_its_count_or_with_its_hooks_the_other_way_round_is_refused(self) -> None:
