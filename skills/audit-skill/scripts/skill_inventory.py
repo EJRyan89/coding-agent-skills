@@ -247,18 +247,18 @@ comments, without pwsh: its exit keyword in any case where a statement starts, o
 `[Environment]::Exit` and `$host.SetShouldExit` anywhere outside strings; an exit given anything but digits, as `exit
 $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
 `Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. A script a command runs whose suffix
-is none of `.py`, `.sh`, `.bash`, and `.ps1` is not read: one a `.js`, `.mjs`, `.cjs`, or `.ts` path names, and the one
-an interpreter OTHER_INTERPRETER names runs as its program, whatever its suffix. Each status word its text holds
-may be one it prints and may start a line it prints, at the line where it first appears, each word's start a non-word
-character follows may be completed at run time, and its exit is unread, on its first line, as `<the whole .<suffix>
-script, not read>`, or `<the whole script, not read>` for one with no suffix. UNPRINTED <file> <line> <word> is a word
-that leads a code span on a prose line about output (one that says print, line, output, report, ends with, or exit)
-that no script the skill reaches prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line>
-<code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches gives, when no
-exit of the scripts the skill reaches is unread, and EXIT_UNREAD <file> <line> <code> one when some exit of such a
-script is unread, which may give it. After the last of them comes one UNREAD_EXIT <script> <line> <expression> line for
-every such exit, sorted by script and line, the expression as written on one line. The skill reaches its own scripts,
-those its commands run and the scripts beside them, and each ejryan89-skill-core script one of those imports or runs.
+is none of `.py`, `.sh`, `.bash`, and `.ps1`, as one a `.js`, `.mjs`, `.cjs`, or `.ts` path names, is not read. Each
+status word its text holds may be one it prints and may start a line it prints, at the line where it first appears, each
+word's start a non-word character follows may be completed at run time, and its exit is unread, on its first line, as
+`<the whole .<suffix> script, not read>`, or `<the whole script, not read>` for one with no suffix. UNPRINTED <file>
+<line> <word> is a word that leads a code span on a prose line about output (one that says print, line, output, report,
+ends with, or exit) that no script the skill reaches prints, unless "such as" brings it in as an example. EXIT_MISMATCH
+<file> <line> <code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches
+gives, when no exit of the scripts the skill reaches is unread, and EXIT_UNREAD <file> <line> <code> one when some exit
+of such a script is unread, which may give it. After the last of them comes one UNREAD_EXIT <script> <line> <expression>
+line for every such exit, sorted by script and line, the expression as written on one line. The skill reaches its own
+scripts, those its commands run and the scripts beside them, and each ejryan89-skill-core script one of those imports or
+runs.
 UNEXPLAINED <script> <line> <word> is a line a script the Markdown runs starts with a word the
 Markdown never names, for a script in the skill's folder or outside every skills folder, such as a repository tool; a
 sibling skill's script is that skill's to explain. A skill with no script of its own that runs none prints none of
@@ -353,7 +353,6 @@ from markdown_sections import (
     session_commands,
 )
 from module_assignments import assigned_names, sole_assignment
-from option_reader import NO_VALUE, OptionTable, option_table, option_word
 from path_containment import resolved_path, within
 from path_keys import path_key
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
@@ -540,163 +539,6 @@ INTERPRETER = re.compile(
 # The words after a command's program up to the end of the command: a quoted string, a run of other text, or the
 # operator, backtick, or parenthesis that ends it.
 INTERPRETER_WORD = re.compile(r"[|;&`)]|\"[^\"]*\"?|'[^']*'?|[^\s\"'|;&`)]+")
-# The interpreters of the languages the inventory does not read, named as a command word, quoted or not, with or
-# without a folder or a version, as ruby3.3, before the script they run, whatever its suffix: Node and its runners,
-# Deno, Bun, Ruby, Perl, PHP, R, and Lua, matched whole against a command's program (interpreter_commands).
-# interpreted_scripts reads its first word past its options and their values (INTERPRETER_OPTIONS) as the script, and
-# the rest as its arguments.
-OTHER_INTERPRETER = re.compile(
-    r"(?<![\w.{}$/\\-])[\"']?(?:[\w.:~/\\-]*[/\\])?"
-    r"(node|nodejs|deno|bun|tsx|ts-node|ruby|perl|php|rscript|lua)(?:\d+(?:\.\d+)*)?(?:\.exe)?[\"']?(?=\s|$|[`|;&)])",
-    re.IGNORECASE,
-)
-
-
-class InterpreterOptions(NamedTuple):
-    """The options of an interpreter OTHER_INTERPRETER names, in getopt's spelling as option_reader reads it: table
-    names each option that takes a value, and the letters a bundle may hold; inline the options whose value is code
-    or names no file, so the command runs no script file; script the options whose value is the script, as php's -f;
-    no_run the options with which the interpreter runs no script, as a syntax check, by name or as a bundle's letter;
-    and subcommands the words that may come first and before the script, as deno's run."""
-
-    table: OptionTable
-    inline: frozenset[str] = frozenset()
-    script: frozenset[str] = frozenset()
-    no_run: frozenset[str] = frozenset()
-    subcommands: frozenset[str] = frozenset()
-
-
-# Each interpreter's options that take a value, as its own help or argument parser lists them, so that value is never
-# read as its script: a long option written NAME= takes its value attached with = or as the next word, and one the
-# parser takes only attached is left out, as is every switch, since an option a table does not list is taken to take
-# no value. node's long options are its --help's, with --print, --inspect-port, and the loaders; tsx passes node's on
-# and adds --tsconfig and watch's lists; ts-node's are its arg table's, camelCase and kebab-case; bun's its parameter
-# lists' (runtime, transpiler, run, and test), -c's value attached only; deno's its parser's, the ones that require
-# `=` left out; ruby's ruby.c's, -F, -0, -i, -W, and -x attached only; perl's perlrun's, -M and -m attached only;
-# php's its manual's; Rscript's its usage's and R's --encoding; lua's its manual's.
-NODE_LONG = (
-    "allow-fs-read= allow-fs-write= bench-isolation= bench-name-pattern= bench-reporter= bench-reporter-destination= "
-    "bench-samples= bench-warmup= build-sea= build-snapshot-config= conditions= cpu-prof-dir= cpu-prof-interval= "
-    "cpu-prof-name= diagnostic-dir= disable-proto= disable-warning= dns-result-order= env-file= env-file-if-exists= "
-    "eval= experimental-loader= experimental-package-map= experimental-sea-config= experimental-test-isolation= "
-    "experimental-test-tag-filter= heap-prof-dir= heap-prof-interval= heap-prof-name= heapsnapshot-near-heap-limit= "
-    "heapsnapshot-signal= icu-data-dir= import= input-type= inspect-port= inspect-publish-uid= loader= "
-    "localstorage-file= max-http-header-size= max-old-space-size-percentage= "
-    "network-family-autoselection-attempt-timeout= openssl-config= print= process-timeout= redirect-warnings= "
-    "report-dir= report-directory= report-filename= report-signal= require= run= secure-heap= secure-heap-min= "
-    "snapshot-blob= test-concurrency= test-coverage-branches= test-coverage-exclude= test-coverage-functions= "
-    "test-coverage-include= test-coverage-lines= test-global-setup= test-isolation= test-name-pattern= "
-    "test-random-seed= test-reporter= test-reporter-destination= test-rerun-failures= test-shard= test-skip-pattern= "
-    "test-timeout= title= tls-cipher-list= tls-keylog= trace-event-categories= trace-event-file-pattern= "
-    "trace-require-module= unhandled-rejections= use-largepages= v8-pool-size= vfs-load= watch-kill-signal= "
-    "watch-path="
-)
-# node's --run names a package.json script, never a file.
-NODE_INLINE = frozenset({"-e", "--eval", "-p", "--print", "--run"})
-NODE_NO_RUN = frozenset({"-c", "--check"})
-INTERPRETER_OPTIONS = {
-    "node": InterpreterOptions(option_table("e:p:r:C:ci", NODE_LONG), NODE_INLINE, no_run=NODE_NO_RUN),
-    "deno": InterpreterOptions(
-        option_table(
-            "c:L:ARNESWIr",
-            "config= import-map= importmap= cert= min-dep-age= minimum-dependency-age= location= seed= ext= "
-            "preload= import= require= inspect-publish-uid= log-level= conditions=",
-        ),
-        subcommands=frozenset({"run", "watch", "serve", "test", "bench"}),
-    ),
-    "bun": InterpreterOptions(
-        option_table(
-            "e:p:r:d:l:F:t:u:c::bi",
-            "env-file= cwd= main-fields= extension-order= tsconfig-override= define= drop= feature= loader= "
-            "jsx-factory= jsx-fragment= jsx-import-source= jsx-runtime= watch-kill-signal= preload= require= import= "
-            "cpu-prof-name= cpu-prof-dir= cpu-prof-interval= heap-prof-name= heap-prof-dir= heap-prof-interval= "
-            "install= eval= print= port= origin= conditions= fetch-preconnect= max-http-header-size= "
-            "dns-result-order= redirect-warnings= disable-warning= title= unhandled-rejections= console-depth= "
-            "user-agent= cron-title= cron-period= trace-event-categories= trace-event-file-pattern= "
-            "stack-trace-limit= network-family-autoselection-attempt-timeout= tls-keylog= aot-graph-fd= aot-checked= "
-            "aot-decode-crash-report= filter= shell= elide-lines= timeout= rerun-each= retry= seed= "
-            "coverage-reporter= coverage-dir= test-name-pattern= grep= reporter= reporter-outfile= "
-            "reporter-junit-suites= max-concurrency= path-ignore-patterns= parallel-delay= files-from= shard= "
-            "timings= environment=",
-        ),
-        frozenset({"-e", "--eval", "-p", "--print"}),
-        subcommands=frozenset({"run", "test"}),
-    ),
-    "tsx": InterpreterOptions(
-        option_table("e:p:r:C:ci", NODE_LONG + " tsconfig= include= exclude= ignore="),
-        NODE_INLINE,
-        no_run=NODE_NO_RUN,
-        subcommands=frozenset({"watch"}),
-    ),
-    "ts-node": InterpreterOptions(
-        option_table(
-            "e:r:C:P:D:I:O:ipshvTH",
-            "eval= require= cwd= dir= compiler= project= transpiler= scopeDir= scope-dir= "
-            "experimentalSpecifierResolution= experimental-specifier-resolution= ignoreDiagnostics= "
-            "ignore-diagnostics= ignore= compilerOptions= compiler-options=",
-        ),
-        frozenset({"-e", "--eval"}),
-    ),
-    "ruby": InterpreterOptions(
-        option_table(
-            "0::C:E:F::I:T::W::X:e:i::r:x::acdhlnpsSvwy",
-            "enable= disable= encoding= external-encoding= internal-encoding= parser= dump= backtrace-limit= "
-            "crash-report=",
-        ),
-        frozenset({"-e"}),
-        no_run=frozenset({"-c"}),
-    ),
-    "perl": InterpreterOptions(
-        option_table("0::C::D::d::E:F::I:M::m::V::e:i::l::x::acfhnpsStTuUvwWX"),
-        frozenset({"-e", "-E"}),
-        no_run=frozenset({"-c"}),
-    ),
-    "php": InterpreterOptions(
-        option_table(
-            "c:d:f:r:B:R:E:F:S:t:b:T:anlsCHqiwhvem",
-            "php-ini= define= file= run= process-begin= process-code= process-end= process-file= server= docroot= "
-            "bindpath= timing= rf= rfunction= rc= rclass= re= rextension= rz= rzendextension= ri= rextinfo=",
-        ),
-        # -B and -E run their code before and after the script -F runs, so only -r and -R give the code in its place.
-        frozenset({"-r", "--run", "-R", "--process-code"}),
-        frozenset({"-f", "--file", "-F", "--process-file"}),
-        # A syntax check, the source printed highlighted or stripped, or information about PHP.
-        frozenset(
-            {
-                "-l",
-                "--syntax-check",
-                "-s",
-                "--syntax-highlight",
-                "--syntax-highlighting",
-                "-w",
-                "--strip",
-                "-i",
-                "--info",
-                "-m",
-                "--modules",
-                "-v",
-                "--version",
-                "-h",
-                "--help",
-                "--usage",
-                "--ini",
-                "--rf",
-                "--rfunction",
-                "--rc",
-                "--rclass",
-                "--re",
-                "--rextension",
-                "--rz",
-                "--rzendextension",
-                "--ri",
-                "--rextinfo",
-            }
-        ),
-    ),
-    "rscript": InterpreterOptions(option_table("e:", "encoding="), frozenset({"-e"})),
-    "lua": InterpreterOptions(option_table("e:l:ivEW"), frozenset({"-e"})),
-}
-INTERPRETER_OPTIONS["nodejs"] = INTERPRETER_OPTIONS["node"]
 # Python's options that take a value, as the next word when written alone, and the Windows launcher's version
 # selectors, such as -3 or -3.11-64, which come before Python's own options.
 PYTHON_VALUE_OPTIONS = frozenset({"X", "W"})
@@ -1204,7 +1046,7 @@ TREE_READ_ALLOWED = {
     "script_is_present": (
         "whether a script a command names is there, as the runtime running the command finds it, its links followed; "
         "one leading out of the skill folder is a script outside it, which the status lines read by design",
-        ("command_scripts", "interpreted_scripts", "runs_repository_code"),
+        ("command_scripts", "runs_repository_code"),
     ),
     "listed_entries": (
         "lists a folder outside the examined one: the source tree's runtime prompt samples, its trigger scenarios, or "
@@ -1603,25 +1445,15 @@ def command_words(text: str) -> list[str]:
     return [word.strip("\"'") for word in COMMAND_WORD.findall(text)]
 
 
-def span_commands(body: list[str], start: int, other_languages: bool = False) -> list[tuple[int, str]]:
+def span_commands(body: list[str], start: int) -> list[tuple[int, str]]:
     """Each code span outside a fence in which a program runs a script, as a fence command does, with its file line
     number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of its
-    commands rather than running it. With `other_languages`, a span whose program is an interpreter of a language the
-    inventory does not read (runs_another_language) counts too, whatever its script's suffix: command_scripts reads
-    the scripts such a span runs, and the grant findings read the spans runs_a_script reads alone."""
+    commands rather than running it."""
     return [
         (start + index + 1, span.strip())
         for index, span in prose_code_spans(body)
-        if (words := command_words(span))
-        and not SCRIPT_FILE.fullmatch(words[0])
-        and (runs_a_script(words) or (other_languages and runs_another_language(span)))
+        if (words := command_words(span)) and not SCRIPT_FILE.fullmatch(words[0]) and runs_a_script(words)
     ]
-
-
-def runs_another_language(text: str) -> bool:
-    """Whether a command text runs an interpreter of a language the inventory does not read, which OTHER_INTERPRETER
-    names, as a command's program wherever Bash starts one (interpreter_commands)."""
-    return bool(interpreter_commands(text))
 
 
 def names_what_it_runs(pattern: str) -> bool:
@@ -4614,8 +4446,8 @@ def script_facts(
     each module `locate` finds, and each import `reads` reads as no module of the scan's or Python's own unread. One
     that is not UTF-8 text, not valid Python or Python nested deeper than python_reader follows, or Bash the grammar
     refuses, fails: what it prints cannot be measured, and reading it as printing nothing would compare the Markdown
-    with less than the skill runs. A script whose suffix is none of STATUS_SCRIPT_SUFFIXES, as a Node or a Ruby script
-    a command runs, is read by `unread_script_facts`."""
+    with less than the skill runs. A script whose suffix is none of STATUS_SCRIPT_SUFFIXES, as a Node script a command
+    runs, is read by `unread_script_facts`."""
     if text is None:
         text = require_text(path)
     if path.suffix.casefold() not in STATUS_SCRIPT_SUFFIXES:
@@ -4897,15 +4729,12 @@ def command_scripts(
     for path, lines in markdown:
         start = body_start(lines)
         body = lines[start:]
-        for line, command in fence_commands(body, start) + span_commands(body, start, other_languages=True):
-            named = [
-                match.group(0).strip("\"'")
-                for match in SCRIPT_FILE.finditer(command)
+        for line, command in fence_commands(body, start) + span_commands(body, start):
+            for match in SCRIPT_FILE.finditer(command):
+                text = match.group(0).strip("\"'")
                 # A suffix that runs on, as .js in "<report.json>", names no script.
-                if not re.match(r"[\w.-]", command[match.end() :])
-            ]
-            named += interpreted_scripts(command, folder, root)
-            for text in dict.fromkeys(named):
+                if re.match(r"[\w.-]", command[match.end() :]):
+                    continue
                 if text.startswith(SKILL_DIR_PREFIX):
                     script = folder / text.removeprefix(SKILL_DIR_PREFIX)
                 elif root is not None and not text.startswith(("$", "~", "/")):
@@ -4920,143 +4749,6 @@ def command_scripts(
                 elif text.startswith(SKILL_DIR_PREFIX) or "/" in text:
                     missing.append(f"SCRIPT_MISSING {posix(path)} {line} {text}")
     return list(dict.fromkeys(found)), list(dict.fromkeys(missing))
-
-
-def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[str]:
-    """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: only
-    where the interpreter is a command's program (`interpreter_commands`), never another program's argument, its
-    word `interpreter_operand` finds past its options, the words after it being the script's arguments. That word is
-    spelled from its parts (`written_word`), its quotes removed, and named only when it is a path through the
-    skill-directory variable, or from the repository root with a folder in it; any other, as a bare `check.js` or a
-    variable, names none, and so does inline code, as `-e`'s, or a syntax check. A folder there names none either: the
-    interpreter runs it, as node runs its index or the main its package.json names, which the inventory does not
-    find. A script named in the skill folder that a link leads out of is named unread, for command_scripts to pass
-    over."""
-    found: list[str] = []
-    for name, words, written in interpreter_commands(command):
-        options = INTERPRETER_OPTIONS[name]
-        operand = interpreter_operand(options, words[1:])
-        if operand is None:
-            continue
-        index, cut = operand
-        text = written[1 + index][cut:]
-        if text.startswith(SKILL_DIR_PREFIX):
-            path = folder / text.removeprefix(SKILL_DIR_PREFIX)
-        elif root is not None and "/" in text and not text.startswith(("$", "~", "/")):
-            path = root / text
-        else:
-            continue
-        if not passed_over(folder, path):
-            try:
-                script_is_present(path)
-            except NotAFile:  # a folder, which runs what the inventory does not find
-                continue
-        found.append(text)
-    return found
-
-
-def written_word(word: bash_syntax.Word) -> str:
-    """A word as its parts spell it, after Bash's quote removal: its text, and each parameter as written, braced or not,
-    so `"${CLAUDE_SKILL_DIR}"/run.rb` and `-f"${CLAUDE_SKILL_DIR}/run.php"` keep the skill-directory variable's
-    spelling; empty for a word with a part only running settles, such as a substitution or a `~`, which names no
-    script."""
-    spelled = []
-    for part in word.parts:
-        if part.kind == "text":
-            spelled.append(part.text)
-        elif part.kind == "parameter":
-            spelled.append("${" + part.text + "}" if "${" + part.text + "}" in word.raw else "$" + part.text)
-        else:
-            return ""
-    return "".join(spelled)
-
-
-def interpreter_commands(text: str) -> list[tuple[str, list[str], list[str]]]:
-    """Each command a text runs whose program is an interpreter OTHER_INTERPRETER names, as the one Bash grammar reads
-    the text: every simple command, wherever Bash starts one, in a list, a pipeline, a substitution, or a compound
-    command's condition or body, past its assignments and each wrapper command_wrappers reads, such as env or sudo,
-    and each command the script eval or a shell's -c runs. Each is given as the interpreter's name in
-    INTERPRETER_OPTIONS, and its words twice from that name: as word_text gives them, for reading its options, and as
-    written_word spells them, for naming its script. A text the grammar refuses runs none this reads."""
-    try:
-        commands = bash_syntax.simple_commands(text)
-    except BashSyntaxError:
-        return []
-    found: list[tuple[str, list[str], list[str]]] = []
-    for command in commands:
-        words = bash_syntax.command_words(command)
-        written = [written_word(word) for word in command.words[len(command.words) - len(words) :]]
-        while words:
-            name = command_wrappers.bash_program(words[0])
-            if interpreter := OTHER_INTERPRETER.fullmatch(words[0]):
-                found.append((interpreter.group(1).lower(), words, written))
-                break
-            if name == "eval":
-                found.extend(interpreter_commands(" ".join(words[1:])))
-                break
-            if name in command_wrappers.SCRIPT_SHELLS:
-                index = command_wrappers.shell_script_index(words[1:])
-                if index is not None:
-                    found.extend(interpreter_commands(words[1 + index]))
-                break
-            inner = command_wrappers.unwrapped([name, *words[1:]])
-            if not inner or len(inner) >= len(words):
-                break
-            # A wrapper's command is the words it ends with, or the words it splits one of them into, as env -S does,
-            # each spelled as the split gives it; one it cannot read, named UNREAD_PROGRAM, runs none here.
-            tail = inner == words[len(words) - len(inner) :]
-            written = written[len(words) - len(inner) :] if tail else list(inner)
-            words = inner
-    return found
-
-
-def interpreter_operand(options: InterpreterOptions, words: list[str]) -> tuple[int, int] | None:
-    """Where the script stands among an interpreter's words: the index of its word and how many of that word's
-    characters come before it, past the options, their values, and one subcommand the interpreter runs a script with,
-    as deno's run, read by option_reader's option_word as getopt reads them, a bundle and an attached value included.
-    A script option's value, as php's -f, is the script, after it or attached, as `-f<script>` or `--file=<script>`;
-    otherwise the script is the first word that is no option, even a word the interpreter runs that names no script,
-    such as node's `run`. None when an inline-code option or one that runs no script, such as a syntax check, comes
-    first, or the words end. An option the table does not list is taken to take no value."""
-    index, subcommand = 0, False
-    while index < len(words):
-        word = words[index]
-        if word == "--":
-            return (index + 1, 0) if index + 1 < len(words) else None
-        if len(word) < 2 or not word.startswith("-"):
-            if not subcommand and word in options.subcommands:
-                subcommand = True
-                index += 1
-                continue
-            return index, 0
-        if runs_no_script(options, word):
-            return None
-        read = option_word(options.table, word)
-        if read is None:
-            index += 1
-            continue
-        taken, valued, attached = read
-        if valued in options.inline:
-            return None
-        if valued in options.script:
-            if attached:
-                return index, len(word) - len(attached)
-            return (index + 1, 0) if taken and index + 1 < len(words) else None
-        index += 1 + taken
-    return None
-
-
-def runs_no_script(options: InterpreterOptions, word: str) -> bool:
-    """Whether an option word asks the interpreter to run no script, as a syntax check does: by its name, or as a
-    letter of a short bundle before the first letter that takes a value, as perl's `-wc`."""
-    if word.startswith("--"):
-        return word.partition("=")[0] in options.no_run
-    for letter in word[1:]:
-        if f"-{letter}" in options.no_run:
-            return True
-        if options.table.short.get(letter, NO_VALUE) != NO_VALUE:
-            return False
-    return False
 
 
 # The containment tests that are not decisions, each with why it does not call path_containment.
