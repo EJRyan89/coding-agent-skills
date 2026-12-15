@@ -25,7 +25,6 @@ from harness import NO_WAITS, make_directory_link
 
 from deployer import fsops, platform_support
 
-
 # The audit events a test records while RECORDING holds an item: an audit hook stays for the whole process, so it
 # records nothing outside the test that asks for it.
 RECORDED: list[tuple[str, tuple[object, ...]]] = []
@@ -173,11 +172,11 @@ class FilesystemOperationTests(unittest.TestCase):
                 self.assertFalse(source.exists())
 
     def test_a_no_replace_rename_s_other_failure_is_raised_as_os_rename_raises_it(self) -> None:
-        with mock.patch.object(
-            ctypes_bindings, "no_replace_rename", return_value=self.unavailable_rename(errno.EACCES)
+        with (
+            mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=self.unavailable_rename(errno.EACCES)),
+            self.assertRaises(PermissionError) as raised,
         ):
-            with self.assertRaises(PermissionError) as raised:
-                fsops.move(self.root / "source", self.root / "destination")
+            fsops.move(self.root / "source", self.root / "destination")
         self.assertEqual(
             (errno.EACCES, str(self.root / "source"), str(self.root / "destination")),
             (raised.exception.errno, raised.exception.filename, raised.exception.filename2),

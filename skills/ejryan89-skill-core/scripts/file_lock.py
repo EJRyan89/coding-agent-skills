@@ -246,7 +246,6 @@ def held_elsewhere(path: Path) -> bool:
             if not stat.S_ISREG(path.stat().st_mode):
                 raise OSError(errno.EINVAL, "it is not a regular file, so its lock is not tried", str(path))
             descriptor = os.open(path, os.O_RDONLY)
-            break
         except FileNotFoundError:
             entry = _own_entry(path)
             if entry is None:
@@ -255,11 +254,12 @@ def held_elsewhere(path: Path) -> bool:
                 raise _link_to_nothing(path) from None
             if attempt == OPEN_ATTEMPTS:
                 raise
-        attempt += 1
-    try:
-        if not try_lock(descriptor):
-            return True
-        _unlock(descriptor)
-        return False
-    finally:
-        os.close(descriptor)
+            attempt += 1
+            continue
+        try:
+            if not try_lock(descriptor):
+                return True
+            _unlock(descriptor)
+            return False
+        finally:
+            os.close(descriptor)
