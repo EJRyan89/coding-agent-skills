@@ -4080,10 +4080,15 @@ class DiffReadTests(PipelineFixture):
         }
         self.assertIsNone(guard.decide(event))
 
-    def read_lines(self, role: Mapping[str, Any], agent: str, first: int, last: int, total: int = 18) -> None:
+    def diff_file(self, role: Mapping[str, Any]) -> str:
+        return next(str(entry["diff_file"]) for entry in self.state(role)["roles"] if entry["id"] == role["id"])
+
+    def read_lines(
+        self, role: Mapping[str, Any], agent: str, first: int, last: int, total: int = 18, content: str | None = None
+    ) -> None:
         """The guard's PostToolUse hook counting a Read of lines `first` to `last` of the role's DIFF_FILE, which Read
-        numbers `total` lines."""
-        diff = next(entry["diff_file"] for entry in self.state(role)["roles"] if entry["id"] == role["id"])
+        numbers `total` lines, returning `content`, by default those lines as Read returns them."""
+        diff = self.diff_file(role)
         guard.count_diff_read(
             {
                 "hook_event_name": "PostToolUse",
@@ -4093,7 +4098,7 @@ class DiffReadTests(PipelineFixture):
                     "type": "text",
                     "file": {
                         "filePath": diff,
-                        "content": returned_text(Path(diff), first, last),
+                        "content": returned_text(Path(diff), first, last) if content is None else content,
                         "numLines": last - first + 1,
                         "startLine": first,
                         "totalLines": total,
@@ -4268,6 +4273,96 @@ class DiffReadTests(PipelineFixture):
         self.assertEqual(
             {"lines": 17, "read": 17, "unread": []}, review_dispatch.diff_coverage(run, state, state["roles"][0])
         )
+
+    def progress(self, run: Path, role: Mapping[str, Any], now: float = 0.0, started: float | None = None) -> Any:
+        """What wait-reviewers reports of `role` at `now`, handed out at `started` (by default never, so at `now`)."""
+        state = review_run.load_run(run)
+        if started is not None:
+            state["dispatched_at"] = {role["id"]: started}
+        return review_dispatch.reviewer_progress(run, state, now)[role["id"]]
+
+    def self_check(self, run: Path, role: Mapping[str, Any]) -> tuple[int, str]:
+        code, out, _ = self.run_main("validate-result", "--run", str(run), "--role", role["id"])
+        return code, out
+
+    LINE_17_OWED = (
+        "INVALID generic-review: the reviewer has not read line 17 of its DIFF_FILE's 17 lines; read them, in pages "
+        "with Read's offset and limit, before you conclude, then run this check again\n"
+    )
+
+    def test_wait_holds_a_reviewer_its_self_check_still_sends_to_read_lines_on_its_first_attempt(self) -> None:
+        # A valid result whose reviewer is still told to read lines is one it is still working on: wait reports the
+        # role running, as the self-check does, so check never sets it aside part way through its reads.
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 16)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, role))
+        self.assertEqual(("running", 0), self.progress(run, role))
+        self.read_lines(role, self.FIRST, 17, 18)
+        self.assertEqual((0, "VALID\n"), self.self_check(run, role))
+        self.assertEqual(("ready", 0), self.progress(run, role))
+
+    def test_wait_holds_a_reviewer_its_self_check_still_sends_to_read_lines_on_its_last_attempt(self) -> None:
+        # Check accepts the last attempt whatever it left, so a wait that reported it ready while its reviewer still
+        # read would let finalize remove the run under it.
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 5)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
+        retry = self.current(ready)
+        self.claim_role(retry, self.SECOND)
+        self.read_lines(retry, self.SECOND, 1, 16)
+        self.write_role_result(retry, findings=[self.finding()], claimed=False)
+        self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, retry))
+        self.assertEqual(("running", 0), self.progress(run, retry))
+        self.read_lines(retry, self.SECOND, 17, 18)
+        self.assertEqual(("ready", 0), self.progress(run, retry))
+
+    def test_a_reviewer_that_still_owes_lines_at_the_limit_is_overdue(self) -> None:
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 16)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual(("overdue", 3600), self.progress(run, role, now=3600.0, started=0.0))
+
+    def test_a_line_no_read_can_mend_is_neither_asked_for_nor_retried_and_is_recorded_unread(self) -> None:
+        # A Read that starts at line 17 and returns it cut: Read cannot start inside a line, so a further Read returns
+        # the same text, and the line stays unread in the record without holding the reviewer or its role.
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 16)
+        cut = returned_text(Path(self.diff_file(role)), 17, 17)[:3]
+        self.read_lines(role, self.FIRST, 17, 18, content=cut)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, "VALID\n"), self.self_check(run, role))
+        self.assertEqual(("ready", 0), self.progress(run, role))
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+        line, reviewer, _ = self.recorded(run)
+        report_path = pull_directory(self.archive, REPOSITORY, 12) / "review.md"
+        self.assertEqual(
+            f"RECORDED {SELECTOR} verdict=INCOMPLETE new=1 open=1 flagged=0 addressed=0 diff=partial {report_path}",
+            line,
+        )
+        self.assertEqual({"lines": 17, "read": 16, "unread": [[17, 17]]}, reviewer["diff_read"])
+
+    def test_a_line_left_unmatched_at_another_line_count_is_still_asked_for(self) -> None:
+        # Only a Read that numbered the diff as its line feeds do settles a line; one logged at another count names
+        # lines that are not the diff's.
+        ready = self.prepare()
+        run, role = Path(ready["run"]), ready["roles"][0]
+        self.claim_role(role, self.FIRST)
+        self.read_lines(role, self.FIRST, 1, 16)
+        log = guard.read_log(run, role["id"], 0)
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"unmatched": [17, 19]}) + "\n")
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, role))
 
     def test_a_diff_whose_last_line_has_no_line_feed_is_held_to_that_line_too(self) -> None:
         # Prepare ends every DIFF_FILE in a line feed; one without counts its last line, which Read numbers as its own.

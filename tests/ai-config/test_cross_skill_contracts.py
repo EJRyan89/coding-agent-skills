@@ -937,7 +937,8 @@ class CrossSkillContractTests(unittest.TestCase):
             r"Once the subagents are started, wait for them in this turn, never by ending it: run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line\.",
+            r"`RUNNING <selector> <id> <seconds>s` line, until every subagent you started has returned: then stop "
+            r"waiting, whatever it last printed\.",
             review,
         )
         self.assertEqual(1, len(waits), "step 3 waits for the native subagents in repeated bounded calls")
@@ -946,7 +947,11 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertGreater(command_minutes * 60, timeout)
         dispatch = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py"
         self.assertLessEqual(timeout, literal_int(dispatch, "MAX_WAIT_SECONDS"))
-        self.assertIn("`READY <selector>` means every role of that run has a valid result.", review)
+        # A role whose result is valid while its reviewer still reads lines of its diff is running, not ready, and a
+        # subagent that returned owing lines would otherwise hold the wait to the reviewer limit.
+        self.assertIn(
+            "`READY <selector>` means every role of that run has a valid result and has read its whole diff.", review
+        )
         self.assertIn(
             "`OVERDUE <selector> <id> <seconds>s` means that role ran past the reviewer limit; step 4 retries it.",
             review,

@@ -956,6 +956,11 @@ class ReadLogTests(GuardFixture):
             '{"diff": [1, 2.0, 3]}',
             '{"diff": "1-2"}',
             '{"diff": [1, 2, 3], "search": "Grep"}',
+            '{"unmatched": [0, 2]}',
+            '{"unmatched": [3, 2]}',
+            '{"unmatched": [1, 2, 3]}',
+            '{"unmatched": [1, true]}',
+            '{"unmatched": [1, 2], "diff": [1, 1, 2]}',
         )
         for shape in shapes:
             with self.subTest(shape):
@@ -963,8 +968,9 @@ class ReadLogTests(GuardFixture):
                 with self.assertRaises(review_run.PipelineError) as raised:
                     self.counts()
                 self.assertEqual(
-                    f"{log} line 3 is JSON but not a snapshot path, a search, or a read of the role's diff, the only "
-                    "entries the reviewer guard writes, so its reads cannot be counted",
+                    f"{log} line 3 is JSON but not a snapshot path, a search, a read of the role's diff, or a line of "
+                    "it no Read returned whole, the only entries the reviewer guard writes, so its reads cannot be "
+                    "counted",
                     str(raised.exception),
                 )
                 self.assertTrue(log.exists() and counted.exists(), "no log is removed")
@@ -1268,11 +1274,12 @@ class DiffReadCountTests(GuardFixture):
 
     def test_a_line_the_token_cap_cut_short_is_not_credited(self) -> None:
         # Claude Code cuts a whole read whose lines are too long to page at the token cap to its first characters,
-        # numbering the cut line as returned: only the lines it gave whole count, and a cut first line counts none.
+        # numbering the cut line as returned: only the lines it gave whole count, and a cut first line counts none and
+        # is logged unmatched, since a Read cannot start inside it.
         self.claim()
         self.diff.write_text("+ 1 | " + "x" * 5000 + "\n+ 2 | short\n", encoding="utf-8")
         for case, content, logged in (
-            ("a cut first line", "+ 1 | " + "x" * 900, []),
+            ("a cut first line", "+ 1 | " + "x" * 900, [{"unmatched": [1, 3]}]),
             ("a cut second line", "+ 1 | " + "x" * 5000 + "\n+ 2 | sh", [{"diff": [1, 1, 3]}]),
         ):
             with self.subTest(case=case):
@@ -1284,12 +1291,23 @@ class DiffReadCountTests(GuardFixture):
                 self.assertEqual(logged, self.logged()[before:])
 
     def test_a_response_whose_text_is_not_the_diffs_credits_only_the_lines_it_holds_whole(self) -> None:
+        # Each line is credited on its own, so a line that differs never stops the lines after it; a Read whose first
+        # line differs logs that line as one no further Read can mend, since Read cannot start inside a line.
         self.claim()
         for case, content, logged in (
-            ("other text", "+ 1 | something else", []),
+            ("other text", "+ 1 | something else", [{"unmatched": [1, 41]}]),
             ("not text", None, []),
             ("fewer lines than it numbers", "+ 1 | line\n+ 2 | line", [{"diff": [1, 2, 41]}]),
-            ("a changed middle line", "+ 1 | line\n+ 2 | lime\n+ 3 | line", [{"diff": [1, 1, 41]}]),
+            (
+                "a changed middle line",
+                "+ 1 | line\n+ 2 | lime\n+ 3 | line",
+                [{"diff": [1, 1, 41]}, {"diff": [3, 3, 41]}],
+            ),
+            (
+                "a changed first line",
+                "+ 1 | lime\n+ 2 | line\n+ 3 | line",
+                [{"unmatched": [1, 41]}, {"diff": [2, 3, 41]}],
+            ),
         ):
             with self.subTest(case=case):
                 before = len(self.logged())
@@ -1306,6 +1324,121 @@ class DiffReadCountTests(GuardFixture):
         event["tool_response"]["file"]["content"] = "a\nb\nc"
         guard.count_diff_read(event)
         self.assertEqual([{"diff": [1, 3, 42]}], self.logged())
+
+    # A diff whose second line is long and holds U+00C2 U+00B5 as UTF-8, and that line as Claude Code on Windows
+    # returned it, decoded as Windows-1252: written out here, never decoded by the code under test.
+    LONG_LINE = "+ 2 | " + "x" * 500 + "\u00c2\u00b5" + "y" * 496
+    LONG_LINE_1252 = "+ 2 | " + "x" * 500 + "\u00c3\u201a\u00c2\u00b5" + "y" * 496
+    DECODED_DIFF = ("+ 1 | short\n" + LONG_LINE + "\n+ 3 | short\n").encode("utf-8")
+
+    def logged_for(
+        self, data: bytes | None, first: int, lines: int, total: int, content: str | None, **file: object
+    ) -> list[Any]:
+        """What one Read of `lines` lines from line `first` logs, with `content` as its response's text and `file`
+        overriding other fields of the response's file, after the diff is written as `data` (None keeps it). The
+        event is made from an empty diff before `data` is written, since `content` replaces the text it would read of
+        it, which `read_event` decodes as UTF-8."""
+        if data is not None:
+            self.diff.write_bytes(b"")
+        before = len(self.logged())
+        event = read_event(self.diff, first, lines, total)
+        event["tool_response"]["file"].update(content=content, **file)
+        if data is not None:
+            self.diff.write_bytes(data)
+        guard.count_diff_read(event)
+        return self.logged()[before:]
+
+    def test_a_whole_read_decoded_as_windows_1252_credits_every_line(self) -> None:
+        # The fixture's line is as long as the one Windows decoded: 1,004 characters, 1,006 bytes and 1252 characters.
+        self.assertEqual(
+            (1004, 1006, 1006), (len(self.LONG_LINE), len(self.LONG_LINE.encode()), len(self.LONG_LINE_1252))
+        )
+        self.claim()
+        content = "+ 1 | short\n" + self.LONG_LINE_1252 + "\n+ 3 | short\n"
+        self.assertEqual([{"diff": [1, 4, 4]}], self.logged_for(self.DECODED_DIFF, 1, 4, 4, content))
+
+    def test_a_read_starting_at_a_line_decoded_as_windows_1252_credits_it(self) -> None:
+        self.claim()
+        self.assertEqual([{"diff": [2, 2, 4]}], self.logged_for(self.DECODED_DIFF, 2, 1, 4, self.LONG_LINE_1252))
+
+    def test_a_shortened_line_stays_unread_under_either_decoding(self) -> None:
+        self.claim()
+        for case, first, lines, content, logged in (
+            ("1252, first", 2, 1, self.LONG_LINE_1252[:600], [{"unmatched": [2, 4]}]),
+            ("UTF-8, first", 2, 1, self.LONG_LINE[:600], [{"unmatched": [2, 4]}]),
+            (
+                "1252, inside a read",
+                1,
+                3,
+                "+ 1 | short\n" + self.LONG_LINE_1252[:600] + "\n+ 3 | short",
+                [{"diff": [1, 1, 4]}, {"diff": [3, 3, 4]}],
+            ),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(logged, self.logged_for(self.DECODED_DIFF, first, lines, 4, content))
+
+    def test_windows_1252_bytes_it_leaves_undefined_and_bytes_that_are_not_utf_8_are_credited(self) -> None:
+        # WHATWG's windows-1252 gives each byte the codec leaves undefined its C1 code point, where Python's strict
+        # cp1252 raises; a byte that is not UTF-8 reads as U+FFFD in the UTF-8 view and as its 1252 character in the
+        # other.
+        self.claim()
+        data = b"+ 1 | \xc2\x81\xc2\x8d\xc2\x8f\xc2\x90\xc2\x9d\n+ 2 | \x9d\n"
+        for case, first, content in (
+            ("undefined bytes", 1, "+ 1 | \u00c2\u0081\u00c2\u008d\u00c2\u008f\u00c2\u0090\u00c2\u009d"),
+            ("not UTF-8, as 1252", 2, "+ 2 | \u009d"),
+            ("not UTF-8, as UTF-8", 2, "+ 2 | \ufffd"),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual([{"diff": [first, first, 3]}], self.logged_for(data, first, 1, 3, content))
+
+    def test_a_line_is_credited_when_its_text_is_one_whole_decoding(self) -> None:
+        # c3 83 c6 92 is U+00C3 U+0192 as UTF-8 and U+00C3 U+0192 U+00C6 U+2019 as 1252, so a 1252 text cut after
+        # two characters is the whole UTF-8 line: credited by choice, since the reviewer was given one whole decoding
+        # of it.
+        self.claim()
+        data = b"+ 1 | \xc3\x83\xc6\x92\n"
+        for case, content in (
+            ("the whole 1252 text", "+ 1 | \u00c3\u0192\u00c6\u2019"),
+            ("1252 cut to the UTF-8 text", "+ 1 | \u00c3\u0192"),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual([{"diff": [1, 1, 2]}], self.logged_for(data, 1, 1, 2, content))
+
+    def test_a_first_line_is_logged_unmatched_only_from_a_response_every_credit_would_accept(self) -> None:
+        self.claim()
+        changed = "+ 1 | lime\n+ 2 | line\n+ 3 | line"
+        for case, total, content, file, logged in (
+            ("another line count", 42, changed, {}, [{"diff": [1, 3, 42]}]),
+            ("no text", 41, None, {}, []),
+            ("empty text", 41, "", {}, []),
+            ("a path of another file", 41, changed, {"filePath": str(self.diff) + ".other"}, []),
+            ("a count that is not whole", 41, changed, {"numLines": 3.0}, []),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(logged, self.logged_for(None, 1, 3, total, content, **file))
+        before = len(self.logged())
+        event = read_event(self.diff, 1, 3, 41)
+        event["tool_response"].update(type="image")
+        event["tool_response"]["file"]["content"] = changed
+        guard.count_diff_read(event)
+        self.assertEqual([], self.logged()[before:], "a response that is not text")
+
+    def test_a_crlf_line_decoded_as_windows_1252_is_credited(self) -> None:
+        self.claim()
+        data = b"+ 1 | \xc3\x82\xc2\xb5\r\n+ 2 | x\n"
+        self.assertEqual([{"diff": [1, 1, 3]}], self.logged_for(data, 1, 1, 3, "+ 1 | \u00c3\u201a\u00c2\u00b5"))
+
+    def test_a_byte_order_mark_the_1252_text_keeps_leaves_its_line_unmatched(self) -> None:
+        # A file that starts with a UTF-8 byte-order mark is read as UTF-8, its mark dropped; a 1252 text that keeps
+        # the mark as three characters is neither decoding of the line, so no further Read can mend it.
+        self.claim()
+        data = b"\xef\xbb\xbf+ 1 | x\n+ 2 | y\n"
+        for case, content, logged in (
+            ("the mark kept as 1252", "\u00ef\u00bb\u00bf+ 1 | x", [{"unmatched": [1, 3]}]),
+            ("the mark dropped", "+ 1 | x", [{"diff": [1, 1, 3]}]),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(logged, self.logged_for(data, 1, 1, 3, content))
 
     def test_each_character_read_numbers_inside_a_line_is_credited_with_its_line(self) -> None:
         # Claude Code's Read ends a line at LF alone, dropping one CR before it, and reads a byte-order mark as no
@@ -1413,13 +1546,14 @@ class DiffReadCountTests(GuardFixture):
 
     def test_a_lone_cr_is_compared_inside_its_line_so_a_later_cut_line_is_still_found(self) -> None:
         # The diff is numbered as Read numbers it, at LF alone, so its text is compared line by line rather than
-        # logged as numbered: a lone CR in the first line leaves the second, cut short, uncredited.
+        # logged as numbered: a lone CR in the first line leaves the second, cut short, uncredited, and the third,
+        # whole, credited on its own.
         self.claim()
         self.diff.write_bytes(b"+ 1 | a\rb\n+ 2 | two\n+ 3 | three\n")
         event = read_event(self.diff, 1, 3, 4)
         event["tool_response"]["file"]["content"] = "+ 1 | a\rb\n+ 2 | tw\n+ 3 | three"
         guard.count_diff_read(event)
-        self.assertEqual([{"diff": [1, 1, 4]}], self.logged())
+        self.assertEqual([{"diff": [1, 1, 4]}, {"diff": [3, 3, 4]}], self.logged())
 
     def test_an_unclaimed_set_aside_or_unnamed_agent_counts_nothing_and_is_never_denied(self) -> None:
         guard.count_diff_read(read_event(self.diff, 1, 10, 41))  # no claim yet

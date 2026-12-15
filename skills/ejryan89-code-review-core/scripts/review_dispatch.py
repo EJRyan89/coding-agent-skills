@@ -18,7 +18,16 @@ from atomic_file import replace_bytes
 from path_containment import resolved_path
 from path_keys import path_key
 from review_config import ConfigurationError, load_config
-from review_guard import PLUGIN, UNGUARDED, claimed, is_diff_entry, is_search_entry, read_log, reviewer_agent_type
+from review_guard import (
+    PLUGIN,
+    UNGUARDED,
+    claimed,
+    is_diff_entry,
+    is_search_entry,
+    is_unmatched_entry,
+    read_log,
+    reviewer_agent_type,
+)
 from review_hosts import (
     HostSuperseded,
     claim_holds,
@@ -311,13 +320,13 @@ def _log_lines(log: Path) -> list[str]:
 
 
 def _log_entries(log: Path) -> Iterator[tuple[int, object]]:
-    """Each entry of a read log with its line number, the guard's three shapes alone: a snapshot path, a search, and
-    a read of the role's diff.
+    """Each entry of a read log with its line number, the guard's four shapes alone: a snapshot path, a search, a
+    read of the role's diff, and a line of it a Read returned as neither decoding.
 
     A line that is not UTF-8, or that json_reader refuses, is passed over: it holds no entry at all, as a write the
     guard's hook was stopped in the middle of leaves, so it is a read left uncounted, as a path the JSON writer refuses
     is. A line that is well-formed JSON of any other shape is refused by its line number: the guard writes only those
-    three, so such a line was written by something else, and counting the entries around it would judge the log whole
+    four, so such a line was written by something else, and counting the entries around it would judge the log whole
     when it is not.
     """
     for number, line in enumerate(_log_lines(log), start=1):
@@ -326,10 +335,11 @@ def _log_entries(log: Path) -> Iterator[tuple[int, object]]:
             entry = json_reader.loads(line)
         except (UnicodeEncodeError, *CONTENT_ERRORS):
             continue
-        if not (isinstance(entry, str) or is_search_entry(entry) or is_diff_entry(entry)):
+        if not (isinstance(entry, str) or is_search_entry(entry) or is_diff_entry(entry) or is_unmatched_entry(entry)):
             raise PipelineError(
-                f"{log} line {number} is JSON but not a snapshot path, a search, or a read of the role's diff, the "
-                "only entries the reviewer guard writes, so its reads cannot be counted"
+                f"{log} line {number} is JSON but not a snapshot path, a search, a read of the role's diff, or a line "
+                "of it no Read returned whole, the only entries the reviewer guard writes, so its reads cannot be "
+                "counted"
             )
         yield number, entry
 
@@ -369,17 +379,27 @@ def _diff_line_counts(diff: Path) -> tuple[int, int]:
 
 
 def diff_coverage(run: Path, state: RunState, role: RunRole) -> DiffRead | None:
-    """What the role's current attempt read of its diff, as the reviewer guard's PostToolUse hook logged it, or None
-    where nothing counted it: a run no guard holds, a role whose run.json entry names no diff, or an attempt with no
-    log, which `unguarded_roles` refuses.
+    """What the role's current attempt read of its diff, as `diff_judgment` gives it, or None where nothing counted
+    it."""
+    judgment = diff_judgment(run, state, role)
+    return None if judgment is None else judgment[0]
+
+
+def diff_judgment(run: Path, state: RunState, role: RunRole) -> tuple[DiffRead, list[list[int]]] | None:
+    """What the role's current attempt read of its diff, as the reviewer guard's PostToolUse hook logged it, and the
+    lines it still owes, or None where nothing counted it: a run no guard holds, a role whose run.json entry names no
+    diff, or an attempt with no log, which `unguarded_roles` refuses.
 
     A logged read is credited for the lines it returned whole only when the line count it logged is the diff's as Read
     numbers it, at line feeds alone: a Read that numbered the diff otherwise, as a later Read that also broke lines
     elsewhere would, gives line numbers that are not the diff's, so it is credited nothing and the result says
-    `mismatched`. Only the current attempt's log counts; an earlier attempt's reads were another reviewer's. A log it
-    cannot read, or a diff, raises OSError, and a log line of another shape, or an empty diff, PipelineError, never a
-    read of nothing: prepare writes no diff without a file's `diff --git` line, so an empty one is a run file changed
-    after it, with no line a reviewer could read."""
+    `mismatched`. With it come the lines the attempt still owes, each range first and last: the lines it left unread,
+    save each one a Read of the same count started at and returned as neither decoding of it, which the guard logs
+    unmatched and no further Read can return whole, so it is recorded unread but never asked for again. Only the current
+    attempt's log counts; an earlier attempt's reads were another reviewer's. A log it cannot read, or a diff, raises
+    OSError, and a log line of another shape, or an empty diff, PipelineError, never a read of nothing: prepare writes
+    no diff without a file's `diff --git` line, so an empty one is a run file changed after it, with no line a reviewer
+    could read."""
     if not guard_runs(state["runtime"], run_dispatch(state)) or "diff_file" not in role:
         return None
     log = attempt_log(run, state, role["id"])
@@ -388,8 +408,12 @@ def diff_coverage(run: Path, state: RunState, role: RunRole) -> DiffRead | None:
     lines, numbered = _diff_line_counts(Path(role["diff_file"]))
     if not lines:
         raise PipelineError(f"{role['id']}'s DIFF_FILE {role['diff_file']} is empty")
-    # Each entry is_diff_entry accepts is a dict holding three whole numbers in order.
-    spans = [cast("dict[str, list[int]]", entry)["diff"] for _, entry in _log_entries(log) if is_diff_entry(entry)]
+    # Each entry is_diff_entry accepts is a dict holding three whole numbers in order, and each is_unmatched_entry
+    # accepts two.
+    entries = [entry for _, entry in _log_entries(log)]
+    spans = [cast("dict[str, list[int]]", entry)["diff"] for entry in entries if is_diff_entry(entry)]
+    unmatched = [cast("dict[str, list[int]]", entry)["unmatched"] for entry in entries if is_unmatched_entry(entry)]
+    settled = {line for line, total in unmatched if total == numbered}
     credited = sorted((first, min(last, lines)) for first, last, total in spans if total == numbered and first <= lines)
     unread: list[list[int]] = []
     next_line = 1
@@ -406,7 +430,21 @@ def diff_coverage(run: Path, state: RunState, role: RunRole) -> DiffRead | None:
     }
     if any(total != numbered for _, _, total in spans):
         coverage["mismatched"] = True
-    return coverage
+    return coverage, _owed(unread, settled)
+
+
+def _owed(unread: list[list[int]], settled: set[int]) -> list[list[int]]:
+    """The ranges of `unread` left once each line of `settled` is taken out of them."""
+    owed: list[list[int]] = []
+    for first, last in unread:
+        cursor = first
+        for line in sorted(line for line in settled if first <= line <= last):
+            if line > cursor:
+                owed.append([cursor, line - 1])
+            cursor = line + 1
+        if cursor <= last:
+            owed.append([cursor, last])
+    return owed
 
 
 def judged_diff_roles(run: Path, state: RunState) -> list[RunRole]:
@@ -426,26 +464,36 @@ UNREAD_DIFF = (
 )
 
 
-def unread_diff_reason(coverage: DiffRead | None) -> str | None:
-    """Why a role's reads of its diff hold its result, or None: none counted, every line read, or a Read that numbered
-    the diff otherwise, which no further read can mend, so it is recorded, never retried."""
-    if coverage is None or not coverage["unread"] or coverage.get("mismatched"):
+def owed_diff_reason(judgment: tuple[DiffRead, list[list[int]]] | None) -> str | None:
+    """Why a role's reads of its diff hold its result, naming the lines it still owes, or None: none counted, none
+    owed, as when every line left unread is one no further Read can return whole, or a Read that numbered the diff
+    otherwise, which no further read can mend either. Those are recorded, never asked for again or retried."""
+    if judgment is None:
         return None
-    return UNREAD_DIFF.format(lines=unread_lines(coverage["unread"]), total=coverage["lines"])
+    coverage, owed = judgment
+    if not owed or coverage.get("mismatched"):
+        return None
+    return UNREAD_DIFF.format(lines=unread_lines(owed), total=coverage["lines"])
+
+
+def owed_diff_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[str, str]:
+    """Each of `roles` whose current attempt still owes lines of its diff, with the reason: what the self-check tells
+    its reviewer, and so what wait-reviewers takes as a result still being worked on and check sets aside."""
+    owed: dict[str, str] = {}
+    for role in judged_diff_roles(run, state):
+        if role["id"] in roles:
+            reason = owed_diff_reason(diff_judgment(run, state, role))
+            if reason is not None:
+                owed[role["id"]] = reason
+    return owed
 
 
 def unread_diff_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[str, str]:
-    """Each of `roles` that did not read all of its diff, on an attempt `check` may still retry, with the reason it
+    """Each of `roles` that still owes lines of its diff, on an attempt `check` may still retry, with the reason it
     is set aside: a retry is a fresh reviewer told the lines left. On its last attempt such a role is accepted, and
     finalize records what it left unread, so a partial read never fails the review by itself."""
-    refused: dict[str, str] = {}
-    for role in judged_diff_roles(run, state):
-        if role["id"] not in roles or state["attempts"][role["id"]] >= MAX_RETRIES:
-            continue
-        reason = unread_diff_reason(diff_coverage(run, state, role))
-        if reason is not None:
-            refused[role["id"]] = f"{reason}; rerun the role"
-    return refused
+    retried = [role for role in roles if state["attempts"][role] < MAX_RETRIES]
+    return {role: f"{reason}; rerun the role" for role, reason in owed_diff_roles(run, state, retried).items()}
 
 
 def diff_reads(run: Path, state: RunState) -> dict[str, DiffRead | None]:
@@ -801,11 +849,12 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
 
 
 def validate_result(run: Path, role: str) -> str | None:
-    """Why check would reject this role's result for what it holds, or else the lines of its diff the role has not read,
+    """Why check would reject this role's result for what it holds, or else the lines of its diff the role still owes,
     or None. Check sets a result that left lines aside while the role has attempts left, and accepts it on the last
-    one, recording what it left unread; the self-check names those lines on every attempt, so a reviewer may still
-    read them. It only reads: no rename, no retry counted. It leaves the guard's claim to check: a reviewer is never
-    told how to show one."""
+    one, recording what it left unread; the self-check names the lines owed on every attempt, so a reviewer may still
+    read them, and wait-reviewers reports the role running while it does, as it reports a role whose result is
+    invalid. It only reads: no rename, no retry counted. It leaves the guard's claim to check: a reviewer is never told
+    how to show one."""
     run = resolved_path(run)
     state = load_run(run)
     if role not in {entry["id"] for entry in state["roles"]}:
@@ -813,10 +862,9 @@ def validate_result(run: Path, role: str) -> str | None:
     error = role_errors(run, state, step="validate-result").get(role)
     if error is not None:
         return error
-    # Only the diff's lines not read, never the claim, which the self-check leaves to check: a reviewer whose attempt
-    # has no log has nothing counted, so it is told nothing here.
-    judged = next((entry for entry in judged_diff_roles(run, state) if entry["id"] == role), None)
-    reason = None if judged is None else unread_diff_reason(diff_coverage(run, state, judged))
+    # Only the diff's lines owed, never the claim, which the self-check leaves to check: a reviewer whose attempt has
+    # no log has nothing counted, so it is told nothing here.
+    reason = owed_diff_roles(run, state, [role]).get(role)
     return None if reason is None else f"{role}: {reason}, then run this check again"
 
 
@@ -1024,12 +1072,16 @@ REVIEWER_LIMIT_SECONDS = 3600
 def reviewer_progress(run: Path, state: RunState, now: float) -> dict[str, tuple[str, int]]:
     """Each role's state, `ready`, `running`, or `overdue`, and its whole seconds since it was handed out.
 
-    It only reads, as validate-result does. An invalid result may be one its reviewer is still fixing, so it counts as
-    running and is left alone: check stays the only step that sets a result aside and counts a retry, and the only
-    one that holds a role to its guard's claim and to its manifest's source read, so a valid result the guard never
-    claimed, or one whose reviewer read no source file it was held to, is ready for check to refuse.
+    It only reads, as validate-result does, and judges a role as validate-result does. An invalid result may be one
+    its reviewer is still fixing, so it counts as running and is left alone, and so does a valid one whose reviewer
+    the self-check still sends to read lines of its diff, on every attempt, the last included, which check accepts
+    whatever it left: a role reported ready while its reviewer still read would be set aside, or finalized, under it.
+    Check stays the only step that sets a result aside and counts a retry, and the only one that holds a role to its
+    guard's claim and to its manifest's source read, so a valid result the guard never claimed, or one whose reviewer
+    read no source file it was held to, is ready for check to refuse.
     """
     errors = role_errors(run, state, step="wait")
+    errors.update(owed_diff_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
     started = state.get("dispatched_at", {})
     progress = {}
     for role in state["roles"]:
