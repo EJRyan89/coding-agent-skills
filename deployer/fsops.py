@@ -26,10 +26,6 @@ PLATFORM_ALLOWED = {
     "chmod": "remove() adds owner write permission to retry deleting a file Windows marks read-only, such as a "
     "version-control pack file; changing a permission is a filesystem write, so it belongs here, not in "
     "platform_support",
-    "renamex_np": "move() renames through macOS's no-replace rename, which ctypes_bindings declares only there; the "
-    "rename is a filesystem write, so it is made here, not in platform_support",
-    "renameat2": "move() renames through Linux's no-replace rename, which ctypes_bindings declares only there; the "
-    "rename is a filesystem write, so it is made here, not in platform_support",
 }
 
 # The errors a no-replace rename gives where the platform has it but the call cannot be made here, leaving both paths

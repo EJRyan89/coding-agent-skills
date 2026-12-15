@@ -91,6 +91,13 @@ CONVENTIONS: dict[str, str] = {
 # `errno_after` reads it on.
 ERRNO_PLATFORMS: dict[str, str] = {"renameat2": "linux", "renamex_np": "darwin", "sysctlbyname": "darwin"}
 
+DUPLICATION_ALLOWED = {
+    "RENAME_EXCL": (
+        "skills/ejryan89-skill-core/scripts/job_tree.py's CREATE_SUSPENDED holds the same value by chance: one is "
+        "macOS's rename flag, the other a Windows process-creation flag, and neither stands for the other"
+    ),
+}
+
 # The flags of the renames that refuse an existing destination, as the C libraries define them: macOS's renamex_np
 # takes RENAME_EXCL (<stdio.h>), and Linux's renameat2 takes RENAME_NOREPLACE (<linux/fs.h>) with AT_FDCWD
 # (<fcntl.h>) as each directory, so a path is read as rename reads it, from the working directory.
