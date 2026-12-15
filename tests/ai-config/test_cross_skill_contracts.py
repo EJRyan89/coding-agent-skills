@@ -937,8 +937,7 @@ class CrossSkillContractTests(unittest.TestCase):
             r"Once the subagents are started, wait for them in this turn, never by ending it: run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line, until every subagent you started has returned: then stop "
-            r"waiting, whatever it last printed\.",
+            r"`RUNNING <selector> <id> <seconds>s` line; never end the turn to wait for a subagent\.",
             review,
         )
         self.assertEqual(1, len(waits), "step 3 waits for the native subagents in repeated bounded calls")
@@ -968,17 +967,20 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn(
             "wait_for_reviewers(_subagent_runs(args)", source.split("def _run_wait_reviewers(", 1)[1].split("\ndef ")[0]
         )
-        # review-document starts native subagents the same way, so it waits the same way, and stops once they have all
-        # returned, as one that returned still owing lines of its diff would hold the wait to the reviewer limit.
+        # review-document starts native subagents the same way, so it waits the same way. Neither waits for its
+        # subagents to return: Claude Code reports a background subagent's return only after the turn ends, and a
+        # session that ended its turn to wait for one ran check in the next, where the skill's grants no longer hold.
         _, document = frontmatter_and_body(
             (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
         )
         self.assertIn(
             f'Then run `wait-reviewers --runs "<run list>" --timeout {timeout}` with a command timeout of at least '
-            f"{command_minutes} minutes, again while it prints `RUNNING`, until every subagent you started has "
-            "returned: then stop waiting, whatever it last printed.",
+            f"{command_minutes} minutes, again each time it prints `RUNNING`; never end the turn to wait for a "
+            "subagent.",
             document,
         )
+        for text in (body, document):
+            self.assertNotIn("has returned", text)
 
     def test_review_prs_runs_unfinalized_over_the_run_list_even_when_nothing_was_prepared(self) -> None:
         # unfinalized once needed a --run, so with no RUN line step 7 named a usage error, which the next sentence
