@@ -375,8 +375,8 @@ def test_the_built_reviewer_s_own_commands_claim_an_attempt_then_mark_its_end(tm
     end = {"hook_event_name": "SubagentStop", "stop_hook_active": False, **agent}
     shell = hook_shells()[0]
     for entry, event, expected in (
-        (pre, claim, [{"stops": True, "agent": "a71dab35ebc1b97eb"}]),
-        (stop, end, [{"stops": True, "agent": "a71dab35ebc1b97eb"}, {"ended": True}]),
+        (pre, claim, [{"stops": True}]),
+        (stop, end, [{"stops": True}, {"ended": True}]),
     ):
         [command] = entry["hooks"]
         completed = subprocess.run(
