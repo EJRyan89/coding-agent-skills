@@ -299,6 +299,8 @@ NO_HARD_LINKS = (
     "the reviewer guard makes each claim whole through a hard link, which the file system holding {folder} refuses; "
     "give the guard a runtime or temporary directory on a file system with hard links, such as a local disk's"
 )
+# Why a tracked claim is denied when its attempt's read log cannot be made: no claim is made without it.
+UNLOGGED = "this reviewer's claim could not be made, since its attempt's read log could not be made: {reason}"
 # Why a first read of a role's prompt is denied when another reviewer already holds the role's current attempt: one
 # attempt is one reviewer's, so no reads count toward another's result. It tells the reviewer to stop nothing, since an
 # agent's own parallel first read, racing its claim, may see it too.
@@ -406,18 +408,21 @@ class AttemptHeld(Exception):
 def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tuple[Path, ...]:
     """Create the read log of the attempt at the role a claim is being made at, exclusively, so a reviewer the guard
     held is told from one no guard held, which has none, and one attempt is one claim's: a log or its marker already
-    there, a file, raises AttemptHeld. With `stops`, the log holds STOPS_ENTRY, as `_start_tracked_log` makes it;
-    without it, the log is created empty.
+    there, a file, raises AttemptHeld. With `stops`, the log holds STOPS_ENTRY, as `_start_tracked_log` makes it, and
+    a log it cannot make denies the claim; without it, the log is created empty.
 
-    Returns the files it created, for `_drop_log` to remove should the claim then not be made, or none: a role ID no
-    log is named for, a log it could not create, or something other than a file in its place, which leaves the claim
-    with no log, as every earlier release left it, and check refuses the result as UNGUARDED."""
+    Returns the files it created, for `_drop_log` to remove should the claim then not be made. Without `stops` it
+    returns none for a role ID no log is named for, a log it could not create, or something other than a file in its
+    place, which leaves the claim with no log, as every earlier release left it, and check refuses the result as
+    UNGUARDED."""
     if not ROLE_ID.fullmatch(role):
+        if stops:
+            raise Denied(UNLOGGED.format(reason=f"no read log is named for the role ID {role!r}"))
         return ()
     log = read_log(run, role, attempt)
+    if stops:
+        return _start_tracked_log(log)
     try:
-        if stops:
-            return _start_tracked_log(log)
         with contextlib.suppress(FileExistsError):  # a `work` that is not a folder fails the create below
             log.parent.mkdir()
         os.close(atomic_file.create_exclusive(log, os.O_WRONLY))
@@ -433,6 +438,25 @@ def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tu
 
 
 def _start_tracked_log(log: Path) -> tuple[Path, ...]:
+    """The files `_make_tracked_log` created for a tracked claim's read log. A log or marker already there raises
+    AttemptHeld; a log it could not make, or something other than a file in its place, denies the claim naming why,
+    since a tracked claim with no log would leave its attempt reading as not started, which check hands out again to a
+    second reviewer that would claim it too."""
+    try:
+        return _make_tracked_log(log)
+    except FileExistsError:
+        if _held(log):
+            raise AttemptHeld from None
+        raise Denied(UNLOGGED.format(reason=f"something other than a file is at {log}")) from None
+    except atomic_file.UnfinishedCopyError as exc:  # the log is in place when made, its copy left for no reader
+        if exc.made:
+            return (log,)
+        raise Denied(UNLOGGED.format(reason=exc)) from exc
+    except OSError as exc:
+        raise Denied(UNLOGGED.format(reason=exc)) from exc
+
+
+def _make_tracked_log(log: Path) -> tuple[Path, ...]:
     """Create a tracked claim's read log holding STOPS_ENTRY, whole or not at all through `atomic_file.create_bytes`,
     so no reader sees it without its mark. Where the run folder's file system refuses the hard link that takes, the
     attempt is reserved instead by its `reservation_marker`, created exclusively, and the log is then reserved empty

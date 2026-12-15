@@ -2302,6 +2302,30 @@ class PendingAttemptTests(PipelineFixture):
                 self.assertEqual(1, code)
                 self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
 
+    def test_a_check_that_meets_the_fallback_s_replace_waits_it_out(self) -> None:
+        # Windows refuses an open that meets the replace filling a reserved log, or hides its name for a moment; beside
+        # a marker that replace is under way, so check reads again rather than fail the run.
+        without_waits(self)
+        ready = self.prepare_now()
+        retry = self.set_aside(ready)
+        self.marker(retry).touch()
+        log = self.log(retry)
+        log.touch()
+        read = Path.read_bytes
+        for refusal in (PermissionError, FileNotFoundError):
+            with self.subTest(refusal=refusal.__name__):
+                refused: list[Path] = []
+
+                def once(path: Path, refusal: type[OSError] = refusal, refused: list[Path] = refused) -> bytes:
+                    if path == log and not refused:
+                        refused.append(path)
+                        raise refusal(errno.EACCES, "held for a replace", str(path))
+                    return read(path)
+
+                with mock.patch.object(Path, "read_bytes", once):
+                    self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 0s\n"), self.check(ready))
+                self.assertEqual([log], refused)
+
     def test_an_empty_log_with_no_marker_is_an_untracked_claim_spent_at_once(self) -> None:
         # A claim made through an agent loaded before the tracked command leaves its log empty until its first logged
         # read; with no marker beside it, it is untracked, as before, and its reviewer's end is never marked.

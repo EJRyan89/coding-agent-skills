@@ -1394,6 +1394,16 @@ HELPER_STOP = (
             "^suite:helper$",
             ['plugin suite: hooks/hooks.json holds Stop: - matcher: "^suite:helper$", which no agent declares'],
         ),
+        # The Stop handler under the agent's own PreToolUse event and matcher: each of its fields is one some handler
+        # declares, so only the handler compared whole, without PreToolUse's onFailure, is refused.
+        (
+            "PreToolUse",
+            "Read|Bash",
+            [
+                'plugin suite: hooks/hooks.json holds a PreToolUse handler for "Read|Bash" whose fields no agent '
+                "declares together"
+            ],
+        ),
     ],
 )
 def test_plugin_policy_holds_an_agents_stop_hook_to_its_subagent_stop_matching_that_agent(

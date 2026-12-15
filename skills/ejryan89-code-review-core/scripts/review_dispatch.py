@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import json_reader
 import json_writer
-from atomic_file import replace_bytes
+from atomic_file import read_refusals, replace_bytes, while_refused
 from path_containment import resolved_path
 from path_keys import path_key
 from review_config import ConfigurationError, load_config
@@ -318,16 +318,19 @@ def attempt_log(run: Path, state: RunState, role: str) -> Path:
 OUTPUT_SOURCES = {"_read_log.log": "the read log the reviewer guard's hook writes, one JSON line each"}
 
 
-def _log_lines(log: Path) -> list[str]:
-    """A read log's lines, a byte that is not UTF-8 kept as a lone surrogate; a log it cannot read raises OSError."""
-    return program_lines(log.read_bytes().decode("utf-8", "surrogateescape"))
+def _log_lines(log: Path, *, replaced: bool = False) -> list[str]:
+    """A read log's lines, a byte that is not UTF-8 kept as a lone surrogate; a log it cannot read raises OSError. A
+    log the guard is `replaced` filling, its reservation beside its marker, is read through `while_refused`, since
+    Windows refuses an open that meets the replace, or hides the name for a moment."""
+    data = while_refused(log.read_bytes, read_refusals(replaced=True)) if replaced else log.read_bytes()
+    return program_lines(data.decode("utf-8", "surrogateescape"))
 
 
 # The guard's log entries other than a snapshot path, each by the reader that tells it.
 LOG_SHAPES = (is_search_entry, is_diff_entry, is_unmatched_entry, is_stops_entry, is_ended_entry)
 
 
-def _log_entries(log: Path) -> Iterator[tuple[int, object]]:
+def _log_entries(log: Path, *, replaced: bool = False) -> Iterator[tuple[int, object]]:
     """Each entry of a read log with its line number, the guard's six shapes alone: a snapshot path, a search, a
     read of the role's diff, a line of it a Read returned as neither decoding, the stops mark a claim made through the
     agent's tracked command writes first, and the ended mark its Stop hook writes.
@@ -338,7 +341,7 @@ def _log_entries(log: Path) -> Iterator[tuple[int, object]]:
     six, so such a line was written by something else, and counting the entries around it would judge the log whole
     when it is not.
     """
-    for number, line in enumerate(_log_lines(log), start=1):
+    for number, line in enumerate(_log_lines(log, replaced=replaced), start=1):
         try:
             line.encode("utf-8")  # a byte that is not UTF-8 was decoded to a lone surrogate
             entry = json_reader.loads(line)
@@ -847,7 +850,7 @@ def _started(run: Path, state: RunState, role: str) -> str:
         reserving = file_presence.is_present(reservation_marker(log), other_is_absent=True)
         if not file_presence.is_present(log, other_is_absent=True):
             return RUNNING_STATE if reserving else NOT_STARTED_STATE
-        entries = [entry for _, entry in _log_entries(log)]
+        entries = [entry for _, entry in _log_entries(log, replaced=reserving)]
         if not entries:
             return RUNNING_STATE if reserving else UNTRACKED_STATE
         if not is_stops_entry(entries[0]):

@@ -1002,6 +1002,31 @@ def _agent_hooks(plugin: str, path: str, expected: bytes) -> tuple[bytes, str]:
     return kept.encode("utf-8"), hooks.replace(" Stop: - hooks:", f" {matcher}")
 
 
+# An event and its matcher, then one handler's fields, in the declared hooks on one line `_agent_hooks` gives.
+DECLARED_EVENT = re.compile(r'(\w+): - matcher: "([^"]*)" hooks:')
+DECLARED_HANDLER = re.compile(
+    r"- type: (?P<type>\S+) command: >- (?P<command>.*?)"
+    r"(?: timeout: (?P<timeout>\S+))?(?: onFailure: (?P<onFailure>\S+))?"
+)
+
+
+def _declared_handlers(expected: str) -> set[tuple[str, ...]]:
+    """Each handler the agents declare, whole: its event, its matcher, its command, its type, its timeout, and its
+    onFailure, from their hooks on one line. Limit: a handler's fields are read in the order the agents write them,
+    type, command, timeout, onFailure; one written in another order is read as no handler, and refused."""
+    handlers = set()
+    event = matcher = ""
+    for piece in re.split(r" (?=- type: )", expected):
+        header = DECLARED_EVENT.search(piece)
+        body = (piece[: header.start()] if header else piece).strip().removesuffix(" hooks:")
+        fields = DECLARED_HANDLER.fullmatch(body)
+        if fields is not None and event:
+            handlers.add((event, matcher, *(fields[key] or "" for key in ("command", "type", "timeout", "onFailure"))))
+        if header is not None:
+            event, matcher = header.groups()
+    return handlers
+
+
 def _hook_problems(name: str, hooks: bytes, declared: str) -> list[str]:
     """What a plugin's hooks file holds that its agents' declared hooks, with the pinned paths, do not."""
     try:
@@ -1014,6 +1039,7 @@ def _hook_problems(name: str, hooks: bytes, declared: str) -> list[str]:
     for deployed, plugin in PLUGIN_HOOK_PATHS.items():
         expected = expected.replace(deployed, plugin)
     found = []
+    whole = _declared_handlers(expected)
     for event, matcher, handler in handlers:
         command = str(handler.get("command", ""))
         arguments = command.rpartition('"${p:-python3}" ')[2]
@@ -1028,11 +1054,20 @@ def _hook_problems(name: str, hooks: bytes, declared: str) -> list[str]:
         # The matcher with its event, so a handler under another event than the agent declares it is refused.
         fields = [f'{event}: - matcher: "{matcher}"', f"command: >- {command}"]
         fields += [f"{key}: {handler[key]}" for key in ("type", "timeout", "onFailure") if key in handler]
-        found += [
+        apart = [
             f"plugin {name}: {PLUGIN_HOOKS} holds {field[:60]}, which no agent declares"
             for field in fields
             if f" {field}" not in f" {expected}"  # whole fields: `Stop:` is no `SubagentStop:`
         ]
+        # Each field may be one some handler declares while no handler declares them together, as the Stop hook's
+        # handler under PreToolUse's matcher.
+        held = (event, matcher, command, *(str(handler.get(key, "")) for key in ("type", "timeout", "onFailure")))
+        if not apart and held not in whole:
+            apart = [
+                f'plugin {name}: {PLUGIN_HOOKS} holds a {event} handler for "{matcher}" whose fields no agent '
+                "declares together"
+            ]
+        found += apart
     return found
 
 

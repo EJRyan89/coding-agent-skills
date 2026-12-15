@@ -3641,6 +3641,96 @@ class AttemptMarkTests(GuardFixture):
         self.assertFalse(guard.read_log(self.run_directory, "csharp-review", 0).exists(), "nor its log")
         self.assertTrue(self.marker().is_file(), "and the marker stays")
 
+    def log(self) -> Path:
+        return guard.read_log(self.run_directory, "csharp-review", 0)
+
+    def test_an_untracked_claim_that_takes_the_log_between_a_marker_and_its_reservation_leaves_no_marker(self) -> None:
+        # An agent loaded before the tracked command claims through this guard with no marker, by the log's exclusive
+        # create, which decides the race; the losing tracked claim must take its marker away, or check would hold the
+        # winner's empty log as a tracked reviewer still running.
+        log = self.log()
+        create = atomic_file.create_exclusive
+        raced: list[object] = []
+
+        def racing(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
+            if Path(path) == log and not raced:
+                raced.append("racing")  # the untracked claim's own create of the log goes straight through
+                raced[0] = guard.decide(self.claim_event(OTHER_AGENT), stops=False)
+            return create(path, flags, *args, **kwargs)
+
+        with self.no_hard_links_for_the_log(), mock.patch.object(atomic_file, "create_exclusive", racing):
+            reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual([None], raced, "the untracked claim is made")
+        self.assert_denied(reason, "is being claimed, or another reviewer holds it")
+        self.assertEqual([f"{OTHER_AGENT}.json"], sorted(path.name for path in self.claims.glob("*")))
+        self.assertFalse(self.marker().exists(), "the losing claim's marker is removed")
+        self.assertEqual(b"", log.read_bytes(), "the winner's log is its own")
+
+    def test_a_tracked_claim_whose_log_cannot_be_made_is_denied_naming_why(self) -> None:
+        # A claim with no log would leave the attempt reading as not started, so check would hand it out again and a
+        # second reviewer would claim it too; the claim is not made, and its marker, where one was made, is removed.
+        log = self.log()
+        create, exclusive = atomic_file.create_bytes, atomic_file.create_exclusive
+        refusal = os.strerror(errno.ENOSPC)
+
+        def full(path: Path, *args: Any, **kwargs: Any) -> Any:
+            raise OSError(errno.ENOSPC, refusal, str(path))
+
+        def failing_log(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path == log:
+                full(path)
+            create(path, data, **kwargs)
+
+        def failing_reservation(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
+            if Path(path) == log:
+                full(path)
+            return exclusive(path, flags, *args, **kwargs)
+
+        for case, patched in (
+            ("the log's create", mock.patch.object(atomic_file, "create_bytes", failing_log)),
+            ("the fallback's reservation", mock.patch.object(atomic_file, "create_exclusive", failing_reservation)),
+        ):
+            with self.subTest(case=case):
+                with self.no_hard_links_for_the_log(), patched:
+                    reason = guard.decide(self.claim_event(), stops=True)
+                self.assert_denied(reason, "its attempt's read log could not be made")
+                self.assert_denied(reason, refusal)
+                self.assert_no_claim("the claim is not made")
+                self.assertFalse(log.exists())
+                self.assertFalse(self.marker().exists(), "nor is a marker left")
+        with self.no_hard_links_for_the_log():
+            self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    def test_an_unfinished_copy_of_the_fallback_s_log_keeps_its_marker_only_with_the_log(self) -> None:
+        # Made, the log is in place and stays with its marker until a failed claim removes both; not made, there is no
+        # log, so the claim is denied and the marker removed.
+        log = self.log()
+        create = atomic_file.create_bytes
+        for made in (True, False):
+            with self.subTest(made=made):
+
+                def unfinished(path: Path, data: bytes, made: bool = made, **kwargs: Any) -> None:
+                    if path.parent == self.claims:
+                        raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+                    if path == log and kwargs.get("allow_empty_reservation"):
+                        if made:
+                            create(path, data, **kwargs)
+                        raise atomic_file.UnfinishedCopyError(
+                            target=path,
+                            copy=path.with_name(".copy"),
+                            failure=OSError("x"),
+                            removal=OSError("y"),
+                            made=made,
+                        )
+                    create(path, data, **kwargs)
+
+                with self.no_hard_links_for_the_log(), mock.patch.object(atomic_file, "create_bytes", unfinished):
+                    self.assertIsNotNone(guard.decide(self.claim_event(), stops=True))
+                self.assert_no_claim("the claim is not made")
+                self.assertFalse(log.exists(), "the log is removed or never made")
+                self.assertFalse(self.marker().exists(), "and the marker with it")
+
     def test_a_claim_that_fails_after_its_marker_removes_the_marker_with_the_log(self) -> None:
         # A marker and log a failed claim leaves would hold the attempt from every reviewer until the reviewer limit.
         create = atomic_file.create_bytes
