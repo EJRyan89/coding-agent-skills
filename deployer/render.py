@@ -389,7 +389,7 @@ def shipped_files(directory: Path) -> dict[str, bytes]:
     """
     return {
         relative: content
-        for relative, content in hashing.read_tree(directory).items()
+        for relative, content in hashing.read_tree(directory, of_source=True).items()
         if not is_suite_name(PurePosixPath(relative).name)
     }
 
