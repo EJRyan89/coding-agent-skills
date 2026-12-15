@@ -296,8 +296,10 @@ scenario every row for that skill ran. A note about model behavior can name the 
   and answers itself rather than starting the skill, a miss that recurs on a rerun and with the description's earlier
   wording, "Read-only findings report.", so it is the model's, not the wording's. The earlier wording started the skill
   on the slowness request on most runs, where the current wording, and the same wording moved after the "Use it when"
-  clause, started it on none. Sonnet makes the same miss on the cost request on most runs, searching for the
-  dotnet-format skill's folder instead, and starts it on every other request; opus starts it on every request.
+  clause, started it on none.
+- **Sonnet and opus starting `audit-skill`:** sonnet missed the cost request on an earlier run, searching for the
+  dotnet-format skill's files rather than starting the skill, the miss haiku makes, and started the skill on every
+  request on the run its row records; opus starts it on every request.
 
 ## Transcript samples
 
