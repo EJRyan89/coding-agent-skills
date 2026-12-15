@@ -993,6 +993,36 @@ class LocalPathTests(GuardFixture):
             self.decide("Read", file_path=str(core / "scripts" / ".." / "references" / "generic-reviewer.md"))
         )
 
+    def test_a_segment_windows_reads_as_dot_dot_is_denied_by_its_text_everywhere(self) -> None:
+        # Windows drops a path segment's trailing dots and spaces, so `.. `, `...`, and `.. .` step back out of the
+        # folder before them there, while the guard's text reading takes each for a name. Each is denied by its text,
+        # on every platform and in every folder, the skills folder included, before anything resolves it.
+        core = SCRIPT_DIRECTORY.parent
+        self.claim()
+        for segment in (".. ", "...", ".. .", "..  ", "....", ".. .."):
+            with self.subTest(segment=segment):
+                result = self.run_directory / "work" / segment / "work" / "csharp-review.result.json"
+                script = core.parent / "review-prs" / segment / core.name / "scripts" / "review_pipeline.py"
+                command = review_run.SELF_CHECK_COMMAND.format(
+                    script=script, run=self.run_directory, role="csharp-review"
+                )
+                for tool, tool_input in (
+                    ("Read", {"file_path": str(self.run_directory / "work" / segment / "work" / "x.md")}),
+                    ("Write", {"file_path": str(result)}),
+                    ("Read", {"file_path": str(core / "scripts" / segment / "references" / "generic-reviewer.md")}),
+                    ("Bash", {"command": command}),
+                ):
+                    with self.subTest(tool=tool, tool_input=tool_input):
+                        self.assert_denied(
+                            self.decide(tool, **tool_input),
+                            f"give the path without {segment!r}, which Windows reads as '..'",
+                        )
+        # A first read through one claims nothing.
+        self.unclaim()
+        through = self.run_directory / "work" / ".. " / "work" / "csharp-review.prompt.md"
+        self.assert_denied(self.decide("Read", file_path=str(through)), "which Windows reads as '..'")
+        self.assert_no_claim()
+
     def test_a_dot_dot_out_of_the_skills_folder_itself_is_denied_by_its_text(self) -> None:
         # No grant or prompt steps out of the skills folder itself, and the folder above it is no longer one only the
         # user can write, so a link there could name another folder than the text does.

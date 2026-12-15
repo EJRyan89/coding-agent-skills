@@ -15,7 +15,9 @@ prompt describes. It reads the hook event as JSON on stdin and prints a deny dec
   the folder holding this skill, the user's own, as the script a role's prompt names through review-prs's grant,
   `${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/...`, does, and only where both readings name one path;
   any other `..`, in the temporary directory, where another account may own a link in a shared one, included, is
-  denied by its text, before anything resolves it. Nothing the pipeline writes names a run with a `..`.
+  denied by its text, before anything resolves it. Nothing the pipeline writes names a run with a `..`. A part
+  Windows reads as `..`, since it drops a part's trailing dots and spaces, such as `.. ` or `...`, is denied by
+  its text wherever it stands.
 - First, one Read of a role's prompt file, which binds the reviewer to that role and its run: its claim. The task
   names the prompt, and nothing else may be read before it, so no content from the pull request can choose the
   role. The run is the outermost `code-review-run-*` folder holding `run.json` under the temporary directory, the
@@ -678,13 +680,23 @@ def _given(value: Any, cwd: Path) -> tuple[Path, Path]:
     return Path(os.path.normpath(path)), path
 
 
+# A path part Windows reads as `..`: two dots, then only the dots and spaces it drops from the end of a part.
+WINDOWS_DOT_DOT = re.compile(r"\.\.[. ]*")
+
+
 def _refuse_stepping_out(path: Path) -> None:
     """Deny, by its text alone, an absolute path in which a `..` steps back out of a folder that does not lie strictly
     inside the folder holding this skill (`SKILLS_FOLDERS`), the folder itself included, whose parent is no longer one
     only the user can write: a link there could make the folder the `..` names by following it another than the one
-    its text names. The folder a `..` steps out of is the path before it, normalized by its text."""
+    its text names. The folder a `..` steps out of is the path before it, normalized by its text.
+
+    A part Windows reads as `..`, as it drops the trailing dots and spaces of a part, such as `.. `, `...`, or `.. .`,
+    is denied wherever it stands, on every platform: the text reading takes it for a name, and on Windows it steps out
+    of the folder before it."""
     folder = Path(path.anchor)
     for part in path.parts[1:]:
+        if part != ".." and WINDOWS_DOT_DOT.fullmatch(part):
+            raise Denied(f"give the path without {part!r}, which Windows reads as '..': {path} holds it")
         if part != "..":
             folder /= part
             continue
