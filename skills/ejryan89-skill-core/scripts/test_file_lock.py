@@ -315,6 +315,103 @@ class FileLockTests(unittest.TestCase):
             file_lock.take(missing)
         self.assertFalse(file_lock.held_elsewhere(missing))
 
+    def opens(self, refusal: OSError | None = None) -> tuple[list[int], Callable[..., int]]:
+        """An os.open for the lock file's own open, never the exclusive create, that raises refusal, or opens as the
+        real one does and records each descriptor it gives."""
+        real_open, opened = os.open, []
+
+        def open_(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            if Path(path) == self.path and not flags & os.O_EXCL:
+                if refusal is not None:
+                    raise refusal
+                opened.append(real_open(path, flags, *args, **kwargs))
+                return opened[-1]
+            return real_open(path, flags, *args, **kwargs)
+
+        return opened, open_
+
+    def lock_calls(self) -> list[tuple[str, Callable[[], object]]]:
+        return [
+            ("take", lambda: file_lock.take(self.path)),
+            ("held_elsewhere", lambda: file_lock.held_elsewhere(self.path)),
+        ]
+
+    def test_an_open_that_refuses_a_regular_file_is_raised_as_it_came_not_as_its_kind(self) -> None:
+        # The stat after a failed open finds a regular file, so the open's own reason stands: the file is no FIFO or
+        # socket, and a refusal by its kind would send the user after the wrong cause.
+        self.path.write_bytes(b"")
+        for name, call in self.lock_calls():
+            with self.subTest(name):
+                refusal = PermissionError(errno.EACCES, "Permission denied", str(self.path))
+                _, open_ = self.opens(refusal)
+                with mock.patch.object(os, "open", open_), self.assertRaises(OSError) as raised:
+                    call()
+                self.assertIs(refusal, raised.exception)
+                self.assertEqual(b"", self.path.read_bytes())
+
+    def test_an_open_that_fails_where_the_stat_after_it_fails_too_is_raised_as_it_came(self) -> None:
+        # The stat that would judge the place's kind cannot, so nothing is known of it but the open's own reason.
+        self.path.write_bytes(b"")
+        for name, call in self.lock_calls():
+            with self.subTest(name):
+                self.assert_open_error_kept_where_the_stat_after_it_fails(call)
+
+    def assert_open_error_kept_where_the_stat_after_it_fails(self, call: Callable[[], object]) -> None:
+        refusal = PermissionError(errno.EACCES, "Permission denied", str(self.path))
+        _, open_ = self.opens(refusal)
+        real_stat, failed = Path.stat, []
+
+        def open_and_note(*args: Any, **kwargs: Any) -> int:
+            failed.append(True)
+            return open_(*args, **kwargs)
+
+        def stat_(path: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+            if failed and path == self.path:
+                raise OSError(errno.EIO, "Input/output error", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        with (
+            mock.patch.object(os, "open", open_and_note),
+            mock.patch.object(Path, "stat", stat_),
+            self.assertRaises(OSError) as raised,
+        ):
+            call()
+        self.assertIs(refusal, raised.exception)
+
+    def test_an_fstat_that_fails_is_raised_as_it_came_and_closes_what_the_open_found(self) -> None:
+        self.path.write_bytes(b"")
+        for name, call in self.lock_calls():
+            with self.subTest(name):
+                self.assert_fstat_error_raised_and_descriptor_closed(call)
+
+    def assert_fstat_error_raised_and_descriptor_closed(self, call: Callable[[], object]) -> None:
+        opened, open_ = self.opens()
+        refusal = OSError(errno.EIO, "Input/output error")
+        real_fstat, real_close, closed = os.fstat, os.close, []
+
+        def fstat_(descriptor: int) -> os.stat_result:
+            if descriptor in opened:
+                raise refusal
+            return real_fstat(descriptor)
+
+        def close_(descriptor: int) -> None:
+            closed.append(descriptor)
+            real_close(descriptor)
+
+        with (
+            mock.patch.object(os, "open", open_),
+            mock.patch.object(os, "fstat", fstat_),
+            mock.patch.object(os, "close", close_),
+            self.assertRaises(OSError) as raised,
+        ):
+            call()
+        for descriptor in set(opened) - set(closed):  # one the opener left open, which the assertion below names
+            with contextlib.suppress(OSError):
+                real_close(descriptor)
+        self.assertIs(refusal, raised.exception)
+        self.assertEqual(1, len(opened))
+        self.assertEqual(opened, closed)
+
     def require_links(self) -> None:
         """Skip where no symbolic link can be made, as Windows without a privilege or developer mode: the link cases
         run on every platform that makes one, Windows included, whose exclusive create follows a link, so the lock's
