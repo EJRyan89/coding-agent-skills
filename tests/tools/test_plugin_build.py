@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -29,8 +30,11 @@ from test_path_containment import resolving_as_python_312
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
+sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+import review_guard
 import skill_inventory
+from test_review_guard import make_run
 
 from deployer import platform_support
 from tools import plugin_agents, plugin_build
@@ -328,6 +332,65 @@ def test_the_reviewer_agents_stop_hook_ships_as_subagent_stop_that_never_blocks(
         assert "sys.argv.append('stop'); sys.excepthook = lambda kind, error, trace: os._exit(0);" in command["command"]
         pre = [hook["command"] for entry in hooks["PreToolUse"] for hook in entry["hooks"]]
         assert any("sys.argv.append('stops');" in line for line in pre), "the guard's claims are tracked"
+
+
+def test_the_built_reviewer_s_own_commands_claim_an_attempt_then_mark_its_end(tmp_path: Path) -> None:
+    # The plugin's PreToolUse and SubagentStop commands as plugin_agents writes them into the hooks file, each started
+    # in a hook shell as Claude Code starts a plugin's hook, with CLAUDE_PLUGIN_ROOT naming the built plugin, and given
+    # the events Claude Code gives the plugin's reviewer: the tracked claim marks its attempt's log `stops`, and the
+    # end the agent-type matcher selects marks it `ended`, which check reads to spend an attempt whose reviewer ended.
+    source = plugin_build.load_source(plugin_build.REPOSITORY_ROOT)
+    assembly = plugin_build.assemble(source, plugin_build.load_catalogue(plugin_build.REPOSITORY_ROOT))
+    plugin = next(plugin for plugin in assembly.plugins if "code-review-reviewer" in plugin.agents)
+    output = tmp_path / "Plugins With Spaces"
+    plugin_build.write(assembly, output, archive=False)
+    hooks = json.loads(plugin.files[skill_menu.PLUGIN_HOOKS])["hooks"]
+    [pre], [stop] = hooks["PreToolUse"], hooks["SubagentStop"]
+    reviewer = f"{plugin.name}:code-review-reviewer"
+    assert re.search(pre["matcher"], "Read")
+    assert re.search(stop["matcher"], reviewer), "the end of the plugin's reviewer runs the command"
+    assert not re.search(stop["matcher"], "code-review-reviewer"), "a deployed reviewer's end is not the plugin's"
+    # The temporary directory the hooks find, which holds the claims folder and, as prepare makes it, the run.
+    temporary = tmp_path / "Temporary With Spaces"
+    run = make_run(temporary / "code-review-run-abc", ["generic-review"])
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    python = shims / "python"
+    python.write_text(f"#!/bin/sh\nexec '{sys.executable}' \"$@\"\n", encoding="utf-8")
+    python.chmod(0o755)  # Bash runs a program off Windows only when it is executable
+    environment = {
+        **os.environ,
+        "PATH": str(shims),
+        "CLAUDE_PLUGIN_ROOT": str(output / plugin.name),
+        **dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(temporary)),
+    }
+    agent = {"agent_id": "a71dab35ebc1b97eb", "agent_type": reviewer}
+    claim = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Read",
+        "tool_input": {"file_path": str(run / "work" / "generic-review.prompt.md")},
+        "cwd": str(tmp_path),
+        **agent,
+    }
+    end = {"hook_event_name": "SubagentStop", "stop_hook_active": False, **agent}
+    shell = hook_shells()[0]
+    for entry, event, expected in (
+        (pre, claim, [{"stops": True}]),
+        (stop, end, [{"stops": True}, {"ended": True}]),
+    ):
+        [command] = entry["hooks"]
+        completed = subprocess.run(
+            [*shell, command["command"]],
+            input=json.dumps(event),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=environment,
+            check=False,
+        )
+        assert (completed.returncode, completed.stdout, completed.stderr) == (0, "", ""), event["hook_event_name"]
+        log = review_guard.read_log(run, "generic-review", 0).read_text(encoding="utf-8")
+        assert [json.loads(line) for line in log.splitlines()] == expected, event["hook_event_name"]
 
 
 @pytest.mark.parametrize(

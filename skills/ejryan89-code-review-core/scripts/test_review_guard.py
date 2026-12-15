@@ -3756,6 +3756,13 @@ class AttemptMarkTests(GuardFixture):
         self.assertEqual([self.STOPS, self.ENDED], self.entries())
         self.assertEqual([], self.entries("sql-review") if guard.claimed(self.run_directory, "sql-review", 0) else [])
 
+    def test_a_plugin_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
+        # The plugin's hooks file runs SubagentStop for every subagent, so the guard tells its reviewer apart by the
+        # namespaced type Claude Code gives a plugin's agent; that reviewer's end is marked as the deployed one's is.
+        self.tracked_claim()
+        self.assertEqual("", self.stopped(plugin="a-suite", agent_type="a-suite:code-review-reviewer"))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries())
+
     def test_a_stop_of_an_unclaimed_agent_or_another_agent_type_marks_nothing(self) -> None:
         self.tracked_claim()
         cases: list[tuple[str | None, str | None, dict[str, object]]] = [
