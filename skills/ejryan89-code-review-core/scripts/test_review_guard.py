@@ -3484,7 +3484,9 @@ class AttemptMarkTests(GuardFixture):
     `ended`, so check can tell an attempt that never started, one still running, and one that ended; and one attempt
     is one reviewer's, so a second claim of an attempt already logged is refused."""
 
-    STOPS: ClassVar[dict[str, bool]] = {"stops": True}
+    # The stops mark of a claim this suite's agent, or the other one, made through the tracked command.
+    STOPS: ClassVar[dict[str, object]] = {"stops": True, "agent": AGENT}
+    OTHER_STOPS: ClassVar[dict[str, object]] = {"stops": True, "agent": OTHER_AGENT}
     ENDED: ClassVar[dict[str, bool]] = {"ended": True}
 
     def tracked_claim(self, role: str = "csharp-review", agent: str = AGENT, run: Path | None = None) -> None:
@@ -3498,12 +3500,13 @@ class AttemptMarkTests(GuardFixture):
         self.assertIsNone(guard.decide(event, stops=True))
 
     def stopped(self, agent: str | None = AGENT, plugin: str | None = None, **fields: object) -> str:
-        """The SubagentStop hook run on this agent's end, returning what it printed; it must exit 0."""
+        """The SubagentStop hook run on this agent's end, returning what it printed; it must exit 0. The fixture's root
+        is the temporary directory, where prepare makes every run, as the hook process finds it."""
         event: dict[str, object] = {"hook_event_name": "SubagentStop", **fields}
         if agent is not None:
             event["agent_id"] = agent
         stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
+        with contextlib.redirect_stdout(stdout), mock.patch.object(tempfile, "tempdir", str(self.root)):
             self.assertEqual(0, guard.stop(json.dumps(event), plugin))
         return stdout.getvalue()
 
@@ -3573,7 +3576,7 @@ class AttemptMarkTests(GuardFixture):
         self.assert_no_claim("the interrupted claim is not made")
         self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "its reservation is removed")
         self.tracked_claim(agent=OTHER_AGENT)
-        self.assertEqual([self.STOPS], self.entries())
+        self.assertEqual([self.OTHER_STOPS], self.entries())
 
     def test_a_log_made_whose_copy_was_left_is_removed_when_the_claim_then_fails(self) -> None:
         # The log's create put it in place but could not remove the copy it was written through; the log stands, so a
@@ -3594,7 +3597,7 @@ class AttemptMarkTests(GuardFixture):
         self.assert_no_claim("the failed claim is not made")
         self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "the log it made is removed")
         self.tracked_claim(agent=OTHER_AGENT)
-        self.assertEqual([self.STOPS], self.entries())
+        self.assertEqual([self.OTHER_STOPS], self.entries())
 
     def marker(self) -> Path:
         """The marker the guard reserves attempt 0 at csharp-review with before it reserves the tracked log empty;
@@ -3623,7 +3626,8 @@ class AttemptMarkTests(GuardFixture):
         with self.no_hard_links_for_the_log():
             self.tracked_claim()
         self.assertEqual([self.STOPS], self.entries())
-        self.assertTrue(self.marker().is_file())
+        # The marker holds the mark too, so the agent it names is known while the log is reserved empty and filled.
+        self.assertEqual(self.STOPS, json.loads(self.marker().read_text(encoding="utf-8")))
         self.assertEqual(
             {"run": str(self.run_directory), "role": "csharp-review", "attempt": 0},
             json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
@@ -3700,7 +3704,7 @@ class AttemptMarkTests(GuardFixture):
                 self.assertFalse(self.marker().exists(), "nor is a marker left")
         with self.no_hard_links_for_the_log():
             self.tracked_claim(agent=OTHER_AGENT)
-        self.assertEqual([self.STOPS], self.entries())
+        self.assertEqual([self.OTHER_STOPS], self.entries())
 
     def test_an_unfinished_copy_of_the_fallback_s_log_keeps_its_marker_only_with_the_log(self) -> None:
         # Made, the log is in place and stays with its marker until a failed claim removes both; not made, there is no
@@ -3747,7 +3751,7 @@ class AttemptMarkTests(GuardFixture):
         self.assertFalse(self.marker().exists(), "and so is its marker")
         with self.no_hard_links_for_the_log():
             self.tracked_claim(agent=OTHER_AGENT)
-        self.assertEqual([self.STOPS], self.entries())
+        self.assertEqual([self.OTHER_STOPS], self.entries())
 
     def test_a_tracked_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
         self.tracked_claim()
@@ -3814,9 +3818,9 @@ class AttemptMarkTests(GuardFixture):
         # The retry's own reviewer claims and is marked on its own attempt alone.
         event = {"tool_name": "Read", "tool_input": {"file_path": retry_prompt}, "agent_id": OTHER_AGENT}
         self.assertIsNone(guard.decide({**event, "cwd": str(self.outside_cwd)}, stops=True))
-        self.assertEqual([self.STOPS], self.entries(attempt=1))
+        self.assertEqual([self.OTHER_STOPS], self.entries(attempt=1))
         self.assertEqual("", self.stopped(OTHER_AGENT))
-        self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=1))
+        self.assertEqual([self.OTHER_STOPS, self.ENDED], self.entries(attempt=1))
         self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=0))
 
     def test_a_synthesis_agent_s_stop_marks_only_its_own_attempt(self) -> None:
@@ -3835,7 +3839,7 @@ class AttemptMarkTests(GuardFixture):
         self.assertIsNone(guard.decide({**event, "cwd": str(self.outside_cwd)}, stops=True))
         before = (run / "run.json").read_bytes(), (self.claims / f"{OTHER_AGENT}.json").read_bytes()
         self.assertEqual("", self.stopped(OTHER_AGENT))
-        self.assertEqual([self.STOPS, self.ENDED], self.entries("synthesis", run=run))
+        self.assertEqual([self.OTHER_STOPS, self.ENDED], self.entries("synthesis", run=run))
         self.assertTrue(guard.claimed(run, "synthesis", 0), "recording reads the claim as before")
         self.assertFalse(guard.claimed(run, "synthesis", 1))
         self.assertEqual(before, ((run / "run.json").read_bytes(), (self.claims / f"{OTHER_AGENT}.json").read_bytes()))
@@ -3868,12 +3872,116 @@ class AttemptMarkTests(GuardFixture):
         # Another role's attempt is another reviewer's to claim.
         self.assertIsNone(self.decide("Read", agent=THIRD_AGENT, file_path=self.prompt("sql-review")))
 
+    # What a hook killed between reserving the attempt's tracked log and making its claim leaves, as at its timeout,
+    # where no cleanup runs: the reservation, naming the agent, and no claim. Where hard links work the log is made
+    # whole; where the run folder refuses them, the marker holds the mark, beside the log missing or reserved empty.
+    KILLED: ClassVar[tuple[str, ...]] = ("log", "marker, no log", "marker, empty log")
+
+    def leave_a_killed_reservation(self, case: str) -> None:
+        self.forget_claims()
+        self.marker().unlink(missing_ok=True)
+        if case == "log":
+            self.tracked_claim()
+            (self.claims / f"{AGENT}.json").unlink()
+            return
+        self.marker().parent.mkdir(parents=True, exist_ok=True)
+        self.marker().write_text(json.dumps({"stops": True, "agent": AGENT}) + "\n", encoding="utf-8")
+        if case == "marker, empty log":
+            self.log().touch()
+
+    def fallback(self, case: str) -> contextlib.AbstractContextManager[None]:
+        return contextlib.nullcontext() if case == "log" else self.no_hard_links_for_the_log()
+
+    def test_a_reservation_a_killed_hook_left_is_claimed_by_its_own_agent_s_next_read(self) -> None:
+        # The agent's next first read completes its own claim, rather than being refused its own attempt, which would
+        # hold the attempt running and its reviewer reading nothing until the reviewer limit.
+        for case in self.KILLED:
+            with self.subTest(case=case):
+                self.leave_a_killed_reservation(case)
+                with self.fallback(case):
+                    self.tracked_claim()
+                self.assertEqual(
+                    {"run": str(self.run_directory), "role": "csharp-review", "attempt": 0},
+                    json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
+                )
+                self.assertEqual([{"stops": True, "agent": AGENT}], self.entries())
+                self.assertIsNone(self.decide("Write", file_path=self.result()))
+
+    def test_a_reservation_a_killed_hook_left_is_refused_to_another_agent(self) -> None:
+        # The mark names the agent the hook ran for, which only the hook event gives; any other agent's first read is
+        # refused the attempt as another reviewer's, and the reservation is left as it was.
+        for case in self.KILLED:
+            with self.subTest(case=case):
+                self.leave_a_killed_reservation(case)
+                files = (self.log(), self.marker())
+                before = [path.read_bytes() if path.exists() else None for path in files]
+                with self.fallback(case):
+                    reason = guard.decide(self.claim_event(OTHER_AGENT), stops=True)
+                self.assert_denied(reason, "is being claimed, or another reviewer holds it")
+                self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "the other agent claims nothing")
+                self.assertEqual(before, [path.read_bytes() if path.exists() else None for path in files])
+
+    def test_a_reservation_a_killed_hook_left_is_ended_by_its_own_agent_s_stop(self) -> None:
+        # An agent that ends with no claim, its last hook killed before making it, has its reservation marked ended,
+        # so check retries the attempt at once rather than waiting out the reviewer limit; another agent's end, with
+        # no claim and no reservation of its own, marks nothing.
+        for case in self.KILLED:
+            with self.subTest(case=case):
+                self.leave_a_killed_reservation(case)
+                files = (self.log(), self.marker())
+                before = [path.read_bytes() if path.exists() else None for path in files]
+                self.assertEqual("", self.stopped(OTHER_AGENT, agent_type="code-review-reviewer"))
+                self.assertEqual(before, [path.read_bytes() if path.exists() else None for path in files])
+                self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
+                self.assertEqual([{"stops": True, "agent": AGENT}, self.ENDED], self.entries())
+                self.assertFalse((self.claims / f"{AGENT}.json").exists(), "the end makes no claim")
+
+    def test_an_empty_log_beside_a_marker_naming_the_agent_is_another_s_while_another_claim_names_the_attempt(
+        self,
+    ) -> None:
+        # An agent loaded before the tracked command claims by creating the log empty, as the fallback reserves it, so
+        # while another agent's claim names the attempt, the empty log is that claim's: the agent the marker names is
+        # refused the attempt, and its end marks nothing.
+        self.leave_a_killed_reservation("marker, empty log")
+        self.claims.mkdir(exist_ok=True)
+        other = {"run": str(self.run_directory), "role": "csharp-review", "attempt": 0}
+        (self.claims / f"{OTHER_AGENT}.json").write_text(json.dumps(other), encoding="utf-8")
+        with self.no_hard_links_for_the_log():
+            reason = guard.decide(self.claim_event(), stops=True)
+        self.assert_denied(reason, "is being claimed, or another reviewer holds it")
+        self.assertFalse((self.claims / f"{AGENT}.json").exists())
+        self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
+        self.assertEqual(b"", self.log().read_bytes(), "the other claim's log is left empty")
+
+    def test_a_parallel_first_read_that_completes_the_claim_keeps_the_log_the_other_reserved(self) -> None:
+        # Two first reads of one agent: one reserves the log, the other finds the reservation its own and makes the
+        # claim first. The first then finds the claim in place, of its own attempt, and keeps the log the claim needs.
+        create = atomic_file.create_bytes
+        raced: list[str | None] = []
+        racing: list[Path] = []
+
+        def racing_create(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims and not racing:
+                racing.append(path)
+                raced.append(guard.decide(self.claim_event(), stops=True))
+            create(path, data, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_bytes", racing_create):
+            reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual([None], raced, "the parallel read completes the claim")
+        self.assertIsNone(reason, "the first read is judged against the claim in place")
+        self.assertTrue((self.claims / f"{AGENT}.json").exists())
+        self.assertEqual([{"stops": True, "agent": AGENT}], self.entries(), "the log the claim needs is kept")
+
     def test_the_log_shapes_take_the_stops_and_ended_marks_and_refuse_any_other_form_of_them(self) -> None:
         log = guard.read_log(self.run_directory, "sql-review", 0)
-        log.write_text('{"stops": true}\n"app/Service.cs"\n{"ended": true}\n{"ended": true}\n', encoding="utf-8")
+        log.write_text(
+            f'{{"stops": true, "agent": "{AGENT}"}}\n"app/Service.cs"\n{{"ended": true}}\n{{"ended": true}}\n',
+            encoding="utf-8",
+        )
         state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(
-            [{"stops": True}, "app/Service.cs", {"ended": True}, {"ended": True}],
+            [self.STOPS, "app/Service.cs", {"ended": True}, {"ended": True}],
             [entry for _, entry in review_dispatch._log_entries(log)],
         )
         self.assertEqual(
@@ -3881,16 +3989,19 @@ class AttemptMarkTests(GuardFixture):
             review_dispatch.count_reads(self.run_directory, state)["sql-review"],
         )
         for shape in (
-            '{"stops": false}',
-            '{"stops": 1}',
-            '{"stops": true, "x": 1}',
+            '{"stops": false, "agent": "a71dab35ebc1b97eb"}',
+            '{"stops": 1, "agent": "a71dab35ebc1b97eb"}',
+            '{"stops": true, "agent": "a71dab35ebc1b97eb", "x": 1}',
+            '{"stops": true}',  # a mark that names no agent
+            '{"stops": true, "agent": 3}',
+            '{"stops": true, "agent": "not an id!"}',
             '{"ended": false}',
             '{"ended": 1}',
             '{"ended": true, "x": 1}',
             '{"stops": true, "ended": true}',
         ):
             with self.subTest(shape):
-                log.write_text(f'{{"stops": true}}\n"app/Service.cs"\n{shape}\n', encoding="utf-8")
+                log.write_text(f'{{"stops": true, "agent": "{AGENT}"}}\n"app/Service.cs"\n{shape}\n', encoding="utf-8")
                 with self.assertRaises(review_run.PipelineError) as raised:
                     list(review_dispatch._log_entries(log))
                 self.assertEqual(

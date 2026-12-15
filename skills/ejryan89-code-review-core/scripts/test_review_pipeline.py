@@ -220,13 +220,19 @@ def claim(role: Mapping[str, Any]) -> None:
                 handle.write(json.dumps(guard.diff_entry(1, total, total)) + "\n")
 
 
+# The stops mark a claim made through the agent's tracked command opens its attempt's log with, naming the agent in the
+# form Claude Code gives an agent ID.
+STOPS = {"stops": True, "agent": "a71dab35ebc1b97eb"}
+
+
 def ended_without_result(role: Mapping[str, Any]) -> None:
-    """The guard's claim of the role's current attempt made through the agent's tracked command, `{"stops": true}`
-    first, and the SubagentStop hook's mark of its reviewer's end, `{"ended": true}`, with no result written."""
+    """The guard's claim of the role's current attempt made through the agent's tracked command, its stops mark naming
+    the agent first, and the SubagentStop hook's mark of its reviewer's end, `{"ended": true}`, with no result
+    written."""
     run = role_run(role)
     log = guard.read_log(run, role["id"], review_run.load_run(run)["attempts"][role["id"]])
     log.parent.mkdir(exist_ok=True)
-    log.write_text(json.dumps({"stops": True}) + "\n" + json.dumps({"ended": True}) + "\n", encoding="utf-8")
+    log.write_text(json.dumps(STOPS) + "\n" + json.dumps({"ended": True}) + "\n", encoding="utf-8")
 
 
 def whole_read_total(diff: Path) -> int:
@@ -2194,14 +2200,14 @@ class PendingAttemptTests(PipelineFixture):
         return guard.read_log(run, role["id"], review_run.load_run(run)["attempts"][role["id"]])
 
     def tracked(self, role: Mapping[str, Any], last: int | None = None) -> None:
-        """The guard's claim of the role's current attempt made through the tracked command, `{"stops": true}` first,
-        and its reviewer's read of its DIFF_FILE from line 1 to `last`, by default the whole of it."""
+        """The guard's claim of the role's current attempt made through the tracked command, its stops mark first, and
+        its reviewer's read of its DIFF_FILE from line 1 to `last`, by default the whole of it."""
         run = role_run(role)
         diff = next(entry["diff_file"] for entry in review_run.load_run(run)["roles"] if entry["id"] == role["id"])
         total = whole_read_total(Path(diff))
         log = self.log(role)
         log.parent.mkdir(exist_ok=True)
-        lines = [json.dumps({"stops": True}), json.dumps({"diff": [1, total if last is None else last, total]})]
+        lines = [json.dumps(STOPS), json.dumps({"diff": [1, total if last is None else last, total]})]
         log.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
 
     def marker(self, role: Mapping[str, Any]) -> Path:

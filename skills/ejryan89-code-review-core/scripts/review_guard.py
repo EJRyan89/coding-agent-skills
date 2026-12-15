@@ -75,13 +75,20 @@ another attempt's claim. The claim reserves the log by creating it exclusively b
 removes that reservation only when the claim is then not made, so one attempt is one reviewer's: a first read of the
 prompt of an attempt whose log is already there is denied, and that reviewer reads nothing toward another's result.
 
-The agent's PreToolUse command passes `stops`, and a claim made through it writes `{"stops": true}` as its log's
-first entry: that agent also carries the Stop hook, run as `review_guard.py stop`, which Claude Code fires as
-SubagentStop when the reviewer ends and which appends `{"ended": true}` to the log of the attempt its claim names. So
-`check` and `wait-reviewers` tell an attempt no reviewer started, which has no log, from one still running and one
-whose reviewer ended. A claim made through an agent loaded before the Stop hook existed, whose command passes no
-argument, writes no mark, and its attempt is judged as every earlier release judged it. The Stop hook never decides
-anything: it prints nothing and exits 0 whatever happens, as the PostToolUse hook does.
+The agent's PreToolUse command passes `stops`, and a claim made through it writes `{"stops": true, "agent": <id>}`,
+naming the agent the hook event gave, as its log's first entry: that agent also carries the Stop hook, run as
+`review_guard.py stop`, which Claude Code fires as SubagentStop when the reviewer ends and which appends `{"ended":
+true}` to the log of the attempt its claim names. So `check` and `wait-reviewers` tell an attempt no reviewer started,
+which has no log, from one still running and one whose reviewer ended. A claim made through an agent loaded before the
+Stop hook existed, whose command passes no argument, writes no mark, and its attempt is judged as every earlier release
+judged it. The Stop hook never decides anything: it prints nothing and exits 0 whatever happens, as the PostToolUse hook
+does.
+
+A hook killed between reserving the log and making the claim, as Claude Code kills one at its timeout, runs no cleanup,
+and leaves the reservation with no claim. The mark names its agent, so that agent's next first read of the prompt
+completes its own claim, and its Stop, finding no claim, marks ended the reservation that names it in any run under the
+temporary directory; every other agent is refused the attempt as another reviewer's. Only the guard writes a log or
+marker, and the agent ID only the hook event gives, so no reviewer can take another's reservation.
 
 The PostToolUse hook, run as `review_guard.py post`, counts what a reviewer read of its own diff, the role's
 DIFF_FILE, which its `run.json` entry names as `diff_file`: after each Read of that file, it appends a diff entry,
@@ -143,6 +150,7 @@ import hook_decision
 import json_reader
 import json_writer
 import private_folder
+import whole_number
 from console import run_main
 from executable_locator import PYTHON
 from flat_text import reason_line
@@ -168,12 +176,12 @@ STOPS_ARGUMENT = "stops"
 # The argument that runs the SubagentStop hook, which marks the end of the reviewer that claimed an attempt, in place of
 # the PreToolUse guard: the agent's Stop command passes it, so that hook never reaches `decide`, a claim, or a prune.
 STOP_ARGUMENT = "stop"
-# The read log's first entry when a claim was made through the command that passes STOPS_ARGUMENT, and its entry for
-# the end of the reviewer that claimed the attempt.
-STOPS_ENTRY = {"stops": True}
-# The stops mark as a tracked claim's log opens with it, one JSON line.
-STOPS_LINE = (json_writer.dumps(STOPS_ENTRY) + "\n").encode("utf-8")
+# The read log's entry for the end of the reviewer that claimed the attempt, and that entry as one JSON line. The log's
+# first entry when the claim was made through the command that passes STOPS_ARGUMENT is `stops_line`'s.
 ENDED_ENTRY = {"ended": True}
+ENDED_LINE = json_writer.dumps(ENDED_ENTRY) + "\n"
+# The most of a log's or marker's first line read to find the agent its stops mark names, which is far shorter.
+MARK_LIMIT = 1024
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REFERENCES = SCRIPT_DIRECTORY.parent / "references"
 PIPELINE = SCRIPT_DIRECTORY / "review_pipeline.py"
@@ -318,6 +326,12 @@ PRESENCE_ALLOWED = {
     "_prune": "a claim, a copy, or a run.json it cannot open, stat, or read is kept, never pruned as one whose run is "
     "gone or removed unjudged",
     "_is_old_copy": "a copy it cannot stat is kept, never opened or removed unjudged",
+    "_release": "a claim it cannot read is no claim of this read's attempt it can rely on, so the reservation of a "
+    "claim this read did not make is removed, as a failed claim's always was",
+    "_end_reservations": "a run, log, or marker it cannot list or read is left unmarked, and its attempt held running "
+    "until it is overdue, never ended unjudged",
+    "stop": "the SubagentStop hook decides nothing and exits 0 whatever happens; a claim it cannot stat marks nothing, "
+    "and its attempt is held running until it is overdue, never ended unjudged",
 }
 
 
@@ -391,7 +405,11 @@ def reservation_marker(log: Path) -> Path:
     empty or missing log beside it as a tracked claim being made, held as running, never as an untracked claim. No
     other writer makes one, so an empty log with none beside it stays an untracked claim's, as an agent loaded before
     the tracked command leaves it. It is removed only with a claim that was then not made, as its log is."""
-    return log.with_name(f"{log.name}.reserving")
+    return log.with_name(f"{log.name}{RESERVING_SUFFIX}")
+
+
+# The suffix of a `reservation_marker`'s name, after its log's.
+RESERVING_SUFFIX = ".reserving"
 
 
 def _held(log: Path) -> bool:
@@ -405,11 +423,12 @@ class AttemptHeld(Exception):
     the attempt, or is being made of it."""
 
 
-def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tuple[Path, ...]:
+def _start_log(run: Path, role: str, attempt: int, *, stops: str | None = None) -> tuple[Path, ...]:
     """Create the read log of the attempt at the role a claim is being made at, exclusively, so a reviewer the guard
     held is told from one no guard held, which has none, and one attempt is one claim's: a log or its marker already
-    there, a file, raises AttemptHeld. With `stops`, the log holds STOPS_ENTRY, as `_start_tracked_log` makes it, and
-    a log it cannot make denies the claim; without it, the log is created empty.
+    there, a file, raises AttemptHeld. With `stops`, the agent the claim is made for, the log holds that agent's
+    `stops_line`, as `_start_tracked_log` makes it, and a log it cannot make denies the claim; without it, the log is
+    created empty.
 
     Returns the files it created, for `_drop_log` to remove should the claim then not be made. Without `stops` it
     returns none for a role ID no log is named for, a log it could not create, or something other than a file in its
@@ -420,8 +439,8 @@ def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tu
             raise Denied(UNLOGGED.format(reason=f"no read log is named for the role ID {role!r}"))
         return ()
     log = read_log(run, role, attempt)
-    if stops:
-        return _start_tracked_log(log)
+    if stops is not None:
+        return _start_tracked_log(log, stops)
     try:
         with contextlib.suppress(FileExistsError):  # a `work` that is not a folder fails the create below
             log.parent.mkdir()
@@ -437,13 +456,14 @@ def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tu
     return (log,)
 
 
-def _start_tracked_log(log: Path) -> tuple[Path, ...]:
+def _start_tracked_log(log: Path, agent: str) -> tuple[Path, ...]:
     """The files `_make_tracked_log` created for a tracked claim's read log. A log or marker already there raises
     AttemptHeld; a log it could not make, or something other than a file in its place, denies the claim naming why,
     since a tracked claim with no log would leave its attempt reading as not started, which check hands out again to a
     second reviewer that would claim it too."""
+    line = stops_line(agent)
     try:
-        return _make_tracked_log(log)
+        return _make_tracked_log(log, line)
     except FileExistsError:
         if _held(log):
             raise AttemptHeld from None
@@ -456,15 +476,15 @@ def _start_tracked_log(log: Path) -> tuple[Path, ...]:
         raise Denied(UNLOGGED.format(reason=exc)) from exc
 
 
-def _make_tracked_log(log: Path) -> tuple[Path, ...]:
-    """Create a tracked claim's read log holding STOPS_ENTRY, whole or not at all through `atomic_file.create_bytes`,
-    so no reader sees it without its mark. Where the run folder's file system refuses the hard link that takes, the
-    attempt is reserved instead by its `reservation_marker`, created exclusively, and the log is then reserved empty
-    and filled; check reads the marker beside a missing or empty log as this claim being made. Returns the files it
-    created; a failure once the marker is made removes the marker, unless the log is in place, and is raised as it
-    was."""
+def _make_tracked_log(log: Path, line: bytes) -> tuple[Path, ...]:
+    """Create a tracked claim's read log holding its stops mark, `line`, whole or not at all through
+    `atomic_file.create_bytes`, so no reader sees it without its mark. Where the run folder's file system refuses the
+    hard link that takes, the attempt is reserved instead by its `reservation_marker`, created exclusively and holding
+    the mark too, so the agent it names is known while the log is then reserved empty and filled; check reads the
+    marker beside a missing or empty log as this claim being made. Returns the files it created; a failure once the
+    marker is made removes the marker, unless the log is in place, and is raised as it was."""
     try:
-        atomic_file.create_bytes(log, STOPS_LINE)
+        atomic_file.create_bytes(log, line)
     except (FileExistsError, atomic_file.UnfinishedCopyError):
         raise
     except OSError as exc:
@@ -473,9 +493,13 @@ def _make_tracked_log(log: Path) -> tuple[Path, ...]:
     else:
         return (log,)
     marker = reservation_marker(log)
-    os.close(atomic_file.create_exclusive(marker, os.O_WRONLY))
+    descriptor = atomic_file.create_exclusive(marker, os.O_WRONLY)
     try:
-        atomic_file.create_bytes(log, STOPS_LINE, allow_empty_reservation=True)
+        try:
+            _write_whole(descriptor, line)
+        finally:
+            os.close(descriptor)
+        atomic_file.create_bytes(log, line, allow_empty_reservation=True)
     except atomic_file.UnfinishedCopyError as exc:
         if exc.made:
             return (marker, log)
@@ -495,9 +519,95 @@ def _drop_log(made: tuple[Path, ...]) -> None:
             path.unlink()
 
 
+def _write_whole(descriptor: int, data: bytes) -> None:
+    """Write all of `data` to the open `descriptor`, however much each write takes."""
+    while data:
+        data = data[os.write(descriptor, data) :]
+
+
+def stops_line(agent: str) -> bytes:
+    """The stops mark a tracked claim's log opens with, one JSON line naming the agent the claim is made for."""
+    return (json_writer.dumps({"stops": True, "agent": agent}) + "\n").encode("utf-8")
+
+
 def is_stops_entry(entry: object) -> bool:
-    """Whether a log entry is STOPS_ENTRY: the one key `stops`, true."""
-    return isinstance(entry, dict) and set(entry) == {"stops"} and entry["stops"] is True
+    """Whether a log entry is a stops mark, as `stops_line` writes it: the keys `stops`, true, and `agent`, an agent
+    ID."""
+    return (
+        isinstance(entry, dict)
+        and set(entry) == {"stops", "agent"}
+        and entry["stops"] is True
+        and isinstance(entry["agent"], str)
+        and AGENT_ID.fullmatch(entry["agent"]) is not None
+    )
+
+
+def _reserving_agent(log: Path) -> str | None:
+    """The agent the tracked reservation of the attempt `log` is the read log of names: in the stops mark the log
+    opens with, or, while the log is missing or empty, in the one its `reservation_marker` holds. None for an untracked
+    log, a reservation that names no agent, or a first line that is not a mark; a file that cannot be opened for
+    another reason than its absence raises its OSError, so a reservation it cannot read is never taken for its own."""
+    for path in (log, reservation_marker(log)):
+        try:
+            with path.open("rb") as stream:
+                first = stream.readline(MARK_LIMIT)
+        except FileNotFoundError:
+            continue
+        if not first:
+            continue
+        try:
+            entry = json_reader.loads(first.decode("utf-8"))
+        except ValueError:
+            return None
+        return entry["agent"] if is_stops_entry(entry) else None
+    return None
+
+
+def _empty_or_missing(log: Path) -> bool:
+    """Whether nothing, or an empty file, is at `log`, as the fallback leaves a log it reserved but never filled."""
+    try:
+        return log.lstat().st_size == 0 and file_presence.is_present(log, other_is_absent=True)
+    except FileNotFoundError:
+        return True
+
+
+def _another_claims(agent: str, run: Path, role: str, attempt: int) -> bool:
+    """Whether a claim other than `agent`'s names this attempt, or a claim cannot be read: an empty log beside a marker
+    is then that claim's, as an agent loaded before the tracked command makes one, never this agent's unfilled
+    reservation."""
+    wanted = {"run": str(run), "role": role, "attempt": attempt}
+    for path in file_presence.matching(claims_folder(), "*.json"):
+        if path.stem == agent:
+            continue
+        try:
+            claim = json_reader.read_file(path)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            return True
+        if not isinstance(claim, dict) or {key: claim.get(key) for key in wanted} == wanted:
+            return True
+    return False
+
+
+def _own_reservation(agent: str, run: Path, role: str, attempt: int) -> bool:
+    """Whether the reservation of this attempt is `agent`'s own: its mark names the agent, and a log the fallback left
+    empty beside its marker is no other claim's."""
+    log = read_log(run, role, attempt)
+    if _reserving_agent(log) != agent:
+        return False
+    empty = _empty_or_missing(log) and file_presence.is_present(log, other_is_absent=True)
+    return not (empty and _another_claims(agent, run, role, attempt))
+
+
+def _fill_reservation(log: Path, mark: bytes, *, ended: bool = False) -> None:
+    """Give a reservation the fallback left with its log missing or empty the log its marker names, the agent's
+    stops mark, `mark`, followed by ENDED_LINE when `ended`, replacing it whole; a log already filled is left, and
+    when `ended`, ENDED_LINE is appended to it."""
+    if _empty_or_missing(log):
+        atomic_file.replace_bytes(log, mark + (ENDED_LINE.encode("utf-8") if ended else b""))
+    elif ended:
+        append_to_log(log, ENDED_LINE)
 
 
 def is_ended_entry(entry: object) -> bool:
@@ -917,22 +1027,26 @@ def _claim(agent: str, path: Path, *, stops: bool = False) -> None:
     claims nothing, and the first's reads and result stand. The log is reserved before the claim is made, so of two
     agents racing for one attempt only the one whose exclusive create made the log, or, where the run folder has no
     hard links, its `reservation_marker`, claims it; a pre-check of the log would let both through. When two first
-    calls of one agent race, the one that finds the log reserved is judged against the agent's claim once that is in
-    place, as a later read, and denied while it is not, which the agent's next read mends.
+    calls of one agent race, the one that finds the log reserved finds its mark naming that agent and completes the
+    claim, and whichever then finds the claim in place is judged against it, as a later read. The same holds for a
+    reservation a hook killed between the log and the claim left, as Claude Code kills one at its timeout, which runs
+    no cleanup: that agent's next first read completes its claim, filling a log the fallback left missing or empty from
+    the mark its marker holds. A reservation whose mark names another agent, or none, is another reviewer's.
 
-    With `stops`, as the agent's tracked command passes it, the log's first entry is STOPS_ENTRY, telling check that
-    this reviewer's end will be marked, so check may wait for it.
+    With `stops`, as the agent's tracked command passes it, the log's first entry is its `stops_line`, telling check
+    that this reviewer's end will be marked, so check may wait for it.
 
     A create that fails before its claim is in place leaves none and denies the call, naming the error, and removes the
-    log it reserved, so the next first read claims anew; where the file system refuses the hard link the claim is put
-    in place by, the denial names the remedy too. One that finds the agent's claim already in place removes its
-    reservation too, and judges the read against that claim. One that put its claim in place but could not remove the
-    copy it wrote it through (`UnfinishedCopyError` with `made` set), as where a file system refuses that removal while
-    another reader, another guard's prune or this agent's parallel first read, holds the claim open past the create's
-    retries, holds as a claim made whole does: it keeps the role's read log and allows the call, and the copy, which no
-    reader takes for a claim, is left for the prune of leftover copies. One whose removal an interrupt ended rather than
-    an OSError still denies the call, keeping the log, since the claim holds and the reviewer's next read is judged
-    against it."""
+    log it reserved, so the next first read claims anew; where the file system refuses the hard link the claim is put in
+    place by, the denial names the remedy too. One that finds the agent's claim already in place removes its reservation
+    too, and judges the read against that claim. A reservation is kept, though, while this agent's claim of the same
+    attempt is in place, as its parallel first read makes it, since that claim needs the log. One that put its claim in
+    place but could not remove the copy it wrote it through (`UnfinishedCopyError` with `made` set), as where a file
+    system refuses that removal while another reader, another guard's prune or this agent's parallel first read, holds
+    the claim open past the create's retries, holds as a claim made whole does: it keeps the role's read log and allows
+    the call, and the copy, which no reader takes for a claim, is left for the prune of leftover copies. One whose
+    removal an interrupt ended rather than an OSError still denies the call, keeping the log, since the claim holds and
+    the reviewer's next read is judged against it."""
     run = run_root(path)
     role = None if run is None else next((r for r in _roles(run) if _same(path, Path(r["prompt_file"]))), None)
     if run is None or role is None:
@@ -944,29 +1058,46 @@ def _claim(agent: str, path: Path, *, stops: bool = False) -> None:
     _prune_claims(claims)
     target = claims / f"{agent}.json"
     try:
-        made = _start_log(run, role["id"], role["attempt"], stops=stops)
+        made = _start_log(run, role["id"], role["attempt"], stops=agent if stops else None)
     except AttemptHeld:
-        _judge_as_claimed(agent, path, Denied(ANOTHER_REVIEWER.format(role=role["id"])))
-        return
+        if not _own_reservation(agent, run, role["id"], role["attempt"]):
+            _judge_as_claimed(agent, path, Denied(ANOTHER_REVIEWER.format(role=role["id"])))
+            return
+        mark = stops_line(agent)
+        try:
+            _fill_reservation(read_log(run, role["id"], role["attempt"]), mark)
+        except OSError as exc:
+            raise Denied(UNLOGGED.format(reason=exc)) from exc
+        made = ()
+    content = claim.encode("utf-8")
     try:
-        atomic_file.create_bytes(target, claim.encode("utf-8"), mode=0o600)
+        atomic_file.create_bytes(target, content, mode=0o600)
     except FileExistsError:
-        _drop_log(made)
+        _release(made, target, content)
         _judge_as_claimed(agent, path, Denied(UNREADABLE_CLAIM))
     except atomic_file.UnfinishedCopyError as exc:
         if not exc.made:
-            _drop_log(made)
+            _release(made, target, content)
             raise Denied(_unmade(target, exc)) from exc
         if not isinstance(exc.failure, OSError):
             raise Denied(
                 f"this reviewer's claim is made, but the copy it was written through is left; {FIRST}"
             ) from exc
     except OSError as exc:
-        _drop_log(made)
+        _release(made, target, content)
         raise Denied(_unmade(target, exc)) from exc
     except BaseException:
-        _drop_log(made)
+        _release(made, target, content)
         raise
+
+
+def _release(made: tuple[Path, ...], target: Path, content: bytes) -> None:
+    """Remove the reservation `made` for a claim this read did not make, unless the claim at `target` is the very one
+    it would have made, `content`, as this agent's parallel first read makes it, which needs the log."""
+    with contextlib.suppress(OSError):
+        if target.read_bytes() == content:
+            return
+    _drop_log(made)
 
 
 def _judge_as_claimed(agent: str, path: Path, unclaimed: Denied) -> None:
@@ -1420,9 +1551,10 @@ def stop(stream: str, plugin: str | None = PLUGIN) -> int:
     """Mark the end of the reviewer the SubagentStop event on `stream` reports: append ENDED_ENTRY to the read log of
     the attempt its claim names, so check and wait-reviewers know that reviewer will write nothing more. It never
     decides anything: it prints nothing and returns 0 whatever happens, since a SubagentStop hook that prints a
-    decision could keep the subagent running, and an event it cannot read, an agent that never claimed, another agent
-    type under the plugin's hook, a claim it cannot read, or a log it cannot write marks nothing, which leaves the
-    attempt running until it is overdue.
+    decision could keep the subagent running, and an event it cannot read, another agent type under the plugin's hook,
+    a claim it cannot read, or a log it cannot write marks nothing, which leaves the attempt running until it is
+    overdue. An agent with no claim marks ended each reservation that names it, as `_end_reservations` finds them, which
+    a hook killed between reserving an attempt and making its claim left; an agent that never claimed has none.
 
     The claim is read as it stands, not through `_load_claim`, which refuses one whose attempt the run has moved past:
     the reviewer check set aside marks the end of the attempt it claimed, never its retry's, whose log is the retry's
@@ -1434,13 +1566,40 @@ def stop(stream: str, plugin: str | None = PLUGIN) -> int:
         agent = event.get("agent_id")
         if not isinstance(agent, str) or not AGENT_ID.fullmatch(agent):
             return 0
-        claim = READ.json_object(json_reader.read_file(claims_folder() / f"{agent}.json"), "claim")
+        claimed = claims_folder() / f"{agent}.json"
+        if not file_presence.is_present(claimed, other_is_absent=True):
+            _end_reservations(agent)
+            return 0
+        claim = READ.json_object(json_reader.read_file(claimed), "claim")
         run = READ.string(claim.get("run"), "claim.run")
         role = READ.string(claim.get("role"), "claim.role")
         attempt = READ.integer(claim.get("attempt"), "claim.attempt", minimum=0)
         if ROLE_ID.fullmatch(role):
-            append_to_log(read_log(Path(run), role, attempt), json_writer.dumps(ENDED_ENTRY) + "\n")
+            append_to_log(read_log(Path(run), role, attempt), ENDED_LINE)
     return 0
+
+
+def _end_reservations(agent: str) -> None:
+    """Mark ended each reservation that names `agent`, an agent with no claim: an agent with no claim names no run, so
+    every run under the temporary directory is looked in, where prepare makes them. A reservation the fallback left with
+    its log missing or empty is given the log its marker names, ended. One that cannot be read or written, as in a run
+    that cannot be listed, is left, and its attempt is held running until it is overdue."""
+    mark = stops_line(agent)
+    for run in file_presence.matching(Path(tempfile.gettempdir()), f"{RUN_PREFIX}*"):
+        with contextlib.suppress(OSError, ValueError, Denied):
+            work = run / "work"
+            names = {path.name for path in file_presence.matching(work, "reads-*.log")}
+            names |= {
+                path.name.removesuffix(RESERVING_SUFFIX)
+                for path in file_presence.matching(work, f"reads-*.log{RESERVING_SUFFIX}")
+            }
+            for name in sorted(names):
+                log = work / name
+                role, _, digits = name.removeprefix("reads-").removesuffix(".log").rpartition(".")
+                attempt = whole_number.parse(digits)
+                if ROLE_ID.fullmatch(role) and attempt is not None and _own_reservation(agent, run, role, attempt):
+                    with contextlib.suppress(OSError):
+                        _fill_reservation(log, mark, ended=True)
 
 
 def stop_hook() -> int:
