@@ -297,7 +297,13 @@ class FilesystemOperationTests(unittest.TestCase):
             fsops.move(source, destination)
         finally:
             RECORDING.clear()
-        self.assertIn(("os.rename", (source, destination, -1, -1)), RECORDED)
+        # The event is raised by fsops where the no-replace rename runs and by os.rename where Windows' own rename does,
+        # which passes the paths on as strings, so each is compared as the path it names.
+        recorded = [
+            (event, tuple(os.fspath(value) if isinstance(value, (str, os.PathLike)) else value for value in arguments))
+            for event, arguments in RECORDED
+        ]
+        self.assertIn(("os.rename", (os.fspath(source), os.fspath(destination), -1, -1)), recorded)
 
     def test_a_path_holding_a_nul_is_refused_before_any_rename(self) -> None:
         (self.root / "new.txt").write_text("new\n", encoding="utf-8")
