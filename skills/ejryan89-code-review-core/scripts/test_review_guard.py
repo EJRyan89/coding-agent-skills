@@ -968,8 +968,9 @@ class ReadLogTests(GuardFixture):
                 with self.assertRaises(review_run.PipelineError) as raised:
                     self.counts()
                 self.assertEqual(
-                    f"{log} line 3 is JSON but not a snapshot path, a search, a read of the role's diff, or a line of "
-                    "it no Read returned whole, the only entries the reviewer guard writes, so its reads cannot be "
+                    f"{log} line 3 is JSON but not a snapshot path, a search, a read of the role's diff, a line of it "
+                    "no Read returned whole, the stops mark of a claim made through the tracked command, or the ended "
+                    "mark of its reviewer's end, the only entries the reviewer guard writes, so its reads cannot be "
                     "counted",
                     str(raised.exception),
                 )
@@ -3443,6 +3444,181 @@ class EvidenceAbsentTests(GuardFixture):
         self.assert_denied(self.decide("Read", file_path=self.prompt()), "is not a reviewer prompt")
         self.assert_no_claim("a denied read claims nothing")
         self.assert_denied(self.decide("Write", file_path=self.result()), "read the prompt file your task names first")
+
+
+class AttemptMarkTests(GuardFixture):
+    """#4069: a claim made through the agent's tracked command marks its attempt `stops`, the reviewer's end marks it
+    `ended`, so check can tell an attempt that never started, one still running, and one that ended; and one attempt
+    is one reviewer's, so a second claim of an attempt already logged is refused."""
+
+    STOPS = {"stops": True}
+    ENDED = {"ended": True}
+
+    def tracked_claim(self, role: str = "csharp-review", agent: str = AGENT, run: Path | None = None) -> None:
+        """The reviewer's first Read of its prompt, judged by the PreToolUse command that passes `stops`."""
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": self.prompt(role, run)},
+            "cwd": str(self.outside_cwd),
+            "agent_id": agent,
+        }
+        self.assertIsNone(guard.decide(event, stops=True))
+
+    def stopped(self, agent: str | None = AGENT, plugin: str | None = None, **fields: object) -> str:
+        """The SubagentStop hook run on this agent's end, returning what it printed; it must exit 0."""
+        event: dict[str, object] = {"hook_event_name": "SubagentStop", **fields}
+        if agent is not None:
+            event["agent_id"] = agent
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(0, guard.stop(json.dumps(event), plugin))
+        return stdout.getvalue()
+
+    def entries(self, role: str = "csharp-review", attempt: int = 0, run: Path | None = None) -> list[object]:
+        log = guard.read_log(run or self.run_directory, role, attempt)
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    def test_a_tracked_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:  # G1
+        self.tracked_claim()
+        self.assertEqual([self.STOPS], self.entries())
+        self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries())
+        self.assertEqual([], self.entries("sql-review") if guard.claimed(self.run_directory, "sql-review", 0) else [])
+
+    def test_a_stop_of_an_unclaimed_agent_or_another_agent_type_marks_nothing(self) -> None:  # G2
+        self.tracked_claim()
+        cases: list[tuple[str | None, str | None, dict[str, object]]] = [
+            (OTHER_AGENT, None, {"agent_type": "code-review-reviewer"}),  # an agent that never claimed
+            (AGENT, "a-suite", {"agent_type": "Explore"}),  # another agent type, under the plugin's hook
+            (None, None, {}),  # no agent ID: the main session
+        ]
+        for agent, plugin, fields in cases:
+            with self.subTest(agent=agent, plugin=plugin, fields=fields):
+                self.assertEqual("", self.stopped(agent, plugin, **fields))
+                self.assertEqual([self.STOPS], self.entries(), "nothing is marked")
+
+    def test_the_stop_hook_exits_0_and_prints_nothing_whatever_it_reads(self) -> None:  # G3
+        self.tracked_claim()
+        for stream in ("", "{", "[]", '{"agent_id": 3}', json.dumps({"agent_id": "not an id!"})):
+            with self.subTest(stream=stream):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    self.assertEqual(0, guard.stop(stream, None))
+                self.assertEqual("", stdout.getvalue())
+        with self.subTest("an unloadable claim"):
+            (self.claims / f"{OTHER_AGENT}.json").write_text("{", encoding="utf-8")
+            self.assertEqual("", self.stopped(OTHER_AGENT))
+        with self.subTest("a guard error"), mock.patch.object(guard, "claims_folder", side_effect=RuntimeError):
+            self.assertEqual("", self.stopped())
+        with self.subTest("an unwritable log"):
+            log = guard.read_log(self.run_directory, "csharp-review", 0)
+            log.unlink()
+            log.mkdir()
+            self.assertEqual("", self.stopped())
+            self.assertTrue(log.is_dir())
+        with self.subTest("the hook process"):
+            for stdin in (b"{", b"\xff\xfe", b""):
+                ended = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPT_DIRECTORY / "review_guard.py"), "stop"],
+                    input=stdin,
+                    capture_output=True,
+                    env={**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(self.root))},
+                    check=False,
+                )
+                self.assertEqual((0, b""), (ended.returncode, ended.stdout))
+
+    def test_the_set_aside_reviewer_s_stop_marks_nothing_in_its_retry_s_log(self) -> None:  # G4
+        self.tracked_claim()
+        retry_prompt, _ = self.set_aside()
+        self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=0))
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 1), "no claim of the retry is shown")
+        # The retry's own reviewer claims and is marked on its own attempt alone.
+        event = {"tool_name": "Read", "tool_input": {"file_path": retry_prompt}, "agent_id": OTHER_AGENT}
+        self.assertIsNone(guard.decide({**event, "cwd": str(self.outside_cwd)}, stops=True))
+        self.assertEqual([self.STOPS], self.entries(attempt=1))
+        self.assertEqual("", self.stopped(OTHER_AGENT))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=1))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=0))
+
+    def test_a_synthesis_agent_s_stop_marks_only_its_own_attempt(self) -> None:  # G5
+        run = self.root / "code-review-run-synthesis"
+        run.mkdir()
+        role = {
+            "id": "synthesis",
+            "prompt_file": str(run / "synthesis-prompt.md"),
+            "result_file": str(run / "synthesis-result.json"),
+            "self_check": f'{PYTHON} -B "{self.root / "review_insights.py"}" synthesize --check',
+        }
+        (run / "run.json").write_text(
+            json.dumps({"schema_version": 3, "roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8"
+        )
+        event = {"tool_name": "Read", "tool_input": {"file_path": role["prompt_file"]}, "agent_id": OTHER_AGENT}
+        self.assertIsNone(guard.decide({**event, "cwd": str(self.outside_cwd)}, stops=True))
+        before = (run / "run.json").read_bytes(), (self.claims / f"{OTHER_AGENT}.json").read_bytes()
+        self.assertEqual("", self.stopped(OTHER_AGENT))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries("synthesis", run=run))
+        self.assertTrue(guard.claimed(run, "synthesis", 0), "recording reads the claim as before")
+        self.assertFalse(guard.claimed(run, "synthesis", 1))
+        self.assertEqual(before, ((run / "run.json").read_bytes(), (self.claims / f"{OTHER_AGENT}.json").read_bytes()))
+
+    def test_a_claim_through_the_stops_command_writes_the_marker_and_one_without_does_not(self) -> None:  # G6
+        self.tracked_claim()
+        self.assertEqual([self.STOPS], self.entries())
+        self.claim("sql-review", agent=OTHER_AGENT)  # an agent loaded before the deploy, through the old command
+        self.assertTrue(guard.claimed(self.run_directory, "sql-review", 0))
+        self.assertEqual([], self.entries("sql-review"))
+        # The real hook process reads `stops` as its one argument.
+        self.assertEqual(guard.STOPS_ARGUMENT, "stops")
+        self.assertEqual(guard.STOP_ARGUMENT, "stop")
+
+    def test_a_second_claim_of_an_attempt_already_logged_is_denied(self) -> None:  # G7
+        retry_prompt, retry_result = self.set_aside()
+        event = {"tool_name": "Read", "tool_input": {"file_path": retry_prompt}, "cwd": str(self.outside_cwd)}
+        self.assertIsNone(guard.decide({**event, "agent_id": AGENT}, stops=True))
+        for stops in (True, False):
+            with self.subTest(stops=stops):
+                reason = guard.decide({**event, "agent_id": OTHER_AGENT}, stops=stops)
+                self.assert_denied(reason, "another reviewer holds this attempt")
+                self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "the second reviewer claims nothing")
+                self.assert_denied(
+                    self.decide("Write", agent=OTHER_AGENT, file_path=retry_result), "read the prompt file"
+                )
+        self.assertEqual([self.STOPS], self.entries(attempt=1), "the first reviewer's log is as it made it")
+        self.assertIsNone(self.decide("Write", file_path=retry_result))
+        self.assertIsNone(self.decide("Read", file_path=retry_prompt))
+        # Another role's attempt is another reviewer's to claim.
+        self.assertIsNone(self.decide("Read", agent=THIRD_AGENT, file_path=self.prompt("sql-review")))
+
+    def test_the_log_shapes_take_the_stops_and_ended_marks_and_refuse_any_other_form_of_them(self) -> None:  # G8
+        log = guard.read_log(self.run_directory, "sql-review", 0)
+        log.write_text('{"stops": true}\n"app/Service.cs"\n{"ended": true}\n{"ended": true}\n', encoding="utf-8")
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            [{"stops": True}, "app/Service.cs", {"ended": True}, {"ended": True}],
+            [entry for _, entry in review_dispatch._log_entries(log)],
+        )
+        self.assertEqual({"files": 0, "bytes": 0, "searches": 0}, review_dispatch.count_reads(self.run_directory, state)["sql-review"])
+        for shape in (
+            '{"stops": false}',
+            '{"stops": 1}',
+            '{"stops": true, "x": 1}',
+            '{"ended": false}',
+            '{"ended": 1}',
+            '{"ended": true, "x": 1}',
+            '{"stops": true, "ended": true}',
+        ):
+            with self.subTest(shape):
+                log.write_text(f'{{"stops": true}}\n"app/Service.cs"\n{shape}\n', encoding="utf-8")
+                with self.assertRaises(review_run.PipelineError) as raised:
+                    list(review_dispatch._log_entries(log))
+                self.assertEqual(
+                    f"{log} line 3 is JSON but not a snapshot path, a search, a read of the role's diff, a line of it "
+                    "no Read returned whole, the stops mark of a claim made through the tracked command, or the ended "
+                    "mark of its reviewer's end, the only entries the reviewer guard writes, so its reads cannot be "
+                    "counted",
+                    str(raised.exception),
+                )
 
 
 def link_folder(target: Path, link: Path) -> None:

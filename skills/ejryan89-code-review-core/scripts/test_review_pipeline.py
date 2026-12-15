@@ -218,6 +218,15 @@ def claim(role: Mapping[str, Any]) -> None:
                 handle.write(json.dumps(guard.diff_entry(1, total, total)) + "\n")
 
 
+def ended_without_result(role: Mapping[str, Any]) -> None:
+    """The guard's claim of the role's current attempt made through the agent's tracked command, `{"stops": true}`
+    first, and the SubagentStop hook's mark of its reviewer's end, `{"ended": true}`, with no result written."""
+    run = role_run(role)
+    log = guard.read_log(run, role["id"], review_run.load_run(run)["attempts"][role["id"]])
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(json.dumps({"stops": True}) + "\n" + json.dumps({"ended": True}) + "\n", encoding="utf-8")
+
+
 def whole_read_total(diff: Path) -> int:
     """The number of lines Claude Code's Read gives a file: one past its line feeds, the empty line after the last."""
     return diff.read_bytes().count(b"\n") + 1
@@ -1915,6 +1924,11 @@ class RetryTests(PipelineFixture):
         self.assertFalse(Path(role["result_file"]).exists())
         self.assertTrue(Path(role["result_file"] + ".rejected-1").exists())
 
+        retry = self.current(ready)
+        code, out, err = self.run_main("check", "--run", str(ready["run"]))  # no reviewer has started the retry
+        self.assertEqual((1, ""), (code, err))
+        self.assertTrue(out.startswith(f"RETRY {SELECTOR} generic-review {retry['prompt_file']} no reviewer has "), out)
+        ended_without_result(retry)
         code, out, err = self.run_main("check", "--run", str(ready["run"]))  # the retry wrote nothing
         self.assertEqual((1, ""), (code, err))
         self.assertIn(f"FAILED {SELECTOR} generic-review", out)
@@ -1989,6 +2003,21 @@ class RetryFileTests(PipelineFixture):
                 retry = self.set_aside(ready)
                 # The reviewer set aside, still running, writes a valid result where its own prompt says to.
                 self.write_role_result(first, findings=[self.finding()])
+                # No reviewer has started the retry (on Codex, the first check again with no result of its own), so
+                # check hands out the same retry; the late write is never judged as its result.
+                code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+                self.assertEqual(1, code)
+                self.assertTrue(
+                    out.startswith(f"RETRY {SELECTOR} generic-review {retry['prompt_file']} no reviewer has started "),
+                    out,
+                )
+                self.assertNotIn("ALL_VALID", out)
+                with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
+                    rp.finalize(ready["run"])
+                # The retry's reviewer ends without a result: on Claude Code its tracked claim and end mark, on Codex
+                # a second check.
+                if runtime == "claude-code":
+                    ended_without_result(retry)
                 code, out, _ = self.run_main("check", "--run", str(ready["run"]))
                 self.assertEqual(1, code)
                 self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
@@ -2008,11 +2037,15 @@ class RetryFileTests(PipelineFixture):
         ready = self.prepare()
         planted = Path(self.current(ready)["retries"][0]["result_file"])
         self.write_role_result({**ready["roles"][0], "result_file": str(planted)}, findings=[self.finding()])
-        self.set_aside(ready)
+        retry = self.set_aside(ready)
         self.assertFalse(planted.exists())
-        code, out, _ = self.run_main("check", "--run", str(ready["run"]))  # the retry wrote nothing
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))  # no reviewer has started the retry
         self.assertEqual(1, code)
-        self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+        self.assertEqual(
+            f"RETRY {SELECTOR} generic-review {retry['prompt_file']} no reviewer has started this attempt; start one if you have not started it",
+            out.splitlines()[0],
+        )
+        self.assertFalse(planted.exists())
 
     def test_a_folder_where_the_retrys_result_goes_fails_the_check_rather_than_handing_out_the_retry(self) -> None:
         ready = self.prepare()
@@ -2106,6 +2139,270 @@ class RetryFileTests(PipelineFixture):
             out,
         )
         self.assertEqual(ready["roles"][0]["prompt_file"], self.current(ready)["prompt_file"])
+
+
+class PendingAttemptTests(PipelineFixture):
+    """#4069: check spends an attempt with no settled result only once its reviewer is known to have ended or is
+    overdue. A second check before the retry's reviewer started hands out the same RETRY; one while it runs reports it
+    RUNNING; and wait-reviewers waits on a role whose reviewer has not started and stops waiting on one that ended.
+    A tracked reviewer is one the guard claimed through the agent's command that passes `stops`, whose first log entry
+    is that mark, and whose end the SubagentStop hook marks `ended`."""
+
+    NOT_STARTED = "no reviewer has started this attempt; start one if you have not started it"
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.clock = FakeClock()
+        self.services.clock = self.clock
+        self.services.sleep = self.clock.sleep
+
+    def prepare_now(self, **options: Any) -> dict[str, Any]:
+        """Prepare at the fake clock's time, which stamps each role's first hand-out."""
+        with mock.patch("time.time", return_value=self.clock.now):
+            return self.prepare(**options)
+
+    def start(self) -> dict[str, Any]:
+        """Prepare, and write the Workflow script, as review-prs does, at the fake clock's time."""
+        ready = self.prepare_now()
+        with mock.patch("time.time", return_value=self.clock.now):
+            code, _, err = self.run_main("workflow", "--run", str(ready["run"]))
+        self.assertEqual(0, code, err)
+        return ready
+
+    def check(self, ready: Mapping[str, Any]) -> tuple[int, str]:
+        code, out, err = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual("", err)
+        return code, out
+
+    def wait(self, ready: Mapping[str, Any], timeout: str = "5") -> tuple[int, str, str]:
+        return self.run_main("wait-reviewers", "--run", str(ready["run"]), "--timeout", timeout)
+
+    @staticmethod
+    def state(ready: Mapping[str, Any]) -> dict[str, Any]:
+        state: dict[str, Any] = json.loads((Path(ready["run"]) / review_run.RUN_FILE).read_text(encoding="utf-8"))
+        return state
+
+    def attempts(self, ready: Mapping[str, Any]) -> int:
+        attempts: int = self.state(ready)["attempts"]["generic-review"]
+        return attempts
+
+    @staticmethod
+    def log(role: Mapping[str, Any]) -> Path:
+        run = role_run(role)
+        return guard.read_log(run, role["id"], review_run.load_run(run)["attempts"][role["id"]])
+
+    def tracked(self, role: Mapping[str, Any], last: int | None = None) -> None:
+        """The guard's claim of the role's current attempt made through the tracked command, `{"stops": true}` first,
+        and its reviewer's read of its DIFF_FILE from line 1 to `last`, by default the whole of it."""
+        run = role_run(role)
+        diff = next(entry["diff_file"] for entry in review_run.load_run(run)["roles"] if entry["id"] == role["id"])
+        total = whole_read_total(Path(diff))
+        log = self.log(role)
+        log.parent.mkdir(exist_ok=True)
+        lines = [json.dumps({"stops": True}), json.dumps({"diff": [1, total if last is None else last, total]})]
+        log.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+
+    def ended(self, role: Mapping[str, Any]) -> None:
+        """The SubagentStop hook's mark of the end of the reviewer that claimed the role's current attempt."""
+        with self.log(role).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"ended": True}) + "\n")
+
+    def set_aside(self, ready: Mapping[str, Any]) -> dict[str, Any]:
+        """Set the role aside with an invalid result its untracked reviewer wrote; return its retry as run.json names
+        it then."""
+        self.write_role_result(ready["roles"][0], findings=[self.finding(line=1)])  # line 1 is unchanged context
+        code, out = self.check(ready)
+        self.assertEqual(1, code, out)
+        retry = self.current(ready)
+        self.assertTrue(out.startswith(f"RETRY {SELECTOR} generic-review {retry['prompt_file']} "), out)
+        self.assertEqual(1, self.attempts(ready))
+        return retry
+
+    def test_a_second_check_before_the_retry_started_hands_out_the_same_retry(self) -> None:  # C1
+        ready = self.prepare_now()
+        retry = self.set_aside(ready)
+        code, out = self.check(ready)
+        self.assertEqual(1, code, out)
+        self.assertEqual(f"RETRY {SELECTOR} generic-review {retry['prompt_file']} {self.NOT_STARTED}", out.splitlines()[0])
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(1, self.attempts(ready), "the attempt is not spent")
+        self.assertEqual(retry, self.current(ready))
+        self.assertFalse(Path(retry["result_file"] + ".rejected-2").exists())
+
+    def test_a_tracked_retry_whose_reviewer_is_still_running_is_reported_running(self) -> None:  # C2
+        ready = self.prepare_now()
+        retry = self.set_aside(ready)
+        self.tracked(retry)
+        self.clock.now += 42
+        self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 42s\n"), self.check(ready))
+        self.assertEqual(1, self.attempts(ready))
+
+    def test_a_tracked_retry_that_ended_without_a_result_fails_the_role(self) -> None:  # C3
+        ready = self.prepare_now()
+        retry = self.set_aside(ready)
+        self.tracked(retry)
+        self.ended(retry)
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+
+    def test_a_running_retry_past_the_reviewer_limit_is_spent(self) -> None:  # C4
+        ready = self.prepare_now()
+        self.clock.now += 100
+        retry = self.set_aside(ready)
+        offered = self.state(ready)["offered"]["generic-review"]
+        self.assertEqual({"attempt": 1, "at": 10_100.0}, offered, "the retry is timed from its own hand-out")
+        self.tracked(retry)
+        self.clock.now = offered["at"] + review_dispatch.REVIEWER_LIMIT_SECONDS - 1
+        self.assertEqual(0, self.check(ready)[0], "still running a second before the limit")
+        self.clock.now += 1
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+
+    def test_a_retry_never_started_past_the_reviewer_limit_is_spent(self) -> None:  # C5
+        ready = self.prepare_now()
+        self.set_aside(ready)
+        self.clock.now += review_dispatch.REVIEWER_LIMIT_SECONDS
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+
+    def test_an_unsettled_result_of_a_running_reviewer_is_held_on_every_attempt(self) -> None:  # C6
+        running = f"RUNNING {SELECTOR} generic-review 0s\n"
+        with self.subTest("attempt 0, an invalid result"):
+            ready = self.prepare_now(force=True)
+            role = ready["roles"][0]
+            self.tracked(role)
+            self.write_role_result(role, findings=[self.finding(line=1)], claimed=False)
+            self.assertEqual((0, running), self.check(ready))
+            self.assertTrue(Path(role["result_file"]).is_file(), "its reviewer may still be fixing it")
+            self.assertEqual([], list(Path(role["result_file"]).parent.glob("*.rejected-*")))
+            self.assertEqual(0, self.attempts(ready))
+        with self.subTest("attempt 0, a valid result owing lines"):
+            ready = self.prepare_now(force=True)
+            role = ready["roles"][0]
+            self.tracked(role, last=16)
+            self.write_role_result(role, findings=[self.finding()], claimed=False)
+            self.assertEqual((0, running), self.check(ready))
+            self.assertEqual(0, self.attempts(ready))
+        with self.subTest("attempt 1, the last, owing lines"):
+            ready = self.prepare_now(force=True)
+            retry = self.set_aside(ready)
+            self.tracked(retry, last=16)
+            self.write_role_result(retry, findings=[self.finding()], claimed=False)
+            self.assertEqual((0, running), self.check(ready))
+            self.assertEqual(1, self.attempts(ready))
+        with self.subTest("attempt 1, the last, owing lines, then ended"):
+            self.ended(retry)
+            self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.check(ready))
+            code, _, err = self.run_main("finalize", "--run", str(ready["run"]))
+            self.assertEqual(0, code, err)
+            [reviewer] = archived_record(self.archive, 12)["review"]["reviewers"]
+            self.assertEqual({"lines": 17, "read": 16, "unread": [[17, 17]]}, reviewer["diff_read"])
+
+    def test_a_settled_result_is_accepted_while_its_reviewer_is_still_running(self) -> None:  # C7
+        ready = self.prepare_now()
+        role = ready["roles"][0]
+        self.tracked(role)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.check(ready))
+
+    def test_a_first_attempt_not_started_is_handed_out_again_not_spent(self) -> None:  # C8
+        ready = self.prepare_now()
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        first = ready["roles"][0]["prompt_file"]
+        self.assertEqual(f"RETRY {SELECTOR} generic-review {first} {self.NOT_STARTED}", out.splitlines()[0])
+        self.assertEqual(0, self.attempts(ready))
+        self.assertEqual(first, self.current(ready)["prompt_file"])
+
+    def use_codex(self) -> None:
+        self.services.resolve_runtime = lambda configured, host: "codex"
+
+    def test_a_codex_retry_with_no_result_is_handed_out_once_more_then_spent(self) -> None:  # C9
+        self.use_codex()
+        ready = self.prepare_now()
+        retry = self.set_aside(ready)
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertEqual(f"RETRY {SELECTOR} generic-review {retry['prompt_file']} {self.NOT_STARTED}", out.splitlines()[0])
+        self.assertEqual(1, self.attempts(ready))
+        self.assertEqual({"generic-review": 1}, self.state(ready)["rehanded"])
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+
+    def test_wait_reviewers_times_a_retry_from_its_own_hand_out(self) -> None:  # C14
+        ready = self.start()
+        self.clock.now += 3000
+        retry = self.set_aside(ready)
+        self.tracked(retry)
+        self.clock.now += 700
+        self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 705s\n", ""), self.wait(ready))
+
+    def test_wait_reviewers_keeps_waiting_on_a_role_not_yet_started(self) -> None:  # C15
+        ready = self.start()
+        self.clock.now += 30
+        self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 35s\n", ""), self.wait(ready))
+        role = ready["roles"][0]
+        self.tracked(role)
+        self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 40s\n", ""), self.wait(ready), "started, no result")
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, f"READY {SELECTOR}\n", ""), self.wait(ready))
+
+    def test_wait_reviewers_stops_waiting_on_a_reviewer_that_ended_owing_lines(self) -> None:  # C16
+        ready = self.start()
+        role = ready["roles"][0]
+        self.tracked(role, last=16)
+        self.write_role_result(role, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 5s\n", ""), self.wait(ready))
+        self.ended(role)
+        self.assertEqual((0, f"READY {SELECTOR}\n", ""), self.wait(ready))
+        self.assertEqual(10_005.0, self.clock.now, "it returns at once")
+
+    def test_a_held_role_leaves_no_copy_or_digest(self) -> None:  # C17
+        ready = self.prepare_now()
+        role = ready["roles"][0]
+        self.tracked(role)
+        copy = review_run.accepted_result(role)
+        copy.write_text("{}", encoding="utf-8")  # a copy an earlier check left
+        self.write_role_result(role, findings=[self.finding(line=1)], claimed=False)
+        self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 0s\n"), self.check(ready))
+        self.assertFalse(copy.exists(), "check's copy of a held result is removed")
+        self.assertNotIn("generic-review", self.state(ready).get("accepted", {}))
+        with self.assertRaisesRegex(review_run.PipelineError, "check has accepted no result of this role"):
+            rp.finalize(ready["run"])
+
+    def test_a_codex_rehand_is_not_carried_to_the_next_attempt(self) -> None:  # C18
+        self.use_codex()
+        ready = self.prepare_now()
+        first = ready["roles"][0]
+        code, out = self.check(ready)
+        self.assertEqual(f"RETRY {SELECTOR} generic-review {first['prompt_file']} {self.NOT_STARTED}", out.splitlines()[0])
+        self.assertEqual((1, 0), (code, self.attempts(ready)))
+        retry = self.set_aside(ready)  # its reviewer then wrote an invalid result, which spends attempt 0
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertEqual(f"RETRY {SELECTOR} generic-review {retry['prompt_file']} {self.NOT_STARTED}", out.splitlines()[0])
+        self.assertEqual(1, self.attempts(ready))
+
+    def test_an_untracked_claim_is_spent_as_before(self) -> None:  # C19
+        ready = self.prepare_now()
+        claim(ready["roles"][0])  # a reviewer loaded before the deploy: its claim writes no stops mark
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        retry = self.current(ready)
+        self.assertEqual(
+            f"RETRY {SELECTOR} generic-review {retry['prompt_file']} generic-review: result file is missing",
+            out.splitlines()[0],
+        )
+        self.assertEqual(1, self.attempts(ready))
+        claim(retry)
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
 
 
 class PreparedFileTests(PipelineFixture):
@@ -2300,8 +2597,14 @@ class CheckedResultTests(PipelineFixture):
         accepted.write_text("{}", encoding="utf-8")  # a copy an earlier check left
         code, out, _ = self.run_main("check", "--run", str(ready["run"]))
         self.assertEqual(1, code)
-        self.assertIn("result file is missing", out)
+        # No reviewer has started the role's first attempt, so it is handed out again, not spent.
+        self.assertEqual(
+            f"RETRY {SELECTOR} generic-review {role['prompt_file']} no reviewer has started this attempt; start one if you have not started it",
+            out.splitlines()[0],
+        )
+        self.assertEqual(0, review_run.load_run(ready["run"])["attempts"]["generic-review"])
         self.assertFalse(accepted.exists())
+        self.assertNotIn("generic-review", review_run.load_run(ready["run"]).get("accepted", {}))
 
     def test_a_directory_in_a_results_place_is_refused_as_not_a_file_and_copied_nowhere(self) -> None:
         ready = self.prepare()
@@ -5506,6 +5809,44 @@ class InlineReviewTests(PipelineFixture):
         reviewers = archived_record(self.archive, 12)["review"]["reviewers"]
         self.assertEqual({"python-reviewer": 1, "generic-review": 0}, {r["id"]: r["retries"] for r in reviewers})
 
+    def test_an_inline_retry_not_yet_taken_by_next_role_is_handed_out_again(self) -> None:  # C12
+        run = self.prepare_inline()
+        self.next_role(run)
+        invalid = self.role(run, "python-reviewer")
+        Path(invalid["result_file"]).write_text("{}", encoding="utf-8")
+        self.next_role(run)
+        self.write_role_result(self.role(run, "generic-review"))
+        self.assertEqual((0, f"INLINE_DONE {SELECTOR}\n"), self.next_role(run))
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual(1, code)
+        self.assertTrue(out.startswith(f"RETRY {SELECTOR} python-reviewer {invalid['prompt_file']} "), out)
+        # next-role has not handed out the retry, so a second check hands it out again rather than spending it.
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual(1, code)
+        self.assertEqual(
+            f"RETRY {SELECTOR} python-reviewer {invalid['prompt_file']} no reviewer has started this attempt; start one if you have not started it", out.splitlines()[0]
+        )
+        state = review_run.load_run(run)
+        self.assertEqual(1, state["attempts"]["python-reviewer"])
+        self.assertNotIn("python-reviewer", state["seal"]["results"], "a role handed out again keeps no digest")
+        self.assertEqual((0, f"INLINE_ROLE {SELECTOR} python-reviewer {invalid['prompt_file']}\n"), self.next_role(run))
+        self.write_role_result(invalid)
+        self.assertEqual((0, f"INLINE_DONE {SELECTOR}\n"), self.next_role(run))
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
+
+    def test_an_inline_retry_taken_and_left_without_a_result_fails_the_role(self) -> None:  # C13
+        run = self.prepare_inline()
+        self.next_role(run)
+        Path(self.role(run, "python-reviewer")["result_file"]).write_text("{}", encoding="utf-8")
+        self.next_role(run)
+        self.write_role_result(self.role(run, "generic-review"))
+        self.next_role(run)
+        self.assertEqual(1, self.run_main("check", "--run", str(run))[0])
+        self.assertTrue(self.next_role(run)[1].startswith(f"INLINE_ROLE {SELECTOR} python-reviewer "))
+        code, out, _ = self.run_main("check", "--run", str(run))
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} python-reviewer python-reviewer: result file is missing", out)
+
     def test_an_inline_role_on_claude_code_needs_no_guard_claim(self) -> None:
         run = self.prepare_inline("--host", "claude-code", "--inline")
         self.assertEqual(
@@ -6025,6 +6366,41 @@ class CopilotHostTests(PipelineFixture):
         self.until_ended(pid)
         log = (self.run_directory / "copilot-host-1.log").read_text(encoding="utf-8")
         self.assertIn("OUTCOME failed", log)
+
+    def set_aside_after_host(self) -> str:
+        """Dispatch the host, let it promote a result, make that result invalid, and check: the role is set aside.
+        Returns the role's prompt file, which a host's role keeps."""
+        self.run_main("dispatch", "--run", self.run_path)
+        self.assertEqual(0, self.run_host()[0])
+        self.result.write_text("{", encoding="utf-8")  # the promoted result is one check refuses
+        prompt = review_run.load_run(self.run_directory)["roles"][0]["prompt_file"]
+        code, out, _ = self.run_main("check", "--run", self.run_path)
+        self.assertEqual(1, code)
+        self.assertTrue(out.startswith(f"RETRY {SELECTOR} fixture-copilot {prompt} "), out)
+        self.assertEqual({"fixture-copilot": 1}, self.attempts())
+        return prompt
+
+    def test_a_copilot_retry_not_yet_dispatched_is_handed_out_again(self) -> None:  # C10
+        prompt = self.set_aside_after_host()
+        # The host claim still holds generation 0, the attempt check set aside: no host has started the retry.
+        code, out, err = self.run_main("check", "--run", self.run_path)
+        self.assertEqual((1, ""), (code, err))
+        self.assertEqual(f"RETRY {SELECTOR} fixture-copilot {prompt} no reviewer has started this attempt; start one if you have not started it", out.splitlines()[0])
+        self.assertNotIn("FAILED", out)
+        self.assertEqual({"fixture-copilot": 1}, self.attempts())
+        self.assertEqual((0, f"STARTED {self.run_path}\n", ""), self.run_main("dispatch", "--run", self.run_path))
+        self.assertEqual(1, self.claim()["generation"])
+        self.assertEqual(
+            (0, f"RUNNING {SELECTOR} fixture-copilot 0s\n", ""), self.run_main("check", "--run", self.run_path)
+        )
+
+    def test_a_copilot_retry_whose_host_ended_without_a_result_fails_the_role(self) -> None:  # C11
+        self.set_aside_after_host()
+        self.run_main("dispatch", "--run", self.run_path)
+        del self.alive[4002]  # the retry's host ended before it wrote an outcome
+        code, out, _ = self.run_main("check", "--run", self.run_path)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} fixture-copilot fixture-copilot: result file is missing", out)
 
     @staticmethod
     def until_ended(pid: int) -> None:

@@ -271,6 +271,53 @@ def test_an_agents_hooks_move_into_the_plugins_hooks_file_with_its_scripts_under
     assert plugin.files[skill_menu.PLUGIN_HOOKS].startswith(b'{\n  "hooks": {\n    "PreToolUse": [\n')
 
 
+STOP_HOOK = (
+    "hooks:\n"
+    "  Stop:\n"
+    "    - hooks:\n"
+    "        - type: command\n"
+    "          command: >-\n"
+    '            {{PYTHON}} -I -c "import os, runpy, sys; sys.argv.append(\'stop\');\n'
+    "            runpy.run_path(os.path.expanduser('~/.claude/skills/core/scripts/guard.py'))\"\n"
+    "          timeout: 30\n"
+)
+
+
+def test_an_agents_stop_hook_moves_as_subagent_stop_matching_that_agent_alone(source: Source) -> None:
+    # Claude Code runs an agent's own Stop hook as SubagentStop for that agent; a plugin's hooks file runs it for every
+    # subagent of every session, so it matches the plugin's agent by its namespaced type, anchored at both ends.
+    source.agent("guarded", extra=GUARD_HOOK + STOP_HOOK.removeprefix("hooks:\n"))
+    source.skill("beta", agent_deps=["guarded"])
+    source.bundle("reviews", ["beta"])
+    plugin = by_name(assembled(source))["fixture-skills"]
+    hooks = json.loads(plugin.files[skill_menu.PLUGIN_HOOKS])["hooks"]
+    assert list(hooks) == ["PreToolUse", "SubagentStop"]
+    [stop] = hooks["SubagentStop"]
+    assert stop["matcher"] == "^fixture-skills:guarded$"
+    [command] = stop["hooks"]
+    assert sorted(command) == ["command", "timeout", "type"], "it never blocks: no onFailure"
+    assert "sys.argv.append('stop')" in command["command"]
+    assert "'CLAUDE_PLUGIN_ROOT'], 'skills', 'core', 'scripts', 'guard.py'" in command["command"]
+
+
+def test_the_reviewer_agents_stop_hook_ships_as_subagent_stop_that_never_blocks() -> None:
+    # #4069: the code-review reviewer's end mark, which check reads to tell an attempt that ended from one running.
+    source = plugin_build.load_source(plugin_build.REPOSITORY_ROOT)
+    assembly = plugin_build.assemble(source, plugin_build.load_catalogue(plugin_build.REPOSITORY_ROOT))
+    carrying = [plugin for plugin in assembly.plugins if "code-review-reviewer" in plugin.agents]
+    assert carrying
+    for plugin in carrying:
+        hooks = json.loads(plugin.files[skill_menu.PLUGIN_HOOKS])["hooks"]
+        [stop] = hooks["SubagentStop"]
+        assert stop["matcher"] == f"^{plugin.name}:code-review-reviewer$"
+        [command] = stop["hooks"]
+        assert "onFailure" not in command
+        # The wrapper exits 0 on any exception, as the PostToolUse counter's does, and passes `stop`.
+        assert "sys.argv.append('stop'); sys.excepthook = lambda kind, error, trace: os._exit(0);" in command["command"]
+        pre = [hook["command"] for entry in hooks["PreToolUse"] for hook in entry["hooks"]]
+        assert any("sys.argv.append('stops');" in line for line in pre), "the guard's claims are tracked"
+
+
 @pytest.mark.parametrize(
     ("hook", "problem"),
     [
