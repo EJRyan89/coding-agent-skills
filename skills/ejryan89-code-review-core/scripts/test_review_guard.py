@@ -48,6 +48,7 @@ from test_review_runtime_validation import directory_link
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REAL_LINK = os.link
 REAL_UNLINK = Path.unlink
+REAL_REPLACE = Path.replace
 REAL_LSTAT = Path.lstat
 AGENT = "a71dab35ebc1b97eb"  # the form Claude Code gives an agent ID
 OTHER_AGENT = "a73176509870d6114"
@@ -276,7 +277,6 @@ class ReadTests(GuardFixture):
         for tool, tool_input in (
             ("Read", {"file_path": str(metadata)}),
             ("Read", {"file_path": str(source)}),
-            ("Read", {"file_path": str(nested / ".." / nested.name / source.name)}),
             ("Grep", {"pattern": "class", "path": str(source)}),
             ("Grep", {"pattern": "class", "path": str(nested)}),
             ("Grep", {"pattern": "class", "path": str(self.run_directory / "source")}),
@@ -285,6 +285,11 @@ class ReadTests(GuardFixture):
         ):
             with self.subTest(tool=tool, input=tool_input):
                 self.assertIsNone(self.decide(tool, **tool_input))
+        # A `..` under the temporary directory is denied by its text, wherever it leads, since a link before it
+        # could name another folder.
+        self.assert_denied(
+            self.decide("Read", file_path=str(nested / ".." / nested.name / source.name)), "give the path without '..'"
+        )
         self.assertEqual(claim, (self.claims / f"{AGENT}.json").read_bytes())
         logged = [
             json.loads(line)
@@ -292,7 +297,7 @@ class ReadTests(GuardFixture):
         ]
         self.assertEqual(
             [
-                *[f"{nested.name}/{name}" for name in ("run.json", "Service.cs", "Service.cs", "Service.cs")],
+                *[f"{nested.name}/{name}" for name in ("run.json", "Service.cs", "Service.cs")],
                 *[guard.search_entry(tool) for tool in ("Grep", "Grep", "Glob", "Glob")],
             ],
             logged,
@@ -361,8 +366,6 @@ class WithheldInputTests(GuardFixture):
             ("Read", {"file_path": str(run / "run.json")}),
             ("Read", {"file_path": str(work / "github-comments.json")}),
             ("Read", {"file_path": str(work / "csharp-review.prompt.md")}),
-            ("Read", {"file_path": str(run / "source" / ".." / "pull-request-body.md")}),
-            ("Read", {"file_path": str(work / "sql-review.diff" / ".." / ".." / "request.json")}),
             ("Read", {"file_path": str(run / "PULL-REQUEST-BODY.MD")}),
             ("Grep", {"pattern": "Closes", "path": str(run)}),
             ("Grep", {"pattern": "Closes", "path": str(work)}),
@@ -370,6 +373,13 @@ class WithheldInputTests(GuardFixture):
         ):
             with self.subTest(tool=tool, input=tool_input):
                 self.assert_denied(self.decide(tool, **tool_input), "the inputs your prompt names")
+        # A path that climbs out of an allowed folder is refused by its text, before its folder is judged.
+        for climbing in (
+            run / "source" / ".." / "pull-request-body.md",
+            work / "sql-review.diff" / ".." / ".." / "request.json",
+        ):
+            with self.subTest(climbing=climbing):
+                self.assert_denied(self.decide("Read", file_path=str(climbing)), "give the path without '..'")
         # A pattern that climbs out of an allowed folder is refused before its folder is judged, as for any role.
         self.assert_denied(self.decide("Glob", pattern="../*.md", path=str(run / "source")), "without '..'")
 
@@ -413,7 +423,6 @@ class WithheldInputTests(GuardFixture):
         self.claim("csharp-review")
         for tool, tool_input in (
             ("Read", {"file_path": str(run / "closing-issues.json")}),
-            ("Read", {"file_path": str(run / "source" / ".." / "closing-issues.json")}),
             # The long s, which APFS folds onto s: a spelling that may name the file is refused wherever it does.
             ("Read", {"file_path": str(run / "clo\u017fing-i\u017f\u017fues.json")}),
             ("Grep", {"pattern": "Totals", "path": str(run)}),
@@ -421,6 +430,8 @@ class WithheldInputTests(GuardFixture):
         ):
             with self.subTest(tool=tool, input=tool_input):
                 self.assert_denied(self.decide(tool, **tool_input), "holds one it does not")
+        climbing = run / "source" / ".." / "closing-issues.json"
+        self.assert_denied(self.decide("Read", file_path=str(climbing)), "give the path without '..'")
         self.assertIsNone(self.decide("Read", file_path=str(run / "pull-request-body.md")))
         self.assertIsNone(self.decide("Grep", pattern="class", path=str(run / "source")))
 
@@ -646,7 +657,6 @@ class LeftOutPathTests(GuardFixture):
         for tool, relative, spelling in (
             ("Read", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
             ("Read", "foo.ix.test/.EDITORCONFIG", "foo.ix.test/.EDITORCONFIG"),  # a third spelling
-            ("Read", "app/../Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
             ("Grep", "Foo.iX.Test/.editorconfig", "Foo.iX.Test/.editorconfig"),
             ("Grep", "Foo.iX.Test", "Foo.iX.Test"),  # a folder on a left-out way
             ("Glob", "Foo.iX.Test", "Foo.iX.Test"),
@@ -664,6 +674,8 @@ class LeftOutPathTests(GuardFixture):
                 pattern = {} if tool == "Read" else {"pattern": "x"}
                 reason = self.decide(tool, **{key: self.at(relative)}, **pattern)
                 self.assert_denied(reason, f"{tool} may not open {spelling}: {UNHELD}")
+        # A `..` is refused by its text before the spelling is judged.
+        self.assert_denied(self.decide("Read", file_path=self.at("app/../Foo.iX.Test/.editorconfig")), "without '..'")
         self.assertEqual([], guard.read_log(self.run_directory, "csharp-review", 0).read_text("utf-8").splitlines())
         for tool, tool_input in (
             ("Read", {"file_path": self.at("Foo.IX.Test/.editorconfig")}),
@@ -898,9 +910,95 @@ class LocalPathTests(GuardFixture):
             event = {"tool_name": "Read", "tool_input": {"file_path": "x.cs"}, "agent_id": AGENT}
             self.assert_denied(guard.decide({**event, "cwd": str(outside)}), "is outside every folder it may use")
 
+    def test_a_dot_dot_under_the_temporary_directory_is_denied_by_its_text_wherever_it_leads(self) -> None:
+        # `<T>/link/..` is `<T>` by its text, and the folder holding the link's target through the link, where
+        # review_source.py, which resolves the run it is given, and a file system that follows the link first read it;
+        # another account may own such a link in a shared temporary directory and change it after any check. So a `..`
+        # there is denied, as is one with no link before it, which nothing the pipeline writes holds either.
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        directory_link(self.root / "link", elsewhere / "deep")
+        decoy = make_run(elsewhere / self.run_directory.name, ["csharp-review"])
+        (decoy / "source" / "app" / "Service.cs").write_text("class Decoy {}\n", encoding="utf-8")
+        self.claim()
+        for through in (self.root / "link" / ".." / self.run_directory.name, self.run_directory / "work" / ".."):
+            fetch, search = source_commands(through, "csharp-review")
+            for tool, tool_input in (
+                ("Read", {"file_path": str(through / "source" / "app" / "Service.cs")}),
+                ("Grep", {"pattern": "class", "path": str(through / "source")}),
+                ("Glob", {"pattern": "*.cs", "path": str(through / "source" / "app")}),
+                ("Write", {"file_path": str(through / "work" / "csharp-review.result.json")}),
+                ("Edit", {"file_path": str(through / "work" / "csharp-review.result.json")}),
+                ("Bash", {"command": review_run.self_check_command(through, "csharp-review")}),
+                ("Bash", {"command": filled(fetch, "app/Service.cs")}),
+                ("Bash", {"command": filled(search, "class")}),
+            ):
+                with self.subTest(tool=tool, tool_input=tool_input):
+                    self.assert_denied(self.decide(tool, **tool_input), f"give the path without '..': {through.parent}")
+        # A first read through it claims nothing.
+        self.unclaim()
+        through = self.root / "link" / ".." / self.run_directory.name / "work" / "csharp-review.prompt.md"
+        self.assert_denied(self.decide("Read", file_path=str(through)), "give the path without '..'")
+        self.assert_no_claim()
+        self.assertFalse(guard.claimed(decoy, "csharp-review", 0))
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0))
+
+    def test_a_dot_dot_out_of_a_folder_outside_every_root_is_denied_unresolved(self) -> None:
+        # A `..` may step back out of a folder no text gate judged, such as a mount, which a resolve would ask.
+        marker = "unreachable-mount"
+        outside = Path(self.root.anchor) / marker / "share"
+        climbs = len(outside.parts) - 1
+        back = outside.joinpath(*[".."] * climbs, *self.run_directory.relative_to(self.root.anchor).parts)
+        self.assertEqual(self.run_directory, Path(os.path.normpath(back)))
+        with self.untouched(marker):
+            self.assert_denied(
+                self.decide("Read", file_path=str(back / "work" / "csharp-review.prompt.md")),
+                f"steps back out of {outside}",
+            )
+            self.assert_no_claim()
+            self.claim()
+            for tool, tool_input in self.calls(str(back / "source" / "app" / "Service.cs")):
+                with self.subTest(tool=tool):
+                    self.assert_denied(self.decide(tool, **tool_input), "give the path without '..'")
+
+    def test_a_dot_dot_in_the_skills_folder_is_allowed_where_both_readings_agree(self) -> None:
+        # review-prs's grant names this skill's scripts as `${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/...`, which
+        # steps back out of a skill's folder in the user's own skills folder.
+        self.claim()
+        core = SCRIPT_DIRECTORY.parent
+        script = core.parent / "review-prs" / ".." / core.name / "scripts" / "review_pipeline.py"
+        command = review_run.SELF_CHECK_COMMAND.format(script=script, run=self.run_directory, role="csharp-review")
+        self.assertIsNone(self.decide("Bash", command=command))
+        self.assertIsNone(
+            self.decide("Read", file_path=str(core / "scripts" / ".." / "references" / "generic-reviewer.md"))
+        )
+
+    def test_a_dot_dot_after_a_link_in_the_skills_folder_must_name_one_path_by_either_reading(self) -> None:
+        # The skills folder stands in for the temporary root here, so the run lies in it; a `..` after a link there is
+        # allowed only where following the link and reading the text name one path. On Windows, which reads every
+        # `..` by its text, as the guard's resolve does there, a junction's `..` names the text's path, and is allowed.
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "deep").mkdir(parents=True)
+        directory_link(self.root / "link", elsewhere / "deep")
+        make_run(elsewhere / self.run_directory.name, ["csharp-review"])
+        source = self.run_directory / "source" / "app" / "Service.cs"
+        source.write_text("class Service {}\n", encoding="utf-8")
+        through = self.root / "link" / ".." / self.run_directory.name / "source" / "app" / "Service.cs"
+        with mock.patch.object(guard, "SKILLS_FOLDERS", (self.root,)):
+            self.claim()
+            self.assertIsNone(
+                self.decide("Read", file_path=str(self.run_directory / "work" / ".." / "source" / "app" / "Service.cs"))
+            )
+            reason = self.decide("Read", file_path=str(through))
+            if sys.platform == "win32":
+                self.assertIsNone(reason)
+            else:
+                self.assert_denied(reason, f"give the path without '..': {through} names another folder through a link")
+
     def test_local_paths_under_the_run_and_the_skill_are_resolved_and_allowed(self) -> None:
         roundabout = self.run_directory / "work" / ".." / "work" / "csharp-review.prompt.md"
-        self.assertIsNone(self.decide("Read", file_path=str(roundabout)))
+        self.assert_denied(self.decide("Read", file_path=str(roundabout)), "give the path without '..'")
+        self.claim()
         self.assertIsNone(self.decide("Read", file_path=str(self.run_directory / "source" / "app" / "Service.cs")))
         self.assertIsNone(self.decide("Read", file_path=str(guard.REFERENCES / "generic-reviewer.md")))
         self.assertIsNone(self.decide("Grep", pattern="class", path=str(self.run_directory / "source")))
@@ -1029,7 +1127,6 @@ class ReadLogTests(GuardFixture):
         for tool, tool_input in (
             ("Read", {"file_path": service}),
             ("Read", {"file_path": service, "offset": 10}),  # read again: check counts it once
-            ("Read", {"file_path": str(self.source / "app" / ".." / "app" / "Service.cs")}),
             ("Grep", {"pattern": "class", "path": str(self.source / "app" / "Role.cs")}),  # a search of one file
             # Searches, each logged as one: of the snapshot, a folder in it, and the run folder holding it.
             ("Grep", {"pattern": "class", "path": str(self.source)}),
@@ -1058,9 +1155,10 @@ class ReadLogTests(GuardFixture):
         self.assert_denied(self.decide("Read", file_path=str(self.other_run / "source" / "app" / "Service.cs")))
         self.assert_denied(self.decide("Grep", pattern="class", path=str(self.other_run / "source")))
         self.assert_denied(self.decide("Write", file_path=str(log), content="[]"))
+        self.assert_denied(self.decide("Read", file_path=str(self.source / "app" / ".." / "app" / "Service.cs")))
         self.assertEqual(
             [
-                *[self.entry("app/Service.cs")] * 3,
+                *[self.entry("app/Service.cs")] * 2,
                 self.entry("app/Role.cs"),
                 *[guard.search_entry(tool) for tool in ("Grep", "Grep", "Glob", "Grep", "Glob")],
             ],
@@ -2664,7 +2762,7 @@ class ClaimTests(GuardFixture):
         make_run(self.run_directory, ["sql-review"])
         self.assert_denied(self.decide("Write", file_path=self.result()))
 
-    def test_a_new_claim_removes_claims_whose_run_is_gone(self) -> None:
+    def test_a_new_claim_retires_claims_whose_run_is_gone(self) -> None:
         self.claims.mkdir()
         stale = self.claims / f"{OTHER_AGENT}.json"
         stale.write_text(
@@ -2689,7 +2787,11 @@ class ClaimTests(GuardFixture):
             encoding="utf-8",
         )
         self.claim()
-        self.assertEqual(sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in self.claims.iterdir()))
+        self.assertEqual(
+            sorted([f"{AGENT}.json", live.name, guard.RETIRED_FOLDER]),
+            sorted(path.name for path in self.claims.iterdir()),
+        )
+        self.assertEqual([stale.name], [path.name for path in (self.claims / guard.RETIRED_FOLDER).iterdir()])
 
     def test_a_new_claim_keeps_a_claim_whose_run_file_it_cannot_stat(self) -> None:
         # Its run is not known to be gone, so the claim another reviewer holds stays.
@@ -2714,6 +2816,11 @@ class RunFileReplacedForAMomentTests(GuardFixture):
     """The guard's checks that a run holds run.json, which `check`, `next_role`, and finalize replace through
     atomic_file while the guard reads it, made while Windows hides its name for a moment. Holds on every platform, by
     injected absences."""
+
+    def assert_only_retired(self, count: int) -> None:
+        """The claims folder holds this agent's claim and the retired folder, which holds `count` claims."""
+        self.assertEqual([f"{AGENT}.json", guard.RETIRED_FOLDER], sorted(path.name for path in self.claims.iterdir()))
+        self.assertEqual(count, len(list((self.claims / guard.RETIRED_FOLDER).iterdir())))
 
     def test_a_run_whose_run_json_is_hidden_for_a_while_is_found_and_its_first_read_allowed(self) -> None:
         run_file = self.run_directory / "run.json"
@@ -2768,7 +2875,7 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         with hidden_for_a_moment(gone[0] / "run.json", None) as waits:
             self.claim()
         self.assertEqual([], waits)
-        self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
+        self.assert_only_retired(len(gone))
 
     def test_a_claim_whose_run_is_a_regular_file_is_pruned_at_once_without_a_wait(self) -> None:
         # A file where the run's folder should be is no run, and a replace never puts one there, so it is not waited
@@ -2785,7 +2892,7 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         with hidden_for_a_moment(not_a_run / "run.json", None) as waits:
             self.claim()
         self.assertEqual([], waits)
-        self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
+        self.assert_only_retired(1)
 
     def test_a_claim_whose_run_json_is_missing_throughout_is_pruned_once_the_back_off_is_spent(self) -> None:
         self.claims.mkdir()
@@ -2797,7 +2904,7 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         with hidden_for_a_moment(self.other_run / "run.json", None) as waits:
             self.claim()
         self.assertEqual(BACK_OFF, waits)
-        self.assertEqual([f"{AGENT}.json"], sorted(path.name for path in self.claims.iterdir()))
+        self.assert_only_retired(1)
 
 
 STALE_CLAIMS = ("unparseable and old", "of a run that is gone")
@@ -2827,33 +2934,139 @@ class PruneTests(GuardFixture):
             f"Code-review reviewer boundary: the review run {gone} could not be read: {os.strerror(errno.ENOENT)}."
         )
 
+    def test_an_agent_whose_run_is_gone_claims_no_other_run_once_another_claim_prunes_its_own(self) -> None:
+        # The agent has read what the pull request holds under its claim, so a run it claimed after its own was
+        # pruned would be one that content chose. Every later call of it, a first read of another run's prompt included,
+        # is denied naming why.
+        held = str(self.run_directory / "source" / "app" / "Service.cs")
+        Path(held).write_text("class Service {}\n", encoding="utf-8")
+        self.claim()
+        self.assertIsNone(self.decide("Read", file_path=held))
+        shutil.rmtree(self.run_directory)  # as finalize removes it, while the reviewer still runs
+        self.claim(run=self.other_run, agent=OTHER_AGENT)  # another reviewer's first read prunes
+        later = make_run(self.root / "code-review-run-ghi", ["csharp-review"])
+        for tool, tool_input in (
+            ("Read", {"file_path": self.prompt(run=later)}),
+            ("Read", {"file_path": self.prompt(run=self.other_run)}),
+            ("Write", {"file_path": self.result(run=later)}),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assert_denied(
+                    self.decide(tool, **tool_input),
+                    "the review run this reviewer claimed is gone; stop, and write nothing more",
+                )
+        log = guard.read_log(later, "csharp-review", 0)
+        self.assertFalse(log.exists(), "the later run's attempt is left to its reviewer")
+        self.assertFalse(guard.reservation_marker(log).exists(), "and no reservation of it is made")
+        self.assertFalse((self.claims / f"{AGENT}.json").exists(), "no claim is made")
+        self.claim(run=later, agent=THIRD_AGENT)
+        self.assertIsNone(self.decide("Write", agent=THIRD_AGENT, file_path=self.result(run=later)))
+
+    def retired(self) -> Path:
+        """AGENT's claim of the fixture's run, retired by another reviewer's first read once the run is gone; the
+        later run that agent would claim is returned."""
+        self.claim()
+        shutil.rmtree(self.run_directory)
+        self.claim(run=self.other_run, agent=OTHER_AGENT)
+        self.assertTrue((self.claims / guard.RETIRED_FOLDER / f"{AGENT}.json").is_file())
+        return make_run(self.root / "code-review-run-ghi", ["csharp-review"])
+
+    def test_a_claim_whose_move_fails_is_kept_and_its_agent_still_denied(self) -> None:
+        self.claim()
+        shutil.rmtree(self.run_directory)
+        later = make_run(self.root / "code-review-run-ghi", ["csharp-review"])
+        refused = PermissionError(errno.EACCES, "refused by the test")
+        for name in ("the move", "the folder"):
+            with self.subTest(name=name):
+                if name == "the move":
+                    with mock.patch.object(Path, "replace", side_effect=refused):
+                        self.claim(run=self.other_run, agent=OTHER_AGENT)
+                else:  # a file where the retired folder goes, so it cannot be made and the move fails
+                    shutil.rmtree(self.claims / guard.RETIRED_FOLDER, ignore_errors=True)
+                    (self.claims / guard.RETIRED_FOLDER).write_text("", encoding="utf-8")
+                    self.claim(run=self.other_run, agent=OTHER_AGENT)
+                self.assertTrue((self.claims / f"{AGENT}.json").is_file(), "the claim is kept")
+                self.assert_denied(
+                    self.decide("Read", file_path=self.prompt(run=later)),
+                    f"the review run {self.run_directory} could not be read",
+                )
+                self.assertFalse(guard.claimed(later, "csharp-review", 0))
+                (self.claims / f"{OTHER_AGENT}.json").unlink()
+                guard.read_log(self.other_run, "csharp-review", 0).unlink()
+
+    def test_a_retired_name_that_is_not_a_file_or_cannot_be_examined_denies(self) -> None:
+        self.claims.mkdir()
+        retired = self.claims / guard.RETIRED_FOLDER
+        retired.mkdir()
+        (retired / f"{AGENT}.json").mkdir()
+        self.assert_denied(
+            self.decide("Read", file_path=self.prompt()), "this reviewer's retired claim is not a file, so the guard"
+        )
+        self.assert_no_claim_of(AGENT)
+        (retired / f"{AGENT}.json").rmdir()
+        with unstatable(retired / f"{AGENT}.json"):
+            self.assert_denied(self.decide("Read", file_path=self.prompt()), "this reviewer's retired claim cannot be")
+        self.assert_no_claim_of(AGENT)
+        self.claim()  # nothing at the retired name: a first read
+
+    def assert_no_claim_of(self, agent: str) -> None:
+        self.assertFalse((self.claims / f"{agent}.json").exists(), "a denied first read claims nothing")
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0))
+
+    def test_a_retired_claim_still_marks_its_attempt_ended(self) -> None:
+        # A run.json a prune read as gone while the run stays, as one hidden past its waits on Windows, retires a live
+        # reviewer's claim: its end is still marked, so check does not wait the attempt out until it is overdue.
+        self.claim(agent=OTHER_AGENT, role="sql-review")
+        with hidden_for_a_moment(self.run_directory / "run.json", None):
+            self.claim(run=self.other_run)
+        self.assertTrue((self.claims / guard.RETIRED_FOLDER / f"{OTHER_AGENT}.json").is_file())
+        self.assertEqual(0, guard.stop(json.dumps({"agent_id": OTHER_AGENT}), None))
+        lines = guard.read_log(self.run_directory, "sql-review", 0).read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.dumps(guard.ENDED_ENTRY)], lines[-1:])
+
     def test_no_guard_prunes_while_another_does_so_a_claim_made_meanwhile_is_never_removed(self) -> None:
-        # Guard A judges agent X's claim one to prune. Just before A removes it, guard B prunes it and X's next read
-        # claims anew at the same path. A holds the prune's lock, so B leaves the prune to A and claims, and
-        # X's read is judged against the claim still there; without the lock, A would remove the claim X's read was
-        # just let through on, and X's next read would be a first read again.
+        # Guard A judges agent X's claim one to prune. Just before A removes or retires it, guard B prunes it and X's
+        # next read would claim anew at the same path. A holds the prune's lock, so B leaves the prune to A and claims,
+        # and X's read is judged against the claim still there; without the lock, A would remove the claim X's read was
+        # just let through on, and X's next read would be a first read again. Once A has pruned it, X's next read of
+        # an unparseable claim is a first read, and of a claim whose run is gone is denied, its claim retired.
         for kind in STALE_CLAIMS:
             with self.subTest(kind=kind):
                 stale, denied = self.stale_claim(kind)
                 reads: dict[str, str | None] = {}
 
-                def unlink_after_the_race(
-                    path: Path, missing_ok: bool = False, *, stale: Path = stale, reads: dict[str, str | None] = reads
-                ) -> None:
+                def race(path: Path, *, stale: Path = stale, reads: dict[str, str | None] = reads) -> None:
                     if path == stale and not reads:
-                        # Marked first, so a prune B or X makes, had it no lock to wait on, removes for real.
+                        # Marked first, so a prune B or X makes, had it no lock to wait on, prunes for real.
                         reads["started"] = None
                         reads["B"] = self.decide("Read", agent=THIRD_AGENT, file_path=self.prompt("sql-review"))
                         reads["X"] = self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt("sql-review"))
+
+                def unlink_after_the_race(path: Path, missing_ok: bool = False) -> None:
+                    race(path)
                     REAL_UNLINK(path, missing_ok=missing_ok)
 
-                with mock.patch.object(Path, "unlink", unlink_after_the_race):
+                def replace_after_the_race(path: Path, target: Path) -> Path:
+                    race(path)
+                    return REAL_REPLACE(path, target)
+
+                with (
+                    mock.patch.object(Path, "unlink", unlink_after_the_race),
+                    mock.patch.object(Path, "replace", replace_after_the_race),
+                ):
                     self.claim()
                 self.assertEqual(
                     {"started": None, "B": None, "X": denied}, reads, "X's read is judged against the claim A holds"
                 )
-                self.assertFalse(stale.exists(), "A removes the claim it judged")
+                self.assertFalse(stale.exists(), "A prunes the claim it judged")
                 self.unclaim("sql-review", THIRD_AGENT)  # one attempt is one reviewer's
+                if kind == "of a run that is gone":
+                    self.assert_denied(
+                        self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt("sql-review")), "is gone; stop"
+                    )
+                    self.assertFalse(stale.exists(), "a retired agent claims nothing")
+                    self.assertFalse(guard.claimed(self.run_directory, "sql-review", 0))
+                    continue
                 self.claim("sql-review", agent=OTHER_AGENT)
                 self.assertEqual(
                     {
@@ -2934,7 +3147,7 @@ class PruneTests(GuardFixture):
         with mock.patch.object(file_lock, "try_lock", side_effect=unsupported):
             self.claim()
         self.assertFalse(stale.exists())
-        self.assertEqual([f"{AGENT}.json"], [path.name for path in self.claims.iterdir()])
+        self.assertEqual([f"{AGENT}.json", guard.RETIRED_FOLDER], sorted(path.name for path in self.claims.iterdir()))
 
     def test_a_copy_a_killed_create_left_is_pruned_once_old_and_a_younger_one_and_its_claim_are_kept(self) -> None:
         # Holds on every platform CI runs, each of which keeps its temporary directory on a file system with hard

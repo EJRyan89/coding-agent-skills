@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import review_pipeline
 import review_run
 from test_review_archive import unlistable, unstatable
+from test_review_runtime_validation import directory_link
 
 
 def prepared_state(**fields: Any) -> dict[str, Any]:
@@ -699,3 +701,28 @@ def test_the_seal_refuses_a_sealed_file_it_cannot_stat_rather_than_read_it_as_ch
     with unstatable(run / "plan.json"), pytest.raises(PermissionError) as raised:
         review_run.verify_seal(run, state)  # type: ignore[arg-type]  # the fields verify_seal reads
     assert raised.value.filename == str(run / "plan.json")
+
+
+def test_a_self_check_whose_run_or_script_its_double_quotes_cannot_keep_is_refused_naming_it(tmp_path: Path) -> None:
+    # The self-check names the script and the run in double quotes, inside which Bash and PowerShell expand a
+    # dollar sign and a backtick, so a reviewer could not run it; prepare refuses the run before any reviewer starts.
+    odd = tmp_path / "svc$x" / "code-review-run-1"
+    with pytest.raises(review_run.PipelineError, match=r"^the review run path .* holds a dollar sign, which a command"):
+        review_run.self_check_command(odd, "python-review")
+    with (
+        mock.patch.object(review_run, "command_script", return_value=str(tmp_path / "a`b" / "review_pipeline.py")),
+        pytest.raises(review_run.PipelineError, match=r"^the review script path .* holds a backtick, which a command"),
+    ):
+        review_run.self_check_command(tmp_path / "code-review-run-1", "python-review")
+    kept = tmp_path / "it's (a) run" / "code-review-run-1"
+    assert f'--run "{kept}"' in review_run.self_check_command(kept, "python-review")
+
+
+def test_a_start_holding_a_curly_double_quote_falls_back_to_the_resolved_script(tmp_path: Path) -> None:
+    # The start's spelling is kept only where the commands can quote it, as the reviewer guard judges a quoted value:
+    # PowerShell ends a double-quoted value at a curly double quote, which Bash keeps.
+    scripts = Path(review_run.__file__).resolve().parent
+    link = tmp_path / "linked “scripts”"
+    directory_link(link, scripts)
+    with mock.patch.object(sys, "argv", [str(link / "review_pipeline.py"), "prepare"]):
+        assert review_run.command_script("review_source.py") == str(scripts / "review_source.py")

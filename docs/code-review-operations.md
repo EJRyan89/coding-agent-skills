@@ -219,10 +219,13 @@ so no `run.json` from a pull request's tree can name a role or a result file. Be
 call names, it holds the path's text to the temporary directory and `ejryan89-code-review-core`'s own folder, and denies a
 network or device path (`\\host\share`, `//host/share`, `\\?\`, `\\.\`) or any other path unresolved: resolving a
 path to a host that does not answer can outlast the hook's timeout, and Claude Code lets a call through when its
-hook times out. Read, Grep, and Glob compare the resolved path against the stored claim, so nested source remains
+hook times out. A `..` is denied by its text too, unless it steps back out of a folder in the folder holding
+`ejryan89-code-review-core`, as the scripts review-prs's grant names through `${CLAUDE_SKILL_DIR}/..` do, and there it
+is allowed only where following each link and reading the text name one path: a link before a `..` makes it name
+another folder than its text, which `review_source.py` reads when it resolves the run it is given. Read, Grep, and Glob compare the resolved path against the stored claim, so nested source remains
 readable while paths that escape the run, including a junction to another run, are denied. The guarded reviewer
 exposes Bash, not PowerShell. Its quoted command values nevertheless exclude the double-quote delimiters of either
-shell, including PowerShell's smart double quotes, and a script or run value cannot end in a backslash. This conservative value rule does not add a PowerShell tool or guard.
+shell, including PowerShell's smart double quotes, and a script or run value cannot end in a backslash. This conservative value rule does not add a PowerShell tool or guard. `prepare` refuses a run whose run or script path breaks that rule, naming the path, the character, and the remedy, before any reviewer starts, so no reviewer is given a command the guard would deny or a shell would run with another path; the Copilot CLI host's prompt names no command, so its runs are not refused.
 
 ### Batch eligibility
 

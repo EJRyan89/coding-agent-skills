@@ -9,6 +9,13 @@ prompt describes. It reads the hook event as JSON on stdin and prints a deny dec
   the temporary directory, where prepare makes every run, or this skill's folder. A network or device path, or any
   other path, is denied unresolved, because resolving a path to a host that does not answer can block past the hook's
   timeout, and Claude Code lets a call through when its hook times out.
+- A `..` in a path names the folder above the one before it by its text, while a file system that follows a link
+  before the `..` names the folder above the link's target, as `review_source.py`, which resolves the run it is given,
+  does; and a tool may read it either way. So a `..` may step back out only of a folder that lies, by its text, in
+  the folder holding this skill, the user's own, as the script a role's prompt names through review-prs's grant,
+  `${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/...`, does, and only where both readings name one path;
+  any other `..`, in the temporary directory, where another account may own a link in a shared one, included, is
+  denied by its text, before anything resolves it. Nothing the pipeline writes names a run with a `..`.
 - First, one Read of a role's prompt file, which binds the reviewer to that role and its run: its claim. The task
   names the prompt, and nothing else may be read before it, so no content from the pull request can choose the
   role. The run is the outermost `code-review-run-*` folder holding `run.json` under the temporary directory, the
@@ -34,9 +41,11 @@ prompt describes. It reads the hook event as JSON on stdin and prints a deny dec
   `$` stands before a letter, even in single quotes, so a pattern holding one is denied with the step to write it as
   `[$]`; a path holding one, which has no other spelling, is allowed and is asked about. The script and the run are
   in double quotes, and may hold no double quote (ASCII or PowerShell's smart variants), backtick, dollar sign, or
-  line break, nor end in a backslash, which would escape the closing quote. Each command is read as the reviewer
-  wrote it, less the ASCII spaces, tabs, and line feeds at either end, so a character Bash keeps there, such as a
-  form feed, a carriage return, U+001C to U+001F, U+0085, or a Unicode space, is read, and no allowed form holds it.
+  line break, nor end in a backslash, which would escape the closing quote; `prepare` refuses, before any reviewer
+  starts, a run whose run or script path breaks that rule (`unquotable_command_path`). Each command is read as the
+  reviewer wrote it, less the ASCII spaces, tabs, and line feeds at either end, so a character Bash keeps there, such
+  as a form feed, a carriage return, U+001C to U+001F, U+0085, or a Unicode space, is read, and no allowed form holds
+  it.
   The guarded reviewer exposes Bash, not PowerShell; its values conservatively exclude delimiters from either shell.
 - A role whose `run.json` entry declares its `self_check`, as the review-insights synthesis run does, runs that one
   command, exactly as declared, and none of the reviewer commands above. The run's author is the script that made
@@ -59,8 +68,14 @@ then remove, as where a file system refuses it while another reader holds the cl
 the copy is pruned with the leftovers of failed claims. The create puts the claim in place by a hard link, so a claims
 folder whose file system has none denies every first read, naming that remedy; the create's empty reservation is never
 allowed, since a claim seen empty would deny its reviewer as unreadable. Each first read prunes, under a lock, the
-claims whose run is gone and the leftovers of failed claims, and removes only a file it judged, so a claim made after
-the judgment is never removed.
+claims whose run is gone and the leftovers of failed claims, and prunes only a file it judged, so a claim made after
+the judgment is never pruned. A claim whose run is gone is retired, never removed: the prune moves it into the claims
+folder's `retired` folder, and every later call of its agent is denied naming that its run is gone, a first read of
+another run's prompt included, since that agent may have read what a pull request holds, which must never choose a run.
+The guard never removes a retired claim, so it relies on Claude Code never giving two agents one ID while the claims
+folder keeps it. An operating system's cleaner of the folder may remove it, as macOS cleans its temporary directory of
+files left unread for days, a Linux login session's runtime directory goes at logout, and Windows' Storage Sense
+empties the temporary folder: that agent's next read is then a first read again, the one gap retiring leaves.
 
 The hook also counts what a reviewer reads: a claim creates the read log of the role's attempt it claimed in the
 run's `work` folder, and each allowed Read of a file, or Grep of one file, under the run's source snapshot appends that
@@ -144,7 +159,7 @@ import json_reader
 import json_writer
 import private_folder
 from console import run_main
-from executable_locator import PYTHON
+from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line
 from path_containment import may_lie_in, relative_within, resolved_path, within
 from path_keys import path_key, same_parts
@@ -200,6 +215,19 @@ WRITE_TOOLS = {"Write", "Edit"}
 # quote and leave what follows outside quotes, though the path still normalizes to the known script or run.
 SHELL_BREAKS = r'"`$\r\n\u201c\u201d\u201e'
 QUOTED_VALUE = rf"[^{SHELL_BREAKS}]*[^{SHELL_BREAKS}\\]"
+# Each character SHELL_BREAKS holds, named as `quoted_value_refusal` names it: Bash and PowerShell expand a dollar sign
+# and a backtick inside double quotes, a double quote, or in PowerShell a curly one, ends them, and a line break ends
+# the command.
+QUOTE_BREAK_NAMES = {
+    '"': "a double quote",
+    "\u201c": "a curly double quote",
+    "\u201d": "a curly double quote",
+    "\u201e": "a curly double quote",
+    "`": "a backtick",
+    "$": "a dollar sign",
+    "\r": "a line break",
+    "\n": "a line break",
+}
 # Each command names Python as review-prs's rendered grant does, by the platform's command.
 SELF_CHECK = re.compile(
     rf'^{re.escape(PYTHON)} -B "(?P<script>{QUOTED_VALUE})" validate-result --run "(?P<run>{QUOTED_VALUE})" '
@@ -287,6 +315,12 @@ SPENT = (
     "recording the synthesis already judged the attempt this agent claimed, so a rerun is a fresh agent's; stop, and "
     "write nothing more"
 )
+# Why a reviewer is denied every call once a prune retired its claim, its run gone: it may have read what a pull request
+# holds, so it never claims another run. The guard tells reviewers apart by the agent ID alone, so this also holds an
+# agent of a later session that Claude Code gave the same ID, which it never does, while the claim stays retired.
+RETIRED = "the review run this reviewer claimed is gone; stop, and write nothing more: a rerun is a fresh reviewer's"
+# The folder in the claims folder a claim whose run is gone is moved into, never removed from by the guard.
+RETIRED_FOLDER = "retired"
 # Why a reviewer is denied every call when an earlier release of the guard made its claim, binding it to a prompt
 # rather than an attempt, so no call can be judged against it.
 EARLIER_CLAIM = (
@@ -329,6 +363,10 @@ def _spellings(root: Path) -> tuple[Path, ...]:
 
 # This skill's folder, which holds the references and the scripts the allowed commands run.
 SKILL_ROOTS = _spellings(Path(__file__).absolute().parents[1])
+# The folder holding this skill, the only one a `..` may step back out of a folder in: review-prs's grant names this
+# skill's scripts from its own folder, `${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/`. It is the user's
+# own, as the deployer or a plugin install made it, even in a throwaway home under the temporary directory.
+SKILLS_FOLDERS = _spellings(Path(__file__).absolute().parents[2])
 
 
 def temporary_roots() -> tuple[Path, ...]:
@@ -605,12 +643,13 @@ def _append_entries(claim: Claim, entries: Sequence[str | dict[str, str] | dict[
 
 
 def _path(value: Any, cwd: Path) -> Path:
-    return _resolve_local(_given(value, cwd))
+    return _resolve_local(*_given(value, cwd))
 
 
-def _given(value: Any, cwd: Path) -> Path:
+def _given(value: Any, cwd: Path) -> tuple[Path, Path]:
     """A path as the reviewer gave it, made absolute against `cwd` and normalized by its text alone, before anything
-    resolves it: the spelling `_check_snapshot` judges, since resolving may give a left-out name the kept file's."""
+    resolves it: the spelling `_check_snapshot` judges, since resolving may give a left-out name the kept file's; and
+    the same path made absolute but not normalized, each `..` in it one `_refuse_stepping_out` allowed."""
     try:
         value = READ.string(value, "the path")
     except FieldError as exc:
@@ -621,18 +660,45 @@ def _given(value: Any, cwd: Path) -> Path:
     path = Path(text)
     if not path.is_absolute():
         path = cwd / path
-    return Path(os.path.normpath(path))
+    _refuse_stepping_out(path)
+    return Path(os.path.normpath(path)), path
 
 
-def _resolve_local(path: Path) -> Path:
+def _refuse_stepping_out(path: Path) -> None:
+    """Deny, by its text alone, an absolute path in which a `..` steps back out of a folder that does not lie in the
+    folder holding this skill (`SKILLS_FOLDERS`): a link there could make the folder the `..` names by following it
+    another than the one its text names. The folder a `..` steps out of is the path before it, normalized by its
+    text."""
+    folder = Path(path.anchor)
+    for part in path.parts[1:]:
+        if part != "..":
+            folder /= part
+            continue
+        if not any(within(folder, root) for root in SKILLS_FOLDERS):
+            raise Denied(
+                f"give the path without '..': {path} steps back out of {folder}, and a link there could name another "
+                "folder than its text does"
+            )
+        folder = folder.parent
+
+
+def _resolve_local(path: Path, given: Path | None = None) -> Path:
     """Resolve a normalized path only once its text shows it local and under `local_roots`. Resolving a network path
     to a host that does not answer blocks for longer than the hook's timeout, and Claude Code lets a call through when
-    its hook times out, so such a path is denied by its text alone."""
+    its hook times out, so such a path is denied by its text alone. Where the path was `given` with a `..`, which
+    `_refuse_stepping_out` allowed only in the folder holding this skill, the given path is resolved too, following
+    each link before the `..` after it, and denied unless both name one path as its file system compares them; on
+    Windows, which reads every `..` by its text, they always do."""
     if NETWORK_OR_DEVICE.match(str(path)):
         raise Denied(f"give a local path, not a network or device path; {path} is one")
     if not any(within(path, root) for root in local_roots()):
         raise Denied(f"give an absolute path inside your review run folder; {path} is outside every folder it may use")
-    return Path(os.path.normpath(resolved_path(path)))
+    resolved = resolved_path(path)
+    if given is not None and ".." in given.parts and path_key(resolved_path(given)) != path_key(resolved):
+        raise Denied(
+            f"give the path without '..': {given} names another folder through a link than its text does, {path}"
+        )
+    return Path(os.path.normpath(resolved))
 
 
 def _same(first: Path, second: Path) -> bool:
@@ -786,6 +852,7 @@ def _load_claim(agent: str) -> Claim | None:
     try:
         claim = json_reader.read_file(claims / f"{agent}.json")
     except FileNotFoundError:
+        _refuse_retired(claims, agent)
         return None
     except (OSError, ValueError) as exc:
         raise Denied(UNREADABLE_CLAIM) from exc
@@ -806,10 +873,25 @@ def _load_claim(agent: str) -> Claim | None:
     return run, role
 
 
+def _refuse_retired(claims: Path, agent: str) -> None:
+    """Deny the call of an agent whose claim a prune retired. It is read after the claim is found missing, and a prune
+    moves a claim by one rename, so at every moment one of the two names is there. Anything but a file or nothing at
+    the retired name, or a name that cannot be examined, denies too, since the agent may be one that was retired."""
+    reason = file_presence.refusal_reason(claims / RETIRED_FOLDER / f"{agent}.json")
+    if reason == file_presence.MISSING:
+        return
+    if reason is None:
+        raise Denied(RETIRED)
+    raise Denied(f"this reviewer's retired claim {reason}, so the guard cannot tell whether its run is gone")
+
+
 def _prune_claims(claims: Path) -> None:
-    """Remove each claim in `claims`, the folder claims_folder found the user's own, whose run is gone: finalize
-    removes a run's folder, run.json with it. A claim whose run.json it cannot stat, or finds something else in place
-    of, is kept: the error leaves it, as one it cannot read or stat is.
+    """Retire each claim in `claims`, the folder claims_folder found the user's own, whose run is gone: finalize
+    removes a run's folder, run.json with it. A retired claim is moved into `RETIRED_FOLDER`, where `_load_claim` finds
+    it and denies its agent every call, so an agent that may have read a pull request's content never makes a first
+    read again; a folder that cannot be made, or a move that fails, keeps the claim where it is, which denies the agent
+    as one whose run cannot be read. A claim whose run.json it cannot stat, or finds something else in place of, is
+    kept: the error leaves it, as one it cannot read or stat is.
 
     A claim that does not parse, or holds a field of the wrong kind, is removed once its modification time is
     `UNREADABLE_CLAIM_AGE` old, so it is not kept for good. Its agent's next read is then a first read again, which may
@@ -820,7 +902,8 @@ def _prune_claims(claims: Path) -> None:
     one a made claim's create could not remove, named `LEFTOVER_COPY`, is never read as one, and is removed once it
     is `LEFTOVER_COPY_AGE` old.
 
-    A prune removes only the file it judged, so a claim made after it judged the path is never removed. It holds the
+    A prune removes or retires only the file it judged, so a claim made after it judged the path is never removed. It
+    holds the
     lock of `PRUNE_LOCK` throughout, so no other guard prunes meanwhile: only a prune removes a claim, and a create
     never replaces one, so while the lock is held nothing can put a newer claim where a judged one is. A guard that
     finds the lock held leaves the prune to its holder, and one whose lock cannot be opened, or is refused for a
@@ -854,44 +937,62 @@ def _prune_claims(claims: Path) -> None:
             _prune(path, _stale_claim)
         for path in file_presence.matching(claims, LEFTOVER_COPY):
             if _is_old_copy(path):
-                _prune(path, _leftover_copy)
+                _prune(path, _old_copy)
     finally:
         if descriptor is not None:
             file_lock.release(descriptor, lock)
 
 
-def _prune(path: Path, stale: Callable[[os.stat_result, BinaryIO], bool]) -> None:
-    """Remove `path` when `stale`, given the status and the open content of the file there, judges it one to prune, and
+# What a prune does with a file it judged: keep it, remove it, or retire it.
+KEEP, REMOVE, RETIRE = "keep", "remove", "retire"
+
+
+def _prune(path: Path, stale: Callable[[os.stat_result, BinaryIO], str]) -> None:
+    """Remove or retire `path` as `stale`, given the status and the open content of the file there, judges it, and
     only while `path` still names that file, so a file put at `path` after the judgment is kept. The file is held open
     from the judgment to the comparison, so its identity is never reused for another meanwhile, and closed before the
-    removal, which Windows refuses while a handle without delete sharing holds it. Any OSError keeps the file."""
+    removal or the move, which Windows refuses while a handle without delete sharing holds it. Any OSError keeps the
+    file."""
     with contextlib.suppress(OSError):
         with path.open("rb") as handle:
             judged = os.fstat(handle.fileno())
-            if not stale(judged, handle) or not os.path.samestat(judged, path.lstat()):
+            verdict = stale(judged, handle)
+            if verdict == KEEP or not os.path.samestat(judged, path.lstat()):
                 return
-        path.unlink()
+        if verdict == RETIRE:
+            _retire(path)
+        else:
+            path.unlink()
 
 
-def _stale_claim(status: os.stat_result, content: BinaryIO) -> bool:
-    """Whether a claim is one to prune: one whose run's run.json is gone, or one that does not parse, or holds a field
-    of the wrong kind, once its modification time is `UNREADABLE_CLAIM_AGE` old. The check for the run's `run.json` is
-    `atomic_file.present_when_replaced`'s, since `check` replaces the file while another agent's first read prunes
-    claims, so on Windows a live reviewer's claim is never pruned for a name hidden for a moment. A run whose folder is
-    gone, as finalize leaves it, is gone at once, never waited out: a replace hides a file's name, never its run's
-    folder, so a prune of many finished runs' claims stays within the hook's time."""
+def _retire(claim: Path) -> None:
+    """Move a claim whose run is gone into `RETIRED_FOLDER`, made owner only inside the user's own claims folder, by
+    one rename, so its agent's claim is never missing from both names. An OSError keeps the claim."""
+    retired = claim.parent / RETIRED_FOLDER
+    with contextlib.suppress(FileExistsError):  # a file in its place fails the move below
+        retired.mkdir(mode=0o700)
+    claim.replace(retired / claim.name)
+
+
+def _stale_claim(status: os.stat_result, content: BinaryIO) -> str:
+    """What a prune does with a claim: retire one whose run's run.json is gone, remove one that does not parse, or
+    holds a field of the wrong kind, once its modification time is `UNREADABLE_CLAIM_AGE` old, and keep any other.
+    The check for the run's `run.json` is `atomic_file.present_when_replaced`'s, since `check` replaces the file while
+    another agent's first read prunes claims, so on Windows a live reviewer's claim is never pruned for a name hidden
+    for a moment. A run whose folder is gone, as finalize leaves it, is gone at once, never waited out: a replace hides
+    a file's name, never its run's folder, so a prune of many finished runs' claims stays within the hook's time."""
     try:
         claim = json_reader.loads(content.read().decode("utf-8"))
         run = READ.string(READ.json_object(claim, "claim").get("run"), "claim.run", empty=True)
     except (ValueError, FieldError):
-        return time.time() - status.st_mtime >= UNREADABLE_CLAIM_AGE
+        return REMOVE if time.time() - status.st_mtime >= UNREADABLE_CLAIM_AGE else KEEP
     folder = Path(run)
     try:
         if not file_presence.is_directory(folder):
-            return True
+            return RETIRE
     except file_presence.NotADirectory:
-        return True
-    return not atomic_file.present_when_replaced(folder / RUN_FILE)
+        return RETIRE
+    return KEEP if atomic_file.present_when_replaced(folder / RUN_FILE) else RETIRE
 
 
 def _is_old_copy(path: Path) -> bool:
@@ -903,9 +1004,14 @@ def _is_old_copy(path: Path) -> bool:
         return False
 
 
-def _leftover_copy(status: os.stat_result, _content: BinaryIO | None = None) -> bool:
+def _leftover_copy(status: os.stat_result) -> bool:
     """Whether a copy beside the claims is one a killed create left: `LEFTOVER_COPY_AGE` old."""
     return time.time() - status.st_mtime >= LEFTOVER_COPY_AGE
+
+
+def _old_copy(status: os.stat_result, _content: BinaryIO) -> str:
+    """What a prune does with a copy beside the claims: remove one a killed create left, and keep any other."""
+    return REMOVE if _leftover_copy(status) else KEEP
 
 
 def _claim(agent: str, path: Path, *, stops: bool = False) -> None:
@@ -1112,8 +1218,8 @@ def _ways(relative: str) -> list[str]:
 
 def _check_read(tool: str, tool_input: dict[str, Any], cwd: Path, claim: Claim | None) -> None:
     key = "file_path" if tool == "Read" else "path"
-    given = _given(tool_input.get(key), cwd)
-    path = _resolve_local(given)
+    given, absolute = _given(tool_input.get(key), cwd)
+    path = _resolve_local(given, absolute)
     pattern: str | None = None
     if tool == "Glob":
         try:
@@ -1179,6 +1285,43 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
             _append_entry(claim, search_entry("source-search"))
         return
     raise Denied("run no command except the self-check and source commands the prompt gives, exactly as written")
+
+
+def quoted_value_refusal(value: str) -> str | None:
+    """Why `value`, a script or run path, cannot stand in the double quotes of a command the guard allows, as
+    QUOTED_VALUE holds it, naming each character that breaks them, or None when it can."""
+    if re.fullmatch(QUOTED_VALUE, value):
+        return None
+    held = sorted({name for character, name in QUOTE_BREAK_NAMES.items() if character in value})
+    if held:
+        return "holds " + " and ".join(held)
+    return "ends in a backslash" if value else "is empty"
+
+
+def unquotable_command_path(which: str, path: str | os.PathLike[str]) -> str | None:
+    """Why no command a role's prompt gives could name `path`, the review `which` (`run` or `script`), so the run is
+    refused before any reviewer starts, with the remedy, or None when it can: a command the guard then denied, or a
+    shell ran with another path, would fail every source read and self-check, and the review would judge the change
+    without them. A path the home folder puts the character in says so, since moving the run or the skills elsewhere
+    under it would not help."""
+    text = str(path)
+    refusal = quoted_value_refusal(text)
+    if refusal is None:
+        return None
+    remedy = (
+        "set TMPDIR, or TEMP on Windows, to a folder whose path holds none, since prepare makes the run there"
+        if which == "run"
+        else "install the skills in a folder whose path holds none"
+    )
+    with contextlib.suppress(RelativeEnvironmentPath, OSError):  # no home folder can be found: the remedy stands alone
+        home = absolute_home()
+        held = quoted_value_refusal(str(home))
+        if held is not None and within(text, home):
+            remedy += f"; your home folder {str(home)!r} {held} itself, so choose a folder outside it"
+    return (
+        f"the review {which} path {text!r} {refusal}, which a command's double quotes do not keep in Bash and "
+        f"PowerShell, so no reviewer could run the commands its prompt gives; {remedy}"
+    )
 
 
 def single_quoted(value: str) -> str:
@@ -1424,7 +1567,9 @@ def stop(stream: str, plugin: str | None = PLUGIN) -> int:
 
     The claim is read as it stands, not through `_load_claim`, which refuses one whose attempt the run has moved past:
     the reviewer check set aside marks the end of the attempt it claimed, never its retry's, whose log is the retry's
-    own claim's. A mark only appends to a log that is there, as every read's does, so it never shows a claim."""
+    own claim's. A claim the prune retired is read where it was moved, so an attempt whose run.json a prune read as gone
+    while the run stayed still gets its mark. A mark only appends to a log that is there, as every read's does, so it
+    never shows a claim."""
     with contextlib.suppress(Exception):
         event = json_reader.loads(stream)
         if not isinstance(event, dict) or (plugin is not None and _another_agents_call(event, plugin)):
@@ -1432,7 +1577,12 @@ def stop(stream: str, plugin: str | None = PLUGIN) -> int:
         agent = event.get("agent_id")
         if not isinstance(agent, str) or not AGENT_ID.fullmatch(agent):
             return 0
-        claim = READ.json_object(json_reader.read_file(claims_folder() / f"{agent}.json"), "claim")
+        claims = claims_folder()
+        claim_path = claims / f"{agent}.json"
+        if file_presence.refusal_reason(claim_path) == file_presence.MISSING:  # a prune retired it
+            claim_path = claims / RETIRED_FOLDER / f"{agent}.json"
+        stored = json_reader.read_file(claim_path)
+        claim = READ.json_object(stored, "claim")
         run = READ.string(claim.get("run"), "claim.run")
         role = READ.string(claim.get("role"), "claim.role")
         attempt = READ.integer(claim.get("attempt"), "claim.attempt", minimum=0)
