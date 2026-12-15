@@ -3840,18 +3840,23 @@ class AttemptMarkTests(GuardFixture):
         self.assertEqual([self.STOPS], self.entries())
 
     def test_a_tracked_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
+        # Another reviewer's live log beside it: a mark only appends to a log that is there, so only a log another
+        # claim made shows a stop that marks a role it did not claim.
         self.tracked_claim()
+        self.tracked_claim("sql-review", agent=OTHER_AGENT)
         self.assertEqual([self.STOPS], self.entries())
         self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
         self.assertEqual([self.STOPS, self.ENDED], self.entries())
-        self.assertEqual([], self.entries("sql-review") if guard.claimed(self.run_directory, "sql-review", 0) else [])
+        self.assertEqual([self.STOPS], self.entries("sql-review"), "the other reviewer's attempt is not marked")
 
     def test_a_plugin_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
         # The plugin's hooks file runs SubagentStop for every subagent, so the guard tells its reviewer apart by the
         # namespaced type Claude Code gives a plugin's agent; that reviewer's end is marked as the deployed one's is.
         self.tracked_claim()
+        self.tracked_claim("sql-review", agent=OTHER_AGENT)
         self.assertEqual("", self.stopped(plugin="a-suite", agent_type="a-suite:code-review-reviewer"))
         self.assertEqual([self.STOPS, self.ENDED], self.entries())
+        self.assertEqual([self.STOPS], self.entries("sql-review"), "the other reviewer's attempt is not marked")
 
     def test_a_stop_of_an_unclaimed_agent_or_another_agent_type_marks_nothing(self) -> None:
         self.tracked_claim()
