@@ -968,13 +968,15 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn(
             "wait_for_reviewers(_subagent_runs(args)", source.split("def _run_wait_reviewers(", 1)[1].split("\ndef ")[0]
         )
-        # review-document starts native subagents the same way, so it waits the same way.
+        # review-document starts native subagents the same way, so it waits the same way, and stops once they have all
+        # returned, as one that returned still owing lines of its diff would hold the wait to the reviewer limit.
         _, document = frontmatter_and_body(
             (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
         )
         self.assertIn(
             f'Then run `wait-reviewers --runs "<run list>" --timeout {timeout}` with a command timeout of at least '
-            f"{command_minutes} minutes, again while it prints `RUNNING`.",
+            f"{command_minutes} minutes, again while it prints `RUNNING`, until every subagent you started has "
+            "returned: then stop waiting, whatever it last printed.",
             document,
         )
 
