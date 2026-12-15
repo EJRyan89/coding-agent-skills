@@ -2405,12 +2405,12 @@ class StatusLineTests(TemporaryTestCase):
 
     def test_a_script_in_a_language_the_inventory_does_not_read_is_unread_never_a_failed_scan(self) -> None:
         # A Node script a command ran was read as Bash, which the grammar refuses, and the scan ended FAILED, so a skill
-        # that ships one was not audited at all (#4064). Its codes are unread, and each status word its text holds may
+        # that ships one was not audited at all. Its codes are unread, and each status word its text holds may
         # be one it prints.
         for name in ("check_lock.js", "check_lock.mjs", "check_lock.cjs", "check_lock.ts", "check_lock.JS"):
             with self.subTest(name):
                 folder = self.skill(
-                    f"Run `node ${{CLAUDE_SKILL_DIR}}/scripts/{name}`. It prints `STALE` and exits 4 when the lock "
+                    "Run `node ${CLAUDE_SKILL_DIR}/scripts/" + name + "`. It prints `STALE` and exits 4 when the lock "
                     "file is stale.\n",
                     'const fs = require("fs");\nif (fs.readFileSync("package-lock.json", "utf8").includes("stale")) '
                     '{\n  console.log("STALE");\n  process.exit(4);\n}\nconsole.log("FRESH");\n',
@@ -6016,7 +6016,7 @@ def test_a_bash_script_s_facts_are_read_as_bash_runs_it() -> None:
 @pytest.mark.parametrize("suffix", [".js", ".mjs", ".cjs", ".ts", ".rb", ".JS"])
 def test_a_script_in_a_language_the_inventory_does_not_read_is_one_unread_exit(suffix: str) -> None:
     # Only Python, Bash, and PowerShell are read; any other script was read as Bash, and the grammar's refusal ended
-    # the scan (#4064). What it prints and exits with is not measured: every status word its text holds may be one it
+    # the scan. What it prints and exits with is not measured: every status word its text holds may be one it
     # prints, no line it prints is known, and its exit is unread, on its first line.
     text = '// PENDING\nconsole.log("STALE");\nprocess.exit(4); /* exit 9 */\n'
     facts = skill_inventory.script_facts(Path("scripts") / f"check{suffix}", text)
