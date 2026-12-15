@@ -569,23 +569,54 @@ class UnquotableSynthesisTests(SynthesisFixture):
         odd = self.root / "tmp`x"
         odd.mkdir()
         summary = self.root / "svc$x"
+        script = self.root / "skills$x" / "review_insights.py"
         config = json.loads(self.config_path.read_text(encoding="utf-8"))
-        for which, temporary, summary_root, refused in (
-            ("report", kept, summary, f"the synthesis report path '{summary}{os.sep}"),
-            ("temporary directory", odd, self.root / "summaries", f"the synthesis temporary directory path '{odd}'"),
+        for which, temporary, summary_root, named, refused, remedy in (
+            (
+                "script",
+                kept,
+                self.root / "summaries",
+                script,
+                f"the synthesis script path '{script}'",
+                "install the skills in a folder whose path holds none",
+            ),
+            (
+                "report",
+                kept,
+                summary,
+                ri.SCRIPT,
+                f"the synthesis report path '{summary}{os.sep}",
+                "write the report in a folder whose path holds none",
+            ),
+            (
+                "temporary directory",
+                odd,
+                self.root / "summaries",
+                ri.SCRIPT,
+                f"the synthesis temporary directory path '{odd}'",
+                "set TMPDIR, or TEMP on Windows, to a folder whose path holds none, since report stages the run there",
+            ),
         ):
             config["summary_root"] = str(summary_root)
             self.config_path.write_text(json.dumps(config), encoding="utf-8")
             with self.subTest(which=which):
                 with (
+                    mock.patch.object(ri, "SCRIPT", named),
                     mock.patch.object(tempfile, "tempdir", str(temporary)),
                     mock.patch.object(tempfile, "mkdtemp", wraps=tempfile.mkdtemp) as made,
                 ):
                     result = self.run_main("report", "--start", "2026-01-01", "--end", "2026-01-31")
                 self.assertFailed(result, refused)
                 self.assertIn("which its self-check's double quotes do not keep in Bash and PowerShell", result[1])
+                self.assertIn(f"; {remedy}\n", result[1], "the remedy is the message's whole end")
                 made.assert_not_called()
                 self.assertEqual([], list(temporary.iterdir()), "no run folder is left")
+
+    def test_a_temporary_directory_whose_own_text_ends_in_a_separator_is_judged_as_the_result_names_it(self) -> None:
+        # A drive root, whose text ends in a backslash on Windows, is judged followed by the run's prefix, as the
+        # self-check names the result inside it; elsewhere the same text is a name the prefix follows the same way.
+        kept = self.root / "kept"
+        rs.refuse_unquotable_run(kept / "s.py", kept / "r.json", Path("C:\\"))  # refuses nothing, so returns
 
     def test_each_path_the_self_check_names_is_refused_naming_it_and_its_remedy(self) -> None:
         kept = self.root / "kept"
@@ -593,7 +624,11 @@ class UnquotableSynthesisTests(SynthesisFixture):
         for which, given, remedy in (
             ("script", {"script": odd / "s.py"}, "install the skills in a folder whose path holds none"),
             ("report", {"report_path": odd / "r.json"}, "write the report in a folder whose path holds none"),
-            ("result", {"result": odd / "result.json"}, "set TMPDIR, or TEMP on Windows, to a folder"),
+            (
+                "result",
+                {"result": odd / "result.json"},
+                "set TMPDIR, or TEMP on Windows, to a folder whose path holds none, since report stages the run there",
+            ),
         ):
             arguments = {"script": kept / "s.py", "report_path": kept / "r.json", "result": kept / "result.json"}
             arguments.update(given)
@@ -601,7 +636,7 @@ class UnquotableSynthesisTests(SynthesisFixture):
                 rs.check_command(arguments["script"], arguments["report_path"], arguments["result"])
             message = str(raised.exception)
             self.assertIn(f"the synthesis {which} path {str(next(iter(given.values())))!r} holds a backtick", message)
-            self.assertIn(remedy, message)
+            self.assertTrue(message.endswith(f"; {remedy}"), message)
         self.assertEqual(
             f'{PYTHON} -B "{kept / "s.py"}" synthesize --report "{kept / "r.json"}" '
             f'--result "{kept / "result.json"}" --check',

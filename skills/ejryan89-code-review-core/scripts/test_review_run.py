@@ -726,3 +726,12 @@ def test_a_start_holding_a_curly_double_quote_falls_back_to_the_resolved_script(
     directory_link(link, scripts)
     with mock.patch.object(sys, "argv", [str(link / "review_pipeline.py"), "prepare"]):
         assert review_run.command_script("review_source.py") == str(scripts / "review_source.py")
+
+
+def test_a_relative_start_falls_back_to_the_resolved_script(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A start named relative to the folder prepare ran in names the pipeline, but a reviewer runs its commands from
+    # another folder, so the prompt gives the resolved path, not the relative spelling.
+    scripts = Path(review_run.__file__).resolve().parent
+    monkeypatch.chdir(scripts)
+    with mock.patch.object(sys, "argv", ["review_pipeline.py", "prepare"]):
+        assert review_run.command_script("review_source.py") == str(scripts / "review_source.py")

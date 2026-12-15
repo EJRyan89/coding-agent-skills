@@ -955,6 +955,13 @@ class LocalPathTests(GuardFixture):
             ):
                 with self.subTest(tool=tool, tool_input=tool_input):
                     self.assert_denied(self.decide(tool, **tool_input), f"give the path without '..': {through.parent}")
+        # The reason names the folder the `..` steps back out of and why its text is not enough, whole.
+        given = self.root / "link" / ".." / self.run_directory.name / "source" / "app" / "Service.cs"
+        self.assertEqual(
+            f"Code-review reviewer boundary: give the path without '..': {given} steps back out of "
+            f"{self.root / 'link'}, and a link there could name another folder than its text does.",
+            self.decide("Read", file_path=str(given)),
+        )
         # A first read through it claims nothing.
         self.unclaim()
         through = self.root / "link" / ".." / self.run_directory.name / "work" / "csharp-review.prompt.md"
