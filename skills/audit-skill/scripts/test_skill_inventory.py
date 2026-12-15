@@ -6040,6 +6040,15 @@ def test_a_script_in_a_language_the_inventory_does_not_read_is_one_unread_exit(s
     assert facts.unread == [(1, f"<the whole {suffix} script, not read>" if suffix else "<the whole script, not read>")]
 
 
+def test_a_script_not_read_prints_a_line_of_a_status_word_three_characters_long_and_none_shorter() -> None:
+    # A status word is at least three characters, so ID names no line: in a script not read, a word of exactly three
+    # may start a line it prints, as in any script read, and one of two is a word but never a line.
+    text = 'console.log("OK");\nconsole.log("BAD");\n'
+    facts = skill_inventory.script_facts(Path("scripts") / "check.js", text)
+    assert facts.words == {"OK", "BAD"}
+    assert facts.lines == {"BAD": 2}
+
+
 def test_a_bash_script_bash_refuses_stops_the_status_comparison(tmp_path: Path) -> None:
     folder = tmp_path / "alpha"
     write(folder / "SKILL.md", "---\nname: alpha\n---\nRun it.\n")
