@@ -89,6 +89,49 @@ def _link_to_nothing(path: Path) -> FileExistsError:
     return FileExistsError(errno.EEXIST, "a symbolic link to nothing is in the lock file's place; remove it", str(path))
 
 
+# The open's flag that returns at once from a FIFO rather than waiting for its other end, where the platform has one,
+# so what was opened can be judged; a regular file's reads and locks ignore it. Windows has neither the flag nor a FIFO
+# a folder can hold.
+NONBLOCKING = getattr(os, "O_NONBLOCK", 0)
+
+
+def _not_regular(path: Path) -> OSError:
+    """The refusal of anything but a regular file in the lock file's place, naming the path: no `take` made it, and a
+    FIFO, a socket, or a device it leads to holds no lock of this one's kind."""
+    return OSError(errno.EINVAL, "it is not a regular file, so its lock is not tried", str(path))
+
+
+def _open_regular(path: Path, flags: int) -> int:
+    """Open the regular file at `path` with `flags`, as a stat that follows a link finds it: anything else is refused
+    with `_not_regular` before it is opened. What replaces the file between that stat and the open is judged by an
+    fstat of what the open found, which never waits on a FIFO, and is closed and refused the same way. A socket refuses
+    the open itself, with its platform's reason, so an open that fails where a stat then finds anything but a regular
+    file is refused the same way; any other failure, a stat's or an open's, is raised as it came."""
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise _not_regular(path)
+    try:
+        descriptor = os.open(path, flags | NONBLOCKING)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        try:
+            regular = stat.S_ISREG(path.stat().st_mode)
+        except OSError:
+            raise exc from None
+        if regular:
+            raise
+        raise _not_regular(path) from exc
+    try:
+        regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    if not regular:
+        os.close(descriptor)
+        raise _not_regular(path)
+    return descriptor
+
+
 # How many times `open_for_lock` tries the exclusive create and the open of a file already there, while a release
 # deletes the file between the two, and `held_elsewhere` its stat and open of a file another taker makes meanwhile.
 OPEN_ATTEMPTS = 3
@@ -117,7 +160,12 @@ def open_for_lock(path: Path) -> int:
     made is the path's own, since Windows' exclusive create follows a link; a file already there is opened without
     creating, which a link to nothing fails as not found. A release may delete the file between the two, or between
     the create and its check, so they are tried again, and the last `FileNotFoundError` is raised when every attempt
-    met that, as one for a folder that is not there does."""
+    met that, as one for a folder that is not there does.
+
+    A file already there is opened only while a stat finds a regular file, and kept only while an fstat of what was
+    opened does too (`_open_regular`), and the open never waits on a FIFO: a FIFO, a socket, or a link to a device in
+    the file's place, there before the open or put there since, is refused with the OSError `held_elsewhere` gives,
+    never locked, and left as it is."""
     attempt = 1
     while True:
         try:
@@ -130,7 +178,7 @@ def open_for_lock(path: Path) -> int:
             attempt += 1
             continue
         try:
-            return os.open(path, os.O_RDWR)
+            return _open_regular(path, os.O_RDWR)
         except FileNotFoundError:
             if _is_link(path, _own_entry(path)):
                 raise _link_to_nothing(path) from None
@@ -233,8 +281,9 @@ def held_elsewhere(path: Path) -> bool:
     The lock is taken and let go at once when it is free, so a process that tries it meanwhile is refused for that
     moment. The OSError of the open is raised as it came, and a `FileLockError` when the file system refuses the lock.
     Anything at `path` but a regular file, as the stat that follows a link finds it, is refused with an OSError naming
-    the path before any open: it is no file a `take` made, and opening a FIFO blocks until another process opens its
-    other end. The stat and the open are two steps, so a file replaced by a FIFO between them is opened.
+    the path before any open, as `open_for_lock` refuses it (`_open_regular`): it is no file a `take` made, and opening
+    a FIFO blocks until another process opens its other end. What replaces the file between the stat and the open is
+    refused by an fstat of what the open found, which never waits on a FIFO.
 
     A stat or open that finds nothing is answered by what stands at `path` itself: nothing is a free lock, a link is the
     link to nothing refused, and a file another taker made since is looked at again, as `open_for_lock` tries again,
@@ -243,9 +292,7 @@ def held_elsewhere(path: Path) -> bool:
     attempt = 1
     while True:
         try:
-            if not stat.S_ISREG(path.stat().st_mode):
-                raise OSError(errno.EINVAL, "it is not a regular file, so its lock is not tried", str(path))
-            descriptor = os.open(path, os.O_RDONLY)
+            descriptor = _open_regular(path, os.O_RDONLY)
         except FileNotFoundError:
             entry = _own_entry(path)
             if entry is None:

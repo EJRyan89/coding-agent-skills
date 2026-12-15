@@ -267,6 +267,35 @@ class DeploymentTests(DeployerTestCase):
         self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
         self.assertEqual(Path(os.devnull), self.paths.lock_file.readlink())
 
+    def test_a_fifo_put_at_the_lock_file_after_it_was_judged_is_refused_by_the_open_and_kept(self) -> None:
+        # The deployment judges the place's kind, and whether another holds its lock, before it opens it; a FIFO made
+        # after both reached the open, whose lock macOS refused as a file system with no lock, so the deployment
+        # deleted it.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        fifo = self.paths.lock_file
+        asked = file_lock.held_elsewhere
+
+        def ask_then_swap(path: Path) -> bool:
+            held = asked(path)
+            if not os.path.lexists(fifo):
+                make_fifo(fifo)
+            return held
+
+        with mock.patch.object(file_lock, "held_elsewhere", ask_then_swap), released(fifo):
+            result = self.deploy_fails(
+                "--all",
+                pattern="Could not open the deployment lock",
+                changes_home="the test puts the FIFO at the lock file while the deployment runs",
+            )
+        self.assert_refusal(
+            result.output,
+            f"ERROR: Could not open the deployment lock: {forward(fifo)}: it is not a regular file, so its lock is not "
+            "tried",
+            "Check that the path exists and that you can read it, then retry.",
+        )
+        self.assertTrue(stat.S_ISFIFO(fifo.stat(follow_symlinks=False).st_mode))
+        self.assertFalse((self.skills_dir / "alpha").exists())
+
     def test_a_link_to_a_file_at_the_lock_file_is_refused_and_kept_with_the_file_it_leads_to(self) -> None:
         # Taken through the link, the release unlinked the link as its own lock file.
         self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)

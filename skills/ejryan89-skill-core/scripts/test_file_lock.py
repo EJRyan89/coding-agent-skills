@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -35,6 +39,44 @@ HOLDER = (
     "print('held' if handle is not None else 'refused', flush=True)\n"
     "time.sleep(600)\n"
 )
+NOT_REGULAR = "it is not a regular file, so its lock is not tried"
+POSIX_ONLY = "Windows has no FIFO or socket file a folder can hold as one"
+
+
+@contextlib.contextmanager
+def writers_opened(fifo: Path) -> Iterator[list[Path]]:
+    """While the block runs, open and close the FIFO's writing end every fifth of a second, so an open of its reading
+    end that would wait for a writer returns rather than hanging the test. The open succeeds only while a reader holds
+    the FIFO open, so each one is added to the list given."""
+    done, opened = threading.Event(), list[Path]()
+
+    def release() -> None:
+        while not done.wait(0.2):
+            try:
+                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))  # type: ignore[attr-defined, unused-ignore]  # POSIX only
+            except OSError:
+                continue
+            opened.append(fifo)
+
+    releaser = threading.Thread(target=release, daemon=True)
+    releaser.start()
+    try:
+        yield opened
+    finally:
+        done.set()
+        releaser.join()
+
+
+def make_socket(path: Path) -> None:
+    """A socket file at `path`, bound in a short folder of its own, since a socket's address has a length limit a
+    temporary folder's path may pass, and moved there."""
+    with tempfile.TemporaryDirectory(prefix="s") as short:
+        bound = Path(short) / "s"
+        with socket.socket(socket.AF_UNIX) as server:  # type: ignore[attr-defined, unused-ignore]  # POSIX only
+            server.bind(str(bound))
+        bound.rename(path)
+
+
 # How long the kernel may take to release a killed holder's lock: Windows releases it once the process's handles are
 # closed, which may come a little after the process ends.
 RELEASE_SECONDS = 30.0
@@ -176,6 +218,96 @@ class FileLockTests(unittest.TestCase):
             releaser.join()
         self.assertEqual([], opened)
         self.assertEqual(str(self.path), raised.exception.filename)
+
+    def assert_not_regular(self, raised: BaseException) -> None:
+        """The refusal of anything but a regular file at the lock file's place, as held_elsewhere gives it."""
+        assert isinstance(raised, OSError)
+        self.assertEqual((errno.EINVAL, NOT_REGULAR, str(self.path)), (raised.errno, raised.strerror, raised.filename))
+
+    @unittest.skipIf(sys.platform == "win32", POSIX_ONLY)
+    def test_a_fifo_in_the_files_place_is_refused_by_take_by_its_kind_and_kept(self) -> None:
+        # The deployer's own stat judges the place first, but a FIFO made after it reaches the open; macOS refused its
+        # flock as a file system with no lock, whose callers then deleted the FIFO, and Linux locked it.
+        os.mkfifo(self.path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: the test skips Windows
+        with writers_opened(self.path), self.assertRaises(OSError) as raised:
+            file_lock.take(self.path)
+        self.assert_not_regular(raised.exception)
+        self.assertTrue(stat.S_ISFIFO(self.path.lstat().st_mode))
+
+    @unittest.skipIf(sys.platform == "win32", POSIX_ONLY)
+    def test_a_socket_in_the_files_place_is_refused_by_take_by_its_kind_and_kept(self) -> None:
+        # Its open refuses with the platform's own reason, ENXIO on Linux and EOPNOTSUPP on macOS, which named no kind.
+        make_socket(self.path)
+        with self.assertRaises(OSError) as raised:
+            file_lock.take(self.path)
+        self.assert_not_regular(raised.exception)
+        self.assertTrue(stat.S_ISSOCK(self.path.lstat().st_mode))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no device a link in a folder can name")
+    def test_a_link_to_a_device_in_the_files_place_is_refused_by_take_by_its_kind_and_kept(self) -> None:
+        # Opened through the link, the lock was taken on the device.
+        self.path.symlink_to(os.devnull)
+        with self.assertRaises(OSError) as raised:
+            file_lock.take(self.path)
+        self.assert_not_regular(raised.exception)
+        self.assertEqual(Path(os.devnull), self.path.readlink())
+
+    @unittest.skipIf(sys.platform == "win32", POSIX_ONLY)
+    def test_a_fifo_put_in_the_files_place_after_held_elsewhere_s_stat_is_refused_by_its_kind_and_kept(self) -> None:
+        # The stat saw a regular file; the open then met a FIFO, and waited for a writer that may never come.
+        self.path.write_bytes(b"")
+        real_stat = Path.stat
+
+        def swapped(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            found = real_stat(path, follow_symlinks=follow_symlinks)
+            if path == self.path and stat.S_ISREG(found.st_mode):
+                path.unlink()
+                os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: the test skips Windows
+            return found
+
+        with (
+            mock.patch.object(Path, "stat", swapped),
+            writers_opened(self.path),
+            self.assertRaises(OSError) as raised,
+        ):
+            file_lock.held_elsewhere(self.path)
+        self.assert_not_regular(raised.exception)
+        self.assertTrue(stat.S_ISFIFO(self.path.lstat().st_mode))
+
+    @unittest.skipIf(sys.platform == "win32", POSIX_ONLY)
+    def test_what_replaces_the_file_after_take_s_stat_is_refused_by_its_kind_and_kept(self) -> None:
+        # The stat before the open saw the regular file; what the open then met is judged by the open's failure or by
+        # an fstat of what it opened, never locked: a FIFO opened at once, a socket the open refuses, and a device.
+        replacements: dict[str, Callable[[Path], object]] = {
+            "a FIFO": os.mkfifo,  # type: ignore[attr-defined, unused-ignore]  # POSIX only: the test skips Windows
+            "a socket": make_socket,
+            "a link to a device": lambda path: path.symlink_to(os.devnull),
+        }
+        real_stat = Path.stat
+        for kind, replace in replacements.items():
+            with self.subTest(kind):
+                # A subtest that failed leaves its replacement, and a FIFO left there would block the write below.
+                if os.path.lexists(self.path):
+                    self.path.unlink()
+                self.path.write_bytes(b"")
+
+                def swapped(
+                    path: Path, *, follow_symlinks: bool = True, replace: Callable[[Path], object] = replace
+                ) -> os.stat_result:
+                    found = real_stat(path, follow_symlinks=follow_symlinks)
+                    if path == self.path and stat.S_ISREG(found.st_mode):
+                        path.unlink()
+                        replace(path)
+                    return found
+
+                with (
+                    mock.patch.object(Path, "stat", swapped),
+                    writers_opened(self.path),
+                    self.assertRaises(OSError) as raised,
+                ):
+                    file_lock.take(self.path)
+                self.assert_not_regular(raised.exception)
+                self.assertFalse(stat.S_ISREG(self.path.lstat().st_mode))
 
     def test_an_open_that_fails_is_raised_as_it_came(self) -> None:
         missing = self.path.parent / "missing" / "resource.held"
@@ -383,10 +515,14 @@ class FileLockTests(unittest.TestCase):
                 raise FileExistsError(errno.EEXIST, "exists", str(path))
             raise FileNotFoundError(errno.ENOENT, "gone", str(path))
 
+        # The file stands for the create's look and the stat before each open, so the create finds it there without
+        # an open, and every open of it meets the release that deleted it after.
+        self.path.write_bytes(b"")
         with mock.patch.object(os, "open", side_effect=opened) as calls, self.assertRaises(FileNotFoundError):
             file_lock.open_for_lock(self.path)
-        self.assertEqual(2 * file_lock.OPEN_ATTEMPTS, calls.call_count)
-        self.assertFalse(os.path.lexists(self.path))
+        self.assertEqual(file_lock.OPEN_ATTEMPTS, calls.call_count)
+        self.assertFalse(any(call.args[1] & os.O_EXCL for call in calls.call_args_list))
+        self.assertEqual(b"", self.path.read_bytes())
 
     def test_a_create_that_finds_no_folder_every_time_is_tried_three_times_and_raises_its_not_found(self) -> None:
         missing = self.path.parent / "missing" / "resource.held"

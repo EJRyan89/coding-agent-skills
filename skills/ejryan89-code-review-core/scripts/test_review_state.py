@@ -38,6 +38,7 @@ from review_io import (
 )
 from review_state import StateError, StateFieldError, empty_state, load_state, update_state, validate_state
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
+from test_file_lock import make_socket, writers_opened
 from test_permission_denial import can_deny_access
 from test_review_archive import unstatable
 
@@ -712,6 +713,34 @@ class ResourceFileLockTests(unittest.TestCase):
             str(raised.exception),
         )
         self.assertEqual([], list(self.folder.iterdir()))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO, socket file, or device a folder can hold as one")
+    def test_anything_but_a_regular_file_at_the_file_lock_is_refused_by_its_kind_and_kept(self) -> None:
+        # macOS refused a FIFO's lock as a file system with no lock, so the lock deleted the FIFO and sent the user to
+        # a local disk; Linux locked it, and a release deleted it.
+        lock_file = self.folder / "resource.lock.held"
+        made: dict[str, Callable[[Path], object]] = {
+            "a FIFO": os.mkfifo,  # type: ignore[attr-defined, unused-ignore]  # POSIX only: the test skips Windows
+            "a socket": make_socket,
+            "a link to a device": lambda path: path.symlink_to(os.devnull),
+        }
+        for kind, make in made.items():
+            with self.subTest(kind):
+                if os.path.lexists(lock_file):
+                    lock_file.unlink()
+                make(lock_file)
+                lock = ResourceLock(self.path, place=PLACE, timeout_seconds=0.01)
+                with writers_opened(lock_file), self.assertRaises(PersistenceError) as raised:
+                    lock.__enter__()
+                    # Reached only by a lock taken on what it should refuse, which is let go so no later test meets it.
+                    self.addCleanup(lock.__exit__, None, None, None)
+                self.assertEqual(
+                    f"Cannot open lock {lock_file}: [Errno {errno.EINVAL}] it is not a regular file, so its lock is "
+                    f"not tried: '{lock_file}'",
+                    str(raised.exception),
+                )
+                self.assertFalse(stat.S_ISREG(lock_file.lstat().st_mode))
+                self.assertFalse(self.path.exists(), "no lock directory is made")
 
     def test_a_lock_refusal_that_may_come_beside_a_holder_removes_no_file(self) -> None:
         # ENOLCK may come while another process holds the file's lock; deleting the file would let the next waiter
