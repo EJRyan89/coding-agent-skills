@@ -3105,6 +3105,29 @@ class PruneTests(GuardFixture):
         lines = guard.read_log(self.run_directory, "sql-review", 0).read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.dumps(guard.ENDED_ENTRY)], lines[-1:])
 
+    def test_a_claim_at_its_own_name_that_cannot_be_read_marks_nothing(self) -> None:
+        # A claim at the agent's own name that does not parse, or is no file, cannot say which attempt ended, so the
+        # Stop hook marks nothing and exits 0. It is never passed over for a retired copy of the agent's claim, which
+        # here names the run, so a hook that read that copy instead would mark it.
+        self.claim(agent=OTHER_AGENT, role="sql-review")
+        claim = self.claims / f"{OTHER_AGENT}.json"
+        (self.claims / guard.RETIRED_FOLDER).mkdir(exist_ok=True)
+        REAL_REPLACE(claim, self.claims / guard.RETIRED_FOLDER / claim.name)
+        log = guard.read_log(self.run_directory, "sql-review", 0)
+        before = log.read_text(encoding="utf-8")
+        for kind in ("it does not parse", "it is a directory"):
+            with self.subTest(kind=kind):
+                if kind == "it does not parse":
+                    claim.write_bytes(UNPARSEABLE_JSON["not JSON"])
+                else:
+                    claim.mkdir()
+                self.assertEqual(0, guard.stop(json.dumps({"agent_id": OTHER_AGENT}), None))
+                self.assertEqual(before, log.read_text(encoding="utf-8"), "no end is marked")
+                if claim.is_dir():
+                    claim.rmdir()
+                else:
+                    claim.unlink()
+
     def test_a_live_claim_marks_its_attempt_ended_though_its_run_json_is_gone(self) -> None:
         # Only a retired claim's run is judged before its end is marked, since a run a prune found gone may have been
         # made again by another account. A claim at its own name is the stopping reviewer's own, so its end is marked
