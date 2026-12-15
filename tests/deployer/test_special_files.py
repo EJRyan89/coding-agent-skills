@@ -63,6 +63,17 @@ def make_fifo(path: Path) -> None:
     os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
 
 
+def make_socket(path: Path) -> None:
+    """Make a socket file at `path`; only the tests that skip Windows call it. A socket's address has a length limit a
+    test home's path may pass, so it is bound in a short folder of its own and moved to `path`."""
+    with tempfile.TemporaryDirectory(prefix="s") as short:
+        bound = Path(short) / "s"
+        # The type stubs give Windows no AF_UNIX; its socket file is a reparse point, refused as a link.
+        with socket.socket(socket.AF_UNIX) as server:  # type: ignore[attr-defined, unused-ignore]  # POSIX only
+            server.bind(str(bound))
+        bound.rename(path)
+
+
 def mode(kind: int) -> os.stat_result:
     """A stat result whose mode is `kind` with read and write for its owner, and every other field zero."""
     return os.stat_result((kind | 0o600, 0, 0, 0, 0, 0, 0, 0, 0, 0))
@@ -245,11 +256,7 @@ class DeploymentTests(DeployerTestCase):
     def test_a_socket_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
         # Opened, a socket refuses with the platform's own reason, which named no step; its kind is judged first.
         self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
-        # A socket's address has a length limit the home's path may pass, so it is bound in a short folder and moved.
-        bound = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="s"))) / "s"
-        with socket.socket(socket.AF_UNIX) as server:
-            server.bind(str(bound))
-        bound.rename(self.paths.lock_file)
+        make_socket(self.paths.lock_file)
         self.assert_lock_file_refused("is not a regular file")
         self.assertTrue(stat.S_ISSOCK(self.paths.lock_file.stat(follow_symlinks=False).st_mode))
 
