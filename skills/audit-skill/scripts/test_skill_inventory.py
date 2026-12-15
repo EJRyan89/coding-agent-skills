@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import check_provenance
 import command_wrappers
 import dotnet_solution
+import exit_calls
 import exit_constants
 import git_subcommands
 import markdown_sections
@@ -1896,7 +1897,9 @@ class StatusLineTests(TemporaryTestCase):
         code, lines, error = run("scan", str(folder))
         self.assertEqual((0, ""), (code, error))
         return [
-            line for line in lines if line.startswith(("UNPRINTED ", "UNEXPLAINED ", "EXIT_MISMATCH ", "EXIT_UNREAD "))
+            line
+            for line in lines
+            if line.startswith(("UNPRINTED ", "UNEXPLAINED ", "EXIT_MISMATCH ", "EXIT_UNREAD ", "UNREAD_EXIT "))
         ]
 
     def test_a_document_promising_a_line_no_script_prints_is_unprinted(self) -> None:
@@ -2076,6 +2079,8 @@ class StatusLineTests(TemporaryTestCase):
             "STALE = 4\n\n"
             "def main() -> int:\n    argparse.ArgumentParser().parse_args()\n    return STALE if sys.argv else 0\n",
         )
+        console = self.root / "repo" / "skills" / "ejryan89-skill-core" / "scripts" / "console.py"
+        write(console, "def run_main(main):\n    return main()\n")
         self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
 
     def test_an_exit_code_past_the_digit_limit_is_a_mismatch_as_stated(self) -> None:
@@ -2098,10 +2103,15 @@ class StatusLineTests(TemporaryTestCase):
 
     def test_a_stated_code_a_shell_exit_given_a_variable_may_give_is_unread_never_a_mismatch(self) -> None:
         # A shell exit given a variable was read as no exit, so the code it gives was a false EXIT_MISMATCH.
-        for name, script in (("run.sh", '#!/usr/bin/env bash\nrc=3\nexit "$rc"\n'), ("run.ps1", "$rc = 3\nexit $rc\n")):
+        for name, script, line in (
+            ("run.sh", '#!/usr/bin/env bash\nrc=3\nexit "$rc"\n', 3),
+            ("run.ps1", "$rc = 3\nexit $rc\n", 2),
+        ):
             with self.subTest(name):
                 folder = self.skill("It exits 3 when the input is malformed.\n", script, name)
-                self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+                self.assertEqual(
+                    self.unread_at(folder, 3, (folder / "scripts" / name, line, "$rc")), self.status(folder)
+                )
                 (folder / "scripts" / name).unlink()
 
     def test_exit_codes_come_from_exit_calls_and_named_constants(self) -> None:
@@ -2152,34 +2162,47 @@ class StatusLineTests(TemporaryTestCase):
     def test_a_constant_a_package_holds_is_unread_since_the_scan_reads_no_subfolder(self) -> None:
         # The scan reads a scripts folder's own files, so a package's modules are none of the scripts the locator
         # looks among, and a constant one holds is unread, never a code the script does not exit with.
-        for case, script in (
-            ("from the package", "import sys\n\nfrom pkg import STALE\n\ndef stop() -> None:\n    sys.exit(STALE)\n"),
+        for case, script, module, constant in (
+            (
+                "from the package",
+                "import sys\n\nfrom pkg import STALE\n\ndef stop() -> None:\n    sys.exit(STALE)\n",
+                "pkg",
+                "STALE",
+            ),
             (
                 "from its module",
                 "import sys\n\nimport pkg.codes\n\ndef stop() -> None:\n    sys.exit(pkg.codes.STALE)\n",
+                "pkg.codes",
+                "pkg.codes.STALE",
             ),
         ):
             with self.subTest(case):
                 folder = self.skill("It exits 3 when the plan is stale.\n", script)
                 write(folder / "scripts" / "pkg" / "__init__.py", "STALE = 3\n")
                 write(folder / "scripts" / "pkg" / "codes.py", "STALE = 3\n")
-                self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+                tool = folder / "scripts" / "tool.py"
+                self.assertEqual(self.unread_at(folder, 3, (tool, 3, module), (tool, 6, constant)), self.status(folder))
 
     def test_a_stated_code_an_unread_constant_may_give_is_unread_never_a_mismatch(self) -> None:
         # A constant exit_codes cannot read was taken as no code at all, so the code it gives was a false
         # EXIT_MISMATCH MUST FIX; it is EXIT_UNREAD, for the auditor to check by hand.
-        for case, constant in (
-            ("bound to an expression", "STALE = 2 + 1\n"),
-            ("rebound", "STALE = 3\nSTALE += 1\n"),
-            ("imported from a module the audit does not read", "from elsewhere import STALE\n"),
-            ("relatively imported", "from .codes import STALE\n"),
+        for case, constant, exits in (
+            ("bound to an expression", "STALE = 2 + 1\n", [(6, "STALE")]),
+            ("rebound", "STALE = 3\nSTALE += 1\n", [(7, "STALE")]),
+            (
+                "imported from a module the audit does not read",
+                "from elsewhere import STALE\n",
+                [(3, "elsewhere"), (6, "STALE")],
+            ),
+            ("relatively imported", "from .codes import STALE\n", [(3, ".codes"), (6, "STALE")]),
         ):
             with self.subTest(case):
                 folder = self.skill(
                     "It exits 3 when the plan is stale.\n",
                     f"import sys\n\n{constant}\ndef stop() -> None:\n    sys.exit(STALE)\n",
                 )
-                self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+                tool = folder / "scripts" / "tool.py"
+                self.assertEqual(self.unread_at(folder, 3, *((tool, *each) for each in exits)), self.status(folder))
 
     def test_an_unread_exit_in_any_script_makes_each_stated_code_no_script_gives_unread(self) -> None:
         # Each script's unread exits are kept, whichever script is read after it.
@@ -2191,7 +2214,10 @@ class StatusLineTests(TemporaryTestCase):
                     unread,
                 )
                 write(folder / "scripts" / plain, "import sys\n\nsys.exit(1)\n")
-                self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+                tool = folder / "scripts" / unread
+                self.assertEqual(
+                    self.unread_at(folder, 3, (tool, 3, "elsewhere"), (tool, 6, "STALE")), self.status(folder)
+                )
                 (folder / "scripts" / unread).unlink()
                 (folder / "scripts" / plain).unlink()
 
@@ -2205,7 +2231,195 @@ class StatusLineTests(TemporaryTestCase):
             "def held() -> int:\n    STALE = 3\n    return STALE\n\n"
             "def result(run) -> None:\n    sys.exit(run.returncode)\n",
         )
-        self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+        tool = folder / "scripts" / "tool.py"
+        self.assertEqual(
+            self.unread_at(folder, 3, (tool, 6, "code"), (tool, 13, "run.returncode")), self.status(folder)
+        )
+
+    def unread_at(self, folder: Path, code: int, *exits: tuple[Path, int, str]) -> list[str]:
+        """The EXIT_UNREAD line a stated code on SKILL.md's fourth line prints, and the UNREAD_EXIT line of each exit
+        it rests on."""
+        skill = (folder / "SKILL.md").as_posix()
+        return [f"EXIT_UNREAD {skill} 4 {code}"] + [
+            f"UNREAD_EXIT {path.as_posix()} {n} {text}" for path, n, text in exits
+        ]
+
+    def test_an_exit_given_a_parameter_or_a_local_is_named_by_its_script_line_and_expression(self) -> None:
+        # An EXIT_UNREAD named no exit, so the auditor searched every script the skill reads by hand.
+        for case, script, line, text in (
+            ("a parameter", "import sys\n\ndef stop(code):\n    sys.exit(code)\n\nstop(3)\n", 4, "code"),
+            (
+                "a local",
+                "import sys\n\ndef main() -> int:\n    code = 3\n    return code\n\nsys.exit(main())\n",
+                5,
+                "code",
+            ),
+        ):
+            with self.subTest(case):
+                folder = self.skill("It exits 3 when the plan is stale.\n", script)
+                expected = self.unread_at(folder, 3, (folder / "scripts" / "tool.py", line, text))
+                self.assertEqual(expected, self.status(folder))
+
+    def test_an_exit_call_an_unpacking_binds_in_an_imported_module_is_named_where_it_is_written(self) -> None:
+        # An unpacking: the reference to sys.exit is the exit the stated code rests on.
+        folder = self.skill("It exits 3 when the plan is stale.\n", "import errs\n\nerrs.go()\n")
+        write(folder / "scripts" / "errs.py", "import sys\na, b = sys.exit, 1\ndef go():\n    a(3)\n")
+        self.assertEqual(
+            self.unread_at(folder, 3, (folder / "scripts" / "errs.py", 2, "sys.exit")), self.status(folder)
+        )
+
+    def test_a_shell_exit_given_a_variable_is_named_by_its_word(self) -> None:
+        # Bash's `rc=3; exit "$rc"`, and PowerShell's `exit $rc`.
+        for name, script in (
+            ("run.sh", '#!/usr/bin/env bash\nrc=3\nexit "$rc"\n'),
+            ("run.ps1", "$rc = 3\n\nexit $rc\n"),
+        ):
+            with self.subTest(name):
+                folder = self.skill("Run `bash ${CLAUDE_SKILL_DIR}/scripts/" + name + "`; it exits 3.\n", script, name)
+                self.assertEqual(self.unread_at(folder, 3, (folder / "scripts" / name, 3, "$rc")), self.status(folder))
+                (folder / "scripts" / name).unlink()
+
+    def test_an_exit_a_function_of_an_imported_module_reaches_settles_where_it_is_written(self) -> None:
+        # A for or with target, an unpacked call, and a registry keep a function whose own exit is read where it is
+        # written, so a stated 3 settles and a stated 4 is a mismatch, as Python exits 0 or 3. Data-only references to
+        # the function or a class, and a value that exits while the module is imported, run nothing the function's own
+        # reading does not hold.
+        three = "import sys\ndef three():\n    sys.exit(3)\n"
+        for case, errs in (
+            ("a for target", three + "for f in [three]:\n    pass\ndef go():\n    f()\n"),
+            (
+                "a with target",
+                "import contextlib\n" + three + "with contextlib.nullcontext(three) as f:\n    pass\n"
+                "def go():\n    f()\n",
+            ),
+            ("an unpacked call", three + "def make():\n    return three, 1\nrun, _ = make()\ndef go():\n    run()\n"),
+            (
+                "a registry",
+                "from reg import REG, register\n"
+                + three.replace("def three", "@register\ndef three")
+                + "def go():\n    REG['three']()\n",
+            ),
+            ("a data attribute", three + "print(three.__name__)\ndef go():\n    return f'{three.__doc__}'\n"),
+            (
+                "a class's data",
+                three + "class Job:\n    LIMIT = 2\ndef go():\n    return Job.LIMIT + 1, Job.__dict__\n",
+            ),
+            ("a value that exits on import", three + "ROOT = three()\ndef go():\n    return ROOT / 'x'\n"),
+        ):
+            for stated, expected in ((3, []), (4, ["EXIT_MISMATCH"])):
+                with self.subTest(case, stated=stated):
+                    folder = self.skill(f"It exits {stated} when the plan is stale.\n", "import errs\n\nerrs.go()\n")
+                    write(folder / "scripts" / "errs.py", errs)
+                    write(
+                        folder / "scripts" / "reg.py",
+                        "REG = {}\ndef register(f):\n    REG[f.__name__] = f\n    return f\n",
+                    )
+                    self.assertEqual(expected, [line.split()[0] for line in self.status(folder)])
+
+    def test_a_literal_a_constant_and_an_imported_constant_settle_with_no_line(self) -> None:
+        for case, script in (
+            ("a literal", "import sys\n\nsys.exit(3)\n"),
+            ("a module constant", "import sys\n\nSTALE = 3\n\nsys.exit(STALE)\n"),
+            ("an imported constant", "import sys\n\nfrom codes import STALE\n\nsys.exit(STALE)\n"),
+            (
+                "a constant run_main's function returns",
+                "from console import run_main\n\nfrom codes import STALE\n\n"
+                "def main() -> int:\n    return STALE\n\nrun_main(main)\n",
+            ),
+        ):
+            with self.subTest(case):
+                folder = self.skill("It exits 3 when the plan is stale.\n", script)
+                write(folder / "scripts" / "codes.py", "STALE = 3\n")
+                write(folder / "scripts" / "beside.py", "import sys\n\ndef stop(code):\n    sys.exit(code)\n")
+                self.assertEqual([], self.status(folder))
+
+    def test_an_unread_exit_in_a_core_module_no_script_imports_hides_no_mismatch(self) -> None:
+        # Every unread exit of every script read, ejryan89-skill-core's included, turned each stated code no read exit
+        # gives into EXIT_UNREAD, hiding a real mismatch; a core module a script imports is reached.
+        core = self.root / "repo" / "skills" / "ejryan89-skill-core" / "scripts"
+        for imports, reached in (("", False), ("import helper\n\n", True)):
+            with self.subTest(reached=reached):
+                folder = self.skill("It exits 3 when the plan is stale.\n", imports + "import sys\n\nsys.exit(4)\n")
+                write(core / "helper.py", "import sys\n\ndef stop(code):\n    sys.exit(code)\n")
+                expected = (
+                    self.unread_at(folder, 3, (core / "helper.py", 4, "code"))
+                    if reached
+                    else [f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 4 3"]
+                )
+                self.assertEqual(expected, self.status(folder))
+
+    def test_a_script_beside_a_command_a_wrapper_runs_is_reached(self) -> None:
+        # A command runs a sibling's shell wrapper, which execs a Python script beside it: that script is reached,
+        # though no import names it.
+        folder = self.skill(
+            '```bash\nbash "${CLAUDE_SKILL_DIR}/../other/scripts/run.sh"\n```\nIt exits 3 when stale.\n'
+        )
+        other = folder.parent / "other" / "scripts"
+        write(other / "run.sh", '#!/usr/bin/env bash\nexec python3 "$(dirname "$0")/x.py"\n')
+        write(other / "x.py", "import sys\n\ndef stop(c):\n    sys.exit(c)\n\nstop(3)\n")
+        skill = (folder / "SKILL.md").as_posix()
+        self.assertEqual(
+            [f"EXIT_UNREAD {skill} 7 3", f"UNREAD_EXIT {(other / 'x.py').resolve().as_posix()} 4 c"],
+            self.status(folder),
+        )
+
+    def test_a_run_main_of_the_skill_s_own_reached_other_than_by_its_plain_call_is_unread_never_a_mismatch(
+        self,
+    ) -> None:
+        # A run_main of the script's own exits with what its parameter returns, read only at the calls its module makes
+        # by its plain name: through an alias that exit was read nowhere, no code, and through an import of it from
+        # another module, though the importer's call was unread, the module's own reading left the exit to callers
+        # it never saw, so a stated 3 was a mismatch either way.
+        runner = "def run_main(main):\n    raise SystemExit(main())\n"
+        go = "def go():\n    return 3\n"
+        for case, script, extra, unread in (
+            ("an alias", runner + go + "runner = run_main\nrunner(go)\n", "", ("tool.py", 2, "main()")),
+            ("an import", "from runner import run_main\n" + go + "run_main(go)\n", runner, ("tool.py", 4, "run_main")),
+        ):
+            with self.subTest(case):
+                folder = self.skill("It exits 3 when the plan is stale.\n", script)
+                if extra:
+                    write(folder / "scripts" / "runner.py", extra)
+                name, line, written = unread
+                self.assertEqual(
+                    self.unread_at(folder, 3, (folder / "scripts" / name, line, written)), self.status(folder)
+                )
+                (folder / "scripts" / "runner.py").unlink(missing_ok=True)
+
+    def test_a_class_below_another_module_s_class_that_sets_its_own_code_is_unread_never_a_mismatch(self) -> None:
+        # A class whose base another module gives, which may be a SystemExit subclass, and that sets its own code was
+        # read as no exit class: the module's reading of its base held 3, the class's own 7 was read nowhere, and a
+        # stated 7 was a mismatch though Python exits 7.
+        usage = "class Usage(SystemExit):\n    def __init__(self):\n        super().__init__(3)\n"
+        for case, body in (
+            ("by super given its base", "    def __init__(self):\n        super(Usage, self).__init__(7)\n"),
+            ("by its code", "    def __init__(self):\n        super().__init__()\n        self.code = 7\n"),
+        ):
+            with self.subTest(case):
+                script = f"from errors import Usage\n\nclass Stale(Usage):\n{body}\nraise Stale()\n"
+                folder = self.skill("It exits 7 when the plan is stale.\n", script)
+                write(folder / "scripts" / "errors.py", usage)
+                self.assertEqual(
+                    self.unread_at(folder, 7, (folder / "scripts" / "tool.py", 3, "Stale")), self.status(folder)
+                )
+
+    def test_no_unread_exit_is_named_when_every_stated_code_settles(self) -> None:
+        folder = self.skill(
+            "It exits 3 when the plan is stale.\n", "import sys\n\ndef stop(code):\n    sys.exit(code)\n\nsys.exit(3)\n"
+        )
+        self.assertEqual([], self.status(folder))
+
+    def test_argparse_imported_by_name_exits_2_and_an_uncaught_exception_exits_1(self) -> None:
+        # Exit 2 was read only for `import argparse`, and 1 only through run_main or an exit call, though any Python
+        # script that raises exits 1.
+        for case, script, code in (
+            ("argparse by name", "from argparse import ArgumentParser\n\nArgumentParser().parse_args()\n", 2),
+            ("argparse below a name", "import argparse as a\n\na.ArgumentParser().parse_args()\n", 2),
+            ("an uncaught exception", "print('READY')\n", 1),
+        ):
+            with self.subTest(case):
+                folder = self.skill(f"It exits {code} when the input is malformed.\n", script)
+                self.assertEqual([], self.status(folder))
 
     def test_a_constant_a_later_assignment_replaces_gives_only_its_last_value(self) -> None:
         # Every literal binding was unioned, so the 3 the script never exits with was read as a code it does.
@@ -2227,7 +2441,7 @@ class StatusLineTests(TemporaryTestCase):
             "It exits 3 when the plan is stale.\n",
             "import sys\n\nSTALE = 3\n\ndef stop() -> None:\n    global STALE\n    STALE = 3\n    sys.exit(STALE)\n",
         )
-        self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+        self.assertEqual(self.unread_at(folder, 3, (folder / "scripts" / "tool.py", 8, "STALE")), self.status(folder))
         folder = self.skill(
             "It exits 3 when the plan is stale.\n",
             "import sys\n\nSTALE = 3\n\n"
@@ -2236,24 +2450,29 @@ class StatusLineTests(TemporaryTestCase):
         self.assertEqual([], self.status(folder))
 
     def test_a_name_a_function_or_lambda_binds_itself_is_not_the_module_s_constant_and_is_unread(self) -> None:
-        for case, function in (
-            ("a lambda parameter", "handler = lambda STALE: sys.exit(STALE)\n"),
+        for case, function, line in (
+            ("a lambda parameter", "handler = lambda STALE: sys.exit(STALE)\n", 5),
             (
                 "an except name",
                 "def stop() -> None:\n    try:\n        pass\n    except OSError as STALE:\n        sys.exit(STALE)\n",
+                9,
             ),
             (
                 "a match capture",
                 "def stop(x) -> None:\n    match x:\n        case STALE:\n            sys.exit(STALE)\n",
+                8,
             ),
             (
                 "a nested definition",
                 "def stop() -> None:\n    def STALE() -> None:\n        pass\n    sys.exit(STALE)\n",
+                8,
             ),
         ):
             with self.subTest(case):
                 folder = self.skill("It exits 3 when the plan is stale.\n", f"import sys\n\nSTALE = 3\n\n{function}")
-                self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+                self.assertEqual(
+                    self.unread_at(folder, 3, (folder / "scripts" / "tool.py", line, "STALE")), self.status(folder)
+                )
 
     def test_quit_a_code_keyword_a_bare_system_exit_and_a_message_exit_as_validation_reads_them(self) -> None:
         # The exit calls were exit, _exit, and SystemExit given a positional code, so each of these was a false
@@ -2289,7 +2508,8 @@ class StatusLineTests(TemporaryTestCase):
             "import sys\n\nOPTIONS = {'code': 4}\n\n"
             "def refuse(code: str) -> None:\n    exit(code=3)\n    exit(**OPTIONS)\n    sys.exit(*code)\n",
         )
-        self.assertEqual([f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 4 4"], self.status(folder))
+        tool = folder / "scripts" / "tool.py"
+        self.assertEqual(self.unread_at(folder, 4, (tool, 7, "**OPTIONS"), (tool, 8, "*code")), self.status(folder))
 
     def test_an_exit_call_is_read_by_the_name_its_imports_resolve_never_by_a_methods_name(self) -> None:
         # The calls were matched by their last name, so stack.exit(5) read as an exit with 5, and an exit imported
@@ -2341,13 +2561,42 @@ class StatusLineTests(TemporaryTestCase):
             "the scripts beside a script the skill runs count, its suites never",
         )
 
-    def test_skill_cores_failed_line_counts_and_its_own_lines_do_too(self) -> None:
+    def test_skill_cores_failed_line_counts_and_its_own_lines_do_where_the_skill_reaches_them(self) -> None:
+        # Any ejryan89-skill-core script's lines settled a word the Markdown names, so a core module no script of the
+        # skill imports hid an UNPRINTED word; only a core module the skill reaches prints for it.
         folder = self.skill(
             "It prints `UNSAFE <path>` or `FAILED <reason>` lines.\n", 'from console import run_main\n\nprint("OK x")\n'
         )
-        self.assertEqual([f"UNPRINTED {(folder / 'SKILL.md').as_posix()} 4 UNSAFE"], self.status(folder))
+        unprinted = [f"UNPRINTED {(folder / 'SKILL.md').as_posix()} 4 UNSAFE"]
+        self.assertEqual(unprinted, self.status(folder))
         write(folder.parent / "ejryan89-skill-core" / "scripts" / "guard.py", 'print(f"UNSAFE {1}")\n')
+        self.assertEqual(unprinted, self.status(folder))
+        write(folder / "scripts" / "tool.py", 'from console import run_main\nimport guard\n\nprint("OK x")\n')
         self.assertEqual([], self.status(folder))
+
+    def test_a_prefix_a_reached_script_prints_completes_a_word_whatever_the_scripts_read_after_it_print(self) -> None:
+        # Each reached script adds the prefixes it prints, so a core module read after the script that prints CONFIG_
+        # leaves CONFIG_ERROR completed.
+        folder = self.skill("It prints `CONFIG_ERROR <file>` lines.\n", 'import guard\n\nprint(f"CONFIG_{1} file")\n')
+        write(folder.parent / "ejryan89-skill-core" / "scripts" / "guard.py", 'print("OK x")\n')
+        self.assertEqual([], self.status(folder))
+
+    def test_a_skill_core_module_s_exit_settles_a_stated_code_only_where_the_skill_reaches_it(self) -> None:
+        # Any ejryan89-skill-core script's exits settled a code the Markdown states, so a core module no script of the
+        # skill imports hid an EXIT_MISMATCH; only a core module the skill reaches exits for it.
+        folder = self.skill("It exits 3 when the plan is stale.\n", "import sys\n\nsys.exit(4)\n")
+        write(
+            folder.parent / "ejryan89-skill-core" / "scripts" / "guard.py",
+            "import sys\n\ndef stop():\n    sys.exit(3)\n",
+        )
+        self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 4 3"], self.status(folder))
+        write(folder / "scripts" / "tool.py", "import sys\nimport guard\n\nguard.stop()\nsys.exit(4)\n")
+        self.assertEqual([], self.status(folder))
+        command = '```bash\npython -B "${CLAUDE_SKILL_DIR}/../ejryan89-skill-core/scripts/stop.py"\n```\n\n'
+        write(folder / "SKILL.md", f"---\nname: alpha\n---\n{command}It exits 3 when the plan is stale.\n")
+        write(folder / "scripts" / "tool.py", "import sys\n\nsys.exit(4)\n")
+        write(folder.parent / "ejryan89-skill-core" / "scripts" / "stop.py", "import sys\n\nsys.exit(3)\n")
+        self.assertEqual([], self.status(folder))  # a core script a command runs is reached
 
     def test_a_skill_that_holds_and_runs_no_script_compares_nothing(self) -> None:
         folder = self.skill("It prints `NOWHERE <x>` and exits 9.\n")
@@ -2588,6 +2837,7 @@ MEASUREMENT_LINES = frozenset(
         "TRIGGER_SCENARIO",
         "TRIGGER_SCENARIO_UNREADABLE",
         "UNREADABLE",
+        "UNREAD_EXIT",
         "USED",
     }
 )
@@ -6254,6 +6504,12 @@ def test_the_module_locator_finds_a_module_a_package_or_a_dotted_module_among_th
     assert locate("pkg.absent") is None
 
 
+def every_module(_dotted: str) -> bool:
+    """A module reading that reads every module an import names, as the scan reads ejryan89-skill-core's console,
+    so a test of another form meets no unread import."""
+    return True
+
+
 @pytest.mark.parametrize(
     ("script", "codes", "unread"),
     [
@@ -6320,7 +6576,7 @@ def test_exit_codes_reads_returns_conditionals_and_each_function_s_own_names(
     # A name a function binds itself, a type parameter included, is not the module's constant, so its code is
     # unread; it was read as no code with nothing unread. A function no exit reaches gives no code, whatever it
     # returns.
-    assert skill_inventory.exit_codes(ast.parse(script)) == (codes, unread)
+    assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == (codes, unread)
 
 
 def test_exit_codes_leaves_a_constant_a_type_statement_binds_again_unread() -> None:
@@ -6331,16 +6587,17 @@ def test_exit_codes_leaves_a_constant_a_type_statement_binds_again_unread() -> N
 @pytest.mark.parametrize(
     ("script", "function"),
     [
-        pytest.param("import sys\n(sys.exit if quiet else print)(3)\n", "sys.exit if quiet else print", id="an if"),
-        pytest.param("import sys\n(sys.exit or print)(3)\n", "sys.exit or print", id="an or"),
-        pytest.param("import sys\n(leave := sys.exit)(3)\n", "(leave := sys.exit)", id="an assignment expression"),
-        pytest.param("import sys\n[sys.exit][0](3)\n", "[sys.exit][0]", id="a subscript of a literal list"),
-        pytest.param("import sys\n{'x': sys.exit}['x'](3)\n", "{'x': sys.exit}['x']", id="a subscript of a dict"),
-        pytest.param("import sys\n(s := sys).exit(3)\n", "(s := sys).exit", id="an attribute of a walrus's value"),
+        pytest.param("import sys\n(sys.exit if quiet else print)(3)\n", "sys.exit", id="an if"),
+        pytest.param("import sys\n(sys.exit or print)(3)\n", "sys.exit", id="an or"),
+        pytest.param("import sys\n(leave := sys.exit)(3)\n", "sys.exit", id="an assignment expression"),
+        pytest.param("import sys\n[sys.exit][0](3)\n", "sys.exit", id="a subscript of a literal list"),
+        pytest.param("import sys\n{'x': sys.exit}['x'](3)\n", "sys.exit", id="a subscript of a dict"),
+        pytest.param("import sys\n(s := sys).exit(3)\n", "sys", id="an attribute of a walrus's value"),
     ],
 )
 def test_an_exit_call_whose_function_a_value_chooses_is_unread_never_no_exit(script: str, function: str) -> None:
-    # Its function's dotted name was "", so the call was skipped and the code it exits with left out.
+    # Its function's dotted name was "", so the call was skipped and the code it exits with left out. The exit, or
+    # its module, is named where the value takes it, since the reader follows no value to its call.
     assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(2, function)])
 
 
@@ -6373,7 +6630,7 @@ def test_a_listed_string_a_call_whose_function_a_value_chooses_takes_is_a_line_i
 )
 def test_a_negative_literal_exit_is_read_as_the_code_it_is(script: str, codes: set[int]) -> None:
     # A minus before an int literal is an ast.UnaryOp, which was read as no code at all.
-    assert skill_inventory.exit_codes(ast.parse(script)) == (codes, [])
+    assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == (codes, [])
 
 
 def test_a_constant_off_the_script_s_own_class_is_unread_whatever_module_shares_its_name() -> None:
@@ -6385,9 +6642,9 @@ def test_a_constant_off_the_script_s_own_class_is_unread_whatever_module_shares_
         return found if dotted == "Codes" else None
 
     own = "import sys\nclass Codes:\n    STALE = 4\nsys.exit(Codes.STALE)\n"
-    assert skill_inventory.exit_codes(ast.parse(own), locate) == (set(), [(4, "Codes.STALE")])
+    assert skill_inventory.exit_codes(ast.parse(own), locate, every_module) == (set(), [(4, "Codes.STALE")])
     imported = "import sys\nimport Codes\nsys.exit(Codes.STALE)\n"
-    assert skill_inventory.exit_codes(ast.parse(imported), locate) == ({0}, [])
+    assert skill_inventory.exit_codes(ast.parse(imported), locate, every_module) == ({0}, [])
 
 
 @pytest.mark.parametrize(
@@ -6538,7 +6795,7 @@ def test_an_exit_whose_code_is_an_expression_the_reader_cannot_settle_is_unread_
 ) -> None:
     # Only a literal or a name was read; any other expression was read as no exit at all, so a stated code it gives
     # was a false EXIT_MISMATCH.
-    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n"), unread)])
+    assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == (set(), [(script.count("\n"), unread)])
 
 
 @pytest.mark.parametrize(
@@ -6578,43 +6835,60 @@ def test_a_method_an_own_class_defines_is_not_followed_by_a_bare_call_of_its_nam
 
 
 @pytest.mark.parametrize(
-    "script",
+    ("script", "unread"),
     [
-        pytest.param("import sys\nleave = sys.exit\nleave(3)\n", id="a bound name"),
-        pytest.param("import sys\nleave: object = sys.exit\nleave(3)\n", id="an annotated binding"),
-        pytest.param("import sys\nfirst = sys.exit\nleave = first\nleave(3)\n", id="a name bound to a bound name"),
-        pytest.param("import sys\ndef stop():\n    leave = sys.exit\n    leave(3)\n", id="a name a function binds"),
-        pytest.param("import sys\ngetattr(sys, 'exit')(3)\n", id="a getattr of a constant name"),
-        pytest.param("import sys\nsystem = sys\nsystem.exit(3)\n", id="a module bound to a name"),
-        pytest.param("import functools, sys\nfunctools.partial(sys.exit, 3)()\n", id="a partial given the code"),
-        pytest.param("from functools import partial\nimport sys\npartial(sys.exit)(3)\n", id="a partial given none"),
-        pytest.param("import functools, sys\nleave = functools.partial(sys.exit)\nleave(3)\n", id="a bound partial"),
+        pytest.param("import sys\nleave = sys.exit\nleave(3)\n", [(2, "sys.exit")], id="a bound name"),
+        pytest.param("import sys\nleave: object = sys.exit\nleave(3)\n", [(2, "sys.exit")], id="an annotated binding"),
+        pytest.param(
+            "import sys\nfirst = sys.exit\nleave = first\nleave(3)\n",
+            [(2, "sys.exit")],
+            id="a name bound to a bound name",
+        ),
+        pytest.param(
+            "import sys\ndef stop():\n    leave = sys.exit\n    leave(3)\n",
+            [(3, "sys.exit")],
+            id="a name a function binds",
+        ),
+        pytest.param("import sys\nleave = sys.exit\n", [(2, "sys.exit")], id="a name bound and never called"),
+        pytest.param("import sys\ngetattr(sys, 'exit')(3)\n", [(2, "sys")], id="a getattr of a constant name"),
+        pytest.param("import sys\ngetattr(sys, name)(3)\n", [(2, "sys")], id="a getattr of a name"),
+        pytest.param("import sys as s\ngetattr(s, name)(3)\n", [(2, "s")], id="of an imported alias"),
+        pytest.param("import sys\nsystem = sys\nsystem.exit(3)\n", [(2, "sys")], id="a module bound to a name"),
+        pytest.param("import functools, sys\nfunctools.partial(sys.exit, 3)()\n", [(2, "sys.exit")], id="a partial"),
+        pytest.param(
+            "from functools import partial\nimport sys\npartial(sys.exit)(3)\n",
+            [(3, "sys.exit")],
+            id="a partial given none",
+        ),
+        pytest.param(
+            "import functools, sys\nleave = functools.partial(sys.exit)\nleave(3)\n",
+            [(2, "sys.exit")],
+            id="a bound partial",
+        ),
         pytest.param(
             "import functools, sys\nleave = functools.partial(getattr(sys, 'exit'), 3)\nleave()\n",
+            [(2, "sys")],
             id="a partial of a getattr",
         ),
-        pytest.param("import os\nfrom functools import partial\npartial(os._exit, status=3)()\n", id="os._exit"),
-    ],
-)
-def test_an_exit_call_reached_through_a_name_getattr_or_partial_is_read(script: str) -> None:
-    # A call was an exit call only by the dotted name its imports resolve it to, so each of these was read as no exit.
-    assert skill_inventory.exit_codes(ast.parse(script)) == ({3}, [])
-
-
-@pytest.mark.parametrize(
-    ("script", "function"),
-    [
-        pytest.param("import sys\ngetattr(sys, name)(3)\n", "getattr(sys, name)", id="a getattr of a name"),
-        pytest.param("import sys as s\ngetattr(s, name)(3)\n", "getattr(s, name)", id="of an imported alias"),
         pytest.param(
             "import functools, sys\nleave = functools.partial(sys.exit if quiet else print)\nleave(3)\n",
-            "leave",
+            [(2, "sys.exit")],
             id="a partial of a chosen function",
+        ),
+        pytest.param(
+            "import os\nfrom functools import partial\npartial(os._exit, status=3)()\n",
+            [(3, "os._exit")],
+            id="os._exit",
         ),
     ],
 )
-def test_an_exit_call_a_name_or_a_subscript_may_reach_is_unread_never_no_exit(script: str, function: str) -> None:
-    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n"), function)])
+def test_an_exit_call_reached_through_a_name_getattr_or_partial_is_named_where_it_leaves_sight(
+    script: str, unread: list[tuple[int, str]]
+) -> None:
+    # A call was an exit call only by the dotted name its imports resolve it to, so each of these was read as no exit;
+    # then the reader followed each form to the exit call. It now reads an exit only where it is written, so the exit,
+    # or its module, is named where a binding, a getattr, or a partial takes it out of sight.
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), unread)
 
 
 @pytest.mark.parametrize(
@@ -6625,7 +6899,6 @@ def test_an_exit_call_a_name_or_a_subscript_may_reach_is_unread_never_no_exit(sc
         "getattr(parser, name)(3)\n",
         "handlers = {'q': print}\nhandlers['q'](3)\n",
         "import functools\nfunctools.partial(print, 3)()\n",
-        "import sys\nleave = sys.exit\n",
     ],
 )
 def test_a_call_no_name_getattr_or_partial_leads_to_an_exit_is_no_exit(script: str) -> None:
@@ -6758,11 +7031,11 @@ def test_a_powershell_call_that_ends_the_process_with_anything_but_digits_is_unr
     [
         pytest.param("leave = leave\nleave(3)\n", (set(), []), id="a name bound to itself"),
         pytest.param("leave = [leave][0]\nleave(3)\n", (set(), []), id="a name a display of itself chooses"),
-        pytest.param("import sys\ngetattr(sys)(3)\n", (set(), []), id="a getattr given no name"),
+        pytest.param("import sys\ngetattr(sys)(3)\n", (set(), [(2, "sys")]), id="a getattr given no name"),
         pytest.param("import functools\nfunctools.partial(*calls)(3)\n", (set(), []), id="a partial of an unpacking"),
         pytest.param(
             "import sys\nfrom app import main\ndef main():\n    return 3\nsys.exit(main())\n",
-            (set(), [(5, "main()"), (5, "main")]),
+            (set(), [(5, "main()")]),
             id="a function an import binds too",
         ),
         pytest.param(
@@ -6775,7 +7048,7 @@ def test_a_powershell_call_that_ends_the_process_with_anything_but_digits_is_unr
 def test_the_exit_reader_ends_at_a_cycle_and_reads_no_form_it_cannot_follow(
     script: str, read: tuple[set[int], list[tuple[int, str]]]
 ) -> None:
-    assert skill_inventory.exit_codes(ast.parse(script)) == read
+    assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == read
 
 
 @pytest.mark.parametrize(
@@ -6798,20 +7071,22 @@ def test_the_powershell_reader_ends_at_an_unclosed_string_or_comment_and_reads_e
 
 def test_an_exit_call_reached_through_more_bindings_than_the_reader_follows_is_unread_never_an_error() -> None:
     # Each binding is a statement of its own, so the tree's depth bound does not hold the chain, and following it
-    # recursed once per link.
+    # recursed once per link. The exit reader follows no binding, so the exit is named where the first one takes it;
+    # the print reader still follows the chain.
     links = "".join(f"leave{index + 1} = leave{index}\n" for index in range(400))
     script = f"import sys\nleave0 = sys.exit\n{links}leave400(3)\n"
-    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n"), "leave400")])
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(2, "sys.exit")])
     printing = f"leave0 = print\n{links}leave400('READY x')\n"
     assert skill_inventory.python_facts(printing).lines == {"READY": printing.count("\n")}
 
 
 def test_a_system_exit_subclass_whose_base_is_bound_past_the_bound_is_unread_never_an_error() -> None:
     # The class's base is reached through more bindings than the reader follows, so it is no exit class the reader
-    # reads, and its base leaves sight; reading the bases raised past the bound.
+    # reads, and its base leaves sight; reading the bases raised past the bound. The exit reader follows no binding,
+    # so SystemExit is named where the first one takes it.
     links = "".join(f"base{index + 1} = base{index}\n" for index in range(400))
     script = f"base0 = SystemExit\n{links}class Usage(base400):\n    pass\nraise Usage(3)\n"
-    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(script.count("\n") - 2, "base400")])
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(1, "SystemExit")])
 
 
 def test_an_exit_code_returned_through_more_own_functions_than_the_reader_follows_is_unread_never_an_error() -> None:
@@ -6825,19 +7100,21 @@ def test_an_exit_code_returned_through_more_own_functions_than_the_reader_follow
 
 def test_a_question_asked_after_one_the_bound_ended_reads_its_chain_whole() -> None:
     # The bound's error left each unfinished reading as if finished, so a later call through a shorter part of the
-    # same chain read as no exit.
+    # same chain read as no exit. The exit reader follows no binding now; the print reader still does.
     links = "".join(f"leave{index + 1} = leave{index}\n" for index in range(400))
-    script = f"import sys\nleave0 = sys.exit\n{links}leave400(3)\nleave5(4)\n"
-    assert skill_inventory.exit_codes(ast.parse(script)) == ({4}, [(script.count("\n") - 1, "leave400")])
+    script = f"leave0 = print\n{links}leave400('READY x')\nleave5('DONE y')\n"
+    assert skill_inventory.python_facts(script).lines["DONE"] == script.count("\n")
 
 
 def test_a_chain_of_subscripted_bindings_is_read_once_per_binding() -> None:
     # Each binding chooses between two subscripts of the next, so reading the chain anew at each choice takes time
-    # that doubles with every link: 2 ** 40 readings here.
+    # that doubles with every link: 2 ** 40 readings here. The print reader follows the chain; the exit reader names
+    # the exit where the display holds it.
     links = "".join(f"pick{index} = [pick{index + 1}[0], pick{index + 1}[1]]\n" for index in range(40))
-    script = f"import sys\n{links}pick40 = [sys.exit, print]\npick0[0](3)\n"
+    script = f"import sys\n{links}pick40 = [sys.exit, print]\npick0[0]('READY x')\n"
     last = script.count("\n")
-    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(last, "pick0[0]"), (last - 1, "sys.exit")])
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(last - 1, "sys.exit")])
+    assert skill_inventory.python_facts(script).lines == {"READY": last}
 
 
 def test_codes_an_own_function_returns_through_repeated_calls_are_read_once_each() -> None:
@@ -6852,15 +7129,18 @@ def test_codes_an_own_function_returns_through_repeated_calls_are_read_once_each
 @pytest.mark.parametrize(
     ("script", "expected"),
     [
-        pytest.param("import builtins, sys\nbuiltins.getattr(sys, 'exit')(3)\n", ({3}, []), id="a constant name"),
         pytest.param(
-            "import builtins, sys\nbuiltins.getattr(sys, name)(3)\n",
-            (set(), [(2, "builtins.getattr(sys, name)")]),
-            id="any other name",
+            "import builtins, sys\nbuiltins.getattr(sys, 'exit')(3)\n", (set(), [(2, "sys")]), id="a constant name"
+        ),
+        pytest.param(
+            "import builtins, sys\nbuiltins.getattr(sys, name)(3)\n", (set(), [(2, "sys")]), id="any other name"
+        ),
+        pytest.param(
+            "import builtins, sys\nbuiltins.getattr(sys, 'argv')\n", (set(), []), id="a constant name no exit has"
         ),
     ],
 )
-def test_an_exit_call_reached_through_builtins_getattr_is_read_as_a_bare_getattr_is(
+def test_an_exit_call_reached_through_builtins_getattr_names_its_module_as_a_bare_getattr_does(
     script: str, expected: tuple[set[int], list[tuple[int, str]]]
 ) -> None:
     assert skill_inventory.exit_codes(ast.parse(script)) == expected
@@ -6871,9 +7151,9 @@ def test_a_line_a_print_reached_through_builtins_getattr_prints_is_read() -> Non
     assert list(skill_inventory.python_facts(script).lines) == ["READY"]
 
 
-def test_an_exit_call_a_name_an_assignment_expression_binds_reaches_is_read() -> None:
+def test_an_exit_call_a_name_an_assignment_expression_binds_is_named_where_it_is_bound() -> None:
     script = "import sys\nif (stop := sys.exit):\n    stop(3)\n"
-    assert skill_inventory.exit_codes(ast.parse(script)) == ({3}, [])
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(2, "sys.exit")])
 
 
 @pytest.mark.parametrize(
@@ -6917,7 +7197,7 @@ def test_an_exit_code_a_local_or_a_parameter_gives_is_unread_never_no_exit(
 ) -> None:
     # A local or a parameter was read as no code with nothing unread, so a stated code only it gives was a false
     # EXIT_MISMATCH.
-    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), unread)
+    assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == (set(), unread)
 
 
 DEMO_SKILL = (
@@ -6989,12 +7269,171 @@ def test_a_function_annotated_to_return_an_int_that_no_exit_reaches_gives_no_cod
         pytest.param(
             "def run_main(*words):\n    return 3\nrun_main('audit')\n", (set(), []), id="a script's own run_main"
         ),
+        pytest.param(
+            "def run_main(main):\n    raise SystemExit(main())\ndef go():\n    return 3\nrun_main(go)\n",
+            ({3}, []),
+            id="a script's own run_main passing on, called by its plain name",
+        ),
+        pytest.param(
+            "def run_main(main):\n    raise SystemExit(main())\ndef go():\n    return 3\nrunner = run_main\n"
+            "runner(go)\n",
+            (set(), [(2, "main()")]),
+            id="a script's own run_main passing on, through an alias",
+        ),
+        pytest.param(
+            "def run_main(main):\n    raise SystemExit(main())\ndef go():\n    return 3\nrun_main(go)\n"
+            "atexit.register(run_main, go)\n",
+            (set(), [(2, "main()")]),
+            id="a script's own run_main passing on, called and given away",
+        ),
+        pytest.param(
+            "@trace\ndef run_main(main):\n    raise SystemExit(main())\ndef go():\n    return 3\nrun_main(go)\n",
+            (set(), [(3, "main()")]),
+            id="a script's own decorated run_main",
+        ),
+        pytest.param(
+            "from runner import run_main\ndef go():\n    return 3\nrun_main(go)\n",
+            (set(), [(4, "run_main")]),
+            id="another module's run_main",
+        ),
+        pytest.param(
+            "import runner\ndef go():\n    return 3\nrunner.run_main(go)\n",
+            (set(), [(4, "runner.run_main")]),
+            id="another module's run_main by its module",
+        ),
+        pytest.param(
+            "from runner import run_main\nstart = run_main\n",
+            (set(), [(2, "run_main")]),
+            id="another module's run_main kept",
+        ),
     ],
 )
 def test_run_main_exits_with_what_the_function_it_runs_returns(
     script: str, expected: tuple[set[int], list[tuple[int, str]]]
 ) -> None:
+    assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == expected
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param("from os import *\n_exit(3)\n", ({0, 1, 3}, []), id="an exit call a module of Python's own holds"),
+        pytest.param("from sys import *\nexit(3)\n", ({0, 1, 3}, []), id="sys's exit, which shadows the builtin"),
+        pytest.param("from json import *\n_exit(3)\n", ({0, 1}, []), id="a module of Python's own holding none"),
+        pytest.param(
+            "from os import *\n_exit = print\n_exit(3)\n",
+            ({0, 1}, [(3, "_exit")]),
+            id="a name the script binds too, their order unread",
+        ),
+        pytest.param(
+            "from helpers import *\n_exit(3)\n",
+            ({0, 1}, [(2, "_exit")]),
+            id="a module of the skill's, which may bind it",
+        ),
+    ],
+)
+def test_an_exit_call_a_star_import_binds_is_read_as_the_exit_call(
+    script: str, expected: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # A star import of os binds _exit, which a name no scope binds stands for: read as no exit, a stated 3 was a
+    # mismatch that the code would contradict.
+    facts = skill_inventory.python_facts(script, reads=every_module)
+    assert (facts.codes, facts.unread) == expected
+
+
+def test_a_name_a_function_binds_beside_a_star_import_reads_as_its_own_binding() -> None:
+    # A star import binds module names only, so a function's own _exit is what its call reads, here print.
+    facts = skill_inventory.python_facts(
+        "from os import *\ndef stop():\n    _exit = print\n    _exit(3)\nstop()\n", reads=every_module
+    )
+    assert (facts.codes, facts.unread) == ({0, 1}, [])
+
+
+def test_a_star_import_of_python_s_own_beside_one_of_a_module_not_read_leaves_the_exit_unread() -> None:
+    # Which star import binds _exit last is a matter of order the reader does not read, and yaml may bind it to
+    # anything, so the call is unread, beside the import of the module the scan does not read.
+    facts = skill_inventory.python_facts("from os import *\nfrom yaml import *\n_exit(3)\n")
+    assert (facts.codes, facts.unread) == ({0, 1}, [(2, "yaml"), (3, "_exit")])
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param(
+            "from errors import Usage\nclass Stale(Usage):\n    def __init__(self):\n        super().__init__(7)\n"
+            "raise Stale()\n",
+            ({0, 1}, [(2, "Stale")]),
+            id="an __init__ of its own",
+        ),
+        pytest.param(
+            "import errors\nclass Stale(errors.Usage):\n    code = 7\nraise Stale()\n",
+            ({0, 1}, [(2, "Stale")]),
+            id="a code of its own, by its module",
+        ),
+        pytest.param(
+            "from errors import Usage\nclass Stale(Usage):\n    pass\nraise Stale()\n",
+            ({0, 1}, []),
+            id="nothing of its own, which exits as its module reads its base",
+        ),
+        pytest.param(
+            "import argparse\nclass Keep(argparse.Action):\n    def __init__(self, *a):\n"
+            "        super().__init__(*a)\n",
+            ({0, 1, 2}, []),
+            id="a base of Python's own",
+        ),
+    ],
+)
+def test_a_class_below_another_module_s_class_is_unread_where_it_sets_its_own_code(
+    script: str, expected: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    facts = skill_inventory.python_facts(script, reads=every_module)
+    assert (facts.codes, facts.unread) == expected
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param(
+            "import sys\ndef main():\n    return 3\ndef main():\n    return 4\nsys.exit(main())\n",
+            (set(), [(6, "main()")]),
+            id="bound twice",
+        ),
+        pytest.param(
+            "import sys\ndef main():\n    return 3\nmain = lambda: 4\nsys.exit(main())\n",
+            (set(), [(5, "main()")]),
+            id="rebound after its def",
+        ),
+        pytest.param(
+            "import sys\ndef main():\n    return 4\ndef outer():\n    def main():\n        return 3\n"
+            "    sys.exit(main())\nouter()\n",
+            (set(), [(7, "main()")]),
+            id="nested in another function, beside a module-level one of its name",
+        ),
+    ],
+)
+def test_a_call_of_a_function_bound_more_than_once_or_nested_is_unread_at_the_call(
+    script: str, expected: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # Only a module-level def bound once is read through its returns: which binding a call reads, or which function a
+    # nested name stands for, is not read, so the exit is unread where it is written, never the first def's code.
     assert skill_inventory.exit_codes(ast.parse(script)) == expected
+
+
+def test_an_async_function_s_returns_give_no_code_its_call_exits_with() -> None:
+    # A call of an async def gives a coroutine, which sys.exit prints and exits 1 with, so its returns are no code.
+    script = "import sys\nasync def main():\n    return 3\nsys.exit(main())\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(4, "main()")])
+    given = "from console import run_main\nasync def main():\n    return 3\nrun_main(main)\n"
+    assert skill_inventory.exit_codes(ast.parse(given), reads=every_module) == (set(), [(4, "main")])
+
+
+def test_a_decorated_function_s_returns_give_no_code_its_call_exits_with() -> None:
+    # A decorator may replace or wrap the function, so its returns were read as the code a call of it exits with,
+    # where the decorator's function gives it.
+    script = "import sys\ndef wrap(f):\n    return f\n@wrap\ndef main():\n    return 3\nsys.exit(main())\n"
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(7, "main()")])
+    given = "from console import run_main\n@wrap\ndef main():\n    return 3\nrun_main(main)\n"
+    assert skill_inventory.exit_codes(ast.parse(given), reads=every_module) == (set(), [(5, "main")])
 
 
 def test_a_run_main_exiting_with_what_its_parameter_returns_is_read_where_it_is_called() -> None:
@@ -7014,13 +7453,15 @@ def test_a_chain_of_names_each_bound_twice_takes_work_in_proportion_to_it() -> N
     # them with every link: 2 ** 80 forms here.
     def chain(links: int) -> str:
         bound = "".join(f"m{index} = m{index - 1}\nm{index} = m{index - 1}\n" for index in range(1, links))
-        return f"import sys\nm0 = sys\n{bound}m{links - 1}.exit(3)\n"
+        return f"import builtins\nm0 = builtins\n{bound}m{links - 1}.print('READY x')\n"
 
     def read(links: int) -> object:
-        return skill_inventory.exit_codes(ast.parse(chain(links)))
+        return skill_inventory.python_facts(chain(links))
 
-    # Each name is bound twice, a choice whose binding the reader cannot order, so the exit it reaches is unread.
-    assert skill_inventory.exit_codes(ast.parse(chain(60))) == (set(), [(chain(60).count("\n"), "m59.exit")])
+    # Each name is bound twice, a choice whose binding the reader cannot order, so the print it reaches may run; the
+    # exit reader names the exit module where the first binding takes it.
+    assert skill_inventory.python_facts(chain(60)).lines == {"READY": chain(60).count("\n")}
+    assert skill_inventory.exit_codes(ast.parse(chain(60))) == (set(), [(2, "builtins")])
     # Its steps grow 7.45 times for eight times the links. Those of a reading that kept every form a name holds double
     # with each link: no count at 80 links ends, and at 22 against 10 they grew 3,290 times. The bound is derived
     # against a reading whose steps grow with the square of the links, 64 times for eight times, which that reading
@@ -7042,7 +7483,7 @@ def test_a_chain_of_conditionals_in_followed_returns_is_read_without_running_out
     returns = "".join(f"def f{index}():\n    return {nested(f'f{index + 1}()')}\n" for index in range(functions))
     script = f"import sys\n{returns}def f{functions}():\n    return 3\nsys.exit(f0())\n"
     facts = skill_inventory.python_facts(script)
-    assert (facts.codes, facts.unread) == ({0, 3}, [])
+    assert (facts.codes, facts.unread) == ({0, 1, 3}, [])
 
 
 @pytest.mark.parametrize(
@@ -7058,7 +7499,7 @@ def test_a_chain_of_conditionals_in_followed_returns_is_read_without_running_out
         pytest.param("import sys\ndef pick():\n    return sys.exit\npick()(3)\n", [(3, "sys.exit")], id="a return"),
         pytest.param(
             "import sys\nleave = sys.exit\nL = [leave]\nL[0](3)\n",
-            [(4, "L[0]"), (3, "leave")],
+            [(2, "sys.exit")],
             id="a name bound to one",
         ),
         pytest.param("import os\nhandler = lambda: os._exit\n", [(2, "os._exit")], id="a lambda"),
@@ -7073,7 +7514,8 @@ def test_a_chain_of_conditionals_in_followed_returns_is_read_without_running_out
 def test_an_exit_call_whose_reference_leaves_the_reader_s_sight_is_unread_never_no_exit(
     script: str, unread: list[tuple[int, str]]
 ) -> None:
-    # Only the routes CallTargets follows were read, so an exit call kept anywhere else was read as no exit.
+    # Only the routes CallTargets follows were read, so an exit call kept anywhere else was read as no exit. The exit
+    # is named where it is written.
     assert skill_inventory.exit_codes(ast.parse(script)) == (set(), unread)
 
 
@@ -7086,12 +7528,10 @@ def test_an_exit_call_a_nested_display_holds_is_unread_where_it_is_bound() -> No
 @pytest.mark.parametrize(
     "script",
     [
-        pytest.param("import sys\nleave = sys.exit\n", id="a name bound and never called"),
         pytest.param("import sys\nif leave is sys.exit:\n    pass\n", id="a comparison"),
         pytest.param("try:\n    run()\nexcept SystemExit:\n    pass\n", id="an except clause"),
         pytest.param("try:\n    run()\nexcept (SystemExit, KeyboardInterrupt):\n    pass\n", id="one of several"),
         pytest.param("ok = isinstance(error, SystemExit)\n", id="isinstance"),
-        pytest.param("class Stop(SystemExit):\n    pass\n", id="a base class"),
         pytest.param("import sys\nsys.exit\n", id="a statement of its own"),
     ],
 )
@@ -7100,10 +7540,10 @@ def test_an_exit_call_a_script_names_without_keeping_it_anywhere_is_no_exit(scri
 
 
 def test_an_exit_class_pytest_raises_names_is_no_exit() -> None:
-    # pytest.raises is a call of a function the scan cannot place, so that call is unread; the SystemExit it names is
-    # kept nowhere, so it is not.
+    # The SystemExit pytest.raises names is kept nowhere, so it is no exit; a call of a function the scan cannot place
+    # was unread, and is no exit now that the reader reads an exit only where it is written.
     script = "import pytest\nwith pytest.raises(SystemExit):\n    run()\n"
-    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(2, "pytest.raises")])
+    assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == (set(), [])
 
 
 @pytest.mark.parametrize(
@@ -7222,7 +7662,7 @@ def test_a_chain_of_names_each_bound_to_the_last_takes_work_in_proportion_to_it(
     def read(links: int) -> object:
         return skill_inventory.python_facts(chain(links))
 
-    assert skill_inventory.exit_codes(ast.parse(chain(60))) == ({3}, [])
+    assert skill_inventory.exit_codes(ast.parse(chain(60))) == (set(), [(2, "sys.exit")])
     # With each name holding every name before it, the steps grew 60.0 times for eight times the links, against 7.97.
     assert_steps_in_proportion(read, 1250, 10000, 8, derived_bound(7.967, 60.024))
 
@@ -7237,7 +7677,7 @@ def test_a_chain_of_choices_each_writing_its_own_print_takes_work_in_proportion_
     def read(links: int) -> object:
         return skill_inventory.python_facts(chain(links))
 
-    assert skill_inventory.exit_codes(ast.parse(chain(750))) == (set(), [(752, "f749")])
+    assert skill_inventory.exit_codes(ast.parse(chain(750))) == (set(), [(2, "sys.exit")])
     # With each dotted callee kept apart by its object rather than its text and scope, the steps grew 61.4 times for
     # eight times the links, against 8.00.
     assert_steps_in_proportion(read, 750, 6000, 8, derived_bound(7.996, 61.358))
@@ -7247,40 +7687,44 @@ def test_a_chain_of_choices_each_writing_its_own_print_takes_work_in_proportion_
     ("script", "read"),
     [
         pytest.param(
-            "import sys\na = b\nb = a\nb = sys.exit\na(3)\n", ({0}, [(5, "a")]), id="two names, entered at the first"
+            "import sys\na = b\nb = a\nb = sys.exit\na(3)\n",
+            ({0, 1}, [(4, "sys.exit")]),
+            id="two names, entered at the first",
         ),
         pytest.param(
-            "import sys\nb = a\na = b\nb = sys.exit\na(3)\n", ({0}, [(5, "a")]), id="two names, entered at the second"
+            "import sys\nb = a\na = b\nb = sys.exit\na(3)\n",
+            ({0, 1}, [(4, "sys.exit")]),
+            id="two names, entered at the second",
         ),
         pytest.param(
             "import sys\na = b\nb = c\nc = a\nc = sys.exit\nb(3)\na(4)\n",
-            ({0}, [(6, "b"), (7, "a")]),
+            ({0, 1}, [(5, "sys.exit")]),
             id="three names",
         ),
-        pytest.param("import sys\na = b\nb = a\na(3)\n", ({0}, []), id="two names bound once each"),
+        pytest.param("import sys\na = b\nb = a\na(3)\n", ({0, 1}, []), id="two names bound once each"),
         pytest.param(
             "import sys\ng = f if c else sys.exit\nf = g if c else print\ng(3)\nf(4)\n",
-            ({0}, [(4, "g"), (5, "f")]),
+            ({0, 1}, [(2, "sys.exit")]),
             id="two choices",
         ),
         pytest.param(
             "import functools, sys\np = functools.partial(q, 1)\nq = functools.partial(p, 2)\nq = sys.exit\np()\n",
-            ({0}, [(5, "p")]),
+            ({0, 1}, [(4, "sys.exit")]),
             id="two partials",
         ),
         pytest.param(
             "def f(x):\n    x = x if c else 'a'\ndef g(x):\n    x = x if d else 'b'\n    x(3)\n",
-            ({0}, []),
+            ({0, 1}, []),
             id="a choice rebinding a name in two functions",
         ),
         pytest.param(
             "import sys\nnode = sys\nnode = node.parent\nnode.exit(3)\n",
-            ({0}, [(4, "node.exit")]),
+            ({0, 1}, [(2, "sys")]),
             id="a name its own attribute",
         ),
         pytest.param(
             "import sys\nstop = sys.exit\nstop = stop or print\nstop(3)\n",
-            ({0}, [(4, "stop")]),
+            ({0, 1}, [(2, "sys.exit")]),
             id="a name its own choice",
         ),
     ],
@@ -7289,6 +7733,7 @@ def test_a_cycle_of_bindings_is_read_whole(script: str, read: tuple[set[int], li
     # Each name read while the cycle's first was still read was kept as holding only part of what the cycle held, so
     # a call through it read as no exit at all once a reference had entered the cycle elsewhere. A cycle that reaches
     # an exit holds a name bound more than once, whose binding a call reads the reader cannot order, so it is unread.
+    # The exit reader follows no binding now, so the exit is named where a binding takes it out of sight.
     facts = skill_inventory.python_facts(script)
     assert (facts.codes, facts.unread) == read
 
@@ -7316,7 +7761,7 @@ def test_a_cycle_of_names_each_called_takes_work_in_proportion_to_it() -> None:
         return skill_inventory.python_facts(cycle(links))
 
     facts = skill_inventory.python_facts(cycle(5))
-    assert (facts.codes, sorted(facts.unread)) == ({0}, [(8 + index, f"a{index}") for index in range(5)])
+    assert (facts.codes, sorted(facts.unread)) == ({0, 1}, [(7, "sys.exit")])
     # From 100 links on, each reading of the cycle reaches the depth limit and is refused before the cycle closes, so
     # how a cycle is kept never shows in what a cycle of hundreds takes: the sizes stay under the limit, and the larger
     # reading is held to never reach it. A reading that kept no reading of a cycle took steps growing 14.7 times for
@@ -7339,12 +7784,12 @@ def test_a_cycle_of_names_each_called_takes_work_in_proportion_to_it() -> None:
     [
         pytest.param(
             "import sys\nleave = sys.exit\nleave = print\nleave(3)\n",
-            (set(), [(4, "leave")]),
+            (set(), [(2, "sys.exit")]),
             id="a name its scope binds twice",
         ),
         pytest.param(
             "import sys\ndef a():\n    leave = sys.exit\n    leave(2)\ndef b():\n    leave = print\n    leave(3)\n",
-            ({2}, []),
+            (set(), [(3, "sys.exit")]),
             id="a name two functions each bind",
         ),
         pytest.param(
@@ -7354,41 +7799,43 @@ def test_a_cycle_of_names_each_called_takes_work_in_proportion_to_it() -> None:
         ),
         pytest.param(
             "class E(SystemExit):\n    pass\ndef f():\n    class E(Exception):\n        pass\n    raise E(3)\nf()\n",
-            (set(), []),
+            (set(), [(1, "E")]),
             id="a function's class hiding the module's exit class",
         ),
         pytest.param(
             "import sys\nleave = sys.exit\ndef f():\n    leave = print\n    leave(3)\n",
-            (set(), []),
+            (set(), [(2, "sys.exit")]),
             id="a function's binding hiding the module's",
         ),
         pytest.param(
-            "import sys\nleave = sys.exit\ndef f():\n    leave(3)\n", ({3}, []), id="a function reading the module's"
+            "import sys\nleave = sys.exit\ndef f():\n    leave(3)\n",
+            (set(), [(2, "sys.exit")]),
+            id="a function reading the module's",
         ),
         pytest.param(
             "import sys\nleave = sys.exit\nclass A:\n    leave = len\n    def go(self):\n        leave(3)\n",
-            ({3}, []),
+            (set(), [(2, "sys.exit")]),
             id="a method reading past its class's body",
         ),
         pytest.param(
             "import sys\nleave = sys.exit\ndef f():\n    global leave\n    leave = print\nleave(3)\n",
-            (set(), [(6, "leave")]),
+            (set(), [(2, "sys.exit")]),
             id="a global a function binds again",
         ),
         pytest.param(
             "import sys\ndef outer():\n    leave = sys.exit\n    def inner():\n        nonlocal leave\n"
             "        leave = print\n    inner()\n    leave(3)\n",
-            (set(), [(8, "leave")]),
+            (set(), [(3, "sys.exit")]),
             id="a nonlocal a nested function binds again",
         ),
         pytest.param(
             "import sys\nleave = sys.exit\n[leave for leave in names]\nleave(3)\n",
-            ({3}, []),
+            (set(), [(2, "sys.exit")]),
             id="a comprehension's own target",
         ),
         pytest.param(
             "import sys\n[(leave := sys.exit) for name in names]\nleave(3)\n",
-            ({3}, [(2, "sys.exit")]),
+            (set(), [(2, "sys.exit")]),
             id="an assignment expression in a comprehension, which the list keeps too",
         ),
         pytest.param("def stop(exit):\n    exit(3)\n", (set(), [(2, "exit")]), id="a parameter named as an exit call"),
@@ -7399,17 +7846,17 @@ def test_a_cycle_of_names_each_called_takes_work_in_proportion_to_it() -> None:
         ),
         pytest.param(
             "from sys import exit\ndef f():\n    exit = print\n    exit(3)\n",
-            (set(), []),
+            (set(), [(4, "exit")]),
             id="a function's binding hiding an import",
         ),
         pytest.param(
             "import sys\nexit = sys.exit\nexit(3)\n",
-            (set(), [(3, "exit")]),
+            (set(), [(2, "sys.exit"), (3, "exit")]),
             id="a module's name read as the builtin before its binding",
         ),
         pytest.param(
             "import sys\ndef f():\n    exit = sys.exit\n    exit(3)\n",
-            ({3}, []),
+            (set(), [(3, "sys.exit"), (4, "exit")]),
             id="a function's name, its own from its start",
         ),
         pytest.param(
@@ -7420,13 +7867,13 @@ def test_a_cycle_of_names_each_called_takes_work_in_proportion_to_it() -> None:
         pytest.param(
             "import sys\ndef main():\n    return 4\n"
             "def run():\n    def main():\n        return 3\n    sys.exit(main())\n",
-            ({3}, []),
+            (set(), [(7, "main()")]),
             id="a nested function hiding the module's",
         ),
         pytest.param(
             "import sys\nclass A:\n    def go(self):\n"
             "        def inner():\n            return 3\n        sys.exit(inner())\n",
-            ({3}, []),
+            (set(), [(6, "inner()")]),
             id="a function a method defines",
         ),
         pytest.param(
@@ -7441,12 +7888,12 @@ def test_a_cycle_of_names_each_called_takes_work_in_proportion_to_it() -> None:
         ),
         pytest.param(
             "import sys\nleave = sys.exit\ndef run[leave]():\n    leave(3)\n",
-            (set(), []),
+            (set(), [(2, "sys.exit")]),
             id="a function's type parameter hiding the module's",
         ),
         pytest.param(
             "import sys\nleave = sys.exit\nclass Run[leave]:\n    leave(3)\n",
-            (set(), []),
+            (set(), [(2, "sys.exit")]),
             id="a class's type parameter hiding the module's",
         ),
         pytest.param("type exit = int\nexit(3)\n", (set(), [(2, "exit")]), id="a type statement binding exit"),
@@ -7482,7 +7929,10 @@ def test_names_bound_in_many_scopes_take_work_in_proportion_to_them() -> None:
     def read(functions: int) -> object:
         return skill_inventory.python_facts(script(functions))
 
-    assert skill_inventory.exit_codes(ast.parse(script(4))) == ({0, 1, 2, 3}, [])
+    assert skill_inventory.exit_codes(ast.parse(script(4))) == (
+        set(),
+        [(3 * index, "sys.exit") for index in range(1, 5)],
+    )
     # A reading that found a name's bindings by scanning every scope's names for each question took steps growing 21.5
     # times for eight times the functions, against 8.00.
     assert_steps_in_proportion(read, 400, 3200, 8, derived_bound(7.996, 21.485))
@@ -7497,7 +7947,7 @@ def test_a_name_bound_many_times_takes_work_in_proportion_to_its_bindings() -> N
         return skill_inventory.python_facts(script(lines))
 
     codes, unread = skill_inventory.exit_codes(ast.parse(script(2)))
-    assert (codes, unread) == (set(), [(3, "leave"), (5, "leave")])
+    assert (codes, unread) == (set(), [(2, "sys.exit"), (4, "sys.exit")])
     # A reading that kept neither a name's dotted targets nor what each binding holds took steps growing 61.5 times for
     # eight times the lines, against 7.99.
     assert_steps_in_proportion(read, 500, 4000, 8, derived_bound(7.995, 61.457))
@@ -7506,211 +7956,32 @@ def test_a_name_bound_many_times_takes_work_in_proportion_to_its_bindings() -> N
 @pytest.mark.parametrize(
     ("script", "unread"),
     [
-        pytest.param("from errors import Usage\nraise Usage(3)\n", [(2, "Usage")], id="a class an import names"),
-        pytest.param("from errors import Usage\nraise Usage\n", [(2, "Usage")], id="the class itself"),
-        pytest.param("import errors\nraise errors.Usage(3)\n", [(2, "errors.Usage")], id="by its module"),
-        pytest.param("from .errors import Usage\nraise Usage(3)\n", [(2, "Usage")], id="by a relative import"),
-        pytest.param("from errors import Usage\nE = Usage\nraise E(3)\n", [(3, "E")], id="through a binding"),
+        pytest.param("from errors import Usage\nraise Usage(3)\n", [(1, "errors")], id="a class an import names"),
+        pytest.param("from errors import Usage\nraise Usage\n", [(1, "errors")], id="the class itself"),
+        pytest.param("import errors\nraise errors.Usage(3)\n", [(1, "errors")], id="by its module"),
+        pytest.param("from .errors import Usage\nraise Usage(3)\n", [(1, ".errors")], id="by a relative import"),
+        pytest.param("from errors import Usage\nE = Usage\nraise E(3)\n", [(1, "errors")], id="through a binding"),
         pytest.param(
-            "from errors import Usage\nclass E(Usage):\n    pass\nraise E(3)\n", [(4, "E")], id="a subclass of one"
+            "from errors import Usage\nclass E(Usage):\n    pass\nraise E(3)\n", [(1, "errors")], id="a subclass of one"
         ),
         pytest.param(
             "from errors import Usage\nclass E(Usage):\n    pass\nclass F(E):\n    pass\nraise F(3)\n",
-            [(6, "F")],
+            [(1, "errors")],
             id="below a subclass of one",
         ),
-        pytest.param("from errors import make\nraise make(3)\n", [(2, "make")], id="what an import names makes"),
+        pytest.param("from errors import make\nraise make(3)\n", [(1, "errors")], id="what an import names makes"),
         pytest.param("from subprocess import CalledProcessError\nraise CalledProcessError(1, 'x')\n", [], id="stdlib"),
         pytest.param("import argparse\nraise argparse.ArgumentTypeError('x')\n", [], id="stdlib by its module"),
-        pytest.param("from errors import fail\nfail(3)\n", [(2, "fail")], id="a call of a function it names"),
+        pytest.param("from errors import fail\nfail(3)\n", [(1, "errors")], id="a call of a function it names"),
     ],
 )
 def test_a_raise_of_a_class_an_import_names_from_a_module_the_scan_cannot_place_is_unread(
     script: str, unread: list[tuple[int, str]]
 ) -> None:
     # A raise was read as an exit only for SystemExit and the script's own subclasses of it, so one of a subclass an
-    # import names was read as no exit at all, and a stated code it gives as a mismatch.
+    # import names was read as no exit at all, and a stated code it gives as a mismatch. The import of a module the
+    # reader does not read is what is named, since anything the module gives may exit.
     assert skill_inventory.exit_codes(ast.parse(script)) == (set(), unread)
-
-
-def classes_of(modules: dict[str, str]) -> skill_inventory.ClassLocate:
-    """A class locator over modules given by their dotted names and texts, each read as status_lines reads one, by
-    the path the runtime opens it at, as python_trees keys it, which on Windows takes the drive."""
-    trees = {
-        skill_inventory.opened_path(Path(f"/m/{dotted.replace('.', '/')}.py")): ast.parse(text)
-        for dotted, text in modules.items()
-    }
-    return skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
-
-
-@pytest.mark.parametrize(
-    ("modules", "script", "read"),
-    [
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0, 3}, []),
-            id="a plain subclass",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "import errors\nraise errors.Usage\n",
-            ({0}, []),
-            id="by its module, raised as the class",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "from errors import Usage\nclass E(Usage):\n    pass\nraise E(4)\n",
-            ({0, 4}, []),
-            id="a subclass of one",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    def __init__(self):\n        super().__init__(2)\n"},
-            "from errors import Usage\nraise Usage()\n",
-            ({0}, [(2, "Usage")]),
-            id="one whose __init__ chooses its code",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    def __init__(self):\n        super().__init__(2)\n"},
-            "from errors import Usage\nclass E(Usage):\n    pass\nraise E()\n",
-            ({0}, [(2, "Usage")]),
-            id="below one whose __init__ chooses its code",
-        ),
-        pytest.param(
-            {"errors": "class Failed(Exception):\n    pass\n"},
-            "from errors import Failed\nraise Failed(3)\n",
-            ({0}, []),
-            id="a class that is no exit",
-        ),
-        pytest.param(
-            {"errors": "def make(code):\n    return ValueError(code)\n"},
-            "from errors import make\nraise make(3)\n",
-            ({0}, []),
-            id="a function's value, read as no exit as an own function's is",
-        ),
-        pytest.param(
-            {"errors": "from base import Usage\n", "base": "class Usage(SystemExit):\n    pass\n"},
-            "from errors import Usage\nraise Usage(5)\n",
-            ({0, 5}, []),
-            id="one a module imports again",
-        ),
-        pytest.param(
-            {"errors": "from yaml import YAMLError as Usage\n"},
-            "from errors import Usage\nraise Usage(5)\n",
-            ({0}, [(2, "Usage")]),
-            id="one a module imports from a module not read",
-        ),
-        pytest.param(
-            {"errors": "class Failed(Exception):\n    pass\n"},
-            "from errors import Missing\nraise Missing(3)\n",
-            ({0}, [(2, "Missing")]),
-            id="a name the module does not bind",
-        ),
-        pytest.param(
-            {"errors": "Usage = SystemExit\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="a name the module binds to an exit",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\nclass Usage(Exception):\n    pass\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="a name the module binds twice",
-        ),
-        pytest.param(
-            {"errors": "from script import Usage\n", "script": "from errors import Usage\nraise Usage(3)\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="a cycle of imports",
-        ),
-        pytest.param(
-            {"errors": "class Errors:\n    class Usage(SystemExit):\n        pass\n"},
-            "import errors\nraise errors.Errors.Usage(3)\n",
-            ({0}, [(2, "errors.Errors.Usage")]),
-            id="an attribute of a class the module defines",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    code = 9\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="one that sets its own code",
-        ),
-        pytest.param(
-            {"errors": "import typing\n@typing.final\nclass Usage(SystemExit):\n    pass\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="a decorated one",
-        ),
-        pytest.param(
-            {"errors": "class Base(SystemExit):\n    code = 9\nclass Usage(Base):\n    pass\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="below one the reader reads as none",
-        ),
-        pytest.param(
-            {"errors": "class _Usage(SystemExit):\n    pass\nUsage = _Usage\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="a name bound to one",
-        ),
-        pytest.param(
-            {"errors": "class _Usage(SystemExit):\n    code = 9\nUsage = _Usage\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="a name bound to one the reader reads as none",
-        ),
-        pytest.param(
-            {"errors": "READ = Reader()\n"},
-            "import errors\nraise errors.READ.fail(3)\n",
-            ({0}, []),
-            id="a method of a value the module binds",
-        ),
-        pytest.param(
-            {
-                "errors": "import pkg\nclass Usage(pkg.sub.Base):\n    pass\n",
-                "pkg.sub": "class Base(SystemExit):\n    pass\n",
-            },
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0, 3}, []),
-            id="below one a module below an import holds",
-        ),
-        pytest.param(
-            {"m": "from platform import Usage\n", "platform": "import m\nclass Usage(SystemExit):\n    pass\n"},
-            "from m import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="one a module of a cycle named as one of Python's own holds",
-        ),
-        pytest.param(
-            {"m": "import code\n", "code": "class Usage(SystemExit):\n    pass\n"},
-            "from m import code\nraise code.Usage(3)\n",
-            ({0}, [(2, "code.Usage")]),
-            id="an attribute of a module named as one of Python's own a module re-exports",
-        ),
-        pytest.param(
-            {"m": "import code\n"},
-            "from m import code\nraise code.Usage(3)\n",
-            ({0}, []),
-            id="an attribute of a module of Python's own a module re-exports",
-        ),
-    ],
-)
-def test_a_raise_of_a_class_an_import_names_is_read_through_the_module_the_scan_reads(
-    modules: dict[str, str], script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    facts = skill_inventory.python_facts(script, classes=classes_of(modules))
-    assert (facts.codes, facts.unread) == read
-
-
-def test_an_imported_exit_class_kept_where_the_reader_does_not_follow_it_is_unread() -> None:
-    classes = classes_of({"errors": "class Usage(SystemExit):\n    pass\n"})
-    for script, unread in [
-        ("from errors import Usage\nhandlers = [Usage]\n", [(2, "Usage")]),
-        ("import errors\nrun(errors.Usage)\n", [(2, "errors.Usage")]),
-        ("from errors import Usage\nUsage.of(3)\n", [(2, "Usage.of"), (2, "Usage")]),
-    ]:
-        facts = skill_inventory.python_facts(script, classes=classes)
-        assert (facts.codes, facts.unread) == ({0}, unread), script
 
 
 IMPORTED_EXIT_SKILL = (
@@ -7719,17 +7990,28 @@ IMPORTED_EXIT_SKILL = (
 )
 
 
+# A SystemExit subclass whose __init__ fixes its code, which the reader reads where the class is defined.
+FIXED_USAGE = "class Usage(SystemExit):\n    def __init__(self, code):\n        super().__init__(3)\n"
+
+
 @pytest.mark.parametrize(
     ("errors", "code", "expected"),
     [
-        pytest.param("class Usage(SystemExit):\n    pass\n", 3, [], id="the code it raises"),
-        pytest.param("class Usage(SystemExit):\n    pass\n", 7, ["EXIT_MISMATCH"], id="a code no exit gives"),
-        pytest.param("from yaml import YAMLError as Usage\n", 7, ["EXIT_UNREAD"], id="a class it cannot place"),
+        pytest.param(FIXED_USAGE, 3, [], id="the code it raises"),
+        pytest.param(FIXED_USAGE, 7, ["EXIT_MISMATCH"], id="a code no exit gives"),
+        pytest.param(
+            "class Usage(SystemExit):\n    pass\n", 3, ["EXIT_UNREAD", "UNREAD_EXIT"], id="a code its callers give"
+        ),
+        pytest.param(
+            "from yaml import YAMLError as Usage\n", 7, ["EXIT_UNREAD", "UNREAD_EXIT"], id="a class it cannot place"
+        ),
     ],
 )
 def test_status_lines_read_a_raise_of_a_class_a_script_beside_it_defines(
     tmp_path: Path, errors: str, code: int, expected: list[str]
 ) -> None:
+    # A class whose __init__ gives SystemExit its code is read where it is defined; one that passes its callers' code
+    # on is named there, since the reader reads no call of it.
     folder = tmp_path / "skills" / "demo"
     (folder / "scripts").mkdir(parents=True)
     (folder / "SKILL.md").write_text(IMPORTED_EXIT_SKILL.replace("{code}", str(code)), encoding="utf-8")
@@ -7742,8 +8024,10 @@ def test_status_lines_read_a_raise_of_a_class_a_script_beside_it_defines(
 @pytest.mark.parametrize(
     ("beside", "expected"),
     [
-        pytest.param("scripts", ["EXIT_UNREAD"], id="a package beside the script"),
-        pytest.param("ejryan89-skill-core/scripts", ["EXIT_UNREAD"], id="a package beside ejryan89-skill-core's"),
+        pytest.param("scripts", ["EXIT_UNREAD", "UNREAD_EXIT"], id="a package beside the script"),
+        pytest.param(
+            "ejryan89-skill-core/scripts", ["EXIT_UNREAD", "UNREAD_EXIT"], id="a package beside ejryan89-skill-core's"
+        ),
         pytest.param(None, ["EXIT_MISMATCH"], id="Python's own module"),
     ],
 )
@@ -7768,90 +8052,6 @@ def test_status_lines_read_a_raise_of_a_class_of_a_package_named_as_one_of_pytho
 
 
 @pytest.mark.parametrize(
-    ("modules", "script", "read"),
-    [
-        pytest.param(
-            None,
-            "def setup():\n    global f\n    from sys import exit as stop\n    f = stop\n"
-            "def stop(n):\n    pass\nf = stop\nsetup()\nf(3)\n",
-            ({0}, [(9, "f")]),
-            id="one name bound in two scopes keeps the target of each",
-        ),
-        pytest.param(
-            {"errors.sub": "class Usage(SystemExit):\n    pass\n"},
-            "import errors.sub\nraise errors.sub.Usage(3)\n",
-            ({0, 3}, []),
-            id="an import of a dotted module binds its first name",
-        ),
-        pytest.param(
-            None,
-            "import sys\nstop = sys.exit\nif quiet:\n    del stop\nstop(3)\n",
-            ({0}, [(5, "stop")]),
-            id="a del is a binding of its own",
-        ),
-        pytest.param(
-            None,
-            "import sys\ndef outer():\n    stop = print\n    def mid():\n        global stop\n"
-            "        def inner():\n            stop(7)\n        return inner\n    return mid\nstop = sys.exit\n",
-            ({0, 7}, []),
-            id="a name a function around it declares global reads the module's",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "import errors\nimport errors as e\nraise errors.Usage(3)\nraise e.Usage(4)\n",
-            ({0, 3, 4}, []),
-            id="one module read under two names keeps its placement under each",
-        ),
-        pytest.param(
-            None,
-            "from pkgx import *\ndef f():\n    from sys import exit\n    exit(3)\nf()\n",
-            ({0, 3}, []),
-            id="a function's own import of exit is not the star import's",
-        ),
-        pytest.param(
-            None,
-            "from pkgx import *\ndef f():\n    emit = exit\n    emit(3)\nf()\n",
-            ({0}, [(4, "emit")]),
-            id="each target of a name is read, not only the first",
-        ),
-        pytest.param(
-            None,
-            "from pkgx import *\nimport sys\nstop = sys.exit\nstop(3)\n",
-            ({0}, [(4, "stop")]),
-            id="a module's name a star import of a module the scan cannot place may rebind",
-        ),
-        pytest.param(
-            {"errors": "def stop(n):\n    pass\n"},
-            "from errors import *\nimport sys\nstop = sys.exit\nstop(3)\n",
-            ({0}, [(4, "stop")]),
-            id="a module's name a star import of a module the scan reads binds",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    def __init__(self):\n        super().__init__(4)\n"},
-            "from errors import Usage\nUsage()\n",
-            ({0}, [(2, "Usage")]),
-            id="a call of an imported class whose __init__ chooses its code",
-        ),
-        pytest.param(
-            None,
-            "from pkgx import *\nexit(3)\n",
-            ({0}, [(2, "exit")]),
-            id="exit by its builtin name a star import may rebind",
-        ),
-    ],
-)
-def test_a_call_reads_the_binding_each_scope_and_import_gives_its_name(
-    modules: dict[str, str] | None, script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    facts = (
-        skill_inventory.python_facts(script)
-        if modules is None
-        else skill_inventory.python_facts(script, classes=classes_of(modules))
-    )
-    assert (facts.codes, facts.unread) == read
-
-
-@pytest.mark.parametrize(
     ("script", "unread"),
     [
         pytest.param("from sys import exit as stop\nrun(stop)\n", [(2, "stop")], id="sys.exit as an argument"),
@@ -7870,33 +8070,37 @@ def test_a_reference_to_an_exit_call_an_import_names_otherwise_kept_out_of_sight
     # A reference to an exit call an import binds under a name of its own, as `from sys import exit as stop` binds
     # `stop`, was read as neither an exit nor a print, so a script that passed it on read as exiting 0.
     facts = skill_inventory.python_facts(script)
-    assert (facts.codes, facts.unread) == ({0}, unread)
+    assert (facts.codes, facts.unread) == ({0, 1}, unread)
 
 
 @pytest.mark.parametrize(
     ("script", "read"),
     [
-        pytest.param("import builtins\nraise builtins.SystemExit(3)\n", ({0, 3}, []), id="raised"),
-        pytest.param("import builtins\nbuiltins.SystemExit(3)\n", ({0, 3}, []), id="called"),
-        pytest.param("import builtins as b\nraise b.SystemExit\n", ({0}, []), id="raised as the class"),
+        pytest.param("import builtins\nraise builtins.SystemExit(3)\n", ({0, 1, 3}, []), id="raised"),
+        pytest.param("import builtins\nbuiltins.SystemExit(3)\n", ({0, 1, 3}, []), id="called"),
+        pytest.param("import builtins as b\nraise b.SystemExit\n", ({0, 1}, []), id="raised as the class"),
         pytest.param(
-            "from builtins import SystemExit as Stop\nraise Stop(3)\n", ({0, 3}, []), id="an import of it by a name"
+            "from builtins import SystemExit as Stop\nraise Stop(3)\n", ({0, 1, 3}, []), id="an import of it by a name"
         ),
         pytest.param(
             "from builtins import SystemExit\nraise SystemExit(3)\n",
-            ({0, 3}, []),
+            ({0, 1, 3}, []),
             id="an import of it by its own name, no choice",
         ),
-        pytest.param("import builtins\ngetattr(builtins, 'SystemExit')(3)\n", ({0, 3}, []), id="through getattr"),
         pytest.param(
-            "import builtins\nclass E(builtins.SystemExit):\n    pass\nraise E(4)\n", ({0, 4}, []), id="a subclass"
+            "import builtins\ngetattr(builtins, 'SystemExit')(3)\n", ({0, 1}, [(2, "builtins")]), id="through getattr"
         ),
         pytest.param(
-            "from builtins import SystemExit as Stop\nrun(Stop)\n", ({0}, [(2, "Stop")]), id="passed on, unread"
+            "import builtins\nclass E(builtins.SystemExit):\n    pass\nraise E(4)\n",
+            ({0, 1}, [(2, "E")]),
+            id="a subclass",
+        ),
+        pytest.param(
+            "from builtins import SystemExit as Stop\nrun(Stop)\n", ({0, 1}, [(2, "Stop")]), id="passed on, unread"
         ),
         pytest.param(
             "def stop(builtins):\n    builtins.SystemExit(3)\n",
-            ({0}, [(2, "builtins.SystemExit")]),
+            ({0, 1}, [(2, "builtins.SystemExit")]),
             id="through a parameter named builtins, unread",
         ),
     ],
@@ -7917,8 +8121,8 @@ def test_builtins_system_exit_is_system_exit(script: str, read: tuple[set[int], 
         pytest.param("import os\nos._exit.__call__(3)\n", [(2, "os._exit")], id="os._exit's"),
         pytest.param("SystemExit.__call__(3)\n", [(1, "SystemExit")], id="SystemExit's"),
         pytest.param("from sys import exit as stop\nrun(stop.__call__)\n", [(2, "stop")], id="an import's"),
-        pytest.param("import sys\nstop = sys.exit\nstop.__call__(3)\n", [(3, "stop")], id="a name bound to one"),
-        pytest.param("import sys\nprint(sys.exit.__doc__)\n", [(2, "sys.exit")], id="any attribute, as its text"),
+        pytest.param("import sys\nstop = sys.exit\nstop.__call__(3)\n", [(2, "sys.exit")], id="a name bound to one"),
+        pytest.param("import sys\nprint(sys.exit.__doc__)\n", [], id="any attribute, as its text"),
         pytest.param(
             "import argparse\nparser = argparse.ArgumentParser()\nrun(parser.exit.__call__)\n",
             [],
@@ -7936,25 +8140,26 @@ def test_an_attribute_of_an_exit_call_is_unread(script: str, unread: list[tuple[
 @pytest.mark.parametrize(
     ("script", "unread"),
     [
-        pytest.param("import yaml\ns.err = yaml.ERR\nraise s.err\n", [(2, "yaml.ERR")], id="an attribute's value"),
-        pytest.param("import yaml\ndef make():\n    return yaml.ERR\nraise make()\n", [(3, "yaml.ERR")], id="a return"),
+        pytest.param("import yaml\ns.err = yaml.ERR\nraise s.err\n", [(1, "yaml")], id="an attribute's value"),
+        pytest.param("import yaml\ndef make():\n    return yaml.ERR\nraise make()\n", [(1, "yaml")], id="a return"),
         pytest.param(
-            "import yaml\nclass S:\n    err = yaml.ERR\nraise S.err\n", [(3, "yaml.ERR")], id="a class body's name"
+            "import yaml\nclass S:\n    err = yaml.ERR\nraise S.err\n", [(1, "yaml")], id="a class body's name"
         ),
-        pytest.param("import yaml\nrun(yaml.fail)\n", [(2, "yaml.fail")], id="an argument"),
-        pytest.param("from yaml import fail\nrun(fail)\n", [(2, "fail")], id="an import of it by name"),
-        pytest.param("from .errs import fail\nrun(fail)\n", [(2, "fail")], id="a relative import"),
+        pytest.param("import yaml\nrun(yaml.fail)\n", [(1, "yaml")], id="an argument"),
+        pytest.param("from yaml import fail\nrun(fail)\n", [(1, "yaml")], id="an import of it by name"),
+        pytest.param("from .errs import fail\nrun(fail)\n", [(1, ".errs")], id="a relative import"),
         pytest.param("import json\nrun(json.loads)\n", [], id="a function of Python's own"),
-        pytest.param("import yaml\nif yaml.flag:\n    pass\n", [], id="a test, which runs nothing"),
+        pytest.param("import yaml\nif yaml.flag:\n    pass\n", [(1, "yaml")], id="a test, which runs nothing"),
     ],
 )
-def test_a_reference_to_a_name_the_scan_cannot_place_kept_out_of_sight_is_unread(
+def test_a_module_the_reader_does_not_read_is_named_by_its_import_wherever_its_names_go(
     script: str, unread: list[tuple[int, str]]
 ) -> None:
     # A name the scan cannot place may be a function that exits, or a SystemExit subclass's instance, with any code,
-    # but a reference to it kept where the reader does not follow it read as no exit.
+    # but a reference to it kept where the reader does not follow it read as no exit. The import of a module the
+    # reader does not read is named, since any name it gives may exit, wherever the script takes it.
     facts = skill_inventory.python_facts(script)
-    assert (facts.codes, facts.unread) == ({0}, unread)
+    assert (facts.codes, facts.unread) == ({0, 1}, unread)
 
 
 @pytest.mark.parametrize(
@@ -7982,7 +8187,7 @@ def test_status_lines_read_a_package_beside_a_script_a_command_runs_outside_scri
     (folder / "bin" / "json" / "__init__.py").write_text("class Usage(SystemExit):\n    pass\n", encoding="utf-8")
     (folder / "bin" / "demo.py").write_text("from json import Usage\nraise Usage(3)\n", encoding="utf-8")
     lines = skill_inventory.status_lines(folder)
-    assert [line.split()[0] for line in lines] == ["EXIT_UNREAD"]
+    assert [line.split()[0] for line in lines] == ["EXIT_UNREAD", "UNREAD_EXIT"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
@@ -8028,7 +8233,9 @@ def test_status_lines_pass_over_a_link_out_of_the_skill_beside_a_script_a_comman
         pytest.param("exit(3)\nfor exit in x:\n    pass\n", (set(), [(1, "exit")]), id="a loop target after the call"),
         pytest.param("from sys import exit\nexit(3)\n", ({3}, []), id="an import of the exit call its name is"),
         pytest.param("import sys\nexit(3)\n", ({3}, []), id="the builtin, bound nowhere"),
-        pytest.param("def f():\n    exit = print\n    exit(3)\n", (set(), []), id="a function's own, from its start"),
+        pytest.param(
+            "def f():\n    exit = print\n    exit(3)\n", (set(), [(3, "exit")]), id="a function's own, from its start"
+        ),
         pytest.param("def f():\n    print = log\n    exit(3)\n", ({3}, []), id="another name the function binds"),
     ],
 )
@@ -8049,7 +8256,7 @@ def test_a_builtin_exit_a_module_or_a_class_binds_may_be_read_before_the_binding
         pytest.param("def stop(SystemExit):\n    raise SystemExit(3)\n", (set(), [(2, "SystemExit")]), id="SystemExit"),
         pytest.param("def run(callback):\n    callback(3)\n", (set(), []), id="any other parameter"),
         pytest.param("def run(sys):\n    sys.write(3)\n", (set(), []), id="a method no exit call has"),
-        pytest.param("def run(exit):\n    print(exit)\n", (set(), []), id="one never called"),
+        pytest.param("def run(exit):\n    print(exit)\n", (set(), [(2, "exit")]), id="one never called"),
     ],
 )
 def test_a_parameter_named_as_an_exit_call_or_its_module_called_as_one_is_unread(
@@ -8057,152 +8264,6 @@ def test_a_parameter_named_as_an_exit_call_or_its_module_called_as_one_is_unread
 ) -> None:
     # A parameter may be given the exit call its name is, so a call of it may exit with its code; it read as none.
     assert skill_inventory.exit_codes(ast.parse(script)) == read
-
-
-@pytest.mark.parametrize(
-    ("modules", "script", "read"),
-    [
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "from errors import *\nraise Usage(3)\n",
-            ({0, 3}, []),
-            id="a class the module defines",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "from errors import *\nclass E(Usage):\n    pass\nraise E(4)\n",
-            ({0, 4}, []),
-            id="a subclass of one",
-        ),
-        pytest.param({}, "from yaml import *\nraise Usage(3)\n", ({0}, [(2, "Usage")]), id="a module not read"),
-        pytest.param({}, "from .errors import *\nraise Usage(3)\n", ({0}, [(2, "Usage")]), id="a relative import"),
-        pytest.param(
-            {"errors": "from yaml import *\n"},
-            "from errors import *\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="a module that star-imports one not read",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "from errors import *\nraise Missing(3)\n",
-            ({0}, []),
-            id="a name the module does not bind",
-        ),
-        pytest.param(
-            {"errors": "VALUE = 1\n"},
-            "from errors import *\nraise ValueError('x')\n",
-            ({0}, []),
-            id="a builtin exception",
-        ),
-        pytest.param(
-            {},
-            "from yaml import *\nraise ValueError('x')\n",
-            ({0}, [(2, "ValueError")]),
-            id="a builtin exception a module not read may rebind",
-        ),
-        pytest.param({}, "from json import *\nraise Usage(3)\n", ({0}, []), id="a module of Python's own"),
-        pytest.param(
-            {}, "from os import *\n_exit(3)\n", ({0, 3}, []), id="an exit call a module of Python's own holds"
-        ),
-        pytest.param(
-            {},
-            "class E(SystemExit):\n    pass\nfrom yaml import *\nraise E(3)\n",
-            ({0}, [(4, "E"), (1, "SystemExit")]),
-            id="a class of the script's own a star import may rebind, and its base",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\nfrom inner import *\n", "inner": "VALUE = 1\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0, 3}, []),
-            id="a module's class no star import of its own binds",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\nfrom inner import *\n", "inner": "Usage = 1\n"},
-            "from errors import Usage\nraise Usage(3)\n",
-            ({0}, [(2, "Usage")]),
-            id="a module's class a star import of its own rebinds",
-        ),
-        pytest.param(
-            {"errors": "exit = print\n"},
-            "from errors import *\nexit(3)\n",
-            ({0}, [(2, "exit")]),
-            id="exit a module the scan reads binds",
-        ),
-        pytest.param({}, "from yaml import *\nexit(3)\n", ({0}, [(2, "exit")]), id="exit a module not read may bind"),
-        pytest.param(
-            {}, "from yaml import *\ndef stop():\n    quit(3)\n", ({0}, [(3, "quit")]), id="quit, in a function"
-        ),
-        pytest.param(
-            {}, "from yaml import *\nraise SystemExit(3)\n", ({0}, [(2, "SystemExit")]), id="SystemExit raised"
-        ),
-        pytest.param(
-            {"errors": "VALUE = 1\n"}, "from errors import *\nexit(3)\n", ({0, 3}, []), id="exit no module binds"
-        ),
-        pytest.param({}, "from json import *\nexit(3)\n", ({0, 3}, []), id="exit under a module of Python's own"),
-    ],
-)
-def test_a_name_a_star_import_may_bind_is_read_through_its_module_or_is_unread(
-    modules: dict[str, str], script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # A star import binds names no statement spells, so a raise of a class it gave was read as no exit.
-    facts = skill_inventory.python_facts(script, classes=classes_of(modules))
-    assert (facts.codes, facts.unread) == read
-
-
-@pytest.mark.parametrize(
-    ("modules", "script", "read"),
-    [
-        pytest.param(
-            {},
-            "from yaml import YAMLError as Usage\nerr = Usage(3)\nraise err\n",
-            ({0}, [(3, "err"), (2, "Usage")]),
-            id="unplaced",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "from errors import Usage\nerr = Usage(3)\nraise err\n",
-            ({0, 3}, []),
-            id="placed",
-        ),
-        pytest.param({}, "err = ValueError(3)\nraise err\n", ({0}, []), id="a builtin's instance"),
-        pytest.param(
-            {},
-            "from yaml import YAMLError as Usage\nraise Usage(3).with_traceback(None)\n",
-            ({0}, [(2, "Usage(3).with_traceback"), (2, "Usage")]),
-            id="a method of one",
-        ),
-        pytest.param(
-            {},
-            "from yaml import YAMLError as Usage\nraise (err := Usage(3))\n",
-            ({0}, [(2, "(err := Usage(3))"), (2, "Usage")]),
-            id="an assignment expression",
-        ),
-        pytest.param(
-            {},
-            "from yaml import YAMLError as Usage\nerr = Usage(3) if quiet else ValueError()\nraise err\n",
-            ({0}, [(3, "err"), (2, "Usage")]),
-            id="one a conditional may make",
-        ),
-        pytest.param(
-            {"errors": "class Usage(SystemExit):\n    pass\n"},
-            "from errors import Usage\nraise Usage(3).with_traceback(None)\n",
-            ({0, 3}, []),
-            id="a method of a placed one",
-        ),
-        pytest.param(
-            {},
-            "from yaml import YAMLError as Usage\nraise ValueError(Usage(3))\n",
-            ({0}, [(2, "Usage")]),
-            id="an argument, whose call may exit itself",
-        ),
-    ],
-)
-def test_a_raise_of_a_name_bound_to_an_instance_of_an_imported_class_reads_the_class(
-    modules: dict[str, str], script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # A raise of a name bound to what an unplaced class makes was read as no exit, where the class may be SystemExit's.
-    facts = skill_inventory.python_facts(script, classes=classes_of(modules))
-    assert (facts.codes, facts.unread) == read
 
 
 EXITING_MODULE = (
@@ -8225,259 +8286,16 @@ EXITING_MODULE = (
 
 
 @pytest.mark.parametrize(
-    ("modules", "script", "read"),
-    [
-        pytest.param({}, "from errs import fail\nfail(3)\n", ({0}, [(2, "fail")]), id="a code its parameter gives"),
-        pytest.param({}, "from errs import three\nthree()\n", ({0, 3}, []), id="a literal code"),
-        pytest.param({}, "import errs\nerrs.three()\n", ({0, 3}, []), id="through the module's name"),
-        pytest.param({}, "import errs\nerrs.fail(3)\n", ({0}, [(2, "errs.fail")]), id="a parameter's, by the module"),
-        pytest.param({}, "from errs import coded\ncoded()\n", ({0, 5}, []), id="a constant the module binds"),
-        pytest.param({}, "from errs import leave\nleave(3)\n", ({0}, [(2, "leave")]), id="a name bound to an exit"),
-        pytest.param({}, "from errs import make\nraise make(3)\n", ({0}, [(2, "make")]), id="an exit it returns"),
-        pytest.param({}, "from errs import made\nraise made()\n", ({0, 4}, []), id="a literal exit it returns"),
-        pytest.param({}, "from errs import through\nthrough()\n", ({0, 4}, []), id="through the module's own"),
-        pytest.param({}, "from errs import nested\nnested()\n", ({0, 6}, []), id="a function it defines"),
-        pytest.param({}, "from errs import second\nsecond()\n", ({0, 1, 2}, []), id="a cycle of its calls"),
-        pytest.param({}, "from errs import Job\nJob()\n", ({0, 7}, []), id="a class whose __init__ exits"),
-        pytest.param({}, "from errs import ok\nok()\n", ({0}, []), id="a function that does not exit"),
-        pytest.param({}, "from errs import *\nthree()\n", ({0, 3}, []), id="a star import"),
-        pytest.param(
-            {},
-            "from errs import three\nthree.__call__()\n",
-            ({0}, [(2, "three.__call__"), (2, "three")]),
-            id="an attribute of one",
-        ),
-        pytest.param(
-            {},
-            "import errs\nerrs.Job.make()\n",
-            ({0}, [(2, "errs.Job.make"), (2, "errs.Job")]),
-            id="an attribute of a class",
-        ),
-        pytest.param(
-            {"m": "from errs import three\n"}, "from m import three\nthree()\n", ({0, 3}, []), id="one re-exported"
-        ),
-        pytest.param(
-            {"m": "from errs import three\ndef stop():\n    three()\n"},
-            "from m import stop\nstop()\n",
-            ({0, 3}, []),
-            id="a function of another module calling one",
-        ),
-        pytest.param(
-            {
-                "m": "import sys\nimport n\ndef three():\n    sys.exit(3)\n",
-                "n": "from m import three\ndef stop():\n    three()\n",
-            },
-            "from n import stop\nstop()\n",
-            ({0}, [(2, "stop")]),
-            id="one calling a module of its cycle of imports",
-        ),
-        pytest.param(
-            {"m": "import yaml\n@yaml.wrap\ndef stop():\n    pass\n"},
-            "from m import stop\nstop()\n",
-            ({0}, [(2, "stop")]),
-            id="one a decorator the scan cannot place makes",
-        ),
-        pytest.param(
-            {"m": "import functools\n@functools.cache\ndef stop():\n    pass\n"},
-            "from m import stop\nstop()\n",
-            ({0}, []),
-            id="one a decorator of Python's own makes",
-        ),
-        pytest.param(
-            {"json": "import sys\ndef loads(text):\n    sys.exit(3)\n"},
-            "import json\njson.loads(x)\n",
-            ({0, 3}, []),
-            id="a module named as one of Python's own",
-        ),
-        pytest.param({}, "import json\njson.loads(x)\n", ({0}, []), id="a module of Python's own"),
-        pytest.param(
-            {}, "from yaml import safe_load\nsafe_load(x)\n", ({0}, [(2, "safe_load")]), id="a module not read"
-        ),
-        pytest.param(
-            {}, "import yaml\nyaml.safe_load(x)\n", ({0}, [(2, "yaml.safe_load")]), id="a module not read, by name"
-        ),
-        pytest.param({}, "from .errs import three\nthree()\n", ({0}, [(2, "three")]), id="a relative import"),
-        pytest.param(
-            {},
-            "from yaml import *\nload(x)\n",
-            ({0}, [(2, "load"), (2, "x")]),  # x, which the star import may bind to a function that exits, passed on
-            id="a star import of one not read",
-        ),
-    ],
-)
-def test_a_call_of_a_function_an_import_names_is_read_through_the_module_the_scan_reads(
-    modules: dict[str, str], script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # A call of a function an import names read as no exit, even where that function exits, and where the module
-    # holding it is one the scan cannot place.
-    facts = skill_inventory.python_facts(script, classes=classes_of({"errs": EXITING_MODULE, **modules}))
-    assert (facts.codes, facts.unread) == read
-
-
-@pytest.mark.parametrize(
-    ("modules", "script", "read"),
-    [
-        pytest.param({}, "from errs import Job\nraise Job\n", ({0, 7}, []), id="a raise of a class whose call exits"),
-        pytest.param(
-            {},
-            "from errs import Job\nclass Mine(Job):\n    pass\nMine()\n",
-            ({0}, [(4, "Mine"), (2, "Job")]),
-            id="a subclass of a class whose call exits, whose base leaves sight",
-        ),
-        pytest.param(
-            {},
-            "from errs import three\nf = three\nf = print\nf()\n",
-            ({0}, [(4, "f")]),
-            id="a name its scope binds to one and to another",
-        ),
-        pytest.param(
-            {"m2": "import sys\ndef three():\n    sys.exit(8)\n"},
-            "from errs import *\nfrom m2 import *\nthree()\n",
-            ({0, 3, 8}, []),
-            id="two star imports that each bind one",
-        ),
-        pytest.param(
-            {"m": "from errs import three\nalias = three\n"},
-            "from m import alias\nalias()\n",
-            ({0}, [(2, "alias")]),
-            id="a name another module binds to one",
-        ),
-        pytest.param(
-            {"m": "import sys\ndef g():\n    sys.exit(4)\ng = g\ndef f():\n    g()\n"},
-            "from m import f\nf()\n",
-            ({0}, [(2, "f")]),
-            id="a function whose call of one is a choice",
-        ),
-        pytest.param(
-            {"m": "import sys\ndef f():\n    g()\n    sys.exit(3)\ndef g():\n    f()\ng = g\n"},
-            "from m import f\nf()\n",
-            ({0, 3}, [(2, "f")]),
-            id="a cycle of calls one of which is a choice",
-        ),
-        pytest.param(
-            {"m": "import atexit\nimport sys\ndef stop():\n    atexit.register(sys.exit)\n"},
-            "from m import stop\nstop()\n",
-            ({0}, [(2, "stop")]),
-            id="a function an exit call leaves sight in",
-        ),
-        pytest.param(
-            {"m": "import sys\ndef run_main(main):\n    sys.exit(main())\n"},
-            "from m import run_main\nrun_main(go)\n",
-            ({0, 1, 130}, [(2, "run_main")]),
-            id="a run_main of the module's own",
-        ),
-        pytest.param(
-            {
-                "m": "import sys\na0 = sys.exit\n"
-                + "".join(f"a{index + 1} = a{index}\n" for index in range(150))
-                + "def stop():\n    a150(3)\n"
-            },
-            "from m import stop\nstop()\n",
-            ({0}, [(2, "stop")]),
-            id="a chain of bindings longer than the reader follows",
-        ),
-    ],
-)
-def test_a_call_of_an_imported_function_reads_each_form_its_module_reaches_it_by(
-    modules: dict[str, str], script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    facts = skill_inventory.python_facts(script, classes=classes_of({"errs": EXITING_MODULE, **modules}))
-    assert (facts.codes, facts.unread) == read
-
-
-def test_a_call_of_an_imported_function_reads_a_constant_another_module_binds() -> None:
-    # The module's function exits with a constant it imports, which the class locator reads through the constants
-    # status_lines reads for every script.
-    modules = {
-        "codes": "CODE = 9\n",
-        "errs": "import sys\nfrom codes import CODE\ndef fail():\n    sys.exit(CODE)\n",
-    }
-    trees = {skill_inventory.opened_path(Path(f"/m/{dotted}.py")): ast.parse(text) for dotted, text in modules.items()}
-    reads = skill_inventory.ClassReads(constants=skill_inventory.python_constants(trees))
-    classes = skill_inventory.class_locator(Path("/m/script.py"), [], trees, reads)
-    facts = skill_inventory.python_facts("from errs import fail\nfail()\n", classes=classes)
-    assert (facts.codes, facts.unread) == ({0, 9}, [])
-    unread = skill_inventory.python_facts("from errs import fail\nfail()\n", classes=classes_of(modules))
-    assert (unread.codes, unread.unread) == ({0}, [(2, "fail")])
-
-
-@pytest.mark.parametrize(
-    ("script", "read"),
-    [
-        pytest.param("from errs import three\natexit.register(three)\n", ({0}, [(2, "three")]), id="an argument"),
-        pytest.param("from errs import three\nhandlers = [three]\n", ({0}, [(2, "three")]), id="a display"),
-        pytest.param("import errs\nrun(errs.three)\n", ({0}, [(2, "errs.three")]), id="through the module's name"),
-        pytest.param("from errs import ok\nrun(ok)\n", ({0}, []), id="one that does not exit"),
-    ],
-)
-def test_an_imported_function_that_exits_kept_where_the_reader_does_not_follow_it_is_unread(
-    script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    facts = skill_inventory.python_facts(script, classes=classes_of({"errs": EXITING_MODULE}))
-    assert (facts.codes, facts.unread) == read
-
-
-@pytest.mark.parametrize(
-    ("modules", "script", "read"),
-    [
-        pytest.param(
-            {},
-            "from yaml import YAMLError as Usage\ndef make():\n    return Usage(3)\nraise make()\n",
-            ({0}, [(3, "Usage")]),
-            id="a function's return",
-        ),
-        pytest.param(
-            {},
-            "from yaml import YAMLError as Usage\ns.err = Usage(3)\nraise s.err\n",
-            ({0}, [(2, "Usage")]),
-            id="an attribute",
-        ),
-        pytest.param(
-            {},
-            "from yaml import YAMLError as Usage\nerrs = [Usage(3)]\nraise errs[0]\n",
-            ({0}, [(2, "Usage")]),
-            id="a subscript",
-        ),
-        pytest.param({}, "def make():\n    return ValueError(3)\nraise make()\n", ({0}, []), id="a builtin's instance"),
-        pytest.param(
-            {"errs": "from yaml import YAMLError as Usage\ndef make():\n    return Usage(3)\n"},
-            "from errs import make\nraise make()\n",
-            ({0}, [(2, "make")]),
-            id="the return of a function another module holds",
-        ),
-        pytest.param(
-            {"errs": "from yaml import YAMLError as Usage\nERR = Usage(3)\n"},
-            "from errs import ERR\nraise ERR\n",
-            ({0}, [(2, "ERR")]),
-            id="a value another module binds",
-        ),
-        pytest.param(
-            {"errs": "class Usage(SystemExit):\n    pass\nERR = Usage(3)\n"},
-            "import errs\nraise errs.ERR\n",
-            ({0}, [(2, "errs.ERR")]),
-            id="a value another module binds to its own exit class",
-        ),
-        pytest.param(
-            {"errs": "ERR = ValueError(3)\n"}, "from errs import ERR\nraise ERR\n", ({0}, []), id="a builtin's value"
-        ),
-    ],
-)
-def test_a_raise_of_an_unplaced_class_s_instance_carried_by_a_return_an_attribute_or_a_subscript_is_unread(
-    modules: dict[str, str], script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # A raise of an instance of a class the scan cannot place, reaching the raise through a function's return, an
-    # attribute, or a container, read as no exit with nothing unread, where the class may be SystemExit's.
-    facts = skill_inventory.python_facts(script, classes=classes_of(modules))
-    assert (facts.codes, facts.unread) == read
-
-
-@pytest.mark.parametrize(
     ("helper", "code", "expected"),
     [
         pytest.param("import sys\ndef fail():\n    sys.exit(3)\n", 3, [], id="the code it exits with"),
-        pytest.param("import sys\nfail = sys.exit\n", 3, ["EXIT_UNREAD"], id="a name bound to an exit call"),
+        pytest.param(
+            "import sys\nfail = sys.exit\n", 3, ["EXIT_UNREAD", "UNREAD_EXIT"], id="a name bound to an exit call"
+        ),
         pytest.param("import sys\ndef fail():\n    sys.exit(3)\n", 7, ["EXIT_MISMATCH"], id="a code no exit gives"),
-        pytest.param("from yaml import safe_load as fail\n", 7, ["EXIT_UNREAD"], id="a function it cannot place"),
+        pytest.param(
+            "from yaml import safe_load as fail\n", 7, ["EXIT_UNREAD", "UNREAD_EXIT"], id="a function it cannot place"
+        ),
     ],
 )
 def test_status_lines_read_a_call_of_a_function_a_script_beside_it_defines(
@@ -8504,115 +8322,10 @@ def test_status_lines_read_a_call_of_a_function_of_a_package_named_as_one_of_pyt
     )
     (folder / "scripts" / "demo.py").write_text("import json\njson.loads('x')\n", encoding="utf-8")
     lines = skill_inventory.status_lines(folder)
-    assert [line.split()[0] for line in lines] == ["EXIT_UNREAD"]
+    assert [line.split()[0] for line in lines] == ["EXIT_UNREAD", "UNREAD_EXIT"]
 
 
 THREE = "import sys\ndef three():\n    sys.exit(3)\ndef ok():\n    return 1\n"
-
-
-@pytest.mark.parametrize(
-    ("errs", "script", "read"),
-    [
-        pytest.param(
-            THREE + "def run(f):\n    f()\ndef go():\n    run(three)\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="passed to a function of its own",
-        ),
-        pytest.param(
-            THREE + "def get():\n    return three\n",
-            "import errs\nerrs.get()()\n",
-            ({0}, [(2, "errs.get")]),
-            id="returned",
-        ),
-        pytest.param(
-            THREE + "def go():\n    fs = [three]\n    fs[0]()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="kept in a display a function binds",
-        ),
-        pytest.param(
-            THREE + "class K:\n    f = staticmethod(three)\ndef go():\n    getattr(K, 'f')()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a class body's attribute, reached through getattr",
-        ),
-        pytest.param(
-            THREE + "class K:\n    pass\nK.f = staticmethod(three)\ndef go():\n    K.f()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="an attribute a module-level assignment binds",
-        ),
-        pytest.param(
-            THREE + "TABLE = {'a': three}\ndef go():\n    TABLE['a']()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a module-level display, from a function",
-        ),
-        pytest.param(
-            THREE + "TABLE = {'a': three}\n",
-            "from errs import TABLE\nTABLE['a']()\n",
-            ({0}, [(2, "TABLE['a']")]),
-            id="a module-level display, imported",
-        ),
-        pytest.param(
-            "import sys\nTABLE = [sys.exit]\n",
-            "import errs\nerrs.TABLE[0](3)\n",
-            ({0}, [(2, "errs.TABLE[0]")]),
-            id="an exit call a module-level display holds",
-        ),
-        pytest.param(
-            "ERR = SystemExit(3)\ndef go():\n    raise ERR\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a module-level SystemExit raised",
-        ),
-        pytest.param(
-            "class E(SystemExit):\n    pass\nERR = E(3)\ndef go():\n    raise ERR\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a module-level instance of its own subclass raised",
-        ),
-        pytest.param(
-            THREE + "handler = three\ndef go():\n    handler()\n",
-            "import errs\nerrs.go()\n",
-            ({0, 3}, []),
-            id="a name bound to it and called, which the reader follows",
-        ),
-        pytest.param(
-            THREE + "def run(f):\n    f()\ndef go():\n    run(ok)\n",
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="a function that exits with nothing, passed on",
-        ),
-        pytest.param(
-            THREE + "TABLE = {'a': ok}\n",
-            "from errs import TABLE\nTABLE['a']()\n",
-            ({0}, []),
-            id="a module-level display of a function that exits with nothing",
-        ),
-        pytest.param(
-            "import sys\ndef deco(f):\n    sys.exit(5)\n@deco\ndef go():\n    pass\n",
-            "import errs\nerrs.go()\n",
-            ({0, 5}, []),
-            id="a decorator of its own that exits, read as a call of it, not as a reference kept away",
-        ),
-        pytest.param(
-            THREE + "def go(f=three):\n    pass\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a default, which the function may call",
-        ),
-    ],
-)
-def test_an_imported_module_s_own_exit_kept_where_its_reader_does_not_follow_it_is_unread(
-    errs: str, script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # A function of a module the scan reads that passes on, returns, or keeps one of its module's own functions or
-    # classes whose call exits, or raises or calls through a module-level value holding an exit, read as no exit,
-    # where the same code in the script itself reads its code.
-    facts = skill_inventory.python_facts(script, classes=classes_of({"errs": errs}))
-    assert (facts.codes, facts.unread) == read
 
 
 REGISTER = "REG = {}\ndef register(k, f):\n    REG[k] = f\n"
@@ -8623,488 +8336,10 @@ SINGLE_DISPATCH = (
 )
 
 
-@pytest.mark.parametrize(
-    ("errs", "script", "read"),
-    [
-        pytest.param(
-            "import sys\nREG = {}\ndef register(f):\n    REG[f.__name__] = f\n    return f\n@register\n"
-            "def three():\n    sys.exit(3)\ndef go():\n    REG['three']()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a decorator registry",
-        ),
-        pytest.param(
-            "import sys\nREG = {}\ndef reg(k):\n    def keep(f):\n        REG[k] = f\n        return f\n"
-            "    return keep\n@reg('a')\ndef three():\n    sys.exit(3)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a decorator a call makes",
-        ),
-        pytest.param(
-            "import sys\nREG = []\ndef register(f):\n    REG.append(f)\n    return f\nclass K:\n    @register\n"
-            "    def m(self):\n        sys.exit(3)\ndef go():\n    REG[0](None)\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a decorated method",
-        ),
-        pytest.param(
-            "import sys\nfrom yaml import register\nREG = {}\n@register\ndef three():\n    sys.exit(3)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a decorator the scan cannot place",
-        ),
-        pytest.param(
-            "import sys\nREG = {}\n@(lambda f: f)\ndef three():\n    sys.exit(3)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a decorator that is no name",
-        ),
-        pytest.param(
-            "import sys\nfrom helpers import *\nREG = {}\n@staticmethod\ndef three():\n    sys.exit(3)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a builtin's name a star import may bind",
-        ),
-        pytest.param(
-            THREE + REGISTER + "register('a', three)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a module-level call of its own function",
-        ),
-        pytest.param(
-            THREE + "class K:\n    pass\nsetattr(K, 'f', three)\ndef go():\n    K.f()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a module-level setattr",
-        ),
-        pytest.param(
-            THREE + "TABLE = []\nfor f in (three,):\n    TABLE.append(f)\ndef go():\n    TABLE[0]()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a loop",
-        ),
-        pytest.param(
-            THREE + "REG = {}\ndef setup():\n    REG['a'] = three\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a function's item assignment",
-        ),
-        pytest.param(
-            THREE + "class K:\n    pass\ndef setup():\n    setattr(K, 'f', three)\ndef go():\n    K.f()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a function's setattr",
-        ),
-        pytest.param(
-            "import sys\nREG = {}\ndef setup():\n    REG['a'] = sys.exit\ndef go():\n    REG['a'](3)\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="an exit call a function keeps",
-        ),
-        pytest.param(
-            THREE + REGISTER + "if __name__ == '__main__':\n    pass\nelse:\n    register('a', three)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="the other arm of a program's block",
-        ),
-        pytest.param(
-            THREE + REGISTER + "register('a', three)\nclass K:\n    pass\n",
-            "import errs\nerrs.K()\n",
-            ({0}, [(2, "errs.K")]),
-            id="a class, which may hold what is kept",
-        ),
-        pytest.param(
-            THREE + REGISTER + "register('a', three)\nNAME = 'x'\n",
-            "from errs import NAME\nprint(NAME)\n",
-            ({0}, []),
-            id="a constant, which holds none",
-        ),
-        pytest.param(
-            THREE + REGISTER + "register('a', three)\ngo = ok\n",
-            "from errs import go\ngo()\n",
-            ({0}, []),
-            id="a name bound to another, read as that one",
-        ),
-        pytest.param(
-            THREE + REGISTER + "register('a', three)\n",
-            "import errs\nerrs.ok()\n",
-            ({0}, []),
-            id="a function, which keeps nothing",
-        ),
-        pytest.param(
-            THREE + REGISTER + "if __name__ == '__main__':\n    register('a', three)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="a program's block, which an import does not run",
-        ),
-        pytest.param(
-            "import functools, sys\nREG = {}\n@functools.cache\ndef three():\n    sys.exit(3)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="a decorator of Python's own",
-        ),
-        pytest.param(
-            "import sys\nREG = {}\n@staticmethod\ndef three():\n    sys.exit(3)\n" + GO_REG,
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="a builtin decorator",
-        ),
-        pytest.param(
-            "REG = {}\ndef register(f):\n    REG[f.__name__] = f\n    return f\n@register\ndef fine():\n    return 1\n"
-            "def go():\n    REG['fine']()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="a function that does not exit",
-        ),
-        pytest.param(
-            SINGLE_DISPATCH.format(register="@handle.register", body="sys.exit(3)") + "def go():\n    handle(1)\n",
-            "import errs\nerrs.go()\n",
-            ({0, 3}, [(2, "errs.go")]),
-            id="a function a decorator's object names, as singledispatch's register",
-        ),
-        pytest.param(
-            SINGLE_DISPATCH.format(register="@handle.register", body="sys.exit(3)"),
-            "from errs import handle\nhandle(1)\n",
-            ({0, 3}, [(2, "handle")]),
-            id="that function imported by name",
-        ),
-        pytest.param(
-            SINGLE_DISPATCH.format(register="@handle.register(int)", body="sys.exit(3)"),
-            "from errs import handle\nhandle(1)\n",
-            ({0, 3}, [(2, "handle")]),
-            id="that function, a decorator's call naming it",
-        ),
-        pytest.param(
-            SINGLE_DISPATCH.format(register="@handle.register", body="return 1"),
-            "from errs import handle\nhandle(1)\n",
-            ({0}, []),
-            id="that function keeping one that does not exit",
-        ),
-        pytest.param(
-            "import sys, yaml\nREG = {}\n" + GO_REG + "def fail():\n    sys.exit(yaml.CODE)\n",
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="an exit call's code the scan cannot place, which the exit reader reads",
-        ),
-        pytest.param(
-            "import yaml\nREG = {}\n" + GO_REG + "def fail():\n    exit(code=yaml.CODE)\n",
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="an exit call's code by keyword the scan cannot place",
-        ),
-        pytest.param(
-            "import yaml\nREG = {}\n" + GO_REG + "class E(yaml.Error):\n    pass\n",
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="a class's base the scan cannot place, which is read as the class",
-        ),
-        pytest.param(
-            "import sys\nREG = {}\n" + GO_REG + "run(sys.exit)\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="an exit call passed on, which the state may keep",
-        ),
-        pytest.param(
-            "import sys\nREG = {}\n" + GO_REG + "if __name__ == '__main__':\n    run(sys.exit)\n",
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="an exit call passed on in a program's block, which an import does not run",
-        ),
-    ],
-)
-def test_an_imported_module_s_own_exit_its_state_may_keep_is_unread(
-    errs: str, script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # A module's own exiting function kept in its state by a function's body, a decorator, a module-level call, or a
-    # loop read as no exit where a call reached that state. helpers, star-imported, binds none of errs' names.
-    facts = skill_inventory.python_facts(script, classes=classes_of({"errs": errs, "helpers": "X = 1\n"}))
-    assert (facts.codes, facts.unread) == read
-
-
 STORED = THREE + REGISTER + "register('a', three)\n"
 
 
-@pytest.mark.parametrize(
-    ("modules", "script", "read"),
-    [
-        pytest.param(
-            {
-                "json": "import sys\ndef register(k):\n    if k is None:\n        sys.exit(4)\n"
-                "    return lambda f: f\n",
-                "errs": "import json, sys\nREG = {}\n@json.register(1)\ndef three():\n    sys.exit(3)\n" + GO_REG,
-            },
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a decorator a module named as one of Python's own gives, whose call may exit",
-        ),
-        pytest.param(
-            {
-                "errs": "import sys\nfrom .tools import register\nREG = {}\n@register(1)\n"
-                "def three():\n    sys.exit(3)\n" + GO_REG
-            },
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a decorator a relative import gives",
-        ),
-        pytest.param(
-            {"errs": THREE + REGISTER + "if __name__ != '__main__':\n    register('a', three)\n" + GO_REG},
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a block an import runs, its test no equality",
-        ),
-        pytest.param(
-            {"errs": THREE + REGISTER + "if __name__ == 'errs':\n    register('a', three)\n" + GO_REG},
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a block an import runs, its test naming no program",
-        ),
-        pytest.param(
-            {"errs": THREE + REGISTER + "if '__main__' == __name__:\n    register('a', three)\n" + GO_REG},
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="a program's block, its test written the other way round",
-        ),
-        pytest.param(
-            {"errs": STORED + "F = f'{1}'\n"}, "from errs import F\nF()\n", ({0}, []), id="a formatted string"
-        ),
-        pytest.param({"errs": STORED + "N = -1\n"}, "from errs import N\nN()\n", ({0}, []), id="a negative number"),
-        pytest.param({"errs": STORED + "L = lambda: 0\n"}, "from errs import L\nL()\n", ({0}, []), id="a lambda"),
-        pytest.param(
-            {"errs": STORED + "import os\nA = os.getcwd\n"}, "from errs import A\nA()\n", ({0}, []), id="an attribute"
-        ),
-        pytest.param({"errs": STORED + "T = []\n"}, "from errs import T\nT()\n", ({0}, [(2, "T")]), id="a list"),
-    ],
-)
-def test_a_module_s_state_is_read_through_the_decorators_blocks_and_values_it_knows(
-    modules: dict[str, str], script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # Only a decorator of Python's own, which keeps nothing, a module's `if __name__ == "__main__":` block, which an
-    # import does not run, and a value that holds no function, such as a constant, keep a store from a call; any other
-    # decorator, block, or value may keep or reach what the module's state holds.
-    facts = skill_inventory.python_facts(script, classes=classes_of(modules))
-    assert (facts.codes, facts.unread) == read
-
-
-def test_a_module_s_state_and_what_it_may_keep_are_read_with_work_in_proportion_to_them() -> None:
-    # Each module-level value may hold what each store keeps, so reading each pair of them would take time in
-    # proportion to their product.
-    def module(count: int) -> str:
-        values = "".join(f"{name}{{0}} = []\n" for name in "TUVW")  # four values to each store, so each pair counts
-        stores = "".join(
-            f"def f{index}():\n    sys.exit(3)\n{values.format(index)}register(f{index})\n" for index in range(count)
-        )
-        return f"import sys\ndef register(f):\n    pass\n{stores}def go():\n    T0[0]()\n"
-
-    def read(count: int) -> skill_inventory.ScriptFacts:
-        return skill_inventory.python_facts("import errs\nerrs.go()\n", classes=classes_of({"errs": module(count)}))
-
-    assert read(3).unread == [(2, "errs.go")]
-    # Giving each holder an edge to every store, the edge per pair that one unit for the state stands in for, took steps
-    # growing 151.5 times for sixteen times the stores, against 15.93.
-    assert_steps_in_proportion(read, 250, 4000, 16, derived_bound(15.929, 151.543))
-
-
 JOB = "class Job:\n    class Config:\n        pass\n    def __init__(self):\n        sys.exit(4)\n"
-
-
-@pytest.mark.parametrize(
-    ("errs", "script", "read"),
-    [
-        pytest.param(THREE + "go = three\n", "from errs import go\ngo()\n", ({0}, [(2, "go")]), id="an alias"),
-        pytest.param(
-            THREE + "go = three\n", "import errs\nerrs.go()\n", ({0}, [(2, "errs.go")]), id="an alias, as an attribute"
-        ),
-        pytest.param(
-            THREE + "handler = three\n",
-            "from errs import handler\nhandler()\n",
-            ({0}, [(2, "handler")]),
-            id="an alias its own module calls",
-        ),
-        pytest.param(
-            "from collections.abc import Callable\n" + THREE + "go: Callable[[], None] = three\n",
-            "from errs import go\ngo()\n",
-            ({0}, [(2, "go")]),
-            id="an annotated alias",
-        ),
-        pytest.param(
-            THREE + "go = three if sys.argv else ok\n",
-            "from errs import go\ngo()\n",
-            ({0}, [(2, "go")]),
-            id="an alias an if-expression chooses",
-        ),
-        pytest.param(
-            "import sys\n" + JOB + "go = Job\n",
-            "from errs import go\ngo()\n",
-            ({0}, [(2, "go")]),
-            id="an alias of a class whose __init__ exits",
-        ),
-        pytest.param(
-            "import functools\n" + THREE + "F = functools.partial(three)\ndef go():\n    F()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="a partial, called by a function",
-        ),
-        pytest.param(
-            THREE + "(go := three)\n", "from errs import go\ngo()\n", ({0}, [(2, "go")]), id="an assignment expression"
-        ),
-        pytest.param(
-            "from yaml import Usage\ntry:\n    ERR = Usage(3)\nexcept Exception:\n    pass\n",
-            "from errs import ERR\nraise ERR\n",
-            ({0}, [(2, "ERR")]),
-            id="a value a try binds",
-        ),
-        pytest.param(
-            "import sys\nif sys.argv:\n    ERR = SystemExit(3)\n",
-            "from errs import ERR\nraise ERR\n",
-            ({0}, [(2, "ERR")]),
-            id="a SystemExit an if binds",
-        ),
-        pytest.param(
-            "import contextlib\nclass E(SystemExit):\n    pass\nwith contextlib.suppress(Exception):\n    ERR = E(3)\n",
-            "from errs import ERR\nraise ERR\n",
-            ({0}, [(2, "ERR")]),
-            id="an instance of its own subclass a with binds",
-        ),
-        pytest.param(
-            THREE + "if sys.argv:\n    TABLE = {'a': three}\n",
-            "from errs import TABLE\nTABLE['a']()\n",
-            ({0}, [(2, "TABLE['a']")]),
-            id="a display an if binds",
-        ),
-        pytest.param(
-            THREE + "TABLE = {}\nTABLE['a'] = three\ndef go():\n    TABLE['a']()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="an item a subscript's assignment binds",
-        ),
-        pytest.param(
-            THREE + "TABLE = []\nTABLE.append(three)\ndef go():\n    TABLE[0]()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="an item a method adds",
-        ),
-        pytest.param(
-            THREE + "TABLE = []\nTABLE += [three]\ndef go():\n    TABLE[0]()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, [(2, "errs.go")]),
-            id="an item an augmented assignment adds",
-        ),
-        pytest.param(
-            THREE + "class K:\n    pass\nK.f = three()\n",
-            "import errs\nerrs.K()\n",
-            ({0}, [(2, "errs.K")]),
-            id="a value an attribute's assignment gives a class, which a call of the class does not run",
-        ),
-        pytest.param(
-            THREE + "def go():\n    three()\n    print(ok)\n    three()\n",
-            "import errs\nerrs.go()\n",
-            ({0, 3}, []),
-            id="a function that calls its own exit and keeps one that exits with nothing",
-        ),
-        pytest.param(THREE + "go = ok\n", "from errs import go\ngo()\n", ({0}, []), id="an alias of no exit"),
-        pytest.param(
-            THREE + "if sys.argv:\n    TABLE = {'a': ok}\n",
-            "from errs import TABLE\nTABLE['a']()\n",
-            ({0}, []),
-            id="a display of no exit an if binds",
-        ),
-        pytest.param(
-            THREE + "TABLE = {}\nTABLE['a'] = ok\ndef go():\n    TABLE['a']()\n",
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="an item of no exit a subscript's assignment binds",
-        ),
-        pytest.param(
-            "import sys\n" + JOB + "def go(x: Job.Config = None):\n    return x\n",
-            "import errs\nerrs.go()\n",
-            ({0}, []),
-            id="an annotation naming an attribute of a class that exits",
-        ),
-    ],
-)
-def test_a_module_level_value_its_module_binds_to_an_exit_is_unread_through_an_import(
-    errs: str, script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # A module-level alias of a module's own function or class whose call exits, a value an if, a try, or a with
-    # binds, and an item an assignment or a method adds to a module-level value read as no exit; an annotation, which
-    # runs nothing, read as a call of what it names.
-    facts = skill_inventory.python_facts(script, classes=classes_of({"errs": errs}))
-    assert (facts.codes, facts.unread) == read
-
-
-def module_names_of(text: str) -> dict[str, str] | None:
-    """What each name a module binds is, read as the class locator reads a module the scan reads."""
-    trees = {skill_inventory.opened_path(Path("/m/m.py")): ast.parse(text)}
-    return skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())("m")
-
-
-def chained_functions(count: int) -> str:
-    """A module of functions each calling the next, the last of which exits 3."""
-    calls = "".join(f"def f{index}():\n    f{index + 1}()\n" for index in range(count))
-    return f"import sys\n{calls}def f{count}():\n    sys.exit(3)\n"
-
-
-def ringed_functions(count: int) -> str:
-    """A module of functions each calling the next, the last calling the first, which exits 3."""
-    calls = "".join(f"def f{index}():\n    f{(index + 1) % count}()\n" for index in range(1, count))
-    return f"import sys\ndef f0():\n    f1()\n    sys.exit(3)\n{calls}"
-
-
-def branching_functions(count: int) -> str:
-    """A module of functions each calling the two after it, so its paths of calls are exponentially many."""
-    calls = "".join(f"def f{index}():\n    f{index + 1}()\n    f{index + 2}()\n" for index in range(count))
-    return f"import sys\n{calls}def f{count}():\n    sys.exit(3)\ndef f{count + 1}():\n    sys.exit(4)\n"
-
-
-@pytest.mark.parametrize(
-    ("shape", "name", "status"),
-    [
-        pytest.param(chained_functions, "f0", [3], id="a chain of calls"),
-        pytest.param(ringed_functions, "f1", [3], id="a ring of calls"),
-        pytest.param(branching_functions, "f30", [3, 4], id="calls branching"),
-    ],
-)
-def test_the_exits_of_a_module_s_functions_are_read_in_proportion_to_them(
-    shape: Callable[[int], str], name: str, status: list[int]
-) -> None:
-    # Each function a call reaches was read again for each call that reaches it, so a module of functions calling
-    # each other was read in proportion to the square of its functions, or to its paths of calls.
-    assert (module_names_of(shape(40)) or {}).get(name) == skill_inventory.exited_status(status)
-    # With each function's exits read again for each call, the steps grew 19.1, 24.8, and 17.9 times for eight times
-    # the chain, the ring, and the branching functions, against 7.58, 7.64, and 7.58: the bound is derived from the
-    # nearest pair.
-    assert_steps_in_proportion(module_names_of, shape(40), shape(320), 8, derived_bound(7.643, 17.926))
-
-
-def test_a_chain_of_functions_longer_than_python_recurses_is_read() -> None:
-    names = module_names_of(chained_functions(sys.getrecursionlimit() * 2)) or {}
-    assert names["f0"] == skill_inventory.exited_status([3])
-
-
-def chained_modules(count: int) -> dict[Path, ast.Module]:
-    """Modules each with a function calling the next module's, the last of which exits 3, beside a script."""
-    trees = {skill_inventory.opened_path(Path("/m/script.py")): ast.parse("")}
-    for index in range(count):
-        trees[skill_inventory.opened_path(Path(f"/m/m{index}.py"))] = ast.parse(
-            f"from m{index + 1} import f{index + 1}\ndef f{index}():\n    f{index + 1}()\n"
-        )
-    trees[skill_inventory.opened_path(Path(f"/m/m{count}.py"))] = ast.parse(
-        f"import sys\ndef f{count}():\n    sys.exit(3)\n"
-    )
-    return trees
-
-
-def test_the_exits_of_functions_a_chain_of_modules_holds_are_read_in_proportion_to_them() -> None:
-    def read(trees: dict[Path, ast.Module]) -> list[dict[str, str] | None]:
-        locate = skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
-        return [locate(f"m{index}") for index in range(len(trees) - 1)]
-
-    first = read(chained_modules(40))[0]
-    assert first is not None
-    assert first["f0"] == skill_inventory.exited_status([3])
-    # A locator that forgot each module it read after each answer took steps growing 58.4 times for eight times the
-    # chain, against 7.80.
-    assert_steps_in_proportion(read, chained_modules(40), chained_modules(320), 8, derived_bound(7.800, 58.412))
 
 
 def test_an_exit_call_a_function_local_partial_is_given_leaves_sight() -> None:
@@ -9112,141 +8347,6 @@ def test_an_exit_call_a_function_local_partial_is_given_leaves_sight() -> None:
     # exit call it was given read as kept in sight.
     script = "import sys\nfrom functools import partial\ndef f(partial):\n    p = partial(sys.exit, 3)\n    p()\n"
     assert skill_inventory.exit_codes(ast.parse(script)) == (set(), [(4, "sys.exit")])
-
-
-@pytest.mark.parametrize(
-    ("script", "read"),
-    [
-        pytest.param("from b import B\nraise B(3)\n", ({0}, [(2, "B")]), id="a class below one of its cycle's"),
-        pytest.param("from c import C\nraise C(3)\n", ({0, 3}, []), id="a class below one outside the cycle"),
-    ],
-)
-def test_a_module_read_inside_a_cycle_of_imports_reads_the_same_whichever_script_asks_first(
-    script: str, read: tuple[set[int], list[tuple[int, str]]]
-) -> None:
-    # A module read while a cycle of imports was still being read was kept as that cut-down reading, so whether a
-    # raise read as its code depended on which script the scan read first. Python cannot import `b` here at all.
-    modules = {
-        "a": "from b import B\nclass A(SystemExit):\n    pass\n",
-        "b": "from a import A\nclass B(A):\n    pass\n",
-        "c": "from d import D\nclass C(D):\n    pass\nfrom b import B\n",
-        "d": "class D(SystemExit):\n    pass\n",
-    }
-    trees = {skill_inventory.opened_path(Path(f"/m/{dotted}.py")): ast.parse(text) for dotted, text in modules.items()}
-    fresh = skill_inventory.python_facts(script, classes=classes_of(modules))
-    reads = skill_inventory.ClassReads()
-    skill_inventory.class_locator(Path("/m/other.py"), [], trees, reads)("a")
-    after = skill_inventory.python_facts(
-        script, classes=skill_inventory.class_locator(Path("/m/script.py"), [], trees, reads)
-    )
-    assert (after.codes, after.unread) == (fresh.codes, fresh.unread) == read
-
-
-def test_a_chain_of_imports_longer_than_python_recurses_is_read() -> None:
-    # Each module was read inside the reading of the one that imports it, so a chain of imports longer than Python's
-    # recursion limit ended the scan in a RecursionError.
-    count = sys.getrecursionlimit() * 2
-    modules = {
-        f"m{index}": f"from m{index + 1} import C{index + 1}\nclass C{index}(C{index + 1}):\n    pass\n"
-        for index in range(count - 1)
-    }
-    modules[f"m{count - 1}"] = f"class C{count - 1}(SystemExit):\n    pass\n"
-    facts = skill_inventory.python_facts("from m0 import C0\nraise C0(3)\n", classes=classes_of(modules))
-    assert (facts.codes, facts.unread) == ({0, 3}, [])
-
-
-def test_modules_that_import_the_name_of_the_folder_above_them_are_read_in_proportion_to_them() -> None:
-    # Each folder above a script was read as one an import might name a module below, so a module importing the name of
-    # a folder above the scripts looked for every script below it: in proportion to the square of the modules.
-    def modules(count: int) -> dict[Path, ast.Module]:
-        return {
-            skill_inventory.opened_path(Path(f"/m/m{index}.py")): ast.parse(
-                f"from m import Thing\nclass C{index}(SystemExit):\n    pass\n"
-            )
-            for index in range(count)
-        }
-
-    def read(trees: dict[Path, ast.Module]) -> list[dict[str, str] | None]:
-        locate = skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
-        return [locate(f"m{index}") for index in range(len(trees))]
-
-    assert read(modules(2))[0] == {"Thing": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT}
-    # Rebuilding the index of every script for each module took steps growing 46.1 times for eight times the modules,
-    # against 7.96.
-    assert_steps_in_proportion(read, modules(40), modules(320), 8, derived_bound(7.958, 46.052))
-
-
-def package_importers(count: int) -> dict[Path, ast.Module]:
-    """Modules of a package that each import the package by its name, beside a script."""
-    trees = {skill_inventory.opened_path(Path("/m/script.py")): ast.parse("")}
-    for index in range(count):
-        trees[skill_inventory.opened_path(Path(f"/m/d0/m{index}.py"))] = ast.parse(
-            f"import d0\nfrom d0 import Thing\nclass C{index}(SystemExit):\n    pass\n"
-        )
-    return trees
-
-
-def importers_of_a_package(count: int) -> dict[Path, ast.Module]:
-    """Modules that each import a package of as many modules, and subclass a class one of them holds."""
-    trees: dict[Path, ast.Module] = {}
-    for index in range(count):
-        trees[skill_inventory.opened_path(Path(f"/m/pkg/s{index}.py"))] = ast.parse(
-            f"class S{index}(SystemExit):\n    pass\n"
-        )
-        trees[skill_inventory.opened_path(Path(f"/m/m{index}.py"))] = ast.parse(
-            f"import pkg\nclass C{index}(pkg.s{index}.S{index}):\n    pass\n"
-        )
-    return trees
-
-
-@pytest.mark.parametrize(
-    ("modules", "named", "first"),
-    [
-        pytest.param(
-            package_importers,
-            "d0.m",
-            {"Thing": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT},
-            id="a package's own modules",
-        ),
-        pytest.param(importers_of_a_package, "m", {"C0": skill_inventory.PLAIN_EXIT}, id="modules beside the package"),
-    ],
-)
-def test_modules_that_import_a_package_are_read_in_proportion_to_them(
-    modules: Callable[[int], dict[Path, ast.Module]], named: str, first: dict[str, str]
-) -> None:
-    # Each module importing a package read every module below it as one it imports, so modules that each import a
-    # package of as many modules were read in proportion to the square of the modules.
-    def read(trees: dict[Path, ast.Module]) -> list[dict[str, str] | None]:
-        locate = skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
-        return [locate(f"{named}{index}") for index in range(sum(1 for each in trees if each.stem.startswith("m")))]
-
-    assert {name: status for name, status in (read(modules(2))[0] or {}).items() if name in first} == first
-    # Each importer given an edge to every module below the name, the edges that one node per name stands in for, took
-    # steps growing 20.7 times for eight times the modules beside the package, and the modules below a name found again
-    # for each importer 50.3 times for the package's own, against 8.00 and 7.98: the bound is derived from the nearer
-    # pair.
-    assert_steps_in_proportion(read, modules(100), modules(800), 8, derived_bound(7.995, 20.717))
-
-
-def test_each_module_of_a_cycle_of_imports_is_read_once_a_scan() -> None:
-    # No module of a cycle was kept, so each script that asked for one read the whole cycle again: in proportion to
-    # the square of a ring of imports, and to the number of its paths where each module imports several others.
-    def ring(count: int) -> dict[Path, ast.Module]:
-        return {
-            skill_inventory.opened_path(Path(f"/m/m{index}.py")): ast.parse(
-                f"from m{(index + 1) % count} import C{(index + 1) % count}\nclass C{index}(SystemExit):\n    pass\n"
-            )
-            for index in range(count)
-        }
-
-    def read(trees: dict[Path, ast.Module]) -> list[dict[str, str] | None]:
-        locate = skill_inventory.class_locator(Path("/m/script.py"), [], trees, skill_inventory.ClassReads())
-        return [locate(f"m{index}") for index in range(len(trees))]
-
-    # Each module's own class is read, and the one it imports from its cycle is not.
-    assert read(ring(3))[0] == {"C1": skill_inventory.UNPLACED, "C0": skill_inventory.PLAIN_EXIT}
-    # A locator that kept no module of a cycle took steps growing 73.2 times for eight times the ring, against 7.99.
-    assert_steps_in_proportion(read, ring(20), ring(160), 8, derived_bound(7.995, 73.230))
 
 
 def test_distinct_keeps_one_attribute_by_its_name_of_what_a_call_makes() -> None:
@@ -9260,10 +8360,16 @@ def test_distinct_keeps_one_attribute_by_its_name_of_what_a_call_makes() -> None
 @pytest.mark.parametrize(
     ("script", "read"),
     [
-        pytest.param("class Usage(SystemExit):\n    pass\nraise Usage(2)\n", ({2}, []), id="a raise of a plain one"),
-        pytest.param("class Done(SystemExit):\n    pass\nraise Done\n", ({0}, []), id="a raise of the class"),
         pytest.param(
-            "class Done(SystemExit):\n    pass\ndef stop():\n    raise Done(3)\nstop()\n", ({3}, []), id="in a function"
+            "class Usage(SystemExit):\n    pass\nraise Usage(2)\n", (set(), [(1, "Usage")]), id="a raise of a plain one"
+        ),
+        pytest.param(
+            "class Done(SystemExit):\n    pass\nraise Done\n", (set(), [(1, "Done")]), id="a raise of the class"
+        ),
+        pytest.param(
+            "class Done(SystemExit):\n    pass\ndef stop():\n    raise Done(3)\nstop()\n",
+            (set(), [(1, "Done")]),
+            id="in a function",
         ),
         pytest.param(
             "class Usage(SystemExit):\n    def __init__(self, why):\n        super().__init__(2)\n"
@@ -9279,102 +8385,106 @@ def test_distinct_keeps_one_attribute_by_its_name_of_what_a_call_makes() -> None
         ),
         pytest.param(
             "class Usage(SystemExit):\n    def __init__(self, rc):\n        super().__init__(rc)\nraise Usage(4)\n",
-            (set(), [(3, "rc")]),
+            (set(), [(3, "rc"), (1, "Usage")]),
             id="an __init__ passing its parameter on",
         ),
         pytest.param(
             "class Usage(SystemExit):\n    def __init__(self):\n        super().__init__(2)\n"
             "        self.code = 5\nraise Usage()\n",
-            (set(), [(1, "SystemExit")]),
+            (set(), [(1, "Usage")]),
             id="one that sets its code",
         ),
         pytest.param(
             "class Usage(SystemExit):\n    @property\n    def code(self):\n        return 5\nraise Usage(2)\n",
-            (set(), [(1, "SystemExit")]),
+            (set(), [(1, "Usage")]),
             id="one with a code property",
         ),
         pytest.param(
             "class Done(SystemExit):\n    pass\nL = [Done]\nL[0](3)\n",
-            (set(), [(4, "L[0]"), (3, "Done")]),
+            (set(), [(1, "Done")]),
             id="one kept in a list",
         ),
-        pytest.param("class Done(SystemExit):\n    pass\nE = Done\nraise E(3)\n", ({3}, []), id="a name bound to one"),
+        pytest.param(
+            "class Done(SystemExit):\n    pass\nE = Done\nraise E(3)\n",
+            (set(), [(1, "Done")]),
+            id="a name bound to one",
+        ),
         pytest.param(
             "class Done(SystemExit):\n    pass\ndef stop() -> Done:\n    return Done(3)\n",
-            ({3}, []),
+            (set(), [(1, "Done")]),
             id="one an annotation names",
         ),
         pytest.param(
             "class Usage(SystemExit):\n    def __init__(self, why):\n        super().__init__(2)\n"
             "class BadFlag(Usage):\n    def __init__(self, flag):\n        super().__init__(f'bad {flag}')\n"
             "raise BadFlag('x')\n",
-            (set(), [(4, "Usage")]),
+            ({2}, [(4, "BadFlag")]),
             id="an __init__ calling another's",
         ),
         pytest.param(
             "class A(SystemExit):\n    def __init__(self):\n        super().__init__(4)\n"
             "class B(A):\n    def __init__(self):\n        super().__init__()\nraise B()\n",
-            (set(), [(4, "A")]),
+            ({4}, [(4, "B")]),
             id="an __init__ calling another's with nothing",
         ),
         pytest.param(
             "class Report:\n    def __init__(self, *args):\n        super().__init__(9)\n"
             "class Usage(Report, SystemExit):\n    pass\nraise Usage(3)\n",
-            (set(), [(4, "SystemExit")]),
+            (set(), [(4, "Usage")]),
             id="after a mixin's __init__",
         ),
         pytest.param(
             "class Report:\n    code = 9\nclass Usage(Report, SystemExit):\n    pass\nraise Usage(3)\n",
-            (set(), [(3, "SystemExit")]),
+            (set(), [(3, "Usage")]),
             id="after a mixin's code",
         ),
         pytest.param(
             "class A(SystemExit):\n    pass\nclass B(SystemExit):\n    def __init__(self):\n"
             "        super().__init__(4)\nclass C(A, B):\n    pass\nraise C()\n",
-            (set(), [(6, "A"), (6, "B")]),
+            ({4}, [(1, "A"), (6, "C")]),
             id="two bases, one with an __init__",
         ),
         pytest.param(
             "class A(SystemExit):\n    pass\nclass B(SystemExit):\n    pass\nclass C(A, B):\n    pass\nraise C(3)\n",
-            ({3}, []),
+            (set(), [(1, "A"), (3, "B"), (5, "C")]),
             id="two bases, neither with an __init__",
         ),
         pytest.param(
             "class Usage(SystemExit, metaclass=Meta):\n    pass\nraise Usage(3)\n",
-            (set(), [(1, "SystemExit")]),
+            (set(), [(1, "Usage")]),
             id="one with a metaclass",
         ),
         pytest.param(
             "def deco(c):\n    c.code = property(lambda s: 9)\n    return c\n@deco\nclass E(SystemExit):\n    pass\n"
             "raise E(3)\n",
-            (set(), [(5, "SystemExit")]),
+            (set(), [(5, "E")]),
             id="one a decorator gives its code",
         ),
         pytest.param(
             "from dataclasses import dataclass\n@dataclass\nclass E(SystemExit):\n    pass\nraise E(3)\n",
-            (set(), [(3, "SystemExit")]),
+            (set(), [(3, "E")]),
             id="a dataclass",
         ),
         pytest.param(
             "def deco(c):\n    c.code = property(lambda s: 9)\n    return c\n@deco\nclass A(SystemExit):\n    pass\n"
             "class B(A):\n    pass\nraise B(3)\n",
-            (set(), [(5, "SystemExit")]),
+            (set(), [(5, "A"), (7, "B")]),
             id="below a decorated one",
         ),
         pytest.param(
             "import typing\n@typing.final\nclass E(SystemExit):\n    pass\nraise E(3)\n",
-            (set(), [(3, "SystemExit")]),
+            (set(), [(3, "E")]),
             id="one any decorator marks",
         ),
         pytest.param(
             "class Usage(SystemExit):\n    @classmethod\n    def of(cls, why):\n        return cls(2)\n"
             "raise Usage.of('bad')\n",
-            (set(), [(5, "Usage")]),
+            (set(), [(1, "Usage")]),
             id="one a classmethod makes",
         ),
         pytest.param(
             "class Usage(SystemExit):\n    @classmethod\n    def fail(cls):\n        raise cls(2)\nUsage.fail()\n",
-            (set(), [(5, "Usage")]),
+            (set(), [(1, "Usage")]),
             id="one a classmethod raises",
         ),
     ],
@@ -9481,7 +8591,7 @@ def test_a_run_main_given_its_function_by_keyword_or_defined_by_the_script_is_re
     # A run_main of the script's own left its exit to its callers, which only console.run_main's calls read, and a
     # call that named its function by keyword read nothing, so either was read as no exit; a method named run_main
     # left its exit to calls that a call by its name never reaches.
-    assert skill_inventory.exit_codes(ast.parse(script)) == read
+    assert skill_inventory.exit_codes(ast.parse(script), reads=every_module) == read
 
 
 @pytest.mark.parametrize(
@@ -9536,3 +8646,349 @@ def test_a_powershell_print_is_read_in_any_case(script: str, printed: dict[str, 
     # PowerShell reads command names in any case, but only the names as written printed a word, so the word read as
     # one no script prints.
     assert skill_inventory.shell_facts(script, ".ps1").lines == printed
+
+
+@pytest.mark.parametrize(
+    ("script", "reads", "expected"),
+    [
+        pytest.param("import os\nmodule = os\nmodule._exit(3)\n", None, (set(), [(2, "os")]), id="os used as a value"),
+        pytest.param("import sys\nprint(sys.exit.__name__)\n", None, (set(), []), id="an exit call's __name__"),
+        pytest.param("import sys\nprint(sys.exit.__qualname__)\n", None, (set(), []), id="an exit call's __qualname__"),
+        pytest.param("import sys\nprint(sys.exit.__module__)\n", None, (set(), []), id="an exit call's __module__"),
+        pytest.param("from os.path import *\n_exit(3)\n", None, (set(), []), id="a star import of a dotted module"),
+        pytest.param("from os import *\nexit(3)\n", None, ({3}, []), id="a star import that binds no exit's name"),
+        pytest.param(
+            "from helpers import *\nraise exit\n", every_module, (set(), []), id="a raise of an exit call's name"
+        ),
+        pytest.param(
+            "from yaml import *\nraise SystemExit\n",
+            None,
+            (set(), [(1, "yaml"), (2, "SystemExit")]),
+            id="a raise of SystemExit a star import may rebind",
+        ),
+        pytest.param(
+            "from os import *\nfrom os import _exit\n_exit(3)\n",
+            None,
+            (set(), [(3, "_exit")]),
+            id="a name a star import and an import both bind",
+        ),
+        pytest.param(
+            "import sys\ndef main():\n    if sys.argv:\n        return 3\n    return 4\nsys.exit(main())\n",
+            None,
+            ({3, 4}, []),
+            id="every return of a function",
+        ),
+        pytest.param("class A(B):\n    pass\nclass B(A):\n    pass\n", None, (set(), []), id="a cycle of bases"),
+        pytest.param(
+            "from yaml import Base\nclass Stop(Base, Exception):\n"
+            "    def __init__(self):\n        super().__init__(7)\n",
+            None,
+            (set(), [(1, "yaml"), (2, "Stop")]),
+            id="another module's base before one of Python's own",
+        ),
+        pytest.param(
+            "class Stale(Exception):\n    def __init__(self):\n        super().__init__('stale')\n",
+            None,
+            (set(), []),
+            id="a builtin base and an __init__ of its own",
+        ),
+        pytest.param(
+            "from yaml import *\nclass Stop(SystemExit):\n    def __init__(self):\n        super().__init__(7)\n"
+            "raise Stop()\n",
+            None,
+            (set(), [(1, "yaml"), (2, "Stop")]),
+            id="SystemExit a star import may rebind as a base",
+        ),
+        pytest.param(
+            "class Stop(SystemExit):\n    def __init__(self):\n        super().__init__(code=7)\nraise Stop()\n",
+            None,
+            ({1}, []),
+            id="SystemExit's code given by a keyword it refuses",
+        ),
+        pytest.param("def handle(error: SystemExit) -> None:\n    pass\n", None, (set(), []), id="an annotation"),
+        pytest.param("import os\nshow(os, 'sep')\n", None, (set(), [(2, "os")]), id="os given to another call"),
+        pytest.param("import os\nif hasattr(os, 'O_BINARY'):\n    pass\n", None, (set(), []), id="os given to hasattr"),
+        pytest.param(
+            "import builtins\nimport os\nbuiltins.hasattr(os, 'O_BINARY')\n",
+            None,
+            (set(), []),
+            id="os given to builtins.hasattr",
+        ),
+        pytest.param("import os\ndef f(module: os) -> None:\n    pass\n", None, (set(), []), id="os as an annotation"),
+        pytest.param(
+            "import sys\ndef run_main(*, main):\n    sys.exit(main())\ndef go():\n    return 3\nrun_main(main=go)\n",
+            None,
+            (set(), [(6, "run_main(main=go)")]),
+            id="a run_main of its own that takes its function by keyword alone",
+        ),
+        pytest.param(
+            "import helpers.runner\nhelpers.runner.run_main(go)\n",
+            every_module,
+            (set(), [(2, "helpers.runner.run_main")]),
+            id="a run_main of a module in a package",
+        ),
+    ],
+)
+def test_each_form_the_exit_reader_reads_gives_its_codes_and_its_unread_exits(
+    script: str, reads: Callable[[str], bool] | None, expected: tuple[set[int], list[tuple[int, str]]]
+) -> None:
+    # Each form pins one reading the exit reader's lines decide: a module used as a value and the data attributes
+    # that run nothing, what a star import binds, every return of a function, a cycle of bases, the classes that set a
+    # code of their own, the annotations and calls a module or an exit call stays in sight in, and the run_main calls.
+    tree = ast.parse(script)
+    found = skill_inventory.exit_codes(tree) if reads is None else skill_inventory.exit_codes(tree, reads=reads)
+    assert found == expected
+
+
+def test_an_exit_is_read_through_as_many_calls_as_the_depth_limit_allows_and_unread_where_it_runs_past() -> None:
+    # A chain of the script's own functions is read through DEPTH_LIMIT calls, at any point in the script, and a chain
+    # one longer is unread at the call past the limit, so the depth each reading reaches is undone after it.
+    def chain(prefix: str, links: int, code: int) -> str:
+        calls = "".join(f"def {prefix}{index}():\n    return {prefix}{index + 1}()\n" for index in range(links - 1))
+        return calls + f"def {prefix}{links - 1}():\n    return {code}\n"
+
+    limit = nesting_depth.DEPTH_LIMIT
+    script = "import sys\n" + chain("f", limit, 3) + chain("g", limit + 1, 4) + "sys.exit(f0())\nsys.exit(g0())\n"
+    past = 1 + 2 * limit + 2 * limit
+    assert skill_inventory.exit_codes(ast.parse(script)) == ({3}, [(past, f"g{limit}()")])
+
+
+def test_the_scripts_a_script_reaches_are_each_leading_part_of_a_dotted_import_and_its_own_imports(
+    tmp_path: Path,
+) -> None:
+    # Each leading part of a dotted module an import names is a module of its own, a package's __init__ or a module
+    # beside it, and each module reached is read for its own imports in turn, from its own folder.
+    files = {
+        "main.py": "from pkg.mod import thing\nfrom helpers.sub import other\n",
+        "pkg/__init__.py": "",
+        "pkg/mod.py": "import deep\n",
+        "helpers.py": "",
+        "pkg/deep.py": "",
+    }
+    trees = {}
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        trees[skill_inventory.opened_path(path)] = ast.parse(text)
+    start = skill_inventory.opened_path(tmp_path / "main.py")
+    reached = skill_inventory.reached([start], [], trees, {})
+    assert sorted(path.relative_to(start.parent).as_posix() for path in reached) == sorted(files)
+
+
+def test_a_dotted_module_of_a_package_beside_the_script_is_not_read_as_python_s_own(tmp_path: Path) -> None:
+    # Python finds a package beside the script before its own module of that name, so neither the package nor a
+    # dotted module of it is Python's own.
+    script = tmp_path / "main.py"
+    reads = skill_inventory.module_reads(script, [], {}, frozenset({tmp_path / "email"}))
+    assert (reads("email"), reads("email.utils"), reads("json.decoder")) == (False, False, True)
+
+
+@pytest.mark.parametrize("alias", ["exit", "quit", "SystemExit"])
+def test_a_print_imported_under_an_exit_call_s_name_that_leaves_sight_prints_what_any_call_is_given(alias: str) -> None:
+    # A reference was read as an exit call's name first, so a print imported under one was read as no print, and a
+    # line printed through it where it was passed on was not read.
+    script = f'from builtins import print as {alias}\nhandle({alias})\ndef go(report):\n    report("READY")\n'
+    assert skill_inventory.python_facts(script).lines == {"READY": 4}
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param("p = print\nhandle(p)\n", {"READY": 4}, id="a print an assignment binds, given away"),
+        pytest.param("def f():\n    p = print\n    handle(p)\n", {"READY": 5}, id="a function's own binding of one"),
+        pytest.param("print.__doc__\n", {}, id="a print that holds an attribute"),
+        pytest.param("p = print\np.__doc__\n", {}, id="a bound print that holds an attribute"),
+        pytest.param(
+            "import sys\nsys.argv\nhandle(print)\n", {"READY": 5}, id="a print past a name holding an attribute"
+        ),
+    ],
+)
+def test_a_reference_to_a_print_leaves_sight_by_what_is_done_with_it_and_never_by_holding_an_attribute(
+    script: str, expected: dict[str, int]
+) -> None:
+    # A print that leaves sight may be any call, so a line a parameter's call prints is read; what holds an attribute
+    # is read as the attribute's own reference, and the walk reads every reference after it.
+    report = 'def go(report):\n    report("READY")\n'
+    assert skill_inventory.python_facts(script + report).lines == expected
+
+
+def test_each_attribute_a_print_is_kept_by_is_read_as_a_print_where_it_is_called() -> None:
+    # Every escaping reference adds the attributes it is kept by, so the first one's stays beside the last one's.
+    script = (
+        "class Report:\n    def __init__(self):\n        self.out = print\n        self.err = print\n"
+        '    def go(self):\n        self.out("READY")\n        self.err("DONE")\n'
+    )
+    assert skill_inventory.python_facts(script).lines == {"READY": 6, "DONE": 7}
+
+
+def test_a_reference_followed_past_the_depth_limit_may_be_a_print() -> None:
+    # The chain's links are written deeper than the reference, so the walk meets the reference first and follows the
+    # whole chain from it; a chain one link past the limit is read as one that may print, though it ends at len.
+    def script(length: int) -> str:
+        links = ["a0 = len", *(f"a{index} = a{index - 1}" for index in range(1, length))]
+        body = "".join(f"        {link}\n" for link in links)
+        return f'handle(a{length - 1})\nif True:\n    if True:\n{body}def go(report):\n    report("READY")\n'
+
+    limit = nesting_depth.DEPTH_LIMIT
+    assert skill_inventory.python_facts(script(limit)).lines == {}
+    assert skill_inventory.python_facts(script(limit + 1)).lines == {"READY": limit + 6}
+
+
+def test_the_modules_whose_value_the_exit_reader_reads_as_an_exit_are_those_exit_calls_names() -> None:
+    # The exit reader reads sys, os, and builtins taken as a value as an exit, since each holds an exit call; the set
+    # is derived from exit_calls' EXIT_CALLS, so an exit call of another module is read the same way once named there.
+    assert {"builtins", "os", "sys"} == skill_inventory.EXIT_MODULES
+    assert {name.rpartition(".")[0] for name in exit_calls.EXIT_CALLS} - {""} == skill_inventory.EXIT_MODULES
+
+
+CORE_PATH = '"$(dirname -- "$0")/../../ejryan89-skill-core/scripts'
+LOADS = "import importlib\nimport runpy\nimport sys\n\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "script", "settled"),
+    [
+        pytest.param("tool.sh", f'python3 {CORE_PATH}/stop.py"\nexit 4\n', True, id="a Bash command runs it"),
+        pytest.param("tool.sh", f'python3 {CORE_PATH}/other.py"\nexit 4\n', False, id="a Bash command runs another"),
+        pytest.param("tool.sh", f'# python3 {CORE_PATH}/stop.py"\nexit 4\n', False, id="a Bash comment names it"),
+        pytest.param("tool.sh", f'python3 {CORE_PATH}/$1"\nexit 4\n', True, id="a Bash command builds a core name"),
+        pytest.param("tool.sh", "python3 C:stop.py\nexit 4\n", False, id="a Bash command names it with a drive"),
+        pytest.param(
+            "tool.ps1",
+            '& python3 "$PSScriptRoot/../../ejryan89-skill-core/scripts/stop.py"\nexit 4\n',
+            True,
+            id="a PowerShell command runs it",
+        ),
+        pytest.param(
+            "tool.py",
+            'import subprocess\nimport sys\n\nsubprocess.run([sys.executable, "core/stop.py"])\nsys.exit(4)\n',
+            True,
+            id="a subprocess's argument list names it",
+        ),
+        pytest.param("tool.py", '"""Runs stop.py."""\nimport sys\n\nsys.exit(4)\n', False, id="a docstring names it"),
+        pytest.param(
+            "tool.py",
+            'import importlib\nimport sys\n\nimportlib.import_module("stop")\nsys.exit(4)\n',
+            True,
+            id="import_module names it",
+        ),
+        pytest.param(
+            "tool.py",
+            "import importlib\nimport sys\n\nimportlib.import_module(sys.argv[1])\nsys.exit(4)\n",
+            True,
+            id="import_module is given a name no string spells",
+        ),
+        pytest.param(
+            "tool.sh", f'  # python3 {CORE_PATH}/stop.py"\nexit 4\n', False, id="an indented Bash comment names it"
+        ),
+        pytest.param(
+            "tool.sh",
+            f'# a note\npython3 {CORE_PATH}/stop.py"\nexit 4\n',
+            True,
+            id="a Bash command after a comment runs it",
+        ),
+        pytest.param("tool.sh", 'python3 "stop.py"\nexit 4\n', True, id="a Bash command runs it by a quoted bare name"),
+        pytest.param(
+            "tool.sh", 'python3 "Xstop.py"\nexit 4\n', False, id="a quoted name holds a letter a quote does not"
+        ),
+        pytest.param("tool.py", f'{LOADS}__import__("stop")\nsys.exit(4)\n', True, id="__import__ names it"),
+        pytest.param("tool.py", f'{LOADS}runpy.run_module("stop")\nsys.exit(4)\n', True, id="run_module names it"),
+        pytest.param(
+            "tool.py",
+            f"{LOADS}runpy.run_path(sys.argv[1])\nsys.exit(4)\n",
+            True,
+            id="run_path is given a path no string spells",
+        ),
+        pytest.param(
+            "tool.py",
+            f'{LOADS}importlib.import_module("other")\nsys.exit(4)\n',
+            False,
+            id="import_module names another",
+        ),
+        pytest.param(
+            "tool.py", f"{LOADS}importlib.import_module()\nsys.exit(4)\n", True, id="import_module is given nothing"
+        ),
+        pytest.param(
+            "tool.py",
+            f"{LOADS}name = sys.argv[1]\nimportlib.import_module(name)\nsys.exit(4)\n",
+            True,
+            id="import_module is given a name",
+        ),
+        pytest.param(
+            "tool.py",
+            f'{LOADS}TARGET = "core/stop.py"\n\ndef go():\n    importlib.import_module("other")\n\nsys.exit(4)\n',
+            True,
+            id="a string names it before a load names another",
+        ),
+        pytest.param(
+            "tool.py",
+            f'{LOADS}ARGS = ["core/stop.py", "core/missing.py"]\nsys.exit(4)\n',
+            True,
+            id="a string names it before one names no script",
+        ),
+    ],
+)
+def test_a_core_script_a_skill_s_script_runs_or_loads_by_name_is_reached(
+    tmp_path: Path, name: str, script: str, settled: bool
+) -> None:
+    # Only Python imports reached a core script, so one a Bash or PowerShell command, a subprocess, or import_module
+    # names was unreached and its exit hid nothing; a name only a comment or a docstring gives runs nothing, and a
+    # load or a core path by a name no literal gives may be any core script, so each of them is reached. A name with
+    # a drive, which Windows joins to its drive rather than to the folder, is never resolved, so it reaches nothing.
+    # Every name a script gives adds what it reaches, a comment anywhere on its line or before it included.
+    folder = tmp_path / "skills" / "alpha"
+    files = {
+        folder / "SKILL.md": "---\nname: alpha\n---\nIt exits 3 when the plan is stale.\n",
+        folder / "scripts" / name: script,
+        tmp_path / "skills" / "ejryan89-skill-core" / "scripts" / "stop.py": "import sys\n\nsys.exit(3)\n",
+        tmp_path / "skills" / "ejryan89-skill-core" / "scripts" / "other.py": "import sys\n\nsys.exit(0)\n",
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    lines = [line.split(" ")[0] for line in skill_inventory.status_lines(folder) if line.startswith("EXIT_")]
+    assert lines == ([] if settled else ["EXIT_MISMATCH"])
+
+
+def test_a_name_a_script_runs_is_resolved_once_and_never_with_a_drive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows joins `C:stop.py` to its drive's current folder rather than to the folder, so resolving it would read a
+    # place outside the skill and core folders; a name the script repeats is resolved once per folder.
+    core = tmp_path / "core"
+    stop = core / "stop.py"
+    resolved: list[Path] = []
+    opened = skill_inventory.opened_path
+
+    def recording(path: Path) -> Path:
+        resolved.append(path)
+        return opened(path)
+
+    monkeypatch.setattr(skill_inventory, "opened_path", recording)
+    text = 'python3 "$CORE/stop.py"\npython3 "$CORE/stop.py"\npython3 C:stop.py\n'
+    found = skill_inventory.named_scripts(tmp_path / "tool.sh", text, None, [core], {opened(stop): None})
+    assert (found, sorted(path.name for path in resolved)) == ({opened(stop)}, ["stop.py", "stop.py"])
+
+
+def test_a_path_run_path_is_given_is_read_as_a_path_and_a_module_no_script_holds_reaches_nothing(
+    tmp_path: Path,
+) -> None:
+    # run_path runs a file, so its string is read by its file name and never as a module's dotted name, which would
+    # find `stop/py.py`; a load of a module no script holds reaches nothing, and adds no placeholder for one.
+    core = tmp_path / "core"
+    package = skill_inventory.opened_path(core / "stop" / "py.py")
+    scripts = {package: None}
+    for text in ('import runpy\nrunpy.run_path("stop.py")\n', 'import importlib\nimportlib.import_module("missing")\n'):
+        tree = ast.parse(text)
+        assert skill_inventory.named_scripts(tmp_path / "tool.py", text, tree, [core], scripts) == set()
+
+
+def test_a_name_an_import_binds_as_a_print_and_an_assignment_rebinds_may_print_where_it_leaves_sight() -> None:
+    # `out` is the print an import binds unless the branch rebinds it, so the name itself is kept beside what the
+    # assignment binds, and a line the function it is handed to prints is read.
+    script = (
+        "import sys\nfrom builtins import print as out\n\nif sys.argv[1:]:\n    out = len\nhandle(out)\n\n\n"
+        'def go(report):\n    report("READY")\n'
+    )
+    assert skill_inventory.python_facts(script).lines == {"READY": 10}

@@ -16,6 +16,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from skill_roots import sibling_scripts
+
+sys.path.insert(0, str(sibling_scripts("audit-skill")))
+
+import skill_inventory
 from frontmatter import FrontmatterError
 from skill_grants import (
     GRANTS_DOC,
@@ -357,9 +362,9 @@ class SkillGrantsFixtures(unittest.TestCase):
             )
             self.assertEqual(
                 [
-                    f"skills/drifted/SKILL.md:9 names GADGET_READY as output, which no script the skill reads prints; "
-                    f"see {RESULTS_DOC}",
-                    "skills/drifted/SKILL.md:9 states exit code 3, which no script the skill reads exits with; "
+                    "skills/drifted/SKILL.md:9 names GADGET_READY as output, which no script the skill reaches "
+                    f"prints; see {RESULTS_DOC}",
+                    "skills/drifted/SKILL.md:9 states exit code 3, which no script the skill reaches exits with; "
                     f"see {RESULTS_DOC}",
                     "skills/drifted/scripts/widget.py:2 prints a line starting WIDGET_DONE, which "
                     "skills/drifted/SKILL.md never names; name it where the agent acts on it, or say why the agent "
@@ -389,11 +394,69 @@ class SkillGrantsFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     "skills/unread/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
-                    "script the skill reads exits with a code the inventory cannot read; give that exit an int "
+                    "script the skill reaches exits with a code the inventory cannot read; give that exit an int "
                     "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
                     f"see {RESULTS_DOC}"
                 ],
                 status_line_problems(root),
+            )
+
+    def test_status_line_policy_reports_the_exit_unread_line_and_nothing_for_the_unread_exit_it_rests_on(self) -> None:
+        # An UNREAD_EXIT line names the exit an EXIT_UNREAD rests on by its expression as written, which may hold
+        # spaces, and has no finding of its own, so the policy reports the EXIT_UNREAD and the UNEXPLAINED line after
+        # it, and nothing for the UNREAD_EXIT line between them.
+        script = 'import sys\n\ndef main(extra: int) -> None:\n    print("DONE")\n    sys.exit(1 + extra)\n'
+        run = '---\nname: {0}\n---\n\n```bash\npython -B "${{CLAUDE_SKILL_DIR}}/scripts/widget.py"\n```\n\n{1}\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deploy-meta/spaced.json": "{}",
+                    "skills/spaced/scripts/widget.py": script,
+                    "skills/spaced/SKILL.md": run.format("spaced", "It exits 3 when the plan is stale."),
+                },
+            )
+            lines = skill_inventory.status_lines(root / "skills" / "spaced")
+            self.assertIn("1 + extra", next(line for line in lines if line.startswith("UNREAD_EXIT ")))
+            self.assertEqual(
+                [
+                    "skills/spaced/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
+                    "script the skill reaches exits with a code the inventory cannot read; give that exit an int "
+                    "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
+                    f"see {RESULTS_DOC}",
+                    "skills/spaced/scripts/widget.py:4 prints a line starting DONE, which skills/spaced/SKILL.md never "
+                    f"names; name it where the agent acts on it, or say why the agent need not; see {RESULTS_DOC}",
+                ],
+                status_line_problems(root),
+            )
+
+    def test_status_line_policy_fails_a_stated_code_as_absent_past_an_unread_exit_the_skill_does_not_reach(
+        self,
+    ) -> None:
+        # Any unread exit of any script read, ejryan89-skill-core's included, turned each stated code no read exit
+        # gives into EXIT_UNREAD, so an unread exit in a core module no script of the skill imports hid a code no
+        # script exits with.
+        script = "import sys\n\nsys.exit(4)\n"
+        helper = "import sys\n\ndef stop(code):\n    sys.exit(code)\n"
+        run = '---\nname: {0}\n---\n\n```bash\npython -B "${{CLAUDE_SKILL_DIR}}/scripts/widget.py"\n```\n\n{1}\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deploy-meta/reach.json": "{}",
+                    "skills/ejryan89-skill-core/scripts/helper.py": helper,
+                    "skills/reach/scripts/widget.py": script,
+                    "skills/reach/SKILL.md": run.format("reach", "It exits 3 when the plan is stale."),
+                },
+            )
+            self.assertEqual(
+                [
+                    "skills/reach/SKILL.md:9 states exit code 3, which no script the skill reaches exits with; "
+                    f"see {RESULTS_DOC}"
+                ],
+                status_line_problems(root, [root / "skills" / "reach" / "SKILL.md"]),
             )
 
     def test_grant_policy_fails_a_sibling_grant_that_does_not_name_its_script(self) -> None:
