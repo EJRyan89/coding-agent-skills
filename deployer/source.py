@@ -676,7 +676,7 @@ SHARED_SHAPE = (
 # What a refusal of a file in a source folder's place asks of its author.
 SKILLS_FOLDER = 'Replace it with a folder holding each skill as skills/<name>/; see "Files" in docs/adding-a-skill.md.'
 METADATA_FOLDER = (
-    "Replace it with a folder holding each skill's metadata as deploy-meta/<name>.json; see \"Metadata\" in "
+    'Replace it with a folder holding each skill\'s metadata as deploy-meta/<name>.json; see "Metadata" in '
     "docs/adding-a-skill.md."
 )
 # What a failure to read the source asks of the user.

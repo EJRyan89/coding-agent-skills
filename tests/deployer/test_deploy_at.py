@@ -83,7 +83,7 @@ NOT_CONTENT = {
     ("deployer/source.py", "_reject_links", "COMPLETE_CHECKOUT"): "a folder that cannot be listed, the machine's fault",
     ("deployer/source.py", "discover", "DEBUG_HINT"): "a value json_writer would not write, which no source.json holds",
     ("deployer/hashing.py", "_refusal", "step"): "a tree of the home's, read without of_source",
-    ("deployer/hashing.py", "_refuse_unlisted", "UNLISTED_REMEDY"): "a folder that cannot be listed, the machine's fault",
+    ("deployer/hashing.py", "_refuse_unlisted", "UNLISTED_REMEDY"): "a folder it cannot list, the machine's fault",
     ("deployer/plan.py", "_check_dependency", "first"): "a dependency the home lacks or no source owns",
     ("deployer/plan.py", "_check_dependency", "is_present: first"): "a dependency in the home that is no file",
     ("deployer/plan.py", "_check_dependency", "redeploy"): "an owner's record in the manifest",
