@@ -246,11 +246,13 @@ one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell 
 comments, without pwsh: its exit keyword in any case where a statement starts, outside strings, and
 `[Environment]::Exit` and `$host.SetShouldExit` anywhere outside strings; an exit given anything but digits, as `exit
 $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
-`Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. A script a command runs in any other
-language, such as a Node `.js` or a `.ts` script, is not read: it holds every status word its text holds, prints no line
-the inventory reads, and its exit is unread, on its first line, as `<the whole .js script, not read>`. UNPRINTED <file>
-<line> <word> is a
-word that leads a code span on a prose line about output (one that says print, line, output, report, ends with, or exit)
+`Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. A script a command runs whose suffix
+is none of `.py`, `.sh`, `.bash`, and `.ps1` is not read: one a `.js`, `.mjs`, `.cjs`, or `.ts` path names, and the one
+an interpreter OTHER_INTERPRETER names runs, such as ruby or deno, whatever its suffix. Each status word its text holds
+may be one it prints and may start a line it prints, at the line where it first appears, each word's start a non-word
+character follows may be completed at run time, and its exit is unread, on its first line, as `<the whole .<suffix>
+script, not read>`, or `<the whole script, not read>` for one with no suffix. UNPRINTED <file> <line> <word> is a word
+that leads a code span on a prose line about output (one that says print, line, output, report, ends with, or exit)
 that no script the skill reaches prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line>
 <code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches gives, when no
 exit of the scripts the skill reaches is unread, and EXIT_UNREAD <file> <line> <code> one when some exit of such a
@@ -537,6 +539,16 @@ INTERPRETER = re.compile(
 # The words after a command's program up to the end of the command: a quoted string, a run of other text, or the
 # operator, backtick, or parenthesis that ends it.
 INTERPRETER_WORD = re.compile(r"[|;&`)]|\"[^\"]*\"?|'[^']*'?|[^\s\"'|;&`)]+")
+# The interpreters of the languages the inventory does not read, named as a command word, quoted or not, with or
+# without a folder, before the script they run, whatever its suffix: Node and its runners, Deno, Bun, Ruby, Perl, PHP,
+# R, and Lua. command_scripts reads the first path among the words after it.
+OTHER_INTERPRETER = re.compile(
+    r"(?<![\w.{}$/\\-])[\"']?(?:[\w.:~/\\-]*[/\\])?"
+    r"(node|nodejs|deno|bun|tsx|ts-node|ruby|perl|php|rscript|lua)(?:\.exe)?[\"']?(?=\s|$|[`|;&)])",
+    re.IGNORECASE,
+)
+# The subcommands that come before the script a runner such as Deno or Bun runs.
+INTERPRETER_SUBCOMMANDS = frozenset({"run"})
 # Python's options that take a value, as the next word when written alone, and the Windows launcher's version
 # selectors, such as -3 or -3.11-64, which come before Python's own options.
 PYTHON_VALUE_OPTIONS = frozenset({"X", "W"})
@@ -777,6 +789,8 @@ STATUS_WORD_LENGTH = 3
 ANY_STATUS_WORD = re.compile(rf"(?<![\w-])({STATUS_WORD})(?![\w-])")
 LINE_WORD = re.compile(rf"(?:^|\n)({STATUS_WORD})(?= |=|$)")
 WORD_PREFIX = re.compile(rf"({STATUS_WORD}_)$")
+# A word's start that a non-word character follows anywhere in a text, as CONFIG_ in `CONFIG_${kind}`.
+OPEN_WORD_PREFIX = re.compile(rf"(?<![\w-])({STATUS_WORD}_)(?=[^\w]|$)")
 LOWER_VALUE = re.compile(r"[a-z][a-z0-9_]*")
 SPAN_STATUS = re.compile(rf"({STATUS_WORD})(?=$|\s)")
 # A prose line about output, whose code spans name lines a script prints, and the words that introduce an example of
@@ -1441,15 +1455,29 @@ def command_words(text: str) -> list[str]:
     return [word.strip("\"'") for word in COMMAND_WORD.findall(text)]
 
 
-def span_commands(body: list[str], start: int) -> list[tuple[int, str]]:
+def span_commands(body: list[str], start: int, other_languages: bool = False) -> list[tuple[int, str]]:
     """Each code span outside a fence in which a program runs a script, as a fence command does, with its file line
     number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of its
-    commands rather than running it."""
+    commands rather than running it. With `other_languages`, a span whose program is an interpreter of a language the
+    inventory does not read (runs_another_language) counts too, whatever its script's suffix: command_scripts reads
+    the scripts such a span runs, and the grant findings read the spans runs_a_script reads alone."""
     return [
         (start + index + 1, span.strip())
         for index, span in prose_code_spans(body)
-        if (words := command_words(span)) and not SCRIPT_FILE.fullmatch(words[0]) and runs_a_script(words)
+        if (words := command_words(span))
+        and not SCRIPT_FILE.fullmatch(words[0])
+        and (runs_a_script(words) or (other_languages and runs_another_language(words)))
     ]
+
+
+def runs_another_language(words: list[str]) -> bool:
+    """Whether a command's program, past each wrapper command_wrappers reads, such as env or sudo, is an interpreter of
+    a language the inventory does not read, which OTHER_INTERPRETER names."""
+    while words and len(inner := command_wrappers.unwrapped([command_wrappers.bash_program(words[0]), *words[1:]])):
+        if len(inner) >= len(words):
+            break
+        words = inner
+    return bool(words) and OTHER_INTERPRETER.fullmatch(words[0]) is not None
 
 
 def names_what_it_runs(pattern: str) -> bool:
@@ -4442,8 +4470,8 @@ def script_facts(
     each module `locate` finds, and each import `reads` reads as no module of the scan's or Python's own unread. One
     that is not UTF-8 text, not valid Python or Python nested deeper than python_reader follows, or Bash the grammar
     refuses, fails: what it prints cannot be measured, and reading it as printing nothing would compare the Markdown
-    with less than the skill runs. A script in any other language, as a Node script a command runs, is read by
-    `unread_script_facts`."""
+    with less than the skill runs. A script whose suffix is none of STATUS_SCRIPT_SUFFIXES, as a Node or a Ruby script
+    a command runs, is read by `unread_script_facts`."""
     if text is None:
         text = require_text(path)
     if path.suffix.casefold() not in STATUS_SCRIPT_SUFFIXES:
@@ -4461,10 +4489,21 @@ def script_facts(
 
 def unread_script_facts(text: str, suffix: str) -> ScriptFacts:
     """What a script in a language the inventory does not read, one whose suffix is none of STATUS_SCRIPT_SUFFIXES,
-    shows it prints and exits with: every status word its text holds, comments included, since any may be one it
-    prints; no line it prints, since where one starts is not read; and its exit unread, on its first line, as the whole
-    script with its suffix as written, since any code it gives is one only running settles."""
-    return ScriptFacts(words=set(ANY_STATUS_WORD.findall(text)), unread=[(1, f"<the whole {suffix} script, not read>")])
+    shows it prints and exits with. Where a line starts and what ends it are not read, so each status word its text
+    holds, comments included, may be one it prints and may start a line it prints, at the line where it first appears,
+    and each word's start a non-word character follows, as CONFIG_ in `CONFIG_${kind}`, may be completed at run time.
+    Its exit is unread, on its first line, as the whole script with its suffix as written, or none, since any code it
+    gives is one only running settles."""
+    facts = ScriptFacts(
+        unread=[(1, f"<the whole {suffix} script, not read>" if suffix else "<the whole script, not read>")]
+    )
+    for number, line in enumerate(text_lines(text), start=1):
+        for word in ANY_STATUS_WORD.findall(line):
+            facts.words.add(word)
+            if len(word) >= STATUS_WORD_LENGTH:
+                facts.lines.setdefault(word, number)
+        facts.prefixes.update(OPEN_WORD_PREFIX.findall(line))
+    return facts
 
 
 def python_trees(texts: dict[Path, str]) -> dict[Path, ast.Module]:
@@ -4714,12 +4753,15 @@ def command_scripts(
     for path, lines in markdown:
         start = body_start(lines)
         body = lines[start:]
-        for line, command in fence_commands(body, start) + span_commands(body, start):
-            for match in SCRIPT_FILE.finditer(command):
-                text = match.group(0).strip("\"'")
+        for line, command in fence_commands(body, start) + span_commands(body, start, other_languages=True):
+            named = [
+                match.group(0).strip("\"'")
+                for match in SCRIPT_FILE.finditer(command)
                 # A suffix that runs on, as .js in "<report.json>", names no script.
-                if re.match(r"[\w.-]", command[match.end() :]):
-                    continue
+                if not re.match(r"[\w.-]", command[match.end() :])
+            ]
+            named += interpreted_scripts(command, folder, root)
+            for text in dict.fromkeys(named):
                 if text.startswith(SKILL_DIR_PREFIX):
                     script = folder / text.removeprefix(SKILL_DIR_PREFIX)
                 elif root is not None and not text.startswith(("$", "~", "/")):
@@ -4734,6 +4776,30 @@ def command_scripts(
                 elif text.startswith(SKILL_DIR_PREFIX) or "/" in text:
                     missing.append(f"SCRIPT_MISSING {posix(path)} {line} {text}")
     return list(dict.fromkeys(found)), list(dict.fromkeys(missing))
+
+
+def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[str]:
+    """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: the
+    first word after it, past its options and a runner's `run`, that names a path through the skill-directory
+    variable, or from the repository root with a folder in it, and is no folder, as an option's value may be."""
+    found: list[str] = []
+    for match in OTHER_INTERPRETER.finditer(command):
+        for word in INTERPRETER_WORD.findall(command, match.end()):
+            if word in ("|", ";", "&", "`", ")"):
+                break
+            text = word.strip("\"'")
+            if text.startswith("-") or text in INTERPRETER_SUBCOMMANDS:
+                continue
+            if text.startswith(SKILL_DIR_PREFIX):
+                path = folder / text.removeprefix(SKILL_DIR_PREFIX)
+            elif root is not None and "/" in text and not text.startswith(("$", "~", "/")):
+                path = root / text
+            else:
+                continue
+            if not path.is_dir():
+                found.append(text)
+                break
+    return found
 
 
 # The containment tests that are not decisions, each with why it does not call path_containment.
