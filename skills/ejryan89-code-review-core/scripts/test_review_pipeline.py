@@ -4351,6 +4351,20 @@ class DiffReadTests(PipelineFixture):
         )
         self.assertEqual({"lines": 17, "read": 16, "unread": [[17, 17]]}, reviewer["diff_read"])
 
+    def test_a_settled_line_inside_an_unread_range_splits_it_around_the_line(self) -> None:
+        # The owed lines are the unread ones less each settled line, so one settled inside a range leaves the lines
+        # before it and the lines after it, each a range of its own; one at either end only shortens the range.
+        cases = [
+            ([[5, 17]], {9}, [[5, 8], [10, 17]]),
+            ([[5, 17]], {5}, [[6, 17]]),
+            ([[5, 17]], {17}, [[5, 16]]),
+            ([[5, 17]], {9, 10}, [[5, 8], [11, 17]]),
+            ([[5, 17]], {4, 18}, [[5, 17]]),
+        ]
+        for unread, settled, owed in cases:
+            with self.subTest(unread=unread, settled=settled):
+                self.assertEqual(owed, review_dispatch._owed(unread, settled))
+
     def test_a_line_left_unmatched_at_another_line_count_is_still_asked_for(self) -> None:
         # Only a Read that numbered the diff as its line feeds do settles a line; one logged at another count names
         # lines that are not the diff's.
