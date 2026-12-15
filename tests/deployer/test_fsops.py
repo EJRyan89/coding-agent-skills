@@ -171,6 +171,25 @@ class FilesystemOperationTests(unittest.TestCase):
                 self.assertEqual("new\n", (self.root / "free.txt").read_text(encoding="utf-8"))
                 self.assertFalse(source.exists())
 
+    def test_a_record_holding_no_no_replace_rename_falls_back_to_the_check_and_the_rename(self) -> None:
+        # The record of a platform whose C library is loaded but names neither function, so nothing is called.
+        neither = ctypes_bindings.NoReplaceRename(renamex_np=None, renameat2=None)
+        _, source, destination = self.move_targets()[0]
+        checked = mock.Mock(wraps=platform_support.refuse_existing_destination)
+        with (
+            mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=neither),
+            mock.patch.object(platform_support, "refuse_existing_destination", checked),
+        ):
+            before = self.held(source, destination)
+            with self.assertRaises(FileExistsError) as raised:
+                fsops.move(source, destination)
+            self.assertEqual(str(destination), raised.exception.filename)
+            self.assertEqual(before, self.held(source, destination))
+            fsops.move(source, self.root / "free.txt")
+        self.assertEqual([mock.call(destination), mock.call(self.root / "free.txt")], checked.call_args_list)
+        self.assertEqual("new\n", (self.root / "free.txt").read_text(encoding="utf-8"))
+        self.assertFalse(source.exists())
+
     def test_the_fallback_s_refusal_of_an_existing_destination_names_the_destination(self) -> None:
         # Windows' rename names the source first; a destination made after the fallback's check that the rename then
         # refuses is named as the check names one, on every platform.
