@@ -2571,6 +2571,20 @@ class ClaimTests(GuardFixture):
                 self.assertEqual(RETIRED_CLAIM, self.decide("Read", agent=OTHER_AGENT, file_path=self.prompt()))
                 self.unclaim()
 
+    def test_a_claim_the_parser_refuses_is_retired_from_exactly_the_age_on(self) -> None:
+        # The age is a bound the claim reaches, not one it must pass: at exactly UNREADABLE_CLAIM_AGE seconds old it is
+        # retired, and a second younger it is kept. The clock is fixed, so the ages are exact.
+        stale = self.root / "stale.json"
+        stale.write_bytes(next(iter(UNPARSEABLE_JSON.values())))
+        os.utime(stale, (1_000_000, 1_000_000))
+        status = stale.stat()
+        for now, expected in (
+            (1_000_000 + UNREADABLE_CLAIM_AGE, guard.RETIRE),
+            (1_000_000 + UNREADABLE_CLAIM_AGE - 1, guard.KEEP),
+        ):
+            with self.subTest(now=now), mock.patch.object(time, "time", return_value=float(now)):
+                self.assertEqual(expected, guard._stale_claim(status, io.BytesIO(stale.read_bytes())))
+
     def test_a_claim_whose_write_fails_after_the_create_or_part_way_leaves_none_and_a_retry_claims(self) -> None:
         # The disk fills once the claim's file is created, or part way through its write: whichever file the guard
         # writes the claim through, the failed call leaves no claim, so the retry is a first read that claims anew.
@@ -3087,6 +3101,16 @@ class PruneTests(GuardFixture):
         with hidden_for_a_moment(self.run_directory / "run.json", None):
             self.claim(run=self.other_run)
         self.assertTrue((self.claims / guard.RETIRED_FOLDER / f"{OTHER_AGENT}.json").is_file())
+        self.assertEqual(0, guard.stop(json.dumps({"agent_id": OTHER_AGENT}), None))
+        lines = guard.read_log(self.run_directory, "sql-review", 0).read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.dumps(guard.ENDED_ENTRY)], lines[-1:])
+
+    def test_a_live_claim_marks_its_attempt_ended_though_its_run_json_is_gone(self) -> None:
+        # Only a retired claim's run is judged before its end is marked, since a run a prune found gone may have been
+        # made again by another account. A claim at its own name is the stopping reviewer's own, so its end is marked
+        # even when the run's run.json is gone by then.
+        self.claim(agent=OTHER_AGENT, role="sql-review")
+        (self.run_directory / "run.json").unlink()
         self.assertEqual(0, guard.stop(json.dumps({"agent_id": OTHER_AGENT}), None))
         lines = guard.read_log(self.run_directory, "sql-review", 0).read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.dumps(guard.ENDED_ENTRY)], lines[-1:])

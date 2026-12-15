@@ -1810,7 +1810,20 @@ class UnquotablePathTests(unittest.TestCase):
         self.assertEqual("holds a backtick and a dollar sign", review_guard.quoted_value_refusal("/t/$`"))
         self.assertEqual("ends in a backslash", review_guard.quoted_value_refusal("/t/a\\"))
         self.assertEqual("is empty", review_guard.quoted_value_refusal(""))
-        for kept in ("C:\\t\\a", "/t/a b", "/t/it's", "/t/(a)", "/t/100%", "/t/a&b", "/t/#1", "/t/a!b", "/t/caf\u00e9"):
+        # Letters of either case are kept too: a set built wrong could put one in the character class.
+        for kept in (
+            "C:\\t\\a",
+            "/t/a b",
+            "/t/it's",
+            "/t/(a)",
+            "/t/100%",
+            "/t/a&b",
+            "/t/#1",
+            "/t/a!b",
+            "/t/caf\u00e9",
+            "/t/X",
+            "/T/AZ",
+        ):
             with self.subTest(kept=kept):
                 self.assertIsNone(review_guard.quoted_value_refusal(kept))
 
@@ -1819,13 +1832,29 @@ class UnquotablePathTests(unittest.TestCase):
         with mock.patch.object(Path, "home", return_value=home):
             refusal = review_guard.unquotable_command_path("script", home / ".claude" / "skills" / "s.py")
             elsewhere = review_guard.unquotable_command_path("run", Path(tempfile.gettempdir()) / "a$b" / "r")
-        self.assertIn(
-            f"; your home folder {str(home)!r} holds a dollar sign itself, so choose a folder outside it", refusal or ""
+        # The home's remark follows the remedy, which it adds to and never replaces.
+        self.assertTrue(
+            (refusal or "").endswith(
+                "the commands its prompt gives; install the skills in a folder whose path holds none; your home folder "
+                f"{str(home)!r} holds a dollar sign itself, so choose a folder outside it"
+            ),
+            refusal,
         )
         self.assertNotIn("your home folder", elsewhere or "", "a path outside the home folder names no home")
-        with mock.patch.object(Path, "home", side_effect=RuntimeError("Could not determine home directory.")):
-            refusal = review_guard.unquotable_command_path("script", home / "s.py")
-        self.assertTrue((refusal or "").endswith("; install the skills in a folder whose path holds none"))
+        # A home folder that cannot be found, or that cannot be compared with the path, leaves the remedy alone.
+        for failure, lookup in (
+            (
+                "no home",
+                mock.patch.object(Path, "home", side_effect=RuntimeError("Could not determine home directory.")),
+            ),
+            (
+                "no comparison",
+                mock.patch.object(review_guard, "within", side_effect=OSError(errno.ELOOP, "a link loops")),
+            ),
+        ):
+            with self.subTest(failure=failure), mock.patch.object(Path, "home", return_value=home), lookup:
+                refusal = review_guard.unquotable_command_path("script", home / "s.py")
+            self.assertTrue((refusal or "").endswith("; install the skills in a folder whose path holds none"), refusal)
 
     def test_the_refusal_refuses_exactly_what_the_guard_denies_in_a_command_s_quotes(self) -> None:
         # The guard's SHELL_BREAKS and trailing-backslash rule are the one definition; a path the prompt could give

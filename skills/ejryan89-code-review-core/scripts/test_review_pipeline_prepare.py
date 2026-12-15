@@ -35,6 +35,7 @@ import review_pipeline as rp
 import review_run
 import review_runtime
 import review_snapshot
+import review_source
 import review_specialists
 from git_client import GitResult, subprocess_runner
 from github_client import CommandResult
@@ -1507,6 +1508,16 @@ class InitialReviewTests(PrepareFixture):
         self.assertEqual(review_run.PipelineError, error, message)
         self.assertIn("the review run path '<root>/svc$y/run' holds a dollar sign", message)
         self.assertFalse(given.parent.exists(), "nothing is made for a refused run")
+
+    def test_the_early_refusal_judges_the_source_script_as_the_prompts_spell_it(self) -> None:
+        # The prompts give review_source.py as `command_script` spells it, as the session started prepare, which need
+        # not be the resolved path `source_commands` takes by default: skills reached through a link the quotes keep,
+        # in a folder whose own path they do not, prepare. The default is set to such a path to stand for that install.
+        defaults = review_source.source_commands.__kwdefaults__
+        assert defaults is not None
+        with mock.patch.dict(defaults, {"script": self.root / "svc$x" / "review_source.py"}):
+            result, _ = self.prepare()
+        self.assertEqual("ready", result["status"])
 
     def test_a_given_run_directory_is_made_with_every_missing_folder_above_it(self) -> None:
         self.run_dir = self.root / "new" / "deeper" / "run"
