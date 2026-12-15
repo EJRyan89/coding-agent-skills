@@ -3486,6 +3486,11 @@ class AttemptMarkTests(GuardFixture):
 
     STOPS: ClassVar[dict[str, bool]] = {"stops": True}
     ENDED: ClassVar[dict[str, bool]] = {"ended": True}
+    # The denial of a tracked claim whose read log cannot be made, up to the reason it names.
+    UNLOGGED = (
+        "Code-review reviewer boundary: this reviewer's claim could not be made, since its attempt's read log could "
+        "not be made: "
+    )
 
     def tracked_claim(self, role: str = "csharp-review", agent: str = AGENT, run: Path | None = None) -> None:
         """The reviewer's first Read of its prompt, judged by the PreToolUse command that passes `stops`."""
@@ -3693,14 +3698,24 @@ class AttemptMarkTests(GuardFixture):
             with self.subTest(case=case):
                 with self.no_hard_links_for_the_log(), patched:
                     reason = guard.decide(self.claim_event(), stops=True)
-                self.assert_denied(reason, "its attempt's read log could not be made")
-                self.assert_denied(reason, refusal)
+                self.assertEqual(f"{self.UNLOGGED}{OSError(errno.ENOSPC, refusal, str(log))}.", reason)
                 self.assert_no_claim("the claim is not made")
                 self.assertFalse(log.exists())
                 self.assertFalse(self.marker().exists(), "nor is a marker left")
         with self.no_hard_links_for_the_log():
             self.tracked_claim(agent=OTHER_AGENT)
         self.assertEqual([self.STOPS], self.entries())
+
+    def test_a_tracked_claim_with_a_folder_where_its_log_goes_is_denied_naming_it(self) -> None:
+        # A folder in the log's place is neither a claim held nor a log the claim can make, so the claim is denied
+        # naming it, and the folder is left as it is.
+        log = self.log()
+        log.mkdir(parents=True)
+        reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual(f"{self.UNLOGGED}something other than a file is at {log}.", reason)
+        self.assert_no_claim("the claim is not made")
+        self.assertTrue(log.is_dir())
+        self.assertFalse(self.marker().exists())
 
     def test_an_unfinished_copy_of_the_fallback_s_log_keeps_its_marker_only_with_the_log(self) -> None:
         # Made, the log is in place and stays with its marker until a failed claim removes both; not made, there is no

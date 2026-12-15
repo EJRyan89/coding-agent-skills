@@ -2523,6 +2523,44 @@ class PendingAttemptTests(PipelineFixture):
         self.assertEqual(1, code)
         self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
 
+    def without(self, ready: Mapping[str, Any], *fields: str) -> None:
+        """Take `fields` out of the run's run.json, as the previous release, at this schema, prepared it."""
+        state = self.state(ready)
+        for field in fields:
+            del state[field]
+        (Path(ready["run"]) / review_run.RUN_FILE).write_text(json.dumps(state), encoding="utf-8")
+
+    def test_a_run_prepared_without_hand_out_stamps_is_timed_from_its_dispatch_and_stamps_its_retry(self) -> None:
+        # The previous release prepared runs of this schema with no `offered` stamp, so a run it started is timed from
+        # each role's `dispatched_at`, and the retry check then hands out is stamped as its own.
+        ready = self.prepare_now()
+        prompt = ready["roles"][0]["prompt_file"]
+        dispatched = self.state(ready)["dispatched_at"]["generic-review"]
+        self.without(ready, "offered")
+        self.clock.now = dispatched + review_dispatch.REVIEWER_LIMIT_SECONDS - 1
+        code, out = self.check(ready)
+        self.assertEqual(f"RETRY {SELECTOR} generic-review {prompt} {NOT_STARTED}", out.splitlines()[0])
+        self.assertEqual((1, 0), (code, self.attempts(ready)), "not yet overdue, so not spent")
+        self.clock.now += 1
+        code, out = self.check(ready)
+        retry = self.current(ready)
+        self.assertEqual(
+            f"RETRY {SELECTOR} generic-review {retry['prompt_file']} generic-review: result file is missing",
+            out.splitlines()[0],
+        )
+        self.assertEqual((1, 1), (code, self.attempts(ready)), "overdue from its dispatch, so spent")
+        self.assertEqual({"generic-review": {"attempt": 1, "at": self.clock.now}}, self.state(ready)["offered"])
+
+    def test_a_run_with_no_hand_out_recorded_is_never_overdue_and_counts_no_time(self) -> None:
+        ready = self.prepare_now()
+        prompt = ready["roles"][0]["prompt_file"]
+        self.without(ready, "offered", "dispatched_at")
+        self.clock.now += review_dispatch.REVIEWER_LIMIT_SECONDS * 2
+        code, out = self.check(ready)
+        self.assertEqual(f"RETRY {SELECTOR} generic-review {prompt} {NOT_STARTED}", out.splitlines()[0])
+        self.assertEqual((1, 0), (code, self.attempts(ready)))
+        self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 0s\n", ""), self.wait(ready))
+
 
 class PreparedFileTests(PipelineFixture):
     """A subagent reads its prompt and the inputs it names where no seal holds them, so prepare records the hash of
@@ -5898,6 +5936,30 @@ class InlineReviewTests(PipelineFixture):
         self.assertEqual((1, f"FAILED {run} {reason}\n", ""), self.run_main("finalize", "--run", str(run)))
         self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
         self.assertTrue(Path(earlier["result_file"]).is_file(), "check sets nothing aside")
+
+    def test_check_before_next_role_handed_out_any_role_hands_each_out_again_unspent(self) -> None:
+        # No role is `taken` yet, so none has started: each is handed out again, and none of its attempts is spent.
+        run = self.prepare_inline()
+        self.assertNotIn("taken", review_run.load_run(run))
+        code, out, err = self.run_main("check", "--run", str(run))
+        self.assertEqual((1, ""), (code, err), out)
+        expected = [
+            f"RETRY {SELECTOR} {identity} {self.role(run, identity)['prompt_file']} {NOT_STARTED}"
+            for identity in ("python-reviewer", "generic-review")
+        ]
+        self.assertEqual(expected, out.splitlines())
+        self.assertEqual({"python-reviewer": 0, "generic-review": 0}, review_run.load_run(run)["attempts"])
+
+    def test_a_role_not_yet_handed_out_after_a_valid_one_is_handed_out_again_unspent(self) -> None:
+        # check judges every role with an error, not only those before the first it has nothing against.
+        run = self.prepare_inline()
+        self.next_role(run)
+        self.write_role_result(self.role(run, "python-reviewer"), findings=[self.finding()])
+        code, out, err = self.run_main("check", "--run", str(run))
+        self.assertEqual((1, ""), (code, err), out)
+        generic = self.role(run, "generic-review")
+        self.assertEqual([f"RETRY {SELECTOR} generic-review {generic['prompt_file']} {NOT_STARTED}"], out.splitlines())
+        self.assertEqual({"python-reviewer": 0, "generic-review": 0}, review_run.load_run(run)["attempts"])
 
     def test_check_before_next_role_sealed_a_result_sets_aside_the_unsealed_roles(self) -> None:
         run = self.prepare_inline()
