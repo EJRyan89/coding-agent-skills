@@ -13,7 +13,7 @@ import apple_double
 import file_presence
 
 from . import platform_support
-from .errors import DeployError
+from .errors import DeployError, SourceRefusal
 
 HASH_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 # The step each refusal of a tree the deployer cannot hash ends with: a folder it cannot list, a file whose name it
@@ -65,15 +65,25 @@ def special_kind(metadata: os.stat_result) -> str | None:
     return next((kind for test, kind in SPECIAL_KINDS if test(mode)), "special file")
 
 
-def refuse_special(path: Path) -> None:
+def _refusal(problem: str, step: str, *, of_source: bool) -> DeployError:
+    """The refusal of what a tree holds: with `of_source`, the tree is a skill folder of the source, so it is a
+    SourceRefusal, which --at ends with a step naming the commit it exported; otherwise the tree is the home's."""
+    if of_source:
+        return SourceRefusal(problem, step)
+    return DeployError(problem, step)
+
+
+def refuse_special(path: Path, *, of_source: bool = False) -> None:
     """Refuse `path` when it is a special file by its own metadata, naming it and its kind, before anything opens it:
     opening a FIFO blocks until another process opens its other end, and a device or socket holds no content a
-    deployment could hold. A path whose metadata cannot be read raises its OSError."""
+    deployment could hold. A path whose metadata cannot be read raises its OSError. `of_source` as `_refusal` reads
+    it."""
     kind = special_kind(os.lstat(path))
     if kind is not None:
-        raise DeployError(
+        raise _refusal(
             f"ERROR: Refusing to hash content containing a {kind}: {platform_support.normalize(path)}",
             SPECIAL_REMEDY,
+            of_source=of_source,
         )
 
 
@@ -87,19 +97,21 @@ def _refuse_unlisted(error: OSError) -> None:
     )
 
 
-def _hashable_name(root: Path, path: Path) -> str:
+def _hashable_name(root: Path, path: Path, *, of_source: bool = False) -> str:
     """The POSIX relative name tree_hash hashes as UTF-8. A name UTF-8 cannot encode, such as a lone surrogate on
     Windows or a byte that is not UTF-8 on Linux, which Python reads as a surrogate escape, is refused naming the item
-    and the path, never left to raise a UnicodeEncodeError that names neither."""
+    and the path, never left to raise a UnicodeEncodeError that names neither. `of_source` as `_refusal` reads it: a
+    commit can hold such a name, which Linux checks out as its bytes."""
     relative = path.relative_to(root).as_posix()
     try:
         relative.encode("utf-8")
     except UnicodeEncodeError as error:
         # The path with the character UTF-8 cannot encode written as its escape, so every stream prints it alike.
         shown = platform_support.normalize(path).encode("utf-8", "backslashreplace").decode("utf-8")
-        raise DeployError(
+        raise _refusal(
             f"ERROR: Cannot hash {root.name}: the name of {shown} is not valid UTF-8",
             UNENCODABLE_REMEDY,
+            of_source=of_source,
         ) from error
     return relative
 
@@ -132,11 +144,12 @@ def find_link(path: Path) -> Path | None:
     return None
 
 
-def read_tree(root: Path) -> dict[str, bytes]:
+def read_tree(root: Path, *, of_source: bool = False) -> dict[str, bytes]:
     """Read every file beneath root; a symlink or junction anywhere, a folder that cannot be listed, a FIFO, socket,
     device, or other special file (`refuse_special`), or a file whose name is not valid UTF-8 is an error, never
     skipped. This is the one reader of names from disk that tree_hash hashes; the deployer writes every other tree it
-    hashes, under names it chose.
+    hashes, under names it chose. With `of_source`, the tree is a skill folder of the source, and each refusal of what
+    it holds is a SourceRefusal (`_refusal`); a folder that cannot be listed is the machine's, and stays plain.
 
     Python bytecode caches are ignored: running a deployed script creates them, and they
     must not make an untouched skill look locally modified.
@@ -150,7 +163,7 @@ def read_tree(root: Path) -> dict[str, bytes]:
     two steps, so a file replaced by a FIFO between them is opened: a stated limit, since a non-blocking open is a flag
     only POSIX defines, and only a local process can plant one, git committing none.
     """
-    return _read(root)[0]
+    return _read(root, of_source=of_source)[0]
 
 
 def left_out(path: Path) -> tuple[str, ...]:
@@ -168,13 +181,14 @@ def left_out(path: Path) -> tuple[str, ...]:
     return ()
 
 
-def _read(root: Path) -> tuple[dict[str, bytes], list[str]]:
+def _read(root: Path, *, of_source: bool = False) -> tuple[dict[str, bytes], list[str]]:
     """read_tree's walk: the files it hashes, and the names of what it leaves out, as left_out gives them."""
     link = find_link(root)
     if link is not None:
-        raise DeployError(
+        raise _refusal(
             f"ERROR: Refusing to hash content containing a symlink or junction: {platform_support.normalize(link)}",
             LINKED_REMEDY,
+            of_source=of_source,
         )
     files: dict[str, bytes] = {}
     skipped: list[str] = []
@@ -185,11 +199,11 @@ def _read(root: Path) -> tuple[dict[str, bytes], list[str]]:
         subdirectories[:] = [name for name in subdirectories if name != "__pycache__"]
         for name in names:
             path = base / name
-            refuse_special(path)
+            refuse_special(path, of_source=of_source)
             if name.endswith(".pyc") or apple_double.is_sidecar(path, listing):
                 skipped.append(_shown_name(root, path))
                 continue
-            files[_hashable_name(root, path)] = path.read_bytes()
+            files[_hashable_name(root, path, of_source=of_source)] = path.read_bytes()
     return files, skipped
 
 

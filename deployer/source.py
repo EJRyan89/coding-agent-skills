@@ -673,6 +673,12 @@ SHARED_SHAPE = (
     "Make shared_assets in source.json map each asset's file name to its role, owner or dependency; see "
     '"Shared assets" in docs/adding-a-skill.md.'
 )
+# What a refusal of a file in a source folder's place asks of its author.
+SKILLS_FOLDER = 'Replace it with a folder holding each skill as skills/<name>/; see "Files" in docs/adding-a-skill.md.'
+METADATA_FOLDER = (
+    "Replace it with a folder holding each skill's metadata as deploy-meta/<name>.json; see \"Metadata\" in "
+    "docs/adding-a-skill.md."
+)
 # What a failure to read the source asks of the user.
 COMPLETE_CHECKOUT = "Check that this checkout is complete and that you can read it, then retry."
 
@@ -686,6 +692,19 @@ def discover(paths: Paths, source_id: str) -> Source:
         raise os_error(exc, "read the skill source", COMPLETE_CHECKOUT) from exc
 
 
+def _is_source_folder(folder: Path, step: str) -> bool:
+    """Whether the source folder at `folder` is there, as file_presence.is_directory reads it, with anything else in
+    its place, a regular file or a special file, refused as what the tree holds: a SourceRefusal naming the folder and
+    ending with `step`, the folder's own, so --at ends it with the step naming the commit. A stat that fails otherwise
+    raises its OSError, which discover reads as a source it could not read."""
+    try:
+        return file_presence.is_directory(folder)
+    except file_presence.NotADirectory:
+        raise SourceRefusal(
+            f"ERROR: {folder.name} is not a directory: {platform_support.normalize(folder)}", step
+        ) from None
+
+
 def _metadata_files(meta_dir: Path) -> list[Path]:
     """deploy-meta's *.json files, sorted, or none when there is no deploy-meta. It is listed with
     `file_presence.listed`, whose listing error raises, where Path.glob answers a folder it cannot list with no
@@ -695,9 +714,9 @@ def _metadata_files(meta_dir: Path) -> list[Path]:
     the other pass over. An entry that is not a regular file is passed over, and one whose stat fails raises its
     OSError. A link at deploy-meta, judged before its presence, which follows one, or anywhere in it, judged once its
     own listing has refused a folder it cannot list, is refused before any entry is read, so is_metadata_file never
-    follows one here."""
+    follows one here, and a file in deploy-meta's place is refused as what the tree holds (`_is_source_folder`)."""
     _refuse_link(meta_dir)
-    if not file_presence.is_directory(meta_dir):
+    if not _is_source_folder(meta_dir, METADATA_FOLDER):
         return []
     suffix = f"*{any_case(METADATA_SUFFIX)}"
     found = [entry for entry in file_presence.listed(meta_dir) if fnmatch.fnmatchcase(entry.name, suffix)]
@@ -715,6 +734,10 @@ def _metadata_files(meta_dir: Path) -> list[Path]:
 def _discover(paths: Paths, source_id: str) -> Source:
     for folder in (paths.skills_src, paths.meta_dir, paths.agents_src):
         refuse_other_spellings(paths.tree, folder.name, "The source folder")
+    # A file in skills/'s place is refused as what the tree holds; a missing skills/ is left to the listing that
+    # follows, which refuses it as an incomplete checkout.
+    _refuse_link(paths.skills_src)
+    _is_source_folder(paths.skills_src, SKILLS_FOLDER)
     _reject_links(paths.skills_src)
     metadata = _metadata_files(paths.meta_dir)
     directories = _discover_directories(paths, {meta_file.stem for meta_file in metadata})

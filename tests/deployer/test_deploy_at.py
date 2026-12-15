@@ -30,11 +30,12 @@ from harness import (
     DeployerTestCase,
     Result,
     git,
+    make_directory_link,
     recorded_temporary_directories,
 )
 from test_private_folder import recording_temporary_folders
 
-from deployer import fsops, platform_support, render, source_ref, tools
+from deployer import fsops, hashing, platform_support, render, source_ref, tools
 from deployer.errors import DeployError, SourceRefusal
 from deployer.source import SOURCE_JSON_REMEDY
 
@@ -54,7 +55,13 @@ def commit_step(commit: str) -> str:
 ATTRIBUTE_INDEX_PREFIX = "deploy-at-attributes-"
 # The deployer's modules whose refusals the --at export path reaches through source.discover, plan's shared-asset and
 # ownership checks, and rendering, where every refusal of the tree's content must be a SourceRefusal.
-REACHED_MODULES = ("deployer/source.py", "deployer/plan.py", "deployer/render.py", "deployer/names.py")
+REACHED_MODULES = (
+    "deployer/source.py",
+    "deployer/plan.py",
+    "deployer/render.py",
+    "deployer/names.py",
+    "deployer/hashing.py",
+)
 # Each raise site among them that stays a plain DeployError, by its module, its innermost function, and its last line
 # as written, with why it is not of the tree's content, so --at keeps its step.
 # Stated limits, none of which these modules write: the guard reads DeployError and state_files.is_present by those
@@ -75,6 +82,8 @@ NOT_CONTENT = {
     ): "where the checkout lies, not what the tree holds",
     ("deployer/source.py", "_reject_links", "COMPLETE_CHECKOUT"): "a folder that cannot be listed, the machine's fault",
     ("deployer/source.py", "discover", "DEBUG_HINT"): "a value json_writer would not write, which no source.json holds",
+    ("deployer/hashing.py", "_refusal", "step"): "a tree of the home's, read without of_source",
+    ("deployer/hashing.py", "_refuse_unlisted", "UNLISTED_REMEDY"): "a folder that cannot be listed, the machine's fault",
     ("deployer/plan.py", "_check_dependency", "first"): "a dependency the home lacks or no source owns",
     ("deployer/plan.py", "_check_dependency", "is_present: first"): "a dependency in the home that is no file",
     ("deployer/plan.py", "_check_dependency", "redeploy"): "an owner's record in the manifest",
@@ -191,6 +200,30 @@ class SourceRefusalTests(unittest.TestCase):
             (plain, content),
         )
         self.assertLessEqual(plain, set(NOT_CONTENT))
+
+    def test_a_source_tree_s_hashing_refusals_are_source_refusals_and_a_home_tree_s_are_plain(self) -> None:
+        # rendering reads the source's skill folders with of_source; plan and the journal read the home's without it.
+        with tempfile.TemporaryDirectory() as temporary:
+            tree = Path(temporary) / "alpha"
+            tree.mkdir()
+            target = Path(temporary) / "elsewhere"
+            target.mkdir()
+            make_directory_link(tree / "linked", target)
+            with self.assertRaises(SourceRefusal) as source_read:
+                hashing.read_tree(tree, of_source=True)
+            self.assertEqual(hashing.LINKED_REMEDY, source_read.exception.lines[-1])
+            with self.assertRaises(DeployError) as home_read:
+                hashing.read_tree(tree)
+            self.assertNotIsInstance(home_read.exception, SourceRefusal)
+            self.assertEqual(source_read.exception.lines, home_read.exception.lines)
+            # A name UTF-8 cannot encode, which a commit can hold and Linux checks out as its bytes.
+            unencodable = tree / "notes-\udcff.md"
+            with self.assertRaises(SourceRefusal) as source_name:
+                hashing._hashable_name(tree, unencodable, of_source=True)
+            self.assertEqual(hashing.UNENCODABLE_REMEDY, source_name.exception.lines[-1])
+            with self.assertRaises(DeployError) as home_name:
+                hashing._hashable_name(tree, unencodable)
+            self.assertNotIsInstance(home_name.exception, SourceRefusal)
 
     def test_only_a_pinned_run_gives_a_refusal_of_the_tree_the_step_naming_its_commit(self) -> None:
         refusal = SourceRefusal("ERROR: What is wrong", "  a finding", "Fix the file in the checkout.")
@@ -1152,6 +1185,32 @@ class DeployAtTests(DeployerTestCase):
             "ERROR: Agent 'helper' frontmatter name 'other' does not match its file name",
             "Set name to 'helper' in agents/helper.md's frontmatter",
         )
+
+    def a_folder_replaced_by_a_file(self, folder: str, checkout_step: str) -> None:
+        """Hold that a commit with a file in a source folder's place is refused as what it holds, as a file in agents/'s
+        place is: no incomplete or unreadable checkout, so the checkout's step names the folder, and --at's the
+        commit."""
+
+        def replaced() -> None:
+            git(self.source, "rm", "-q", "-r", folder)
+            self.write(self.source / folder, "a file in the folder's place\n")
+
+        self.refused_at_its_commit(replaced, f"ERROR: {folder} is not a directory: ", checkout_step)
+
+    def test_a_ref_whose_skills_is_a_file_is_refused_with_a_step_naming_its_commit(self) -> None:
+        self.a_folder_replaced_by_a_file("skills", "Replace it with a folder holding each skill as skills/<name>/")
+
+    def test_a_ref_whose_deploy_meta_is_a_file_is_refused_with_a_step_naming_its_commit(self) -> None:
+        self.a_folder_replaced_by_a_file(
+            "deploy-meta", "Replace it with a folder holding each skill's metadata as deploy-meta/<name>.json"
+        )
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux keeps a file name that is not UTF-8 as its bytes")
+    def test_a_ref_whose_skill_holds_a_name_that_is_not_utf8_is_refused_with_a_step_naming_its_commit(self) -> None:
+        def misnamed() -> None:
+            self.write(self.source / "skills" / "alpha" / os.fsdecode(b"notes-\xff.md"), "Notes\n")
+
+        self.refused_at_its_commit(misnamed, "is not valid UTF-8", hashing.UNENCODABLE_REMEDY)
 
     def test_a_ref_whose_shared_assets_the_deployer_refuses_is_refused_with_a_step_naming_its_commit(self) -> None:
         self.refused_at_its_commit(
