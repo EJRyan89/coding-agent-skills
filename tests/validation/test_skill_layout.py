@@ -1422,6 +1422,26 @@ def test_plugin_policy_holds_an_agents_stop_hook_to_its_subagent_stop_matching_t
     assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == problems
 
 
+def test_plugin_policy_refuses_a_handler_its_agent_declares_with_its_fields_in_another_order(tmp_path: Path) -> None:
+    # The stated limit of `_declared_handlers`: a handler's fields are read in the order the agents write them, type,
+    # command, timeout, onFailure. The agent's Stop handler written with its timeout before its command is read as no
+    # handler, so the plugin's SubagentStop handler built from it is refused, though each of its fields is declared.
+    command_first = HELPER_STOP.index("          command: >-\n")
+    timeout = "          timeout: 30\n"
+    reordered = HELPER_STOP[:command_first] + timeout + HELPER_STOP[command_first:].replace(timeout, "")
+    assert reordered != HELPER_STOP
+    agent = f"---\nname: helper\ntools: Read\n{HELPER_HOOKS}{reordered}---\n\nHelp.\n"
+    write_plugin_sources(tmp_path, {**PLUGIN_SOURCES, "agents/helper.md": agent})
+    files = plugin_files()
+    stop = {"type": "command", "command": HELPER_COMMAND, "timeout": 30}
+    hooks = {**PLUGIN_HOOK_FILE["hooks"], "SubagentStop": [{"matcher": "^suite:helper$", "hooks": [stop]}]}
+    files["hooks/hooks.json"] = json.dumps({"hooks": hooks}).encode()
+    assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == [
+        'plugin suite: hooks/hooks.json holds a SubagentStop handler for "^suite:helper$" whose fields no agent '
+        "declares together"
+    ]
+
+
 def other_hooks(**changes: object) -> bytes:
     handler = {**HELPER_HANDLER, **changes}
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Read|Bash", "hooks": [handler]}]}}).encode()
