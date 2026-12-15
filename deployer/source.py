@@ -673,9 +673,12 @@ SHARED_SHAPE = (
     "Make shared_assets in source.json map each asset's file name to its role, owner or dependency; see "
     '"Shared assets" in docs/adding-a-skill.md.'
 )
-# What a refusal of a file in a source folder's place asks of its author.
-SKILLS_FOLDER = 'Replace it with a folder holding each skill as skills/<name>/; see "Files" in docs/adding-a-skill.md.'
-METADATA_FOLDER = (
+# What a refusal of a file in a source folder's place, or of a missing skills folder, asks of its author.
+SKILLS_FOLDER_STEP = (
+    'Replace it with a folder holding each skill as skills/<name>/; see "Files" in docs/adding-a-skill.md.'
+)
+MISSING_SKILLS_STEP = 'Add a skills folder holding each skill as skills/<name>/; see "Files" in docs/adding-a-skill.md.'
+METADATA_FOLDER_STEP = (
     'Replace it with a folder holding each skill\'s metadata as deploy-meta/<name>.json; see "Metadata" in '
     "docs/adding-a-skill.md."
 )
@@ -716,7 +719,7 @@ def _metadata_files(meta_dir: Path) -> list[Path]:
     own listing has refused a folder it cannot list, is refused before any entry is read, so is_metadata_file never
     follows one here, and a file in deploy-meta's place is refused as what the tree holds (`_is_source_folder`)."""
     _refuse_link(meta_dir)
-    if not _is_source_folder(meta_dir, METADATA_FOLDER):
+    if not _is_source_folder(meta_dir, METADATA_FOLDER_STEP):
         return []
     suffix = f"*{any_case(METADATA_SUFFIX)}"
     found = [entry for entry in file_presence.listed(meta_dir) if fnmatch.fnmatchcase(entry.name, suffix)]
@@ -734,10 +737,12 @@ def _metadata_files(meta_dir: Path) -> list[Path]:
 def _discover(paths: Paths, source_id: str) -> Source:
     for folder in (paths.skills_src, paths.meta_dir, paths.agents_src):
         refuse_other_spellings(paths.tree, folder.name, "The source folder")
-    # A file in skills/'s place is refused as what the tree holds; a missing skills/ is left to the listing that
-    # follows, which refuses it as an incomplete checkout.
+    # A link in skills/'s place is refused first, since _is_source_folder follows one. A file there, or no skills/ at
+    # all, is refused as what the tree holds: git tracks no empty folder, so a commit whose skills/ holds only empty
+    # folders exports with none, and no step about the checkout reaches it under --at.
     _refuse_link(paths.skills_src)
-    _is_source_folder(paths.skills_src, SKILLS_FOLDER)
+    if not _is_source_folder(paths.skills_src, SKILLS_FOLDER_STEP):
+        raise SourceRefusal(f"ERROR: No skills folder at {platform_support.normalize(paths.tree)}", MISSING_SKILLS_STEP)
     _reject_links(paths.skills_src)
     metadata = _metadata_files(paths.meta_dir)
     directories = _discover_directories(paths, {meta_file.stem for meta_file in metadata})
