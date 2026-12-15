@@ -541,7 +541,7 @@ INTERPRETER = re.compile(
 INTERPRETER_WORD = re.compile(r"[|;&`)]|\"[^\"]*\"?|'[^']*'?|[^\s\"'|;&`)]+")
 # The interpreters of the languages the inventory does not read, named as a command word, quoted or not, with or
 # without a folder, before the script they run, whatever its suffix: Node and its runners, Deno, Bun, Ruby, Perl, PHP,
-# R, and Lua. command_scripts reads the first path among the words after it.
+# R, and Lua. interpreted_scripts reads its first word past its options as the script, and the rest as its arguments.
 OTHER_INTERPRETER = re.compile(
     r"(?<![\w.{}$/\\-])[\"']?(?:[\w.:~/\\-]*[/\\])?"
     r"(node|nodejs|deno|bun|tsx|ts-node|ruby|perl|php|rscript|lua)(?:\.exe)?[\"']?(?=\s|$|[`|;&)])",
@@ -4779,11 +4779,12 @@ def command_scripts(
 
 
 def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[str]:
-    """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: the
-    first word after it, past its options and a runner's `run`, that names a path through the skill-directory
-    variable, or from the repository root with a folder in it, and is no folder, as an option's value may be, which
-    script_is_present tells; a script named in the skill folder that a link leads out of is named unread, for
-    command_scripts to pass over."""
+    """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: its
+    first word past its options, a runner's `run`, and a folder an option's value names, which script_is_present
+    tells, and the words after it are the script's arguments, never a script. That word is named only when it is a
+    path through the skill-directory variable, or from the repository root with a folder in it; any other, as a bare
+    `check.js`, a variable, or `-e`'s code, names none. A script named in the skill folder that a link leads out of
+    is named unread, for command_scripts to pass over."""
     found: list[str] = []
     for match in OTHER_INTERPRETER.finditer(command):
         for word in INTERPRETER_WORD.findall(command, match.end()):
@@ -4797,7 +4798,7 @@ def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[s
             elif root is not None and "/" in text and not text.startswith(("$", "~", "/")):
                 path = root / text
             else:
-                continue
+                break
             if not passed_over(folder, path):
                 try:
                     script_is_present(path)

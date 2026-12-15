@@ -2465,6 +2465,65 @@ class StatusLineTests(TemporaryTestCase):
             "SCRIPT_MISSING " + (folder / "SKILL.md").as_posix() + " 4 ${CLAUDE_SKILL_DIR}/scripts/gone.rb", lines
         )
 
+    def test_an_interpreter_runs_its_first_word_past_its_options_and_no_later_path(self) -> None:
+        # The words after an interpreter's script are its arguments, but the scan named the first path among them
+        # instead: a data file was read as an unread script, or a missing one was a missing script.
+        data = "STALE\nexit 4\n"
+        for command, named in (
+            ("node check.js ${CLAUDE_SKILL_DIR}/data/input.json", []),
+            ("ruby run.rb ${CLAUDE_SKILL_DIR}/fixtures/a.txt", []),
+            ("ruby -e 'puts 1' ${CLAUDE_SKILL_DIR}/fixtures/a.txt", []),
+            ("node ${CLAUDE_SKILL_DIR}/scripts/check.js ${CLAUDE_SKILL_DIR}/data/input.json", ["check.js"]),
+            ("ruby ${CLAUDE_SKILL_DIR}/scripts/run.rb ${CLAUDE_SKILL_DIR}/fixtures/a.txt", ["run.rb"]),
+        ):
+            with self.subTest(command):
+                folder = self.skill("Run `" + command + "`.\n", "import sys\n\nsys.exit(0)\n")
+                write(folder / "fixtures" / "a.txt", data)
+                for name in named:
+                    write(folder / "scripts" / name, 'puts "FRESH"\n')
+                self.assertEqual(
+                    ["${CLAUDE_SKILL_DIR}/scripts/" + name for name in named],
+                    skill_inventory.interpreted_scripts(command, folder, folder.parent.parent),
+                )
+                code, lines, error = run("scan", str(folder))
+                self.assertEqual((0, ""), (code, error))
+                self.assertEqual(
+                    [],
+                    [line for line in lines if "input.json" in line or "a.txt" in line or "STALE" in line],
+                )
+
+    def test_an_interpreter_names_a_script_from_the_repository_root_and_none_without_a_folder(self) -> None:
+        folder = self.skill("Run `ruby scripts/check.rb`. It prints `FRESH`.\n", "import sys\n\nsys.exit(0)\n")
+        root = folder.parent.parent
+        script = write(root / "scripts" / "check.rb", 'puts "FRESH"\nputs "STALE"\nexit 4\n')
+        self.assertEqual(
+            ["scripts/check.rb"], skill_inventory.interpreted_scripts("ruby scripts/check.rb", folder, root)
+        )
+        self.assertEqual(
+            [f"UNEXPLAINED {script.as_posix()} 2 STALE"],
+            [line for line in self.status(folder) if line.startswith("UNEXPLAINED ")],
+        )
+        self.assertEqual([], skill_inventory.interpreted_scripts("ruby scripts/check.rb", folder, None))
+        self.assertEqual([], skill_inventory.interpreted_scripts("ruby check.rb", folder, root))
+        self.assertEqual([], skill_inventory.interpreted_scripts("ruby $SCRIPT", folder, root))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_script_an_interpreter_runs_through_a_link_out_of_the_skill_folder_is_passed_over(self) -> None:
+        folder = self.skill(
+            "Run `ruby ${CLAUDE_SKILL_DIR}/scripts/check.rb`. It prints `FRESH`.\n", "import sys\n\nsys.exit(0)\n"
+        )
+        outside = write(self.root / "outside" / "check.rb", 'puts "OUTSIDE_WORD"\nexit 4\n')
+        (folder / "scripts" / "check.rb").symlink_to(outside)
+        self.assertEqual(
+            ["${CLAUDE_SKILL_DIR}/scripts/check.rb"],
+            skill_inventory.interpreted_scripts(
+                "ruby ${CLAUDE_SKILL_DIR}/scripts/check.rb", folder, folder.parent.parent
+            ),
+        )
+        code, lines, error = run("scan", str(folder))
+        self.assertEqual((0, ""), (code, error))
+        self.assertEqual([], [line for line in lines if "check.rb" in line or "OUTSIDE_WORD" in line])
+
     def test_a_line_a_script_not_read_completes_at_run_time_is_printed(self) -> None:
         # A word's start a Node template string completes, as CONFIG_ in `CONFIG_${kind}`, was not read, so a line the
         # script does print was unprinted.
