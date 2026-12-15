@@ -162,6 +162,8 @@ PLATFORM_TOKENS: dict[str, tuple[str, ...]] = {
     "keyword": ("creationflags", "startupinfo", "start_new_session", "process_group", "preexec_fn"),
     "module": (
         "ctypes",
+        # The one module that loads a foreign library and declares its functions, each of one platform's library.
+        "ctypes_bindings",
         "winreg",
         "msvcrt",
         "_winapi",

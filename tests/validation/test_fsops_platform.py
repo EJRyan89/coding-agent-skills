@@ -608,6 +608,29 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 filesystem_write_problems(root),
             )
 
+    def test_platform_policy_refuses_ctypes_bindings_outside_the_seam_unless_sanctioned(self) -> None:
+        # ctypes_bindings is the one module that loads a foreign library, so a module importing it reaches the platform.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deployer/strayed.py": "import ctypes_bindings\n\nRENAMING = ctypes_bindings.no_replace_rename\n",
+                    "deployer/named.py": "from ctypes_bindings import no_replace_rename\n",
+                    "deployer/sanctioned.py": (
+                        'import ctypes_bindings\n\nPLATFORM_ALLOWED = {"ctypes_bindings": "a write"}\n'
+                    ),
+                },
+            )
+            move = "; move it behind deployer/platform_support.py"
+            self.assertEqual(
+                [
+                    f"deployer/named.py:1 names ctypes_bindings{move}",
+                    f"deployer/strayed.py:1 names ctypes_bindings{move}",
+                ],
+                platform_code_problems(root),
+            )
+
     def test_platform_policy_resolves_aliased_modules(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

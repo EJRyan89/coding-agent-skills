@@ -156,21 +156,22 @@ def layout(structure: type[ctypes.Structure] | type[ctypes.Union]) -> Layout:
 def fake_windows(test: unittest.TestCase, library: object = None) -> None:
     """Run the rest of `test` as Windows, with `library`, when given, as every library ctypes.WinDLL loads, and with
     kernel32's cache cleared now and once the patches are undone, so no record built here outlives the test."""
-    _fresh_kernel32(test)
+    _fresh_loaders(test)
     _patch(test, mock.patch.object(sys, "platform", "win32"))
     if library is not None:
         _patch(test, mock.patch("ctypes.WinDLL", create=True, return_value=library))
 
 
 def fake_platform(test: unittest.TestCase, platform: str) -> None:
-    """Run the rest of `test` as `platform`, with kernel32's cache cleared now and once the patch is undone."""
-    _fresh_kernel32(test)
+    """Run the rest of `test` as `platform`, with each loader's cache cleared now and once the patch is undone."""
+    _fresh_loaders(test)
     _patch(test, mock.patch.object(sys, "platform", platform))
 
 
-def _fresh_kernel32(test: unittest.TestCase) -> None:
-    ctypes_bindings.kernel32.cache_clear()
-    test.addCleanup(ctypes_bindings.kernel32.cache_clear)
+def _fresh_loaders(test: unittest.TestCase) -> None:
+    for loader in (ctypes_bindings.kernel32, ctypes_bindings.no_replace_rename):
+        loader.cache_clear()
+        test.addCleanup(loader.cache_clear)
 
 
 def _patch(test: unittest.TestCase, patcher: Any) -> None:
@@ -458,6 +459,7 @@ class DeclarationTests(unittest.TestCase):
                 fake_platform(self, platform)
                 with mock.patch("ctypes.CDLL", return_value=library) as load:
                     record = ctypes_bindings.no_replace_rename()
+                    self.assertIs(record, ctypes_bindings.no_replace_rename())
                 load.assert_called_once_with(None, use_errno=True)
                 self.assert_declared(record, library)
                 self.assertEqual([name], [field for field in record_fields(type(record)) if getattr(record, field)])

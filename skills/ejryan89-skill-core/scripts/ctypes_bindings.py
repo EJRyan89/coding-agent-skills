@@ -408,11 +408,13 @@ def libc() -> Libc:
     return Libc(sysctlbyname=library.sysctlbyname)
 
 
+@functools.cache
 def no_replace_rename() -> NoReplaceRename:
     """The C library this process is linked to, keeping the errno each call sets, with this platform's rename that
     refuses an existing destination declared: renamex_np on macOS, which macOS 10.12 added, and renameat2 on Linux,
     which glibc 2.28 added. Raises OSError on any other platform, Windows included, whose own rename refuses an
-    existing destination, and when the C library lacks the function, as an older glibc or another C library may."""
+    existing destination, and when the C library lacks the function, as an older glibc or another C library may.
+    Loaded once, since each move asks for it; a refusal is not kept, so it is asked again."""
     if sys.platform not in ("darwin", "linux"):
         raise OSError("a rename that refuses an existing destination is declared only on macOS and Linux")
     library = ctypes.CDLL(None, use_errno=True)

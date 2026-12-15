@@ -182,6 +182,58 @@ class FilesystemOperationTests(unittest.TestCase):
             (raised.exception.errno, raised.exception.filename, raised.exception.filename2),
         )
 
+    def test_a_no_replace_rename_that_fails_without_an_errno_is_never_taken_for_a_rename(self) -> None:
+        with (
+            mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=self.unavailable_rename(0)),
+            self.assertRaises(OSError) as raised,
+        ):
+            fsops.move(self.root / "source", self.root / "destination")
+        self.assertEqual(
+            (errno.EIO, str(self.root / "source"), str(self.root / "destination")),
+            (raised.exception.errno, raised.exception.filename, raised.exception.filename2),
+        )
+
+    def test_a_move_onto_the_source_s_own_entry_is_refused_before_the_no_replace_rename(self) -> None:
+        # renamex_np with RENAME_EXCL lets a move onto the source's own entry through, which main's check refused, so
+        # the move refuses it first; the hard link stands for every name that reaches the same entry, a case-only
+        # variant on a case-insensitive volume among them.
+        source = self.root / "new.txt"
+        source.write_text("new\n", encoding="utf-8")
+        os.link(source, self.root / "linked.txt")
+        renamed = mock.Mock(return_value=0)
+        renaming = ctypes_bindings.NoReplaceRename(renamex_np=renamed, renameat2=None)
+        for destination in (source, self.root / "linked.txt"):
+            with (
+                self.subTest(destination=destination.name),
+                mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=renaming),
+                self.assertRaises(FileExistsError) as raised,
+            ):
+                fsops.move(source, destination)
+            self.assertEqual(str(destination), raised.exception.filename)
+        renamed.assert_not_called()
+        self.assertEqual(["linked.txt", "new.txt"], sorted(path.name for path in self.root.iterdir()))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows' own rename lets a case-only rename through, as it did")
+    def test_macos_and_linux_refuse_a_move_onto_the_source_s_own_entry_as_the_check_did(self) -> None:
+        file, folder = self.root / "Name.txt", self.root / "Folder"
+        file.write_text("new\n", encoding="utf-8")
+        folder.mkdir()
+        for source in (file, folder):
+            variant = source.with_name(source.name.lower())
+            with self.subTest(source=source.name), self.assertRaises(FileExistsError):
+                fsops.move(source, source)
+            # The volume decides whether the case-only name is the source's own entry: on a case-insensitive one
+            # the move is refused, and on a case-sensitive one the name is free and the move renames.
+            own = os.path.lexists(variant) and os.path.samestat(os.lstat(source), os.lstat(variant))
+            with self.subTest(source=source.name, own=own):
+                if own:
+                    with self.assertRaises(FileExistsError):
+                        fsops.move(source, variant)
+                    self.assertIn(source.name, [path.name for path in self.root.iterdir()])
+                else:
+                    fsops.move(source, variant)
+                    self.assertIn(variant.name, [path.name for path in self.root.iterdir()])
+
     def test_each_no_replace_rename_is_called_with_its_flag_and_the_paths_as_bytes(self) -> None:
         # The flags pinned as the C libraries' literals: RENAME_EXCL is 4, RENAME_NOREPLACE 1, and AT_FDCWD -100.
         source, destination = self.root / "source", self.root / "destination"
@@ -223,10 +275,25 @@ class FilesystemOperationTests(unittest.TestCase):
                 fsops.move(source, destination)
         self.assertEqual(["new.txt"], sorted(path.name for path in self.root.iterdir()))
 
+    def test_a_path_holding_a_nul_is_refused_as_os_rename_refuses_it_where_no_no_replace_rename_is_available(
+        self,
+    ) -> None:
+        (self.root / "new.txt").write_text("new\n", encoding="utf-8")
+        with mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("no such rename here")):
+            for source, destination in (
+                (self.root / "new.txt", self.root / "moved\0.txt"),
+                (self.root / "new\0.txt", self.root / "moved.txt"),
+            ):
+                with self.subTest(source=str(source)), self.assertRaises(ValueError):
+                    fsops.move(source, destination)
+        self.assertEqual(["new.txt"], sorted(path.name for path in self.root.iterdir()))
+
     @unittest.skipIf(sys.platform == "win32", "Windows' own rename refuses an existing destination")
     def test_macos_and_linux_rename_through_the_no_replace_rename_never_the_fallback(self) -> None:
         # A leg whose C library or file system lost the primitive would pass the other move tests through the
-        # fallback's check; here the fallback fails the test instead.
+        # fallback's check; here the fallback fails the test instead. So it fails by design, and is no flake, on any
+        # machine whose temporary folder or C library lacks the primitive: an exFAT, NFS, or WSL drvfs folder, musl
+        # or a glibc before 2.28, or a sandbox that refuses the call with EPERM.
         fallback = AssertionError("the move took the fallback")
         (self.root / "new.txt").write_text("new\n", encoding="utf-8")
         (self.root / "taken.txt").write_text("taken\n", encoding="utf-8")
