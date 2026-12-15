@@ -62,7 +62,10 @@ Locally, while the change takes shape, run what it directly touches:
    runner starts it: a Python suite with `python -B -m pytest <suite> --basetemp <folder>`, with a base folder of its
    own for its temporary folders, under the pytest variables "Validation" in `.github/CONTRIBUTING.md` names, a Bash or
    PowerShell suite as a program, or any of them through the runner with `-k <suite path>`.
-2. Each new regression test with the fix reverted, to see it fail without the fix, then again with the fix restored.
+2. Each new regression test before the fix it covers. Every fix is test-driven: write its regression test first, run
+   it on the unfixed code and see it fail, then write the fix and see the test pass. A documentation-only change, which
+   no unit test correlates with, is exempt. A fix may depart from that order, and its pull request body then says why
+   under `## Validation`.
 3. For a changed Python file, ruff and mypy through the runner's jobs: `-k ruff`, the format and lint checks, which
    take seconds over the whole tree, and the type checks the `implement-change` repository skill's
    `pull_request.py type-checks --base origin/main` names, by running its `RUN` line as printed. For a file whose own
