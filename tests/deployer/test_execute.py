@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 from harness import DEPLOY_COMMAND
 
-from deployer import config, errors, journal, lock, pipeline, plan, platform_support, selection, source
+from deployer import config, errors, journal, lock, pipeline, plan, platform_support, report, selection, source
 from deployer.arguments import usage_error
 from deployer.context import Options
 from deployer.errors import RECOVERY_STOPPED, RUN_COMMITTED, RUN_NOT_COMMITTED, Cancelled, DeployError
@@ -123,7 +123,7 @@ class ExecuteTests(unittest.TestCase):
             (selection, "check_includes"): None,
             (plan, "check_source_forced_items"): None,
             (pipeline, "_print_source"): None,
-            (pipeline, "_stop_for_pending_recovery"): False,
+            (report, "stop_for_pending_recovery"): False,
             (pipeline, "_deploy"): 0,
             (pipeline, "claim_canary_home"): None,
             (config, "canary"): {"VALUE": "canary"},
@@ -241,7 +241,7 @@ class ExecuteTests(unittest.TestCase):
                     "check_manifest_beside_runs(paths(home))",
                     "pending_runs(paths(home))",
                     "check_holder(paths(home), probe)",
-                    "_stop_for_pending_recovery([])",
+                    "stop_for_pending_recovery([])",
                     "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)",
                 ],
                 [],
@@ -367,7 +367,7 @@ class ExecuteTests(unittest.TestCase):
                 [
                     *self.prepared(),
                     *self.dry_run_checks(),
-                    "_stop_for_pending_recovery([])",
+                    "stop_for_pending_recovery([])",
                     "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)",
                 ],
                 [],
@@ -377,12 +377,12 @@ class ExecuteTests(unittest.TestCase):
 
     def test_a_dry_run_stops_for_a_pending_recovery(self) -> None:
         self.assertEqual(
-            (0, [*self.prepared(), *self.dry_run_checks(), "_stop_for_pending_recovery([])"], []),
-            self.execute(Options(dry_run=True), stdin=self.stdin, _stop_for_pending_recovery=True),
+            (0, [*self.prepared(), *self.dry_run_checks(), "stop_for_pending_recovery([])"], []),
+            self.execute(Options(dry_run=True), stdin=self.stdin, stop_for_pending_recovery=True),
         )
 
     def test_a_dry_run_that_fails_names_the_dry_run(self) -> None:
-        stopped = [*self.prepared(), *self.dry_run_checks(), "_stop_for_pending_recovery([])"]
+        stopped = [*self.prepared(), *self.dry_run_checks(), "stop_for_pending_recovery([])"]
         deploy = "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)"
         cases: list[tuple[dict[str, Any], int, list[str], list[str]]] = [
             (
@@ -398,7 +398,7 @@ class ExecuteTests(unittest.TestCase):
                 ["", "ERROR: Could not finish the dry run: C:/x/y: Access is denied", CHECK, HINT, ""],
             ),
             (
-                {"_stop_for_pending_recovery": KeyboardInterrupt()},
+                {"stop_for_pending_recovery": KeyboardInterrupt()},
                 130,
                 stopped,
                 ["", "Cancelled; nothing was changed.", ""],

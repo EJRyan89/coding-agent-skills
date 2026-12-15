@@ -3,10 +3,12 @@
 Recovery reconciles an interrupted run by steps that read what stands on disk, move and delete copies, and print why a
 step stops. The dry run answers whether the next deployment's recovery will reconcile each run by running those same
 steps, in recovery's order, against PreviewIO, which answers each read as the disk would after the writes the steps
-made before it, and records those writes and lines instead of making them. Recovery and finalization pass DiskIO,
-which is the calls the steps made before they took one, so what they do and print is unchanged.
+made before it, holds those writes in memory instead of making them, and records the WARNING and ERROR lines the
+steps print. Recovery and finalization pass DiskIO, which is the calls the steps made before they took one, so what
+they do and print is unchanged.
 
 What the preview cannot see is a write that fails while recovery acts, such as of a file another program holds open.
+A read it cannot answer as the disk would, it records, so the dry run says it cannot tell rather than answer.
 """
 
 from __future__ import annotations
@@ -145,18 +147,22 @@ class PreviewIO:
     the disk refuses raises as it would in recovery, so the step fails as it would there.
 
     A move refuses a destination where something stands, with fsops.move's FileExistsError, and a source where
-    nothing does, or a destination whose folder is not there, with the FileNotFoundError a rename raises. Following a
-    link the preview moved into another folder is refused with an OSError naming the path, since a relative link there
-    leads elsewhere than it did: the step fails, and the run is reported as needing inspection, never answered as it
-    would be in a folder it does not stand in. A hash or listing of a folder the preview changed something inside is
-    refused the same way; recovery's steps hash and list only copies and roots they move whole.
+    nothing does, or a destination whose folder is not there, with the FileNotFoundError fsops.move raises, naming
+    the source and then the destination. Following a link the preview moved into another folder is refused with an
+    OSError naming the path, since a relative link there leads elsewhere than it did, and so is a hash or listing of a
+    folder the preview changed something inside, and a path resolved through a copy it moved; recovery's steps hash
+    and list only copies and roots they move whole. Each is a read the preview cannot answer as the disk would, not one
+    recovery refuses, so the first is kept in `cannot_tell`, and the dry run says it cannot tell whether the run will
+    be recovered, never that recovery stops.
 
-    warn, report, and say record their lines in `lines`, as recovery prints them, and print nothing.
+    warn and report record their lines in `lines`, as recovery prints them, and print nothing; say, recovery's progress
+    line, is dropped, since it never says why recovery stops.
     """
 
     def __init__(self) -> None:
         self._changed: dict[str, _Entry] = {}
         self.lines: list[str] = []
+        self.cannot_tell: str | None = None
 
     # Where a path lands.
 
@@ -186,8 +192,15 @@ class PreviewIO:
             and self._key(ancestor.parent) != self._key(entry.origin.parent)
             and platform_support.is_link_or_junction(entry.origin)
         ):
-            raise OSError(errno.ENOTSUP, "the preview cannot follow a link it moved to another folder", os.fspath(path))
+            raise self._cannot_tell("the preview cannot follow a link it moved to another folder", path)
         return _Found(entry.origin.joinpath(*rest))
+
+    def _cannot_tell(self, reason: str, path: Path) -> OSError:
+        """A read the preview cannot answer as the disk would, recorded in cannot_tell, the first one kept, and returned
+        as the OSError the step fails with, since recovery itself would read the disk and might go on."""
+        if self.cannot_tell is None:
+            self.cannot_tell = f"{platform_support.normalize(path)}: {reason}"
+        return OSError(errno.ENOTSUP, reason, os.fspath(path))
 
     def _below(self, path: Path) -> list[str]:
         """The keys of the changes below path, not path's own."""
@@ -196,9 +209,7 @@ class PreviewIO:
 
     def _refuse_changed_inside(self, path: Path) -> None:
         if self._below(path):
-            raise OSError(
-                errno.ENOTSUP, "the preview cannot read a folder it changed something inside", os.fspath(path)
-            )
+            raise self._cannot_tell("the preview cannot read a folder it changed something inside", path)
 
     # Reads.
 
@@ -265,7 +276,7 @@ class PreviewIO:
         rest = path.parts[len(ancestor.parts) :]
         if entry.origin is not None and (rest or platform_support.is_link_or_junction(entry.origin)):
             # realpath would follow what stands below the moved copy, or the link it is, from where it stood.
-            raise OSError(errno.ENOTSUP, "the preview cannot resolve a path through a copy it moved", os.fspath(path))
+            raise self._cannot_tell("the preview cannot resolve a path through a copy it moved", path)
         # Nothing stands at a removed path, and a made folder holds nothing the preview did not put there, so realpath
         # would resolve the rest by name, below the folder that holds it.
         return posixpath.join(self.canonical_directory(ancestor.parent), ancestor.name, *rest)
@@ -288,13 +299,15 @@ class PreviewIO:
         if self.is_occupied(destination):
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination))
         found = self._found(source, follow=False)
-        if found.disk is None and not found.made:
-            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(source))
-        if found.disk is not None and not file_presence.is_occupied(found.disk):
-            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(source))
-        if not self.is_directory(destination.parent):
-            # A rename makes no folder on the way, so one into a folder that is not there fails.
-            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(destination))
+        missing = (found.disk is None and not found.made) or (
+            found.disk is not None and not file_presence.is_occupied(found.disk)
+        )
+        # A rename makes no folder on the way, so one into a folder that is not there fails too, and fsops.move names
+        # both paths, the source first, whichever is missing.
+        if missing or not self.is_directory(destination.parent):
+            raise FileNotFoundError(
+                errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(source), None, os.fspath(destination)
+            )
         inside = list(self._moved_inside(source, destination))
         self._set(destination, _Entry(destination, found.disk, found.made))
         for moved, entry in inside:

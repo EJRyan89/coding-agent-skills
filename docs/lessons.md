@@ -957,15 +957,21 @@ or removed fails validation until its pattern follows it.
   `deployer.journal:check_manifest_beside_runs`, which refuses a run's journal beside no manifest: the deployment's
   checks before it recovers, which `deployer.pipeline:_dry_run` makes first too, in the deployment's order, beginning,
   for a preview that takes the source over, with `deployer.source:reject_linked_worktree`, which the deployment runs
-  before its lock whatever the flag.
+  before its lock whatever the flag. For the recovery step itself, `deployer.journal:pending_runs` runs recovery's own
+  steps, in recovery's order, against `deployer.recovery_io:PreviewIO`, which holds each move and deletion in memory,
+  so a run recovery would stop on is refused, with the lines its recovery will print, before
+  `deployer.report:stop_for_pending_recovery` promises it.
 - **Guard:** `tests/deployer/test_state_files.py::StateFileTests::test_a_dry_run_refuses_each_state_the_deployment_refuses_before_recovery_pending_run_or_not`,
   a table of each state the deployment refuses before it recovers, each with a pending recovery beside it and without,
-  and `tests/deployer/test_source_validation.py::OtherCheckoutTests::test_a_dry_run_with_take_over_source_from_a_linked_worktree_is_refused_as_the_deployment_refuses_it`
+  `tests/deployer/test_source_validation.py::OtherCheckoutTests::test_a_dry_run_with_take_over_source_from_a_linked_worktree_is_refused_as_the_deployment_refuses_it`,
+  and `tests/deployer/test_recovery_preview.py::PendingRunPreviewTests`, each form recovery refuses after a step that
+  changes the tree, refused by the dry run with recovery's own lines and the home unchanged
 - **Search for:** a `return` in `_dry_run` or another preview before a check its run makes first, such as
-  `_stop_for_pending_recovery(` before `check_holder(` or `_reject_other_checkout(`; a `--dry-run` branch taken before
-  a check the full run takes, such as the lock a preview never acquires but must still judge; an option a preview
-  newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s.
-- **Examples:** #2293, #2313
+  `stop_for_pending_recovery(` before `check_holder(` or `_reject_other_checkout(`, or a preview of a step that judges
+  each step against the tree as it stands rather than the tree the steps before it would leave; a `--dry-run` branch
+  taken before a check the full run takes, such as the lock a preview never acquires but must still judge; an option a
+  preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s.
+- **Examples:** #2293, #2313, #3377
 
 ### A folder whose contents a later step trusts is one no other account can swap
 

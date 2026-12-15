@@ -41,7 +41,7 @@ from .names import JOURNAL_FILE
 from .paths import Paths, canary_home, claim_canary_home, validate_managed_roots
 from .plan import PlanEntry
 from .recovery_io import DISK
-from .report import DEPLOY_ACTIONS, DEPLOYED
+from .report import DEPLOY_ACTIONS, DEPLOYED, RECOVERY_FAILED
 
 KINDS_ALLOWED = {
     "_commit_manifest": "a skill entry also records the items it depends on, and a shared asset entry its role",
@@ -287,43 +287,7 @@ def _print_source(src: source.Source, home: Path) -> None:
     report.warn_ignored_home(home)
 
 
-RECOVERY_FAILED = "When recovery fails"
 RECOVERY_CANCELLED = "Cancelled during recovery; the next deployment finishes recovering before it deploys."
-
-
-def _stop_for_pending_recovery(pending: list[journal.PendingRun]) -> bool:
-    """Say which interrupted runs the next deployment will reconcile, and stop a dry run when there are any.
-
-    Recovery changes what is installed, so a preview planned before it would describe the wrong tree, and its leftover
-    .deploying-bak files would read as stale backups to delete by hand. A run recovery will not reconcile is named
-    after the lines its recovery will print, in recovery's order, as journal.pending_runs recorded them."""
-    if not pending:
-        return False
-    stuck = [run for run in pending if not run.recoverable]
-    lines = [
-        *(
-            f"Pending recovery: the next deployment will recover run {run.run_id}."
-            for run in pending
-            if run.recoverable
-        ),
-        *(
-            line
-            for run in stuck
-            for line in (
-                *run.lines,
-                f"ERROR: Run {run.run_id} cannot be recovered automatically; the next deployment will stop until it "
-                "is reconciled by hand.",
-            )
-        ),
-        "The dry run stops here: recovery changes what is installed, so a preview before it would be wrong.",
-        see_recovery(RECOVERY_FAILED if stuck else "Interrupted deployments"),
-    ]
-    if stuck:
-        raise DeployError(*lines)
-    print("")
-    print(*lines, sep="\n")
-    print("")
-    return True
 
 
 def _reject_other_checkout(paths: Paths, source_id: str, take_over: bool, *, dry_run: bool) -> None:
@@ -500,7 +464,7 @@ def _dry_run(
         pending = journal.pending_runs(paths)
         # A deployment that took the lock while the preview read would have its own journal judged as interrupted.
         lock.check_holder(paths, probe)
-        if _stop_for_pending_recovery(pending):
+        if report.stop_for_pending_recovery(pending):
             return 0
         return _deploy(paths, options, src, values, stdin, None, pin)
     except (DeployError, OSError, json_writer.JsonWriteRefused, KeyboardInterrupt) as exc:

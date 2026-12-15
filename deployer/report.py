@@ -10,8 +10,9 @@ from typing import Literal
 
 import file_presence
 
-from . import manifest, platform_support, source
+from . import journal, manifest, platform_support, source
 from .arguments import VERIFY_COMMAND_LINE
+from .errors import DeployError, see_recovery
 from .kinds import ADAPTER, DIFFERS, DIFFERS_FROM_SKILL, KINDS, MODIFIED
 from .paths import COPILOT_HOME, Paths
 
@@ -261,3 +262,50 @@ def currently_chosen(src: source.Source, owned: manifest.Ownership, name: str, k
     if kind == "bundle":
         return name in owned.requested_bundles or any(member in requested for member in src.bundles[name])
     return name in requested
+
+
+RECOVERY_FAILED = "When recovery fails"
+
+
+def stop_for_pending_recovery(pending: list[journal.PendingRun]) -> bool:
+    """Say which interrupted runs the next deployment will reconcile, and stop a dry run when there are any.
+
+    Recovery changes what is installed, so a preview planned before it would describe the wrong tree, and its leftover
+    .deploying-bak files would read as stale backups to delete by hand. A run recovery will not reconcile is named by a
+    lead line, then the lines its recovery will print, in recovery's order, as journal.pending_runs recorded them, then
+    its ERROR line, so no run's lines read as the run's before it; a run refused at its journal, before any step, has
+    no lines, and its ERROR line alone names it. A run the preview cannot judge as recovery would is named by an ERROR
+    line saying the dry run cannot tell, with why, and never as one recovery stops on."""
+    if not pending:
+        return False
+    stuck = [run for run in pending if not run.recoverable and run.cannot_tell is None]
+    untold = [run for run in pending if run.cannot_tell is not None]
+    lines = [
+        *(
+            f"Pending recovery: the next deployment will recover run {run.run_id}."
+            for run in pending
+            if run.recoverable
+        ),
+        *(
+            f"ERROR: The dry run cannot tell whether the next deployment will recover run {run.run_id}: "
+            f"{run.cannot_tell}."
+            for run in untold
+        ),
+        *(
+            line
+            for run in stuck
+            for line in (
+                *((f"Recovery of run {run.run_id} would stop:", *run.lines) if run.lines else ()),
+                f"ERROR: Run {run.run_id} cannot be recovered automatically; the next deployment will stop until it "
+                "is reconciled by hand.",
+            )
+        ),
+        "The dry run stops here: recovery changes what is installed, so a preview before it would be wrong.",
+        see_recovery(RECOVERY_FAILED if stuck else "Interrupted deployments"),
+    ]
+    if stuck or untold:
+        raise DeployError(*lines)
+    print("")
+    print(*lines, sep="\n")
+    print("")
+    return True

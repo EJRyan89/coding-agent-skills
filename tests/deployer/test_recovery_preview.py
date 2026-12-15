@@ -21,7 +21,7 @@ from test_recovery_migration import RecoveryTestCase
 
 from deployer import fsops, hashing, journal, lock, platform_support
 from deployer.errors import DeployError, see_recovery
-from deployer.recovery_io import PreviewIO
+from deployer.recovery_io import DISK, PreviewIO, RecoveryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 from fsops_platform import FILESYSTEM_WRITES
@@ -29,6 +29,15 @@ from fsops_platform import FILESYSTEM_WRITES
 STUCK = "cannot be recovered automatically"
 UNVERIFIED = "  ERROR: Install verification failed. Retaining all backups and journal."
 STOPS_HERE = "The dry run stops here: recovery changes what is installed, so a preview before it would be wrong."
+
+
+def stuck_line(run_id: str) -> str:
+    return f"ERROR: Run {run_id} {STUCK}; the next deployment will stop until it is reconciled by hand."
+
+
+def lead_line(run_id: str) -> str:
+    """The line that names a refused run before the lines its recovery will print."""
+    return f"Recovery of run {run_id} would stop:"
 
 
 def warnings(output: str) -> list[str]:
@@ -115,13 +124,13 @@ class PendingRunPreviewTests(RecoveryTestCase):
         return judged
 
     def assert_dry_run_refuses(self, output: str, run_id: str, *lines: str) -> None:
-        """The dry run's refusal of a run: the lines its recovery will print, then the run's ERROR line, followed at
-        once by its steps, as recovery prints a run's lines before its own ERROR line."""
-        error = f"ERROR: Run {run_id} {STUCK}; the next deployment will stop until it is reconciled by hand."
+        """The dry run's refusal of a run, the last it refuses: a lead line naming the run, the lines its recovery will
+        print, then the run's ERROR line, followed at once by its steps."""
+        error = stuck_line(run_id)
         self.assert_refusal(output, error, STOPS_HERE, see_recovery("When recovery fails"))
         printed = output.splitlines()
         at = printed.index(error)
-        self.assertEqual(list(lines), printed[at - len(lines) : at])
+        self.assertEqual([lead_line(run_id), *lines], printed[at - len(lines) - 1 : at])
 
     def assert_preview_and_recovery_refuse(self, warning: str, *, unverified: bool = False) -> None:
         """The dry run refuses the run with recovery's own warning, and the deployment's recovery refuses it with the
@@ -229,6 +238,122 @@ class PendingRunPreviewTests(RecoveryTestCase):
         )
         self.assertEqual(warnings(result.output), warnings(preview.output))
 
+    def test_each_refused_run_s_lines_stand_under_its_own_lead_line_and_a_run_refused_at_its_journal_has_none(
+        self,
+    ) -> None:
+        # Two runs whose installed copies match nothing, then a run whose journal does not parse, which recovery
+        # refuses before any step, so it has no lines: none of the run before it may read as its.
+        self.deployed(("alpha", "Alpha content"), ("beta", "Beta content"))
+        first, second, unread = "20260101-000000-aaaa", "20260101-000000-bbbb", "20260101-000000-cccc"
+        mismatch = "sha256:" + "1" * 64
+        self.write_journal(first, install_entry("alpha", mismatch))
+        self.write_journal(second, install_entry("beta", mismatch))
+        self.write(self.staging_run(unread) / "journal.jsonl", '{"op":"install","item":"alpha"\n')
+        judged = self.assert_previewed_writing_nothing()
+        self.assertEqual([first, second, unread], [run.run_id for run in judged])
+        self.assertEqual([False, False, False], [run.recoverable for run in judged])
+        self.assertEqual((), judged[2].lines)
+        preview = self.deploy_fails("--all", "--dry-run", pattern=STUCK)
+        printed = preview.output.splitlines()
+        start = printed.index(lead_line(first))
+        self.assertEqual(
+            [
+                lead_line(first),
+                *judged[0].lines,
+                stuck_line(first),
+                lead_line(second),
+                *judged[1].lines,
+                stuck_line(second),
+                stuck_line(unread),
+                STOPS_HERE,
+                see_recovery("When recovery fails"),
+            ],
+            printed[start : start + len(judged[0].lines) + len(judged[1].lines) + 7],
+        )
+        self.assertIn("  WARNING: Cannot rollback install of alpha (hash mismatch)", judged[0].lines)
+        self.assertIn("  WARNING: Cannot rollback install of beta (hash mismatch)", judged[1].lines)
+
+    def test_a_journal_whose_lines_end_in_carriage_returns_around_a_blank_line_is_read_as_its_newline_form(
+        self,
+    ) -> None:
+        # No deployer write makes either form: a carriage return ends a line as a newline does, and a blank line records
+        # nothing, so each record is read whole and recovered as the newline form would be.
+        journal_file, _, _ = self.uncommitted_replacement()
+        records = journal_file.read_bytes().splitlines()
+        journal_file.write_bytes(b"\r\n\r\n".join(records) + b"\r\n")
+        self.assertEqual(2, len(journal._read_entries(journal_file, self.RUN).entries))
+        self.assert_announced_and_recovered()
+        self.assertIn("Alpha content", self.skill_text("alpha"))
+
+    def test_a_journal_of_blank_lines_alone_records_no_change_and_its_run_is_cleared(self) -> None:
+        self.deployed(("alpha", "Alpha content"))
+        self.write(self.staging_run(self.RUN) / "journal.jsonl", "\n\n")
+        self.assertEqual([], self.assert_previewed_writing_nothing())
+        self.deploy_ok("--all")
+        self.assertFalse((self.paths.staging_root / self.RUN).exists())
+
+    def test_a_cut_last_line_that_ends_in_a_carriage_return_is_refused_as_malformed_rather_than_dropped(self) -> None:
+        # The stated limit in docs/recovery.md: the carriage return ends the cut line, so it is no unterminated last
+        # line to drop, and recovery stops on it as on any malformed line, keeping the journal.
+        journal_file, _, _ = self.uncommitted_replacement()
+        cut = '{"op":"install","item":"beta"'
+        journal_file.write_bytes(journal_file.read_bytes() + cut.encode() + b"\r")
+        [judged] = self.assert_previewed_writing_nothing()
+        self.assertEqual(journal.PendingRun(self.RUN, recoverable=False), judged)
+        self.deploy_fails("--all", "--dry-run", pattern=STUCK)
+        result = self.deploy_fails("--all", pattern="Malformed journal entry")
+        self.assert_lines(result.output, f"  ERROR: Malformed journal entry in run {self.RUN}: {cut}")
+        self.assertNotIn("Dropped the unterminated last line", result.output)
+        self.assertTrue(journal_file.is_file())
+
+    def reads_what_it_changed(self, io: RecoveryIO, paths: object, entry: object, backup_hash: object) -> bool:
+        """A step in _undo_install's place that reads a folder after making one inside it, which the preview cannot."""
+        io.make_directories(self.skills_dir / "made")
+        return io.hash_present(self.skills_dir) is not None
+
+    def test_a_run_after_one_the_dry_run_cannot_tell_about_is_one_too_unless_its_journal_is_refused(self) -> None:
+        # The later run is judged on the tree the first run's recovery leaves, which the preview could not tell, so it
+        # is not judged at all; a journal recovery cannot read is refused whatever the tree.
+        self.uncommitted_replacement()
+        later, unread = "29991231-000000-aaaa", "29991231-000001-bad1"
+        self.write_journal(later, install_entry("alpha", "sha256:" + "1" * 64))
+        self.write(self.staging_run(unread) / "journal.jsonl", '{"op":"install","item":"alpha"\n')
+        follows = f"recovery of run {self.RUN} comes first, and the dry run cannot tell what it leaves"
+        with mock.patch.object(journal, "_undo_install", self.reads_what_it_changed):
+            judged = self.assert_previewed_writing_nothing()
+            self.assertEqual(
+                [journal.PendingRun(later, recoverable=False, cannot_tell=follows), journal.PendingRun(unread, False)],
+                judged[1:],
+            )
+            preview = self.deploy_fails("--all", "--dry-run", pattern="cannot tell")
+        self.assert_refusal(
+            preview.output,
+            f"ERROR: The dry run cannot tell whether the next deployment will recover run {later}: {follows}.",
+            stuck_line(unread),
+            STOPS_HERE,
+            see_recovery("When recovery fails"),
+        )
+
+    def test_a_run_whose_preview_meets_a_read_it_cannot_answer_is_one_the_dry_run_cannot_tell_about(self) -> None:
+        # No step of recovery's reads a folder it changed something inside, so the step here is replaced by one that
+        # does: the preview cannot answer it as recovery would, and the dry run must not say the next deployment stops.
+        self.uncommitted_replacement()
+
+        unreadable = platform_support.normalize(self.skills_dir)
+        reason = f"{unreadable}: the preview cannot read a folder it changed something inside"
+        with mock.patch.object(journal, "_undo_install", self.reads_what_it_changed):
+            [judged] = self.assert_previewed_writing_nothing()
+            self.assertEqual(journal.PendingRun(self.RUN, recoverable=False, cannot_tell=reason), judged)
+            preview = self.deploy_fails("--all", "--dry-run", pattern="cannot tell")
+        self.assert_refusal(
+            preview.output,
+            f"ERROR: The dry run cannot tell whether the next deployment will recover run {self.RUN}: {reason}.",
+            STOPS_HERE,
+            see_recovery("Interrupted deployments"),
+        )
+        self.assertNotIn(STUCK, preview.output)
+        self.assertNotIn("Recovery of run", preview.output)
+
     def test_the_dry_run_judges_the_lock_again_after_its_preview(self) -> None:
         # A deployment that took the lock while the preview read would have its own journal judged as interrupted, so
         # the holder's refusal, not the preview's answer, is what the dry run gives.
@@ -297,12 +422,25 @@ class PreviewIOTests(unittest.TestCase):
         with self.assertRaises(FileExistsError) as taken:
             self.preview.relocate(self.alpha, beta)
         self.assertEqual((errno.EEXIST, str(beta)), (taken.exception.errno, taken.exception.filename))
-        with self.assertRaises(FileNotFoundError) as missing:
-            self.preview.relocate(self.root / "gone", self.root / "elsewhere")
-        self.assertEqual(str(self.root / "gone"), missing.exception.filename)
-        with self.assertRaises(FileNotFoundError) as unmade:
-            self.preview.relocate(self.alpha, self.root / "unmade" / "alpha")
-        self.assertEqual(str(self.root / "unmade" / "alpha"), unmade.exception.filename)
+        # A move from nothing, or into a folder that is not there, fails on disk too and changes nothing, so the disk's
+        # own move answers for each: the same error, naming the source and then the destination.
+        for source, destination in (
+            (self.root / "gone", self.root / "elsewhere"),
+            (self.alpha, self.root / "unmade" / "alpha"),
+        ):
+            with self.subTest(destination=destination.name):
+                with self.assertRaises(FileNotFoundError) as previewed:
+                    self.preview.relocate(source, destination)
+                with self.assertRaises(FileNotFoundError) as moved:
+                    DISK.relocate(source, destination)
+                self.assertEqual(
+                    (errno.ENOENT, str(source), str(destination)),
+                    (moved.exception.errno, moved.exception.filename, moved.exception.filename2),
+                )
+                self.assertEqual(
+                    (moved.exception.errno, moved.exception.filename, moved.exception.filename2),
+                    (previewed.exception.errno, previewed.exception.filename, previewed.exception.filename2),
+                )
         self.preview.remove(self.root / "unmade")
         self.preview.remove(beta)
         with self.assertRaises(FileNotFoundError):
@@ -324,6 +462,10 @@ class PreviewIOTests(unittest.TestCase):
     def test_made_folders_hold_nothing_and_resolve_by_name_below_the_folder_that_holds_them(self) -> None:
         run = self.root / ".backups" / "20260101-000000-made"
         self.preview.make_directories(run)
+        self.assertTrue(self.preview.is_occupied(run))
+        with self.assertRaises(FileExistsError) as taken:
+            self.preview.relocate(self.alpha, run)
+        self.assertEqual(str(run), taken.exception.filename)
         for folder in (run.parent, run):
             self.assertTrue(self.preview.is_directory(folder))
             self.assertEqual("a folder", self.preview.kind_of(folder))

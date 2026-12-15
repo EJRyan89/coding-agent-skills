@@ -1295,12 +1295,15 @@ def parsed_runs(paths: Paths) -> list[tuple[str, bool]]:
 
 @dataclass(frozen=True)
 class PendingRun:
-    """An interrupted run the next deployment will reconcile, whether its recovery will do so without the user, and,
-    where it will not, the WARNING and ERROR lines its steps print, as recovery prints them."""
+    """An interrupted run the next deployment will reconcile, whether its recovery will do so without the user, the
+    WARNING and ERROR lines its steps print, as recovery prints them, which a run recovery reconciles can carry too,
+    and, when the preview met a read it cannot answer as the disk would in this run or a run before it, why the dry
+    run cannot tell whether recovery will reconcile it; such a run is not recoverable and carries no lines."""
 
     run_id: str
     recoverable: bool
     lines: tuple[str, ...] = ()
+    cannot_tell: str | None = None
 
 
 def pending_runs(paths: Paths) -> list[PendingRun]:
@@ -1311,20 +1314,31 @@ def pending_runs(paths: Paths) -> list[PendingRun]:
     and records their writes and lines instead of making them. One preview serves every run, as one recovery does,
     and a run's steps go on past one that stops, as _guarded's do, so a run is recoverable only when every step
     reconciles. What the preview cannot see is a write that fails while recovery acts, such as of a file another
-    program holds open.
+    program holds open. A run whose steps meet a read the preview cannot answer as the disk would is one the dry run
+    cannot tell about, and so is every run after it whose journal recovery can replay, since each is judged on the
+    tree that run's recovery leaves.
     """
     committed = _committed_run_id(paths)
     preview = PreviewIO()
     pending: list[PendingRun] = []
+    untold: str | None = None  # the first run the dry run cannot tell about
     for run_id, entries in _read_journals(paths, committed is not None):
         if entries is None:
             pending.append(PendingRun(run_id, recoverable=False))
+            continue
+        if untold is not None:
+            reason = f"recovery of run {untold} comes first, and the dry run cannot tell what it leaves"
+            pending.append(PendingRun(run_id, recoverable=False, cannot_tell=reason))
             continue
         before = len(preview.lines)
         if committed == run_id:
             recoverable = _complete_committed(preview, paths, run_id, entries) == "settled"
         else:
             recoverable = _roll_back(preview, paths, run_id, entries)
+        if preview.cannot_tell is not None:
+            untold = run_id
+            pending.append(PendingRun(run_id, recoverable=False, cannot_tell=preview.cannot_tell))
+            continue
         pending.append(PendingRun(run_id, recoverable, tuple(preview.lines[before:])))
     return pending
 
