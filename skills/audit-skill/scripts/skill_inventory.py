@@ -248,7 +248,7 @@ comments, without pwsh: its exit keyword in any case where a statement starts, o
 $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
 `Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. A script a command runs whose suffix
 is none of `.py`, `.sh`, `.bash`, and `.ps1` is not read: one a `.js`, `.mjs`, `.cjs`, or `.ts` path names, and the one
-an interpreter OTHER_INTERPRETER names runs, such as ruby or deno, whatever its suffix. Each status word its text holds
+an interpreter OTHER_INTERPRETER names runs as its program, whatever its suffix. Each status word its text holds
 may be one it prints and may start a line it prints, at the line where it first appears, each word's start a non-word
 character follows may be completed at run time, and its exit is unread, on its first line, as `<the whole .<suffix>
 script, not read>`, or `<the whole script, not read>` for one with no suffix. UNPRINTED <file> <line> <word> is a word
@@ -542,8 +542,8 @@ INTERPRETER = re.compile(
 INTERPRETER_WORD = re.compile(r"[|;&`)]|\"[^\"]*\"?|'[^']*'?|[^\s\"'|;&`)]+")
 # The interpreters of the languages the inventory does not read, named as a command word, quoted or not, with or
 # without a folder, before the script they run, whatever its suffix: Node and its runners, Deno, Bun, Ruby, Perl, PHP,
-# R, and Lua. interpreted_scripts reads its first word past its options and their values (INTERPRETER_OPTIONS) as
-# the script, and the rest as its arguments.
+# R, and Lua, matched whole against a command's program (interpreter_commands). interpreted_scripts reads its first
+# word past its options and their values (INTERPRETER_OPTIONS) as the script, and the rest as its arguments.
 OTHER_INTERPRETER = re.compile(
     r"(?<![\w.{}$/\\-])[\"']?(?:[\w.:~/\\-]*[/\\])?"
     r"(node|nodejs|deno|bun|tsx|ts-node|ruby|perl|php|rscript|lua)(?:\.exe)?[\"']?(?=\s|$|[`|;&)])",
@@ -4848,24 +4848,24 @@ def command_scripts(
 
 
 def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[str]:
-    """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: the word
-    `interpreter_operand` finds past its options, and the words after it are the script's arguments, never a script.
-    That word is named only when it is a path through the skill-directory variable, or from the repository root with a
-    folder in it; any other, as a bare `check.js` or a variable, names none, and so does inline code, as `-e`'s. A
-    folder there, which script_is_present tells, is the value of an option the interpreter's table does not list, so
-    the reading goes on past it. A script named in the skill folder that a link leads out of is named unread, for
-    command_scripts to pass over."""
+    """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: only
+    where the interpreter is a command's program (`interpreter_commands`), never another program's argument, its
+    word `interpreter_operand` finds past its options, the words after it being the script's arguments. That word is
+    named only when it is a path through the skill-directory variable, or from the repository root with a folder in
+    it; any other, as a bare `check.js` or a variable, names none, and so does inline code, as `-e`'s. A folder there,
+    which script_is_present tells, is the value of an option the interpreter's table does not list, so the reading
+    goes on past it. A script named in the skill folder that a link leads out of is named unread, for command_scripts
+    to pass over."""
     found: list[str] = []
-    for match in OTHER_INTERPRETER.finditer(command):
-        words: list[str] = []
-        for word in INTERPRETER_WORD.findall(command, match.end()):
-            if word in ("|", ";", "&", "`", ")"):
-                break
-            words.append(word.strip("\"'"))
+    for words, raws in interpreter_commands(command):
+        match = OTHER_INTERPRETER.fullmatch(words[0])
+        if match is None:
+            continue
         options = INTERPRETER_OPTIONS[match.group(1).lower()]
-        index = interpreter_operand(options, words, 0)
-        while index is not None:
-            text = words[index]
+        operand = interpreter_operand(options, words[1:], 0)
+        while operand is not None:
+            index, cut = operand
+            text = raws[1 + index].strip("\"'")[cut:]
             if text.startswith(SKILL_DIR_PREFIX):
                 path = folder / text.removeprefix(SKILL_DIR_PREFIX)
             elif root is not None and "/" in text and not text.startswith(("$", "~", "/")):
@@ -4876,37 +4876,77 @@ def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[s
                 try:
                     script_is_present(path)
                 except NotAFile:  # a folder, an option's value its table does not list
-                    index = interpreter_operand(options, words, index + 1)
+                    operand = interpreter_operand(options, words[1:], index + 1)
                     continue
             found.append(text)
             break
     return found
 
 
-def interpreter_operand(options: InterpreterOptions, words: list[str], start: int) -> int | None:
-    """The index among an interpreter's words, from `start`, of the first that is no option, option value, or runner's
-    `run`, read by option_reader's option_word as getopt reads it, a bundle and an attached value included; or None
-    when an inline-code option comes first, so the command runs no script file, or the words end. The value of a
-    script option, as php's -f, is that word; an option the table does not list is taken to take no value."""
+def interpreter_commands(text: str) -> list[tuple[list[str], list[str]]]:
+    """Each command a text runs whose program is an interpreter OTHER_INTERPRETER names, as the one Bash grammar reads
+    the text: every simple command, wherever Bash starts one, in a list, a pipeline, or a substitution, past its
+    assignments and each wrapper command_wrappers reads, such as env or sudo, and each command the script eval or a
+    shell's -c runs. Each is given twice from the interpreter's name: its words as word_text gives them, for reading
+    its options, and as written, for naming its script. A text the grammar refuses runs none this reads."""
+    try:
+        commands = bash_syntax.simple_commands(text)
+    except BashSyntaxError:
+        return []
+    found: list[tuple[list[str], list[str]]] = []
+    for command in commands:
+        words = bash_syntax.command_words(command)
+        raws = [word.raw for word in command.words[len(command.words) - len(words) :]]
+        while words:
+            name = command_wrappers.bash_program(words[0])
+            if OTHER_INTERPRETER.fullmatch(words[0]):
+                found.append((words, raws))
+                break
+            if name == "eval":
+                found.extend(interpreter_commands(" ".join(words[1:])))
+                break
+            if name in command_wrappers.SCRIPT_SHELLS:
+                index = command_wrappers.shell_script_index(words[1:])
+                if index is not None:
+                    found.extend(interpreter_commands(words[1 + index]))
+                break
+            inner = command_wrappers.unwrapped([name, *words[1:]])
+            # A wrapper's command is the words it ends with; one it cannot read, named UNREAD_PROGRAM, runs none here.
+            if not inner or len(inner) >= len(words) or inner != words[len(words) - len(inner) :]:
+                break
+            raws = raws[len(words) - len(inner) :]
+            words = inner
+    return found
+
+
+def interpreter_operand(options: InterpreterOptions, words: list[str], start: int) -> tuple[int, int] | None:
+    """Where the script stands among an interpreter's words, from `start`: the index of its word and how many of that
+    word's characters come before it, past the options, their values, and a runner's `run`, read by option_reader's
+    option_word as getopt reads them, a bundle and an attached value included. A script option's value, as php's -f,
+    is the script, after it or attached, as `-f<script>` or `--file=<script>`; otherwise the script is the first word
+    that is no option. None when an inline-code option comes first, so the command runs no script file, or the words
+    end. An option the table does not list is taken to take no value."""
     index = start
     while index < len(words):
         word = words[index]
         if word == "--":
-            return index + 1 if index + 1 < len(words) else None
+            return (index + 1, 0) if index + 1 < len(words) else None
         if word in INTERPRETER_SUBCOMMANDS:
             index += 1
             continue
         if len(word) < 2 or not word.startswith("-"):
-            return index
+            return index, 0
         read = option_word(options.table, word)
         if read is None:
             index += 1
             continue
-        taken, valued, _ = read
+        taken, valued, attached = read
         if valued in options.inline:
             return None
         if valued in options.script:
-            return index + 1 if taken and index + 1 < len(words) else None
+            if attached:
+                return index, len(word) - len(attached)
+            return (index + 1, 0) if taken and index + 1 < len(words) else None
         index += 1 + taken
     return None
 

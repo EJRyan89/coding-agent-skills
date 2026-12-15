@@ -2536,6 +2536,8 @@ class StatusLineTests(TemporaryTestCase):
             ("perl -I some/lib ${CLAUDE_SKILL_DIR}/scripts/run.pl", "run.pl"),
             ("php -d memory_limit=1G -f ${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
             ("php -c conf/php.ini ${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
+            ("php -f${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
+            ("php --file=${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
             ("ts-node -P config/tsconfig.json ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
             ("deno run -c conf/deno.json ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
             ("bun --preload @swc/register ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
@@ -2552,6 +2554,57 @@ class StatusLineTests(TemporaryTestCase):
                 code, lines, error = run("scan", str(folder))
                 self.assertEqual((0, ""), (code, error))
                 self.assertEqual([], [line for line in lines if line.startswith("SCRIPT_MISSING ")])
+
+    def test_an_interpreter_named_as_another_program_s_argument_runs_nothing(self) -> None:
+        # The interpreter's name was matched anywhere in a command, so another program's argument such as rg's pattern
+        # named the file after it as an unread script, and a stated exit code only it was taken to give went unreported.
+        for command in (
+            "rg node ${CLAUDE_SKILL_DIR}/notes/setup.txt",
+            "apt install ruby ${CLAUDE_SKILL_DIR}/notes/setup.txt",
+            "echo perl ${CLAUDE_SKILL_DIR}/notes/setup.txt",
+            "grep -n php ${CLAUDE_SKILL_DIR}/notes/setup.txt | head -1",
+        ):
+            with self.subTest(command):
+                folder = self.skill(
+                    "```bash\n" + command + "\n```\n\nIt exits 4 when the lock file is stale.\n",
+                    "import sys\n\nsys.exit(0)\n",
+                )
+                write(folder / "notes" / "setup.txt", "STALE\n")
+                self.assertEqual([], skill_inventory.interpreted_scripts(command, folder, folder.parent.parent))
+                skill = (folder / "SKILL.md").as_posix()
+                self.assertEqual([f"EXIT_MISMATCH {skill} 8 4"], self.status(folder))
+
+    def test_an_interpreter_that_is_a_command_s_program_names_its_script(self) -> None:
+        # Each place Bash starts the interpreter as a command's program: after env and its assignments, sudo, time, or
+        # a list's operator, in a pipeline or a substitution, through a shell's -c or eval, and after `--`.
+        for command, name in (
+            ("env FOO=1 node ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ('FOO=1 node "${CLAUDE_SKILL_DIR}/scripts/run.js" --flag', "run.js"),
+            ("true && ruby ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
+            ("cat in.txt | ruby ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
+            ("sudo -u app /usr/bin/env ruby ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
+            ("time node ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("out=$(node ${CLAUDE_SKILL_DIR}/scripts/run.js)", "run.js"),
+            ("bash -c 'node ${CLAUDE_SKILL_DIR}/scripts/run.js'", "run.js"),
+            ("eval 'ruby ${CLAUDE_SKILL_DIR}/scripts/run.rb'", "run.rb"),
+            ("node -- ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("node --inspect -- ${CLAUDE_SKILL_DIR}/scripts/run.js a b", "run.js"),
+        ):
+            with self.subTest(command):
+                folder = self.skill("Run `" + command + "`.\n", "import sys\n\nsys.exit(0)\n")
+                write(folder / "scripts" / name, 'puts "FRESH"\n')
+                self.assertEqual(
+                    ["${CLAUDE_SKILL_DIR}/scripts/" + name],
+                    skill_inventory.interpreted_scripts(command, folder, folder.parent.parent),
+                )
+
+    def test_an_interpreter_whose_options_end_with_no_script_names_none(self) -> None:
+        folder = self.skill("Run `php -f`.\n", "import sys\n\nsys.exit(0)\n")
+        for command in ("php -f", "php --file", "node --", "node -r", "ruby"):
+            with self.subTest(command):
+                self.assertEqual([], skill_inventory.interpreted_scripts(command, folder, folder.parent.parent))
+        code, _, error = run("scan", str(folder))
+        self.assertEqual((0, ""), (code, error))
 
     def test_an_interpreter_names_a_script_from_the_repository_root_and_none_without_a_folder(self) -> None:
         folder = self.skill("Run `ruby scripts/check.rb`. It prints `FRESH`.\n", "import sys\n\nsys.exit(0)\n")
