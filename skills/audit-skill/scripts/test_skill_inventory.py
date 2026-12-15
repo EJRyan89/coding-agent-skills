@@ -2532,7 +2532,7 @@ class StatusLineTests(TemporaryTestCase):
             ("node --require=dotenv/config ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
             ("ruby -r json/add/core ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
             ("ruby -C some/dir ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
-            ("perl -M Data::Dumper ${CLAUDE_SKILL_DIR}/scripts/run.pl", "run.pl"),
+            ("perl -MData::Dumper ${CLAUDE_SKILL_DIR}/scripts/run.pl", "run.pl"),
             ("perl -I some/lib ${CLAUDE_SKILL_DIR}/scripts/run.pl", "run.pl"),
             ("php -d memory_limit=1G -f ${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
             ("php -c conf/php.ini ${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
@@ -2542,6 +2542,21 @@ class StatusLineTests(TemporaryTestCase):
             ("deno run -c conf/deno.json ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
             ("bun --preload @swc/register ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
             ("lua -l lib/util ${CLAUDE_SKILL_DIR}/scripts/run.lua", "run.lua"),
+            ('php -f"${CLAUDE_SKILL_DIR}/scripts/run.php"', "run.php"),
+            ('php --file="${CLAUDE_SKILL_DIR}/scripts/run.php"', "run.php"),
+            ("php -f'${CLAUDE_SKILL_DIR}/scripts/run.php'", "run.php"),
+            ("node --env-file-if-exists config/.env ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("node --inspect-port 9230 ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("node --test-reporter spec ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("deno run --ext ts ${CLAUDE_SKILL_DIR}/scripts/run", "run"),
+            ("bun -c ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("bun --cwd some/dir ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("tsx --tsconfig config/tsconfig.json ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("ts-node --compiler-host ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("ts-node -H ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("ruby -F ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
+            ("perl -Ilibc ${CLAUDE_SKILL_DIR}/scripts/run.pl", "run.pl"),
+            ("php -B 'echo 1;' -F ${CLAUDE_SKILL_DIR}/scripts/run.php -E 'echo 2;'", "run.php"),
         ):
             with self.subTest(command):
                 folder = self.skill("Run `" + command + "`.\n", "import sys\n\nsys.exit(0)\n")
@@ -2589,6 +2604,23 @@ class StatusLineTests(TemporaryTestCase):
             ("eval 'ruby ${CLAUDE_SKILL_DIR}/scripts/run.rb'", "run.rb"),
             ("node -- ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
             ("node --inspect -- ${CLAUDE_SKILL_DIR}/scripts/run.js a b", "run.js"),
+            ("ruby3.3 ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
+            ("/usr/local/bin/ruby3.3 ${CLAUDE_SKILL_DIR}/scripts/run.rb", "run.rb"),
+            ("php8.2 -f ${CLAUDE_SKILL_DIR}/scripts/run.php", "run.php"),
+            ("lua5.4 ${CLAUDE_SKILL_DIR}/scripts/run.lua", "run.lua"),
+            ("perl5.36.0 ${CLAUDE_SKILL_DIR}/scripts/run.pl", "run.pl"),
+            ("node18 ${CLAUDE_SKILL_DIR}/scripts/run.js", "run.js"),
+            ("deno run ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("deno test -A ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("deno serve ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("deno bench ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("deno watch ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("bun run ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("bun test ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("bun --watch run ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("tsx watch ${CLAUDE_SKILL_DIR}/scripts/run.ts", "run.ts"),
+            ("env -S 'ruby ${CLAUDE_SKILL_DIR}/scripts/run.rb'", "run.rb"),
+            ('ruby "${CLAUDE_SKILL_DIR}"/scripts/run.rb', "run.rb"),
         ):
             with self.subTest(command):
                 folder = self.skill("Run `" + command + "`.\n", "import sys\n\nsys.exit(0)\n")
@@ -2600,11 +2632,68 @@ class StatusLineTests(TemporaryTestCase):
 
     def test_an_interpreter_whose_options_end_with_no_script_names_none(self) -> None:
         folder = self.skill("Run `php -f`.\n", "import sys\n\nsys.exit(0)\n")
-        for command in ("php -f", "php --file", "node --", "node -r", "ruby"):
+        for command in ("php -f", "php --file", "node --", "node -r", "ruby", "node 'open", "bash -x scripts/run.sh"):
             with self.subTest(command):
                 self.assertEqual([], skill_inventory.interpreted_scripts(command, folder, folder.parent.parent))
         code, _, error = run("scan", str(folder))
         self.assertEqual((0, ""), (code, error))
+
+    def test_an_interpreter_that_runs_no_script_file_names_none(self) -> None:
+        # A syntax check, a package script, a task, or a word the interpreter reads as the file it runs, as node reads
+        # `run`, named the path after it, whose status words were then taken as ones the skill may print.
+        for command in (
+            "node run ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "node --run build ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "node --check ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "node -c ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "ruby -c ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "ruby -wc ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "perl -c ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "perl -wc ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "php -l ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "php --syntax-check ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "deno task build ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "deno eval 'import \"./scripts/check.rb\"'",
+            "deno run run ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "php --ini=diff ${CLAUDE_SKILL_DIR}/scripts/check.rb",
+            "node $CLAUDE_SKILL_DIR/scripts/check.rb",
+            'node "$(dirname x)"/scripts/check.rb',
+            "node ${CLAUDE_SKILL_DIR}/scripts/$(cat name).rb",
+        ):
+            with self.subTest(command):
+                folder = self.skill(
+                    "Run `" + command + "`; it prints `STALE` when the cache is old.\n",
+                    "import sys\n\nsys.exit(0)\n",
+                )
+                write(folder / "scripts" / "check.rb", 'puts "STALE"\n')
+                self.assertEqual([], skill_inventory.interpreted_scripts(command, folder, folder.parent.parent))
+                skill = (folder / "SKILL.md").as_posix()
+                self.assertIn(f"UNPRINTED {skill} 4 STALE", self.status(folder))
+
+    def test_an_interpreter_runs_its_first_word_even_a_folder_and_names_none_then(self) -> None:
+        # A folder in the script's place was read past, as an option's value, so a later path was named; node runs
+        # the folder's index or the main its package.json names, which the inventory does not find.
+        command = "node ${CLAUDE_SKILL_DIR}/scripts/tooldir ${CLAUDE_SKILL_DIR}/scripts/conf.json"
+        folder = self.skill("Run `" + command + "`.\n", "import sys\n\nsys.exit(0)\n")
+        write(folder / "scripts" / "tooldir" / "index.js", 'console.log("FRESH")\n')
+        write(folder / "scripts" / "conf.json", "{}\n")
+        self.assertEqual([], skill_inventory.interpreted_scripts(command, folder, folder.parent.parent))
+        code, _, error = run("scan", str(folder))
+        self.assertEqual((0, ""), (code, error))
+
+    def test_a_span_an_interpreter_runs_in_is_read_wherever_bash_starts_it(self) -> None:
+        # A span whose interpreter came after an assignment, or had a version in its name, was not read as a command.
+        for span in (
+            "FOO=1 ruby ${CLAUDE_SKILL_DIR}/scripts/gone.rb",
+            "ruby3.3 ${CLAUDE_SKILL_DIR}/scripts/gone.rb",
+            "true && ruby ${CLAUDE_SKILL_DIR}/scripts/gone.rb",
+        ):
+            with self.subTest(span):
+                folder = self.skill("Run `" + span + "`.\n", "import sys\n\nsys.exit(0)\n")
+                code, lines, error = run("scan", str(folder))
+                self.assertEqual((0, ""), (code, error))
+                skill = (folder / "SKILL.md").as_posix()
+                self.assertIn(f"SCRIPT_MISSING {skill} 4 " + "${CLAUDE_SKILL_DIR}/scripts/gone.rb", lines)
 
     def test_an_interpreter_names_a_script_from_the_repository_root_and_none_without_a_folder(self) -> None:
         folder = self.skill("Run `ruby scripts/check.rb`. It prints `FRESH`.\n", "import sys\n\nsys.exit(0)\n")
