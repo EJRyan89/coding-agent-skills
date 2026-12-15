@@ -1056,7 +1056,7 @@ TREE_READ_ALLOWED = {
     "script_is_present": (
         "whether a script a command names is there, as the runtime running the command finds it, its links followed; "
         "one leading out of the skill folder is a script outside it, which the status lines read by design",
-        ("command_scripts", "runs_repository_code"),
+        ("command_scripts", "interpreted_scripts", "runs_repository_code"),
     ),
     "listed_entries": (
         "lists a folder outside the examined one: the source tree's runtime prompt samples, its trigger scenarios, or "
@@ -4781,7 +4781,9 @@ def command_scripts(
 def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[str]:
     """The script each interpreter OTHER_INTERPRETER names runs in a command, whatever its suffix, as written: the
     first word after it, past its options and a runner's `run`, that names a path through the skill-directory
-    variable, or from the repository root with a folder in it, and is no folder, as an option's value may be."""
+    variable, or from the repository root with a folder in it, and is no folder, as an option's value may be, which
+    script_is_present tells; a script named in the skill folder that a link leads out of is named unread, for
+    command_scripts to pass over."""
     found: list[str] = []
     for match in OTHER_INTERPRETER.finditer(command):
         for word in INTERPRETER_WORD.findall(command, match.end()):
@@ -4796,9 +4798,13 @@ def interpreted_scripts(command: str, folder: Path, root: Path | None) -> list[s
                 path = root / text
             else:
                 continue
-            if not path.is_dir():
-                found.append(text)
-                break
+            if not passed_over(folder, path):
+                try:
+                    script_is_present(path)
+                except NotAFile:  # a folder, as an option's value may name
+                    continue
+            found.append(text)
+            break
     return found
 
 

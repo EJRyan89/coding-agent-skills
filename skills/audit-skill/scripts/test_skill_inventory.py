@@ -2462,7 +2462,7 @@ class StatusLineTests(TemporaryTestCase):
         code, lines, error = run("scan", str(folder))
         self.assertEqual((0, ""), (code, error))
         self.assertIn(
-            f"SCRIPT_MISSING {(folder / 'SKILL.md').as_posix()} 4 ${{CLAUDE_SKILL_DIR}}/scripts/gone.rb", lines
+            "SCRIPT_MISSING " + (folder / "SKILL.md").as_posix() + " 4 ${CLAUDE_SKILL_DIR}/scripts/gone.rb", lines
         )
 
     def test_a_line_a_script_not_read_completes_at_run_time_is_printed(self) -> None:
