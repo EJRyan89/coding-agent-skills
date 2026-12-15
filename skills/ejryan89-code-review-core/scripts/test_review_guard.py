@@ -975,6 +975,16 @@ class ReadLogTests(GuardFixture):
                 )
                 self.assertTrue(log.exists() and counted.exists(), "no log is removed")
 
+    def test_counting_accepts_an_unmatched_line_at_either_end_of_the_diffs_count(self) -> None:
+        # A Read can start at the diff's first line and at its last, so the guard writes an unmatched entry at either;
+        # the refusal above holds the entries just past each end, line 0 and a line past the count.
+        log = guard.read_log(self.run_directory, "sql-review", 0)
+        size = (self.source / "app" / "Service.cs").stat().st_size
+        for shape in ('{"unmatched": [1, 1]}', '{"unmatched": [1, 2]}', '{"unmatched": [2, 2]}'):
+            with self.subTest(shape):
+                log.write_text(f'"app/Service.cs"\n{shape}\n', encoding="utf-8")
+                self.assertEqual({"files": 1, "bytes": size, "searches": 0}, self.counts()["sql-review"])
+
     def test_a_claim_records_its_run_and_role_and_a_refused_one_leaves_no_claim(self) -> None:
         # A claim the JSON writer refuses fails the guard's evaluation, which the hook turns into a denial, and leaves
         # no empty claim file a later call would read as unreadable.
