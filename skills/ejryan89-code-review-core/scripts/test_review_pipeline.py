@@ -2204,6 +2204,12 @@ class PendingAttemptTests(PipelineFixture):
         lines = [json.dumps({"stops": True}), json.dumps({"diff": [1, total if last is None else last, total]})]
         log.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
 
+    def marker(self, role: Mapping[str, Any]) -> Path:
+        """The marker the guard reserves the role's current attempt with before it reserves the attempt's tracked log
+        empty, where the run folder refuses hard links; spelled here, since no other writer makes a file of its name."""
+        log = self.log(role)
+        return log.with_name(f"{log.name}.reserving")
+
     def ended(self, role: Mapping[str, Any]) -> None:
         """The SubagentStop hook's mark of the end of the reviewer that claimed the role's current attempt."""
         with self.log(role).open("a", encoding="utf-8") as handle:
@@ -2238,6 +2244,73 @@ class PendingAttemptTests(PipelineFixture):
         self.clock.now += 42
         self.assertEqual((0, f"RUNNING {SELECTOR} generic-review 42s\n"), self.check(ready))
         self.assertEqual(1, self.attempts(ready))
+
+    def test_a_check_while_a_tracked_log_is_reserved_empty_holds_the_attempt(self) -> None:
+        # Where the run folder refuses hard links, the tracked log is reserved empty and then filled; a check in that
+        # moment holds the attempt, as it holds any tracked claim's, never spending it as an untracked claim's.
+        ready = self.prepare_now()
+        retry = self.set_aside(ready)
+        log = self.log(retry)
+        link, replace = os.link, os.replace
+        seen = []
+
+        def refusing_the_log(source: Any, destination: Any, *args: Any, **kwargs: Any) -> None:
+            if Path(destination) == log:
+                raise OSError(errno.EXDEV, os.strerror(errno.EXDEV), str(source), None, str(destination))
+            link(source, destination, *args, **kwargs)
+
+        def checked_first(source: Any, destination: Any, *args: Any, **kwargs: Any) -> None:
+            if Path(destination) == log:
+                self.assertEqual(0, log.stat().st_size, "the log is still its empty reservation")
+                seen.append(self.check(ready))
+            replace(source, destination, *args, **kwargs)
+
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": retry["prompt_file"]},
+            "cwd": str(self.root),
+            "agent_id": "a71dab35ebc1b97eb",
+        }
+        with (
+            mock.patch.object(guard, "CLAIMS", self.root / "claims"),
+            mock.patch.object(os, "link", refusing_the_log),
+            mock.patch.object(os, "replace", checked_first),
+        ):
+            self.assertIsNone(guard.decide(event, stops=True))
+        self.assertEqual([(0, f"RUNNING {SELECTOR} generic-review 0s\n")], seen)
+        self.assertEqual(1, self.attempts(ready), "the attempt is not spent")
+        self.assertEqual(
+            (0, f"RUNNING {SELECTOR} generic-review 0s\n"), self.check(ready), "and is tracked once filled"
+        )
+
+    def test_a_marker_a_crash_left_holds_the_attempt_until_the_reviewer_limit(self) -> None:
+        # A guard killed after its marker, before or after it reserved the log empty, leaves the attempt held as
+        # running, which the reviewer limit bounds like any running reviewer.
+        for reserved in (False, True):
+            with self.subTest(reserved=reserved):
+                ready = self.prepare_now(force=True)
+                retry = self.set_aside(ready)
+                self.marker(retry).touch()
+                if reserved:
+                    self.log(retry).touch()
+                limit = review_dispatch.REVIEWER_LIMIT_SECONDS
+                self.clock.now = self.state(ready)["offered"]["generic-review"]["at"] + limit - 1
+                self.assertEqual((0, f"RUNNING {SELECTOR} generic-review {limit - 1}s\n"), self.check(ready))
+                self.assertEqual(1, self.attempts(ready))
+                self.clock.now += 1
+                code, out = self.check(ready)
+                self.assertEqual(1, code)
+                self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+
+    def test_an_empty_log_with_no_marker_is_an_untracked_claim_spent_at_once(self) -> None:
+        # A claim made through an agent loaded before the tracked command leaves its log empty until its first logged
+        # read; with no marker beside it, it is untracked, as before, and its reviewer's end is never marked.
+        ready = self.prepare_now()
+        retry = self.set_aside(ready)
+        self.log(retry).touch()
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
 
     def test_a_tracked_retry_that_ended_without_a_result_fails_the_role(self) -> None:
         ready = self.prepare_now()

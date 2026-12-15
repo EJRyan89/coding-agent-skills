@@ -28,6 +28,7 @@ from review_guard import (
     is_stops_entry,
     is_unmatched_entry,
     read_log,
+    reservation_marker,
     reviewer_agent_type,
 )
 from review_hosts import (
@@ -823,8 +824,9 @@ def _started(run: Path, state: RunState, role: str) -> str:
     """Whether the role's current attempt has started, is running, or ended, from what its runtime leaves:
 
     - Claude Code's guarded subagents: no read log is an attempt no reviewer claimed; a log whose first entry is the
-      stops mark is a reviewer whose Stop hook marks its end, running until that `ended` mark; any other log is a
-      claim made through an agent loaded before the Stop hook existed, untracked.
+      stops mark is a reviewer whose Stop hook marks its end, running until that `ended` mark; a log missing or empty
+      beside its `reservation_marker` is such a claim still being made where the run folder has no hard links,
+      running; any other log is a claim made through an agent loaded before the Stop hook existed, untracked.
     - An inline run: the attempt next-role last handed out, `taken`, ended once check runs, since the session is the
       reviewer and works one role at a time; any other is not started.
     - The Copilot CLI host: a claim older than the attempt is a retry no dispatch started; the claim of this attempt
@@ -842,10 +844,13 @@ def _started(run: Path, state: RunState, role: str) -> str:
         return NOT_STARTED_STATE if claim is None or claim.get("generation", 0) < attempt else ENDED_STATE
     if guard_runs(state["runtime"], dispatch):
         log = read_log(run, role, attempt)
+        reserving = file_presence.is_present(reservation_marker(log), other_is_absent=True)
         if not file_presence.is_present(log, other_is_absent=True):
-            return NOT_STARTED_STATE
+            return RUNNING_STATE if reserving else NOT_STARTED_STATE
         entries = [entry for _, entry in _log_entries(log)]
-        if not entries or not is_stops_entry(entries[0]):
+        if not entries:
+            return RUNNING_STATE if reserving else UNTRACKED_STATE
+        if not is_stops_entry(entries[0]):
             return UNTRACKED_STATE
         return ENDED_STATE if any(is_ended_entry(entry) for entry in entries) else RUNNING_STATE
     return NOT_STARTED_STATE if state.get("rehanded", {}).get(role) != attempt else UNTRACKED_STATE

@@ -383,50 +383,92 @@ UNGUARDED = (
 )
 
 
+def reservation_marker(log: Path) -> Path:
+    """The marker that reserves a tracked claim's attempt where the run folder's file system refuses the hard link its
+    read log is made whole through: created exclusively before the log is reserved empty and filled, so check reads an
+    empty or missing log beside it as a tracked claim being made, held as running, never as an untracked claim. No
+    other writer makes one, so an empty log with none beside it stays an untracked claim's, as an agent loaded before
+    the tracked command leaves it. It is removed only with a claim that was then not made, as its log is."""
+    return log.with_name(f"{log.name}.reserving")
+
+
+def _held(log: Path) -> bool:
+    """Whether a claim holds or is being made of the attempt `log` is the read log of: the log or its marker is
+    there."""
+    return any(file_presence.is_present(path, other_is_absent=True) for path in (log, reservation_marker(log)))
+
+
 class AttemptHeld(Exception):
-    """The read log of the attempt a first read would claim is already there: a claim already holds the attempt."""
+    """The read log of the attempt a first read would claim, or its marker, is already there: a claim already holds
+    the attempt, or is being made of it."""
 
 
-def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> Path | None:
+def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tuple[Path, ...]:
     """Create the read log of the attempt at the role a claim is being made at, exclusively, so a reviewer the guard
-    held is told from one no guard held, which has none, and one attempt is one claim's: a log already there, a file,
-    raises AttemptHeld. With `stops`, the log is created holding STOPS_ENTRY through `atomic_file.create_bytes`, whole
-    or not at all where the run folder's file system has hard links, so no reader sees a tracked claim's log without
-    its mark; where it refuses them, the log is reserved empty and then filled, and a check in that moment reads it as
-    an untracked attempt, judged as one claimed before the mark existed. Without `stops`, the log is created empty.
+    held is told from one no guard held, which has none, and one attempt is one claim's: a log or its marker already
+    there, a file, raises AttemptHeld. With `stops`, the log holds STOPS_ENTRY, as `_start_tracked_log` makes it;
+    without it, the log is created empty.
 
-    Returns the log it created, or None where it made none: a role ID no log is named for, a log it could not create,
-    or something other than a file in its place, which leaves the claim with no log, as every earlier release left it,
-    and check refuses the result as UNGUARDED."""
+    Returns the files it created, for `_drop_log` to remove should the claim then not be made, or none: a role ID no
+    log is named for, a log it could not create, or something other than a file in its place, which leaves the claim
+    with no log, as every earlier release left it, and check refuses the result as UNGUARDED."""
     if not ROLE_ID.fullmatch(role):
-        return None
+        return ()
     log = read_log(run, role, attempt)
     try:
         if stops:
-            # A run folder whose file system refuses the hard link puts the log in place in two steps, empty for a
-            # moment, which check reads as an untracked claim, judged as one made before the mark.
-            atomic_file.create_bytes(log, STOPS_LINE, allow_empty_reservation=True)
-        else:
-            with contextlib.suppress(FileExistsError):  # a `work` that is not a folder fails the create below
-                log.parent.mkdir()
-            os.close(atomic_file.create_exclusive(log, os.O_WRONLY))
+            return _start_tracked_log(log)
+        with contextlib.suppress(FileExistsError):  # a `work` that is not a folder fails the create below
+            log.parent.mkdir()
+        os.close(atomic_file.create_exclusive(log, os.O_WRONLY))
     except FileExistsError:
-        if claimed(run, role, attempt):
+        if _held(log):
             raise AttemptHeld from None
-        return None
+        return ()
     except atomic_file.UnfinishedCopyError as exc:  # the log is in place when made, its copy left for no reader
-        return log if exc.made else None
+        return (log,) if exc.made else ()
     except OSError:
-        return None
-    return log
+        return ()
+    return (log,)
 
 
-def _drop_log(log: Path | None) -> None:
-    """Remove the read log `_start_log` created for a claim that was then not made, so the attempt is left for a
-    reviewer whose claim is; a log it cannot remove stays, and the attempt is held as claimed."""
-    if log is not None:
+def _start_tracked_log(log: Path) -> tuple[Path, ...]:
+    """Create a tracked claim's read log holding STOPS_ENTRY, whole or not at all through `atomic_file.create_bytes`,
+    so no reader sees it without its mark. Where the run folder's file system refuses the hard link that takes, the
+    attempt is reserved instead by its `reservation_marker`, created exclusively, and the log is then reserved empty
+    and filled; check reads the marker beside a missing or empty log as this claim being made. Returns the files it
+    created; a failure once the marker is made removes the marker, unless the log is in place, and is raised as it
+    was."""
+    try:
+        atomic_file.create_bytes(log, STOPS_LINE)
+    except (FileExistsError, atomic_file.UnfinishedCopyError):
+        raise
+    except OSError as exc:
+        if exc.errno not in atomic_file.NO_HARD_LINK_ERRNOS or exc.filename != str(log):
+            raise
+    else:
+        return (log,)
+    marker = reservation_marker(log)
+    os.close(atomic_file.create_exclusive(marker, os.O_WRONLY))
+    try:
+        atomic_file.create_bytes(log, STOPS_LINE, allow_empty_reservation=True)
+    except atomic_file.UnfinishedCopyError as exc:
+        if exc.made:
+            return (marker, log)
+        _drop_log((marker,))
+        raise
+    except BaseException:
+        _drop_log((marker,))
+        raise
+    return (marker, log)
+
+
+def _drop_log(made: tuple[Path, ...]) -> None:
+    """Remove the read log and marker `_start_log` created for a claim that was then not made, so the attempt is left
+    for a reviewer whose claim is; a file it cannot remove stays, and the attempt is held as claimed."""
+    for path in made:
         with contextlib.suppress(OSError):
-            log.unlink()
+            path.unlink()
 
 
 def is_stops_entry(entry: object) -> bool:
@@ -849,10 +891,10 @@ def _claim(agent: str, path: Path, *, stops: bool = False) -> None:
     its claim whole or not at all. One attempt is one reviewer's: a first read of the prompt of an attempt whose log is
     already there is denied, naming ANOTHER_REVIEWER, so a second reviewer started on an attempt reads nothing and
     claims nothing, and the first's reads and result stand. The log is reserved before the claim is made, so of two
-    agents racing for one attempt only the one whose exclusive create made the log claims it; a pre-check of the log
-    would let both through. When two first calls of one agent race, the one that finds the log reserved is judged
-    against the agent's claim once that is in place, as a later read, and denied while it is not, which the agent's
-    next read mends.
+    agents racing for one attempt only the one whose exclusive create made the log, or, where the run folder has no
+    hard links, its `reservation_marker`, claims it; a pre-check of the log would let both through. When two first
+    calls of one agent race, the one that finds the log reserved is judged against the agent's claim once that is in
+    place, as a later read, and denied while it is not, which the agent's next read mends.
 
     With `stops`, as the agent's tracked command passes it, the log's first entry is STOPS_ENTRY, telling check that
     this reviewer's end will be marked, so check may wait for it.
@@ -878,28 +920,28 @@ def _claim(agent: str, path: Path, *, stops: bool = False) -> None:
     _prune_claims(claims)
     target = claims / f"{agent}.json"
     try:
-        log = _start_log(run, role["id"], role["attempt"], stops=stops)
+        made = _start_log(run, role["id"], role["attempt"], stops=stops)
     except AttemptHeld:
         _judge_as_claimed(agent, path, Denied(ANOTHER_REVIEWER.format(role=role["id"])))
         return
     try:
         atomic_file.create_bytes(target, claim.encode("utf-8"), mode=0o600)
     except FileExistsError:
-        _drop_log(log)
+        _drop_log(made)
         _judge_as_claimed(agent, path, Denied(UNREADABLE_CLAIM))
     except atomic_file.UnfinishedCopyError as exc:
         if not exc.made:
-            _drop_log(log)
+            _drop_log(made)
             raise Denied(_unmade(target, exc)) from exc
         if not isinstance(exc.failure, OSError):
             raise Denied(
                 f"this reviewer's claim is made, but the copy it was written through is left; {FIRST}"
             ) from exc
     except OSError as exc:
-        _drop_log(log)
+        _drop_log(made)
         raise Denied(_unmade(target, exc)) from exc
     except BaseException:
-        _drop_log(log)
+        _drop_log(made)
         raise
 
 

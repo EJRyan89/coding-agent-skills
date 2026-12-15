@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, ClassVar, override
 from unittest import mock
@@ -3595,10 +3596,15 @@ class AttemptMarkTests(GuardFixture):
         self.tracked_claim(agent=OTHER_AGENT)
         self.assertEqual([self.STOPS], self.entries())
 
-    def test_a_run_folder_that_refuses_hard_links_still_tracks_the_claim(self) -> None:
-        # A tracked log is created whole through a hard link, which the run's folder may refuse where the claims
-        # folder, on another file system, does not; the log is then reserved empty and filled, so the claim is still
-        # made and still tracked, as a run folder that never refuses one leaves it.
+    def marker(self) -> Path:
+        """The marker the guard reserves attempt 0 at csharp-review with before it reserves the tracked log empty;
+        spelled here, since no other writer makes a file of its name."""
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        return log.with_name(f"{log.name}.reserving")
+
+    @contextlib.contextmanager
+    def no_hard_links_for_the_log(self) -> Iterator[None]:
+        """The run folder's file system refusing the hard link that puts attempt 0's tracked log in place whole."""
         log = guard.read_log(self.run_directory, "csharp-review", 0)
         link = os.link
 
@@ -3608,12 +3614,50 @@ class AttemptMarkTests(GuardFixture):
             link(source, destination, *args, **kwargs)
 
         with mock.patch.object(os, "link", refusing_the_log):
+            yield
+
+    def test_a_run_folder_that_refuses_hard_links_still_tracks_the_claim(self) -> None:
+        # A tracked log is created whole through a hard link, which the run's folder may refuse where the claims
+        # folder, on another file system, does not; the attempt is then reserved by a marker, the log reserved empty
+        # beside it and filled, so the claim is still made and still tracked, and the marker stays, as the log does.
+        with self.no_hard_links_for_the_log():
             self.tracked_claim()
         self.assertEqual([self.STOPS], self.entries())
+        self.assertTrue(self.marker().is_file())
         self.assertEqual(
             {"run": str(self.run_directory), "role": "csharp-review", "attempt": 0},
             json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
         )
+
+    def test_a_marker_already_there_refuses_a_second_claim_of_its_attempt(self) -> None:
+        # The marker is the reservation where the log cannot be made whole, so a second reviewer, or one after a guard
+        # killed between its marker and its log, claims nothing and reads nothing of the attempt.
+        self.marker().parent.mkdir(parents=True, exist_ok=True)
+        self.marker().touch()
+        with self.no_hard_links_for_the_log():
+            reason = guard.decide(self.claim_event(OTHER_AGENT), stops=True)
+        self.assert_denied(reason, "is being claimed, or another reviewer holds it")
+        self.assert_no_claim("the second claim is not made")
+        self.assertFalse(guard.read_log(self.run_directory, "csharp-review", 0).exists(), "nor its log")
+        self.assertTrue(self.marker().is_file(), "and the marker stays")
+
+    def test_a_claim_that_fails_after_its_marker_removes_the_marker_with_the_log(self) -> None:
+        # A marker and log a failed claim leaves would hold the attempt from every reviewer until the reviewer limit.
+        create = atomic_file.create_bytes
+
+        def failing_claim(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+            create(path, data, **kwargs)
+
+        with self.no_hard_links_for_the_log(), mock.patch.object(atomic_file, "create_bytes", failing_claim):
+            self.assertIsNotNone(guard.decide(self.claim_event(), stops=True))
+        self.assert_no_claim("the failed claim is not made")
+        self.assertFalse(guard.read_log(self.run_directory, "csharp-review", 0).exists(), "its log is removed")
+        self.assertFalse(self.marker().exists(), "and so is its marker")
+        with self.no_hard_links_for_the_log():
+            self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
 
     def test_a_tracked_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
         self.tracked_claim()
