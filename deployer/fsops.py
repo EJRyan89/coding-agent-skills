@@ -55,10 +55,11 @@ def move(source: Path, destination: Path) -> None:
     Journal finalization and recovery rely on it, and so does the lock's removal of a stale record, which moves a
     record another deployment took meanwhile back only while nothing is in its place. The rename refuses an existing
     destination itself, atomically: Windows' own rename does, and on macOS and Linux the C library's no-replace rename
-    (`_rename_refusing_existing`). Where that rename cannot be made here (NO_REPLACE_UNAVAILABLE), platform_support
-    refuses an existing destination before the platform's rename, which holds against everything but a destination
-    made between the check and the rename: that one is replaced, as the 2026-12-15 decision in docs/design.md
-    records.
+    (`_rename_refusing_existing`). Where that rename is missing or refused (NO_REPLACE_UNAVAILABLE), move keeps the
+    check-then-rename it made before, unchanged: platform_support refuses an existing destination before the
+    platform's rename, so a destination made between the check and the rename is replaced. That race predates the
+    no-replace rename, which removes it wherever it exists. Keeping the fallback, rather than refusing to move, is the
+    maintainer's decision of 2026-12-15, which docs/design.md records.
 
     A destination that is the source's own entry, as the same path, a case-only variant of it on a case-insensitive
     volume, or a hard link to it, is refused on macOS and Linux as the check refuses it, where renamex_np would rename

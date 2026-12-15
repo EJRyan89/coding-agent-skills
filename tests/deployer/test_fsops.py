@@ -171,6 +171,21 @@ class FilesystemOperationTests(unittest.TestCase):
                 self.assertEqual("new\n", (self.root / "free.txt").read_text(encoding="utf-8"))
                 self.assertFalse(source.exists())
 
+    def test_the_fallback_s_refusal_of_an_existing_destination_names_the_destination(self) -> None:
+        # Windows' rename names the source first; a destination made after the fallback's check that the rename then
+        # refuses is named as the check names one, on every platform.
+        source, destination = self.root / "source", self.root / "destination"
+        taken = FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(source))
+        with (
+            mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=self.unavailable_rename(errno.ENOSYS)),
+            mock.patch.object(platform_support, "refuse_existing_destination"),
+            mock.patch.object(Path, "rename", side_effect=taken),
+            self.assertRaises(FileExistsError) as raised,
+        ):
+            fsops.move(source, destination)
+        self.assertEqual((errno.EEXIST, str(destination)), (raised.exception.errno, raised.exception.filename))
+        self.assertIsNone(raised.exception.__cause__)
+
     def test_a_no_replace_rename_s_other_failure_is_raised_as_os_rename_raises_it(self) -> None:
         with (
             mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=self.unavailable_rename(errno.EACCES)),
