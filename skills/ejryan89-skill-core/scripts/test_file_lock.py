@@ -219,6 +219,60 @@ class FileLockTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(target))
         self.assertTrue(self.path.is_symlink())
 
+    def test_a_lock_file_another_taker_makes_after_the_open_found_none_is_waited_on_not_refused_as_a_link(self) -> None:
+        # The open of the file already there finds nothing, as when a release deletes it, and another taker makes and
+        # holds its own lock file before the open asks why: no link is there, so the open tries again and finds that
+        # file held, the answer a take gives for any other holder.
+        handle = self.take()
+        self.addCleanup(file_lock.release, handle, self.path)
+        real_open = os.open
+        missed: list[Path] = []
+
+        def opened(place: Any, flags: int, mode: int = 0o777) -> int:
+            if Path(place) == self.path and not flags & os.O_CREAT and not missed:
+                missed.append(self.path)
+                raise FileNotFoundError(errno.ENOENT, "deleted by a release", str(place))
+            return real_open(place, flags, mode)
+
+        with mock.patch.object(os, "open", opened):
+            self.assertIsNone(file_lock.take(self.path))
+        self.assertEqual([self.path], missed)
+        self.assertTrue(self.path.is_file(), "the other taker's file stays")
+
+    def test_a_lock_file_another_taker_makes_after_the_stat_found_none_is_held_elsewhere_not_a_link(self) -> None:
+        # held_elsewhere's stat finds nothing, and another taker makes and holds its lock file before it asks why: no
+        # link is there, so it looks again and answers that the lock is held.
+        handle = self.take()
+        self.addCleanup(file_lock.release, handle, self.path)
+        real_stat = Path.stat
+        missed: list[Path] = []
+
+        def looked(place: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            if place == self.path and follow_symlinks and not missed:
+                missed.append(place)
+                raise FileNotFoundError(errno.ENOENT, "deleted by a release", str(place))
+            return real_stat(place, follow_symlinks=follow_symlinks)
+
+        with mock.patch.object(Path, "stat", looked):
+            self.assertTrue(file_lock.held_elsewhere(self.path))
+        self.assertEqual([self.path], missed)
+
+    def test_a_place_that_stays_empty_after_the_stat_found_none_is_free_and_a_file_that_comes_and_goes_is_raised(
+        self,
+    ) -> None:
+        self.assertFalse(file_lock.held_elsewhere(self.path))
+        # A file there at every look and gone at every stat is no link: once the attempts are spent, the stat's own
+        # FileNotFoundError is raised, never the link's refusal.
+        self.path.write_bytes(b"")
+
+        def looked(place: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            raise FileNotFoundError(errno.ENOENT, "deleted by a release", str(place))
+
+        with mock.patch.object(Path, "stat", looked), self.assertRaises(FileNotFoundError) as raised:
+            file_lock.held_elsewhere(self.path)
+        self.assertNotIsInstance(raised.exception, FileExistsError)
+        self.assertEqual("deleted by a release", raised.exception.strerror)
+
     def test_a_link_put_in_the_files_place_after_the_look_is_refused_and_what_the_create_made_removed(self) -> None:
         self.require_links()
         # Windows' exclusive create follows a link, so a link put in the file's place between the create's look and

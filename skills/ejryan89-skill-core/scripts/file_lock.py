@@ -35,6 +35,7 @@ from pathlib import Path
 
 import atomic_file
 import file_presence
+import link_probe
 
 # The errors a lock attempt gives when another holds the lock: msvcrt.locking sets EACCES, or EDEADLOCK, which its
 # blocking form gives after its retries; flock gives EWOULDBLOCK, which is EAGAIN on Linux and macOS.
@@ -89,8 +90,22 @@ def _link_to_nothing(path: Path) -> FileExistsError:
 
 
 # How many times `open_for_lock` tries the exclusive create and the open of a file already there, while a release
-# deletes the file between the two.
+# deletes the file between the two, and `held_elsewhere` its stat and open of a file another taker makes meanwhile.
 OPEN_ATTEMPTS = 3
+
+
+def _own_entry(path: Path) -> os.stat_result | None:
+    """What stands at `path` itself, never followed through a link: None when nothing is, and the lstat's OSError when
+    it cannot tell. Asked where an open or a stat that follows a link found nothing, so a link to nothing is refused
+    as one only while link_probe finds a link there, and a lock file another taker made since is no link."""
+    try:
+        return os.lstat(path)
+    except file_presence.ABSENT:
+        return None
+
+
+def _is_link(path: Path, entry: os.stat_result | None) -> bool:
+    return entry is not None and link_probe.is_link_or_junction(path, entry)
 
 
 def open_for_lock(path: Path) -> int:
@@ -117,7 +132,7 @@ def open_for_lock(path: Path) -> int:
         try:
             return os.open(path, os.O_RDWR)
         except FileNotFoundError:
-            if file_presence.is_occupied(path):
+            if _is_link(path, _own_entry(path)):
                 raise _link_to_nothing(path) from None
             if attempt == OPEN_ATTEMPTS:
                 raise
@@ -220,15 +235,27 @@ def held_elsewhere(path: Path) -> bool:
     Anything at `path` but a regular file, as the stat that follows a link finds it, is refused with an OSError naming
     the path before any open: it is no file a `take` made, and opening a FIFO blocks until another process opens its
     other end. The stat and the open are two steps, so a file replaced by a FIFO between them is opened.
+
+    A stat or open that finds nothing is answered by what stands at `path` itself: nothing is a free lock, a link is the
+    link to nothing refused, and a file another taker made since is looked at again, as `open_for_lock` tries again,
+    so its lock is answered as any other holder's; once the attempts are spent, the last FileNotFoundError is raised.
     """
-    try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise OSError(errno.EINVAL, "it is not a regular file, so its lock is not tried", str(path))
-        descriptor = os.open(path, os.O_RDONLY)
-    except FileNotFoundError:
-        if file_presence.is_occupied(path):
-            raise _link_to_nothing(path) from None
-        return False
+    attempt = 1
+    while True:
+        try:
+            if not stat.S_ISREG(path.stat().st_mode):
+                raise OSError(errno.EINVAL, "it is not a regular file, so its lock is not tried", str(path))
+            descriptor = os.open(path, os.O_RDONLY)
+            break
+        except FileNotFoundError:
+            entry = _own_entry(path)
+            if entry is None:
+                return False
+            if _is_link(path, entry):
+                raise _link_to_nothing(path) from None
+            if attempt == OPEN_ATTEMPTS:
+                raise
+        attempt += 1
     try:
         if not try_lock(descriptor):
             return True
