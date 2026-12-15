@@ -33,7 +33,7 @@ Every step is one command, run exactly as shown, in the turn that invoked the sk
    ```bash
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/review_pipeline.py" check --runs "<run list>"
    ```
-   `ALL_VALID` means go on. For `RETRY <selector> <id> <prompt file> <reason>`, start one fresh subagent the same way, with any `MODEL` and `EFFORT` lines that follow it (or, inline, `next-role` until `INLINE_DONE`) and check again. `FAILED` ends that document's review: report it. A reason that starts `the reviewer ran without its guard` means no reviewer guard held that Claude Code subagent, as when hooks are off: tell the user the settings and the remedy it names, and review `--inline` only when the user asks.
+   `ALL_VALID` means go on. For `RETRY <selector> <id> <prompt file> <reason>`, start one fresh subagent the same way for that prompt file, if you have not already started one for it, with any `MODEL` and `EFFORT` lines that follow it (or, inline, `next-role` until `INLINE_DONE`), wait for it with `wait-reviewers` as in step 3, and check again. `RUNNING <selector> <id> <seconds>s` means a reviewer of that run is still going: wait for it with `wait-reviewers` as in step 3, then check again. `FAILED` ends that document's review: report it. A reason that starts `the reviewer ran without its guard` means no reviewer guard held that Claude Code subagent, as when hooks are off: tell the user the settings and the remedy it names, and review `--inline` only when the user asks.
 5. **Finalize** the runs, then copy every report beside its fixture in one command:
    ```bash
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/../ejryan89-code-review-core/scripts/review_pipeline.py" finalize --runs "<run list>"

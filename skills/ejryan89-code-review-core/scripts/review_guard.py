@@ -71,7 +71,17 @@ cannot be written is left short: counting never denies a call. The log is also t
 `check` refuses the result of a role whose current attempt the guard never claimed (`UNGUARDED`), since no hook held
 its reviewer. So only a claim makes a log, and a read appends only to the log of the attempt its claim names, which is
 there for good: no step moves or removes a log but the one that removes the run, so an attempt's log never stands for
-another attempt's claim.
+another attempt's claim. The claim reserves the log by creating it exclusively before it makes the claim itself, and
+removes that reservation only when the claim is then not made, so one attempt is one reviewer's: a first read of the
+prompt of an attempt whose log is already there is denied, and that reviewer reads nothing toward another's result.
+
+The agent's PreToolUse command passes `stops`, and a claim made through it writes `{"stops": true}` as its log's
+first entry: that agent also carries the Stop hook, run as `review_guard.py stop`, which Claude Code fires as
+SubagentStop when the reviewer ends and which appends `{"ended": true}` to the log of the attempt its claim names. So
+`check` and `wait-reviewers` tell an attempt no reviewer started, which has no log, from one still running and one
+whose reviewer ended. A claim made through an agent loaded before the Stop hook existed, whose command passes no
+argument, writes no mark, and its attempt is judged as every earlier release judged it. The Stop hook never decides
+anything: it prints nothing and exits 0 whatever happens, as the PostToolUse hook does.
 
 The PostToolUse hook, run as `review_guard.py post`, counts what a reviewer read of its own diff, the role's
 DIFF_FILE, which its `run.json` entry names as `diff_file`: after each Read of that file, it appends a diff entry,
@@ -101,7 +111,8 @@ the plugin's reviewer, whose type Claude Code namespaces as `<plugin>:code-revie
 
 Exit status:
   0  the hook answered: a deny decision printed as JSON, or nothing, which lets the call through; `post` always
-     exits 0 and prints nothing, counting the read or leaving it uncounted
+     exits 0 and prints nothing, counting the read or leaving it uncounted, and so does `stop`, marking the end or
+     leaving it unmarked
   1  a last line FAILED <reason>, a PreToolUse hook that failed: the reviewer agent's hook declares onFailure: block,
      so Claude Code blocks the call, as it does when the hook cannot start or times out
 """
@@ -145,11 +156,24 @@ from typed_fields import FieldError, FieldReader
 EXIT_CONTRACT_EXEMPT = (
     "Claude Code PreToolUse hook protocol: prints a JSON decision or nothing and exits 0, unless run_main reports a "
     "failure, which exits 1 and which the hook's onFailure: block turns into a blocked call; its PostToolUse hook, "
-    "`post`, prints nothing and exits 0"
+    "`post`, and its SubagentStop hook, `stop`, print nothing and exit 0"
 )
 # The argument that runs the PostToolUse hook, which counts a reviewer's reads of its diff, in place of the PreToolUse
 # guard: the agent's PostToolUse command passes it, so that hook never reaches `decide`, a claim, or a prune.
 POST_ARGUMENT = "post"
+# The argument the agent's PreToolUse command passes, with which a claim marks its attempt's log `stops` first: the
+# agent that passes it also carries the Stop hook, so check may wait for that hook's end mark. An agent loaded before
+# the hook existed runs the guard through its old command, which passes no argument, and its attempt is never waited on.
+STOPS_ARGUMENT = "stops"
+# The argument that runs the SubagentStop hook, which marks the end of the reviewer that claimed an attempt, in place of
+# the PreToolUse guard: the agent's Stop command passes it, so that hook never reaches `decide`, a claim, or a prune.
+STOP_ARGUMENT = "stop"
+# The read log's first entry when a claim was made through the command that passes STOPS_ARGUMENT, and its entry for
+# the end of the reviewer that claimed the attempt.
+STOPS_ENTRY = {"stops": True}
+# The stops mark as a tracked claim's log opens with it, one JSON line.
+STOPS_LINE = (json_writer.dumps(STOPS_ENTRY) + "\n").encode("utf-8")
+ENDED_ENTRY = {"ended": True}
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REFERENCES = SCRIPT_DIRECTORY.parent / "references"
 PIPELINE = SCRIPT_DIRECTORY / "review_pipeline.py"
@@ -275,6 +299,10 @@ NO_HARD_LINKS = (
     "the reviewer guard makes each claim whole through a hard link, which the file system holding {folder} refuses; "
     "give the guard a runtime or temporary directory on a file system with hard links, such as a local disk's"
 )
+# Why a first read of a role's prompt is denied when another reviewer already holds the role's current attempt: one
+# attempt is one reviewer's, so no reads count toward another's result. It tells the reviewer to stop nothing, since an
+# agent's own parallel first read, racing its claim, may see it too.
+ANOTHER_REVIEWER = "another reviewer holds this attempt at the role {role}"
 
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
@@ -352,13 +380,57 @@ UNGUARDED = (
 )
 
 
-def _start_log(run: Path, role: str, attempt: int) -> None:
-    """Create the read log of the attempt at the role this claim was made at, so a reviewer the guard held is told from
-    one no guard held, which has none."""
-    if ROLE_ID.fullmatch(role):
+class AttemptHeld(Exception):
+    """The read log of the attempt a first read would claim is already there: a claim already holds the attempt."""
+
+
+def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> Path | None:
+    """Create the read log of the attempt at the role a claim is being made at, exclusively, so a reviewer the guard
+    held is told from one no guard held, which has none, and one attempt is one claim's: a log already there, a file,
+    raises AttemptHeld. With `stops`, the log is created holding STOPS_ENTRY, whole or not at all through
+    `atomic_file.create_bytes`, so no reader ever sees a tracked claim's log without its mark, which would read as an
+    untracked attempt; without it, empty.
+
+    Returns the log it created, or None where it made none: a role ID no log is named for, a log it could not create,
+    or something other than a file in its place, which leaves the claim with no log, as every earlier release left it,
+    and check refuses the result as UNGUARDED."""
+    if not ROLE_ID.fullmatch(role):
+        return None
+    log = read_log(run, role, attempt)
+    try:
+        if stops:
+            atomic_file.create_bytes(log, STOPS_LINE)
+        else:
+            with contextlib.suppress(FileExistsError):  # a `work` that is not a folder fails the create below
+                log.parent.mkdir()
+            os.close(atomic_file.create_exclusive(log, os.O_WRONLY))
+    except FileExistsError:
+        if claimed(run, role, attempt):
+            raise AttemptHeld from None
+        return None
+    except atomic_file.UnfinishedCopyError as exc:  # the log is in place when made, its copy left for no reader
+        return log if exc.made else None
+    except OSError:
+        return None
+    return log
+
+
+def _drop_log(log: Path | None) -> None:
+    """Remove the read log `_start_log` created for a claim that was then not made, so the attempt is left for a
+    reviewer whose claim is; a log it cannot remove stays, and the attempt is held as claimed."""
+    if log is not None:
         with contextlib.suppress(OSError):
-            read_log(run, role, attempt).parent.mkdir(exist_ok=True)
-            read_log(run, role, attempt).touch()
+            log.unlink()
+
+
+def is_stops_entry(entry: object) -> bool:
+    """Whether a log entry is STOPS_ENTRY: the one key `stops`, true."""
+    return isinstance(entry, dict) and set(entry) == {"stops"} and entry["stops"] is True
+
+
+def is_ended_entry(entry: object) -> bool:
+    """Whether a log entry is ENDED_ENTRY: the one key `ended`, true."""
+    return isinstance(entry, dict) and set(entry) == {"ended"} and entry["ended"] is True
 
 
 def append_to_log(log: Path, line: str) -> None:
@@ -766,19 +838,29 @@ def _leftover_copy(status: os.stat_result, _content: BinaryIO | None = None) -> 
     return time.time() - status.st_mtime >= LEFTOVER_COPY_AGE
 
 
-def _claim(agent: str, path: Path) -> None:
-    """Bind this agent to the role whose prompt it reads first, by creating its claim whole or not at all. When two
-    first calls race, whichever linked its claim into place first holds, and the other read is judged against that
-    whole claim.
+def _claim(agent: str, path: Path, *, stops: bool = False) -> None:
+    """Bind this agent to the role whose prompt it reads first, by reserving the attempt's read log and then creating
+    its claim whole or not at all. One attempt is one reviewer's: a first read of the prompt of an attempt whose log is
+    already there is denied, naming ANOTHER_REVIEWER, so a second reviewer started on an attempt reads nothing and
+    claims nothing, and the first's reads and result stand. The log is reserved before the claim is made, so of two
+    agents racing for one attempt only the one whose exclusive create made the log claims it; a pre-check of the log
+    would let both through. When two first calls of one agent race, the one that finds the log reserved is judged
+    against the agent's claim once that is in place, as a later read, and denied while it is not, which the agent's
+    next read mends.
 
-    A create that fails before its claim is in place leaves none and denies the call, naming the error, so the next
-    first read claims anew; where the file system refuses the hard link the claim is put in place by, the denial names
-    the remedy too. One that put its claim in place but could not remove the copy it wrote it through
-    (`UnfinishedCopyError` with `made` set), as where a file system refuses that removal while another reader, another
-    guard's prune or this agent's parallel first read, holds the claim open past the create's retries, holds as a claim
-    made whole does: it starts the role's read log and allows the call, and the copy, which no reader takes for a claim,
-    is left for the prune of leftover copies. One whose removal an interrupt ended rather than an OSError still denies
-    the call, after starting the log, since the claim holds and the reviewer's next read is judged against it."""
+    With `stops`, as the agent's tracked command passes it, the log's first entry is STOPS_ENTRY, telling check that
+    this reviewer's end will be marked, so check may wait for it.
+
+    A create that fails before its claim is in place leaves none and denies the call, naming the error, and removes the
+    log it reserved, so the next first read claims anew; where the file system refuses the hard link the claim is put
+    in place by, the denial names the remedy too. One that finds the agent's claim already in place removes its
+    reservation too, and judges the read against that claim. One that put its claim in place but could not remove the
+    copy it wrote it through (`UnfinishedCopyError` with `made` set), as where a file system refuses that removal while
+    another reader, another guard's prune or this agent's parallel first read, holds the claim open past the create's
+    retries, holds as a claim made whole does: it keeps the role's read log and allows the call, and the copy, which no
+    reader takes for a claim, is left for the prune of leftover copies. One whose removal an interrupt ended rather than
+    an OSError still denies the call, keeping the log, since the claim holds and the reviewer's next read is judged
+    against it."""
     run = run_root(path)
     role = None if run is None else next((r for r in _roles(run) if _same(path, Path(r["prompt_file"]))), None)
     if run is None or role is None:
@@ -790,27 +872,39 @@ def _claim(agent: str, path: Path) -> None:
     _prune_claims(claims)
     target = claims / f"{agent}.json"
     try:
+        log = _start_log(run, role["id"], role["attempt"], stops=stops)
+    except AttemptHeld:
+        _judge_as_claimed(agent, path, Denied(ANOTHER_REVIEWER.format(role=role["id"])))
+        return
+    try:
         atomic_file.create_bytes(target, claim.encode("utf-8"), mode=0o600)
     except FileExistsError:
-        claimed = _load_claim(agent)
-        if claimed is None:
-            raise Denied(UNREADABLE_CLAIM) from None
-        # Judged as any later read of the claimed role is, its `reads` and the run's restricted paths included. A
-        # prompt never lies in the snapshot, so its resolved path is the spelling judged.
-        _check_allowed("Read", path, claimed, path)
-        return
+        _drop_log(log)
+        _judge_as_claimed(agent, path, Denied(UNREADABLE_CLAIM))
     except atomic_file.UnfinishedCopyError as exc:
         if not exc.made:
+            _drop_log(log)
             raise Denied(_unmade(target, exc)) from exc
-        _start_log(run, role["id"], role["attempt"])
         if not isinstance(exc.failure, OSError):
             raise Denied(
                 f"this reviewer's claim is made, but the copy it was written through is left; {FIRST}"
             ) from exc
-        return
     except OSError as exc:
+        _drop_log(log)
         raise Denied(_unmade(target, exc)) from exc
-    _start_log(run, role["id"], role["attempt"])
+    except BaseException:
+        _drop_log(log)
+        raise
+
+
+def _judge_as_claimed(agent: str, path: Path, unclaimed: Denied) -> None:
+    """Judge a first read of a prompt as any later read of the role this agent already claimed is, its `reads` and the
+    run's restricted paths included, or raise `unclaimed` when the agent holds no claim. A prompt never lies in the
+    snapshot, so its resolved path is the spelling judged."""
+    claimed = _load_claim(agent)
+    if claimed is None:
+        raise unclaimed
+    _check_allowed("Read", path, claimed, path)
 
 
 def _unmade(target: Path, error: OSError) -> str:
@@ -1066,10 +1160,10 @@ def _check_own_run(match: re.Match[str], cwd: Path, claim: Claim, name: str) -> 
         raise Denied(f"the {name} must name your own role and review run")
 
 
-def _check(tool: str, tool_input: dict[str, Any], cwd: Path, agent: str) -> None:
+def _check(tool: str, tool_input: dict[str, Any], cwd: Path, agent: str, *, stops: bool = False) -> None:
     claim = _load_claim(agent)
     if claim is None and tool == "Read":
-        _claim(agent, _path(tool_input.get("file_path"), cwd))
+        _claim(agent, _path(tool_input.get("file_path"), cwd), stops=stops)
     elif tool in READ_TOOLS:
         _check_read(tool, tool_input, cwd, claim)
     elif claim is None:
@@ -1096,9 +1190,10 @@ def _another_agents_call(event: dict[str, Any], plugin: str) -> bool:
     return agent_type != reviewer_agent_type(plugin)
 
 
-def decide(event: dict[str, Any], plugin: str | None = PLUGIN) -> str | None:
+def decide(event: dict[str, Any], plugin: str | None = PLUGIN, *, stops: bool = False) -> str | None:
     """The reason to deny this tool call, or None to allow it. `plugin` is the plugin the guard runs from, whose
-    hook sees every session's calls, or None for the deployed agent's own hook."""
+    hook sees every session's calls, or None for the deployed agent's own hook. `stops` is whether the hook's command
+    passed STOPS_ARGUMENT, so a claim this call makes marks its log for the Stop hook's end mark."""
     tool = READ.string(event.get("tool_name", ""), "hook event.tool_name", empty=True)
     if tool not in READ_TOOLS | WRITE_TOOLS | {"Bash"}:
         return None
@@ -1116,7 +1211,7 @@ def decide(event: dict[str, Any], plugin: str | None = PLUGIN) -> str | None:
         if not AGENT_ID.fullmatch(agent):
             raise Denied("the hook event carries no agent ID, so the guard cannot tell which reviewer is calling")
         cwd = READ.optional(READ.string, event.get("cwd"), "hook event.cwd", empty=True)
-        _check(tool, tool_input, Path(cwd or Path.cwd()), agent)
+        _check(tool, tool_input, Path(cwd or Path.cwd()), agent, stops=stops)
     except Denied as exc:
         return f"Code-review reviewer boundary: {exc}."
     return None
@@ -1249,7 +1344,43 @@ def post_hook() -> int:
     return post(stream)
 
 
-def main(stream: str) -> int:
+def stop(stream: str, plugin: str | None = PLUGIN) -> int:
+    """Mark the end of the reviewer the SubagentStop event on `stream` reports: append ENDED_ENTRY to the read log of
+    the attempt its claim names, so check and wait-reviewers know that reviewer will write nothing more. It never
+    decides anything: it prints nothing and returns 0 whatever happens, since a SubagentStop hook that prints a
+    decision could keep the subagent running, and an event it cannot read, an agent that never claimed, another agent
+    type under the plugin's hook, a claim it cannot read, or a log it cannot write marks nothing, which leaves the
+    attempt running until it is overdue.
+
+    The claim is read as it stands, not through `_load_claim`, which refuses one whose attempt the run has moved past:
+    the reviewer check set aside marks the end of the attempt it claimed, never its retry's, whose log is the retry's
+    own claim's. A mark only appends to a log that is there, as every read's does, so it never shows a claim."""
+    with contextlib.suppress(Exception):
+        event = json_reader.loads(stream)
+        if not isinstance(event, dict) or (plugin is not None and _another_agents_call(event, plugin)):
+            return 0
+        agent = event.get("agent_id")
+        if not isinstance(agent, str) or not AGENT_ID.fullmatch(agent):
+            return 0
+        claim = READ.json_object(json_reader.read_file(claims_folder() / f"{agent}.json"), "claim")
+        run = READ.string(claim.get("run"), "claim.run")
+        role = READ.string(claim.get("role"), "claim.role")
+        attempt = READ.integer(claim.get("attempt"), "claim.attempt", minimum=0)
+        if ROLE_ID.fullmatch(role):
+            append_to_log(read_log(Path(run), role, attempt), json_writer.dumps(ENDED_ENTRY) + "\n")
+    return 0
+
+
+def stop_hook() -> int:
+    """Answer the SubagentStop event on stdin, as `stop` does; a stream that cannot be read marks nothing."""
+    try:
+        stream = sys.stdin.read()
+    except (OSError, ValueError):
+        return 0
+    return stop(stream)
+
+
+def main(stream: str, *, stops: bool = False) -> int:
     try:
         try:
             # An event holding a lone surrogate is refused, so the call is denied: Claude Code opens such a path with
@@ -1257,7 +1388,7 @@ def main(stream: str) -> int:
             event = READ.json_object(json_reader.loads(stream), "hook event")
         except FieldError:
             event = None
-        reason = "the hook event could not be read" if event is None else decide(event)
+        reason = "the hook event could not be read" if event is None else decide(event, stops=stops)
     except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - fail closed: an unevaluated call could read the wrong code
         reason = f"Code-review reviewer boundary: the guard could not evaluate this call ({type(exc).__name__})."
     if reason:
@@ -1268,7 +1399,7 @@ def main(stream: str) -> int:
     return 0
 
 
-def hook() -> int:
+def hook(*, stops: bool = False) -> int:
     """Answer the hook event on stdin. A stream that cannot be read, such as bytes the console's code page cannot
     decode, is an unreadable event, and is denied like one, never left to the runner's FAILED line: Claude Code reads
     that as a hook error, which blocks the call where the reviewer agent's hook declares onFailure: block, but the
@@ -1277,14 +1408,18 @@ def hook() -> int:
         stream = sys.stdin.read()
     except (OSError, ValueError):
         stream = ""
-    return main(stream)
+    return main(stream, stops=stops)
 
 
 def entry() -> int:
-    """Run the PostToolUse count when the one argument is `post`, else answer the PreToolUse event."""
-    if sys.argv[1:] == [POST_ARGUMENT]:
+    """Run the PostToolUse count when the one argument is `post`, the SubagentStop mark when it is `stop`, and else
+    answer the PreToolUse event, marking a claim's log when the one argument is `stops`."""
+    arguments = sys.argv[1:]
+    if arguments == [POST_ARGUMENT]:
         return post_hook()
-    return hook()
+    if arguments == [STOP_ARGUMENT]:
+        return stop_hook()
+    return hook(stops=arguments == [STOPS_ARGUMENT])
 
 
 if __name__ == "__main__":

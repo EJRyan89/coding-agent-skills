@@ -9,7 +9,7 @@ import re
 import unittest
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import file_presence
 import frontmatter
@@ -993,6 +993,16 @@ def _without_hooks(text: str) -> tuple[str, str]:
     return "".join(lines[index] + breaks[index] for index in kept), " ".join(" ".join(lines[start:end]).split())
 
 
+def _agent_hooks(plugin: str, path: str, expected: bytes) -> tuple[bytes, str]:
+    """A plugin agent's expected definition, without its hooks, and those hooks on one line, with the matcher its own
+    Stop hook takes: the plugin runs it as SubagentStop matching that agent alone, by its namespaced type, anchored at
+    both ends, since an agent's Stop names no matcher of its own."""
+    kept, hooks = _without_hooks(expected.decode("utf-8"))
+    if " Stop: " in f" {hooks} ":
+        hooks = f'{hooks} matcher: "^{plugin}:{PurePosixPath(path).stem}$"'
+    return kept.encode("utf-8"), hooks
+
+
 def _hook_problems(name: str, hooks: bytes, declared: str) -> list[str]:
     """What a plugin's hooks file holds that its agents' declared hooks, with the pinned paths, do not."""
     try:
@@ -1085,8 +1095,8 @@ def plugin_tree_problems(root: Path, plugins: Mapping[str, Mapping[str, bytes]],
             carried.add(skill)
             expected = _answered(source.read_bytes(), markdown=path.endswith(".md"))
             if not skill:
-                kept, hooks = _without_hooks(expected.decode("utf-8"))
-                expected, declared = kept.encode("utf-8"), f"{declared} {hooks}"
+                expected, hooks = _agent_hooks(name, path, expected)
+                declared = f"{declared} {hooks}"
             elif path.endswith("/SKILL.md"):
                 for agent in agents:
                     expected = expected.replace(f"`{agent}`".encode(), f"`{name}:{agent}`".encode())

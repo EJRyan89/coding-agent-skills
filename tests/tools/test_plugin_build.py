@@ -277,7 +277,7 @@ STOP_HOOK = (
     "    - hooks:\n"
     "        - type: command\n"
     "          command: >-\n"
-    '            {{PYTHON}} -I -c "import os, runpy, sys; sys.argv.append(\'stop\');\n'
+    "            {{PYTHON}} -I -c \"import os, runpy, sys; sys.argv.append('stop');\n"
     "            runpy.run_path(os.path.expanduser('~/.claude/skills/core/scripts/guard.py'))\"\n"
     "          timeout: 30\n"
 )
@@ -300,8 +300,20 @@ def test_an_agents_stop_hook_moves_as_subagent_stop_matching_that_agent_alone(so
     assert "'CLAUDE_PLUGIN_ROOT'], 'skills', 'core', 'scripts', 'guard.py'" in command["command"]
 
 
+def test_an_agent_type_a_matcher_cannot_name_as_itself_is_refused() -> None:
+    # A plugin and an agent are each named in letters, digits, hyphens, and underscores, so their namespaced type is
+    # its own matcher; any other character would be read by the matcher's regular expression.
+    hooks: dict[str, plugin_agents.Node] = {"Stop": [{"hooks": []}]}
+    assert plugin_agents.plugin_events(hooks, "suite:guarded_1") == {
+        "SubagentStop": [{"matcher": "^suite:guarded_1$", "hooks": []}]
+    }
+    for agent_type in ("suite:guard.ed", "suite:guarded|Explore", "a:b:c", ""):
+        with pytest.raises(plugin_agents.AgentError, match="cannot be matched as itself"):
+            plugin_agents.plugin_events(hooks, agent_type)
+
+
 def test_the_reviewer_agents_stop_hook_ships_as_subagent_stop_that_never_blocks() -> None:
-    # #4069: the code-review reviewer's end mark, which check reads to tell an attempt that ended from one running.
+    # The code-review reviewer's end mark, which check reads to tell an attempt that ended from one running.
     source = plugin_build.load_source(plugin_build.REPOSITORY_ROOT)
     assembly = plugin_build.assemble(source, plugin_build.load_catalogue(plugin_build.REPOSITORY_ROOT))
     carrying = [plugin for plugin in assembly.plugins if "code-review-reviewer" in plugin.agents]
@@ -359,6 +371,12 @@ def test_the_reviewer_agents_stop_hook_ships_as_subagent_stop_that_never_blocks(
         ),
         (GUARD_HOOK.replace(' -I -c "import', ' -I; echo -c "import'), "hook's Python arguments"),
         (GUARD_HOOK.replace(' -I -c "import', ' -I "-X" -c "import'), "hook's Python arguments"),
+        # An agent's own Stop matches nothing: the plugin's SubagentStop matches its agent, so a matcher of its own
+        # would be replaced unread.
+        (
+            STOP_HOOK.replace("    - hooks:\n", '    - matcher: "Explore"\n      hooks:\n'),
+            "a Stop entry is a mapping of hooks with no matcher of its own",
+        ),
     ],
 )
 def test_hooks_a_plugin_cannot_carry_as_written_are_refused(source: Source, hook: str, problem: str) -> None:

@@ -860,6 +860,19 @@ def _given_run(run_directory: Path) -> Path:
     return run
 
 
+def _with_suite_hashes(adapter: dict[str, Any], roles: list[Any], guidance: dict[str, Any]) -> dict[str, Any]:
+    """The reviewer adapter with the hashes of the suite's files the prompts follow added to its source hashes.
+
+    A generic role, alone or beside specialists, follows the suite's instructions where the suite keeps them, so
+    their hash joins the reviewer's, which check, finalize, and next-role hold them to. So does each language guidance
+    a prompt embeds, read once at prepare."""
+    generic = {
+        **generic_instructions_hashes(role["id"] for role in roles),
+        **{reference: applied["sha256"] for reference, applied in guidance.items()},
+    }
+    return {**adapter, "source_hashes": {**adapter["source_hashes"], **generic}} if generic else adapter
+
+
 def _prepare_run(
     review: _Review,
     *,
@@ -1023,14 +1036,8 @@ def _prepare_run(
             ),
         )
         snapshot["seconds"] = snapshot_seconds({**snapshot["seconds"], "prompts": services.timer() - writing})
-        # A generic role, alone or beside specialists, follows the suite's instructions where the suite keeps them, so
-        # their hash joins the reviewer's, which check, finalize, and next-role hold them to.
-        # So does each language guidance a prompt embeds, read once at prepare.
-        generic = {
-            **generic_instructions_hashes(role["id"] for role in roles),
-            **{reference: applied["sha256"] for reference, applied in guidance.items()},
-        }
-        adapter = {**adapter, "source_hashes": {**adapter["source_hashes"], **generic}} if generic else adapter
+        adapter = _with_suite_hashes(adapter, roles, guidance)
+        prepared_at = time.time()
         state: RunState = {
             "schema_version": RUN_SCHEMA_VERSION,
             "selector": review.selector,
@@ -1050,7 +1057,9 @@ def _prepare_run(
             "roles": roles,
             "attempts": {role["id"]: 0 for role in roles},
             # An inline role is handed out, and timed, by next-role, one at a time.
-            "dispatched_at": {} if dispatch == "inline" else {role["id"]: time.time() for role in roles},
+            "dispatched_at": {} if dispatch == "inline" else {role["id"]: prepared_at for role in roles},
+            # Every role's first attempt is handed out now, an inline one included, whose session the bound also ends.
+            "offered": {role["id"]: {"attempt": 0, "at": prepared_at} for role in roles},
             "snapshot": snapshot,
             # The repository a lazy snapshot's reviewers fetch files from, by blob id; None for a whole snapshot.
             "source_repository": str(repository_path) if lazy and repository_path is not None else None,

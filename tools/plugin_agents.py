@@ -14,6 +14,10 @@ under the plugin's root, which Claude Code exports to a plugin hook as CLAUDE_PL
 home's Claude folder any other way, as `$HOME/.claude`, `%USERPROFILE%\\.claude`, or a `.claude` it joins to a home, is
 refused: once those paths are rewritten, a command names no `.claude` folder, in any case, at all.
 
+An agent's own `Stop` hook, which Claude Code runs as `SubagentStop` when that agent ends, moves into the hooks file as
+`SubagentStop`, matching the plugin's agent alone by its namespaced type, `<plugin>:<agent>`, anchored at both ends,
+since the hooks file's `SubagentStop` runs for every subagent of every session; `plugin_events` gives the move.
+
 A plugin is one tree for every platform, so a command that starts Python by the plugin's name for it, `python`, is
 written to start `python3` where sh finds no `python`, as macOS and Linux installs name it, and `python` under
 PowerShell, which runs a hook on Windows without Git Bash. Limit: a command that starts Python other than as its
@@ -34,6 +38,11 @@ from skill_menu import PLUGIN_PYTHON, plugin_hook_command
 from text_lines import lines_and_breaks
 
 HOOKS_KEY = "hooks"
+# The events an agent's own hooks fire on that a plugin's hooks file names otherwise: an agent's `Stop` is the
+# `SubagentStop` of that agent.
+AGENT_EVENTS = {"Stop": "SubagentStop"}
+# An agent type a matcher can name as itself, with no character a regular expression reads otherwise.
+AGENT_TYPE = re.compile(r"[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?")
 KEY_LINE = re.compile(r"^(?P<key>[A-Za-z][A-Za-z0-9_]*):(?:[ \t]+(?P<value>.*))?$")
 DEPLOYED_SCRIPT = re.compile(r"os\.path\.expanduser\('~/\.claude/skills/(?P<path>[A-Za-z0-9_./-]+)'\)")
 
@@ -176,3 +185,25 @@ def plugin_agent(text: str) -> tuple[str, dict[str, Node]]:
     # body: head[index] is lines[index + 1].
     kept = [*range(start + 1), *range(end + 1, len(lines))]
     return "".join(lines[index] + breaks[index] for index in kept), hooks
+
+
+def plugin_events(hooks: dict[str, Node], agent_type: str) -> dict[str, Node]:
+    """An agent's hooks by event as a plugin's hooks file runs them for the agent of `agent_type`: each event an agent
+    names for itself, as `Stop`, under the event the hooks file names it by, `SubagentStop`, with a matcher of that
+    agent type alone, anchored at both ends; every other event as it is. An entry of such an event that gives its own
+    matcher is refused, since an agent's `Stop` matches nothing, and so is an agent type a matcher cannot name as
+    itself."""
+    if not AGENT_TYPE.fullmatch(agent_type):
+        raise AgentError(f"hooks: the agent type {agent_type} cannot be matched as itself")
+    moved: dict[str, Node] = {}
+    for event, entries in hooks.items():
+        if event not in AGENT_EVENTS:
+            moved[event] = entries
+            continue
+        matched: list[Node] = []
+        for entry in entries if isinstance(entries, list) else [entries]:
+            if not isinstance(entry, dict) or "matcher" in entry:
+                raise AgentError(f"hooks: a {event} entry is a mapping of hooks with no matcher of its own")
+            matched.append({"matcher": f"^{agent_type}$", **entry})
+        moved[AGENT_EVENTS[event]] = matched
+    return moved

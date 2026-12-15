@@ -1362,6 +1362,41 @@ def test_plugin_policy_reads_an_agents_frontmatter_and_hooks_where_yaml_ends_a_l
     assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == []
 
 
+HELPER_STOP = (
+    "  Stop:\n"
+    "    - hooks:\n"
+    "        - type: command\n"
+    "          command: >-\n"
+    '            {{PYTHON}} -I -c "import os, runpy;\n'
+    f"            runpy.run_path(os.path.expanduser('{GUARD_PATH}'))\"\n"
+    "          timeout: 30\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("matcher", "problems"),
+    [
+        ("^suite:helper$", []),
+        (
+            "^suite:other$",
+            ['plugin suite: hooks/hooks.json holds matcher: "^suite:other$", which no agent declares'],
+        ),
+    ],
+)
+def test_plugin_policy_holds_an_agents_stop_hook_to_its_subagent_stop_matching_that_agent(
+    tmp_path: Path, matcher: str, problems: list[str]
+) -> None:
+    # The plugin carries an agent's own Stop hook as SubagentStop, which runs for every subagent, so it matches the
+    # agent by its namespaced type; a matcher naming any other agent is one no agent declares.
+    agent = f"---\nname: helper\ntools: Read\n{HELPER_HOOKS}{HELPER_STOP}---\n\nHelp.\n"
+    write_plugin_sources(tmp_path, {**PLUGIN_SOURCES, "agents/helper.md": agent})
+    files = plugin_files()
+    stop = {"type": "command", "command": HELPER_COMMAND, "timeout": 30}
+    hooks = {**PLUGIN_HOOK_FILE["hooks"], "SubagentStop": [{"matcher": matcher, "hooks": [stop]}]}
+    files["hooks/hooks.json"] = json.dumps({"hooks": hooks}).encode()
+    assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == problems
+
+
 def other_hooks(**changes: object) -> bytes:
     handler = {**HELPER_HANDLER, **changes}
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Read|Bash", "hooks": [handler]}]}}).encode()

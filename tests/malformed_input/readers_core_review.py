@@ -514,6 +514,27 @@ def _guard_post(path: Path) -> object:
     return counted
 
 
+GUARD_STOP = {"hook_event_name": "SubagentStop", "agent_id": "a71dab35ebc1b97eb", "agent_type": "code-review-reviewer"}
+
+
+def _guard_stop(path: Path) -> object:
+    """The SubagentStop mark on the event as its hook gives it on stdin, for an agent that claimed a role of GUARD_RUN.
+    It refuses by marking nothing, since it never decides anything, so an event it marks nothing for is Refused."""
+    marked: list[tuple[Path, str]] = []
+    with tempfile.TemporaryDirectory() as folder:
+        claims = Path(folder)
+        claim = {"run": str(GUARD_RUN), "role": "example", "attempt": 0}
+        (claims / f"{GUARD_STOP['agent_id']}.json").write_text(json.dumps(claim), encoding="utf-8")
+        with (
+            mock.patch.object(review_guard, "claims_folder", return_value=claims),
+            mock.patch.object(review_guard, "append_to_log", lambda log, text: marked.append((log, text))),
+        ):
+            review_guard.stop(text_of(path))
+    if not marked:
+        raise Refused("the SubagentStop mark marked nothing")
+    return marked
+
+
 # What a reviewer's own frontmatter leaves unsaid, the inspection takes as the widest a runtime would give it.
 NO_FRONTMATTER = "a document whose first line is not the opening rule has no frontmatter"
 REVIEWER_FRONTMATTER = {
@@ -881,6 +902,19 @@ READERS = [
             ("wrong_type:tool_input", "wrong_type:tool_input.todos"),
             "a tool the guard does not guard is let through before its input is read",
         ),
+    ),
+    Reader(
+        "review_guard.stop",
+        "json",
+        _json(GUARD_STOP),
+        _guard_stop,
+        (Refused,),
+        accepts={
+            "wrong_type:hook_event_name": "the mark never reads the event's name: Claude Code runs the hook only as "
+            "SubagentStop, and an agent's own Stop hook only for that agent",
+            "wrong_type:agent_type": "a deployed guard runs as the reviewer agent's own Stop hook, which no other "
+            "agent type runs, so it reads no type; under a plugin's hook, where it does, another type marks nothing",
+        },
     ),
     Reader(
         "review_guard.post",

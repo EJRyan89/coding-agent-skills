@@ -416,9 +416,9 @@ class CrossSkillContractTests(unittest.TestCase):
                 # Python finds the profile folder in either shell; -I keeps the working directory off sys.path.
                 # onFailure: block covers a guard error. The hook writes a denial to give the reason. Its `stops`
                 # argument marks each claim it makes as one whose end the Stop hook below marks, so check can tell a
-                # reviewer still running from one that ended (#4069); a claim made without it is judged as before.
+                # reviewer still running from one that ended; a claim made without it is judged as before.
                 "          command: >-",
-                '            {{PYTHON}} -I -B -c "import json, os, runpy, sys; sys.argv.append(\'stops\');',
+                "            {{PYTHON}} -I -B -c \"import json, os, runpy, sys; sys.argv.append('stops');",
                 "            sys.excepthook = lambda kind, error, trace: (sys.__excepthook__(kind, error, trace),",
                 "            print(json.dumps({'hookSpecificOutput': "
                 "{'hookEventName': 'PreToolUse', 'permissionDecision':"
@@ -891,7 +891,7 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("`RUNNING <selector> <id> <seconds>s` means a reviewer of that run is still going", skill)
 
     def test_check_s_retry_and_running_lines_are_read_alike_by_both_review_skills(self) -> None:
-        # #4069: check hands the same RETRY out again while no reviewer has started the attempt, so a caller that
+        # check hands the same RETRY out again while no reviewer has started the attempt, so a caller that
         # already started one for it starts no second; and RUNNING names any reviewer still going, a subagent as well
         # as a Copilot CLI host, which the caller waits for before it checks again. Pinned on step 4 alone.
         for name in ("review-prs", "review-document"):

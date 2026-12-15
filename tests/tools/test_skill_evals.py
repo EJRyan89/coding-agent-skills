@@ -3532,7 +3532,7 @@ class RunPieceTests(unittest.TestCase):
         self.assertEqual(["Read", "Grep", "Glob", "Write", "Edit", "Bash"], definition["tools"])
         self.assertEqual("claude-haiku-5-5", definition["model"])
         self.assertIs(True, definition["omitClaudeMd"])
-        self.assertEqual(["PreToolUse", "PostToolUse"], list(definition["hooks"]))
+        self.assertEqual(["PreToolUse", "PostToolUse", "Stop"], list(definition["hooks"]))
         [group] = definition["hooks"]["PreToolUse"]
         self.assertEqual("Read|Grep|Glob|Write|Edit|Bash", group["matcher"])
         [hook] = group["hooks"]
@@ -3543,7 +3543,8 @@ class RunPieceTests(unittest.TestCase):
         self.assertNotIn("~/", hook["command"])
         self.assertTrue(
             hook["command"].startswith(
-                f'{platform_support.PYTHON} -I -B -c "import json, os, runpy, sys; sys.excepthook ='
+                f'{platform_support.PYTHON} -I -B -c "import json, os, runpy, sys; sys.argv.append('
+                "'stops'); sys.excepthook ="
             )
         )
         # The count of each Read of the role's diff: the same guard as its own command, after each Read alone, in the
@@ -3556,6 +3557,15 @@ class RunPieceTests(unittest.TestCase):
         self.assertIn(f"runpy.run_path(os.path.expanduser('{guard}'),", counted["command"])
         self.assertNotIn("~/", counted["command"])
         self.assertIn("sys.argv.append('post');", counted["command"])
+        # The mark of the reviewer's end: the same guard as its own command, matching nothing, in the foreground
+        # and never blocking.
+        [stop] = definition["hooks"]["Stop"]
+        self.assertEqual(["hooks"], list(stop))
+        [marked] = stop["hooks"]
+        self.assertEqual({"type", "command", "timeout"}, set(marked))
+        self.assertEqual(("command", 30), (marked["type"], marked["timeout"]))
+        self.assertIn(f"runpy.run_path(os.path.expanduser('{guard}'),", marked["command"])
+        self.assertIn("sys.argv.append('stop');", marked["command"])
 
     def test_the_hook_command_runs_the_homes_guard_with_spaces_in_its_path(self) -> None:
         bash = platform_support.find_bash()
@@ -3563,7 +3573,7 @@ class RunPieceTests(unittest.TestCase):
         self.assertIn(" ", str(self.root))
         fake_deploy(self.root, self.root)
         hooks = skill_evals_runs.reviewer_agents(self.root)["code-review-reviewer"]["hooks"]
-        for event in ("PreToolUse", "PostToolUse"):
+        for event in ("PreToolUse", "PostToolUse", "Stop"):
             with self.subTest(event=event):
                 ran = platform_support.run_tool([str(bash), "-c", hooks[event][0]["hooks"][0]["command"]])
                 self.assertEqual(0, ran.returncode, ran.output)
@@ -3596,21 +3606,21 @@ class RunPieceTests(unittest.TestCase):
             "it is named other, not code-review-reviewer": source.replace("name: code-review-reviewer", "name: other"),
             "its hook does not name ~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py "
             "once": source.replace(profile_guard, "'~/elsewhere.py'"),
-            "its hooks are not one PreToolUse and one PostToolUse command hook": source.replace(
+            "its hooks are not one PreToolUse, one PostToolUse, and one Stop command hook": source.replace(
                 "  PreToolUse:", "  PostToolUse:"
             ),
             "its PostToolUse hook's matcher is Read|Grep, not Read": source.replace(
                 '    - matcher: "Read"\n', '    - matcher: "Read|Grep"\n'
             ),
             "its PostToolUse hook runs async": source.replace(
-                "          timeout: 30\n---", "          timeout: 30\n          async: true\n---"
+                "          timeout: 30\n  Stop:", "          timeout: 30\n          async: true\n  Stop:"
             ),
             "its PostToolUse hook names if, onFailure, which the evaluation does not pass": source.replace(
                 '    - matcher: "Read"\n', '    - matcher: "Read"\n      if: "Read(*.diff)"\n'
-            ).replace("          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"),
+            ).replace("          timeout: 30\n  Stop:", "          timeout: 30\n          onFailure: block\n  Stop:"),
             # A key the definition would drop, on the hook or its matcher's item, so it is refused, never passed over.
             "its PostToolUse hook names onFailure, which the evaluation does not pass": source.replace(
-                "          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"
+                "          timeout: 30\n  Stop:", "          timeout: 30\n          onFailure: block\n  Stop:"
             ),
             "its PostToolUse hook names if, which the evaluation does not pass": source.replace(
                 '    - matcher: "Read"\n', '    - matcher: "Read"\n      if: "Read(*.diff)"\n'
@@ -3619,6 +3629,16 @@ class RunPieceTests(unittest.TestCase):
             "its hook's onFailure is continue, not block": source.replace("onFailure: block", "onFailure: continue"),
             "its hooks name type 2 times, not once": source.replace(
                 "          timeout: 30", "          timeout: 30\n        - type: command\n          command: echo"
+            ),
+            # The Stop hook passes no key but its command's, and never runs in the background.
+            "its Stop hook names matcher, which the evaluation does not pass": source.replace(
+                "  Stop:\n    - hooks:", '  Stop:\n    - matcher: "x"\n      hooks:'
+            ),
+            "its Stop hook names onFailure, which the evaluation does not pass": source.replace(
+                "          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"
+            ),
+            "its Stop hook runs async": source.replace(
+                "          timeout: 30\n---", "          timeout: 30\n          async: true\n---"
             ),
             "it has no hooks": re.sub(r"hooks:\n(?: .*\n)+", "", source),
             # A digit str.isdigit() passes and int() refuses, and a number past the interpreter's digit limit.
@@ -3643,7 +3663,7 @@ class RunPieceTests(unittest.TestCase):
                 '    - matcher: "Read"\n', '    - async: true\n      matcher: "Read"\n'
             ),
             "it rewakes": source.replace(
-                "          timeout: 30\n---", "          timeout: 30\n          asyncRewake: true\n---"
+                "          timeout: 30\n  Stop:", "          timeout: 30\n          asyncRewake: true\n  Stop:"
             ),
         }.items():
             with self.subTest(async_case=case):
@@ -3661,7 +3681,8 @@ class RunPieceTests(unittest.TestCase):
             "the other way round": source.replace("  PreToolUse:", "  EARLIER:")
             .replace("  PostToolUse:", "  PreToolUse:")
             .replace("  EARLIER:", "  PostToolUse:"),
-            "a third event": source.replace("  PostToolUse:", "  Stop:\n    - matcher: x\n  PostToolUse:"),
+            "a fourth event": source.replace("  PostToolUse:", "  SessionEnd:\n    - matcher: x\n  PostToolUse:"),
+            "no end mark": source[: source.index("  Stop:")] + source[source.index("---", source.index("  Stop:")) :],
             "a count that is no command": source[:count]
             + source[count:].replace("- type: command", "- type: prompt", 1),
         }
@@ -3671,7 +3692,8 @@ class RunPieceTests(unittest.TestCase):
                 fake_deploy(home, home)
                 (home / skill_evals_runs.REVIEWER_AGENT).write_text(text, encoding="utf-8")
                 with self.assertRaisesRegex(
-                    skill_evals_runs.AgentError, "its hooks are not one PreToolUse and one PostToolUse command hook$"
+                    skill_evals_runs.AgentError,
+                    "its hooks are not one PreToolUse, one PostToolUse, and one Stop command hook$",
                 ):
                     skill_evals_runs.reviewer_agents(home)
 

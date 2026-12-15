@@ -146,6 +146,19 @@ class GuardFixture(unittest.TestCase):
         """The reviewer's first call: reading the prompt its task names, which binds it to that role."""
         self.assertIsNone(self.decide("Read", agent=agent, file_path=self.prompt(role, run)))
 
+    def unclaim(self, role: str = "csharp-review", agent: str = AGENT) -> None:
+        """Remove this agent's claim of the role's first attempt and that attempt's read log, as though it never
+        claimed it: the log holds the attempt for the one claim that made it, so another claim of it starts over."""
+        (self.claims / f"{agent}.json").unlink()
+        guard.read_log(self.run_directory, role, 0).unlink()
+
+    def forget_claims(self) -> None:
+        """Remove every claim and every read log of the fixture's runs, as though no reviewer had claimed anything."""
+        shutil.rmtree(self.claims, ignore_errors=True)
+        for run in (self.run_directory, self.other_run):
+            for log in (run / "work").glob("reads-*.log"):
+                log.unlink()
+
     def set_aside(self, role: str = "csharp-review") -> tuple[str, str]:
         """What check does to a role it sets aside, as the guard sees it: run.json names the retry's own prompt and
         result file for the role, and its next attempt. Returns them."""
@@ -785,7 +798,7 @@ class LeftOutPathTests(GuardFixture):
         command = [sys.executable, "-I", "-B", "-c", f"import runpy; runpy.run_path({script!r}, run_name='__main__')"]
         claims = private_folder.location(CLAIMS_NAME, self.root)
         for step, file_path, denied in (
-            ("claim", self.prompt(), None),
+            ("claim", self.prompt("sql-review"), None),  # setUp's reviewer holds csharp-review's attempt
             ("left out", self.at("Foo.iX.Test/.editorconfig"), f"may not open Foo.iX.Test/.editorconfig: {UNHELD}"),
             ("held", self.at("Foo.IX.Test/.editorconfig"), None),
         ):
@@ -1771,9 +1784,9 @@ class WriteTests(GuardFixture):
 
     def test_a_retry_claims_the_same_role_with_its_own_agent(self) -> None:
         self.claim()
-        self.claim(agent=OTHER_AGENT)
-        self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=self.result()))
-        self.assertIsNone(self.decide("Write", file_path=self.result()))
+        retry_prompt, retry_result = self.set_aside()
+        self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=retry_prompt))
+        self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=retry_result))
 
     def test_an_entrypoint_reviewer_writes_the_runs_result(self) -> None:
         run = make_run(self.root / "code-review-run-ghi", ["repository-review"], entrypoint=True)
@@ -2377,11 +2390,11 @@ class ClaimTests(GuardFixture):
                 stale.write_bytes(content)
                 self.claim()
                 self.assertEqual(content, stale.read_bytes())
-                (self.claims / f"{AGENT}.json").unlink()
+                self.unclaim()
                 age_by(stale, UNREADABLE_CLAIM_AGE)
                 self.claim()
                 self.assertFalse(stale.exists())
-                (self.claims / f"{AGENT}.json").unlink()
+                self.unclaim()
 
     def test_a_claim_whose_write_fails_after_the_create_or_part_way_leaves_none_and_a_retry_claims(self) -> None:
         # The disk fills once the claim's file is created, or part way through its write: whichever file the guard
@@ -2457,22 +2470,34 @@ class ClaimTests(GuardFixture):
         return [mock.patch.object(os, "write", full_disk), mock.patch.object(os, "fdopen", half_stream)]
 
     def test_a_parallel_first_call_at_any_step_of_a_claim_reads_the_whole_claim_or_none(self) -> None:
-        # The agent's second first read runs in the middle of the first one's claim, at each step the claim's write
-        # takes: it finds no claim and claims itself, or finds the whole claim, never part of one, and both reads hold.
+        # The agent's second first read runs in the middle of the first one's claim, at each step the claim takes: it
+        # finds no claim and claims itself, or finds the whole claim, never part of one. Once the first has reserved the
+        # attempt's read log, which it does before it writes the claim, the second finds the attempt held and its
+        # agent's claim not yet in place, so it is denied, and the agent's next read is judged against the claim; the
+        # first read holds either way, and the claim is made once.
         claim = {
             "run": str(self.run_directory),
             "role": "csharp-review",
             "attempt": 0,
         }
+        held = "Code-review reviewer boundary: another reviewer holds this attempt at the role csharp-review."
         ran: list[str] = []
-        for step in ("open", "fdopen", "write", "fsync", "link"):
+        # The prune's lock is opened before the log is reserved; the claim's copy is written after it.
+        for step, parallel_reason in (
+            ("open", None),
+            ("fdopen", held),
+            ("write", held),
+            ("fsync", held),
+            ("link", held),
+        ):
             with self.subTest(step=step):
-                shutil.rmtree(self.claims, ignore_errors=True)
+                self.forget_claims()
                 parallel: list[str | None] = []
                 with mock.patch.object(os, step, self.parallel_first_read(step, getattr(os, step), parallel, ran)):
                     self.assertIsNone(self.decide("Read", file_path=self.prompt()))
-                self.assertEqual([None] if parallel else [], parallel, "the parallel first read holds")
+                self.assertEqual([parallel_reason] if parallel else [], parallel, "a step the claim takes")
                 self.assertEqual(claim, json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")))
+                self.assertIsNone(self.decide("Read", file_path=self.prompt()), "the agent's next read holds")
         self.assertIn("link", ran, "the claim is linked into place")
 
     def parallel_first_read(self, step: str, real: Any, parallel: list[str | None], ran: list[str]) -> Any:
@@ -2605,7 +2630,7 @@ class ClaimTests(GuardFixture):
         ).encode()
         for content in (b"", whole[: len(whole) // 2]):
             with self.subTest(content=content):
-                shutil.rmtree(self.claims, ignore_errors=True)
+                self.forget_claims()
                 self.claims.mkdir()
                 broken = self.claims / f"{OTHER_AGENT}.json"
                 broken.write_bytes(content)
@@ -2618,6 +2643,7 @@ class ClaimTests(GuardFixture):
                 self.claim()
                 self.assertEqual(content, broken.read_bytes(), "a young claim is kept")
                 age_by(broken, 120)
+                self.unclaim()  # one attempt is one reviewer's
                 self.claim(agent="a000000000000000f")
                 self.assertFalse(broken.exists(), "an old claim is pruned")
                 # Every call of its agent was denied, so its next read is a first read, of any role's prompt, as a
@@ -2778,7 +2804,7 @@ class PruneTests(GuardFixture):
     def stale_claim(self, kind: str) -> tuple[Path, str]:
         """Agent OTHER_AGENT's claim, of `kind`, which a prune removes, in an otherwise empty claims folder, with the
         reason its agent's own read is denied while the claim is there."""
-        shutil.rmtree(self.claims, ignore_errors=True)
+        self.forget_claims()
         self.claims.mkdir()
         stale = self.claims / f"{OTHER_AGENT}.json"
         if kind == "unparseable and old":
@@ -2820,6 +2846,7 @@ class PruneTests(GuardFixture):
                     {"started": None, "B": None, "X": denied}, reads, "X's read is judged against the claim A holds"
                 )
                 self.assertFalse(stale.exists(), "A removes the claim it judged")
+                self.unclaim("sql-review", THIRD_AGENT)  # one attempt is one reviewer's
                 self.claim("sql-review", agent=OTHER_AGENT)
                 self.assertEqual(
                     {
@@ -2877,7 +2904,7 @@ class PruneTests(GuardFixture):
             self.assertTrue(stale.exists(), "the lock's holder prunes, not this guard")
         finally:
             file_lock.release(descriptor or 0, lock)
-        self.claim(agent=THIRD_AGENT)
+        self.claim("sql-review", agent=THIRD_AGENT)
         self.assertFalse(stale.exists())
         self.assertFalse(lock.exists(), "a prune leaves no lock behind")
 
@@ -2891,7 +2918,7 @@ class PruneTests(GuardFixture):
                 with mock.patch.object(file_lock, "take", side_effect=failure):
                     self.claim()
                 self.assertTrue(stale.exists(), "the prune is left, and the claim is made")
-                self.claim(agent=THIRD_AGENT)
+                self.claim("sql-review", agent=THIRD_AGENT)
                 self.assertFalse(stale.exists())
 
     def test_a_file_system_with_no_lock_at_all_prunes_unlocked_and_keeps_no_lock_file(self) -> None:
@@ -3075,7 +3102,7 @@ class ClaimsFolderTests(GuardFixture):
                 )
                 self.assertEqual(mode, stat.S_IMODE(self.claims.stat().st_mode), "the folder was left as it is")
                 self.claims.chmod(0o700)
-                shutil.rmtree(self.claims)
+                self.forget_claims()
 
     def test_a_claims_folder_that_is_a_link_denies_the_claim_and_nothing_is_written_through_it(self) -> None:
         target = self.root / "elsewhere"
@@ -3337,7 +3364,9 @@ class HookTests(GuardFixture):
         self.assertTrue((private_folder.location(CLAIMS_NAME, runtime) / f"{AGENT}.json").is_file())
         self.assertFalse(private_folder.location(CLAIMS_NAME, self.root).exists())
         # A relative runtime directory is never resolved against the working directory: the temporary one serves.
-        other = json.dumps({**json.loads(event), "agent_id": OTHER_AGENT})
+        other = json.dumps(
+            {**json.loads(event), "agent_id": OTHER_AGENT, "tool_input": {"file_path": self.prompt("sql-review")}}
+        )
         self.assertEqual(b"", self.hook(other, XDG_RUNTIME_DIR="runtime").stdout)
         self.assertTrue((private_folder.location(CLAIMS_NAME, self.root) / f"{OTHER_AGENT}.json").is_file())
 
@@ -3447,12 +3476,12 @@ class EvidenceAbsentTests(GuardFixture):
 
 
 class AttemptMarkTests(GuardFixture):
-    """#4069: a claim made through the agent's tracked command marks its attempt `stops`, the reviewer's end marks it
+    """A claim made through the agent's tracked command marks its attempt `stops`, the reviewer's end marks it
     `ended`, so check can tell an attempt that never started, one still running, and one that ended; and one attempt
     is one reviewer's, so a second claim of an attempt already logged is refused."""
 
-    STOPS = {"stops": True}
-    ENDED = {"ended": True}
+    STOPS: ClassVar[dict[str, bool]] = {"stops": True}
+    ENDED: ClassVar[dict[str, bool]] = {"ended": True}
 
     def tracked_claim(self, role: str = "csharp-review", agent: str = AGENT, run: Path | None = None) -> None:
         """The reviewer's first Read of its prompt, judged by the PreToolUse command that passes `stops`."""
@@ -3478,14 +3507,14 @@ class AttemptMarkTests(GuardFixture):
         log = guard.read_log(run or self.run_directory, role, attempt)
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
-    def test_a_tracked_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:  # G1
+    def test_a_tracked_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
         self.tracked_claim()
         self.assertEqual([self.STOPS], self.entries())
         self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
         self.assertEqual([self.STOPS, self.ENDED], self.entries())
         self.assertEqual([], self.entries("sql-review") if guard.claimed(self.run_directory, "sql-review", 0) else [])
 
-    def test_a_stop_of_an_unclaimed_agent_or_another_agent_type_marks_nothing(self) -> None:  # G2
+    def test_a_stop_of_an_unclaimed_agent_or_another_agent_type_marks_nothing(self) -> None:
         self.tracked_claim()
         cases: list[tuple[str | None, str | None, dict[str, object]]] = [
             (OTHER_AGENT, None, {"agent_type": "code-review-reviewer"}),  # an agent that never claimed
@@ -3497,7 +3526,7 @@ class AttemptMarkTests(GuardFixture):
                 self.assertEqual("", self.stopped(agent, plugin, **fields))
                 self.assertEqual([self.STOPS], self.entries(), "nothing is marked")
 
-    def test_the_stop_hook_exits_0_and_prints_nothing_whatever_it_reads(self) -> None:  # G3
+    def test_the_stop_hook_exits_0_and_prints_nothing_whatever_it_reads(self) -> None:
         self.tracked_claim()
         for stream in ("", "{", "[]", '{"agent_id": 3}', json.dumps({"agent_id": "not an id!"})):
             with self.subTest(stream=stream):
@@ -3527,7 +3556,7 @@ class AttemptMarkTests(GuardFixture):
                 )
                 self.assertEqual((0, b""), (ended.returncode, ended.stdout))
 
-    def test_the_set_aside_reviewer_s_stop_marks_nothing_in_its_retry_s_log(self) -> None:  # G4
+    def test_the_set_aside_reviewer_s_stop_marks_nothing_in_its_retry_s_log(self) -> None:
         self.tracked_claim()
         retry_prompt, _ = self.set_aside()
         self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
@@ -3541,7 +3570,7 @@ class AttemptMarkTests(GuardFixture):
         self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=1))
         self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=0))
 
-    def test_a_synthesis_agent_s_stop_marks_only_its_own_attempt(self) -> None:  # G5
+    def test_a_synthesis_agent_s_stop_marks_only_its_own_attempt(self) -> None:
         run = self.root / "code-review-run-synthesis"
         run.mkdir()
         role = {
@@ -3562,7 +3591,7 @@ class AttemptMarkTests(GuardFixture):
         self.assertFalse(guard.claimed(run, "synthesis", 1))
         self.assertEqual(before, ((run / "run.json").read_bytes(), (self.claims / f"{OTHER_AGENT}.json").read_bytes()))
 
-    def test_a_claim_through_the_stops_command_writes_the_marker_and_one_without_does_not(self) -> None:  # G6
+    def test_a_claim_through_the_stops_command_writes_the_marker_and_one_without_does_not(self) -> None:
         self.tracked_claim()
         self.assertEqual([self.STOPS], self.entries())
         self.claim("sql-review", agent=OTHER_AGENT)  # an agent loaded before the deploy, through the old command
@@ -3572,7 +3601,7 @@ class AttemptMarkTests(GuardFixture):
         self.assertEqual(guard.STOPS_ARGUMENT, "stops")
         self.assertEqual(guard.STOP_ARGUMENT, "stop")
 
-    def test_a_second_claim_of_an_attempt_already_logged_is_denied(self) -> None:  # G7
+    def test_a_second_claim_of_an_attempt_already_logged_is_denied(self) -> None:
         retry_prompt, retry_result = self.set_aside()
         event = {"tool_name": "Read", "tool_input": {"file_path": retry_prompt}, "cwd": str(self.outside_cwd)}
         self.assertIsNone(guard.decide({**event, "agent_id": AGENT}, stops=True))
@@ -3590,7 +3619,7 @@ class AttemptMarkTests(GuardFixture):
         # Another role's attempt is another reviewer's to claim.
         self.assertIsNone(self.decide("Read", agent=THIRD_AGENT, file_path=self.prompt("sql-review")))
 
-    def test_the_log_shapes_take_the_stops_and_ended_marks_and_refuse_any_other_form_of_them(self) -> None:  # G8
+    def test_the_log_shapes_take_the_stops_and_ended_marks_and_refuse_any_other_form_of_them(self) -> None:
         log = guard.read_log(self.run_directory, "sql-review", 0)
         log.write_text('{"stops": true}\n"app/Service.cs"\n{"ended": true}\n{"ended": true}\n', encoding="utf-8")
         state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
@@ -3598,7 +3627,10 @@ class AttemptMarkTests(GuardFixture):
             [{"stops": True}, "app/Service.cs", {"ended": True}, {"ended": True}],
             [entry for _, entry in review_dispatch._log_entries(log)],
         )
-        self.assertEqual({"files": 0, "bytes": 0, "searches": 0}, review_dispatch.count_reads(self.run_directory, state)["sql-review"])
+        self.assertEqual(
+            {"files": 0, "bytes": 0, "searches": 0},
+            review_dispatch.count_reads(self.run_directory, state)["sql-review"],
+        )
         for shape in (
             '{"stops": false}',
             '{"stops": 1}',

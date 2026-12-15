@@ -158,6 +158,14 @@ class Seal(TypedDict):
     results: dict[str, str]
 
 
+class Offer(TypedDict):
+    """When a role's attempt was handed out: the attempt, and the clock's time then. A retry is timed from its own
+    hand-out, so it is never overdue on an earlier attempt's clock."""
+
+    attempt: int
+    at: float
+
+
 class RunState(TypedDict):
     """A prepared run's run.json, as prepare writes it and every later step reads and updates it.
 
@@ -185,6 +193,15 @@ class RunState(TypedDict):
     roles: list[RunRole]
     attempts: dict[str, int]
     dispatched_at: NotRequired[dict[str, float]]
+    # When each role's current attempt was handed out, which the reviewer limit runs from: prepare and workflow stamp
+    # the first attempt, and check each retry it hands out.
+    offered: NotRequired[dict[str, Offer]]
+    # An inline run's attempt next-role last handed out for each role, so check tells an attempt its session took from
+    # one it has not yet started.
+    taken: NotRequired[dict[str, int]]
+    # A Codex run's attempt check handed out again for each role, finding no result and no reviewer it could see start:
+    # it is handed out again once, and spent at the next check that finds no result.
+    rehanded: NotRequired[dict[str, int]]
     snapshot: NotRequired[dict[str, Any]]
     source_repository: NotRequired[str | None]
     snapshot_stamp: NotRequired[str | None]
@@ -392,8 +409,7 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
     """Add to `read` each field a run prepared before it was recorded may lack, read as its kind when it is there."""
     if "dispatch" in state:
         read["dispatch"] = READ.one_of(state["dispatch"], "run.dispatch", DISPATCH_MODES)
-    if "dispatched_at" in state:
-        read["dispatched_at"] = _by_role(state["dispatched_at"], "run.dispatched_at", identities, READ.number)
+    _read_hand_outs(state, read, identities)
     if "snapshot" in state:
         read["snapshot"] = READ.json_object(state["snapshot"], "run.snapshot")
     if "source_repository" in state:
@@ -418,6 +434,19 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["language_guidance"] = _object_of(
             state["language_guidance"], "run.language_guidance", lambda value, path: READ.string(value, path)
         )
+
+
+def _read_hand_outs(state: dict[str, Any], read: RunState, identities: set[str]) -> None:
+    """Add to `read` the record of each role's hand-outs, when and at which attempt it was handed out and which
+    attempts a step saw start, each of which a run prepared before it was recorded may lack."""
+    if "dispatched_at" in state:
+        read["dispatched_at"] = _by_role(state["dispatched_at"], "run.dispatched_at", identities, READ.number)
+    if "offered" in state:
+        read["offered"] = _by_role(state["offered"], "run.offered", identities, _read_offer)
+    if "taken" in state:
+        read["taken"] = _by_role(state["taken"], "run.taken", identities, _attempt_count)
+    if "rehanded" in state:
+        read["rehanded"] = _by_role(state["rehanded"], "run.rehanded", identities, _attempt_count)
 
 
 def _read_adapter(value: object, path: str) -> dict[str, Any]:
@@ -471,6 +500,7 @@ def _read_role(value: object, path: str) -> RunRole:
 
 
 ATTEMPT_FIELDS, _ = _fields(RoleAttempt)
+OFFER_FIELDS = _fields(Offer)[0]
 
 
 def _read_attempt(value: object, path: str) -> RoleAttempt:
@@ -496,6 +526,15 @@ def _by_role[T](
 def _attempt_count(value: object, path: str) -> int:
     """A count of a role's attempts: a whole number, never negative."""
     return READ.integer(value, path, minimum=0)
+
+
+def _read_offer(value: object, path: str) -> Offer:
+    """A role's hand-out: the attempt handed out and the clock's time then."""
+    offer = READ.json_object(value, path, required=OFFER_FIELDS)
+    return {
+        "attempt": _attempt_count(offer["attempt"], f"{path}.attempt"),
+        "at": READ.number(offer["at"], f"{path}.at"),
+    }
 
 
 def _document_places(value: object, path: str) -> list[str]:
@@ -538,6 +577,7 @@ def mark_dispatched(run: Path) -> None:
     state = load_run(run)
     now = time.time()
     state["dispatched_at"] = {role["id"]: now for role in state["roles"]}
+    state["offered"] = {role["id"]: {"attempt": state["attempts"][role["id"]], "at": now} for role in state["roles"]}
     atomic_write_json(run / RUN_FILE, state)
 
 
