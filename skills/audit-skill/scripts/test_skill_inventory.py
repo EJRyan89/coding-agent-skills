@@ -2574,6 +2574,13 @@ class StatusLineTests(TemporaryTestCase):
         write(folder / "scripts" / "tool.py", 'from console import run_main\nimport guard\n\nprint("OK x")\n')
         self.assertEqual([], self.status(folder))
 
+    def test_a_prefix_a_reached_script_prints_completes_a_word_whatever_the_scripts_read_after_it_print(self) -> None:
+        # Each reached script adds the prefixes it prints, so a core module read after the script that prints CONFIG_
+        # leaves CONFIG_ERROR completed.
+        folder = self.skill("It prints `CONFIG_ERROR <file>` lines.\n", 'import guard\n\nprint(f"CONFIG_{1} file")\n')
+        write(folder.parent / "ejryan89-skill-core" / "scripts" / "guard.py", 'print("OK x")\n')
+        self.assertEqual([], self.status(folder))
+
     def test_a_skill_core_module_s_exit_settles_a_stated_code_only_where_the_skill_reaches_it(self) -> None:
         # Any ejryan89-skill-core script's exits settled a code the Markdown states, so a core module no script of the
         # skill imports hid an EXIT_MISMATCH; only a core module the skill reaches exits for it.
@@ -8836,6 +8843,7 @@ def test_the_modules_whose_value_the_exit_reader_reads_as_an_exit_are_those_exit
 
 
 CORE_PATH = '"$(dirname -- "$0")/../../ejryan89-skill-core/scripts'
+LOADS = "import importlib\nimport runpy\nimport sys\n\n"
 
 
 @pytest.mark.parametrize(
@@ -8871,6 +8879,54 @@ CORE_PATH = '"$(dirname -- "$0")/../../ejryan89-skill-core/scripts'
             True,
             id="import_module is given a name no string spells",
         ),
+        pytest.param(
+            "tool.sh", f'  # python3 {CORE_PATH}/stop.py"\nexit 4\n', False, id="an indented Bash comment names it"
+        ),
+        pytest.param(
+            "tool.sh",
+            f'# a note\npython3 {CORE_PATH}/stop.py"\nexit 4\n',
+            True,
+            id="a Bash command after a comment runs it",
+        ),
+        pytest.param("tool.sh", 'python3 "stop.py"\nexit 4\n', True, id="a Bash command runs it by a quoted bare name"),
+        pytest.param(
+            "tool.sh", 'python3 "Xstop.py"\nexit 4\n', False, id="a quoted name holds a letter a quote does not"
+        ),
+        pytest.param("tool.py", f'{LOADS}__import__("stop")\nsys.exit(4)\n', True, id="__import__ names it"),
+        pytest.param("tool.py", f'{LOADS}runpy.run_module("stop")\nsys.exit(4)\n', True, id="run_module names it"),
+        pytest.param(
+            "tool.py",
+            f"{LOADS}runpy.run_path(sys.argv[1])\nsys.exit(4)\n",
+            True,
+            id="run_path is given a path no string spells",
+        ),
+        pytest.param(
+            "tool.py",
+            f'{LOADS}importlib.import_module("other")\nsys.exit(4)\n',
+            False,
+            id="import_module names another",
+        ),
+        pytest.param(
+            "tool.py", f"{LOADS}importlib.import_module()\nsys.exit(4)\n", True, id="import_module is given nothing"
+        ),
+        pytest.param(
+            "tool.py",
+            f"{LOADS}name = sys.argv[1]\nimportlib.import_module(name)\nsys.exit(4)\n",
+            True,
+            id="import_module is given a name",
+        ),
+        pytest.param(
+            "tool.py",
+            f'{LOADS}TARGET = "core/stop.py"\n\ndef go():\n    importlib.import_module("other")\n\nsys.exit(4)\n',
+            True,
+            id="a string names it before a load names another",
+        ),
+        pytest.param(
+            "tool.py",
+            f'{LOADS}ARGS = ["core/stop.py", "core/missing.py"]\nsys.exit(4)\n',
+            True,
+            id="a string names it before one names no script",
+        ),
     ],
 )
 def test_a_core_script_a_skill_s_script_runs_or_loads_by_name_is_reached(
@@ -8880,6 +8936,7 @@ def test_a_core_script_a_skill_s_script_runs_or_loads_by_name_is_reached(
     # names was unreached and its exit hid nothing; a name only a comment or a docstring gives runs nothing, and a
     # load or a core path by a name no literal gives may be any core script, so each of them is reached. A name with
     # a drive, which Windows joins to its drive rather than to the folder, is never resolved, so it reaches nothing.
+    # Every name a script gives adds what it reaches, a comment anywhere on its line or before it included.
     folder = tmp_path / "skills" / "alpha"
     files = {
         folder / "SKILL.md": "---\nname: alpha\n---\nIt exits 3 when the plan is stale.\n",
@@ -8912,3 +8969,26 @@ def test_a_name_a_script_runs_is_resolved_once_and_never_with_a_drive(
     text = 'python3 "$CORE/stop.py"\npython3 "$CORE/stop.py"\npython3 C:stop.py\n'
     found = skill_inventory.named_scripts(tmp_path / "tool.sh", text, None, [core], {opened(stop): None})
     assert (found, sorted(path.name for path in resolved)) == ({opened(stop)}, ["stop.py", "stop.py"])
+
+
+def test_a_path_run_path_is_given_is_read_as_a_path_and_a_module_no_script_holds_reaches_nothing(
+    tmp_path: Path,
+) -> None:
+    # run_path runs a file, so its string is read by its file name and never as a module's dotted name, which would
+    # find `stop/py.py`; a load of a module no script holds reaches nothing, and adds no placeholder for one.
+    core = tmp_path / "core"
+    package = skill_inventory.opened_path(core / "stop" / "py.py")
+    scripts = {package: None}
+    for text in ('import runpy\nrunpy.run_path("stop.py")\n', 'import importlib\nimportlib.import_module("missing")\n'):
+        tree = ast.parse(text)
+        assert skill_inventory.named_scripts(tmp_path / "tool.py", text, tree, [core], scripts) == set()
+
+
+def test_a_name_an_import_binds_as_a_print_and_an_assignment_rebinds_may_print_where_it_leaves_sight() -> None:
+    # `out` is the print an import binds unless the branch rebinds it, so the name itself is kept beside what the
+    # assignment binds, and a line the function it is handed to prints is read.
+    script = (
+        "import sys\nfrom builtins import print as out\n\nif sys.argv[1:]:\n    out = len\nhandle(out)\n\n\n"
+        'def go(report):\n    report("READY")\n'
+    )
+    assert skill_inventory.python_facts(script).lines == {"READY": 10}
