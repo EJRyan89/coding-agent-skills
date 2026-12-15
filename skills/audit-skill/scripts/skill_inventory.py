@@ -246,7 +246,10 @@ one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell 
 comments, without pwsh: its exit keyword in any case where a statement starts, outside strings, and
 `[Environment]::Exit` and `$host.SetShouldExit` anywhere outside strings; an exit given anything but digits, as `exit
 $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
-`Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. UNPRINTED <file> <line> <word> is a
+`Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. A script a command runs in any other
+language, such as a Node `.js` or a `.ts` script, is not read: it holds every status word its text holds, prints no line
+the inventory reads, and its exit is unread, on its first line, as `<the whole .js script, not read>`. UNPRINTED <file>
+<line> <word> is a
 word that leads a code span on a prose line about output (one that says print, line, output, report, ends with, or exit)
 that no script the skill reaches prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line>
 <code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches gives, when no
@@ -4439,9 +4442,12 @@ def script_facts(
     each module `locate` finds, and each import `reads` reads as no module of the scan's or Python's own unread. One
     that is not UTF-8 text, not valid Python or Python nested deeper than python_reader follows, or Bash the grammar
     refuses, fails: what it prints cannot be measured, and reading it as printing nothing would compare the Markdown
-    with less than the skill runs."""
+    with less than the skill runs. A script in any other language, as a Node script a command runs, is read by
+    `unread_script_facts`."""
     if text is None:
         text = require_text(path)
+    if path.suffix.casefold() not in STATUS_SCRIPT_SUFFIXES:
+        return unread_script_facts(text, path.suffix)
     if path.suffix.casefold() != ".py":
         try:
             return shell_facts(text, path.suffix)
@@ -4451,6 +4457,14 @@ def script_facts(
         return python_facts(text, locate, reads)
     except python_reader.CONTENT_ERRORS as exc:
         raise InputError(f"cannot read {posix(path)}: {python_refusal(exc)}") from exc
+
+
+def unread_script_facts(text: str, suffix: str) -> ScriptFacts:
+    """What a script in a language the inventory does not read, one whose suffix is none of STATUS_SCRIPT_SUFFIXES,
+    shows it prints and exits with: every status word its text holds, comments included, since any may be one it
+    prints; no line it prints, since where one starts is not read; and its exit unread, on its first line, as the whole
+    script with its suffix as written, since any code it gives is one only running settles."""
+    return ScriptFacts(words=set(ANY_STATUS_WORD.findall(text)), unread=[(1, f"<the whole {suffix} script, not read>")])
 
 
 def python_trees(texts: dict[Path, str]) -> dict[Path, ast.Module]:
