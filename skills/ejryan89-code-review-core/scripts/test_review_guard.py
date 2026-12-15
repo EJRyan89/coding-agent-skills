@@ -3451,6 +3451,15 @@ class EvidenceAbsentTests(GuardFixture):
         with contextlib.redirect_stdout(stdout):
             self.assertEqual(0, guard.main(""))
         self.assertEqual("deny", json.loads(stdout.getvalue())["hookSpecificOutput"]["permissionDecision"])
+        # JSON that is no object is an event the guard cannot read, and the denial says so.
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(0, guard.main("[]"))
+        decision = json.loads(stdout.getvalue())["hookSpecificOutput"]
+        self.assertEqual(
+            ("deny", "the hook event could not be read"),
+            (decision["permissionDecision"], decision["permissionDecisionReason"]),
+        )
 
     def test_a_hook_event_that_repeats_a_key_is_denied(self) -> None:
         # Which tool_input the call carries is ambiguous, so neither is judged as the one it runs.
@@ -3816,7 +3825,11 @@ class AttemptMarkTests(GuardFixture):
                     create(path, data, **kwargs)
 
                 with self.no_hard_links_for_the_log(), mock.patch.object(atomic_file, "create_bytes", unfinished):
-                    self.assertIsNotNone(guard.decide(self.claim_event(), stops=True))
+                    reason = guard.decide(self.claim_event(), stops=True)
+                self.assertIsNotNone(reason)
+                if not made:  # no log, so the claim is denied naming the copy that could not be removed
+                    copy = log.with_name(".copy")
+                    self.assertEqual(f"{self.UNLOGGED}Cannot remove {copy}, the unfinished copy of {log}: y.", reason)
                 self.assert_no_claim("the claim is not made")
                 self.assertFalse(log.exists(), "the log is removed or never made")
                 self.assertFalse(self.marker().exists(), "and the marker with it")
@@ -3878,6 +3891,17 @@ class AttemptMarkTests(GuardFixture):
                 with contextlib.redirect_stdout(stdout):
                     self.assertEqual(0, guard.stop(stream, None))
                 self.assertEqual("", stdout.getvalue())
+
+    def test_a_stop_whose_agent_id_is_no_agent_id_reads_no_claim_file(self) -> None:
+        # A claim file is named by its agent's ID, so an agent_id that is no ID, one leaving the claims folder among
+        # them, names no claim: a file of its name holding a real claim marks nothing.
+        self.tracked_claim()
+        claim = (self.claims / f"{AGENT}.json").read_bytes()
+        for agent in ("not an id!", "../stray"):
+            with self.subTest(agent=agent):
+                (self.claims / f"{agent}.json").write_bytes(claim)
+                self.assertEqual("", self.stopped(agent, agent_type="code-review-reviewer"))
+                self.assertEqual([self.STOPS], self.entries(), "nothing is marked")
         with self.subTest("an unloadable claim"):
             (self.claims / f"{OTHER_AGENT}.json").write_text("{", encoding="utf-8")
             self.assertEqual("", self.stopped(OTHER_AGENT))
