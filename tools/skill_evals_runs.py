@@ -527,9 +527,9 @@ def _nested(lines: Sequence[str], key: str) -> str:
     return value
 
 
-# The agent's hook events, in the order its frontmatter declares them: the guard before each call, and the count of
-# each Read of the role's diff after it.
-HOOK_EVENTS = ("PreToolUse", "PostToolUse")
+# The agent's hook events, in the order its frontmatter declares them: the guard before each call, the count of each
+# Read of the role's diff after it, and the mark of the reviewer's end.
+HOOK_EVENTS = ("PreToolUse", "PostToolUse", "Stop")
 
 
 def _event_blocks(lines: Sequence[str]) -> dict[str, list[str]]:
@@ -545,14 +545,14 @@ def _event_blocks(lines: Sequence[str]) -> dict[str, list[str]]:
         elif events:
             blocks[events[-1].removesuffix(":")].append(line)
     if events != [f"{event}:" for event in HOOK_EVENTS]:
-        raise AgentError("its hooks are not one PreToolUse and one PostToolUse command hook")
+        raise AgentError("its hooks are not one PreToolUse, one PostToolUse, and one Stop command hook")
     return blocks
 
 
 def _hook_command(lines: Sequence[str], home: Path) -> str:
     """The one command hook of an event's lines, running the home's guard in place of the profile folder's."""
     if _nested(lines, "type") != "command":
-        raise AgentError("its hooks are not one PreToolUse and one PostToolUse command hook")
+        raise AgentError("its hooks are not one PreToolUse, one PostToolUse, and one Stop command hook")
     command = _nested(lines, "command")
     if command.count(PROFILE_GUARD) != 1:
         raise AgentError(f"its hook does not name {PROFILE_GUARD} once")
@@ -630,6 +630,22 @@ def _count_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
     return {"matcher": matcher, "hooks": [hook]}
 
 
+# The keys of the agent's Stop hook the evaluation passes: an agent's Stop matches nothing, so it has no matcher.
+STOP_HOOK_KEYS = COUNT_HOOK_KEYS - {"matcher"}
+
+
+def _stop_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
+    """The agent's one Stop command hook, marking the reviewer's end with the home's guard: run in the foreground, never
+    `async`, so the mark lands before the session goes on, and holding no key but those STOP_HOOK_KEYS names, which the
+    definition passes."""
+    if any(line.lstrip(" -").startswith(("async:", "asyncRewake:")) for line in lines):
+        raise AgentError("its Stop hook runs async")
+    extra = sorted(set(_hook_keys(lines)) - STOP_HOOK_KEYS)
+    if extra:
+        raise AgentError(f"its Stop hook names {', '.join(extra)}, which the evaluation does not pass")
+    return {"hooks": [{"type": "command", "command": _hook_command(lines, home), "timeout": _timeout(lines)}]}
+
+
 def reviewer_agents(home: Path) -> dict[str, Any]:
     """The --agents definition of the home's reviewer agent: its frontmatter and body, its hook running the home's
     guard. Raise AgentError when the agent has anything the definition would drop or cannot carry."""
@@ -660,6 +676,7 @@ def reviewer_agents(home: Path) -> dict[str, Any]:
             "hooks": {
                 "PreToolUse": [_guard_hook(blocks["PreToolUse"], home)],
                 "PostToolUse": [_count_hook(blocks["PostToolUse"], home)],
+                "Stop": [_stop_hook(blocks["Stop"], home)],
             },
         }
         if values.string("effort") is not None:

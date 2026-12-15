@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, ClassVar, override
 from unittest import mock
@@ -145,6 +146,20 @@ class GuardFixture(unittest.TestCase):
     def claim(self, role: str = "csharp-review", run: Path | None = None, agent: str = AGENT) -> None:
         """The reviewer's first call: reading the prompt its task names, which binds it to that role."""
         self.assertIsNone(self.decide("Read", agent=agent, file_path=self.prompt(role, run)))
+
+    def unclaim(self, role: str = "csharp-review", agent: str = AGENT) -> None:
+        """Remove this agent's claim of the role's first attempt and that attempt's read log, as though it never
+        claimed it: the log holds the attempt for the one claim that made it, so another claim of it starts over."""
+        (self.claims / f"{agent}.json").unlink()
+        guard.read_log(self.run_directory, role, 0).unlink()
+
+    def forget_claims(self) -> None:
+        """Remove every claim, and every read log and reservation marker of the fixture's runs, as though no reviewer
+        had claimed anything."""
+        shutil.rmtree(self.claims, ignore_errors=True)
+        for run in (self.run_directory, self.other_run):
+            for log in (*(run / "work").glob("reads-*.log"), *(run / "work").glob("reads-*.log.reserving")):
+                log.unlink()
 
     def set_aside(self, role: str = "csharp-review") -> tuple[str, str]:
         """What check does to a role it sets aside, as the guard sees it: run.json names the retry's own prompt and
@@ -383,9 +398,12 @@ class WithheldInputTests(GuardFixture):
             "attempt": 0,
         }
         (self.claims / f"{AGENT}.json").write_text(json.dumps(claim), encoding="utf-8")
+        prompt = Path(self.prompt("csharp-review"))
         with self.assertRaises(guard.Denied) as caught:
-            guard._claim(AGENT, Path(self.prompt("csharp-review")))
-        self.assertIn("the inputs your prompt names", str(caught.exception))
+            guard._claim(AGENT, prompt)
+        self.assertEqual(
+            f"Read may only look at the inputs your prompt names; {prompt} is not one of them", str(caught.exception)
+        )
         guard._claim(AGENT, Path(self.prompt("sql-review")))  # its own prompt, which its reads name
 
     def test_the_closing_issues_reach_only_the_roles_the_run_gives_them(self) -> None:
@@ -785,7 +803,7 @@ class LeftOutPathTests(GuardFixture):
         command = [sys.executable, "-I", "-B", "-c", f"import runpy; runpy.run_path({script!r}, run_name='__main__')"]
         claims = private_folder.location(CLAIMS_NAME, self.root)
         for step, file_path, denied in (
-            ("claim", self.prompt(), None),
+            ("claim", self.prompt("sql-review"), None),  # setUp's reviewer holds csharp-review's attempt
             ("left out", self.at("Foo.iX.Test/.editorconfig"), f"may not open Foo.iX.Test/.editorconfig: {UNHELD}"),
             ("held", self.at("Foo.IX.Test/.editorconfig"), None),
         ):
@@ -968,8 +986,9 @@ class ReadLogTests(GuardFixture):
                 with self.assertRaises(review_run.PipelineError) as raised:
                     self.counts()
                 self.assertEqual(
-                    f"{log} line 3 is JSON but not a snapshot path, a search, a read of the role's diff, or a line of "
-                    "it no Read returned whole, the only entries the reviewer guard writes, so its reads cannot be "
+                    f"{log} line 3 is JSON but not a snapshot path, a search, a read of the role's diff, a line of it "
+                    "no Read returned whole, the stops mark of a claim made through the tracked command, or the ended "
+                    "mark of its reviewer's end, the only entries the reviewer guard writes, so its reads cannot be "
                     "counted",
                     str(raised.exception),
                 )
@@ -1770,9 +1789,9 @@ class WriteTests(GuardFixture):
 
     def test_a_retry_claims_the_same_role_with_its_own_agent(self) -> None:
         self.claim()
-        self.claim(agent=OTHER_AGENT)
-        self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=self.result()))
-        self.assertIsNone(self.decide("Write", file_path=self.result()))
+        retry_prompt, retry_result = self.set_aside()
+        self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=retry_prompt))
+        self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=retry_result))
 
     def test_an_entrypoint_reviewer_writes_the_runs_result(self) -> None:
         run = make_run(self.root / "code-review-run-ghi", ["repository-review"], entrypoint=True)
@@ -2376,11 +2395,11 @@ class ClaimTests(GuardFixture):
                 stale.write_bytes(content)
                 self.claim()
                 self.assertEqual(content, stale.read_bytes())
-                (self.claims / f"{AGENT}.json").unlink()
+                self.unclaim()
                 age_by(stale, UNREADABLE_CLAIM_AGE)
                 self.claim()
                 self.assertFalse(stale.exists())
-                (self.claims / f"{AGENT}.json").unlink()
+                self.unclaim()
 
     def test_a_claim_whose_write_fails_after_the_create_or_part_way_leaves_none_and_a_retry_claims(self) -> None:
         # The disk fills once the claim's file is created, or part way through its write: whichever file the guard
@@ -2395,7 +2414,7 @@ class ClaimTests(GuardFixture):
             ("part way through the write", self.full_disk_part_way()),
         ):
             with self.subTest(fault=fault):
-                shutil.rmtree(self.claims, ignore_errors=True)
+                self.forget_claims()
                 with contextlib.ExitStack() as stack:
                     for patch in patches:
                         stack.enter_context(patch)
@@ -2410,7 +2429,6 @@ class ClaimTests(GuardFixture):
                 self.claim()
                 self.assertEqual(claim, json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")))
                 self.assertTrue(guard.claimed(self.run_directory, "csharp-review", 0))
-                guard.read_log(self.run_directory, "csharp-review", 0).unlink()
 
     def full_disk_after_the_create(self) -> list[Any]:
         """os.open creating a file in the claims folder other than the prune's lock, then failing as a full disk does,
@@ -2456,22 +2474,37 @@ class ClaimTests(GuardFixture):
         return [mock.patch.object(os, "write", full_disk), mock.patch.object(os, "fdopen", half_stream)]
 
     def test_a_parallel_first_call_at_any_step_of_a_claim_reads_the_whole_claim_or_none(self) -> None:
-        # The agent's second first read runs in the middle of the first one's claim, at each step the claim's write
-        # takes: it finds no claim and claims itself, or finds the whole claim, never part of one, and both reads hold.
+        # The agent's second first read runs in the middle of the first one's claim, at each step the claim takes: it
+        # finds no claim and claims itself, or finds the whole claim, never part of one. Once the first has reserved the
+        # attempt's read log, which it does before it writes the claim, the second finds the attempt held and its
+        # agent's claim not yet in place, so it is denied, and the agent's next read is judged against the claim; the
+        # first read holds either way, and the claim is made once.
         claim = {
             "run": str(self.run_directory),
             "role": "csharp-review",
             "attempt": 0,
         }
+        held = (
+            "Code-review reviewer boundary: this attempt at the role csharp-review is being claimed, or another "
+            "reviewer holds it; if your task named this prompt file, read it again."
+        )
         ran: list[str] = []
-        for step in ("open", "fdopen", "write", "fsync", "link"):
+        # The prune's lock is opened before the log is reserved; the claim's copy is written after it.
+        for step, parallel_reason in (
+            ("open", None),
+            ("fdopen", held),
+            ("write", held),
+            ("fsync", held),
+            ("link", held),
+        ):
             with self.subTest(step=step):
-                shutil.rmtree(self.claims, ignore_errors=True)
+                self.forget_claims()
                 parallel: list[str | None] = []
                 with mock.patch.object(os, step, self.parallel_first_read(step, getattr(os, step), parallel, ran)):
                     self.assertIsNone(self.decide("Read", file_path=self.prompt()))
-                self.assertEqual([None] if parallel else [], parallel, "the parallel first read holds")
+                self.assertEqual([parallel_reason] if parallel else [], parallel, "a step the claim takes")
                 self.assertEqual(claim, json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")))
+                self.assertIsNone(self.decide("Read", file_path=self.prompt()), "the agent's next read holds")
         self.assertIn("link", ran, "the claim is linked into place")
 
     def parallel_first_read(self, step: str, real: Any, parallel: list[str | None], ran: list[str]) -> Any:
@@ -2604,7 +2637,7 @@ class ClaimTests(GuardFixture):
         ).encode()
         for content in (b"", whole[: len(whole) // 2]):
             with self.subTest(content=content):
-                shutil.rmtree(self.claims, ignore_errors=True)
+                self.forget_claims()
                 self.claims.mkdir()
                 broken = self.claims / f"{OTHER_AGENT}.json"
                 broken.write_bytes(content)
@@ -2617,6 +2650,7 @@ class ClaimTests(GuardFixture):
                 self.claim()
                 self.assertEqual(content, broken.read_bytes(), "a young claim is kept")
                 age_by(broken, 120)
+                self.unclaim()  # one attempt is one reviewer's
                 self.claim(agent="a000000000000000f")
                 self.assertFalse(broken.exists(), "an old claim is pruned")
                 # Every call of its agent was denied, so its next read is a first read, of any role's prompt, as a
@@ -2777,7 +2811,7 @@ class PruneTests(GuardFixture):
     def stale_claim(self, kind: str) -> tuple[Path, str]:
         """Agent OTHER_AGENT's claim, of `kind`, which a prune removes, in an otherwise empty claims folder, with the
         reason its agent's own read is denied while the claim is there."""
-        shutil.rmtree(self.claims, ignore_errors=True)
+        self.forget_claims()
         self.claims.mkdir()
         stale = self.claims / f"{OTHER_AGENT}.json"
         if kind == "unparseable and old":
@@ -2819,6 +2853,7 @@ class PruneTests(GuardFixture):
                     {"started": None, "B": None, "X": denied}, reads, "X's read is judged against the claim A holds"
                 )
                 self.assertFalse(stale.exists(), "A removes the claim it judged")
+                self.unclaim("sql-review", THIRD_AGENT)  # one attempt is one reviewer's
                 self.claim("sql-review", agent=OTHER_AGENT)
                 self.assertEqual(
                     {
@@ -2876,7 +2911,7 @@ class PruneTests(GuardFixture):
             self.assertTrue(stale.exists(), "the lock's holder prunes, not this guard")
         finally:
             file_lock.release(descriptor or 0, lock)
-        self.claim(agent=THIRD_AGENT)
+        self.claim("sql-review", agent=THIRD_AGENT)
         self.assertFalse(stale.exists())
         self.assertFalse(lock.exists(), "a prune leaves no lock behind")
 
@@ -2890,7 +2925,7 @@ class PruneTests(GuardFixture):
                 with mock.patch.object(file_lock, "take", side_effect=failure):
                     self.claim()
                 self.assertTrue(stale.exists(), "the prune is left, and the claim is made")
-                self.claim(agent=THIRD_AGENT)
+                self.claim("sql-review", agent=THIRD_AGENT)
                 self.assertFalse(stale.exists())
 
     def test_a_file_system_with_no_lock_at_all_prunes_unlocked_and_keeps_no_lock_file(self) -> None:
@@ -3074,7 +3109,7 @@ class ClaimsFolderTests(GuardFixture):
                 )
                 self.assertEqual(mode, stat.S_IMODE(self.claims.stat().st_mode), "the folder was left as it is")
                 self.claims.chmod(0o700)
-                shutil.rmtree(self.claims)
+                self.forget_claims()
 
     def test_a_claims_folder_that_is_a_link_denies_the_claim_and_nothing_is_written_through_it(self) -> None:
         target = self.root / "elsewhere"
@@ -3336,7 +3371,9 @@ class HookTests(GuardFixture):
         self.assertTrue((private_folder.location(CLAIMS_NAME, runtime) / f"{AGENT}.json").is_file())
         self.assertFalse(private_folder.location(CLAIMS_NAME, self.root).exists())
         # A relative runtime directory is never resolved against the working directory: the temporary one serves.
-        other = json.dumps({**json.loads(event), "agent_id": OTHER_AGENT})
+        other = json.dumps(
+            {**json.loads(event), "agent_id": OTHER_AGENT, "tool_input": {"file_path": self.prompt("sql-review")}}
+        )
         self.assertEqual(b"", self.hook(other, XDG_RUNTIME_DIR="runtime").stdout)
         self.assertTrue((private_folder.location(CLAIMS_NAME, self.root) / f"{OTHER_AGENT}.json").is_file())
 
@@ -3414,6 +3451,15 @@ class EvidenceAbsentTests(GuardFixture):
         with contextlib.redirect_stdout(stdout):
             self.assertEqual(0, guard.main(""))
         self.assertEqual("deny", json.loads(stdout.getvalue())["hookSpecificOutput"]["permissionDecision"])
+        # JSON that is no object is an event the guard cannot read, and the denial says so.
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(0, guard.main("[]"))
+        decision = json.loads(stdout.getvalue())["hookSpecificOutput"]
+        self.assertEqual(
+            ("deny", "the hook event could not be read"),
+            (decision["permissionDecision"], decision["permissionDecisionReason"]),
+        )
 
     def test_a_hook_event_that_repeats_a_key_is_denied(self) -> None:
         # Which tool_input the call carries is ambiguous, so neither is judged as the one it runs.
@@ -3443,6 +3489,536 @@ class EvidenceAbsentTests(GuardFixture):
         self.assert_denied(self.decide("Read", file_path=self.prompt()), "is not a reviewer prompt")
         self.assert_no_claim("a denied read claims nothing")
         self.assert_denied(self.decide("Write", file_path=self.result()), "read the prompt file your task names first")
+
+
+class AttemptMarkTests(GuardFixture):
+    """A claim made through the agent's tracked command marks its attempt `stops`, the reviewer's end marks it
+    `ended`, so check can tell an attempt that never started, one still running, and one that ended; and one attempt
+    is one reviewer's, so a second claim of an attempt already logged is refused."""
+
+    STOPS: ClassVar[dict[str, bool]] = {"stops": True}
+    ENDED: ClassVar[dict[str, bool]] = {"ended": True}
+    # The denial of a tracked claim whose read log cannot be made, up to the reason it names.
+    UNLOGGED = (
+        "Code-review reviewer boundary: this reviewer's claim could not be made, since its attempt's read log could "
+        "not be made: "
+    )
+
+    def tracked_claim(self, role: str = "csharp-review", agent: str = AGENT, run: Path | None = None) -> None:
+        """The reviewer's first Read of its prompt, judged by the PreToolUse command that passes `stops`."""
+        event = {
+            "tool_name": "Read",
+            "tool_input": {"file_path": self.prompt(role, run)},
+            "cwd": str(self.outside_cwd),
+            "agent_id": agent,
+        }
+        self.assertIsNone(guard.decide(event, stops=True))
+
+    def stopped(self, agent: str | None = AGENT, plugin: str | None = None, **fields: object) -> str:
+        """The SubagentStop hook run on this agent's end, returning what it printed; it must exit 0."""
+        event: dict[str, object] = {"hook_event_name": "SubagentStop", **fields}
+        if agent is not None:
+            event["agent_id"] = agent
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(0, guard.stop(json.dumps(event), plugin))
+        return stdout.getvalue()
+
+    def entries(self, role: str = "csharp-review", attempt: int = 0, run: Path | None = None) -> list[object]:
+        log = guard.read_log(run or self.run_directory, role, attempt)
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    def agent_code(self, event: str) -> str:
+        """The Python code of the reviewer agent's own hook command for `event`, as its frontmatter declares it, its
+        profile path pointed at this guard."""
+        agent = (SCRIPT_DIRECTORY.parents[2] / "agents" / "code-review-reviewer.md").read_text(encoding="utf-8")
+        start = agent.index(f"\n  {event}:\n")
+        ends = [agent.find(mark, start + 1) for mark in ("\n  PreToolUse:", "\n  PostToolUse:", "\n  Stop:", "\n---")]
+        block = agent[start : min(end for end in ends if end != -1)]
+        folded = block[block.index("command: >-\n") + len("command: >-\n") : block.index("timeout:")]
+        command = " ".join(line.strip() for line in folded.splitlines() if line.strip())
+        code = command[command.index('-c "') + len('-c "') : command.rindex('"')]
+        token = "{{" + "PYTHON}}"  # spelled apart, so the deployment's token check does not read this suite as using it
+        self.assertEqual(command, f'{token} -I -B -c "{code}"')
+        return code.replace(
+            "~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py",
+            (SCRIPT_DIRECTORY / "review_guard.py").as_posix(),
+        )
+
+    def test_the_agents_own_pre_tool_use_and_stop_commands_track_a_claim_then_mark_its_end(self) -> None:
+        # The commands the reviewer agent declares, each in a process of its own as Claude Code starts a hook, both
+        # finding the claims folder under the temporary directory: the PreToolUse command's `stops` argument tracks the
+        # claim it makes, and the Stop command, which prints nothing and exits 0, marks that claim's end.
+        temporary = {**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(self.root))}
+        claim = {"tool_name": "Read", "tool_input": {"file_path": self.prompt()}, "cwd": str(self.outside_cwd)}
+        end = {"hook_event_name": "SubagentStop", "agent_type": "code-review-reviewer"}
+        for event, hook, expected in (
+            ("PreToolUse", claim, [self.STOPS]),
+            ("Stop", end, [self.STOPS, self.ENDED]),
+        ):
+            with self.subTest(event=event):
+                done = subprocess.run(
+                    [sys.executable, "-I", "-B", "-c", self.agent_code(event)],
+                    input=json.dumps({**hook, "agent_id": AGENT}).encode("utf-8"),
+                    capture_output=True,
+                    env=temporary,
+                    check=False,
+                )
+                self.assertEqual((0, b"", b""), (done.returncode, done.stdout, done.stderr))
+                self.assertEqual(expected, self.entries())
+
+    def claim_event(self, agent: str = AGENT) -> dict[str, object]:
+        return {
+            "tool_name": "Read",
+            "tool_input": {"file_path": self.prompt()},
+            "cwd": str(self.outside_cwd),
+            "agent_id": agent,
+        }
+
+    def test_an_interrupt_as_the_claim_is_written_removes_its_reservation_so_the_next_reviewer_claims(self) -> None:
+        # The tracked log is reserved before the claim is written; a claim the interrupt left unmade must not keep it,
+        # or every reviewer of the attempt would be refused it until the reviewer limit.
+        create = atomic_file.create_bytes
+
+        def interrupted(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                raise KeyboardInterrupt
+            create(path, data, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_bytes", interrupted), self.assertRaises(KeyboardInterrupt):
+            guard.decide(self.claim_event(), stops=True)
+        self.assert_no_claim("the interrupted claim is not made")
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "its reservation is removed")
+        self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    def test_a_log_made_whose_copy_was_left_is_removed_when_the_claim_then_fails(self) -> None:
+        # The log's create put it in place but could not remove the copy it was written through; the log stands, so a
+        # claim that then fails must remove it like any log it reserved.
+        create = atomic_file.create_bytes
+
+        def leaving_a_copy(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+            create(path, data, **kwargs)
+            copy = path.with_name(f".{path.name}.copy")
+            raise atomic_file.UnfinishedCopyError(
+                target=path, copy=copy, failure=OSError("removal"), removal=OSError("held"), made=True
+            )
+
+        with mock.patch.object(atomic_file, "create_bytes", leaving_a_copy):
+            self.assertIsNotNone(guard.decide(self.claim_event(), stops=True))
+        self.assert_no_claim("the failed claim is not made")
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "the log it made is removed")
+        self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    def marker(self) -> Path:
+        """The marker the guard reserves attempt 0 at csharp-review with before it reserves the tracked log empty;
+        spelled here, since no other writer makes a file of its name."""
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        return log.with_name(f"{log.name}.reserving")
+
+    @contextlib.contextmanager
+    def no_hard_links_for_the_log(self) -> Iterator[None]:
+        """The run folder's file system refusing the hard link that puts attempt 0's tracked log in place whole."""
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        link = os.link
+
+        def refusing_the_log(source: Any, destination: Any, *args: Any, **kwargs: Any) -> None:
+            if Path(destination) == log:
+                raise OSError(errno.EXDEV, os.strerror(errno.EXDEV), str(source), None, str(destination))
+            link(source, destination, *args, **kwargs)
+
+        with mock.patch.object(os, "link", refusing_the_log):
+            yield
+
+    def test_a_run_folder_that_refuses_hard_links_still_tracks_the_claim(self) -> None:
+        # A tracked log is created whole through a hard link, which the run's folder may refuse where the claims
+        # folder, on another file system, does not; the attempt is then reserved by a marker, the log reserved empty
+        # beside it and filled, so the claim is still made and still tracked, and the marker stays, as the log does.
+        with self.no_hard_links_for_the_log():
+            self.tracked_claim()
+        self.assertEqual([self.STOPS], self.entries())
+        self.assertTrue(self.marker().is_file())
+        self.assertEqual(
+            {"run": str(self.run_directory), "role": "csharp-review", "attempt": 0},
+            json.loads((self.claims / f"{AGENT}.json").read_text(encoding="utf-8")),
+        )
+
+    def test_a_marker_already_there_refuses_a_second_claim_of_its_attempt(self) -> None:
+        # The marker is the reservation where the log cannot be made whole, so a second reviewer, or one after a guard
+        # killed between its marker and its log, claims nothing and reads nothing of the attempt.
+        self.marker().parent.mkdir(parents=True, exist_ok=True)
+        self.marker().touch()
+        with self.no_hard_links_for_the_log():
+            reason = guard.decide(self.claim_event(OTHER_AGENT), stops=True)
+        self.assert_denied(reason, "is being claimed, or another reviewer holds it")
+        self.assert_no_claim("the second claim is not made")
+        self.assertFalse(guard.read_log(self.run_directory, "csharp-review", 0).exists(), "nor its log")
+        self.assertTrue(self.marker().is_file(), "and the marker stays")
+
+    def log(self) -> Path:
+        return guard.read_log(self.run_directory, "csharp-review", 0)
+
+    def test_an_untracked_claim_that_takes_the_log_between_a_marker_and_its_reservation_leaves_no_marker(self) -> None:
+        # An agent loaded before the tracked command claims through this guard with no marker, by the log's exclusive
+        # create, which decides the race; the losing tracked claim must take its marker away, or check would hold the
+        # winner's empty log as a tracked reviewer still running.
+        log = self.log()
+        create = atomic_file.create_exclusive
+        raced: list[object] = []
+
+        def racing(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
+            if Path(path) == log and not raced:
+                raced.append("racing")  # the untracked claim's own create of the log goes straight through
+                raced[0] = guard.decide(self.claim_event(OTHER_AGENT), stops=False)
+            return create(path, flags, *args, **kwargs)
+
+        with self.no_hard_links_for_the_log(), mock.patch.object(atomic_file, "create_exclusive", racing):
+            reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual([None], raced, "the untracked claim is made")
+        self.assert_denied(reason, "is being claimed, or another reviewer holds it")
+        self.assertEqual([f"{OTHER_AGENT}.json"], sorted(path.name for path in self.claims.glob("*")))
+        self.assertFalse(self.marker().exists(), "the losing claim's marker is removed")
+        self.assertEqual(b"", log.read_bytes(), "the winner's log is its own")
+
+    def test_a_tracked_claim_whose_log_cannot_be_made_is_denied_naming_why(self) -> None:
+        # A claim with no log would leave the attempt reading as not started, so check would hand it out again and a
+        # second reviewer would claim it too; the claim is not made, and its marker, where one was made, is removed.
+        log = self.log()
+        create, exclusive = atomic_file.create_bytes, atomic_file.create_exclusive
+        refusal = os.strerror(errno.ENOSPC)
+
+        def full(path: Path, *args: Any, **kwargs: Any) -> Any:
+            raise OSError(errno.ENOSPC, refusal, str(path))
+
+        def failing_log(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path == log:
+                full(path)
+            create(path, data, **kwargs)
+
+        def failing_reservation(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
+            if Path(path) == log:
+                full(path)
+            return exclusive(path, flags, *args, **kwargs)
+
+        for case, patched in (
+            ("the log's create", mock.patch.object(atomic_file, "create_bytes", failing_log)),
+            ("the fallback's reservation", mock.patch.object(atomic_file, "create_exclusive", failing_reservation)),
+        ):
+            with self.subTest(case=case):
+                with self.no_hard_links_for_the_log(), patched:
+                    reason = guard.decide(self.claim_event(), stops=True)
+                self.assertEqual(f"{self.UNLOGGED}{OSError(errno.ENOSPC, refusal, str(log))}.", reason)
+                self.assert_no_claim("the claim is not made")
+                self.assertFalse(log.exists())
+                self.assertFalse(self.marker().exists(), "nor is a marker left")
+        with self.no_hard_links_for_the_log():
+            self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    def test_a_tracked_claim_with_a_folder_where_its_log_goes_is_denied_naming_it(self) -> None:
+        # A folder in the log's place is neither a claim held nor a log the claim can make, so the claim is denied
+        # naming it, and the folder is left as it is.
+        log = self.log()
+        log.mkdir(parents=True)
+        reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual(f"{self.UNLOGGED}something other than a file is at {log}.", reason)
+        self.assert_no_claim("the claim is not made")
+        self.assertTrue(log.is_dir())
+        self.assertFalse(self.marker().exists())
+
+    def test_a_log_create_that_fails_but_for_hard_links_is_denied_not_reserved_through_the_marker(self) -> None:
+        # Only a refused hard link takes the marker's way; any other failure denies the claim, though a second create
+        # would succeed, so the claim is not made in a way its own failure did not choose.
+        log = self.log()
+        create = atomic_file.create_bytes
+        failure = OSError(errno.EIO, "injected I/O failure", str(log))
+        failed: list[Path] = []
+
+        def failing_once(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path == log and not failed:
+                failed.append(path)
+                raise failure
+            create(path, data, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_bytes", failing_once):
+            reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual(f"{self.UNLOGGED}{failure}.", reason)
+        self.assert_no_claim("the claim is not made")
+        self.assertFalse(log.exists())
+        self.assertFalse(self.marker().exists(), "no marker is made")
+
+    def test_a_tracked_claim_of_a_role_whose_id_names_no_log_is_denied_naming_it(self) -> None:
+        # A role ID the read log's name cannot hold names no log, so a tracked claim of it, which needs its log, is
+        # denied naming the ID.
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        state["roles"][0]["id"] = "C#-review"
+        state["attempts"] = {"C#-review": 0, "sql-review": 0}
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+        reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual(f"{self.UNLOGGED}no read log is named for the role ID 'C#-review'.", reason)
+        self.assert_no_claim("the claim is not made")
+
+    def test_a_claim_whose_create_finds_one_already_there_removes_its_log(self) -> None:
+        # A claim file appeared after the agent was found to hold none: the log this call reserved is removed, so the
+        # attempt is left for a claim that is made, and with no claim then read, the call is denied as an unreadable
+        # claim.
+        create = atomic_file.create_bytes
+
+        def claim_already_there(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                raise FileExistsError(errno.EEXIST, "injected: the claim is there", str(path))
+            create(path, data, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_bytes", claim_already_there):
+            reason = guard.decide(self.claim_event(), stops=True)
+        self.assertEqual(UNREADABLE_CLAIM, reason)
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 0), "the log it reserved is removed")
+        self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    @contextlib.contextmanager
+    def claim_found_late(self) -> Iterator[None]:
+        """The agent's claim not yet in place when the call first looks for it, as when its own parallel first read
+        puts it there, and in place from the next look on."""
+        load = guard._load_claim
+        looked: list[str] = []
+
+        def late(agent: str) -> Any:
+            looked.append(agent)
+            return None if len(looked) == 1 else load(agent)
+
+        with mock.patch.object(guard, "_load_claim", late):
+            yield
+
+    def test_a_first_read_that_finds_its_attempt_held_by_the_agents_own_claim_is_allowed(self) -> None:
+        # The claim the agent's parallel first read put in place holds the attempt this read finds held, so the read
+        # is judged against that claim, and allowed, rather than refused as another reviewer's.
+        self.tracked_claim()
+        with self.claim_found_late():
+            self.assertIsNone(guard.decide(self.claim_event(), stops=True))
+        self.assertEqual([self.STOPS], self.entries(), "the log is the claim's, as it made it")
+
+    def test_an_unfinished_copy_of_the_fallback_s_log_keeps_its_marker_only_with_the_log(self) -> None:
+        # Made, the log is in place and stays with its marker until a failed claim removes both; not made, there is no
+        # log, so the claim is denied and the marker removed.
+        log = self.log()
+        create = atomic_file.create_bytes
+        for made in (True, False):
+            with self.subTest(made=made):
+
+                def unfinished(path: Path, data: bytes, made: bool = made, **kwargs: Any) -> None:
+                    if path.parent == self.claims:
+                        raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+                    if path == log and kwargs.get("allow_empty_reservation"):
+                        if made:
+                            create(path, data, **kwargs)
+                        raise atomic_file.UnfinishedCopyError(
+                            target=path,
+                            copy=path.with_name(".copy"),
+                            failure=OSError("x"),
+                            removal=OSError("y"),
+                            made=made,
+                        )
+                    create(path, data, **kwargs)
+
+                with self.no_hard_links_for_the_log(), mock.patch.object(atomic_file, "create_bytes", unfinished):
+                    reason = guard.decide(self.claim_event(), stops=True)
+                self.assertIsNotNone(reason)
+                if not made:  # no log, so the claim is denied naming the copy that could not be removed
+                    copy = log.with_name(".copy")
+                    self.assertEqual(f"{self.UNLOGGED}Cannot remove {copy}, the unfinished copy of {log}: y.", reason)
+                self.assert_no_claim("the claim is not made")
+                self.assertFalse(log.exists(), "the log is removed or never made")
+                self.assertFalse(self.marker().exists(), "and the marker with it")
+
+    def test_a_claim_that_fails_after_its_marker_removes_the_marker_with_the_log(self) -> None:
+        # A marker and log a failed claim leaves would hold the attempt from every reviewer until the reviewer limit.
+        create = atomic_file.create_bytes
+
+        def failing_claim(path: Path, data: bytes, **kwargs: Any) -> None:
+            if path.parent == self.claims:
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+            create(path, data, **kwargs)
+
+        with self.no_hard_links_for_the_log(), mock.patch.object(atomic_file, "create_bytes", failing_claim):
+            self.assertIsNotNone(guard.decide(self.claim_event(), stops=True))
+        self.assert_no_claim("the failed claim is not made")
+        self.assertFalse(guard.read_log(self.run_directory, "csharp-review", 0).exists(), "its log is removed")
+        self.assertFalse(self.marker().exists(), "and so is its marker")
+        with self.no_hard_links_for_the_log():
+            self.tracked_claim(agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+
+    def test_a_tracked_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
+        # Another reviewer's live log beside it: a mark only appends to a log that is there, so only a log another
+        # claim made shows a stop that marks a role it did not claim.
+        self.tracked_claim()
+        self.tracked_claim("sql-review", agent=OTHER_AGENT)
+        self.assertEqual([self.STOPS], self.entries())
+        self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries())
+        self.assertEqual([self.STOPS], self.entries("sql-review"), "the other reviewer's attempt is not marked")
+
+    def test_a_plugin_reviewer_s_stop_marks_its_claimed_attempt_ended(self) -> None:
+        # The plugin's hooks file runs SubagentStop for every subagent, so the guard tells its reviewer apart by the
+        # namespaced type Claude Code gives a plugin's agent; that reviewer's end is marked as the deployed one's is.
+        self.tracked_claim()
+        self.tracked_claim("sql-review", agent=OTHER_AGENT)
+        self.assertEqual("", self.stopped(plugin="a-suite", agent_type="a-suite:code-review-reviewer"))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries())
+        self.assertEqual([self.STOPS], self.entries("sql-review"), "the other reviewer's attempt is not marked")
+
+    def test_a_stop_of_an_unclaimed_agent_or_another_agent_type_marks_nothing(self) -> None:
+        self.tracked_claim()
+        cases: list[tuple[str | None, str | None, dict[str, object]]] = [
+            (OTHER_AGENT, None, {"agent_type": "code-review-reviewer"}),  # an agent that never claimed
+            (AGENT, "a-suite", {"agent_type": "Explore"}),  # another agent type, under the plugin's hook
+            (None, None, {}),  # no agent ID: the main session
+        ]
+        for agent, plugin, fields in cases:
+            with self.subTest(agent=agent, plugin=plugin, fields=fields):
+                self.assertEqual("", self.stopped(agent, plugin, **fields))
+                self.assertEqual([self.STOPS], self.entries(), "nothing is marked")
+
+    def test_the_stop_hook_exits_0_and_prints_nothing_whatever_it_reads(self) -> None:
+        self.tracked_claim()
+        for stream in ("", "{", "[]", '{"agent_id": 3}', json.dumps({"agent_id": "not an id!"})):
+            with self.subTest(stream=stream):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    self.assertEqual(0, guard.stop(stream, None))
+                self.assertEqual("", stdout.getvalue())
+
+    def test_a_stop_whose_agent_id_is_no_agent_id_reads_no_claim_file(self) -> None:
+        # A claim file is named by its agent's ID, so an agent_id that is no ID, one leaving the claims folder among
+        # them, names no claim: a file of its name holding a real claim marks nothing.
+        self.tracked_claim()
+        claim = (self.claims / f"{AGENT}.json").read_bytes()
+        for agent in ("not an id!", "../stray"):
+            with self.subTest(agent=agent):
+                (self.claims / f"{agent}.json").write_bytes(claim)
+                self.assertEqual("", self.stopped(agent, agent_type="code-review-reviewer"))
+                self.assertEqual([self.STOPS], self.entries(), "nothing is marked")
+        with self.subTest("an unloadable claim"):
+            (self.claims / f"{OTHER_AGENT}.json").write_text("{", encoding="utf-8")
+            self.assertEqual("", self.stopped(OTHER_AGENT))
+        with self.subTest("a guard error"), mock.patch.object(guard, "claims_folder", side_effect=RuntimeError):
+            self.assertEqual("", self.stopped())
+        with self.subTest("an unwritable log"):
+            log = guard.read_log(self.run_directory, "csharp-review", 0)
+            log.unlink()
+            log.mkdir()
+            self.assertEqual("", self.stopped())
+            self.assertTrue(log.is_dir())
+        with self.subTest("the hook process"):
+            for stdin in (b"{", b"\xff\xfe", b""):
+                ended = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPT_DIRECTORY / "review_guard.py"), "stop"],
+                    input=stdin,
+                    capture_output=True,
+                    env={**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(self.root))},
+                    check=False,
+                )
+                self.assertEqual((0, b""), (ended.returncode, ended.stdout))
+
+    def test_the_set_aside_reviewer_s_stop_marks_nothing_in_its_retry_s_log(self) -> None:
+        self.tracked_claim()
+        retry_prompt, _ = self.set_aside()
+        self.assertEqual("", self.stopped(agent_type="code-review-reviewer"))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=0))
+        self.assertFalse(guard.claimed(self.run_directory, "csharp-review", 1), "no claim of the retry is shown")
+        # The retry's own reviewer claims and is marked on its own attempt alone.
+        event = {"tool_name": "Read", "tool_input": {"file_path": retry_prompt}, "agent_id": OTHER_AGENT}
+        self.assertIsNone(guard.decide({**event, "cwd": str(self.outside_cwd)}, stops=True))
+        self.assertEqual([self.STOPS], self.entries(attempt=1))
+        self.assertEqual("", self.stopped(OTHER_AGENT))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=1))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries(attempt=0))
+
+    def test_a_synthesis_agent_s_stop_marks_only_its_own_attempt(self) -> None:
+        run = self.root / "code-review-run-synthesis"
+        run.mkdir()
+        role = {
+            "id": "synthesis",
+            "prompt_file": str(run / "synthesis-prompt.md"),
+            "result_file": str(run / "synthesis-result.json"),
+            "self_check": f'{PYTHON} -B "{self.root / "review_insights.py"}" synthesize --check',
+        }
+        (run / "run.json").write_text(
+            json.dumps({"schema_version": 3, "roles": [role], "attempts": {"synthesis": 0}}), encoding="utf-8"
+        )
+        event = {"tool_name": "Read", "tool_input": {"file_path": role["prompt_file"]}, "agent_id": OTHER_AGENT}
+        self.assertIsNone(guard.decide({**event, "cwd": str(self.outside_cwd)}, stops=True))
+        before = (run / "run.json").read_bytes(), (self.claims / f"{OTHER_AGENT}.json").read_bytes()
+        self.assertEqual("", self.stopped(OTHER_AGENT))
+        self.assertEqual([self.STOPS, self.ENDED], self.entries("synthesis", run=run))
+        self.assertTrue(guard.claimed(run, "synthesis", 0), "recording reads the claim as before")
+        self.assertFalse(guard.claimed(run, "synthesis", 1))
+        self.assertEqual(before, ((run / "run.json").read_bytes(), (self.claims / f"{OTHER_AGENT}.json").read_bytes()))
+
+    def test_a_claim_through_the_stops_command_writes_the_marker_and_one_without_does_not(self) -> None:
+        self.tracked_claim()
+        self.assertEqual([self.STOPS], self.entries())
+        self.claim("sql-review", agent=OTHER_AGENT)  # an agent loaded before the deploy, through the old command
+        self.assertTrue(guard.claimed(self.run_directory, "sql-review", 0))
+        self.assertEqual([], self.entries("sql-review"))
+        # The real hook process reads `stops` as its one argument.
+        self.assertEqual(guard.STOPS_ARGUMENT, "stops")
+        self.assertEqual(guard.STOP_ARGUMENT, "stop")
+
+    def test_a_second_claim_of_an_attempt_already_logged_is_denied(self) -> None:
+        retry_prompt, retry_result = self.set_aside()
+        event = {"tool_name": "Read", "tool_input": {"file_path": retry_prompt}, "cwd": str(self.outside_cwd)}
+        self.assertIsNone(guard.decide({**event, "agent_id": AGENT}, stops=True))
+        for stops in (True, False):
+            with self.subTest(stops=stops):
+                reason = guard.decide({**event, "agent_id": OTHER_AGENT}, stops=stops)
+                self.assert_denied(reason, "is being claimed, or another reviewer holds it")
+                self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "the second reviewer claims nothing")
+                self.assert_denied(
+                    self.decide("Write", agent=OTHER_AGENT, file_path=retry_result), "read the prompt file"
+                )
+        self.assertEqual([self.STOPS], self.entries(attempt=1), "the first reviewer's log is as it made it")
+        self.assertIsNone(self.decide("Write", file_path=retry_result))
+        self.assertIsNone(self.decide("Read", file_path=retry_prompt))
+        # Another role's attempt is another reviewer's to claim.
+        self.assertIsNone(self.decide("Read", agent=THIRD_AGENT, file_path=self.prompt("sql-review")))
+
+    def test_the_log_shapes_take_the_stops_and_ended_marks_and_refuse_any_other_form_of_them(self) -> None:
+        log = guard.read_log(self.run_directory, "sql-review", 0)
+        log.write_text('{"stops": true}\n"app/Service.cs"\n{"ended": true}\n{"ended": true}\n', encoding="utf-8")
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            [{"stops": True}, "app/Service.cs", {"ended": True}, {"ended": True}],
+            [entry for _, entry in review_dispatch._log_entries(log)],
+        )
+        self.assertEqual(
+            {"files": 0, "bytes": 0, "searches": 0},
+            review_dispatch.count_reads(self.run_directory, state)["sql-review"],
+        )
+        for shape in (
+            '{"stops": false}',
+            '{"stops": 1}',
+            '{"stops": true, "x": 1}',
+            '{"ended": false}',
+            '{"ended": 1}',
+            '{"ended": true, "x": 1}',
+            '{"stops": true, "ended": true}',
+        ):
+            with self.subTest(shape):
+                log.write_text(f'{{"stops": true}}\n"app/Service.cs"\n{shape}\n', encoding="utf-8")
+                with self.assertRaises(review_run.PipelineError) as raised:
+                    list(review_dispatch._log_entries(log))
+                self.assertEqual(
+                    f"{log} line 3 is JSON but not a snapshot path, a search, a read of the role's diff, a line of it "
+                    "no Read returned whole, the stops mark of a claim made through the tracked command, or the ended "
+                    "mark of its reviewer's end, the only entries the reviewer guard writes, so its reads cannot be "
+                    "counted",
+                    str(raised.exception),
+                )
 
 
 def link_folder(target: Path, link: Path) -> None:

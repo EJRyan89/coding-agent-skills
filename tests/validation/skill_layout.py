@@ -9,7 +9,7 @@ import re
 import unittest
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import file_presence
 import frontmatter
@@ -993,19 +993,54 @@ def _without_hooks(text: str) -> tuple[str, str]:
     return "".join(lines[index] + breaks[index] for index in kept), " ".join(" ".join(lines[start:end]).split())
 
 
+def _agent_hooks(plugin: str, path: str, expected: bytes) -> tuple[bytes, str]:
+    """A plugin agent's expected definition, without its hooks, and those hooks on one line as the plugin's hooks file
+    holds them: its own Stop hook as SubagentStop matching that agent alone, by its namespaced type, anchored at both
+    ends, since an agent's Stop names no matcher of its own."""
+    kept, hooks = _without_hooks(expected.decode("utf-8"))
+    matcher = f'SubagentStop: - matcher: "^{plugin}:{PurePosixPath(path).stem}$" hooks:'
+    return kept.encode("utf-8"), hooks.replace(" Stop: - hooks:", f" {matcher}")
+
+
+# An event and its matcher, then one handler's fields, in the declared hooks on one line `_agent_hooks` gives.
+DECLARED_EVENT = re.compile(r'(\w+): - matcher: "([^"]*)" hooks:')
+DECLARED_HANDLER = re.compile(
+    r"- type: (?P<type>\S+) command: >- (?P<command>.*?)"
+    r"(?: timeout: (?P<timeout>\S+))?(?: onFailure: (?P<onFailure>\S+))?"
+)
+
+
+def _declared_handlers(expected: str) -> set[tuple[str, ...]]:
+    """Each handler the agents declare, whole: its event, its matcher, its command, its type, its timeout, and its
+    onFailure, from their hooks on one line. Limit: a handler's fields are read in the order the agents write them,
+    type, command, timeout, onFailure; one written in another order is read as no handler, and refused."""
+    handlers = set()
+    event = matcher = ""
+    for piece in re.split(r" (?=- type: )", expected):
+        header = DECLARED_EVENT.search(piece)
+        body = (piece[: header.start()] if header else piece).strip().removesuffix(" hooks:")
+        fields = DECLARED_HANDLER.fullmatch(body)
+        if fields is not None and event:
+            handlers.add((event, matcher, *(fields[key] or "" for key in ("command", "type", "timeout", "onFailure"))))
+        if header is not None:
+            event, matcher = header.groups()
+    return handlers
+
+
 def _hook_problems(name: str, hooks: bytes, declared: str) -> list[str]:
     """What a plugin's hooks file holds that its agents' declared hooks, with the pinned paths, do not."""
     try:
         document = json_reader.loads(hooks)
-        entries = [entry for event in document["hooks"].values() for entry in event]
-        handlers = [(entry["matcher"], handler) for entry in entries for handler in entry["hooks"]]
+        entries = [(event, entry) for event, listed in document["hooks"].items() for entry in listed]
+        handlers = [(event, entry["matcher"], handler) for event, entry in entries for handler in entry["hooks"]]
     except (ValueError, KeyError, TypeError, AttributeError):
         return [f"plugin {name}: {PLUGIN_HOOKS} is not a hooks file of matchers and handlers"]
     expected = _answered(declared.encode()).decode()
     for deployed, plugin in PLUGIN_HOOK_PATHS.items():
         expected = expected.replace(deployed, plugin)
     found = []
-    for matcher, handler in handlers:
+    whole = _declared_handlers(expected)
+    for event, matcher, handler in handlers:
         command = str(handler.get("command", ""))
         arguments = command.rpartition('"${p:-python3}" ')[2]
         if PLUGIN_HOOK_START.format(arguments) == command:
@@ -1016,13 +1051,23 @@ def _hook_problems(name: str, hooks: bytes, declared: str) -> list[str]:
                 "Python may not give, so the hook blocks every call it matches there"
             )
         command = " ".join(command.split())
-        fields = [f'matcher: "{matcher}"', f"command: >- {command}"]
+        # The matcher with its event, so a handler under another event than the agent declares it is refused.
+        fields = [f'{event}: - matcher: "{matcher}"', f"command: >- {command}"]
         fields += [f"{key}: {handler[key]}" for key in ("type", "timeout", "onFailure") if key in handler]
-        found += [
+        apart = [
             f"plugin {name}: {PLUGIN_HOOKS} holds {field[:60]}, which no agent declares"
             for field in fields
-            if field not in expected
+            if f" {field}" not in f" {expected}"  # whole fields: `Stop:` is no `SubagentStop:`
         ]
+        # Each field may be one some handler declares while no handler declares them together, as the Stop hook's
+        # handler under PreToolUse's matcher.
+        held = (event, matcher, command, *(str(handler.get(key, "")) for key in ("type", "timeout", "onFailure")))
+        if not apart and held not in whole:
+            apart = [
+                f'plugin {name}: {PLUGIN_HOOKS} holds a {event} handler for "{matcher}" whose fields no agent '
+                "declares together"
+            ]
+        found += apart
     return found
 
 
@@ -1085,8 +1130,8 @@ def plugin_tree_problems(root: Path, plugins: Mapping[str, Mapping[str, bytes]],
             carried.add(skill)
             expected = _answered(source.read_bytes(), markdown=path.endswith(".md"))
             if not skill:
-                kept, hooks = _without_hooks(expected.decode("utf-8"))
-                expected, declared = kept.encode("utf-8"), f"{declared} {hooks}"
+                expected, hooks = _agent_hooks(name, path, expected)
+                declared = f"{declared} {hooks}"
             elif path.endswith("/SKILL.md"):
                 for agent in agents:
                     expected = expected.replace(f"`{agent}`".encode(), f"`{name}:{agent}`".encode())

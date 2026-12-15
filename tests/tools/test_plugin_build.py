@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -29,8 +30,11 @@ from test_path_containment import resolving_as_python_312
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
+sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+import review_guard
 import skill_inventory
+from test_review_guard import make_run
 
 from deployer import platform_support
 from tools import plugin_agents, plugin_build
@@ -271,6 +275,124 @@ def test_an_agents_hooks_move_into_the_plugins_hooks_file_with_its_scripts_under
     assert plugin.files[skill_menu.PLUGIN_HOOKS].startswith(b'{\n  "hooks": {\n    "PreToolUse": [\n')
 
 
+STOP_HOOK = (
+    "hooks:\n"
+    "  Stop:\n"
+    "    - hooks:\n"
+    "        - type: command\n"
+    "          command: >-\n"
+    "            {{PYTHON}} -I -c \"import os, runpy, sys; sys.argv.append('stop');\n"
+    "            runpy.run_path(os.path.expanduser('~/.claude/skills/core/scripts/guard.py'))\"\n"
+    "          timeout: 30\n"
+)
+
+
+def test_an_agents_stop_hook_moves_as_subagent_stop_matching_that_agent_alone(source: Source) -> None:
+    # Claude Code runs an agent's own Stop hook as SubagentStop for that agent; a plugin's hooks file runs it for every
+    # subagent of every session, so it matches the plugin's agent by its namespaced type, anchored at both ends.
+    source.agent("guarded", extra=GUARD_HOOK + STOP_HOOK.removeprefix("hooks:\n"))
+    source.skill("beta", agent_deps=["guarded"])
+    source.bundle("reviews", ["beta"])
+    plugin = by_name(assembled(source))["fixture-skills"]
+    hooks = json.loads(plugin.files[skill_menu.PLUGIN_HOOKS])["hooks"]
+    assert list(hooks) == ["PreToolUse", "SubagentStop"]
+    [stop] = hooks["SubagentStop"]
+    assert stop["matcher"] == "^fixture-skills:guarded$"
+    [command] = stop["hooks"]
+    assert sorted(command) == ["command", "timeout", "type"], "it never blocks: no onFailure"
+    assert "sys.argv.append('stop')" in command["command"]
+    assert "'CLAUDE_PLUGIN_ROOT'], 'skills', 'core', 'scripts', 'guard.py'" in command["command"]
+
+
+def test_an_agent_type_a_matcher_cannot_name_as_itself_is_refused() -> None:
+    # A plugin and an agent are each named in letters, digits, hyphens, and underscores, so their namespaced type is
+    # its own matcher; any other character would be read by the matcher's regular expression.
+    hooks: dict[str, plugin_agents.Node] = {"Stop": [{"hooks": []}]}
+    assert plugin_agents.plugin_events(hooks, "suite:guarded_1") == {
+        "SubagentStop": [{"matcher": "^suite:guarded_1$", "hooks": []}]
+    }
+    for agent_type in ("suite:guard.ed", "suite:guarded|Explore", "a:b:c", ""):
+        with pytest.raises(plugin_agents.AgentError, match="cannot be matched as itself"):
+            plugin_agents.plugin_events(hooks, agent_type)
+
+
+def test_the_reviewer_agents_stop_hook_ships_as_subagent_stop_that_never_blocks() -> None:
+    # The code-review reviewer's end mark, which check reads to tell an attempt that ended from one running.
+    source = plugin_build.load_source(plugin_build.REPOSITORY_ROOT)
+    assembly = plugin_build.assemble(source, plugin_build.load_catalogue(plugin_build.REPOSITORY_ROOT))
+    carrying = [plugin for plugin in assembly.plugins if "code-review-reviewer" in plugin.agents]
+    assert carrying
+    for plugin in carrying:
+        hooks = json.loads(plugin.files[skill_menu.PLUGIN_HOOKS])["hooks"]
+        [stop] = hooks["SubagentStop"]
+        assert stop["matcher"] == f"^{plugin.name}:code-review-reviewer$"
+        [command] = stop["hooks"]
+        assert "onFailure" not in command
+        # The wrapper exits 0 on any exception, as the PostToolUse counter's does, and passes `stop`.
+        assert "sys.argv.append('stop'); sys.excepthook = lambda kind, error, trace: os._exit(0);" in command["command"]
+        pre = [hook["command"] for entry in hooks["PreToolUse"] for hook in entry["hooks"]]
+        assert any("sys.argv.append('stops');" in line for line in pre), "the guard's claims are tracked"
+
+
+def test_the_built_reviewer_s_own_commands_claim_an_attempt_then_mark_its_end(tmp_path: Path) -> None:
+    # The plugin's PreToolUse and SubagentStop commands as plugin_agents writes them into the hooks file, each started
+    # in a hook shell as Claude Code starts a plugin's hook, with CLAUDE_PLUGIN_ROOT naming the built plugin, and given
+    # the events Claude Code gives the plugin's reviewer: the tracked claim marks its attempt's log `stops`, and the
+    # end the agent-type matcher selects marks it `ended`, which check reads to spend an attempt whose reviewer ended.
+    source = plugin_build.load_source(plugin_build.REPOSITORY_ROOT)
+    assembly = plugin_build.assemble(source, plugin_build.load_catalogue(plugin_build.REPOSITORY_ROOT))
+    plugin = next(plugin for plugin in assembly.plugins if "code-review-reviewer" in plugin.agents)
+    output = tmp_path / "Plugins With Spaces"
+    plugin_build.write(assembly, output, archive=False)
+    hooks = json.loads(plugin.files[skill_menu.PLUGIN_HOOKS])["hooks"]
+    [pre], [stop] = hooks["PreToolUse"], hooks["SubagentStop"]
+    reviewer = f"{plugin.name}:code-review-reviewer"
+    assert re.search(pre["matcher"], "Read")
+    assert re.search(stop["matcher"], reviewer), "the end of the plugin's reviewer runs the command"
+    assert not re.search(stop["matcher"], "code-review-reviewer"), "a deployed reviewer's end is not the plugin's"
+    # The temporary directory the hooks find, which holds the claims folder and, as prepare makes it, the run.
+    temporary = tmp_path / "Temporary With Spaces"
+    run = make_run(temporary / "code-review-run-abc", ["generic-review"])
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    python = shims / "python"
+    python.write_text(f"#!/bin/sh\nexec '{sys.executable}' \"$@\"\n", encoding="utf-8")
+    python.chmod(0o755)  # Bash runs a program off Windows only when it is executable
+    environment = {
+        **os.environ,
+        "PATH": str(shims),
+        "CLAUDE_PLUGIN_ROOT": str(output / plugin.name),
+        **dict.fromkeys(("TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR"), str(temporary)),
+    }
+    agent = {"agent_id": "a71dab35ebc1b97eb", "agent_type": reviewer}
+    claim = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Read",
+        "tool_input": {"file_path": str(run / "work" / "generic-review.prompt.md")},
+        "cwd": str(tmp_path),
+        **agent,
+    }
+    end = {"hook_event_name": "SubagentStop", "stop_hook_active": False, **agent}
+    shell = hook_shells()[0]
+    for entry, event, expected in (
+        (pre, claim, [{"stops": True}]),
+        (stop, end, [{"stops": True}, {"ended": True}]),
+    ):
+        [command] = entry["hooks"]
+        completed = subprocess.run(
+            [*shell, command["command"]],
+            input=json.dumps(event),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=environment,
+            check=False,
+        )
+        assert (completed.returncode, completed.stdout, completed.stderr) == (0, "", ""), event["hook_event_name"]
+        log = review_guard.read_log(run, "generic-review", 0).read_text(encoding="utf-8")
+        assert [json.loads(line) for line in log.splitlines()] == expected, event["hook_event_name"]
+
+
 @pytest.mark.parametrize(
     ("hook", "problem"),
     [
@@ -312,6 +434,12 @@ def test_an_agents_hooks_move_into_the_plugins_hooks_file_with_its_scripts_under
         ),
         (GUARD_HOOK.replace(' -I -c "import', ' -I; echo -c "import'), "hook's Python arguments"),
         (GUARD_HOOK.replace(' -I -c "import', ' -I "-X" -c "import'), "hook's Python arguments"),
+        # An agent's own Stop matches nothing: the plugin's SubagentStop matches its agent, so a matcher of its own
+        # would be replaced unread.
+        (
+            STOP_HOOK.replace("    - hooks:\n", '    - matcher: "Explore"\n      hooks:\n'),
+            "a Stop entry is a mapping of hooks with no matcher of its own",
+        ),
     ],
 )
 def test_hooks_a_plugin_cannot_carry_as_written_are_refused(source: Source, hook: str, problem: str) -> None:

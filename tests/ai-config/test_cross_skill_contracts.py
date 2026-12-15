@@ -414,9 +414,11 @@ class CrossSkillContractTests(unittest.TestCase):
                 "      hooks:",
                 "        - type: command",
                 # Python finds the profile folder in either shell; -I keeps the working directory off sys.path.
-                # onFailure: block covers a guard error. The hook writes a denial to give the reason.
+                # onFailure: block covers a guard error. The hook writes a denial to give the reason. Its `stops`
+                # argument marks each claim it makes as one whose end the Stop hook below marks, so check can tell a
+                # reviewer still running from one that ended; a claim made without it is judged as before.
                 "          command: >-",
-                '            {{PYTHON}} -I -B -c "import json, os, runpy, sys;',
+                "            {{PYTHON}} -I -B -c \"import json, os, runpy, sys; sys.argv.append('stops');",
                 "            sys.excepthook = lambda kind, error, trace: (sys.__excepthook__(kind, error, trace),",
                 "            print(json.dumps({'hookSpecificOutput': "
                 "{'hookEventName': 'PreToolUse', 'permissionDecision':"
@@ -442,6 +444,19 @@ class CrossSkillContractTests(unittest.TestCase):
                 "          command: >-",
                 '            {{PYTHON}} -I -B -c "import os, runpy, sys;',
                 "            sys.argv.append('post'); sys.excepthook = lambda kind, error, trace: os._exit(0);",
+                "            runpy.run_path(os.path.expanduser("
+                "'~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py'),",
+                "            run_name='__main__')\"",
+                "          timeout: 30",
+                # The mark of the reviewer's end, which Claude Code runs as SubagentStop. It decides nothing: no
+                # onFailure, every error ends it with exit 0, and it prints nothing, since a SubagentStop hook that
+                # prints a decision could keep the reviewer running.
+                "  Stop:",
+                "    - hooks:",
+                "        - type: command",
+                "          command: >-",
+                '            {{PYTHON}} -I -B -c "import os, runpy, sys;',
+                "            sys.argv.append('stop'); sys.excepthook = lambda kind, error, trace: os._exit(0);",
                 "            runpy.run_path(os.path.expanduser("
                 "'~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py'),",
                 "            run_name='__main__')\"",
@@ -873,7 +888,36 @@ class CrossSkillContractTests(unittest.TestCase):
         dispatch = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py"
         self.assertLessEqual(timeout, literal_int(dispatch, "MAX_WAIT_SECONDS"))
         self.assertIn("prints `STARTED <run directory>` at once", skill)
-        self.assertIn("`RUNNING <selector> <id> <seconds>s` means that run's Copilot CLI host is still going", skill)
+        self.assertIn("`RUNNING <selector> <id> <seconds>s` means a reviewer of that run is still going", skill)
+
+    def test_check_s_retry_and_running_lines_are_read_alike_by_both_review_skills(self) -> None:
+        # check hands the same RETRY out again while no reviewer has started the attempt, so a caller that
+        # already started one for it starts no second; and RUNNING names any reviewer still going, a subagent as well
+        # as a Copilot CLI host, which the caller waits for before it checks again. Pinned on step 4 alone. The
+        # condition is keyed to that reason, never to the prompt file, which a Copilot CLI host's role and an inline
+        # role keep from one attempt to the next: a caller keyed to the file would never start their retry.
+        for name in ("review-prs", "review-document"):
+            with self.subTest(skill=name):
+                skill = (REPOSITORY_ROOT / f"skills/{name}/SKILL.md").read_text(encoding="utf-8-sig")
+                check = skill.split("\n4. **Check**", 1)[1].split("\n5. **", 1)[0]
+                self.assertIn(
+                    "When the reason is `no reviewer has started this attempt; start one if you have not started it`, "
+                    "start one only if you have not already started one for that role since the `check` before this "
+                    "one; for any other reason, always start one.",
+                    check,
+                )
+                self.assertNotIn("if you have not already started one for it", check)
+                self.assertIn("`RUNNING <selector> <id> <seconds>s` means a reviewer of that run is still going", check)
+                self.assertIn("`wait-reviewers`", check)
+        # wait-reviewers refuses an inline run, so review-document waits with it only for its subagents.
+        document = (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
+        check = document.split("\n4. **Check**", 1)[1].split("\n5. **", 1)[0]
+        self.assertNotIn("(or, inline, `next-role` until `INLINE_DONE`), wait for it with `wait-reviewers`", check)
+        pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py"
+        self.assertIn(
+            '"no reviewer has started this attempt; start one if you have not started it"',
+            pipeline.read_text(encoding="utf-8"),
+        )
 
     def test_review_prs_finishes_the_workflow_path_in_the_turn_that_invoked_it(self) -> None:
         # A session scheduled a wakeup instead of waiting for the Workflow. The skill's grants end with the

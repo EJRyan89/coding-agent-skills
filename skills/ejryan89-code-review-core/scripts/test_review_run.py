@@ -61,6 +61,9 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
         ],
         "attempts": {"generic-review": 1, "python-reviewer": 0},
         "dispatched_at": {"generic-review": 10_000.5},
+        "offered": {"generic-review": {"attempt": 1, "at": 10_300.5}, "python-reviewer": {"attempt": 0, "at": 10_000}},
+        "taken": {"generic-review": 1},
+        "rehanded": {"python-reviewer": 0},
         "snapshot": {"source": "checkout", "files": 3},
         "source_repository": None,
         "snapshot_stamp": None,
@@ -180,6 +183,9 @@ def test_the_inline_seal_never_lists_the_snapshot_or_the_fixture_repository(tmp_
 OPTIONAL_FIELDS = (
     "dispatch",
     "dispatched_at",
+    "offered",
+    "taken",
+    "rehanded",
     "snapshot",
     "source_repository",
     "snapshot_stamp",
@@ -456,6 +462,56 @@ DAMAGED = [
         _set("dispatched_at", "generic-review", value="soon"),
         'run.dispatched_at.generic-review must be a finite number, found string "soon"',
         id="dispatched-at",
+    ),
+    pytest.param(
+        _set("offered", "ghost", value={"attempt": 0, "at": 1.0}),
+        'run.offered must be an object of known fields, found unknown field "ghost"',
+        id="offered-unknown-role",
+    ),
+    pytest.param(
+        _set("offered", "generic-review", value=10_000.5),
+        "run.offered.generic-review must be an object, found number 10000.5",
+        id="offered-kind",
+    ),
+    pytest.param(
+        _drop("offered", "generic-review", "at"),
+        "run.offered.generic-review must be an object with field at, found an object without it",
+        id="offered-missing-at",
+    ),
+    pytest.param(
+        _set("offered", "generic-review", "by", value="check"),
+        'run.offered.generic-review must be an object of known fields, found unknown field "by"',
+        id="offered-unknown-field",
+    ),
+    pytest.param(
+        _set("offered", "generic-review", "attempt", value=-1),
+        f"run.offered.generic-review.attempt must be {AT_LEAST_ZERO}, found integer -1",
+        id="offered-attempt",
+    ),
+    pytest.param(
+        _set("offered", "generic-review", "at", value="soon"),
+        'run.offered.generic-review.at must be a finite number, found string "soon"',
+        id="offered-at",
+    ),
+    pytest.param(
+        _set("taken", "ghost", value=0),
+        'run.taken must be an object of known fields, found unknown field "ghost"',
+        id="taken-unknown-role",
+    ),
+    pytest.param(
+        _set("taken", "generic-review", value=1.5),
+        f"run.taken.generic-review must be {AT_LEAST_ZERO}, found number 1.5",
+        id="taken-attempt",
+    ),
+    pytest.param(
+        _set("rehanded", "ghost", value=0),
+        'run.rehanded must be an object of known fields, found unknown field "ghost"',
+        id="rehanded-unknown-role",
+    ),
+    pytest.param(
+        _set("rehanded", "python-reviewer", value=True),
+        f"run.rehanded.python-reviewer must be {AT_LEAST_ZERO}, found boolean true",
+        id="rehanded-attempt",
     ),
     pytest.param(_set("seal", value=[]), "run.seal must be an object, found an array", id="seal"),
     pytest.param(

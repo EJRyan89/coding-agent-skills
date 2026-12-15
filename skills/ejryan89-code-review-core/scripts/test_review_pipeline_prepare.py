@@ -1238,6 +1238,8 @@ def state(run: str = "<root>/run", **changes: Any) -> dict[str, Any]:
         "roles": [generic_role(run)],
         "attempts": {"generic-review": 0},
         "dispatched_at": {"generic-review": NOW},
+        # Each role's first attempt is handed out at prepare, which times it.
+        "offered": {"generic-review": {"attempt": 0, "at": NOW}},
         "snapshot": SNAPSHOT,
         "source_repository": "<root>/checkout",
         "snapshot_stamp": None,
@@ -2397,6 +2399,7 @@ def specialist_state(**changes: Any) -> dict[str, Any]:
         ],
         attempts={"python-review": 0, "generic-review": 0},
         dispatched_at={"python-review": NOW, "generic-review": NOW},
+        offered={"python-review": {"attempt": 0, "at": NOW}, "generic-review": {"attempt": 0, "at": NOW}},
         **changes,
     )
 
@@ -2430,6 +2433,7 @@ def entrypoint_state(
         ],
         attempts={identity: 0},
         dispatched_at={identity: NOW},
+        offered={identity: {"attempt": 0, "at": NOW}},
         **changes,
     )
 
@@ -2814,6 +2818,8 @@ class RepositoryReviewerTests(PrepareFixture):
         result, _ = self.prepare(host="copilot-cli")
         self.assertEqual(("copilot-cli", "generic", "inline"), (result["runtime"], result["kind"], result["dispatch"]))
         self.assertEqual({}, result["dispatched_at"], "next-role hands out and times each inline role")
+        # Its first attempt is offered at prepare all the same, which bounds a session that never takes it.
+        self.assertEqual({"generic-review": {"attempt": 0, "at": NOW}}, result["offered"])
 
 
 class ReviewerFallbackTests(PrepareFixture):

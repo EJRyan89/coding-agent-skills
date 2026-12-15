@@ -89,7 +89,7 @@ from deployer import source as deploy_source
 from deployer.errors import DeployError
 from deployer.paths import Paths
 from deployer.render import SUFFIX_CONTEXT, TOKEN, shipped_files
-from tools.plugin_agents import AgentError, Node, plugin_agent
+from tools.plugin_agents import AgentError, Node, plugin_agent, plugin_events
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 # The fixed time and mode of every archive entry, so an archive's bytes depend on its files alone.
@@ -259,6 +259,7 @@ def _agents(source: deploy_source.Source, plugin: Plugin, closure: list[str]) ->
         text = render(agent, source.agents[name].read_bytes(), list(PLUGIN_VALUES)).decode("utf-8")
         try:
             definition, declared = plugin_agent(text)
+            declared = plugin_events(declared, f"{plugin.name}:{name}")
         except AgentError as exc:
             raise BuildError(f"agent {name}: {exc}") from exc
         plugin.files[f"agents/{agent}"] = definition.encode("utf-8")

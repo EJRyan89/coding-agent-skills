@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import json_reader
 import json_writer
-from atomic_file import replace_bytes
+from atomic_file import read_refusals, replace_bytes, while_refused
 from path_containment import resolved_path
 from path_keys import path_key
 from review_config import ConfigurationError, load_config
@@ -23,9 +23,12 @@ from review_guard import (
     UNGUARDED,
     claimed,
     is_diff_entry,
+    is_ended_entry,
     is_search_entry,
+    is_stops_entry,
     is_unmatched_entry,
     read_log,
+    reservation_marker,
     reviewer_agent_type,
 )
 from review_hosts import (
@@ -36,6 +39,7 @@ from review_hosts import (
     host_state,
     materialized_reviewer_entrypoint,
     new_claim,
+    read_claim,
     record_host_process,
     run_copilot,
     staging_path,
@@ -314,32 +318,40 @@ def attempt_log(run: Path, state: RunState, role: str) -> Path:
 OUTPUT_SOURCES = {"_read_log.log": "the read log the reviewer guard's hook writes, one JSON line each"}
 
 
-def _log_lines(log: Path) -> list[str]:
-    """A read log's lines, a byte that is not UTF-8 kept as a lone surrogate; a log it cannot read raises OSError."""
-    return program_lines(log.read_bytes().decode("utf-8", "surrogateescape"))
+def _log_lines(log: Path, *, replaced: bool = False) -> list[str]:
+    """A read log's lines, a byte that is not UTF-8 kept as a lone surrogate; a log it cannot read raises OSError. A
+    log the guard is `replaced` filling, its reservation beside its marker, is read through `while_refused`, since
+    Windows refuses an open that meets the replace, or hides the name for a moment."""
+    data = while_refused(log.read_bytes, read_refusals(replaced=True)) if replaced else log.read_bytes()
+    return program_lines(data.decode("utf-8", "surrogateescape"))
 
 
-def _log_entries(log: Path) -> Iterator[tuple[int, object]]:
-    """Each entry of a read log with its line number, the guard's four shapes alone: a snapshot path, a search, a
-    read of the role's diff, and a line of it a Read returned as neither decoding.
+# The guard's log entries other than a snapshot path, each by the reader that tells it.
+LOG_SHAPES = (is_search_entry, is_diff_entry, is_unmatched_entry, is_stops_entry, is_ended_entry)
+
+
+def _log_entries(log: Path, *, replaced: bool = False) -> Iterator[tuple[int, object]]:
+    """Each entry of a read log with its line number, the guard's six shapes alone: a snapshot path, a search, a
+    read of the role's diff, a line of it a Read returned as neither decoding, the stops mark a claim made through the
+    agent's tracked command writes first, and the ended mark its Stop hook writes.
 
     A line that is not UTF-8, or that json_reader refuses, is passed over: it holds no entry at all, as a write the
     guard's hook was stopped in the middle of leaves, so it is a read left uncounted, as a path the JSON writer refuses
     is. A line that is well-formed JSON of any other shape is refused by its line number: the guard writes only those
-    four, so such a line was written by something else, and counting the entries around it would judge the log whole
+    six, so such a line was written by something else, and counting the entries around it would judge the log whole
     when it is not.
     """
-    for number, line in enumerate(_log_lines(log), start=1):
+    for number, line in enumerate(_log_lines(log, replaced=replaced), start=1):
         try:
             line.encode("utf-8")  # a byte that is not UTF-8 was decoded to a lone surrogate
             entry = json_reader.loads(line)
         except (UnicodeEncodeError, *CONTENT_ERRORS):
             continue
-        if not (isinstance(entry, str) or is_search_entry(entry) or is_diff_entry(entry) or is_unmatched_entry(entry)):
+        if not (isinstance(entry, str) or any(shape(entry) for shape in LOG_SHAPES)):
             raise PipelineError(
-                f"{log} line {number} is JSON but not a snapshot path, a search, a read of the role's diff, or a line "
-                "of it no Read returned whole, the only entries the reviewer guard writes, so its reads cannot be "
-                "counted"
+                f"{log} line {number} is JSON but not a snapshot path, a search, a read of the role's diff, a line of "
+                "it no Read returned whole, the stops mark of a claim made through the tracked command, or the ended "
+                "mark of its reviewer's end, the only entries the reviewer guard writes, so its reads cannot be counted"
             )
         yield number, entry
 
@@ -486,14 +498,6 @@ def owed_diff_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[st
             if reason is not None:
                 owed[role["id"]] = reason
     return owed
-
-
-def unread_diff_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[str, str]:
-    """Each of `roles` that still owes lines of its diff, on an attempt `check` may still retry, with the reason it
-    is set aside: a retry is a fresh reviewer told the lines left. On its last attempt such a role is accepted, and
-    finalize records what it left unread, so a partial read never fails the review by itself."""
-    retried = [role for role in roles if state["attempts"][role] < MAX_RETRIES]
-    return {role: f"{reason}; rerun the role" for role, reason in owed_diff_roles(run, state, retried).items()}
 
 
 def diff_reads(run: Path, state: RunState) -> dict[str, DiffRead | None]:
@@ -666,6 +670,8 @@ def next_role(run: Path, services: Services) -> tuple[str, RunRole | None]:
             following = role
     if following is not None:
         state["dispatched_at"].setdefault(following["id"], services.clock())
+        # The attempt this hands out is taken, so check tells it from a retry it handed out that no session started.
+        state.setdefault("taken", {})[following["id"]] = state["attempts"][following["id"]]
     atomic_write_json(run / RUN_FILE, state)
     return state["selector"], following
 
@@ -673,16 +679,18 @@ def next_role(run: Path, services: Services) -> tuple[str, RunRole | None]:
 def check_run(run: Path, services: Services | None = None) -> dict[str, Any]:
     """Validate results. An invalid result is set aside so a fresh reviewer can rerun that role, once.
 
-    A Copilot CLI host still starting or running is not ready: its role is reported as running and left alone.
-    Setting the role aside raises its attempt count, which a late host finds and so never promotes its result.
+    An attempt is spent only once its reviewer is known to have ended, or is overdue, as `attempt_state` reads it: one
+    no reviewer has started is handed out again with the same prompt, and one whose reviewer is still running is
+    reported as running and left alone, as a Copilot CLI host still starting or running is. Setting the role aside
+    raises its attempt count, which a late host finds and so never promotes its result.
     """
     run = resolved_path(run)
     state = load_run(run)
     if run_dispatch(state) == "inline":
         verify_seal(run, state)
-    if not _is_copilot_host_run(state):
-        return _check_roles(run, state)
     services = services or Services()
+    if not _is_copilot_host_run(state):
+        return _check_roles(run, state, services.clock())
     with host_lock(run):
         state = load_run(run)  # dispatch and the host change it under this lock
         host = host_state(run, probe=services.probe, now=services.clock())
@@ -695,7 +703,7 @@ def check_run(run: Path, services: Services | None = None) -> dict[str, Any]:
                 "running": {state["roles"][0]["id"]: host.elapsed},
                 "runtime": state["runtime"],
             }
-        return _check_roles(run, state)
+        return _check_roles(run, state, services.clock())
 
 
 def take_results(state: RunState) -> dict[str, Path]:
@@ -790,28 +798,154 @@ def _own_retry(state: RunState, role: RunRole, attempt: int) -> bool:
     return True
 
 
-def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
+# Why check hands a role's current attempt out again rather than spending it: no reviewer it can see has started it, as
+# when its caller checked again before starting the RETRY it printed, or before a Workflow's reviewer made its first
+# call. A caller that did start one waits for it; the guard refuses a second reviewer's claim of the same attempt.
+NOT_STARTED = "no reviewer has started this attempt; start one if you have not started it"
+# Why check sets aside a role whose result appeared after it looked for one: the reviewer may still be writing it.
+APPEARED = "result file appeared while check ran, after it looked for one; rerun the role"
+
+# What check and wait-reviewers know of a role's current attempt, as `attempt_state` reads it.
+NOT_STARTED_STATE = "not-started"
+RUNNING_STATE = "running"
+ENDED_STATE = "ended"
+UNTRACKED_STATE = "untracked"
+OVERDUE_STATE = "overdue"
+
+
+def handed_out(state: RunState, role: str) -> float | None:
+    """When the role's current attempt was handed out: its own `offered` stamp, or, for a run whose stamp names an
+    earlier attempt or that has none, as one prepared before stamps, the role's first hand-out, or None when neither
+    is recorded."""
+    offer = state.get("offered", {}).get(role)
+    if offer is not None and offer["attempt"] == state["attempts"][role]:
+        return offer["at"]
+    return state.get("dispatched_at", {}).get(role)
+
+
+def _started(run: Path, state: RunState, role: str) -> str:
+    """Whether the role's current attempt has started, is running, or ended, from what its runtime leaves:
+
+    - Claude Code's guarded subagents: no read log is an attempt no reviewer claimed; a log whose first entry is the
+      stops mark is a reviewer whose Stop hook marks its end, running until that `ended` mark; a log missing or empty
+      beside its `reservation_marker` is such a claim still being made where the run folder has no hard links,
+      running; any other log is a claim made through an agent loaded before the Stop hook existed, untracked.
+    - An inline run: the attempt next-role last handed out, `taken`, ended once check runs, since the session is the
+      reviewer and works one role at a time; any other is not started.
+    - The Copilot CLI host: a claim older than the attempt is a retry no dispatch started; the claim of this attempt
+      ended, since check_run reports a host still starting or running before it gets here.
+    - Any other run, as a Codex subagent's, which runs no guard: not started until check has handed the attempt out
+      again once, `rehanded`, then untracked.
+
+    A log it cannot read raises OSError, and one holding another entry, PipelineError, as counting it does."""
+    attempt = state["attempts"][role]
+    dispatch = run_dispatch(state)
+    if dispatch == "inline":
+        return ENDED_STATE if state.get("taken", {}).get(role) == attempt else NOT_STARTED_STATE
+    if _is_copilot_host_run(state):
+        claim = read_claim(run)
+        return NOT_STARTED_STATE if claim is None or claim.get("generation", 0) < attempt else ENDED_STATE
+    if guard_runs(state["runtime"], dispatch):
+        log = read_log(run, role, attempt)
+        reserving = file_presence.is_present(reservation_marker(log), other_is_absent=True)
+        if not file_presence.is_present(log, other_is_absent=True):
+            return RUNNING_STATE if reserving else NOT_STARTED_STATE
+        entries = [entry for _, entry in _log_entries(log, replaced=reserving)]
+        if not entries:
+            return RUNNING_STATE if reserving else UNTRACKED_STATE
+        if not is_stops_entry(entries[0]):
+            return UNTRACKED_STATE
+        return ENDED_STATE if any(is_ended_entry(entry) for entry in entries) else RUNNING_STATE
+    return NOT_STARTED_STATE if state.get("rehanded", {}).get(role) != attempt else UNTRACKED_STATE
+
+
+def attempt_state(run: Path, state: RunState, role: str, now: float) -> str:
+    """The role's current attempt as check and wait-reviewers judge it: `not-started`, `running`, `ended`, or
+    `untracked`, as `_started` reads them, or `overdue`, an attempt not started or still running REVIEWER_LIMIT_SECONDS
+    after its hand-out, as `handed_out` gives it, which counts as ended, so nothing waits on a reviewer for good."""
+    started = _started(run, state, role)
+    since = handed_out(state, role)
+    if started in {NOT_STARTED_STATE, RUNNING_STATE} and since is not None and now - since >= REVIEWER_LIMIT_SECONDS:
+        return OVERDUE_STATE
+    return started
+
+
+def _elapsed(state: RunState, role: str, now: float) -> int:
+    """Whole seconds since the role's current attempt was handed out, 0 where no hand-out is recorded or the clock
+    stands behind it."""
+    since = handed_out(state, role)
+    return 0 if since is None else max(0, round(now - since))
+
+
+def _judge_pending(
+    run: Path, state: RunState, errors: dict[str, str], owed: Mapping[str, str], at_once: set[str], now: float
+) -> tuple[list[str], dict[str, int]]:
+    """Which roles check hands out again and which it holds, by the state of their current attempt, removing each
+    from `errors`, or adding to it a role whose owed lines spend its attempt.
+
+    A role `at_once` names is judged as it is: a result its guard never claimed, or one that appeared while check ran.
+    A role with an error whose attempt has not started is handed out again, unless something stands where its result
+    goes, a result written with no reviewer seen to start it, which is judged. A role with an error, or a result that
+    owes lines of its diff, whose reviewer is still running is held. Once its reviewer ended, is untracked, or is
+    overdue, an error spends the attempt, and so do owed lines while attempts remain; on the last attempt owed lines
+    are accepted, and finalize records them."""
+    rehanded: list[str] = []
+    held: dict[str, int] = {}
+    for role in state["roles"]:
+        identity = role["id"]
+        if identity in at_once or (identity not in errors and identity not in owed):
+            continue
+        progress = attempt_state(run, state, identity, now)
+        if progress == NOT_STARTED_STATE and not file_presence.is_occupied(Path(role["result_file"])):
+            rehanded.append(identity)
+            errors[identity] = NOT_STARTED
+        elif progress == RUNNING_STATE:
+            held[identity] = _elapsed(state, identity, now)
+            errors.pop(identity, None)
+        elif identity not in errors and state["attempts"][identity] < MAX_RETRIES:
+            errors[identity] = f"{owed[identity]}; rerun the role"
+    return rehanded, held
+
+
+def _check_roles(run: Path, state: RunState, now: float) -> dict[str, Any]:
     # Before any result counts: the reviewer files they follow, named as such, then every other file prepare wrote, the
     # prompts and inputs the reviewers read among them.
     verify_reviewer(state)
     verify_prepared(run, state)
     results = take_results(state)
     errors = role_errors(run, state, results, step="check")
+    at_once: set[str] = set()
     if run_dispatch(state) != "inline":
         # A result that appeared after take_results found none was judged as its reviewer may still write it, with no
         # copy for finalize to read, so its role is set aside like any other result check cannot accept.
         for role in state["roles"]:
             if role["id"] not in errors and role["id"] not in state.get("accepted", {}):
-                errors[role["id"]] = "result file appeared while check ran, after it looked for one; rerun the role"
-    errors.update(guard_errors(run, state, results, errors))
-    errors.update(unread_diff_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
+                errors[role["id"]] = APPEARED
+                at_once.add(role["id"])
+    # A refusal for what the guard shows is judged at once: no later event supplies a claim, and a reviewer whose result
+    # passes its self-check is done reading.
+    guarded = guard_errors(run, state, results, errors)
+    errors.update(guarded)
+    at_once.update(guarded)
+    owed = owed_diff_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors])
+    rehanded, held = _judge_pending(run, state, errors, owed, at_once, now)
     retry: list[RunRole] = []
     failed: dict[str, str] = {}
+    # A role handed out again or held is neither renamed nor counted: check's copy of its result, the digest of that
+    # copy, and its seal's digest go, so its next check judges what its reviewer has written by then.
+    for role in state["roles"]:
+        if role["id"] in held or role["id"] in rehanded:
+            accepted_result(role).unlink(missing_ok=True)
+            state.get("accepted", {}).pop(role["id"], None)
+        if role["id"] in rehanded:
+            retry.append(role)
+            if not guard_runs(state["runtime"], run_dispatch(state)) and run_dispatch(state) == "subagents":
+                state.setdefault("rehanded", {})[role["id"]] = state["attempts"][role["id"]]
     seal = state.get("seal")  # an inline run's
     if seal is not None:
         for role in state["roles"]:
-            if role["id"] in errors:
-                seal["results"].pop(role["id"], None)  # set aside, so next-role hands the role out again
+            if role["id"] in errors or role["id"] in held:
+                seal["results"].pop(role["id"], None)  # set aside or handed out again, so next-role hands it out
             else:
                 seal["results"].setdefault(role["id"], _sha256(Path(role["result_file"])))
     # Each role set aside, with its result and check's copy of it as they were, its next attempt, and whether it is
@@ -821,7 +955,7 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
     aside = [
         (role, Path(role["result_file"]), accepted_result(role), state["attempts"][role["id"]] + 1)
         for role in state["roles"]
-        if role["id"] in errors
+        if role["id"] in errors and role["id"] not in rehanded
     ]
     retried = {role["id"]: attempt <= MAX_RETRIES and _own_retry(state, role, attempt) for role, _, _, attempt in aside}
     for role, result, copy, attempt in aside:
@@ -836,14 +970,17 @@ def _check_roles(run: Path, state: RunState) -> dict[str, Any]:
             failed[identity] = f"{errors[identity]}; {NO_RETRY_FILES}"
         else:
             state["attempts"][identity] = attempt
+            # The retry is timed from its own hand-out, so it is never overdue on the attempt it replaces.
+            state.setdefault("offered", {})[identity] = {"attempt": attempt, "at": now}
             retry.append(role)
     atomic_write_json(run / RUN_FILE, state)
+    order = [role["id"] for role in state["roles"]]
     return {
         "selector": state["selector"],
         "errors": errors,
-        "retry": retry,
+        "retry": sorted(retry, key=lambda role: order.index(role["id"])),
         "failed": failed,
-        "running": {},
+        "running": held,
         "runtime": state["runtime"],
     }
 
@@ -1070,29 +1207,36 @@ REVIEWER_LIMIT_SECONDS = 3600
 
 
 def reviewer_progress(run: Path, state: RunState, now: float) -> dict[str, tuple[str, int]]:
-    """Each role's state, `ready`, `running`, or `overdue`, and its whole seconds since it was handed out.
+    """Each role's state, `ready`, `running`, or `overdue`, and its whole seconds since its current attempt was handed
+    out.
 
     It only reads, as validate-result does, and judges a role as validate-result does. An invalid result may be one
     its reviewer is still fixing, so it counts as running and is left alone, and so does a valid one whose reviewer
     the self-check still sends to read lines of its diff, on every attempt, the last included, which check accepts
     whatever it left: a role reported ready while its reviewer still read would be set aside, or finalized, under it.
-    Check stays the only step that sets a result aside and counts a retry, and the only one that holds a role to its
-    guard's claim and to its manifest's source read, so a valid result the guard never claimed, or one whose reviewer
-    read no source file it was held to, is ready for check to refuse.
+    So does a role whose attempt no reviewer has started, as one queued behind a Workflow's concurrency limit, so check
+    never hands it out early. A role whose reviewer has ended, as `attempt_state` reads it, is ready whatever its result
+    holds: nothing more will be written for check to wait on. A role whose attempt is not tracked, as one an agent
+    loaded before the Stop hook claimed, counts as running until it is overdue, and a role not started or still running
+    is overdue REVIEWER_LIMIT_SECONDS after its attempt's hand-out. Check stays the only step that sets a result aside
+    and counts a retry, and the only one that holds a role to its guard's claim and to its manifest's source read, so a
+    valid result the guard never claimed, or one whose reviewer read no source file it was held to, is ready for check
+    to refuse.
     """
     errors = role_errors(run, state, step="wait")
     errors.update(owed_diff_roles(run, state, [role["id"] for role in state["roles"] if role["id"] not in errors]))
-    started = state.get("dispatched_at", {})
     progress = {}
     for role in state["roles"]:
-        elapsed = max(0, round(now - started.get(role["id"], now)))
-        if role["id"] not in errors:
+        identity = role["id"]
+        elapsed = _elapsed(state, identity, now)
+        phase = None if identity not in errors else attempt_state(run, state, identity, now)
+        if phase is None or phase == ENDED_STATE:
             status = "ready"
-        elif elapsed >= REVIEWER_LIMIT_SECONDS:
+        elif phase == OVERDUE_STATE or (phase == UNTRACKED_STATE and elapsed >= REVIEWER_LIMIT_SECONDS):
             status = "overdue"
         else:
             status = "running"
-        progress[role["id"]] = (status, elapsed)
+        progress[identity] = (status, elapsed)
     return progress
 
 

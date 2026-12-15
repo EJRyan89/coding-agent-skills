@@ -1362,6 +1362,86 @@ def test_plugin_policy_reads_an_agents_frontmatter_and_hooks_where_yaml_ends_a_l
     assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == []
 
 
+HELPER_STOP = (
+    "  Stop:\n"
+    "    - hooks:\n"
+    "        - type: command\n"
+    "          command: >-\n"
+    '            {{PYTHON}} -I -c "import os, runpy;\n'
+    f"            runpy.run_path(os.path.expanduser('{GUARD_PATH}'))\"\n"
+    "          timeout: 30\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("event", "matcher", "problems"),
+    [
+        ("SubagentStop", "^suite:helper$", []),
+        (
+            "SubagentStop",
+            "^suite:other$",
+            ['plugin suite: hooks/hooks.json holds SubagentStop: - matcher: "^suite:other$", which no agent declares'],
+        ),
+        # The end mark under another event, or kept as the agent's own Stop, which a plugin's hooks file runs for the
+        # main session's end, is held by its event, never by the matcher's text alone.
+        (
+            "PreToolUse",
+            "^suite:helper$",
+            ['plugin suite: hooks/hooks.json holds PreToolUse: - matcher: "^suite:helper$", which no agent declares'],
+        ),
+        (
+            "Stop",
+            "^suite:helper$",
+            ['plugin suite: hooks/hooks.json holds Stop: - matcher: "^suite:helper$", which no agent declares'],
+        ),
+        # The Stop handler under the agent's own PreToolUse event and matcher: each of its fields is one some handler
+        # declares, so only the handler compared whole, without PreToolUse's onFailure, is refused.
+        (
+            "PreToolUse",
+            "Read|Bash",
+            [
+                'plugin suite: hooks/hooks.json holds a PreToolUse handler for "Read|Bash" whose fields no agent '
+                "declares together"
+            ],
+        ),
+    ],
+)
+def test_plugin_policy_holds_an_agents_stop_hook_to_its_subagent_stop_matching_that_agent(
+    tmp_path: Path, event: str, matcher: str, problems: list[str]
+) -> None:
+    # The plugin carries an agent's own Stop hook as SubagentStop, which runs for every subagent, so it matches the
+    # agent by its namespaced type; a matcher naming any other agent, or that hook under any other event, is one no
+    # agent declares.
+    agent = f"---\nname: helper\ntools: Read\n{HELPER_HOOKS}{HELPER_STOP}---\n\nHelp.\n"
+    write_plugin_sources(tmp_path, {**PLUGIN_SOURCES, "agents/helper.md": agent})
+    files = plugin_files()
+    stop = {"type": "command", "command": HELPER_COMMAND, "timeout": 30}
+    hooks = {**PLUGIN_HOOK_FILE["hooks"]}
+    hooks[event] = [*hooks.get(event, []), {"matcher": matcher, "hooks": [stop]}]
+    files["hooks/hooks.json"] = json.dumps({"hooks": hooks}).encode()
+    assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == problems
+
+
+def test_plugin_policy_refuses_a_handler_its_agent_declares_with_its_fields_in_another_order(tmp_path: Path) -> None:
+    # The stated limit of `_declared_handlers`: a handler's fields are read in the order the agents write them, type,
+    # command, timeout, onFailure. The agent's Stop handler written with its timeout before its command is read as no
+    # handler, so the plugin's SubagentStop handler built from it is refused, though each of its fields is declared.
+    command_first = HELPER_STOP.index("          command: >-\n")
+    timeout = "          timeout: 30\n"
+    reordered = HELPER_STOP[:command_first] + timeout + HELPER_STOP[command_first:].replace(timeout, "")
+    assert reordered != HELPER_STOP
+    agent = f"---\nname: helper\ntools: Read\n{HELPER_HOOKS}{reordered}---\n\nHelp.\n"
+    write_plugin_sources(tmp_path, {**PLUGIN_SOURCES, "agents/helper.md": agent})
+    files = plugin_files()
+    stop = {"type": "command", "command": HELPER_COMMAND, "timeout": 30}
+    hooks = {**PLUGIN_HOOK_FILE["hooks"], "SubagentStop": [{"matcher": "^suite:helper$", "hooks": [stop]}]}
+    files["hooks/hooks.json"] = json.dumps({"hooks": hooks}).encode()
+    assert plugin_tree_problems(tmp_path, {"suite": files}, VERSION) == [
+        'plugin suite: hooks/hooks.json holds a SubagentStop handler for "^suite:helper$" whose fields no agent '
+        "declares together"
+    ]
+
+
 def other_hooks(**changes: object) -> bytes:
     handler = {**HELPER_HANDLER, **changes}
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Read|Bash", "hooks": [handler]}]}}).encode()
