@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import socket
 import stat
 import sys
 import tempfile
@@ -240,6 +241,24 @@ class DeploymentTests(DeployerTestCase):
             self.assert_lock_file_refused("is not a regular file")
         self.assertEqual(set(), opened)
         self.assertTrue(stat.S_ISFIFO(fifo.stat(follow_symlinks=False).st_mode))
+
+    def test_a_socket_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
+        # Opened, a socket refuses with the platform's own reason, which named no step; its kind is judged first.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        # A socket's address has a length limit the home's path may pass, so it is bound in a short folder and moved.
+        bound = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="s"))) / "s"
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(bound))
+        bound.rename(self.paths.lock_file)
+        self.assert_lock_file_refused("is not a regular file")
+        self.assertTrue(stat.S_ISSOCK(self.paths.lock_file.stat(follow_symlinks=False).st_mode))
+
+    def test_a_link_to_a_device_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
+        # Opened through the link, the lock was taken on the device, and the deployment went on.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        self.paths.lock_file.symlink_to(os.devnull)
+        self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
+        self.assertEqual(Path(os.devnull), self.paths.lock_file.readlink())
 
     def test_a_link_to_a_file_at_the_lock_file_is_refused_and_kept_with_the_file_it_leads_to(self) -> None:
         # Taken through the link, the release unlinked the link as its own lock file.
