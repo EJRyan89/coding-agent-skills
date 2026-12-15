@@ -288,7 +288,8 @@ def _append_entry(folder: Path) -> object:
     log.parent.mkdir()
     log.write_text("", encoding="utf-8")
     # The refused line is left uncounted and the read goes on: the call returns, and the log stays empty. A Read
-    # reaches the append through _log_read, as an allowed source-search does through _check_bash.
+    # reaches _append_entries through _log_read and _append_entry, as an allowed source-search does through
+    # _check_bash, and a Read of the diff through count_diff_read.
     review_guard._log_read("Read", read, (folder, {"id": "reviewer", "attempt": 0}))
     return log.read_text(encoding="utf-8")
 
@@ -588,7 +589,7 @@ REFUSALS: tuple[Row, ...] = (
         _reviewer_refusals,
         f"PipelineError: owner/name#1: the reviewer is not what prepare materialized: {REASON}",
     ),
-    Row("review_guard._append_entry", DUMPS, _append_entry, ""),
+    Row("review_guard._append_entries", DUMPS, _append_entry, ""),
     Row(
         "review_io.atomic_write_json",
         DUMPS,

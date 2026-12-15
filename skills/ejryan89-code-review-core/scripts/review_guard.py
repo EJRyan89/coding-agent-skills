@@ -74,11 +74,15 @@ there for good: no step moves or removes a log but the one that removes the run,
 another attempt's claim.
 
 The PostToolUse hook, run as `review_guard.py post`, counts what a reviewer read of its own diff, the role's
-DIFF_FILE, which its `run.json` entry names as `diff_file`: after each Read of that file, it appends one diff entry,
-`{"diff": [first, last, total]}`, the lines Claude Code's own tool response says the Read returned, from its
-`startLine` and `numLines`, and the file's line count as Read numbers it, its `totalLines`. So a Read the tool
-rejected, which fires no PostToolUse, counts nothing, and one Claude Code cut to its first page, as it cuts a whole
-read past its token cap, counts only that page; no reviewer's text counts for anything. It never decides anything: it
+DIFF_FILE, which its `run.json` entry names as `diff_file`: after each Read of that file, it appends a diff entry,
+`{"diff": [first, last, total]}`, for each run of lines Claude Code's own tool response says the Read returned whole,
+from its `startLine` and `numLines`, and the file's line count as Read numbers it, its `totalLines`. A line counts
+when its text in the response is one whole decoding of the diff's line: as UTF-8, or as Windows-1252, as Claude Code
+on Windows may decode a UTF-8 file, each line judged on its own. When the Read's first line is neither, it also
+appends `{"unmatched": [line, total]}`: Read cannot start inside a line and gives the same text again, so no further
+Read can return that line whole. So a Read the tool rejected, which fires no PostToolUse, counts nothing, and one
+Claude Code cut to its first page, as it cuts a whole read past its token cap, counts only that page; no reviewer's
+text counts for anything. It never decides anything: it
 prints nothing and exits 0 whatever happens, since the Read has already run, and an event it cannot read, a claim it
 cannot load, or a log it cannot write leaves the read uncounted, which `check` and `finalize` take as a line not read.
 It reads only the claim, through `_load_claim`, and never makes one or prunes any. A Grep of the diff, and any read
@@ -110,7 +114,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 
@@ -389,6 +393,24 @@ def is_diff_entry(entry: object) -> bool:
     return bool(1 <= first <= last <= total)
 
 
+def unmatched_entry(line: int, total: int) -> dict[str, list[int]]:
+    """The read log's entry for a line a Read of the role's diff started at and returned as neither decoding of it,
+    with the diff's line count as Read numbered it: no further Read can return that line whole."""
+    return {"unmatched": [line, total]}
+
+
+def is_unmatched_entry(entry: object) -> bool:
+    """Whether a log entry is an unmatched line as `unmatched_entry` writes it: two whole numbers, the line at least
+    1 and the count at least the line."""
+    if not isinstance(entry, dict) or set(entry) != {"unmatched"}:
+        return False
+    span = entry["unmatched"]
+    if not isinstance(span, list) or len(span) != 2 or any(type(value) is not int for value in span):
+        return False
+    line, total = span
+    return bool(1 <= line <= total)
+
+
 def search_entry(tool: str) -> dict[str, str]:
     """The read log's entry for one search of the snapshot by `tool`, beside the path it holds for each file read."""
     return {"search": tool}
@@ -428,9 +450,16 @@ def _log_read(tool: str, path: Path, claim: Claim) -> None:
 def _append_entry(claim: Claim, entry: str | dict[str, str] | dict[str, list[int]]) -> None:
     """Append one entry to the read log of the attempt `claim` was made at, which `_load_claim` found to be the role's
     current one. A log it cannot write, or an entry the JSON writer refuses, leaves the read uncounted."""
+    _append_entries(claim, [entry])
+
+
+def _append_entries(claim: Claim, entries: Sequence[str | dict[str, str] | dict[str, list[int]]]) -> None:
+    """Append `entries`, one per line, to the read log of the attempt `claim` was made at, in one write, so a write cut
+    short leaves the read's entries uncounted together rather than some of them."""
     run, role = claim[0], claim[1]
     with contextlib.suppress(OSError, json_writer.JsonWriteRefused):
-        append_to_log(read_log(run, role["id"], role["attempt"]), json_writer.dumps(entry) + "\n")
+        lines = "".join(json_writer.dumps(entry) + "\n" for entry in entries)
+        append_to_log(read_log(run, role["id"], role["attempt"]), lines)
 
 
 def _path(value: Any, cwd: Path) -> Path:
@@ -1094,8 +1123,9 @@ def decide(event: dict[str, Any], plugin: str | None = PLUGIN) -> str | None:
 
 
 def count_diff_read(event: dict[str, Any], plugin: str | None = PLUGIN) -> None:
-    """Append a diff entry to the read log of the attempt the calling reviewer claimed, for a Read of its own role's
-    diff, from what Claude Code's tool response says the Read returned; do nothing for any other call. A call of
+    """Append the diff entries, and any unmatched entry, to the read log of the attempt the calling reviewer claimed,
+    for a Read of its own role's diff, from what Claude Code's tool response says the Read returned; do nothing for any
+    other call. A call of
     another agent, as the plugin's hook sees every session's, an unclaimed agent, and a claim that cannot be loaded
     count nothing: the PostToolUse hook never decides anything, so a denial `_load_claim` or `_another_agents_call`
     raises only leaves the read uncounted."""
@@ -1108,56 +1138,80 @@ def count_diff_read(event: dict[str, Any], plugin: str | None = PLUGIN) -> None:
         claim = _load_claim(agent)
         if claim is None:
             return
-        span = _diff_span(event, claim)
+        entries = _diff_entries(event, claim)
     except (Denied, OSError):
         return
-    if span is not None:
-        _append_entry(claim, diff_entry(*span))
+    if entries:
+        _append_entries(claim, entries)
 
 
-def _diff_span(event: dict[str, Any], claim: Claim) -> tuple[int, int, int] | None:
-    """The first and last line a Read of the claimed role's diff returned whole, and the diff's line count as Read
-    numbered it, from the tool response; None for a Read of another file, a role with no diff, a response that is not
-    the text of that file, one whose numbers are not whole numbers in order, or one that holds no line of the diff
-    whole. A Read that returned no line counts none.
+def _diff_entries(event: dict[str, Any], claim: Claim) -> list[dict[str, list[int]]]:
+    """The log entries a Read of the claimed role's diff earns, from the tool response: an unmatched entry for a first
+    line it returned as neither decoding of the diff's line, then a diff entry for each run of lines it returned whole,
+    each with the diff's line count as Read numbered it. None for a Read of another file, a role with no diff, a
+    response that is not the text of that file, or one whose numbers are not whole numbers in order. A Read that
+    returned no line counts none.
 
-    A Read that numbered the diff as its line feeds do is credited only the lines, from its first, whose text in the
-    response is the diff's own line: a line Read gave in part, as Claude Code gives one when it cuts a whole read past
-    its token cap inside a line it cannot page and still numbers that line as returned, is one the reviewer did not
-    read, whatever cut it. A Read that
-    numbered it otherwise is logged as it numbered it, its lines not the diff's, which check and finalize credit
-    nothing for. The diff is read once for each Read of it that a claimed reviewer makes, and a diff that cannot be
-    read raises OSError, which leaves the Read uncounted."""
+    A Read that numbered the diff as its line feeds do is credited each line whose text in the response is one whole
+    decoding of the diff's line, as `_diff_lines` gives them, each line on its own: a line Read gave in part, as Claude
+    Code gives one when it cuts a whole read past its token cap inside a line it cannot page and still numbers that line
+    as returned, is one the reviewer did not read, whatever cut it, and a line it gave otherwise is not counted either,
+    but neither stops the lines after it. A cut that is the other decoding whole is credited: the reviewer was given
+    the line whole in that decoding. The Read's first line, given as neither decoding, is unmatched only when the
+    response holds text at all; a line merely missing from it, past the text a cut response holds, is not. A Read that
+    numbered the diff otherwise is logged as it numbered it, its lines not the diff's, which check and finalize credit
+    nothing for, and none of its lines is unmatched. The diff is read once for each Read of it that a claimed reviewer
+    makes, and a diff that cannot be read raises OSError, which leaves the Read uncounted."""
     diff = claim[1].get("diff_file")
     tool_input, response = event.get("tool_input"), event.get("tool_response")
     if not isinstance(diff, str) or not isinstance(tool_input, dict) or not isinstance(response, dict):
-        return None
+        return []
     cwd = Path(event["cwd"]) if isinstance(event.get("cwd"), str) and event["cwd"] else Path.cwd()
     target = _path(diff, cwd)
     file = response.get("file")
     if response.get("type") != "text" or not isinstance(file, dict):
-        return None
+        return []
     if not all(_same(_path(named, cwd), target) for named in (tool_input.get("file_path"), file.get("filePath"))):
-        return None
+        return []
     first, count, total = (_whole(file.get(key)) for key in ("startLine", "numLines", "totalLines"))
     if first is None or count is None or total is None or count < 1 or first < 1 or first + count - 1 > total:
-        return None
+        return []
     own = _diff_lines(target)
     if total != len(own):
-        return first, first + count - 1, total
+        return [diff_entry(first, first + count - 1, total)]
     content = file.get("content")
     given = _read_lines(content)[:count] if isinstance(content, str) else []
-    held = 0
-    while held < len(given) and given[held] == own[first - 1 + held]:
-        held += 1
-    return (first, first + held - 1, total) if held else None
+    matched = [line in own[first - 1 + index] for index, line in enumerate(given)]
+    entries = [unmatched_entry(first, total)] if isinstance(content, str) and content and not matched[0] else []
+    start: int | None = None
+    for index, whole in enumerate([*matched, False]):
+        if whole and start is None:
+            start = first + index
+        elif not whole and start is not None:
+            entries.append(diff_entry(start, first + index - 1, total))
+            start = None
+    return entries
 
 
-def _diff_lines(diff: Path) -> list[str]:
-    """The diff's lines as Claude Code's Read gives them: numbered as `_read_lines` numbers them, each without one CR
-    before its LF, and the first without a byte-order mark. A diff that cannot be read raises OSError."""
-    own = [line.removesuffix("\r") for line in _read_lines(diff.read_bytes().decode("utf-8", errors="replace"))]
-    return [own[0].removeprefix("\ufeff"), *own[1:]]
+# Each byte Windows-1252 leaves undefined, as `surrogateescape` gives it, mapped to its C1 code point, as WHATWG's
+# windows-1252 decoder maps it; Python's cp1252 codec gives every other byte as WHATWG does.
+WINDOWS_1252_UNDEFINED = {0xDC00 + byte: byte for byte in range(0x80, 0xA0)}
+
+
+def windows_1252(data: bytes) -> str:
+    """`data` decoded as WHATWG's windows-1252, which maps every byte: as Python's cp1252 codec decodes it, with each
+    byte the codec leaves undefined, 0x81, 0x8D, 0x8F, 0x90, and 0x9D, given as the C1 code point of its value."""
+    return data.decode("cp1252", errors="surrogateescape").translate(WINDOWS_1252_UNDEFINED)
+
+
+def _diff_lines(diff: Path) -> list[tuple[str, str]]:
+    """Each line of the diff as Claude Code's Read may give it, numbered at line feeds alone, each without one CR before
+    its LF, and the first without a UTF-8 byte-order mark: decoded as UTF-8, with U+FFFD for a byte that is not, and as
+    Windows-1252, as Claude Code on Windows may decode a UTF-8 file. No byte but LF decodes to LF in either, so both
+    number the lines alike. A diff that cannot be read raises OSError."""
+    lines = [line.removesuffix(b"\r") for line in diff.read_bytes().split(b"\n")]
+    lines[0] = lines[0].removeprefix(b"\xef\xbb\xbf")
+    return [(line.decode("utf-8", errors="replace"), windows_1252(line)) for line in lines]
 
 
 def _read_lines(text: str) -> list[str]:

@@ -937,7 +937,7 @@ class CrossSkillContractTests(unittest.TestCase):
             r"Once the subagents are started, wait for them in this turn, never by ending it: run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line\.",
+            r"`RUNNING <selector> <id> <seconds>s` line; never end the turn to wait for a subagent\.",
             review,
         )
         self.assertEqual(1, len(waits), "step 3 waits for the native subagents in repeated bounded calls")
@@ -946,7 +946,11 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertGreater(command_minutes * 60, timeout)
         dispatch = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py"
         self.assertLessEqual(timeout, literal_int(dispatch, "MAX_WAIT_SECONDS"))
-        self.assertIn("`READY <selector>` means every role of that run has a valid result.", review)
+        # A role whose result is valid while its reviewer still reads lines of its diff is running, not ready, and a
+        # subagent that returned owing lines would otherwise hold the wait to the reviewer limit.
+        self.assertIn(
+            "`READY <selector>` means every role of that run has a valid result and owes no line of its diff.", review
+        )
         self.assertIn(
             "`OVERDUE <selector> <id> <seconds>s` means that role ran past the reviewer limit; step 4 retries it.",
             review,
@@ -963,15 +967,20 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn(
             "wait_for_reviewers(_subagent_runs(args)", source.split("def _run_wait_reviewers(", 1)[1].split("\ndef ")[0]
         )
-        # review-document starts native subagents the same way, so it waits the same way.
+        # review-document starts native subagents the same way, so it waits the same way. Neither waits for its
+        # subagents to return: Claude Code reports a background subagent's return only after the turn ends, and a
+        # session that ended its turn to wait for one ran check in the next, where the skill's grants no longer hold.
         _, document = frontmatter_and_body(
             (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
         )
         self.assertIn(
             f'Then run `wait-reviewers --runs "<run list>" --timeout {timeout}` with a command timeout of at least '
-            f"{command_minutes} minutes, again while it prints `RUNNING`.",
+            f"{command_minutes} minutes, again each time it prints `RUNNING`; never end the turn to wait for a "
+            "subagent.",
             document,
         )
+        for text in (body, document):
+            self.assertNotIn("has returned", text)
 
     def test_review_prs_runs_unfinalized_over_the_run_list_even_when_nothing_was_prepared(self) -> None:
         # unfinalized once needed a --run, so with no RUN line step 7 named a usage error, which the next sentence
