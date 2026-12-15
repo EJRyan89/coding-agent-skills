@@ -34,6 +34,7 @@ from harness import (
     recorded_temporary_directories,
 )
 from test_private_folder import recording_temporary_folders
+from test_special_files import make_fifo
 
 from deployer import fsops, hashing, platform_support, render, source_ref, tools
 from deployer.errors import DeployError, SourceRefusal
@@ -271,7 +272,7 @@ class SourceRefusalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary) / "alpha"
             tree.mkdir()
-            os.mkfifo(tree / "pipe")
+            make_fifo(tree / "pipe")
             with self.assertRaises(SourceRefusal) as source_read:
                 hashing.read_tree(tree, of_source=True)
             with self.assertRaises(DeployError) as home_read:
