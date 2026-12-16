@@ -31,7 +31,7 @@ from review_canary import FixtureError
 from review_config import ConfigurationError, read_source_root
 from review_flags import FlagError
 from review_github import GitHubClient
-from review_guard import run_version_refusal
+from review_guard import quoted_value_refusal, run_version_refusal, unquotable_command_path
 from review_hosts import Runner as CopilotRunner
 from review_hosts import subprocess_runner as copilot_subprocess_runner
 from review_io import PersistenceError, atomic_write_json, read_json
@@ -99,11 +99,12 @@ def command_script(name: str) -> str:
     the skill's directory filled in, and an inline role runs its prompt's commands in that same session, so a command
     spelled as the session started `prepare` matches the grant where the resolved path, with no `..`, never does.
     The reviewer guard resolves either spelling to the same script. A start the prompt cannot reuse falls back to the
-    resolved path: a relative path, a path to another file, or one holding a character a quoted command cannot."""
+    resolved path: a relative path, a path to another file, or one holding a character a quoted command cannot, as the
+    reviewer guard's `quoted_value_refusal` judges it."""
     pipeline = PIPELINE_SCRIPT
     resolved = str(pipeline.parent / name)
     started = sys.argv[0] if sys.argv else ""
-    if not started.endswith(pipeline.name) or not Path(started).is_absolute() or set(started) & set('"`$\r\n'):
+    if not started.endswith(pipeline.name) or not Path(started).is_absolute() or quoted_value_refusal(started):
         return resolved
     if path_key(started, resolve=True) != path_key(pipeline, resolve=True):
         return resolved
@@ -111,7 +112,15 @@ def command_script(name: str) -> str:
 
 
 def self_check_command(run: Path, role: str) -> str:
-    return SELF_CHECK_COMMAND.format(script=command_script("review_pipeline.py"), run=run, role=role)
+    """The self-check a role's prompt names. A run or script path its double quotes cannot keep, as the reviewer
+    guard's `unquotable_command_path` judges it, raises PipelineError naming it and the remedy, so prepare refuses the
+    run before any reviewer starts."""
+    script = command_script("review_pipeline.py")
+    for which, path in (("run", run), ("script", script)):
+        refusal = unquotable_command_path(which, path)
+        if refusal is not None:
+            raise PipelineError(refusal)
+    return SELF_CHECK_COMMAND.format(script=script, run=run, role=role)
 
 
 class RoleAttempt(TypedDict):

@@ -57,7 +57,15 @@ from flat_text import flat_text
 from markdown_literal import markdown_line
 from path_containment import resolved_path
 from review_config import safe_repository_path
-from review_guard import RUN_FILE, RUN_PREFIX, RUN_SCHEMA_VERSION, UNGUARDED, claimed, synthesis_run_refusal
+from review_guard import (
+    RUN_FILE,
+    RUN_PREFIX,
+    RUN_SCHEMA_VERSION,
+    UNGUARDED,
+    claimed,
+    quoted_value_refusal,
+    synthesis_run_refusal,
+)
 from review_guidance import Guidance, is_prose
 from review_io import PersistenceError, atomic_write_text, read_json
 from review_records import (
@@ -535,7 +543,9 @@ class Staged:
         input, and `run.json` naming the one role's prompt, result file, and self-check. A pending synthesis only."""
         if self.facts is None:
             return
-        run = resolved_path(tempfile.mkdtemp(prefix=RUN_PREFIX, dir=private_folder.temporary_directory()))
+        temporary = private_folder.temporary_directory()
+        refuse_unquotable_run(self.facts.script, self.facts.report_path, resolved_path(temporary))
+        run = resolved_path(tempfile.mkdtemp(prefix=RUN_PREFIX, dir=temporary))
         self.run = run
         prompt, result = run / PROMPT_NAME, run / RESULT_NAME
         try:
@@ -693,8 +703,46 @@ def staged_inputs(
     return digest, {directory / CONTEXT_NAME: context_text, directory / INPUT_NAME: seal_line + body}
 
 
+# What to do about a path the synthesis's self-check names that its double quotes cannot keep, by the path it is.
+UNQUOTABLE_REMEDIES = {
+    "script": "install the skills in a folder whose path holds none",
+    "report": "write the report in a folder whose path holds none",
+    "result": "set TMPDIR, or TEMP on Windows, to a folder whose path holds none, since report stages the run there",
+    "temporary directory": "set TMPDIR, or TEMP on Windows, to a folder whose path holds none, since report stages "
+    "the run there",
+}
+
+
+def _refuse_unquotable(which: str, path: Path, named: str | None = None) -> None:
+    """Refuse the synthesis's `which` path as a PersistenceError naming it and the remedy, when the text the self-check
+    names it by, `named` or else the path itself, is one the reviewer guard's `quoted_value_refusal` refuses: inside the
+    self-check's double quotes a shell would read it otherwise, and so run another command than the one the guard
+    judged, which allows the declared text exactly. The path is named as written, each backslash once, never as
+    Python's repr spells it; the FAILED line prints it through `single_line`, which keeps it on its line."""
+    refusal = quoted_value_refusal(str(path) if named is None else named)
+    if refusal is not None:
+        raise PersistenceError(
+            f"the synthesis {which} path '{path}' {refusal}, which its self-check's double quotes do not keep "
+            f"in Bash and PowerShell, so the synthesis agent could not run it; {UNQUOTABLE_REMEDIES[which]}"
+        )
+
+
+def refuse_unquotable_run(script: Path, report_path: Path, temporary: Path) -> None:
+    """Refuse, before `stage_run` makes the run's folder in `temporary`, the resolved temporary directory, a run whose
+    self-check `check_command` would refuse, naming the path. The run's result path adds to the temporary directory
+    only `RUN_PREFIX`, the letters, digits, and underscores `tempfile.mkdtemp` adds to it, and `RESULT_NAME`, none of
+    which the double quotes read otherwise, so the directory is judged as the self-check names it, followed by the
+    prefix: a root, whose own text ends in a separator, then ends in none, as the result's path does."""
+    _refuse_unquotable("script", script)
+    _refuse_unquotable("report", report_path)
+    _refuse_unquotable("temporary directory", temporary, str(temporary / RUN_PREFIX))
+
+
 def check_command(script: Path, report_path: Path, result: Path) -> str:
-    """The synthesis's self-check, exactly as its prompt gives it and its run declares it to the reviewer guard."""
+    """The synthesis's self-check, exactly as its prompt gives it and its run declares it to the reviewer guard, which
+    allows the declared text exactly, so a path its double quotes cannot keep is refused (`_refuse_unquotable`)."""
+    for which, path in (("script", script), ("report", report_path), ("result", result)):
+        _refuse_unquotable(which, path)
     return f'{PYTHON} -B "{script}" synthesize --report "{report_path}" --result "{result}" --check'
 
 

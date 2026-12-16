@@ -2601,12 +2601,17 @@ class ClosingIssueTests(AdversarialFixture):
             refused = guard.decide({**other, "tool_input": {"file_path": str(run / "closing-issues.json")}})
             self.assertIn("holds one it does not", refused or "")
         # Where the guard runs, the run says nothing more; where none runs, as inline, it says the texts are only left
-        # unnamed, never that they are withheld.
+        # unnamed, never that they are withheld, and that the closing issues are only told to their specialists.
         note = (
             "The completeness specialist is withheld a pull-request text its prompt does not name, but no reviewer "
             "guard runs here to keep it from the rest of the run."
         )
+        closing = (
+            "Only the specialists given the closing issues are told of their file, but no reviewer guard runs here to "
+            "keep it from the other reviewers."
+        )
         self.assertNotIn(note, ready["notes"])
+        self.assertNotIn(closing, ready["notes"])
         review_run.remove_run(run)
         # The same reviewer, letting its specialists run inline.
         manifest = {**self.MANIFEST, "required_capabilities": ["read-diff", "write-result"]}
@@ -2616,6 +2621,7 @@ class ClosingIssueTests(AdversarialFixture):
             SELECTOR, host="claude-code", inline=True, config_path=self.config_path, services=self.services
         )
         self.assertIn(note, inline["notes"])
+        self.assertIn(closing, inline["notes"])
 
     def test_a_title_route_matches_as_the_manifest_spells_it_never_by_case_or_another_type(self) -> None:
         # The pattern names `fix(` or `fix:` at the start; a title that differs only by case, that names another type

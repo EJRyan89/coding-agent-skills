@@ -52,7 +52,7 @@ from console import run_main
 from executable_locator import PYTHON
 from flat_text import single_line
 from path_containment import resolved_path
-from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX, run_version_refusal
+from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX, run_version_refusal, unquotable_command_path
 from review_io import PersistenceError, read_json
 from review_runtime import RuntimeContractError, fetch_source_file, search_source
 from typed_fields import FieldError, FieldReader
@@ -77,7 +77,14 @@ READ = FieldReader(SourceFieldError)
 
 def source_commands(run: Path, role: str, *, script: Path | str = SCRIPT) -> tuple[str, str]:
     """The two commands a role's prompt names, with <path> and <pattern> for the reviewer to fill in. `script` is this
-    file, spelled as the prompt should give it."""
+    file, spelled as the prompt should give it. A run or script path the commands' double quotes cannot keep, as
+    review_guard's `unquotable_command_path` judges it, raises RuntimeContractError naming it and the remedy, so
+    prepare refuses the run before any reviewer starts rather than give it commands the guard denies or a shell runs
+    with another path."""
+    for which, path in (("run", run), ("script", script)):
+        refusal = unquotable_command_path(which, path)
+        if refusal is not None:
+            raise RuntimeContractError(refusal)
     return (
         FILE_COMMAND.format(script=script, run=run, role=role),
         SEARCH_COMMAND.format(script=script, run=run, role=role),
