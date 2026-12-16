@@ -481,6 +481,15 @@ class InFolderTests(SnapshotTestCase):
                 with confined(self.root, {"skills/alpha/scripts/big.py": "binary"}), self.assertRaises(Withheld):
                     call()
         # A walk is withheld only by an unread file its caller reads, never by one in a folder it skips.
+        # A walk below a folder whose name casefolding lengthens, as ß folds to ss, still reads each unread file's own
+        # name: a.md, which a slice at the folded length would cut to .md, a name no Markdown predicate takes.
+        folded = self.root / "docs" / "straße"
+        write(folded / "kept.md", "Kept.\n")
+        with confined(self.root, {"docs/straße/a.md": "binary"}), self.assertRaises(Withheld) as raised:
+            skill_inventory.SnapshotReader(folded).search(
+                folded, lambda _name: True, needed=skill_inventory.is_markdown_name
+            )
+        self.assertEqual("docs/straße/a.md binary", raised.exception.stated)
         with confined(self.root, {"skills/alpha/scripts/big.png": "binary", "skills/alpha/.git/x.md": "binary"}):
             reader.search(skill.parent, lambda _name: True, needed=lambda name: name.endswith(".md"))
 
@@ -665,6 +674,19 @@ class WithheldTests(SnapshotTestCase):
             self.assertEqual(
                 f"{(self.outside / 'x.md').as_posix()} {skill_inventory.OUTSIDE_SNAPSHOT}", raised.exception.stated
             )
+
+    def test_a_link_state_that_cannot_be_read_withholds_the_path(self) -> None:
+        write(self.root / "docs" / "a.md", "A.\n")
+        denied = PermissionError(13, "denied")
+        with (
+            confined(self.root, {}),
+            mock.patch.object(skill_inventory, "is_link_or_junction", side_effect=denied),
+            self.assertRaises(Withheld) as raised,
+        ):
+            skill_inventory.opened_path(self.root / "docs" / "a.md")
+        self.assertEqual(
+            ("its link state cannot be read: denied", "docs"), (raised.exception.reason, raised.exception.path)
+        )
 
     def test_a_recorded_reason_holding_a_line_break_stays_on_one_line(self) -> None:
         skill = self.skill(

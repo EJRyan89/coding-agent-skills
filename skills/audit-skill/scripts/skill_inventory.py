@@ -1285,14 +1285,17 @@ class Confinement:
     def judge_search(self, top: Path, wanted: Callable[[str], bool], skipped: frozenset[str]) -> None:
         """Withheld when a walk of the files below `top` would miss what the snapshot leaves unread there: a file the
         walk wants whose way down passes no folder it skips. A folder the walk's caller prunes is not known here, so an
-        unread file below one withholds the walk too, which is never wrong."""
+        unread file below one withholds the walk too, which is never wrong. The path below `top` is taken by its
+        folders, never by the folded prefix's length, which folding may change, as ß folds to ss, so `wanted` reads
+        each name as written."""
         relative = self.judge(top)
         prefix = f"{relative}/".casefold() if relative else ""
+        depth = prefix.count("/")
         skips = {name.casefold() for name in skipped}
         for key, (path, reason) in sorted(self.unread.items()):
             if not key.startswith(prefix):
                 continue
-            *folders, name = path[len(prefix) :].split("/")
+            *folders, name = path.split("/")[depth:]
             if wanted(name) and not any(folder.casefold() in skips for folder in folders):
                 raise Withheld(reason, path)
 
