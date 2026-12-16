@@ -25,6 +25,7 @@ from deployer import fsops, hashing, journal, pipeline
 from deployer.context import Context
 from deployer.errors import DeployError
 from deployer.names import deletion_name, transient_name
+from deployer.recovery_io import DISK, PreviewIO
 
 RUN = "20260101-000000-sett"
 # The name a copy takes while the deployer judges whether to delete it, pinned as its own literal.
@@ -175,7 +176,7 @@ class SettlementTests(DeployerTestCase):
             return found
 
         with ExitStack() as stack:
-            stack.enter_context(mock.patch.object(journal, "_warn", side_effect=warnings.append))
+            stack.enter_context(mock.patch.object(DISK, "warn", side_effect=warnings.append))
             if row.fault == "stat":
                 failure = PermissionError(errno.EACCES, "Access is denied")
                 stack.enter_context(mock.patch.object(journal, "backup_unchanged", side_effect=failure))
@@ -194,7 +195,7 @@ class SettlementTests(DeployerTestCase):
         pipeline._finalize(cast(Context, SimpleNamespace(paths=self.paths)), record, RUN)
 
     def recover(self, entry: dict[str, Any]) -> None:
-        self.assertTrue(journal._finish_backup(self.paths, RUN, cast(journal.BackupEntry, entry)))
+        self.assertTrue(journal._finish_backup(DISK, self.paths, RUN, cast(journal.BackupEntry, entry)))
 
     def settled(self, row: Row, settle: Callable[[dict[str, Any]], None]) -> tuple[str, list[str]]:
         """Where the copy the row puts on disk ends once settle runs, and the warnings it gives."""
@@ -209,9 +210,13 @@ class SettlementTests(DeployerTestCase):
             if row.fault == "kill checking written":
                 self.write(self.checking / "late.md", "written at the checking name\n")
             if row.fault.startswith("kill"):
-                # The next deployment's recovery meets the run the kill left.
+                # The next deployment's recovery meets the run the kill left, as the dry run's preview judged it would.
+                preview = PreviewIO()
+                foreseen = journal._finish_backup(preview, self.paths, RUN, cast(journal.BackupEntry, entry))
                 with self.faulted(Row(retain=row.retain)) as recovered:
                     self.recover(entry)
+                self.assertTrue(foreseen)
+                self.assertEqual([f"  WARNING: {line}" for line in recovered], preview.lines)
                 warnings += recovered
             self.assertFalse(self.checking.exists(), "nothing is left at the checking name")
             if self.transient.exists():
@@ -267,7 +272,7 @@ class SettlementTests(DeployerTestCase):
                 self.write(self.transient / "SKILL.md", "made there the moment after\n")
 
         with (
-            mock.patch.object(journal, "_warn") as warned,
+            mock.patch.object(DISK, "warn") as warned,
             mock.patch.object(hashing, "left_out", side_effect=left_out),
             mock.patch.object(fsops, "move", side_effect=move),
         ):
@@ -297,7 +302,7 @@ class SettlementTests(DeployerTestCase):
         entry = self.backup(Row(retain=False, fault="occupied" if occupied else ""))
         fsops.move(self.transient, self.checking)
         self.write(self.transient / "SKILL.md", "made there after the kill\n")
-        with mock.patch.object(journal, "_warn") as warned:
+        with mock.patch.object(DISK, "warn") as warned:
             self.recover(entry)
         return [call.args[0] for call in warned.call_args_list]
 
@@ -328,8 +333,8 @@ class SettlementTests(DeployerTestCase):
                 raise refusal
             real_move(source, destination)
 
-        with mock.patch.object(journal, "_warn") as warned, mock.patch.object(fsops, "move", side_effect=move):
-            journal.finish_backup(self.paths, RUN, cast(journal.BackupEntry, entry), before_move)
+        with mock.patch.object(DISK, "warn") as warned, mock.patch.object(fsops, "move", side_effect=move):
+            journal.finish_backup(DISK, self.paths, RUN, cast(journal.BackupEntry, entry), before_move)
         before_move.assert_called_once_with()
         self.assertEqual(PREVIOUS, (self.destination / "notes.md").read_text(encoding="utf-8"))
         settled = [
@@ -357,7 +362,7 @@ class SettlementTests(DeployerTestCase):
         """Settle an unchanged unkept backup by recovery with patches in place. Returns the warnings."""
         entry = self.backup(Row(retain=False))
         with ExitStack() as stack:
-            warned = stack.enter_context(mock.patch.object(journal, "_warn"))
+            warned = stack.enter_context(mock.patch.object(DISK, "warn"))
             for patch in patches:
                 stack.enter_context(patch)
             self.recover(entry)
@@ -545,7 +550,7 @@ class SettlementTests(DeployerTestCase):
                     fsops.remove(self.transient)
                     stand_in()
                     with self.faulted(ROWS["kept unchanged"]) as warnings, reads or contextlib.nullcontext():
-                        reconciled = journal._finish_backup(self.paths, RUN, cast(journal.BackupEntry, entry))
+                        reconciled = journal._finish_backup(DISK, self.paths, RUN, cast(journal.BackupEntry, entry))
                     self.assertFalse(reconciled)
                     self.assertEqual(1, len(warnings), warnings)
                     self.assertIn(says, warnings[0])
@@ -621,9 +626,10 @@ STOP_PREFIXES = ("ERROR:", "WARNING:")
 
 def recovery_stops(source: str | None = None) -> set[str]:
     """Each stop in journal.py, or in the source given, that a block answers False to: each call in the run of calls
-    just before the block's `return False` that reports one, a _warn by its text, a print of an ERROR or WARNING line
-    by its text without its indentation, and a _report, which prints a DeployError's own lines, by the function that
-    holds it. A call between them that reports nothing, such as one printing the manual steps, is passed over."""
+    just before the block's `return False` that reports one: a recovery step's io.warn by its text, its io.report of
+    a list of lines by its first line, an ERROR or WARNING one, without its indentation, as a print of such a line is
+    named, and a _report, which prints a DeployError's own lines, by the function that holds it. A call between them
+    that reports nothing, such as one printing the manual steps, is passed over."""
     if source is None:
         source = (REPOSITORY_ROOT / "deployer" / "journal.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -656,10 +662,16 @@ def recovery_stops(source: str | None = None) -> set[str]:
 
 def _stop(call: ast.Call, function: str) -> str | None:
     """The stop a call reports, as recovery_stops names it, or None when it reports none."""
+    if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
+        if call.func.attr == "warn":
+            return _text(call.args[0])
+        lines = call.args[0] if call.func.attr == "report" and call.args else None
+        if isinstance(lines, ast.List) and lines.elts and isinstance(lines.elts[0], (ast.Constant, ast.JoinedStr)):
+            text = _text(lines.elts[0]).strip()
+            return text if text.startswith(STOP_PREFIXES) else None
+        return None
     if not isinstance(call.func, ast.Name):
         return None
-    if call.func.id == "_warn":
-        return _text(call.args[0])
     if call.func.id == "_report":
         return f"_report in {function}"
     if call.func.id == "print" and call.args and isinstance(call.args[0], (ast.Constant, ast.JoinedStr)):
@@ -680,8 +692,8 @@ class RecoveryStopsTests(DeployerTestCase):
     def test_each_stop_is_found_by_its_line_or_by_the_function_that_reports_it(self) -> None:
         source = (
             "import sys\n"
-            "def first(item):\n"
-            "    _warn(f'Cannot read {item}')\n"
+            "def first(io, item):\n"
+            "    io.warn(f'Cannot read {item}')\n"
             "    return False\n"
             "def second():\n"
             "    print('  ERROR: Staging is a link', file=sys.stderr)\n"
@@ -690,14 +702,14 @@ class RecoveryStopsTests(DeployerTestCase):
             "    try:\n"
             "        step()\n"
             "    except DeployError as exc:\n"
-            "        _report(exc)\n"
+            "        _report(io, exc)\n"
             "        return False\n"
             "def fourth():\n"
             "    def inner():\n"
             "        _report(error)\n"
             "        return False\n"
             "    print('Recovering')\n"
-            "    _warn('Carrying on')\n"
+            "    io.warn('Carrying on')\n"
             "    return True\n"
             "def fifth(run):\n"
             "    if ready:\n"
@@ -708,8 +720,14 @@ class RecoveryStopsTests(DeployerTestCase):
             "        _print_manual_steps(run)\n"
             "        return False\n"
             "def sixth():\n"
-            "    _warn('Before the assignment')\n"
+            "    io.warn('Before the assignment')\n"
             "    done = False\n"
+            "    return False\n"
+            "def seventh():\n"
+            "    io.report(['  ERROR: Verification failed.'])\n"
+            "    return False\n"
+            "def eighth():\n"
+            "    io.report(['  Checked.'])\n"
             "    return False\n"
         )
         self.assertEqual(
@@ -720,5 +738,6 @@ class RecoveryStopsTests(DeployerTestCase):
                 "_report in third",
                 "_report in inner",
                 "ERROR: Run {} failed",
+                "ERROR: Verification failed.",
             },
         )

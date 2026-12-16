@@ -76,6 +76,12 @@ JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
 SYNCHRONIZE = 0x00100000
 ERROR_MORE_DATA = 234
 ERROR_NO_MORE_ITEMS = 259
+DUPLICATION_ALLOWED = {
+    "CREATE_SUSPENDED": (
+        "skills/ejryan89-skill-core/scripts/ctypes_bindings.py's RENAME_EXCL holds the same value by chance: one is a "
+        "Windows process-creation flag, the other macOS's rename flag, and neither stands for the other"
+    ),
+}
 # The process-creation flags this tree starts a command with, and the ones every other start of a Windows process
 # here imports: the deployer's hidden window and the review host's detached start.
 CREATE_NO_WINDOW = 0x08000000

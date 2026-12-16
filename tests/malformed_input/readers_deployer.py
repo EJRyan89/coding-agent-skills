@@ -133,8 +133,9 @@ def _beside_a_manifest(path: Path) -> None:
 
 
 def _read_journal(path: Path) -> object:
-    """The journal as the dry run's survey reads it: a run it cannot reconcile without the user is refused."""
-    pending = journal.pending_runs(_journal_paths(path))
+    """The journal as the dry run's survey parses it, before any step judges what stands on disk: a run whose journal
+    recovery cannot replay is refused."""
+    pending = journal.parsed_runs(_journal_paths(path))
     if any(not unattended for _, unattended in pending):
         raise Refused(f"the run needs the user: {pending}")
     return pending
@@ -304,7 +305,7 @@ READERS = [
         "strings is a skills message",
     ),
     Reader(
-        "deployer.journal.pending_runs",
+        "deployer.journal.parsed_runs",
         "json-lines",
         JOURNAL_LINE + b"\n",
         _read_journal,
@@ -315,7 +316,7 @@ READERS = [
     ),
     *(
         Reader(
-            f"deployer.journal.pending_runs ({op} entry)",
+            f"deployer.journal.parsed_runs ({op} entry)",
             "json-lines",
             json.dumps(entry).encode() + b"\n",
             _read_journal,

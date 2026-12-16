@@ -110,7 +110,7 @@ def test_the_journal_survey_stops_at_a_well_formed_run_beside_no_manifest() -> N
     # A run saves the manifest before it writes its journal, so a journal beside none means the manifest was moved or
     # lost: whether the run was committed cannot be told, and the survey stops at it as recovery does, however well
     # formed its journal. Every other journal case is read beside the manifest the reader's prepare writes.
-    journal_readers = [reader for reader in readers.READERS if reader.name.startswith("deployer.journal.pending_runs")]
+    journal_readers = [reader for reader in readers.READERS if reader.name.startswith("deployer.journal.parsed_runs")]
     assert journal_readers
     for reader in journal_readers:
         with tempfile.TemporaryDirectory() as temporary:
@@ -202,7 +202,7 @@ def test_the_scan_finds_each_spelling_of_a_shared_reader_call_and_credits_a_held
     covered = reader_scan.reached("tools.example", source, {"tools.example.held"})
     assert "tools.example._helper" in covered
     assert "tools.example.attribute" not in covered
-    assert reader_scan.entry_name("deployer.journal.pending_runs (backup entry)") == "deployer.journal.pending_runs"
+    assert reader_scan.entry_name("deployer.journal.parsed_runs (backup entry)") == "deployer.journal.parsed_runs"
     assert reader_scan.entry_name("review_analyzers.inventory:package.json") == "review_analyzers.inventory"
 
 

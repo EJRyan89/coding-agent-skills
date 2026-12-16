@@ -32,6 +32,7 @@ from .names import (
     transient_name,
 )
 from .paths import Paths
+from .recovery_io import DISK, PreviewIO, RecoveryIO
 from .render import ADAPTER_STAGING, AGENT_STAGING
 
 # The journal records each change by root, which skills and shared assets share, in its on-disk format, so these name
@@ -89,7 +90,7 @@ PRESENCE_ALLOWED = {
     " says nothing about what is installed",
     "recover_incomplete": "a staging root it cannot list is reported as an ERROR and recovery answers False, that a "
     "run needs inspection, never that none was interrupted",
-    "pending_runs": (
+    "_read_journals": (
         "a journal it cannot stat, or one of another kind, is pending and needs inspection, as one it cannot read "
         "is; none is read as finished"
     ),
@@ -101,9 +102,10 @@ STEP_ALLOWED = {
     "_recovery_failure": "its refusal is never raised: _report prints it in recovery's report, and the run it fails "
     "returns False to _recover_run or recover_incomplete, which print the run's manual steps "
     "(_print_manual_steps) after it",
-    "_complete_committed": "its printed ERROR line is a detail of the run's: it returns False to _recover_run, which "
-    "prints the run's own ERROR line and its manual steps (_print_manual_steps) after it",
 }
+# How recovery's steps for a committed run ended: every backup settled, a step that failed, or an install that failed
+# verification, which stops the run before any backup is touched.
+Completion = Literal["settled", "unreconciled", "unverified"]
 
 
 def entry_root(entry: JournalEntry) -> str:
@@ -233,9 +235,9 @@ BACKUP_PATH_REMEDY = "Replace it with a real directory after verifying its conte
 RECONCILE_BY_HAND = "Reconcile the run by hand, then rerun with --dry-run."
 
 
-def _reject_backup_links(components: tuple[Path, ...], verb: str) -> None:
+def _reject_backup_links(io: RecoveryIO, components: tuple[Path, ...], verb: str) -> None:
     for component in components:
-        if platform_support.is_link_or_junction(component):
+        if io.is_link_or_junction(component):
             raise DeployError(
                 f"ERROR: Backup path {verb} a symlink or junction: {platform_support.normalize(component)}",
                 BACKUP_PATH_REMEDY,
@@ -254,11 +256,7 @@ def check_backup_root(paths: Paths, root: str, run_id: str | None = None) -> Non
     """
     base = root_directory(paths, root)
     backups = base / ".backups"
-    _reject_backup_links((base, backups), "contains")
-    if file_presence.is_occupied(backups) and not file_presence.is_directory(backups, other_is_absent=True):
-        raise DeployError(
-            f"ERROR: Backup path is not a directory: {platform_support.normalize(backups)}", BACKUP_PATH_REMEDY
-        )
+    _refuse_backup_folder(DISK, base, backups)
     if run_id is None:
         return
     run_backups = backups / run_id
@@ -270,6 +268,15 @@ def check_backup_root(paths: Paths, root: str, run_id: str | None = None) -> Non
         )
     if file_presence.is_directory(base, other_is_absent=True):
         _probe_backup_folder(backups, run_backups)
+
+
+def _refuse_backup_folder(io: RecoveryIO, base: Path, backups: Path) -> None:
+    """Refuse a root or its .backups that is a symlink or junction, and a .backups that is anything but a directory."""
+    _reject_backup_links(io, (base, backups), "contains")
+    if io.is_occupied(backups) and not io.is_directory(backups, other_is_absent=True):
+        raise DeployError(
+            f"ERROR: Backup path is not a directory: {platform_support.normalize(backups)}", BACKUP_PATH_REMEDY
+        )
 
 
 def _probe_backup_folder(backups: Path, run_backups: Path) -> None:
@@ -316,8 +323,8 @@ def check_backup_roots(paths: Paths, run_id: str | None = None) -> None:
         check_backup_root(paths, root, run_id)
 
 
-def prepare_backup_destination(paths: Paths, run_id: str, item: str, root: str) -> Path:
-    """Create the only directory a retained backup may move to, rejecting links and escapes."""
+def prepare_backup_destination(io: RecoveryIO, paths: Paths, run_id: str, item: str, root: str) -> Path:
+    """Create the only directory a retained backup may move to, rejecting links and escapes, through io."""
     base = root_directory(paths, root)
     for name, context in ((run_id, "journal run ID"), (item, "backup item")):
         problem = safe_name_problem(name, context)
@@ -326,7 +333,7 @@ def prepare_backup_destination(paths: Paths, run_id: str, item: str, root: str) 
     # Something else in the folder's place is named as not a directory, never as missing, and a stat that fails reaches
     # the caller with its reason.
     try:
-        state = "is missing" if not file_presence.is_directory(base) else None
+        state = "is missing" if not io.is_directory(base) else None
     except file_presence.NotADirectory:
         state = "is not a directory"
     if state is not None:
@@ -335,23 +342,23 @@ def prepare_backup_destination(paths: Paths, run_id: str, item: str, root: str) 
             "Put the folder back, or reconcile the run by hand, then rerun with --dry-run.",
             see_recovery("When recovery fails"),
         )
-    check_backup_root(paths, root)
     backups = base / ".backups"
+    _refuse_backup_folder(io, base, backups)
     run_backups = backups / run_id
     components = (base, backups, run_backups)
 
     def reject_links(verb: str) -> None:
-        _reject_backup_links(components, verb)
+        _reject_backup_links(io, components, verb)
 
     reject_links("contains")
     try:
-        fsops.make_directories(run_backups)
+        io.make_directories(run_backups)
     except OSError as exc:
         raise _not_writable(backups, exc) from exc
     reject_links("became")
     # Compared as the file system holding the root compares names: without regard to case only where it folds.
-    base_canonical = platform_support.name_key(platform_support.canonical_directory(base), base)
-    parent_canonical = platform_support.canonical_directory(run_backups)
+    base_canonical = platform_support.name_key(io.canonical_directory(base), base)
+    parent_canonical = io.canonical_directory(run_backups)
     if not posix_within(platform_support.name_key(parent_canonical, base), base_canonical, strict=True):
         raise DeployError(
             f"ERROR: Backup path resolves outside deployment root: {parent_canonical}",
@@ -361,33 +368,21 @@ def prepare_backup_destination(paths: Paths, run_id: str, item: str, root: str) 
     return run_backups / item
 
 
-def _warn(message: str) -> None:
-    print(f"  WARNING: {message}", file=sys.stderr)
-
-
 UNSAFE_HASH = "unsafe"
 
 
-def _hash_present(path: Path) -> str | None:
-    """The hash of what is at `path`, or None when nothing is. A path whose metadata cannot be read raises its OSError
-    rather than reading as absent, and content hashing refuses, such as a link inside it, raises its DeployError."""
-    if not file_presence.is_occupied(path):
-        return None
-    return hashing.hash_path(path)
-
-
-def _hash_existing(path: Path) -> str | None:
+def _hash_existing(io: RecoveryIO, path: Path) -> str | None:
     """Hash a recovery target; content containing a link never matches any journaled hash. A target whose metadata
     cannot be read raises its OSError, which fails the run, rather than reading as absent."""
     try:
-        return _hash_present(path)
+        return io.hash_present(path)
     except DeployError as exc:
-        print(*(f"  {line}" for line in exc.lines), sep="\n", file=sys.stderr)
+        io.report([f"  {line}" for line in exc.lines])
         return UNSAFE_HASH
 
 
-def _report(error: DeployError) -> None:
-    print(*error.lines, sep="\n", file=sys.stderr)
+def _report(io: RecoveryIO, error: DeployError) -> None:
+    io.report(error.lines)
 
 
 # What recovery meets that a retry would meet again, so it fails the step it hit and sends the user to the manual steps:
@@ -415,7 +410,7 @@ def _recovery_failure(run_id: str, path: Path, error: OSError | DeployError | Un
     )
 
 
-def _guarded(run_id: str, path: Path, step: Callable[[], bool]) -> bool:
+def _guarded(io: RecoveryIO, run_id: str, path: Path, step: Callable[[], bool]) -> bool:
     """Run one recovery step; a failure RECOVERY_FAILURES names fails only that step, so the steps after it still run.
 
     Each step checks the tree before it changes anything, so replaying a run whose earlier attempt stopped partway
@@ -424,7 +419,7 @@ def _guarded(run_id: str, path: Path, step: Callable[[], bool]) -> bool:
     try:
         return step()
     except RECOVERY_FAILURES as error:
-        _report(_recovery_failure(run_id, path, error))
+        _report(io, _recovery_failure(run_id, path, error))
         return False
 
 
@@ -432,26 +427,26 @@ def _item_path(paths: Paths, entry: JournalEntry, suffix: str = "") -> Path:
     return root_directory(paths, entry_root(entry)) / f"{entry['item']}{suffix}"
 
 
-def _verify_install(paths: Paths, entry: InstallEntry) -> bool:
+def _verify_install(io: RecoveryIO, paths: Paths, entry: InstallEntry) -> bool:
     target = _item_path(paths, entry)
-    actual = _hash_existing(target)
-    if actual is None and not file_presence.is_occupied(target):
-        _warn(f"Installed destination missing for {entry['item']}")
+    actual = _hash_existing(io, target)
+    if actual is None and not io.is_occupied(target):
+        io.warn(f"Installed destination missing for {entry['item']}")
         return False
     if actual is not None and actual != entry["staged_hash"]:
-        _warn(f"Installed {entry['item']} hash mismatch (expected {entry['staged_hash']}, got {actual})")
+        io.warn(f"Installed {entry['item']} hash mismatch (expected {entry['staged_hash']}, got {actual})")
         return False
     return True
 
 
-def backup_unchanged(paths: Paths, entry: BackupEntry) -> bool:
+def backup_unchanged(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> bool:
     """Whether a backup entry's transient backup is gone or still matches the hash the plan recorded for it.
 
     Only then may a backup the run does not keep be deleted: one that differs was changed after the plan read it, such
     as by an edit just before the move, and is kept as a modified item would have been. A copy whose metadata cannot be
     read raises its OSError, and one hashing refuses its DeployError, for backup_disposition to name as unreadable.
     """
-    return _hash_present(_item_path(paths, entry, BACKUP_SUFFIX)) in (None, entry["backup_hash"])
+    return io.hash_present(_item_path(paths, entry, BACKUP_SUFFIX)) in (None, entry["backup_hash"])
 
 
 # What finalization does with a committed run's transient backup: delete it, keep it, keep it because it holds what
@@ -459,7 +454,7 @@ def backup_unchanged(paths: Paths, entry: BackupEntry) -> bool:
 Disposition = Literal["delete", "keep", "hold", "gone"]
 
 
-def backup_disposition(paths: Paths, entry: BackupEntry) -> tuple[Disposition, str]:
+def backup_disposition(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> tuple[Disposition, str]:
     """What a committed run's finalization does with an entry's transient backup, with why: the reason it could not be
     read for a copy kept as unreadable, the first name hashing.left_out gives for one held, or "".
 
@@ -470,10 +465,10 @@ def backup_disposition(paths: Paths, entry: BackupEntry) -> tuple[Disposition, s
     left unreported; the run is committed, so the refusal is its reason, never printed as an error to put right."""
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
     try:
-        if not entry["retain"] and backup_unchanged(paths, entry):
-            held = hashing.left_out(transient) if file_presence.is_occupied(transient) else ()
+        if not entry["retain"] and backup_unchanged(io, paths, entry):
+            held = io.left_out(transient) if io.is_occupied(transient) else ()
             return ("hold", held[0]) if held else ("delete", "")
-        return ("keep" if file_presence.is_occupied(transient) else "gone"), ""
+        return ("keep" if io.is_occupied(transient) else "gone"), ""
     except OSError as error:
         return "keep", error.strerror or str(error)
     except DeployError as refusal:
@@ -481,6 +476,7 @@ def backup_disposition(paths: Paths, entry: BackupEntry) -> tuple[Disposition, s
 
 
 def keep_backup(
+    io: RecoveryIO,
     paths: Paths,
     run_id: str,
     entry: BackupEntry,
@@ -502,15 +498,15 @@ def keep_backup(
     transient = _item_path(paths, entry, BACKUP_SUFFIX) if source is None else source
     kept_at = f".backups/{run_id}/{item}"
     try:
-        destination = prepare_backup_destination(paths, run_id, item, root)
-        if file_presence.is_occupied(destination):
+        destination = prepare_backup_destination(io, paths, run_id, item, root)
+        if io.is_occupied(destination):
             raise DeployError(f"ERROR: Something is already at {platform_support.normalize(destination)}")
         if before_move is not None:
             before_move()
-        fsops.move(transient, destination)
+        io.relocate(transient, destination)
     except (DeployError, OSError) as exc:
         reason = exc.lines[0].removeprefix("ERROR: ") if isinstance(exc, DeployError) else exc.strerror or str(exc)
-        _warn(
+        io.warn(
             f"{item}'s previous copy is kept at {platform_support.normalize(transient)}, since it could not be moved "
             f"to {kept_at}: {reason}. Move it out of the root after checking it. {see_recovery('Backups')}"
         )
@@ -519,7 +515,7 @@ def keep_backup(
 
 
 def finish_backup(
-    paths: Paths, run_id: str, entry: BackupEntry, before_move: Callable[[], None] | None = None
+    io: RecoveryIO, paths: Paths, run_id: str, entry: BackupEntry, before_move: Callable[[], None] | None = None
 ) -> tuple[Disposition, str | None]:
     """Settle a committed run's transient backup, the one rule finalization and recovery share, and return what
     backup_disposition decided with where the copy was kept, or None when it was not moved under .backups.
@@ -541,31 +537,31 @@ def finish_backup(
     has at most one.
     """
     item = entry["item"]
-    settled = _settle_checked_backup(paths, run_id, entry, before_move)
-    disposition, why = backup_disposition(paths, entry)
+    settled = _settle_checked_backup(io, paths, run_id, entry, before_move)
+    disposition, why = backup_disposition(io, paths, entry)
     source = None
     if disposition == "delete":
-        found = _delete_backup(paths, entry)
+        found = _delete_backup(io, paths, entry)
         if found is None:
             return disposition, settled
         disposition, why, source = found
     if disposition == "gone":
         return disposition, settled
-    kept_at = keep_backup(paths, run_id, entry, before_move, source)
+    kept_at = keep_backup(io, paths, run_id, entry, before_move, source)
     if kept_at is None:
         return disposition, settled
     if disposition == "hold":
-        _warn(
+        io.warn(
             f"{item}'s previous copy holds {why}, which the deployer's comparison leaves out, so it was kept at "
             f"{kept_at} instead of being deleted."
         )
     elif why:
-        _warn(
+        io.warn(
             f"Could not tell whether {item}'s previous copy changed after run {run_id} planned it ({why}), "
             f"so it was kept at {kept_at}."
         )
     elif not entry["retain"]:
-        _warn(
+        io.warn(
             f"{item} changed after run {run_id} planned it, so its previous copy was kept at {kept_at} "
             "instead of being deleted."
         )
@@ -576,7 +572,7 @@ def _deletion_path(paths: Paths, entry: JournalEntry) -> Path:
     return root_directory(paths, entry_root(entry)) / deletion_name(entry["item"])
 
 
-def _deletion_leftovers(deletion: Path) -> list[Path]:
+def _deletion_leftovers(io: RecoveryIO, deletion: Path) -> list[Path]:
     """What earlier deletions left beside an item: at its deletion name, and at each spare deletion name, which a
     deletion takes while what is at the first stays. Only the deletion name is looked at when the root is not a folder.
 
@@ -585,13 +581,13 @@ def _deletion_leftovers(deletion: Path) -> list[Path]:
     root = deletion.parent
     found: list[Path] = []
     try:
-        if file_presence.is_occupied(deletion):
+        if io.is_occupied(deletion):
             found.append(deletion)
-        if not file_presence.is_directory(root, other_is_absent=True):
+        if not io.is_directory(root, other_is_absent=True):
             return found
-        named = file_presence.matching(root, f"{deletion.name}.*")
+        named = io.matching(root, f"{deletion.name}.*")
     except OSError as error:
-        _warn(
+        io.warn(
             f"Could not look for what is left of copies the deployer was deleting at "
             f"{platform_support.normalize(deletion)}: {error.strerror or error}. {see_recovery('Backups')}"
         )
@@ -605,7 +601,7 @@ def _deletion_leftovers(deletion: Path) -> list[Path]:
     return [*found, *spares]
 
 
-def _finish_deletion(deletion: Path) -> None:
+def _finish_deletion(io: RecoveryIO, deletion: Path) -> None:
     """Delete what deletions stopped partway, by a kill or an error, left at an item's deletion name and its spare
     deletion names. The deployer had already decided to delete those copies, so what is left of them is no one's
     change, and only the deployer uses the names.
@@ -613,24 +609,24 @@ def _finish_deletion(deletion: Path) -> None:
     What cannot be deleted, such as a copy holding a file another program has open, is named in a warning and left
     for the user, so it holds up no later run: the caller then deletes its own copy under a spare deletion name.
     """
-    for leftover in _deletion_leftovers(deletion):
+    for leftover in _deletion_leftovers(io, deletion):
         try:
-            fsops.remove(leftover)
+            io.remove(leftover)
         except OSError as error:
-            _warn(
+            io.warn(
                 f"What is left of a copy the deployer was deleting stays at {platform_support.normalize(leftover)}: "
                 f"{error.strerror or error}. Delete it once nothing holds it open. {see_recovery('Backups')}"
             )
 
 
-def _free_deletion_name(deletion: Path, item: str) -> Path:
+def _free_deletion_name(io: RecoveryIO, deletion: Path, item: str) -> Path:
     """The deletion name a copy of item takes now: its deletion name, or, while something an earlier deletion left
     stays there, a spare deletion name nothing stands at."""
-    if not file_presence.is_occupied(deletion):
+    if not io.is_occupied(deletion):
         return deletion
     while True:
         spare = deletion.parent / spare_deletion_name(item, secrets.token_hex(4))
-        if not file_presence.is_occupied(spare):
+        if not io.is_occupied(spare):
             return spare
 
 
@@ -638,24 +634,24 @@ def _checking_path(paths: Paths, entry: JournalEntry) -> Path:
     return root_directory(paths, entry_root(entry)) / checking_name(entry["item"])
 
 
-def _delete_judged(checking: Path, deletion: Path, item: str) -> None:
+def _delete_judged(io: RecoveryIO, checking: Path, deletion: Path, item: str) -> None:
     """Delete a copy judged at its checking name the deployer's own: rename it to a deletion name, or a spare one while
     what an earlier deletion left at the first stays, and delete it there, so a kill or an error partway leaves what is
     left of it under a deletion name, which _finish_deletion completes, never part of it where recovery would judge
     the remainder by its hash. An OSError of the rename or the deletion is raised."""
-    spare = _free_deletion_name(deletion, item)
-    fsops.move(checking, spare)
-    fsops.remove(spare)
+    spare = _free_deletion_name(io, deletion, item)
+    io.relocate(checking, spare)
+    io.remove(spare)
 
 
-def _judged_backup(checking: Path, backup_hash: str) -> tuple[Disposition, str]:
+def _judged_backup(io: RecoveryIO, checking: Path, backup_hash: str) -> tuple[Disposition, str]:
     """What backup_disposition decides for a copy, read again at its checking name: "delete" while it still matches
     backup_hash and holds nothing the hash leaves out, "hold" with the first such name, and "keep" for one that
     changed, or, with the reason, one that cannot be read."""
     try:
-        if _hash_present(checking) != backup_hash:
+        if io.hash_present(checking) != backup_hash:
             return "keep", ""
-        held = hashing.left_out(checking)
+        held = io.left_out(checking)
     except OSError as error:
         return "keep", error.strerror or str(error)
     except DeployError as refusal:
@@ -664,7 +660,7 @@ def _judged_backup(checking: Path, backup_hash: str) -> tuple[Disposition, str]:
 
 
 def _settle_checked_backup(
-    paths: Paths, run_id: str, entry: BackupEntry, before_move: Callable[[], None] | None
+    io: RecoveryIO, paths: Paths, run_id: str, entry: BackupEntry, before_move: Callable[[], None] | None
 ) -> str | None:
     """Put back beside its item a copy an earlier attempt left at the item's checking name, killed after renaming it
     there, so backup_disposition reads it as it now is: one that changed there is kept, never deleted unread. When it
@@ -676,21 +672,21 @@ def _settle_checked_backup(
     item = entry["item"]
     checking = _checking_path(paths, entry)
     try:
-        if not file_presence.is_occupied(checking):
+        if not io.is_occupied(checking):
             return None
     except OSError as error:
-        _warn(
+        io.warn(
             f"Could not tell whether a copy of {item} the deployer was checking stays at "
             f"{platform_support.normalize(checking)}: {error.strerror or error}. Check it, and move it out of the root "
             f"if it is there. {see_recovery('Backups')}"
         )
         return None
     try:
-        fsops.move(checking, _item_path(paths, entry, BACKUP_SUFFIX))
+        io.relocate(checking, _item_path(paths, entry, BACKUP_SUFFIX))
     except OSError as error:
-        kept_at = keep_backup(paths, run_id, entry, before_move, checking)
+        kept_at = keep_backup(io, paths, run_id, entry, before_move, checking)
         if kept_at is not None:
-            _warn(
+            io.warn(
                 f"A copy of {item} the deployer was checking before deleting it could not go back beside it: "
                 f"{error.strerror or error}. It was kept at {kept_at}."
             )
@@ -698,7 +694,7 @@ def _settle_checked_backup(
     return None
 
 
-def _delete_backup(paths: Paths, entry: BackupEntry) -> tuple[Disposition, str, Path] | None:
+def _delete_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> tuple[Disposition, str, Path] | None:
     """Delete a committed run's transient backup that backup_disposition found the run may delete, once it is judged
     again at the item's checking name, where no writer reaching it by its path can change it. Returns None once it is
     settled: deleted, or left where a warning names. Returns the disposition, its reason, and where the copy stands when
@@ -716,44 +712,44 @@ def _delete_backup(paths: Paths, entry: BackupEntry) -> tuple[Disposition, str, 
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
     checking = _checking_path(paths, entry)
     deletion = _deletion_path(paths, entry)
-    _finish_deletion(deletion)
+    _finish_deletion(io, deletion)
     try:
-        if not file_presence.is_occupied(transient):
+        if not io.is_occupied(transient):
             return None
-        fsops.move(transient, checking)
+        io.relocate(transient, checking)
     except OSError as error:
-        _warn(
+        io.warn(
             f"{item}'s previous copy could not be deleted, so it stays at {platform_support.normalize(transient)}: "
             f"{error.strerror or error}. Delete it once nothing holds it open. {see_recovery('Backups')}"
         )
         return None
-    disposition, why = _judged_backup(checking, entry["backup_hash"])
+    disposition, why = _judged_backup(io, checking, entry["backup_hash"])
     if disposition != "delete":
         try:
-            fsops.move(checking, transient)
+            io.relocate(checking, transient)
         except OSError:
             return disposition, why, checking
         return disposition, why, transient
     try:
-        spare = _free_deletion_name(deletion, item)
-        fsops.move(checking, spare)
+        spare = _free_deletion_name(io, deletion, item)
+        io.relocate(checking, spare)
     except OSError as error:
         # Back beside its item, where the next deployment of the item refuses until the user deletes it, or, should
         # that fail too, at its checking name, which refuses it the same way: never under a deletion name unjudged.
         stays = transient
         try:
-            fsops.move(checking, transient)
+            io.relocate(checking, transient)
         except OSError:
             stays = checking
-        _warn(
+        io.warn(
             f"{item}'s previous copy could not be deleted, so it stays at {platform_support.normalize(stays)}: "
             f"{error.strerror or error}. Delete it once nothing holds it open. {see_recovery('Backups')}"
         )
         return None
     try:
-        fsops.remove(spare)
+        io.remove(spare)
     except OSError as error:
-        _warn(
+        io.warn(
             f"{item}'s previous copy could not be deleted, so what is left of it stays at "
             f"{platform_support.normalize(spare)}: {error.strerror or error}. Delete it once nothing holds it open. "
             f"{see_recovery('Backups')}"
@@ -761,13 +757,13 @@ def _delete_backup(paths: Paths, entry: BackupEntry) -> tuple[Disposition, str, 
     return None
 
 
-def _finish_backup(paths: Paths, run_id: str, entry: BackupEntry) -> bool:
+def _finish_backup(io: RecoveryIO, paths: Paths, run_id: str, entry: BackupEntry) -> bool:
     """Settle a committed run's transient backup through finish_backup, or, for a kept one already gone, check the copy
     an earlier attempt moved to .backups/<run-id>/."""
     item = entry["item"]
-    disposition, kept_at = finish_backup(paths, run_id, entry)
+    disposition, kept_at = finish_backup(io, paths, run_id, entry)
     if kept_at is not None:
-        print(f"  Preserved backup: {item} -> {kept_at}")
+        io.say(f"  Preserved backup: {item} -> {kept_at}")
     if disposition != "gone":
         return True
     # Only a kept backup gets here: one the run did not keep and that is gone has nothing left to delete. A kept copy is
@@ -777,26 +773,26 @@ def _finish_backup(paths: Paths, run_id: str, entry: BackupEntry) -> bool:
     base = root_directory(paths, entry_root(entry))
     destination = base / ".backups" / run_id / item
     kept_at = f".backups/{run_id}/{item}"
-    if any(platform_support.is_link_or_junction(path) for path in (destination.parent.parent, destination.parent)):
-        _warn(
+    if any(io.is_link_or_junction(path) for path in (destination.parent.parent, destination.parent)):
+        io.warn(
             f"The kept backup of {item} at {kept_at} sits under a symlink or junction, so it is not the copy run "
             f"{run_id} kept"
         )
         return False
-    if platform_support.is_link_or_junction(destination):
-        _warn(
+    if io.is_link_or_junction(destination):
+        io.warn(
             f"The kept backup of {item} at {kept_at} is a symlink or junction, so it is not the copy run {run_id} kept"
         )
         return False
-    found = _kind_of(destination)
+    found = io.kind_of(destination)
     if found == "nothing":
-        _warn(f"Cannot find backup for {item}")
+        io.warn(f"Cannot find backup for {item}")
         return False
     # A retained backup is written only by a replacement, which installs the item, so the installed copy is the kind
     # the run replaced.
-    expected = _kind_of(_item_path(paths, entry))
+    expected = io.kind_of(_item_path(paths, entry))
     if found != expected:
-        _warn(
+        io.warn(
             f"The kept backup of {item} at {kept_at} is {found}, not {expected} as {item} is, so it is not the copy "
             f"run {run_id} kept"
         )
@@ -804,34 +800,28 @@ def _finish_backup(paths: Paths, run_id: str, entry: BackupEntry) -> bool:
     return True
 
 
-def _kind_of(path: Path) -> Literal["a folder", "a file", "something else", "nothing"]:
-    """What stands at path, following no link: the caller has refused one already."""
-    if file_presence.is_directory(path, other_is_absent=True):
-        return "a folder"
-    try:
-        return "a file" if file_presence.is_present(path) else "nothing"
-    except file_presence.NotAFile:
-        return "something else"
+def _complete_committed(io: RecoveryIO, paths: Paths, run_id: str, entries: list[JournalEntry]) -> Completion:
+    """Verify each install a committed run made, then settle its backups, and say how that ended.
 
-
-def _complete_committed(paths: Paths, run_id: str, entries: list[JournalEntry]) -> bool:
-    print(f"Recovering committed run {run_id} (completing finalization)...")
+    An install that fails verification stops the run before any backup is touched. Its caller says so: recovery prints
+    that it retains every backup and the journal (_recover_run), which a dry run, retaining nothing, does not.
+    """
+    io.say(f"Recovering committed run {run_id} (completing finalization)...")
     reconciled = True
     for entry in entries:
         if entry["op"] == "install":
-            step = functools.partial(_verify_install, paths, entry)
-            reconciled = _guarded(run_id, _item_path(paths, entry), step) and reconciled
+            step = functools.partial(_verify_install, io, paths, entry)
+            reconciled = _guarded(io, run_id, _item_path(paths, entry), step) and reconciled
     if not reconciled:
-        print("  ERROR: Install verification failed. Retaining all backups and journal.", file=sys.stderr)
-        return False
+        return "unverified"
     for entry in entries:
         if entry["op"] == "backup":
-            step = functools.partial(_finish_backup, paths, run_id, entry)
-            reconciled = _guarded(run_id, _item_path(paths, entry, BACKUP_SUFFIX), step) and reconciled
-    return reconciled
+            step = functools.partial(_finish_backup, io, paths, run_id, entry)
+            reconciled = _guarded(io, run_id, _item_path(paths, entry, BACKUP_SUFFIX), step) and reconciled
+    return "settled" if reconciled else "unreconciled"
 
 
-def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) -> bool:
+def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash: str | None) -> bool:
     """Remove what the run installed; backup_hash is the hash of the copy it replaced, if it replaced one.
 
     A copy an earlier attempt left at the item's checking name, killed while judging it there, is first put back at
@@ -859,44 +849,44 @@ def _undo_install(paths: Paths, entry: InstallEntry, backup_hash: str | None) ->
     target = _item_path(paths, entry)
     checking = _checking_path(paths, entry)
     deletion = _deletion_path(paths, entry)
-    if file_presence.is_occupied(checking):
-        if file_presence.is_occupied(target):
-            _warn(f"Both {item} and {checking_name(item)} exist during rollback")
+    if io.is_occupied(checking):
+        if io.is_occupied(target):
+            io.warn(f"Both {item} and {checking_name(item)} exist during rollback")
             return False
-        fsops.move(checking, target)
-    actual = _hash_existing(target)
+        io.relocate(checking, target)
+    actual = _hash_existing(io, target)
     if actual is None:
-        if file_presence.is_occupied(target):
-            _warn(f"Unexpected state for {item} during rollback")
+        if io.is_occupied(target):
+            io.warn(f"Unexpected state for {item} during rollback")
             return False
         # A kill partway through deleting the copy left the rest of it at its deletion name.
-        _finish_deletion(deletion)
+        _finish_deletion(io, deletion)
         return True
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
     if actual == backup_hash and (
-        not file_presence.is_occupied(transient)
-        or (backup_hash == entry["staged_hash"] and _hash_existing(transient) != backup_hash)
+        not io.is_occupied(transient)
+        or (backup_hash == entry["staged_hash"] and _hash_existing(io, transient) != backup_hash)
     ):
         # An earlier rollback already put the replaced copy back, perhaps after its deletion of the copy the run
         # installed failed partway and left the rest of it under a deletion name; or, with the two hashes one, what
         # stands at the transient name is not the replaced copy, so neither hash proves this copy the run's. Tested
         # first: see the docstring.
-        _finish_deletion(deletion)
+        _finish_deletion(io, deletion)
         return True
     if actual == entry["staged_hash"]:
-        held = hashing.left_out(target)
+        held = io.left_out(target)
         if held:
-            _warn(
+            io.warn(
                 f"Cannot rollback install of {item}: it holds {', '.join(held)}, which the deployer's comparison "
                 "leaves out"
             )
             return False
-        return _delete_checked(target, checking, deletion, entry)
-    _warn(f"Cannot rollback install of {item} (hash mismatch)")
+        return _delete_checked(io, target, checking, deletion, entry)
+    io.warn(f"Cannot rollback install of {item} (hash mismatch)")
     return False
 
 
-def _delete_checked(target: Path, checking: Path, deletion: Path, entry: InstallEntry) -> bool:
+def _delete_checked(io: RecoveryIO, target: Path, checking: Path, deletion: Path, entry: InstallEntry) -> bool:
     """Delete a copy the run installed, found unchanged at its path, once it is judged again at its checking name.
 
     The rename takes the copy out of reach of every writer that finds it by its path, an editor, Python's bytecode
@@ -914,33 +904,33 @@ def _delete_checked(target: Path, checking: Path, deletion: Path, entry: Install
     defect, which the 2026-12-05 decision in docs/design.md names, not a limit.
     """
     item = entry["item"]
-    _finish_deletion(deletion)
-    fsops.move(target, checking)
+    _finish_deletion(io, deletion)
+    io.relocate(target, checking)
     try:
-        actual = _hash_existing(checking)
-        held = hashing.left_out(checking) if actual == entry["staged_hash"] else []
+        actual = _hash_existing(io, checking)
+        held = io.left_out(checking) if actual == entry["staged_hash"] else []
     except RECOVERY_FAILURES:
         with contextlib.suppress(OSError):
-            fsops.move(checking, target)
+            io.relocate(checking, target)
         raise
     if actual == entry["staged_hash"] and not held:
-        _delete_judged(checking, deletion, item)
+        _delete_judged(io, checking, deletion, item)
         return True
     try:
-        fsops.move(checking, target)
+        io.relocate(checking, target)
     except FileExistsError:
-        _warn(f"Both {item} and {checking_name(item)} exist during rollback")
+        io.warn(f"Both {item} and {checking_name(item)} exist during rollback")
         return False
     if held:
-        _warn(
+        io.warn(
             f"Cannot rollback install of {item}: it holds {', '.join(held)}, which the deployer's comparison leaves out"
         )
     else:
-        _warn(f"Cannot rollback install of {item} (hash mismatch)")
+        io.warn(f"Cannot rollback install of {item} (hash mismatch)")
     return False
 
 
-def _restore_backup(paths: Paths, entry: BackupEntry) -> bool:
+def _restore_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> bool:
     """Put the copy the run replaced back at its item's path.
 
     Not while a copy the run installed stands at the item's checking name, where a rollback that could neither delete
@@ -950,42 +940,42 @@ def _restore_backup(paths: Paths, entry: BackupEntry) -> bool:
     item = entry["item"]
     target = _item_path(paths, entry)
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
-    transient_exists = file_presence.is_occupied(transient)
-    target_exists = file_presence.is_occupied(target)
-    if transient_exists and not target_exists and file_presence.is_occupied(_checking_path(paths, entry)):
-        _warn(f"Cannot restore {item} while {checking_name(item)} exists during rollback")
+    transient_exists = io.is_occupied(transient)
+    target_exists = io.is_occupied(target)
+    if transient_exists and not target_exists and io.is_occupied(_checking_path(paths, entry)):
+        io.warn(f"Cannot restore {item} while {checking_name(item)} exists during rollback")
         return False
     if transient_exists and not target_exists:
-        if _hash_existing(transient) != entry["backup_hash"]:
-            _warn(f"Backup hash mismatch for {item} during rollback")
+        if _hash_existing(io, transient) != entry["backup_hash"]:
+            io.warn(f"Backup hash mismatch for {item} during rollback")
             return False
         # A move that fails, such as of a backup another program holds open, reaches _guarded, which names the path.
-        fsops.move(transient, target)
+        io.relocate(transient, target)
         return True
     if transient_exists and target_exists:
-        _warn(f"Both {item} and {transient_name(item)} exist during rollback")
+        io.warn(f"Both {item} and {transient_name(item)} exist during rollback")
         return False
     if not transient_exists and not target_exists:
-        _warn(f"Both {item} and backup are missing during rollback")
+        io.warn(f"Both {item} and backup are missing during rollback")
         return False
     return True
 
 
-def _undo_preserve(paths: Paths, run_id: str, entry: PreserveEntry) -> bool:
+def _undo_preserve(io: RecoveryIO, paths: Paths, run_id: str, entry: PreserveEntry) -> bool:
     """Move a backup the run had already preserved back beside its item, so the backup entry can restore it."""
     try:
-        destination = prepare_backup_destination(paths, run_id, entry["item"], entry_root(entry))
+        destination = prepare_backup_destination(io, paths, run_id, entry["item"], entry_root(entry))
     except DeployError as exc:
-        _report(exc)
+        _report(io, exc)
         return False
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
-    if file_presence.is_occupied(destination) and not file_presence.is_occupied(transient):
-        fsops.move(destination, transient)
+    if io.is_occupied(destination) and not io.is_occupied(transient):
+        io.relocate(destination, transient)
     return True
 
 
-def _roll_back(paths: Paths, run_id: str, entries: list[JournalEntry]) -> bool:
-    print(f"Recovering uncommitted run {run_id} (rolling back)...")
+def _roll_back(io: RecoveryIO, paths: Paths, run_id: str, entries: list[JournalEntry]) -> bool:
+    io.say(f"Recovering uncommitted run {run_id} (rolling back)...")
     reconciled = True
     replaced = {
         (entry_root(entry), entry["item"]): entry["backup_hash"] for entry in entries if entry["op"] == "backup"
@@ -995,14 +985,14 @@ def _roll_back(paths: Paths, run_id: str, entries: list[JournalEntry]) -> bool:
         match entry["op"]:
             case "install":
                 backup_hash = replaced.get((entry_root(entry), entry["item"]))
-                step = functools.partial(_undo_install, paths, entry, backup_hash)
+                step = functools.partial(_undo_install, io, paths, entry, backup_hash)
             case "backup":
-                step = functools.partial(_restore_backup, paths, entry)
+                step = functools.partial(_restore_backup, io, paths, entry)
             case "preserve":
-                step = functools.partial(_undo_preserve, paths, run_id, entry)
+                step = functools.partial(_undo_preserve, io, paths, run_id, entry)
             case _:
                 assert_never(entry["op"])
-        reconciled = _guarded(run_id, _item_path(paths, entry), step) and reconciled
+        reconciled = _guarded(io, run_id, _item_path(paths, entry), step) and reconciled
     return reconciled
 
 
@@ -1083,7 +1073,7 @@ def check_manifest_beside_runs(paths: Paths) -> None:
     completing one that was not, leaves the items and the manifest disagreeing."""
     if state_files.is_present(paths.manifest_file, "The manifest", *manifest.MANIFEST_REMEDY):
         return
-    pending = pending_runs(paths)
+    pending = parsed_runs(paths)
     if not pending:
         return
     run_id = pending[0][0]
@@ -1142,7 +1132,7 @@ def _remove_leftover_run(run_dir: Path) -> None:
     try:
         fsops.remove(run_dir)
     except OSError as error:
-        _warn(
+        DISK.warn(
             f"Could not delete the staging folder {platform_support.normalize(run_dir)}: {error.strerror or error}. "
             "It holds no journal, so the next deployment deletes it."
         )
@@ -1196,7 +1186,7 @@ def _recover_run(paths: Paths, run_dir: Path) -> bool:
     read = _read_entries(journal_file, run_id)
     entries, malformed = read.entries, read.malformed
     if read.torn is not None:
-        _warn(
+        DISK.warn(
             f"Dropped the unterminated last line of run {run_id}'s journal; the run stopped while writing it, "
             f"before the change it records: {read.torn}"
         )
@@ -1212,11 +1202,22 @@ def _recover_run(paths: Paths, run_dir: Path) -> bool:
     if not entries:
         clear_run(run_dir)
         return True
+    completion: Completion = "settled"
     if committed == run_id:
-        reconciled = _complete_committed(paths, run_id, entries)
-    else:
-        reconciled = _roll_back(paths, run_id, entries)
-    if not reconciled:
+        completion = _complete_committed(DISK, paths, run_id, entries)
+    elif not _roll_back(DISK, paths, run_id, entries):
+        completion = "unreconciled"
+    # Each branch prints its own lines, so each stop is read where it is printed, beside the return that makes it.
+    if completion == "unverified":
+        print("  ERROR: Install verification failed. Retaining all backups and journal.", file=sys.stderr)
+        print(
+            "  ERROR: Recovery has unreconciled entries. Journal retained at: "
+            f"{platform_support.normalize(journal_file)}",
+            file=sys.stderr,
+        )
+        _print_manual_steps(run_dir, run_id, committed)
+        return False
+    if completion == "unreconciled":
         print(
             "  ERROR: Recovery has unreconciled entries. Journal retained at: "
             f"{platform_support.normalize(journal_file)}",
@@ -1237,13 +1238,13 @@ def _run_folders(paths: Paths) -> list[Path]:
     ]
 
 
-def pending_runs(paths: Paths) -> list[tuple[str, bool]]:
-    """Each interrupted run the next deployment will reconcile, with whether it can do so without the user.
+def _read_journals(paths: Paths, decided: bool) -> list[tuple[str, list[JournalEntry] | None]]:
+    """Each interrupted run the next deployment's recovery will meet, with the entries it will replay, or None where it
+    stops at the run's journal and the user must reconcile the run by hand.
 
-    Changes nothing, for --dry-run. A run without journal entries is not listed, since recovery only deletes it, unless
-    the manifest cannot decide whether a run was committed, when recovery stops at any run whose journal remains.
+    Changes nothing. A run without journal entries is not listed, since recovery only deletes it, unless the manifest
+    cannot decide whether a run was committed (decided is false), when recovery stops at any run whose journal remains.
     """
-    decided = _committed_run_id(paths) is not None
     try:
         if not file_presence.is_directory(paths.staging_root):
             return []
@@ -1254,34 +1255,91 @@ def pending_runs(paths: Paths) -> list[tuple[str, bool]]:
             f"{error.strerror or error}",
             see_recovery("When recovery fails"),
         ) from error
-    pending: list[tuple[str, bool]] = []
+    journals: list[tuple[str, list[JournalEntry] | None]] = []
     for run_dir in run_dirs:
         if platform_support.is_link_or_junction(run_dir):
-            pending.append((run_dir.name, False))
+            journals.append((run_dir.name, None))
             continue
         journal_file = run_dir / JOURNAL_FILE
         try:
             journaled = file_presence.is_occupied(journal_file)
         except OSError:
-            pending.append((run_dir.name, False))
+            journals.append((run_dir.name, None))
             continue
         if not journaled:
             continue
         if not decided:
-            pending.append((run_dir.name, False))
+            journals.append((run_dir.name, None))
             continue
         if not journal_file.is_file():
-            pending.append((run_dir.name, False))
+            journals.append((run_dir.name, None))
             continue
         try:
             read = _read_entries(journal_file, run_dir.name)
         except OSError:
-            pending.append((run_dir.name, False))
+            journals.append((run_dir.name, None))
             continue
         if read.malformed is not None:
-            pending.append((run_dir.name, False))
+            journals.append((run_dir.name, None))
         elif read.entries:
-            pending.append((run_dir.name, True))
+            journals.append((run_dir.name, read.entries))
+    return journals
+
+
+def parsed_runs(paths: Paths) -> list[tuple[str, bool]]:
+    """Each interrupted run the next deployment's recovery will meet, with whether it can replay the run's journal:
+    the journal's own verdict, before any step judges what stands on disk. Changes nothing."""
+    decided = _committed_run_id(paths) is not None
+    return [(run_id, entries is not None) for run_id, entries in _read_journals(paths, decided)]
+
+
+@dataclass(frozen=True)
+class PendingRun:
+    """An interrupted run the next deployment will reconcile, whether its recovery will do so without the user, the
+    WARNING and ERROR lines its steps print, as recovery prints them, which a run recovery reconciles can carry too,
+    and, when the preview met a read it cannot answer as the disk would in this run or a run before it, why the dry
+    run cannot tell whether recovery will reconcile it; such a run is not recoverable and carries no lines."""
+
+    run_id: str
+    recoverable: bool
+    lines: tuple[str, ...] = ()
+    cannot_tell: str | None = None
+
+
+def pending_runs(paths: Paths) -> list[PendingRun]:
+    """Each interrupted run the next deployment will reconcile, with whether it can do so without the user.
+
+    Changes nothing, for --dry-run. A run whose journal recovery can replay is judged by recovery's own steps, in
+    recovery's order, against a PreviewIO, which answers each read as the disk would stand after the steps before it
+    and records their writes and lines instead of making them. One preview serves every run, as one recovery does,
+    and a run's steps go on past one that stops, as _guarded's do, so a run is recoverable only when every step
+    reconciles. What the preview cannot see is a write that fails while recovery acts, such as of a file another
+    program holds open. A run whose steps meet a read the preview cannot answer as the disk would is one the dry run
+    cannot tell about, and so is every run after it whose journal recovery can replay, since each is judged on the
+    tree that run's recovery leaves.
+    """
+    committed = _committed_run_id(paths)
+    preview = PreviewIO()
+    pending: list[PendingRun] = []
+    untold: str | None = None  # the first run the dry run cannot tell about
+    for run_id, entries in _read_journals(paths, committed is not None):
+        if entries is None:
+            pending.append(PendingRun(run_id, recoverable=False))
+            continue
+        if untold is not None:
+            reason = f"recovery of run {untold} comes first, and the dry run cannot tell what it leaves"
+            pending.append(PendingRun(run_id, recoverable=False, cannot_tell=reason))
+            continue
+        before = len(preview.lines)
+        if committed == run_id:
+            recoverable = _complete_committed(preview, paths, run_id, entries) == "settled"
+        else:
+            recoverable = _roll_back(preview, paths, run_id, entries)
+        if preview.cannot_tell is not None:
+            untold = run_id
+            pending.append(PendingRun(run_id, recoverable=False, cannot_tell=preview.cannot_tell))
+            continue
+        pending.append(PendingRun(run_id, recoverable, tuple(preview.lines[before:])))
     return pending
 
 
@@ -1334,7 +1392,7 @@ def recover_incomplete(paths: Paths) -> bool:
         try:
             recovered = _recover_run(paths, run_dir)
         except RECOVERY_FAILURES as error:
-            _report(_recovery_failure(run_dir.name, run_dir, error))
+            _report(DISK, _recovery_failure(run_dir.name, run_dir, error))
             _print_manual_steps(run_dir, run_dir.name, _committed_run_id(paths))
             recovered = False
         succeeded = recovered and succeeded

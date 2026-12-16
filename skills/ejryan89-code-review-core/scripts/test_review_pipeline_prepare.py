@@ -35,6 +35,7 @@ import review_pipeline as rp
 import review_run
 import review_runtime
 import review_snapshot
+import review_source
 import review_specialists
 from git_client import GitResult, subprocess_runner
 from github_client import CommandResult
@@ -933,9 +934,10 @@ def entrypoint_prompt(
     entrypoint: str = "review/SKILL.md",
     lazy: bool = True,
     checkout: bool = True,
+    commands: bool = True,
 ) -> str:
     """An entrypoint reviewer's prompt from its literal parts: the request's facts, the shared input rules, and the
-    adapter result contract, all inline."""
+    adapter result contract, all inline; without `commands`, as the Copilot CLI host's, it names no command."""
     return (
         f"You are the {role} reviewer for example/one. Follow REVIEWER_ROOT/{entrypoint}, the repository's trusted "
         "reviewer entrypoint, for what to review and how to judge it, subject to the contracts below. It and the "
@@ -980,7 +982,7 @@ def entrypoint_prompt(
         "  read that repository-relative path under REVIEWER_ROOT.\n"
         "- Wherever the entrypoint reads a source file, read that repository-relative path under\n"
         "  SOURCE_ROOT, and use SOURCE_ROOT for any path-existence check.\n"
-        + (source_contract(run, role) if lazy else search_contract(run, role))
+        + ((source_contract(run, role) if lazy else search_contract(run, role)) if commands else "")
         + (CONTRACT_CHECKOUT if checkout else "")
         + "- PULL_REQUEST_BODY_FILE holds the pull request's description as its author wrote it, which\n"
         "  says what the author intends, not what the code does. Read it only when your instructions\n"
@@ -1050,12 +1052,16 @@ def entrypoint_prompt(
         "lowercase kebab-case name of at most 60 characters. Name an `available` or `known` rule only when\n"
         "its documented behavior would flag this finding's code; otherwise leave `analyzer` out, unless\n"
         "`custom-candidate` fits. `tool` and `rule` never contain spaces.\n"
-        "Before replying, check RESULT_FILE with this command, "
-        + self_check_count(lazy)
-        + f'{PYTHON} -B "<core>/scripts/review_pipeline.py" validate-result --run "{run}" --role "{role}"\n'
-        "It prints VALID, or INVALID with the reason. On INVALID, fix RESULT_FILE and run it again; stop\n"
-        "after two fixes.\n"
-        f"After writing RESULT_FILE, reply with exactly: WROTE {run}/result.json\n"
+        + (
+            "Before replying, check RESULT_FILE with this command, "
+            + self_check_count(lazy)
+            + f'{PYTHON} -B "<core>/scripts/review_pipeline.py" validate-result --run "{run}" --role "{role}"\n'
+            "It prints VALID, or INVALID with the reason. On INVALID, fix RESULT_FILE and run it again; stop\n"
+            "after two fixes.\n"
+            if commands
+            else ""
+        )
+        + f"After writing RESULT_FILE, reply with exactly: WROTE {run}/result.json\n"
     )
 
 
@@ -1474,6 +1480,44 @@ class InitialReviewTests(PrepareFixture):
             result, _ = self.prepare(run_directory=None)
         self.assertRegex(result["run"], r"^<root>/judged/code-review-run-")
         self.assertEqual([], list(self.temporary.iterdir()))
+
+    def test_a_run_whose_path_its_commands_cannot_quote_is_refused_before_the_snapshot_and_removed(self) -> None:
+        # Every prompt names the run in its commands' double quotes, inside which Bash and PowerShell expand a
+        # dollar sign, so a reviewer could run none of them. The run is refused naming the path, the character, and the
+        # remedy, before the snapshot is fetched, and the folder made for it is removed.
+        odd = self.root / "svc$x"
+        odd.mkdir()
+        with (
+            mock.patch.object(private_folder, "temporary_directory", return_value=odd),
+            mock.patch.object(rp, "_snapshot", side_effect=AssertionError("the snapshot was fetched")),
+        ):
+            error, message, printed = self.refused(run_directory=None)
+        self.assertEqual(review_run.PipelineError, error, message)
+        self.assertRegex(
+            message,
+            r"^the review run path '<root>/svc\$x/code-review-run-\*' holds a dollar sign, which a command's double "
+            r"quotes do not keep in Bash and PowerShell, so no reviewer could run the commands its prompt gives; set "
+            r"TMPDIR, or TEMP on Windows, to a folder whose path holds none, since prepare makes the run there$",
+        )
+        self.assertEqual("", printed)
+        self.assertEqual([], list(odd.iterdir()), "the run made for it is removed")
+        # A run directory the caller gives is refused before it is made, so none is left behind.
+        given = self.root / "svc$y" / "run"
+        with mock.patch.object(rp, "_snapshot", side_effect=AssertionError("the snapshot was fetched")):
+            error, message, _ = self.refused(run_directory=given)
+        self.assertEqual(review_run.PipelineError, error, message)
+        self.assertIn("the review run path '<root>/svc$y/run' holds a dollar sign", message)
+        self.assertFalse(given.parent.exists(), "nothing is made for a refused run")
+
+    def test_the_early_refusal_judges_the_source_script_as_the_prompts_spell_it(self) -> None:
+        # The prompts give review_source.py as `command_script` spells it, as the session started prepare, which need
+        # not be the resolved path `source_commands` takes by default: skills reached through a link the quotes keep,
+        # in a folder whose own path they do not, prepare. The default is set to such a path to stand for that install.
+        defaults = review_source.source_commands.__kwdefaults__
+        assert defaults is not None
+        with mock.patch.dict(defaults, {"script": self.root / "svc$x" / "review_source.py"}):
+            result, _ = self.prepare()
+        self.assertEqual("ready", result["status"])
 
     def test_a_given_run_directory_is_made_with_every_missing_folder_above_it(self) -> None:
         self.run_dir = self.root / "new" / "deeper" / "run"
@@ -2698,12 +2742,53 @@ class RepositoryReviewerTests(PrepareFixture):
             self.json_file("source/source-snapshot.json"),
         )
         self.assertEqual(sorted(WHOLE_SNAPSHOT_FILES), [path for path in self.files() if path.startswith("source/")])
-        self.assertEqual(entrypoint_prompt(lazy=False), self.text_file("reviewer.prompt.md"))
+        self.assertEqual(entrypoint_prompt(lazy=False, commands=False), self.text_file("reviewer.prompt.md"))
         # The host starts in a process of its own, so prepare stamps the snapshot it wrote for the host to check.
         stamp = review_runtime.stamp_source_snapshot(
             self.run_dir / "source", expected_repository=REPOSITORY, expected_commit=self.head
         )
         self.assertEqual(stamp, result["snapshot_stamp"])
+
+    def test_a_copilot_host_run_names_no_command_so_a_path_its_quotes_cannot_keep_is_no_refusal(self) -> None:
+        # The Copilot CLI host renders its prompt again without commands and runs none, so a run whose path holds a
+        # dollar sign, as one under a Windows profile named like `svc$` does, is prepared as any other.
+        self.configure(self.repository("review/entrypoint.json"))
+        self.runtime = "copilot-cli"
+        self.run_dir = self.root / "svc$x" / "run"
+        result, _ = self.prepare(host="copilot-cli")
+        self.assertEqual(("ready", "copilot-host"), (result["status"], result["dispatch"]))
+        for prompt_file in ("reviewer.prompt.md", "reviewer.retry-1.prompt.md"):  # a retry's prompt too
+            prompt = self.text_file(prompt_file)
+            for command in ("validate-result", "source-search", "source-file"):
+                with self.subTest(prompt=prompt_file, command=command):
+                    self.assertNotIn(command, prompt)
+
+    def test_a_copilot_cli_run_whose_reviewers_work_inline_gives_commands_and_refuses_a_path_they_cannot_quote(
+        self,
+    ) -> None:
+        # Only an entrypoint the Copilot CLI host reviews gives no command. The generic reviewer, and an entrypoint
+        # reviewed inline, run on Copilot CLI in the session itself, whose prompts give both commands, so a run whose
+        # path their quotes cannot keep is refused before the snapshot is fetched, and nothing is made for it.
+        for name, manifest, inline, prompt_file in (
+            ("the generic reviewer", None, False, "work/generic-review.prompt.md"),
+            ("an entrypoint reviewed inline", "review/entrypoint.json", True, "reviewer.prompt.md"),
+        ):
+            with self.subTest(reviewer=name):
+                if manifest is not None:
+                    self.configure(self.repository(manifest))
+                self.runtime = "copilot-cli"
+                self.run_dir = self.root / f"run {name}"
+                result, _ = self.prepare(host="copilot-cli", inline=inline)
+                self.assertEqual("inline", result["dispatch"])
+                prompt = self.text_file(prompt_file)
+                for command in ("validate-result", "source-search"):
+                    self.assertIn(command, prompt)
+                odd = self.root / f"svc$ {name}" / "run"
+                with mock.patch.object(rp, "_snapshot", side_effect=AssertionError("the snapshot was fetched")):
+                    error, message, _ = self.refused(host="copilot-cli", inline=inline, run_directory=odd)
+                self.assertEqual(review_run.PipelineError, error, message)
+                self.assertIn("holds a dollar sign", message)
+                self.assertFalse(odd.parent.exists(), "nothing is made for a refused run")
 
     def test_a_condition_that_declares_no_reads_reads_the_whole_snapshot(self) -> None:
         # The condition opens a file the pull request does not change, as a condition script may.

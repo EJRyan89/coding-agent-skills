@@ -3,7 +3,7 @@
 Skill output names paths, titles, and text the user wrote, and a Windows pipe defaults to a legacy code page that
 cannot encode all of it, so printing would raise UnicodeEncodeError. An entry point's `if __name__ == "__main__":`
 block is one call, `run_main(main)`, which sets UTF-8 output first and turns a failure `main` did not handle into a
-`FAILED` line instead of a traceback.
+`FAILED` line instead of a traceback. A hook reads its event, which arrives as UTF-8, with `read_utf8_input`.
 
 deploy.py imports this module before its Python version check, so it keeps to a grammar Python 3.7 reads.
 """
@@ -43,6 +43,17 @@ def _use_utf8(stream: object, errors: str, newline: str | None) -> None:
         stream.reconfigure(encoding="utf-8", errors=errors)
     else:
         stream.reconfigure(encoding="utf-8", errors=errors, newline=newline)
+
+
+def read_utf8_input() -> str:
+    """All of stdin, read as UTF-8 whatever the console's code page.
+
+    A hook's event arrives as UTF-8, and `sys.stdin` decodes with the console's code page, a legacy one on Windows such
+    as 1252, which leaves bytes undefined, 0x9D, the last byte of U+201D, among them, and reads any other text it
+    decodes as other characters. Bytes that are not UTF-8 raise UnicodeDecodeError, a ValueError, rather than being
+    read as some other text, so a caller that fails closed on an unreadable stream still does.
+    """
+    return sys.stdin.buffer.read().decode("utf-8")
 
 
 def failed_line(error: BaseException) -> str:

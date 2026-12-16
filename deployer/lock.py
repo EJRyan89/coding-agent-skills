@@ -369,8 +369,9 @@ def _take_file_lock(paths: Paths) -> int:
     """Take the file lock, waiting LOCK_WAIT_SECONDS for another holder, or refuse naming the holder. Its kind is
     judged and whether another process holds it is asked first, as the dry run does both, so anything but a regular
     file in the lock file's place is refused with the dry run's line before it is opened, and never deleted or
-    unlinked as this run's lock file. A file replaced between the judgment and the open is opened, as
-    `file_lock.held_elsewhere` states of its own check."""
+    unlinked as this run's lock file. What replaces the file between the judgment and the open is judged again by
+    the open (`file_lock.open_for_lock`), which never waits on a FIFO and refuses anything but a regular file by an
+    fstat of what it opened, so it is neither locked nor deleted."""
 
     def take() -> int | None:
         try:
