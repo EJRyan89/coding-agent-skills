@@ -439,10 +439,13 @@ class PreviewIOTests(unittest.TestCase):
             self.preview.relocate(self.alpha, beta)
         with self.assertRaises(FileExistsError) as refused:
             DISK.relocate(self.alpha, beta)
+        # The preview owes the disk's errno and path. Its reason is the errno's own text, which a dry run prints in the
+        # step's ERROR line; Windows words the disk's refusal in its own text, the same refusal in other words.
         self.assertEqual(
-            (errno.EEXIST, refused.exception.strerror, str(beta)),
-            (taken.exception.errno, taken.exception.strerror, taken.exception.filename),
+            (errno.EEXIST, refused.exception.filename, os.strerror(errno.EEXIST)),
+            (taken.exception.errno, taken.exception.filename, taken.exception.strerror),
         )
+        self.assertEqual(str(beta), taken.exception.filename)
         # A move from nothing, or into a folder that is not there, fails on disk too and changes nothing, so the disk's
         # own move answers for each: the same error, naming the source and then the destination.
         for source, destination in (
