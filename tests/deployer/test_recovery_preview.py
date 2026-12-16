@@ -534,9 +534,13 @@ class PreviewIOTests(unittest.TestCase):
         self.assertEqual([left, spare], self.preview.matching(self.root, ".alpha.deploying-del.*"))
         self.preview.remove(left)
         self.assertEqual([spare], self.preview.matching(self.root, ".alpha.deploying-del.*"))
-        for pattern in ("*/SKILL.md", "**"):
-            with self.subTest(pattern=pattern), self.assertRaises(ValueError):
-                self.preview.matching(self.root, pattern)
+        # The preview refuses it itself, so a folder it made, which the disk never lists, refuses it too.
+        made = self.root / "made"
+        self.preview.make_directories(made)
+        for folder in (self.root, made):
+            for pattern in ("*/SKILL.md", "**"):
+                with self.subTest(folder=folder.name, pattern=pattern), self.assertRaises(ValueError):
+                    self.preview.matching(folder, pattern)
 
     def test_a_path_is_keyed_as_its_folder_compares_names(self) -> None:
         self.preview.remove(self.root / "ALPHA")
@@ -573,9 +577,9 @@ class PreviewIOTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.preview.is_occupied(moved / "SKILL.md")
         # Hashing refuses a link without following it, wherever it stands, and so does the list of what it leaves out.
-        for read in (self.preview.hash_present, self.preview.left_out):
-            with self.subTest(read=read.__name__), self.assertRaises(DeployError):
-                read(moved)
+        for refusing in (self.preview.hash_present, self.preview.left_out):
+            with self.subTest(read=refusing.__name__), self.assertRaises(DeployError):
+                refusing(moved)
 
     def test_a_folder_the_preview_changed_something_inside_is_neither_hashed_nor_resolved_through(self) -> None:
         self.preview.make_directories(self.alpha / "made")
