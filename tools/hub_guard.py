@@ -50,7 +50,7 @@ import json_reader
 import json_writer
 import whole_number
 from bounded_process import run_bounded
-from console import run_main
+from console import read_utf8_input, run_main
 from flat_text import reason_line
 from git_client import (
     CARRIER_OPTIONS,
@@ -4705,7 +4705,9 @@ def guard(stream: str) -> int:
 
 
 def main() -> int:
-    return guard(sys.stdin.read())
+    """Judge the event on stdin, read as the UTF-8 Claude Code writes whatever the console's code page; bytes that are
+    not UTF-8 raise, and the runner's FAILED line blocks the call through onFailure: block."""
+    return guard(read_utf8_input())
 
 
 if __name__ == "__main__":

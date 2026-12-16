@@ -1271,6 +1271,14 @@ def read_event(
     return event
 
 
+def console_stdin(event: dict[str, Any] | bytes) -> io.TextIOWrapper:
+    """A hook's stdin as Windows gives it: the event's UTF-8 bytes, as Claude Code writes them, behind a text stream
+    that decodes with the console's code page, cp1252, whatever this machine's locale is. Code page 1252 leaves 0x9D,
+    the last byte of U+201D, undefined."""
+    data = event if isinstance(event, bytes) else json.dumps(event, ensure_ascii=False).encode("utf-8")
+    return io.TextIOWrapper(io.BytesIO(data), encoding="cp1252")
+
+
 class DiffReadCountTests(GuardFixture):
     """The PostToolUse hook counts what each Read of a reviewer's own diff returned, as Claude Code's tool response
     says, in the read log of the attempt it claimed, and never decides anything."""
@@ -1290,6 +1298,32 @@ class DiffReadCountTests(GuardFixture):
         guard.count_diff_read(read_event(self.diff, 1, 10, 41))
         guard.count_diff_read(read_event(self.diff, 31, 11, 41))  # the last page holds the empty line after the LF
         self.assertEqual([{"diff": [1, 10, 41]}, {"diff": [31, 41, 41]}], self.logged())
+
+    def write_quoted_diff(self) -> None:
+        """A diff each of whose lines holds U+201D, as UTF-8."""
+        quoted = "".join(f"+ {number} | a \u201cquoted\u201d line\n" for number in range(1, 41))
+        self.diff.write_text(quoted, encoding="utf-8")
+
+    def test_the_hook_reads_its_event_as_utf8_whatever_the_console_code_page(self) -> None:
+        # A diff holding U+201D, whose event the Windows console's code page cannot decode (#4086): the Read is counted
+        # as for any other diff.
+        self.write_quoted_diff()
+        self.claim()
+        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(guard.PLUGIN)}
+        with mock.patch.object(sys, "stdin", console_stdin(event)):
+            self.assertEqual(0, guard.post_hook())
+        self.assertEqual([{"diff": [1, 10, 41]}], self.logged())
+
+    def test_an_event_that_is_not_utf8_counts_nothing(self) -> None:
+        # Claude Code writes every event as UTF-8, so one that is not was not written by it whole: none of its Read is
+        # credited, not even the lines its stray byte leaves alone, and check runs the role again.
+        self.write_quoted_diff()
+        self.claim()
+        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(guard.PLUGIN)}
+        stray = json.dumps(event, ensure_ascii=False).encode("utf-8").replace("\u201d".encode(), b"\x9d", 1)
+        with mock.patch.object(sys, "stdin", console_stdin(stray)):
+            self.assertEqual(0, guard.post_hook())
+        self.assertEqual([], self.logged())
 
     def test_a_whole_read_cut_to_its_first_page_counts_only_that_page(self) -> None:
         # Claude Code cuts a whole read past its token cap to a first page and says so; only the page returned counts,
@@ -1652,7 +1686,7 @@ class DiffReadCountTests(GuardFixture):
         self.assertEqual(0, guard.post("{"))
         for error in (OSError("the stream is closed"), ValueError("I/O operation on closed file")):
             with self.subTest(error=type(error).__name__), mock.patch.object(sys, "stdin") as stdin:
-                stdin.read.side_effect = error
+                stdin.buffer.read.side_effect = error
                 self.assertEqual(0, guard.post_hook())
 
     def test_the_agents_post_tool_use_command_runs_this_hook(self) -> None:
@@ -3377,9 +3411,10 @@ class HookTests(GuardFixture):
         self.assertEqual(b"", self.hook(other, XDG_RUNTIME_DIR="runtime").stdout)
         self.assertTrue((private_folder.location(CLAIMS_NAME, self.root) / f"{OTHER_AGENT}.json").is_file())
 
-    def test_a_stream_the_console_cannot_decode_is_denied_not_left_to_the_runner(self) -> None:
+    def test_a_stream_that_is_not_utf8_is_denied_not_left_to_the_runner(self) -> None:
         # The runner's FAILED line and exit 1 would block the call through onFailure: block without the guard's reason.
-        # 0x81 is undefined in code page 1252.
+        # 0x81 alone is not UTF-8, which the guard reads whatever the console's code page, here one that leaves it
+        # undefined too.
         result = self.hook(b'{"tool_name": "Read", "x": "\x81"}', PYTHONIOENCODING="cp1252")
         self.assertEqual((0, b""), (result.returncode, result.stderr))
         decision = json.loads(result.stdout)["hookSpecificOutput"]
@@ -3387,6 +3422,29 @@ class HookTests(GuardFixture):
             ("deny", "Code-review reviewer boundary: the guard could not evaluate this call (JSONDecodeError)."),
             (decision["permissionDecision"], decision["permissionDecisionReason"]),
         )
+
+    def test_the_hook_judges_an_event_the_console_code_page_cannot_decode(self) -> None:
+        # An event holding U+201D, which the Windows console's code page cannot decode (#4086), is judged as any other:
+        # the reviewer writes its own result file, and a read outside its run is denied for where it leads.
+        self.claim()
+        agent_type = guard.reviewer_agent_type(guard.PLUGIN)
+        result = {"file_path": self.result(), "content": '{"summary": "a \u201cquoted\u201d finding"}'}
+        outside = {"file_path": str(self.checkout / "app" / "\u201cx\u201d.cs")}
+        for tool, tool_input, denied in (("Write", result, None), ("Read", outside, "may only look inside")):
+            with self.subTest(tool=tool):
+                event = {"tool_name": tool, "tool_input": tool_input, "cwd": str(self.outside_cwd), "agent_id": AGENT}
+                stdout = io.StringIO()
+                with (
+                    mock.patch.object(sys, "stdin", console_stdin({**event, "agent_type": agent_type})),
+                    contextlib.redirect_stdout(stdout),
+                ):
+                    self.assertEqual(0, guard.hook())
+                if denied is None:
+                    self.assertEqual("", stdout.getvalue(), "allowed")
+                else:
+                    decision = json.loads(stdout.getvalue())["hookSpecificOutput"]
+                    self.assertEqual("deny", decision["permissionDecision"])
+                    self.assertIn(denied, decision["permissionDecisionReason"])
 
     def test_an_event_holding_a_lone_surrogate_is_denied_wherever_its_path_leads(self) -> None:
         # A `\udc80` escape is a lone surrogate, which Claude Code's runtime opens as U+FFFD, so the path the guard
@@ -3882,6 +3940,21 @@ class AttemptMarkTests(GuardFixture):
             with self.subTest(agent=agent, plugin=plugin, fields=fields):
                 self.assertEqual("", self.stopped(agent, plugin, **fields))
                 self.assertEqual([self.STOPS], self.entries(), "nothing is marked")
+
+    def test_the_stop_hook_reads_its_event_as_utf8_whatever_the_console_code_page(self) -> None:
+        # A reviewer's last message holding U+201D, which the Windows console's code page cannot decode (#4086), still
+        # marks the end of its attempt.
+        self.tracked_claim()
+        event = {
+            "hook_event_name": "SubagentStop",
+            "agent_id": AGENT,
+            "agent_type": guard.reviewer_agent_type(guard.PLUGIN),
+            "last_assistant_message": "Wrote the result: one \u201cquoted\u201d finding.",
+        }
+        stdout = io.StringIO()
+        with mock.patch.object(sys, "stdin", console_stdin(event)), contextlib.redirect_stdout(stdout):
+            self.assertEqual(0, guard.stop_hook())
+        self.assertEqual(("", [self.STOPS, self.ENDED]), (stdout.getvalue(), self.entries()))
 
     def test_the_stop_hook_exits_0_and_prints_nothing_whatever_it_reads(self) -> None:
         self.tracked_claim()

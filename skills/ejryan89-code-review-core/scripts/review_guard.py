@@ -3,7 +3,8 @@ review run, and count what it read of its diff.
 
 A reviewer's prompt told it never to read the local checkout, and reviewers did anyway: they searched the live
 working copy and the whole workspace, which may hold another branch's code. This hook enforces the boundary the
-prompt describes. It reads the hook event as JSON on stdin and prints a deny decision for any call outside it:
+prompt describes. It reads the hook event as UTF-8 JSON on stdin, whatever the console's code page, and prints a
+deny decision for any call outside it:
 
 - Every path a call names is held, by its text alone and before anything resolves it, to a local absolute path under
   the temporary directory, where prepare makes every run, or this skill's folder. A network or device path, or any
@@ -143,7 +144,7 @@ import hook_decision
 import json_reader
 import json_writer
 import private_folder
-from console import run_main
+from console import read_utf8_input, run_main
 from executable_locator import PYTHON
 from flat_text import reason_line
 from path_containment import may_lie_in, relative_within, resolved_path, within
@@ -1406,9 +1407,10 @@ def post(stream: str) -> int:
 
 
 def post_hook() -> int:
-    """Answer the PostToolUse event on stdin, as `post` does; a stream that cannot be read counts nothing."""
+    """Answer the PostToolUse event on stdin, read as UTF-8 whatever the console's code page, as `post` does; a stream
+    that cannot be read, bytes that are not UTF-8 among them, counts nothing."""
     try:
-        stream = sys.stdin.read()
+        stream = read_utf8_input()
     except (OSError, ValueError):
         return 0
     return post(stream)
@@ -1442,9 +1444,10 @@ def stop(stream: str, plugin: str | None = PLUGIN) -> int:
 
 
 def stop_hook() -> int:
-    """Answer the SubagentStop event on stdin, as `stop` does; a stream that cannot be read marks nothing."""
+    """Answer the SubagentStop event on stdin, read as UTF-8 whatever the console's code page, as `stop` does; a
+    stream that cannot be read, bytes that are not UTF-8 among them, marks nothing."""
     try:
-        stream = sys.stdin.read()
+        stream = read_utf8_input()
     except (OSError, ValueError):
         return 0
     return stop(stream)
@@ -1470,12 +1473,12 @@ def main(stream: str, *, stops: bool = False) -> int:
 
 
 def hook(*, stops: bool = False) -> int:
-    """Answer the hook event on stdin. A stream that cannot be read, such as bytes the console's code page cannot
-    decode, is an unreadable event, and is denied like one, never left to the runner's FAILED line: Claude Code reads
-    that as a hook error, which blocks the call where the reviewer agent's hook declares onFailure: block, but the
-    denial is written so its reason reaches the model."""
+    """Answer the hook event on stdin, read as UTF-8 whatever the console's code page. A stream that cannot be read,
+    such as bytes that are not UTF-8, is an unreadable event, and is denied like one, never left to the runner's FAILED
+    line: Claude Code reads that as a hook error, which blocks the call where the reviewer agent's hook declares
+    onFailure: block, but the denial is written so its reason reaches the model."""
     try:
-        stream = sys.stdin.read()
+        stream = read_utf8_input()
     except (OSError, ValueError):
         stream = ""
     return main(stream, stops=stops)
