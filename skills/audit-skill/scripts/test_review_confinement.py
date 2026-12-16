@@ -8,6 +8,7 @@ outside the snapshot, so a refusal must come before the read, and one over the p
 
 from __future__ import annotations
 
+import ast
 import builtins
 import io
 import json
@@ -19,6 +20,7 @@ import unittest
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, redirect_stdout, suppress
 from pathlib import Path
+from types import FrameType
 from typing import Any, ClassVar, override
 from unittest import mock
 
@@ -481,6 +483,108 @@ class InFolderTests(SnapshotTestCase):
         # A walk is withheld only by an unread file its caller reads, never by one in a folder it skips.
         with confined(self.root, {"skills/alpha/scripts/big.png": "binary", "skills/alpha/.git/x.md": "binary"}):
             reader.search(skill.parent, lambda _name: True, needed=lambda name: name.endswith(".md"))
+
+
+class WalkedReadTests(SnapshotTestCase):
+    """A walk under a review's confinement is withheld only by an unread file its caller reads, by the caller's own
+    predicate. Each file a caller of the walk opens is one its predicate takes, so a predicate narrower than what the
+    caller reads, which would let an unread file of that kind go unnoticed, fails here."""
+
+    # Each function that reads the files a walk of the skill folder gives, by the predicate its walk is judged by, None
+    # for one judged by every file.
+    def readers(self) -> dict[str, Callable[[str], bool] | None]:
+        return {
+            "inventory": None,
+            "scanned_texts": skill_inventory.is_markdown_name,
+            "skill_markdown": skill_inventory.is_markdown_name,
+            "data_settings": skill_inventory.sets_settings,
+        }
+
+    def test_the_readers_are_every_function_that_reads_a_walk(self) -> None:
+        tree = ast.parse(Path(skill_inventory.__file__).read_text(encoding="utf-8"))
+        walks = {"folder_files", "scanned_files"}
+        callers = {
+            function.name
+            for function in ast.walk(tree)
+            if isinstance(function, ast.FunctionDef)
+            for call in ast.walk(function)
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id in walks
+        }
+        # scanned_files passes its walk on to its callers, which read it.
+        self.assertEqual(callers - {"scanned_files"}, set(self.readers()))
+
+    def test_each_file_a_walks_caller_opens_is_one_its_predicate_takes(self) -> None:
+        skill = self.skill(
+            "Read [the guide](references/guide.md) and run `python ${CLAUDE_SKILL_DIR}/scripts/run.py`,\n"
+            "`bash ${CLAUDE_SKILL_DIR}/scripts/run.sh`, and read its DONE line.\n",
+            {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}},
+        )
+        folder = skill.parent
+        files = {
+            "references/guide.md": "---\nmodel: sonnet\n---\nGuide.\n",
+            "references/notes.txt": "Notes.\n",
+            "assets/logo.png": "png",
+            "data/config.json": '{"model": "sonnet"}\n',
+            "data/settings.yaml": "model: sonnet\n",
+            "scripts/run.py": 'print("DONE")\n',
+            "scripts/run.sh": "#!/usr/bin/env bash\necho DONE\n",
+            "scripts/test_run.py": "def test_run() -> None:\n    pass\n",
+            "scripts/tool.js": "console.log('DONE')\n",
+            "node_modules/x.md": "Skipped.\n",
+        }
+        for name, content in files.items():
+            write(folder / name, content)
+        readers = {getattr(skill_inventory, name).__code__: predicate for name, predicate in self.readers().items()}
+        opened: list[tuple[Path, str]] = []
+
+        def reader_of() -> str | None:
+            frame: FrameType | None = sys._getframe(2)
+            while frame is not None:
+                if frame.f_code in readers:
+                    return frame.f_code.co_name
+                frame = frame.f_back
+            return None
+
+        real = Path.open
+
+        def recorded(path: Path, *arguments: Any, **options: Any) -> Any:
+            if (reader := reader_of()) is not None:
+                opened.append((path, reader))
+            return real(path, *arguments, **options)
+
+        commands: dict[str, Callable[[], object]] = {
+            "inventory": lambda: skill_inventory.inventory(folder),
+            "tools": lambda: skill_inventory.tools(skill),
+            "scan": lambda: skill_inventory.scan([folder]),
+            "status": lambda: skill_inventory.status_lines(folder),
+        }
+        with confined(self.root, {}), mock.patch.object(Path, "open", recorded):
+            for command in commands.values():
+                command()
+        predicates = self.readers()
+        self.assertEqual(set(predicates), {reader for _, reader in opened})
+        for path, reader in opened:
+            predicate = predicates[reader]
+            if predicate is not None and within(path, folder):
+                with self.subTest(reader=reader, path=path.relative_to(folder).as_posix()):
+                    self.assertTrue(predicate(path.name))
+
+    def test_a_file_whose_settings_are_never_read_is_never_opened_for_them(self) -> None:
+        """tools reads a subagent's settings from Markdown, JSON, and Python alone, so a file of another kind that
+        cannot be read no longer fails it, while inventory, which sizes every file, still fails on it."""
+        skill = self.skill("Run it.\n")
+        write(skill.parent / "assets" / "logo.png", "png")
+        real = skill_inventory.SnapshotReader.contents
+
+        def contents(reader: skill_inventory.SnapshotReader, path: Path) -> bytes:
+            if path.name == "logo.png":
+                raise PermissionError(13, "unreadable", os.fsdecode(path))
+            return real(reader, path)
+
+        with mock.patch.object(skill_inventory.SnapshotReader, "contents", contents):
+            self.assertIn("MODEL none", skill_inventory.tools(skill))
+            with self.assertRaises(PermissionError):
+                skill_inventory.inventory(skill.parent)
 
 
 class ListingTests(SnapshotTestCase):

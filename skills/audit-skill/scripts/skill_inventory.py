@@ -6045,14 +6045,15 @@ def data_settings(folders: list[Path]) -> SettingsRead:
     """The models and efforts the skill's and its dependencies' files set for a subagent: a reference's frontmatter, as
     a reviewer profile's, a JSON data file, or a script's literal, with each refusal of a repeated key. A doc file that
     is not UTF-8 text fails, as the skill loads it; a helper or data file that is not sets nothing, since it is measured
-    rather than loaded."""
+    rather than loaded. A file of any other kind (`sets_settings`) is never opened, so one that cannot be read fails
+    nothing here."""
     found = SettingsRead([], [])
     for folder in folders:
         reader = SnapshotReader(folder)
         for path in folder_files(folder, sets_settings):
             relative = path.relative_to(folder)
             kind = category(relative, folder)
-            if kind == "main" or is_suite_name(path.name):
+            if kind == "main" or not sets_settings(path.name):
                 continue
             text = require_text(path, reader) if kind == "doc" else measured(reader, path, kind)[1]
             if text is None:
@@ -6061,10 +6062,8 @@ def data_settings(folders: list[Path]) -> SettingsRead:
                 read = markdown_settings(path, text)
             elif path.suffix.casefold() == ".json":
                 read = json_settings(path, text)
-            elif path.suffix.casefold() == ".py":
-                read = python_settings(path, text)
             else:
-                continue
+                read = python_settings(path, text)
             found.pins.extend(read.pins)
             found.refusals.extend(read.refusals)
     return found
