@@ -976,7 +976,7 @@ class ReaderFailureTests(GuardTestCase):
 
 class EventEncodingTests(GuardTestCase):
     """The hook reads its event as the UTF-8 Claude Code writes, whatever the console's code page: a Windows console's,
-    cp1252, leaves 0x9D, the last byte of U+201D, undefined (#4086)."""
+    cp1252, leaves 0x9D, the last byte of U+201D, undefined."""
 
     def test_an_event_holding_a_character_the_console_code_page_cannot_decode_is_judged(self) -> None:
         for command, cwd, expected in (

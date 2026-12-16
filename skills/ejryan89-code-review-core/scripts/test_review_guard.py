@@ -1305,7 +1305,7 @@ class DiffReadCountTests(GuardFixture):
         self.diff.write_text(quoted, encoding="utf-8")
 
     def test_the_hook_reads_its_event_as_utf8_whatever_the_console_code_page(self) -> None:
-        # A diff holding U+201D, whose event the Windows console's code page cannot decode (#4086): the Read is counted
+        # A diff holding U+201D, whose event the Windows console's code page cannot decode: the Read is counted
         # as for any other diff.
         self.write_quoted_diff()
         self.claim()
@@ -3424,7 +3424,7 @@ class HookTests(GuardFixture):
         )
 
     def test_the_hook_judges_an_event_the_console_code_page_cannot_decode(self) -> None:
-        # An event holding U+201D, which the Windows console's code page cannot decode (#4086), is judged as any other:
+        # An event holding U+201D, which the Windows console's code page cannot decode, is judged as any other:
         # the reviewer writes its own result file, and a read outside its run is denied for where it leads.
         self.claim()
         agent_type = guard.reviewer_agent_type(guard.PLUGIN)
@@ -3942,7 +3942,7 @@ class AttemptMarkTests(GuardFixture):
                 self.assertEqual([self.STOPS], self.entries(), "nothing is marked")
 
     def test_the_stop_hook_reads_its_event_as_utf8_whatever_the_console_code_page(self) -> None:
-        # A reviewer's last message holding U+201D, which the Windows console's code page cannot decode (#4086), still
+        # A reviewer's last message holding U+201D, which the Windows console's code page cannot decode, still
         # marks the end of its attempt.
         self.tracked_claim()
         event = {
