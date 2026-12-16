@@ -1032,6 +1032,7 @@ TREE_READ_ALLOWED = {
         "read it reports",
         (
             "command_scripts",
+            "errexit_starts",
             "in_skill",
             "linked_files",
             "markdown_links",
@@ -1065,7 +1066,7 @@ TREE_READ_ALLOWED = {
     "script_is_present": (
         "whether a script a command names is there, as the runtime running the command finds it, its links followed; "
         "one leading out of the skill folder is a script outside it, which the status lines read by design",
-        ("command_scripts", "runs_repository_code"),
+        ("command_scripts", "errexit_starts", "runs_repository_code"),
     ),
     "listed_entries": (
         "lists a folder outside the examined one: the source tree's runtime prompt samples, its trigger scenarios, or "
