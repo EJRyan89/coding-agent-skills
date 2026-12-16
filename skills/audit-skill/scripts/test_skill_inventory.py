@@ -2522,7 +2522,10 @@ class StatusLineTests(TemporaryTestCase):
     def test_a_script_a_command_starts_with_errexit_is_unread_at_its_first_line(self) -> None:
         # Bash given -e exits with the status of the first command that fails, so the script's codes are not only its
         # own exits.
-        for shell in ("bash -e", "bash -eu", "sh -e", "bash -o errexit", "bash -e -o functrace", "bash --rcfile f -e"):
+        starts = ("bash -e", "bash -eu", "sh -e", "bash -o errexit", "bash -e -o functrace", "bash --rcfile f -e")
+        # A + option before -e, and -o grouped after another letter, taking the next word as its name.
+        starts += ("bash +x -e", "bash -xo errexit")
+        for shell in starts:
             with self.subTest(shell):
                 folder = self.skill(
                     "Run it:\n\n```bash\n" + shell + " ${CLAUDE_SKILL_DIR}/scripts/check.sh\n```\n\n"
@@ -2541,7 +2544,17 @@ class StatusLineTests(TemporaryTestCase):
         # Pins: a shell given no errexit, one given -c, which runs its string in a child that is not given -e, one that
         # turns errexit off, and one whose first word that is no option is another script, which the shell runs in
         # place of this one, the skill's script its argument.
-        for shell in ("bash -x", "bash -ec", "bash +e", "bash -e other.sh"):
+        # A long option is the shell's own, though its letters hold an e; a word after -o's name is no option; +c is
+        # no option bash takes.
+        for shell in (
+            "bash -x",
+            "bash -ec",
+            "bash +e",
+            "bash -e other.sh",
+            "bash --verbose",
+            "bash -o errexit x.sh",
+            "bash -e +c",
+        ):
             with self.subTest(shell):
                 folder = self.skill(
                     "Run it:\n\n```bash\n" + shell + " ${CLAUDE_SKILL_DIR}/scripts/check.sh\n```\n\n"
@@ -2550,6 +2563,20 @@ class StatusLineTests(TemporaryTestCase):
                     "check.sh",
                 )
                 self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 10 1"], self.status(folder))
+        # A repository skill names the script from the repository root.
+        folder = self.skill(
+            "Run it:\n\n```bash\nbash -e skills/alpha/scripts/check.sh\n```\n\n"
+            "It exits 1 when the branch has no upstream.\n",
+            "git fetch --quiet\nexit 0\n",
+            "check.sh",
+        )
+        self.assertEqual(
+            [
+                f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 10 1",
+                f"UNREAD_EXIT {(folder / 'scripts' / 'check.sh').as_posix()} 1 <started with errexit: SKILL.md line 7>",
+            ],
+            self.status(folder),
+        )
 
     def test_a_script_not_read_names_no_unread_exit_when_every_stated_code_settles(self) -> None:
         folder = self.skill(
@@ -6916,6 +6943,31 @@ def test_a_shell_exit_whose_code_is_no_digits_is_unread_never_no_exit(script: st
             "echo ok\n{ a; } ||\n  b\n", [(2, "<the script's end: an && or || list>")], id="a list after a group"
         ),
         pytest.param("echo ok\n( a ) |\n  b\n", [(2, "<the script's end: a pipeline>")], id="a subshell piped"),
+        # A function's definition is a command with a line of its own, where the end starts.
+        pytest.param(
+            "echo ok\nf() { :; } &&\n  b\n",
+            [(2, "<the script's end: an && or || list>")],
+            id="a list after a function's definition",
+        ),
+        pytest.param(
+            "echo ok\nf() { :; } |\n  b\n", [(2, "<the script's end: a pipeline>")], id="a function's definition piped"
+        ),
+        # Read at the condition, which comes before the body.
+        pytest.param(
+            "echo ok\nif a\nthen b; fi &&\n  c\n",
+            [(2, "<the script's end: an && or || list>")],
+            id="a list after an if whose body is on a later line",
+        ),
+        pytest.param(
+            "echo ok\nwhile a\ndo b; done\n",
+            [(2, "<the script's end: a while loop>")],
+            id="a loop whose body is on a later line",
+        ),
+        pytest.param("if a; then echo a; else run; fi\n", [(1, "run")], id="an else that ends on a command"),
+        pytest.param('echo ok\n"$tool" run\n', [(2, '"$tool" run')], id="a program the text does not settle"),
+        # The shebang's options run up to the first word that is none; a shell named without a folder is a shell.
+        pytest.param("#!/bin/bash -e extra\necho ok\n", [(1, "#!/bin/bash -e extra")], id="a shebang's word after -e"),
+        pytest.param("#!sh -e\necho ok\n", [(1, "#!sh -e")], id="a shebang's shell with no folder"),
     ],
 )
 def test_a_bash_exit_whose_code_comes_from_elsewhere_is_unread(script: str, unread: list[tuple[int, str]]) -> None:
@@ -7001,6 +7053,50 @@ def test_errexit_starts_passes_over_a_script_a_link_leads_out_of_the_folder_even
     write(tmp_path / "outside" / "check.sh", "exit 0\n")
     script.symlink_to(tmp_path / "outside" / "check.sh")
     assert skill_inventory.errexit_starts(skill, None, markdown, [skill_inventory.opened_path(script)]) == []
+
+
+def test_errexit_starts_reads_each_command_past_one_it_passes_over(tmp_path: Path) -> None:
+    # A script no file holds, a shell given no option, and one given no errexit are each passed over, and the command
+    # after them is still read.
+    skill, script, _ = errexit_skill(tmp_path)
+    write(script, "exit 0\n")
+    text = (
+        "---\nname: alpha\n---\n```bash\n"
+        'bash -e "${CLAUDE_SKILL_DIR}/scripts/gone.sh"\n'
+        'bash "${CLAUDE_SKILL_DIR}/scripts/check.sh"\n'
+        'bash -x "${CLAUDE_SKILL_DIR}/scripts/check.sh"\n'
+        'bash -e "${CLAUDE_SKILL_DIR}/scripts/check.sh"\n```\n'
+    )
+    write(skill / "SKILL.md", text)
+    found = [skill_inventory.opened_path(script)]
+    started = skill_inventory.errexit_starts(skill, None, [(skill / "SKILL.md", text.splitlines())], found)
+    assert started == [(found[0], "<started with errexit: SKILL.md line 8>")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_command_scripts_reads_each_command_past_a_script_it_passes_over(tmp_path: Path) -> None:
+    skill, _, _ = errexit_skill(tmp_path)
+    write(tmp_path / "outside" / "out.sh", "exit 0\n")
+    (skill / "scripts" / "out.sh").symlink_to(tmp_path / "outside" / "out.sh")
+    text = (
+        "---\nname: alpha\n---\n```bash\n"
+        'bash "${CLAUDE_SKILL_DIR}/scripts/out.sh"\nbash "${CLAUDE_SKILL_DIR}/scripts/gone.sh"\n```\n'
+    )
+    write(skill / "SKILL.md", text)
+    found, missing = skill_inventory.command_scripts(skill, None, [(skill / "SKILL.md", text.splitlines())])
+    assert (found, missing) == (
+        [],
+        [f"SCRIPT_MISSING {(skill / 'SKILL.md').as_posix()} 6 ${{CLAUDE_SKILL_DIR}}/scripts/gone.sh"],
+    )
+
+
+def test_a_script_named_from_the_repository_root_keeps_its_name_as_written(tmp_path: Path) -> None:
+    # Only quotes are taken off the name, never a letter it starts with.
+    lines = ["---", "name: alpha", "---", "```bash", "python -B Xtools/check.py", "```"]
+    names = skill_inventory.command_script_names(
+        tmp_path / "alpha", tmp_path, [(tmp_path / "alpha" / "SKILL.md", lines)]
+    )
+    assert [(text, script) for *_, text, script in names] == [("Xtools/check.py", tmp_path / "Xtools" / "check.py")]
 
 
 def test_errexit_starts_labels_a_command_in_markdown_outside_the_folder_by_its_full_path(tmp_path: Path) -> None:

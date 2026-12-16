@@ -1783,6 +1783,7 @@ def turning_on(key: str) -> list[str]:
         forms = [f"shopt -s {name}", f"shopt -s nullglob {name}", f"shopt -qs {name}", f"shopt -s -- {name}"]
     else:
         forms = [f"set -o {name}", f"set -eo {name}", f"set -o pipefail -o {name}", f"set -o -e -o {name}"]
+        forms += [f"set -o {name} -x"]  # -o takes the word after it, not the last word
         forms += [f"shopt -so {name}", f"shopt -s -o {name}", f"shopt -o -s nullglob {name}"]
         forms += [f"set -{letter}" for letter, option in bash_syntax.SET_LETTERS.items() if option == name]
         forms += [f"set -e{letter}u x" for letter, option in bash_syntax.SET_LETTERS.items() if option == name]
@@ -1850,6 +1851,8 @@ def test_turning_an_option_off_or_printing_it_is_read_and_turning_on_a_read_one_
         "set -e x -k",
         "shopt -x extglob",
         "shopt -s -u extglob",
+        "shopt - -s compat31",
+        "shopt -sX compat31",
         "shopt extglob",
         "command -v set -k",
         "command -pV shopt -s extglob",

@@ -4613,12 +4613,12 @@ def simple_end(command: bash_syntax.Simple) -> list[tuple[int, str]]:
 
 
 def first_word_line(node: object) -> int:
-    """The line the first word or command of a part of a Bash script's tree starts on, read in the order the script
-    writes them; 1 when it holds none."""
+    """The line the first word, command, or function's definition of a part of a Bash script's tree starts on, read in
+    the order the script writes them; 1 when it holds none."""
     pending: list[object] = [node]
     while pending:
         each = pending.pop(0)
-        if isinstance(each, bash_syntax.Word | bash_syntax.Simple) and each.line:
+        if isinstance(each, bash_syntax.Word | bash_syntax.Simple | bash_syntax.FunctionDefinition) and each.line:
             return each.line
         if isinstance(each, bash_syntax.CommandList):
             pending[:0] = [and_or for and_or, _ in each.items]
