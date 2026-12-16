@@ -17,7 +17,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stdout, suppress
 from pathlib import Path
 from typing import Any, ClassVar, override
 from unittest import mock
@@ -32,6 +32,7 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 import powershell_commands
 import skill_inventory
 import snapshot_manifest
+import tree_reader
 from path_containment import within
 from skill_inventory import Withheld, confined
 
@@ -285,12 +286,25 @@ class ProcessTests(SnapshotTestCase):
         return {"a PowerShell script": alpha.parent, "a Bash script that starts pwsh": beta.parent}
 
     def test_no_process_starts_and_the_powershell_script_is_withheld(self) -> None:
+        stated = {
+            "a PowerShell script": "skills/alpha/scripts/update.ps1 is PowerShell, not parsed in a review",
+            "a Bash script that starts pwsh": "skills/beta/scripts/push.ps1 is PowerShell, not parsed in a review",
+        }
         for case, folder in self.powershell_skills().items():
             with self.subTest(case=case), confined(self.root, {}), process_spy(), read_spy(self.root) as fired:
                 with self.assertRaises(Withheld) as raised:
                     skill_inventory.own_needs(folder)
-                self.assertEqual(skill_inventory.POWERSHELL_UNPARSED, raised.exception.reason)
+                self.assertEqual(stated[case], raised.exception.stated)
                 self.assertEqual([], fired)
+
+    def test_a_bash_script_that_runs_a_powershell_command_is_named_as_starting_it(self) -> None:
+        gamma = self.skill("Run it.\n", self.FULL, "gamma")
+        write(gamma.parent / "scripts" / "update.sh", "#!/usr/bin/env bash\npwsh -Command 'git push'\n")
+        with confined(self.root, {}), process_spy(), self.assertRaises(Withheld) as raised:
+            skill_inventory.own_needs(gamma.parent)
+        self.assertEqual(
+            "skills/gamma/scripts/update.sh starts PowerShell, not parsed in a review", raised.exception.stated
+        )
 
     def test_outside_a_review_the_powershell_script_is_parsed(self) -> None:
         for case, folder in self.powershell_skills().items():
@@ -351,7 +365,7 @@ class UnreadTests(SnapshotTestCase):
         with confined(self.root, self.manifest(fetchable=(scenario,))), read_spy(self.root) as fired:
             with self.assertRaises(Withheld) as raised:
                 skill_inventory.trigger_scenario_lines(skill.parent, "model")
-            self.assertEqual(f"{scenario} not fetched", raised.exception.reason)
+            self.assertEqual(f"{scenario} not fetched", raised.exception.stated)
         self.assertEqual([], fired)
         with confined(self.root, self.manifest()):
             self.assertEqual(
@@ -370,12 +384,155 @@ class UnreadTests(SnapshotTestCase):
             with self.subTest(case=case), confined(self.root, unread):
                 with self.assertRaises(Withheld) as raised:
                     skill_inventory.listed_entries(self.root / "agents", "*.md")
-                self.assertEqual(reason, raised.exception.reason)
+                self.assertEqual(reason, raised.exception.stated)
         # An unread file in a folder the listing gives is that folder's to withhold.
         with confined(self.root, {"agents/kept/big.md": "binary"}):
             self.assertEqual(
                 [self.root / "agents" / "held.md"], skill_inventory.listed_entries(self.root / "agents", "*.md")
             )
+
+
+class InFolderTests(SnapshotTestCase):
+    """A file of the skill's own folder, or of a folder it depends on, that the snapshot leaves unread is never read as
+    absent: every read through the folder's reader judges it first, so the bucket or the command it was part of is
+    withheld, never measured without it."""
+
+    FULL: ClassVar[dict[str, object]] = {
+        "runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}
+    }
+
+    def pushing_skill(self) -> Path:
+        skill = self.skill("Run `bash ${CLAUDE_SKILL_DIR}/scripts/run.sh`.\n", self.FULL)
+        write(skill.parent / "scripts" / "run.sh", '#!/usr/bin/env bash\nbash "$(dirname "$0")/push.sh"\n')
+        return skill
+
+    def test_an_unread_script_of_the_skill_withholds_its_runtime_support(self) -> None:
+        skill = self.pushing_skill()
+        unread = self.manifest({"skills/alpha/scripts/push.sh": "file-size-limit"})
+        with confined(self.root, unread), read_spy(self.root) as fired:
+            lines = skill_inventory.tools(skill)
+        self.assertEqual([], fired)
+        self.assertIn("WITHHELD runtime-support skills/alpha/scripts/push.sh file-size-limit", lines)
+        self.assertEqual([], [line for line in lines if line.startswith("RUNTIME")])
+        # The same skill holding the script needs the network its push reaches, which codex's full support lacks.
+        write(skill.parent / "scripts" / "push.sh", "git push\n")
+        with confined(self.root, self.manifest()):
+            lines = skill_inventory.tools(skill)
+        self.assertIn("RUNTIME_NEEDS sandbox-network git push scripts/push.sh", lines)
+        self.assertIn("RUNTIME_OVERCLAIMED codex sandbox-network", lines)
+
+    def test_an_unread_file_of_the_skill_ends_the_inventory_rather_than_leaving_it_out(self) -> None:
+        skill = self.skill("Run it.\n")
+        write(skill.parent / "references" / "kept.md", "Kept.\n")
+        unread = self.manifest({"skills/alpha/references/big.md": "file-size-limit"})
+        with confined(self.root, unread), read_spy(self.root) as fired, self.assertRaises(Withheld) as raised:
+            skill_inventory.inventory(skill.parent)
+        self.assertEqual([], fired)
+        self.assertEqual("skills/alpha/references/big.md file-size-limit", raised.exception.stated)
+        with confined(self.root, self.manifest()):
+            self.assertIn("FILE doc 6 2 references/kept.md", skill_inventory.inventory(skill.parent))
+
+    def test_an_unread_file_of_a_dependency_withholds_its_settings(self) -> None:
+        skill = self.skill("Run it.\n", {"skill_deps": ["beta"]})
+        self.skill("Run it.\n", {}, "beta")
+        unread = self.manifest({"skills/beta/references/profile.md": "file-size-limit"})
+        folders = [skill.parent, self.root / "skills" / "beta"]
+        with confined(self.root, unread), self.assertRaises(Withheld) as raised:
+            skill_inventory.data_settings(folders)
+        self.assertEqual("skills/beta/references/profile.md file-size-limit", raised.exception.stated)
+
+    def test_the_folders_reader_judges_every_read_it_offers(self) -> None:
+        """Each public method of the shared TreeReader is judged by SnapshotReader's override of it, or reaches the
+        file system only through one that is, so a method added to TreeReader fails here until it is judged."""
+        public = {name for name in dir(tree_reader.TreeReader) if not name.startswith("_")}
+        overridden = {name for name in vars(skill_inventory.SnapshotReader) if not name.startswith("_")}
+        self.assertEqual(public, overridden | skill_inventory.SNAPSHOT_READER_REACHES_JUDGED)
+        self.assertEqual(set(), overridden & skill_inventory.SNAPSHOT_READER_REACHES_JUDGED)
+        source = Path(skill_inventory.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("TreeReader(", source.replace("class SnapshotReader(TreeReader):", ""))
+
+    def test_each_read_of_the_folders_reader_withholds_an_unread_file(self) -> None:
+        skill = self.skill("Run it.\n")
+        folder = skill.parent / "scripts"
+        write(folder / "kept.py", "pass\n")
+        unread = folder / "big.py"
+        reader = skill_inventory.SnapshotReader(skill.parent)
+        reads: dict[str, Callable[[], object]] = {
+            "refusal": lambda: reader.refusal(unread),
+            "leads_out": lambda: reader.leads_out(unread),
+            "occupied": lambda: reader.occupied(unread),
+            "is_link": lambda: reader.is_link(unread),
+            "opens_as": lambda: reader.opens_as(unread, "BIG.py"),
+            "listing": lambda: reader.listing(folder),
+            "search": lambda: reader.search(folder, lambda _name: True),
+            "judged": lambda: reader.judged(unread),
+            "missing_reason": lambda: reader.missing_reason(unread),
+            "present": lambda: reader.present(unread),
+            "contents": lambda: reader.contents(unread),
+            "climb": lambda: list(reader.climb(unread)),
+        }
+        for read, call in reads.items():
+            with self.subTest(read=read):
+                # Without the entry the read is made, finding nothing there.
+                with confined(self.root, {}), suppress(OSError):
+                    call()
+                with confined(self.root, {"skills/alpha/scripts/big.py": "binary"}), self.assertRaises(Withheld):
+                    call()
+        # A walk is withheld only by an unread file its caller reads, never by one in a folder it skips.
+        with confined(self.root, {"skills/alpha/scripts/big.png": "binary", "skills/alpha/.git/x.md": "binary"}):
+            reader.search(skill.parent, lambda _name: True, needed=lambda name: name.endswith(".md"))
+
+
+class ListingTests(SnapshotTestCase):
+    """Each listing an outside read makes withholds what the snapshot leaves unread below it, where a listing that
+    passed it over would answer as though it were not there."""
+
+    def cases(self) -> dict[str, tuple[str, Callable[[], object]]]:
+        """Each listing check, with the unread path only it meets and the call that makes it."""
+        inventory = skill_inventory
+        skills = self.root / "skills"
+        alpha = skills / "alpha"
+        plugin = self.root / "plug"
+        return {
+            "available_lines": ("skills/beta/SKILL.md", lambda: inventory.available_lines("x", [("source", skills)])),
+            "plugin_roots": (
+                "plugins/b/.claude-plugin/plugin.json",
+                lambda: inventory.plugin_roots(self.root / "plugins"),
+            ),
+            "skill_folders": ("skills/beta/SKILL.md", lambda: inventory.skill_folders(skills)),
+            "plugin_lines skills": (
+                "plug/skills/beta/SKILL.md",
+                lambda: inventory.plugin_lines(plugin / "skills" / "alpha"),
+            ),
+            "plugin_lines source": ("source.json", lambda: inventory.plugin_lines(alpha)),
+            "plugin_lines metadata": ("deploy-meta/beta.json", lambda: inventory.plugin_lines(alpha)),
+            "outside_scripts": ("shared/b.py", lambda: inventory.outside_scripts(self.root / "shared")),
+            "dependency_folders": ("skills/beta/scripts/x.py", lambda: inventory.dependency_folders(alpha, [])),
+            "defined_agents": ("agents/x.md", lambda: inventory.defined_agents(alpha)),
+            "sample_lines": (
+                "docs/runtime-prompts/alpha/role.txt",
+                lambda: inventory.sample_lines([(alpha / "SKILL.md", 1)]),
+            ),
+        }
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.skill("Run it.\n", {"skill_deps": ["beta"]})
+        write(self.root / "plugins" / "a" / "x.md", "A.\n")
+        write(self.root / "plug" / ".claude-plugin" / "plugin.json", json.dumps({"name": "plug"}))
+        write(self.root / "plug" / "skills" / "alpha" / "SKILL.md", "---\ndescription: Run.\n---\nRun it.\n")
+        write(self.root / ".claude-plugin" / "marketplace.json", json.dumps({"name": "m", "plugins": []}))
+        write(self.root / "shared" / "a.py", "pass\n")
+
+    def test_each_listing_withholds_the_unread_path_only_it_meets(self) -> None:
+        for case, (unread, call) in self.cases().items():
+            with self.subTest(case=case):
+                with confined(self.root, {}):
+                    call()
+                with confined(self.root, {unread: "file-size-limit"}), self.assertRaises(Withheld) as raised:
+                    call()
+                self.assertEqual(f"{unread} file-size-limit", raised.exception.stated)
 
 
 class WithheldTests(SnapshotTestCase):
@@ -391,13 +548,31 @@ class WithheldTests(SnapshotTestCase):
         with self.assertRaises(ValueError):
             skill_inventory.withheld_line("agents", "a")
 
+    def test_a_refusal_names_the_path_it_refuses(self) -> None:
+        with confined(self.root, {"docs/a.md": "binary"}):
+            with self.assertRaises(Withheld) as raised:
+                skill_inventory.confine(self.root / "docs" / "a.md")
+            self.assertEqual(
+                ("binary", "docs/a.md", "docs/a.md binary"),
+                (raised.exception.reason, raised.exception.path, raised.exception.stated),
+            )
+            with self.assertRaises(Withheld) as raised:
+                skill_inventory.confine(self.outside / "x.md")
+            self.assertEqual(
+                f"{(self.outside / 'x.md').as_posix()} {skill_inventory.OUTSIDE_SNAPSHOT}", raised.exception.stated
+            )
+
     def test_a_recorded_reason_holding_a_line_break_stays_on_one_line(self) -> None:
         skill = self.skill(
             "Read [the guide](../../docs/guide.md) and run `python ${CLAUDE_SKILL_DIR}/scripts/big.py`.\n"
         )
-        unread = self.manifest({"docs/guide.md": "file-size\nlimit", "skills/alpha/scripts/big.py": "too\rbig"})
+        guide = {"docs/guide.md": "file-size\nlimit"}
+        unread = self.manifest({**guide, "skills/alpha/scripts/big.py": "too\rbig"})
+        # The inventory of a skill whose own file is unread is withheld whole, so the guide alone is unread for it.
+        with confined(self.root, guide):
+            lines = skill_inventory.inventory(skill.parent)
         with confined(self.root, unread):
-            lines = [*skill_inventory.inventory(skill.parent), *skill_inventory.status_lines(skill.parent)]
+            lines += skill_inventory.status_lines(skill.parent)
         self.assertEqual(
             [
                 "OUTSIDE_UNREAD SKILL.md:4 ../../docs/guide.md file-size limit",
@@ -412,7 +587,9 @@ class WithheldTests(SnapshotTestCase):
         write(skill.parent / "scripts" / "update.ps1", "git push\n")
         with confined(self.root, self.manifest()), process_spy():
             lines = skill_inventory.tools(skill)
-        self.assertIn("WITHHELD runtime-support PowerShell is not parsed in a review", lines)
+        self.assertIn(
+            "WITHHELD runtime-support skills/alpha/scripts/update.ps1 is PowerShell, not parsed in a review", lines
+        )
         self.assertEqual([], [line for line in lines if line.startswith("RUNTIME")])
         self.assertIn("ALLOWED Read", lines)
 
@@ -502,7 +679,10 @@ class CommandLineTests(SnapshotTestCase):
         # The same skill under a review's confinement withholds its runtime support lines and reads no guide.
         unread = self.manifest({"docs/guide.md": "file-size-limit"})
         with confined(self.root, unread), process_spy():
-            self.assertIn("WITHHELD runtime-support PowerShell is not parsed in a review", skill_inventory.tools(skill))
+            self.assertIn(
+                "WITHHELD runtime-support skills/alpha/scripts/update.ps1 is PowerShell, not parsed in a review",
+                skill_inventory.tools(skill),
+            )
             self.assertIn(
                 "OUTSIDE_UNREAD SKILL.md:6 ../../docs/guide.md file-size-limit", skill_inventory.inventory(skill.parent)
             )

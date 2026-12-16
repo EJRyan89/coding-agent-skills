@@ -104,9 +104,12 @@ TREE_READ_ALLOWED sanctions to the pull request's source snapshot, and the comma
 such read is judged by its text first (`confine`), and a path outside the snapshot, a Windows drive, rooted, device, or
 network-share form on any platform, a path a symbolic link or junction lies on, and a path the snapshot's manifest lists
 but holds no file at are each refused as Withheld, never read as missing; the repository root is the snapshot's; and
-pwsh never starts, so a PowerShell script's commands are withheld. A Markdown file outside the folder so refused is
-OUTSIDE_UNREAD <file>:<line> <reference> <reason>, a script a command runs so refused is SCRIPT_UNREAD <file> <line>
-<script> <reason>, which withholds the comparison of the skill's status lines, and any other refusal ends the
+pwsh never starts, so a PowerShell script's commands are withheld. The skill's own folder, and each it depends on, is
+read through a SnapshotReader, which judges each read the same way, and withholds a listing or a walk that would miss
+a file the snapshot leaves unread. A Markdown file outside the folder so refused is OUTSIDE_UNREAD <file>:<line>
+<reference> <reason>, and a script a command runs so refused is SCRIPT_UNREAD <file> <line> <script> <reason>. A
+refusal in the runtime support lines, the comparison of the status lines, or the trigger scenario lines withholds that
+bucket whole as WITHHELD <bucket> <path> <reason>, naming the path it refuses, and any other refusal ends the
 measurement it is part of. Stated limit: a link is refused only where a path is resolved, so a link a stat or an open
 follows elsewhere is followed; the snapshot a review writes holds none.
 
@@ -354,6 +357,7 @@ from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, program_name
 from file_presence import NotADirectory, NotAFile, is_directory, is_present, is_there, listed
 from flat_text import flat_text, prints_as_is, single_line
+from folder_walk import SKIPPED_FOLDERS, Walk
 from git_client import GitClient, GitError
 from link_destinations import link_destinations
 from link_probe import is_link_or_junction
@@ -1185,24 +1189,32 @@ class InputError(ValueError):
 OUTSIDE_SNAPSHOT = "outside the source snapshot"
 # Why it refuses a path whose way down from the snapshot a symbolic link or junction lies on.
 LINKED_IN_SNAPSHOT = "a symbolic link or junction lies on its path, which a review never follows"
-# Why it refuses to parse a PowerShell script: pwsh is a process, which a review never starts.
-POWERSHELL_UNPARSED = "PowerShell is not parsed in a review"
-# The buckets of a skill's lines a review's confinement withholds whole, each printed as WITHHELD <bucket> <reason> in
-# place of the lines it holds, which a review's input reports as unaudited: the runtime support lines, the comparison
-# of the status lines, and the trigger scenario lines, whose listing a refusal leaves incomplete. Each is caught where
-# its lines are made; any other refusal ends the command.
+# Why it refuses to parse a PowerShell script, or a Bash script's PowerShell command: pwsh is a process, which a review
+# never starts. A refusal names the script after it, which is PowerShell or starts it.
+POWERSHELL_UNPARSED = "PowerShell, not parsed in a review"
+# The buckets of a skill's lines a review's confinement withholds whole, each printed as WITHHELD <bucket> <path>
+# <reason> in place of the lines it holds, which a review's input reports as unaudited: the runtime support lines, the
+# comparison of the status lines, and the trigger scenario lines, whose listing a refusal leaves incomplete. Each is
+# caught where its lines are made; any other refusal ends the command.
 WITHHELD_BUCKETS = frozenset({"runtime-support", "status-lines", "listing"})
 
 
 class Withheld(Exception):
-    """A read, a listing, or a process the review confinement refuses, holding only why: a path outside the source
-    snapshot, one the snapshot lists but leaves unread, or pwsh. It is no OSError and no InputError, so no handler of
-    either takes it for a file that is not there or cannot be read; a caller that can say what is unread catches it,
-    and any other lets it end the measurement it was part of, which is then unaudited, never wrong."""
+    """A read, a listing, or a process the review confinement refuses: `reason`, why, as a path outside the source
+    snapshot, one the snapshot lists but leaves unread, or pwsh, and `path`, the path it refuses as the snapshot names
+    it, or empty when it names none. It is no OSError and no InputError, so no handler of either takes it for a file
+    that is not there or cannot be read; a caller that can say what is unread catches it, and any other lets it end the
+    measurement it was part of, which is then unaudited, never wrong."""
 
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
+    def __init__(self, reason: str, path: str = "") -> None:
+        super().__init__(f"{path} {reason}" if path else reason)
         self.reason = reason
+        self.path = path
+
+    @property
+    def stated(self) -> str:
+        """The refusal as a WITHHELD line states it: the path it refuses, when it names one, then why."""
+        return f"{self.path} {self.reason}" if self.path else self.reason
 
 
 @dataclass(frozen=True)
@@ -1224,13 +1236,13 @@ class Confinement:
             if inside is not None:
                 break
         else:
-            raise Withheld(OUTSIDE_SNAPSHOT)
+            raise Withheld(OUTSIDE_SNAPSHOT, path.as_posix())
         text = inside.as_posix()
         if text == ".":
             return ""
         refused = written_refusal(text)
         if refused is not None:
-            raise Withheld(refused)
+            raise Withheld(refused, text)
         return text
 
     def judge(self, path: Path) -> str:
@@ -1238,7 +1250,7 @@ class Confinement:
         relative = self.relative(path)
         unread = self.unread.get(relative.casefold())
         if unread is not None:
-            raise Withheld(unread[1])
+            raise Withheld(unread[1], unread[0])
         return relative
 
     def judge_listing(self, folder: Path, names: Iterable[str]) -> None:
@@ -1253,7 +1265,7 @@ class Confinement:
                 continue
             first, _, below = key[len(prefix) :].partition("/")
             if not below or first not in given:
-                raise Withheld(f"{path} {reason}")
+                raise Withheld(reason, path)
 
     def judge_place(self, path: Path) -> str | None:
         """Where `path` lies strictly below the root, by its text alone, or None for the root and a path outside it."""
@@ -1266,8 +1278,23 @@ class Confinement:
     def judge_resolved(self, path: Path, resolved: Path) -> None:
         """Withheld when `resolved`, `path` with its links followed, lies elsewhere in the snapshot than `path` as
         written, so a link lies on its way."""
-        if self.relative(resolved).casefold() != self.relative(path).casefold():
-            raise Withheld(LINKED_IN_SNAPSHOT)
+        relative = self.relative(path)
+        if self.relative(resolved).casefold() != relative.casefold():
+            raise Withheld(LINKED_IN_SNAPSHOT, relative)
+
+    def judge_search(self, top: Path, wanted: Callable[[str], bool], skipped: frozenset[str]) -> None:
+        """Withheld when a walk of the files below `top` would miss what the snapshot leaves unread there: a file the
+        walk wants whose way down passes no folder it skips. A folder the walk's caller prunes is not known here, so an
+        unread file below one withholds the walk too, which is never wrong."""
+        relative = self.judge(top)
+        prefix = f"{relative}/".casefold() if relative else ""
+        skips = {name.casefold() for name in skipped}
+        for key, (path, reason) in sorted(self.unread.items()):
+            if not key.startswith(prefix):
+                continue
+            *folders, name = path[len(prefix) :].split("/")
+            if wanted(name) and not any(folder.casefold() in skips for folder in folders):
+                raise Withheld(reason, path)
 
 
 CONFINEMENT: ContextVar[Confinement | None] = ContextVar("confinement", default=None)
@@ -1279,11 +1306,11 @@ def scenario_and_runtime_lines(folder: Path, granted: list[str], invocation: str
     try:
         output = trigger_scenario_lines(folder, invocation)
     except Withheld as refused:
-        output = [withheld_line("listing", refused.reason)]
+        output = [withheld_line("listing", refused.stated)]
     try:
         output += runtime_lines(folder, granted, invocation != "model")
     except Withheld as refused:
-        output.append(withheld_line("runtime-support", refused.reason))
+        output.append(withheld_line("runtime-support", refused.stated))
     return output
 
 
@@ -1326,6 +1353,90 @@ def confine_listing(folder: Path, names: Iterable[str] = ()) -> None:
     confinement = CONFINEMENT.get()
     if confinement is not None:
         confinement.judge_listing(folder, names)
+
+
+def snapshot_name(path: Path) -> str:
+    """`path` as a review names it, below the snapshot's root, or as written outside a review."""
+    confinement = CONFINEMENT.get()
+    return posix(path) if confinement is None else confinement.relative(path)
+
+
+# The public methods of TreeReader that SnapshotReader leaves as they are, each judging the path it reaches through
+# `refusal`, which SnapshotReader judges, and `key`, which reads no file, only the names of the folders on its way.
+SNAPSHOT_READER_REACHES_JUDGED = frozenset(
+    {
+        "climb",
+        "contents",
+        "folder",
+        "judged",
+        "key",
+        "missing_reason",
+        "present",
+        "read_only",
+        "require",
+        "status",
+        "text",
+        "there",
+    }
+)
+
+
+class SnapshotReader(TreeReader):
+    """ejryan89-skill-core's TreeReader, bound to a folder of the skill or of one it depends on, whose every read
+    under a review's confinement is judged first, so a file the snapshot leaves unread is never taken for one that is
+    not there, and a listing or a walk that would miss one is withheld; outside a review, TreeReader as it is. Every
+    reader this module makes is one."""
+
+    @override
+    def refusal(self, path: Path) -> str | None:
+        confine(path)
+        return super().refusal(path)
+
+    @override
+    def leads_out(self, path: Path) -> bool:
+        confine(path)
+        return super().leads_out(path)
+
+    @override
+    def occupied(self, path: Path) -> bool:
+        confine(path)
+        return super().occupied(path)
+
+    @override
+    def is_link(self, path: Path) -> bool:
+        confine(path)
+        return super().is_link(path)
+
+    @override
+    def opens_as(self, path: Path, name: str) -> bool:
+        confine(path)
+        return super().opens_as(path, name)
+
+    @override
+    def listing(self, folder: Path) -> list[Path]:
+        entries = super().listing(folder)
+        confine_listing(folder, [entry.name for entry in entries])
+        return entries
+
+    @override
+    def search(
+        self,
+        top: Path,
+        wanted: Callable[[str], bool],
+        *,
+        skipped: frozenset[str] = SKIPPED_FOLDERS,
+        prune: Callable[[Path], bool] | None = None,
+        limit: int | None = None,
+        follow: Callable[[Path], bool] | None = None,
+        needed: Callable[[str], bool] | None = None,
+    ) -> Walk:
+        """TreeReader's walk, judged by `needed`, the names of the files its caller reads of those it gives, or by
+        `wanted` when it reads them all."""
+        walk = super().search(top, wanted, skipped=skipped, prune=prune, limit=limit, follow=follow)
+        confinement = CONFINEMENT.get()
+        if confinement is not None:
+            confinement.judge_search(top, needed or wanted, skipped)
+        return walk
 
 
 def posix(path: Path) -> str:
@@ -1410,7 +1521,7 @@ def required_text(path: Path, read: Callable[[Path], bytes]) -> str:
 def require_text(path: Path, reader: TreeReader | None = None) -> str:
     """`required_text` of a file of the folder `reader` is bound to, read through it, or, with no reader, through one
     bound to the folder holding the file."""
-    return required_text(path, (reader or TreeReader(path.parent)).contents)
+    return required_text(path, (reader or SnapshotReader(path.parent)).contents)
 
 
 def refused_text(error: TreeRefused) -> str:
@@ -1820,10 +1931,14 @@ def opened_path(path: Path) -> Path:
         except (FileNotFoundError, NotADirectoryError):
             break  # nothing below is there, so resolving follows no link
         except OSError as exc:
-            raise Withheld(f"its link state cannot be read: {exc.strerror or exc}") from exc
+            raise Withheld(
+                f"its link state cannot be read: {exc.strerror or exc}", confinement.relative(prefix)
+            ) from exc
         if linked:
-            raise Withheld(LINKED_IN_SNAPSHOT)
+            raise Withheld(LINKED_IN_SNAPSHOT, confinement.relative(prefix))
     resolved = resolved_path(path)
+    # Redundant while the probe above holds: a path the resolve leads elsewhere passes a link on its way down, which the
+    # probe refuses first. It stays for a link made between the probe and the resolve, which no test makes.
     confinement.judge_resolved(path, resolved)
     return resolved
 
@@ -1853,7 +1968,7 @@ def listed_in_folders(folder: Path, name: str) -> list[Path]:
 def main_files(directory: Path) -> list[Path]:
     """A skill folder's SKILL.md, the entry its listing gives under that name, through a reader bound to the folder, so
     a SKILL.md that is a link leading out of it is none."""
-    reader = TreeReader(directory)
+    reader = SnapshotReader(directory)
     if not reader.folder(directory):
         return []
     return sorted(path for path in reader.listing(directory) if is_main_name(path) and is_listed_file(reader, path))
@@ -2082,7 +2197,7 @@ def normalized_blocks(text: str) -> list[tuple[int, tuple[str, ...]]]:
     return result
 
 
-def folder_files(directory: Path) -> list[Path]:
+def folder_files(directory: Path, needed: Callable[[str], bool] | None = None) -> list[Path]:
     """Every file of a skill folder that inventory sizes, in the order it lists them, as `folder_walk` walks the folder:
     its one skip set, compared case-insensitively, and no nested checkout or link to a folder entered. A skipped folder
     is never listed, so a folder it cannot list inside one is never met; one elsewhere, or an entry the walk cannot
@@ -2090,9 +2205,10 @@ def folder_files(directory: Path) -> list[Path]:
     the skill's own Markdown links in the folder, which the runtime loads wherever it lies, is listed too, even where
     the walk passes over its folder, so a linked file is never left out of the measure either. The folder is read
     through a reader bound to it, so a file it holds through a link that leads out of it is passed over, as a link to a
-    folder is, and never followed."""
-    reader = TreeReader(directory)
-    walk = reader.search(directory, lambda _name: True)
+    folder is, and never followed. Under a review's confinement, a file the snapshot leaves unread withholds the walk
+    when `needed`, the names of the files the caller reads, takes its name, or always without it."""
+    reader = SnapshotReader(directory)
+    walk = reader.search(directory, lambda _name: True, needed=needed)
     for entry in walk.not_entered:
         if entry.error is not None:
             raise entry.error
@@ -2249,7 +2365,7 @@ def linked_files(directory: Path, files: list[Path]) -> list[Path]:
     """Each Markdown file in the skill folder that the main or a doc file among `files`, or one found so, links, and
     `files` does not hold, as the walk passed over a folder it skips or a nested checkout: by its path in the folder,
     read through a reader bound to the folder."""
-    reader = TreeReader(directory)
+    reader = SnapshotReader(directory)
     root = opened_path(directory)
     known = {identity(path) for path in files}
     pending = list(files)
@@ -2275,7 +2391,7 @@ def linked_files(directory: Path, files: list[Path]) -> list[Path]:
 
 def inventory(directory: Path) -> list[str]:
     require_kind(directory, "skill directory", str(directory), folder=True)
-    reader = TreeReader(directory)
+    reader = SnapshotReader(directory)
     files = folder_files(directory)
     lines: list[str] = []
     totals = {name: [0, 0, 0] for name in CATEGORIES}
@@ -2688,7 +2804,7 @@ def affirmed(pattern: re.Pattern[str], line: str) -> bool:
 
 def tools(path: Path) -> list[str]:
     require_kind(path, "skill file", str(path), folder=False)
-    lines = text_lines(require_text(path, TreeReader(path.parent)))
+    lines = text_lines(require_text(path, SnapshotReader(path.parent)))
     try:
         found = frontmatter.split(lines)
         document = frontmatter.Frontmatter(found[0] if found else [])
@@ -2872,11 +2988,16 @@ def is_given_folder(path: Path) -> bool:
     return is_directory(path, other_is_absent=True)
 
 
+def is_markdown_name(name: str) -> bool:
+    """Whether a file of the name is Markdown, the main or a doc file of a skill folder, as `category` reads one."""
+    return Path(name).suffix.casefold() == ".md"
+
+
 def scanned_files(path: Path) -> list[Path]:
     """A file as given, or a skill folder's main file followed by every doc file inventory lists."""
     if not is_given_folder(path):
         return [path]
-    files = folder_files(path)
+    files = folder_files(path, is_markdown_name)
     main = [file for file in files if category(file.relative_to(path), path) == "main"]
     if not main:
         raise InputError(f"no SKILL.md in {posix(path)}")
@@ -2904,7 +3025,7 @@ def is_given_file(path: Path) -> bool:
 def scanned_texts(given: list[Path]) -> list[tuple[Path, str]]:
     """Each file scan reads, with its text: a folder's files, as `scanned_files` lists them, through a reader bound to
     the folder, and a file the user names, read as named."""
-    folders = {path: TreeReader(path) for path in given if is_given_folder(path)}
+    folders = {path: SnapshotReader(path) for path in given if is_given_folder(path)}
     named = [path for path in given if path not in folders]
     # Something other than a file is named so, never as not found, a link to nothing is not found, as file_presence
     # reads it, and a stat that fails raises.
@@ -2985,7 +3106,7 @@ def compared_status(folder: Path) -> list[str]:
     try:
         return status_lines(folder)
     except Withheld as refused:
-        return [withheld_line("status-lines", refused.reason)]
+        return [withheld_line("status-lines", refused.stated)]
 
 
 def shell_file_commands(path: Path, text: str, lines: list[str], start: int) -> tuple[set[int], dict[int, str]]:
@@ -5105,7 +5226,7 @@ def skill_scripts(skill: Path, folder: Path, packages: set[Path] | None = None) 
     the skill folder: a folder, or a script, that is a link leading out of it is passed over, as the walk passes one.
     Each other entry the reader does not read as a file is added to `packages`, when given, by its name in the folder
     resolved, as a package of its name may be."""
-    reader = TreeReader(skill)
+    reader = SnapshotReader(skill)
     if leads_out(reader, folder) or not reader.folder(folder):
         return []
     scripts = []
@@ -5141,7 +5262,7 @@ def passed_over(skill: Path, script: Path) -> bool:
     passes one, never read where the link leads. The folder is judged as the audit names it and as it opens."""
     named = lexical_absolute(script)
     for folder in dict.fromkeys((skill, opened_path(skill))):
-        reader = TreeReader(folder)
+        reader = SnapshotReader(folder)
         if within(named, reader.tree):
             return reader.refusal(script) is not None
     return False
@@ -5168,7 +5289,7 @@ def named_bytes(skill: Path, path: Path) -> bytes:
     (`opened_path`): through a reader bound to the skill folder when it lies there, and as the outside read it is by
     design otherwise, a script a command runs from the repository root or another skill, or ejryan89-skill-core's."""
     inside = in_skill(skill, path)
-    return outside_bytes(path) if inside is None else TreeReader(skill).contents(inside)
+    return outside_bytes(path) if inside is None else SnapshotReader(skill).contents(inside)
 
 
 def script_text(skill: Path, path: Path) -> str:
@@ -5546,7 +5667,7 @@ def delegates(line: str) -> bool:
 def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
     """A skill folder's SKILL.md and every doc file inventory lists, each with its lines, read through a reader bound
     to the folder; one that is not UTF-8 text fails, as the module docstring says tools and scan fail on one."""
-    reader = TreeReader(folder)
+    reader = SnapshotReader(folder)
     return [(path, text_lines(require_text(path, reader))) for path in scanned_files(folder)]
 
 
@@ -5914,6 +6035,12 @@ def dependency_folders(folder: Path, markdown: list[tuple[Path, list[str]]]) -> 
     return folders
 
 
+def sets_settings(name: str) -> bool:
+    """Whether a file of the name may set a subagent's model or effort, as `data_settings` reads one: Markdown, JSON
+    data, or Python that is not a regression suite."""
+    return Path(name).suffix.casefold() in (".md", ".json", ".py") and not is_suite_name(name)
+
+
 def data_settings(folders: list[Path]) -> SettingsRead:
     """The models and efforts the skill's and its dependencies' files set for a subagent: a reference's frontmatter, as
     a reviewer profile's, a JSON data file, or a script's literal, with each refusal of a repeated key. A doc file that
@@ -5921,8 +6048,8 @@ def data_settings(folders: list[Path]) -> SettingsRead:
     rather than loaded."""
     found = SettingsRead([], [])
     for folder in folders:
-        reader = TreeReader(folder)
-        for path in folder_files(folder):
+        reader = SnapshotReader(folder)
+        for path in folder_files(folder, sets_settings):
             relative = path.relative_to(folder)
             kind = category(relative, folder)
             if kind == "main" or is_suite_name(path.name):
@@ -6034,8 +6161,13 @@ def script_git_subcommands(script: Path, text: str | None = None) -> set[str]:
             return git_subcommands.bash_git_subcommands(text, powershell_script_commands)
         except BashSyntaxError as exc:
             raise InputError(f"cannot read {posix(script)}: not Bash the grammar reads ({exc})") from exc
+        except Withheld as refused:
+            raise Withheld(f"starts {refused.reason}", snapshot_name(script)) from refused
     if suffix == ".ps1":
-        commands = powershell_script_commands(text)
+        try:
+            commands = powershell_script_commands(text)
+        except Withheld as refused:
+            raise Withheld(f"is {refused.reason}", snapshot_name(script)) from refused
         try:
             return git_subcommands.powershell_git_subcommands(commands, powershell_script_commands)
         except BashSyntaxError as exc:
@@ -6082,7 +6214,7 @@ def own_needs(folder: Path) -> set[str]:
     except OSError as exc:
         raise InputError(f"cannot read {posix(path)}: {exc}") from exc
     # Read through the folder's reader, a path it refuses or a file it does not read named as required_text names one.
-    text = required_text(path, TreeReader(folder).contents)
+    text = required_text(path, SnapshotReader(folder).contents)
     try:
         found = frontmatter.split(text_lines(text))
         if found is None:
@@ -6122,7 +6254,7 @@ def invoked_evidence(folder: Path) -> list[tuple[str, str]]:
     def invokes(name: str) -> set[str]:
         if name not in main:
             return set()
-        text = require_text(main[name], TreeReader(skills / name))
+        text = require_text(main[name], SnapshotReader(skills / name))
         return runtime_support.invoked_skills(text, set(main))
 
     carried = runtime_support.carried_needs(folder.name, lambda name: own_needs(skills / name), invokes)
@@ -6212,7 +6344,7 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
         found = audit_findings.read_report(require_text(report_path))
     except audit_findings.ReportError as error:
         raise InputError(f"{posix(report_path)}: {error}") from error
-    reader = TreeReader(directory)
+    reader = SnapshotReader(directory)
     shown = [anchored_line(reader, directory, finding) for finding in found]
     git = git or GitClient()
     if git_toplevel(directory, git) is None:
