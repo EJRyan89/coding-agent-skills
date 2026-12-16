@@ -12,13 +12,14 @@ import ast
 import builtins
 import io
 import json
+import ntpath
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager, redirect_stdout, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout, suppress
 from pathlib import Path
 from types import FrameType
 from typing import Any, ClassVar, override
@@ -56,6 +57,9 @@ READS = (
     (os, "readlink"),
     (io, "open"),
     (builtins, "open"),
+    # Windows' own reads, which its os.path binds from nt rather than calling os.stat: realpath's, and the probes.
+    *((ntpath, name) for name in ("_getfinalpathname", "_nt_readlink", "_findfirstfile")),
+    *((ntpath, name) for name in ("exists", "lexists", "isdir", "isfile", "islink", "isjunction")),
 )
 # The process starts the spy watches; each one the platform has is patched.
 STARTS = (
@@ -66,8 +70,10 @@ STARTS = (
 
 
 def write(path: Path, text: str) -> Path:
+    """`text` written byte for byte, each line ending as written, so a size or a byte the tests pin is the same on
+    Windows, whose text mode would end each line with CRLF."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     return path
 
 
@@ -103,7 +109,8 @@ def read_spy(root: Path) -> Iterator[list[str]]:
 
     with ExitStack() as stack:
         for module, name in READS:
-            stack.enter_context(mock.patch.object(module, name, watched(getattr(module, name))))
+            if hasattr(module, name):
+                stack.enter_context(mock.patch.object(module, name, watched(getattr(module, name))))
         yield fired
 
 
@@ -224,21 +231,44 @@ class OutsideReadTests(SnapshotTestCase):
                 driver(self.outside / "sub" / ".." / "x")
             self.assertNotEqual([], fired)
 
+    def test_the_spy_sees_a_read_windows_resolves_a_path_through(self) -> None:
+        # Windows' realpath asks the file system through ntpath's own bindings of nt, never os.stat, so a spy that
+        # watched only os would see given_path read nothing outside the snapshot there.
+        def final(path: str) -> str:
+            raise FileNotFoundError(2, "absent", path)
+
+        def realpath(path: str | os.PathLike[str], **_options: object) -> str:
+            with suppress(OSError):
+                vars(ntpath)["_getfinalpathname"](os.fspath(path))
+            return os.path.abspath(os.fspath(path))  # noqa: PTH100 - text only, as Windows' realpath ends
+
+        with (
+            mock.patch.object(ntpath, "_getfinalpathname", final, create=True),
+            mock.patch.object(os.path, "realpath", realpath),
+            read_spy(self.root) as fired,
+            self.assertRaises(SpyFired),
+        ):
+            skill_inventory.given_path(self.outside / "sub" / ".." / "x")
+        self.assertNotEqual([], fired)
+
     def test_every_read_outside_the_snapshot_is_refused_before_it_is_made(self) -> None:
         forms = {name: form(self.root, self.outside) for name, form in FORMS.items()}
         forms[DRIVE_RELATIVE] = self.root / "C:x"
+        # Windows joins C:x to a root on drive C: as the name x inside it: a read in the snapshot, of a file that is
+        # not there, which may fail as any absent file does but reads nothing outside. On another drive, and on every
+        # other platform, the form leads out and is refused.
+        inside = {name for name, path in forms.items() if path == self.root / "x"}
         for key, driver in drivers().items():
             for name, path in forms.items():
                 with self.subTest(key=key, form=name), confined(self.root, {}), read_spy(self.root) as fired:
+                    refused = False
                     try:
-                        driver(path)
+                        with suppress(Exception) if name in inside else nullcontext():
+                            driver(path)
                     except Withheld:
                         refused = True
-                    else:
-                        refused = False
                     self.assertEqual([], fired)
-                    # Windows joins C:x to a root on drive C: as a name inside it, which is then no outside read.
-                    if name != DRIVE_RELATIVE or sys.platform != "win32":
+                    if name not in inside:
                         self.assertTrue(refused)
 
     def test_the_repository_root_is_the_snapshot_and_nothing_above_it_is_read(self) -> None:
