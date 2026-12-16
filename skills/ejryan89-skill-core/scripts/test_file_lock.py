@@ -278,6 +278,8 @@ class FileLockTests(unittest.TestCase):
     def test_what_replaces_the_file_after_take_s_stat_is_refused_by_its_kind_and_kept(self) -> None:
         # The stat before the open saw the regular file; what the open then met is judged by the open's failure or by
         # an fstat of what it opened, never locked: a FIFO opened at once, a socket the open refuses, and a device.
+        # The swap waits for that stat, the first that follows a link: the exclusive create's look before it does
+        # not, and a swap there would be refused by that stat instead, never reaching the open.
         replacements: dict[str, Callable[[Path], object]] = {
             "a FIFO": os.mkfifo,  # type: ignore[attr-defined, unused-ignore]  # POSIX only: the test skips Windows
             "a socket": make_socket,
@@ -295,7 +297,7 @@ class FileLockTests(unittest.TestCase):
                     path: Path, *, follow_symlinks: bool = True, replace: Callable[[Path], object] = replace
                 ) -> os.stat_result:
                     found = real_stat(path, follow_symlinks=follow_symlinks)
-                    if path == self.path and stat.S_ISREG(found.st_mode):
+                    if path == self.path and follow_symlinks and stat.S_ISREG(found.st_mode):
                         path.unlink()
                         replace(path)
                     return found
@@ -335,6 +337,25 @@ class FileLockTests(unittest.TestCase):
             ("take", lambda: file_lock.take(self.path)),
             ("held_elsewhere", lambda: file_lock.held_elsewhere(self.path)),
         ]
+
+    def test_a_lock_file_already_there_is_opened_for_its_lock_s_access_and_never_waits(self) -> None:
+        # take opens it readable and writable, held_elsewhere only readable, and neither waits on what it meets, as a
+        # FIFO with no writer would make it, where the platform has a flag for that.
+        access = os.O_RDONLY | os.O_WRONLY | os.O_RDWR
+        nonblocking = getattr(os, "O_NONBLOCK", 0)
+        for (name, call), mode in zip(self.lock_calls(), (os.O_RDWR, os.O_RDONLY), strict=True):
+            self.path.write_bytes(b"")  # take's release deletes it
+            with self.subTest(name), mock.patch.object(os, "open", wraps=os.open) as opens:
+                handle = call()
+            if name == "take":
+                assert isinstance(handle, int)
+                file_lock.release(handle, self.path)
+            flags = [
+                opened.args[1]
+                for opened in opens.call_args_list
+                if Path(opened.args[0]) == self.path and not opened.args[1] & os.O_EXCL
+            ]
+            self.assertEqual([(mode, nonblocking)], [(each & access, each & nonblocking) for each in flags])
 
     def test_an_open_that_refuses_a_regular_file_is_raised_as_it_came_not_as_its_kind(self) -> None:
         # The stat after a failed open finds a regular file, so the open's own reason stands: the file is no FIFO or
@@ -494,13 +515,18 @@ class FileLockTests(unittest.TestCase):
         # FileNotFoundError is raised, never the link's refusal.
         self.path.write_bytes(b"")
 
+        stats: list[Path] = []
+
         def looked(place: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            stats.append(place)
             raise FileNotFoundError(errno.ENOENT, "deleted by a release", str(place))
 
         with mock.patch.object(Path, "stat", looked), self.assertRaises(FileNotFoundError) as raised:
             file_lock.held_elsewhere(self.path)
         self.assertNotIsInstance(raised.exception, FileExistsError)
         self.assertEqual("deleted by a release", raised.exception.strerror)
+        # The attempts are pinned as a literal, never through OPEN_ATTEMPTS, so a change to the count is seen.
+        self.assertEqual([self.path] * 3, stats, "the stat before the open is made once for each attempt")
 
     def test_a_link_put_in_the_files_place_after_the_look_is_refused_and_what_the_create_made_removed(self) -> None:
         self.require_links()
