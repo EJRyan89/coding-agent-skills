@@ -2822,3 +2822,37 @@ def test_a_process_substitution_that_never_closes_in_arithmetic_s_quotes_is_text
     text = "echo $(( '<(x $(git push)' ))"
     parse(text)
     assert simple_commands_of(text) == [["echo", "$(( '<(x $(git push)' ))"], ["git", "push"]]
+
+
+@pytest.mark.parametrize(
+    ("builtin", "texts", "changes"),
+    [
+        pytest.param(
+            "set",
+            ["-euo", "pipefail"],
+            ([("set -e", True), ("set -u", True), ("set -o pipefail", True)], False),
+            id="a bundle",
+        ),
+        pytest.param("set", ["+e", "-x"], ([("set -e", False), ("set -x", True)], False), id="off, then on"),
+        pytest.param("set", ["-o", "-e"], ([("set -e", True)], False), id="-o before an option prints"),
+        pytest.param("set", ["--", "-e"], ([], False), id="-- ends the options"),
+        pytest.param("set", ["-", "-e"], ([], False), id="- ends the options"),
+        pytest.param("set", ["x", "-e"], ([], False), id="an operand ends the options"),
+        pytest.param("set", ["-e", None], ([("set -e", True)], True), id="a word only running settles after one"),
+        pytest.param("set", [None, "-e"], ([], True), id="an option only running settles"),
+        pytest.param("set", ["-o", None], ([], True), id="a name only running settles"),
+        pytest.param("shopt", ["-so", "errexit"], ([("set -o errexit", True)], False), id="shopt -so"),
+        pytest.param("shopt", ["-s", "-o", "errexit"], ([("set -o errexit", True)], False), id="shopt -s -o"),
+        pytest.param("shopt", ["-u", "-o", "errexit"], ([("set -o errexit", False)], False), id="shopt -u -o"),
+        pytest.param("shopt", ["-s", "extglob"], ([("shopt extglob", True)], False), id="shopt -s"),
+        pytest.param("shopt", ["-s", "-u", "extglob"], ([], False), id="shopt -s -u"),
+        pytest.param("shopt", ["-p", "extglob"], ([], False), id="shopt -p"),
+        pytest.param("shopt", ["-x", "extglob"], ([], False), id="an option shopt does not take"),
+        pytest.param("shopt", ["-s", None], ([], True), id="shopt given a word only running settles"),
+    ],
+)
+def test_option_changes_reads_set_and_shopt_as_each_reads_its_arguments(
+    builtin: str, texts: list[str | None], changes: tuple[list[tuple[str, bool]], bool]
+) -> None:
+    # The one walk of set's and shopt's arguments, which the refusals read and audit-skill's errexit reading too.
+    assert bash_syntax.option_changes(builtin, texts) == changes
