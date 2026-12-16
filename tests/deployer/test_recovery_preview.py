@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import NoReturn, override
 from unittest import mock
 
+import file_presence
 from harness import backup_entry, install_entry, make_directory_link, tree_state
 from test_recovery_migration import RecoveryTestCase
 
@@ -414,6 +415,18 @@ class PreviewIOTests(unittest.TestCase):
         self.preview.relocate(moved, self.alpha)
         self.assertEqual(hashing.hash_path(self.alpha), self.preview.hash_present(self.alpha))
         self.assertFalse(self.preview.is_occupied(moved))
+
+    def test_a_file_read_as_a_folder_is_named_by_its_kind_unless_the_caller_takes_it_for_none(self) -> None:
+        # As on disk: the destination check names a file where a root stands as no directory, never as missing, and
+        # only a caller choosing folders among entries reads it as none, whether it stands where it was or was moved.
+        moved = self.root / "alpha.deploying-bak"
+        for path in (self.alpha / "SKILL.md", moved / "SKILL.md"):
+            if path.parent == moved:
+                self.preview.relocate(self.alpha, moved)
+            with self.subTest(path=path.parent.name):
+                with self.assertRaises(file_presence.NotADirectory):
+                    self.preview.is_directory(path)
+                self.assertFalse(self.preview.is_directory(path, other_is_absent=True))
 
     def test_a_move_refuses_a_taken_destination_and_a_missing_source_as_a_rename_does(self) -> None:
         beta = self.root / "beta"
