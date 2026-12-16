@@ -2717,11 +2717,18 @@ class DryRunRecoveryTests(RecoveryTestCase):
         self.deployed(("alpha", "Alpha content"))
         journal_file = self.interrupted("20260101-000000-kill")
         result = self.deploy_ok("--all", "--dry-run")
-        self.assertIn(
-            "\nPending recovery: the next deployment will recover run 20260101-000000-kill.\n"
-            "The dry run stops here: recovery changes what is installed, so a preview before it would be wrong.\n"
-            'See "Interrupted deployments" in docs/recovery.md.\n',
-            result.output,
+        # The notice stands apart, a blank line before and after it.
+        lines = result.output.splitlines()
+        at = lines.index("Pending recovery: the next deployment will recover run 20260101-000000-kill.")
+        self.assertEqual(
+            [
+                "",
+                "Pending recovery: the next deployment will recover run 20260101-000000-kill.",
+                "The dry run stops here: recovery changes what is installed, so a preview before it would be wrong.",
+                'See "Interrupted deployments" in docs/recovery.md.',
+                "",
+            ],
+            lines[at - 1 : at + 4],
         )
         self.assertNotIn("Resolve or remove the stale backup", result.output)
         self.assertNotIn("DRY RUN", result.output)

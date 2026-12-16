@@ -462,6 +462,8 @@ class PreviewIOTests(unittest.TestCase):
                     (moved.exception.errno, moved.exception.filename, moved.exception.filename2),
                     (previewed.exception.errno, previewed.exception.filename, previewed.exception.filename2),
                 )
+                # The reason is the errno's own text; the disk's may be the platform's wording of it instead.
+                self.assertEqual(os.strerror(errno.ENOENT), previewed.exception.strerror)
         self.preview.remove(self.root / "unmade")
         self.preview.remove(beta)
         with self.assertRaises(FileNotFoundError):
