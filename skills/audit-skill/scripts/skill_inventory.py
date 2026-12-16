@@ -237,12 +237,19 @@ parameter, another call, arithmetic, a subscript, or an unpacked argument, is an
 not take, and so is an exit call, SystemExit, run_main, or the module that holds one, taken anywhere but where it is
 called, raised, compared, or tested, such as bound to a name, kept in a display, given to a getattr or a
 functools.partial, or passed as an argument; a name of one the script binds to something else; a SystemExit subclass
-of its own whose code its callers give; and an import of a module that is neither Python's own nor one the scan reads,
-or a relative one, since anything it gives may exit. A Bash
-script, read through the Bash grammar, holds the status words of its commands' words, its functions' names, and its
-here-documents' bodies, but none of a comment's; prints a line starting with the word an echo or printf command's first
-word after its options starts with; and exits with each code an exit command names, one in a trap's action included, and
-one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell script is read line by line, outside its
+of its own whose code its callers give; an import of a module that is neither Python's own nor one the scan reads,
+or a relative one, since anything it gives may exit; a method called exit on a receiver not already unread, as
+argparse's `parser.exit(status=5)` or a subclass's `self.exit`; and an os.exec* call, which ends the script with the
+code of the program it starts. A Bash script, read through the Bash grammar, holds the status words of its commands'
+words, its functions' names, and its here-documents' bodies, but none of a comment's; prints a line starting with the
+word an echo or printf command's first word after its options starts with; and exits with each code an exit command
+names, one in a trap's action included. Each exit whose code another command gives is unread: an exit given anything
+but digits, as `exit "$rc"`; a bare `exit`, the last command's status; an `exec` that runs a program; a `set` or
+`shopt` that turns errexit on, a `-e` in the shebang, or a command that starts the script with `bash -e` or `-o
+errexit`, after which any command that fails ends it, the last at the script's first line as `<started with errexit:
+<file> line <line>>`; and the script's end, read through each branch of an if, a case, a group, or a subshell, when
+the command it ends on is other than an exit, an echo, a printf, `true`, `:`, an exec, or a function's definition, as
+a loop, a pipeline, an `&&` list, or any other command. A PowerShell script is read line by line, outside its
 comments, without pwsh: its exit keyword in any case where a statement starts, outside strings, and
 `[Environment]::Exit` and `$host.SetShouldExit` anywhere outside strings; an exit given anything but digits, as `exit
 $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
@@ -832,6 +839,11 @@ POWERSHELL_VERBATIM = "_"
 POWERSHELL_HERE_STRING = re.compile(r"@([\"\u201c\u201d\u201e'\u2018\u2019\u201a\u201b])[ \t]*(?=\r\n|\r|\n)")
 # The Bash builtins that print their words, and the option words each may take first, as `-n` or `-e`.
 BASH_PRINTS = frozenset({"echo", "printf"})
+# The programs a Bash script may end on whose status the script's end settles at 0: the builtins that print a line,
+# and true and the null command. Any other ends the script with a status only running settles.
+SETTLED_ENDS = BASH_PRINTS | {"true", ":"}
+# The keys bash_syntax's option_changes gives the option that ends a script at the first command that fails.
+ERREXIT_KEYS = frozenset({"set -e", "set -o errexit"})
 PRINT_OPTION = re.compile(r"-\w+")
 # A status word a printed word starts with, followed by a blank, a quote, `=`, or the word's end.
 PRINTED_STATUS = re.compile(rf"({STATUS_WORD})(?=[\s\"'=]|$)")
@@ -861,6 +873,13 @@ UNCAUGHT_CODE = 1
 # What the exit reader reads a reference to as an exit wherever the reference leaves its sight: an exit call, and
 # run_main, which exits with what the function it is given returns.
 EXIT_REFERENCES = exit_calls.EXIT_CALLS | {RUN_MAIN}
+# The os calls that run a program in the process's place, which then exits with that program's codes, read nowhere.
+OS_EXEC_CALLS = frozenset(
+    f"os.{name}" for name in ("execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp", "execvpe")
+)
+# The name of the method argparse's ArgumentParser exits by, with the code it is given, which a call on any receiver
+# the reader does not settle may be.
+EXIT_METHOD = "exit"
 # The calls that load a module or run a script by the name they are given, as importlib's import_module, Python's
 # `__import__`, and runpy's run_module and run_path do.
 DYNAMIC_LOADS = frozenset({"import_module", "__import__", "run_module", "run_path"})
@@ -1013,6 +1032,7 @@ TREE_READ_ALLOWED = {
         "read it reports",
         (
             "command_scripts",
+            "errexit_starts",
             "in_skill",
             "linked_files",
             "markdown_links",
@@ -1046,7 +1066,7 @@ TREE_READ_ALLOWED = {
     "script_is_present": (
         "whether a script a command names is there, as the runtime running the command finds it, its links followed; "
         "one leading out of the skill folder is a script outside it, which the status lines read by design",
-        ("command_scripts", "runs_repository_code"),
+        ("command_scripts", "errexit_starts", "runs_repository_code"),
     ),
     "listed_entries": (
         "lists a folder outside the examined one: the source tree's runtime prompt samples, its trigger scenarios, or "
@@ -3690,6 +3710,8 @@ class ExitSites:
         self.parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
         self.locals_of: dict[int, set[str]] = {}
         self.unread: dict[tuple[int, str], None] = {}
+        self.noted: set[int] = set()  # each node an unread exit is recorded at, by its id
+        self.methods: list[ast.Call] = []  # each call of a method named exit, read once every other exit is
         self.returned: dict[int, list[int]] = {}
         self.classes: dict[int, list[int] | None] = {}
         self.passing: set[int] = set()  # each run_main of the script's own whose exit `passed_on` leaves to its callers
@@ -3702,6 +3724,7 @@ class ExitSites:
         """Record an exit whose code is not read, by the node's line and what it rests on as written."""
         text = written if isinstance(written, str) else ast.unparse(written)
         self.unread[(getattr(node, "lineno", 1), text)] = None
+        self.noted.add(id(node))
 
     def readings(self, node: ast.expr) -> tuple[frozenset[str], bool]:
         """The dotted names a name or an attribute may stand for, and whether it surely stands for the one: through
@@ -4030,9 +4053,26 @@ class ExitSites:
             return self.exit_call(node, function)
         if names & EXIT_REFERENCES or any(map(other_run_main, names)):
             self.note(node, node.func)
+        elif names & OS_EXEC_CALLS:
+            self.note(node, node)  # the program it runs exits in the script's place, with codes read nowhere
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == EXIT_METHOD:
+            self.methods.append(node)
         elif (own := self.own_function(node.func)) is not None and own.name == RUN_MAIN.rpartition(".")[2]:
             runners.append(node)
         return []
+
+    def receiver_unread(self, receiver: ast.expr) -> bool:
+        """Whether what a method is called on is already recorded unread, so its call needs no record of its own: a
+        reference within it the reading recorded, or, for a dotted name, one within a value or an import its scope
+        binds the name's first part to, as `system = sys` before `system.exit(3)` or `import click` before
+        `click.exit(3)`."""
+        nodes = list(ast.walk(receiver))
+        root = dotted_root(receiver)
+        if root is not None and (owner := self.scopes.owner(root)) is not None:
+            for binding in self.scopes.sites.get((id(owner), root.id), []):
+                if binding.kind in (VALUE, IMPORT):
+                    nodes += ast.walk(binding.node)
+        return any(id(each) in self.noted for each in nodes)
 
     def read(self) -> set[int]:
         """Every code the script's exits give, recording each one not read."""
@@ -4061,6 +4101,12 @@ class ExitSites:
             if function is not None and id(function) in self.passing:
                 arguments = [*function.args.posonlyargs, *function.args.args]
                 codes.update(self.ran(node, arguments[0].arg if arguments else ""))
+        # A method named exit may be argparse's, of a parser built in a module the script reaches or a subclass whose
+        # own exit its methods call, neither of which shows an import of argparse, so it is unread wherever it is
+        # called, once: a receiver already recorded unread holds the record.
+        for node in self.methods:
+            if isinstance(node.func, ast.Attribute) and not self.receiver_unread(node.func.value):
+                self.note(node, node)
         return codes
 
 
@@ -4085,8 +4131,8 @@ def exit_codes(
     """The codes a script's exits give, each read where it is written and none followed, and each place an exit's code
     is not read, by its line and the expression as written. An exit is an exit call or SystemExit, called or raised as
     the class, named by the dotted name the module's imports resolve it to, as ejryan89-skill-core's exit_calls and
-    python_names read it, so `from sys import exit as leave` is one and a method such as `parser.exit()` is not; a call
-    of console.run_main; and a SystemExit subclass of the script's own. Its code is read by exit_calls as validation's
+    python_names read it, so `from sys import exit as leave` is one; a call of console.run_main; and a SystemExit
+    subclass of the script's own. Its code is read by exit_calls as validation's
     exit tables read it: no code, or a SystemExit raised as the class, exits 0, a message 1, a call Python refuses for
     its arguments 1; otherwise an int literal, a constant ejryan89-skill-core's exit_constants reads, an import's
     through each module `locate` finds, each arm of a conditional, or a call of the script's own module-level function,
@@ -4103,8 +4149,11 @@ def exit_codes(
     `sys.exit(3)`, at the call; a SystemExit subclass that takes its code from its callers, and a class with a base
     another module gives that sets its own code, at its class; and an import
     of a module `reads` reads as neither the scan's nor Python's own, or a relative import, whose code may exit with
-    any code, at the import. A function or a class an import names from a module the scan reads is not followed: that
-    module's own exits are read where they are written, as `status_lines` reads each module a skill reaches.
+    any code, at the import. A method called exit, such as argparse's `parser.exit(status=5)` or a subclass's
+    `self.exit`, is unread at the call, unless its receiver is already recorded, and so is an os.exec* call, which
+    ends the script with the code of the program it starts. A function or a class an import names from a module the
+    scan reads is not followed: that module's own exits are read where they are written, as `status_lines` reads each
+    module a skill reaches.
     Stated limits: an exit reached through text exec or eval runs, or through a module importlib, __import__, or
     sys.modules gives, is not read; a SystemExit whose code is set after it is made, as `e = SystemExit(); e.code = 3`,
     is read as the code it was made with; and a builtin rebound through the builtins module, as `builtins.exit = print`,
@@ -4400,10 +4449,13 @@ def bash_facts(text: str) -> ScriptFacts:
     """What a Bash script prints and exits with, read through the one Bash grammar, so a comment holds nothing and a
     line ends at LF alone: the status words of every word each command expands, a function's name, and each
     here-document's body; the status word each echo or printf starts its first word after its options with, on the
-    line its command starts on; and the code each exit command names, or, for one given anything but ASCII digits
-    within the digit limit, an unread exit by its line and its word, each wherever a command runs, in a substitution,
-    past a wrapper, and in the script eval, a shell's -c, or a trap's action runs. Raises BashSyntaxError where the
-    grammar refuses the script."""
+    line its command starts on; and the code each exit command names, wherever a command runs, in a substitution,
+    past a wrapper, and in the script eval, a shell's -c, or a trap's action runs. Each exit whose code comes from
+    elsewhere is unread, by its line and its command as written: an exit given anything but ASCII digits within the
+    digit limit, by its word; a bare exit, which exits with the last command's status; an exec that runs a program,
+    which exits in the script's place; a set or shopt that turns errexit on, under which any command that fails
+    ends the script with its own status, and a first line `#!` that starts the shell with it; and the script's end, as
+    `script_end` reads it. Raises BashSyntaxError where the grammar refuses the script."""
     facts = ScriptFacts()
     for command in bash_syntax.every_command(text):
         if isinstance(command, bash_syntax.FunctionDefinition):
@@ -4413,18 +4465,178 @@ def bash_facts(text: str) -> ScriptFacts:
             facts.words.update(ANY_STATUS_WORD.findall(bash_syntax.word_text(word)))
         for document in bash_syntax.here_documents(command):
             facts.words.update(ANY_STATUS_WORD.findall(document.body))
-    for line, words in bash_programs(text):
-        if command_wrappers.bash_program(words[0]) in BASH_PRINTS:
-            printed = [PRINTED_STATUS.match(word) for word in dropwhile(PRINT_OPTION.fullmatch, words[1:])][:1]
-            if printed and printed[0]:
-                facts.lines.setdefault(printed[0].group(1), line)
-        # A code past the digit limit, in digits other than ASCII, or given what only running settles is unread.
-        elif words[0] == "exit" and len(words) > 1:
-            if (code := whole_number.parse(words[1])) is None:
-                facts.unread.append((line, words[1]))
-            else:
-                facts.codes.add(code)
+    if errexit_shebang(text):
+        facts.unread.append((1, text_lines(text)[0].strip()))
+    for command in bash_syntax.simple_commands(text):
+        written = " ".join(word.raw for word in command.words)
+        for line, words in simple_command_programs(command):
+            bash_command_facts(facts, line, words, written)
+    facts.unread += script_end(bash_syntax.parse(text))
     return facts
+
+
+def bash_command_facts(facts: ScriptFacts, line: int, words: list[str], written: str) -> None:
+    """Add what one program a Bash command runs prints and exits with to `facts`, as bash_facts reads it, `words` its
+    words from the program's name, each part only running settles as git_subcommands' UNREAD_PART, and `written` the
+    command's words as written."""
+    if command_wrappers.bash_program(words[0]) in BASH_PRINTS:
+        printed = [PRINTED_STATUS.match(word) for word in dropwhile(PRINT_OPTION.fullmatch, words[1:])][:1]
+        if printed and printed[0]:
+            facts.lines.setdefault(printed[0].group(1), line)
+    elif words[0] == "exit" and len(words) == 1:
+        facts.unread.append((line, "exit"))
+    # A code past the digit limit, in digits other than ASCII, or given what only running settles is unread.
+    elif words[0] == "exit":
+        if (code := whole_number.parse(words[1])) is None:
+            facts.unread.append((line, words[1]))
+        else:
+            facts.codes.add(code)
+    elif words[0] == "exec" and command_wrappers.unwrapped(words):
+        facts.unread.append((line, written))
+    elif words[0] in ("set", "shopt"):
+        # The grammar refuses a set or a shopt given a word it does not settle where it reads an option (bash_syntax's
+        # option_refusal), so each word here is one it reads as written.
+        changes, _ = bash_syntax.option_changes(words[0], list(words[1:]))
+        if any(on and key in ERREXIT_KEYS for key, on in changes):
+            facts.unread.append((line, written))
+
+
+def errexit_options(options: list[str]) -> bool:
+    """Whether a shell started with these words before its script runs it with errexit on, read as set reads them; a
+    long option, as --norc, is the shell's own and turns none on, and neither does the value one takes, as --rcfile's
+    file."""
+    texts: list[str | None] = []
+    value_next = False
+    for word in options:
+        if value_next:
+            value_next = False
+        elif word.startswith("--"):
+            value_next = word in command_wrappers.BASH_LONG_OPTIONS_WITH_VALUE
+        else:
+            texts.append(word)
+    changes, _ = bash_syntax.option_changes("set", texts)
+    return any(on and key in ERREXIT_KEYS for key, on in changes)
+
+
+def shell_option_words(words: list[str]) -> list[str]:
+    """The options words after a shell's name start with, each with the value one takes: each word that opens with
+    `-` or `+`, the word after one whose last letter is among command_wrappers' SHELL_ARGUMENT_LETTERS, as -o's set
+    option, and the word after a long option among its BASH_LONG_OPTIONS_WITH_VALUE, up to the first that is none."""
+    taken: list[str] = []
+    value_next = False
+    for word in words:
+        if not value_next and word[:1] not in ("-", "+"):
+            break
+        taken.append(word)
+        if value_next:
+            value_next = False
+        elif word.startswith("--"):
+            value_next = word in command_wrappers.BASH_LONG_OPTIONS_WITH_VALUE
+        else:
+            value_next = word[-1:] in command_wrappers.SHELL_ARGUMENT_LETTERS
+    return taken
+
+
+def shell_positions(words: list[str]) -> list[int]:
+    """The index of each word that names a shell command_wrappers' SCRIPT_SHELLS names, in order."""
+    return [
+        index
+        for index, word in enumerate(words)
+        if command_wrappers.bash_program(word) in command_wrappers.SCRIPT_SHELLS
+    ]
+
+
+def errexit_shebang(text: str) -> bool:
+    """Whether a script's first line is a `#!` line that starts a shell with errexit on, as `#!/bin/bash -e` or
+    `#!/usr/bin/env -S bash -eu`: the words after the first one command_wrappers' SCRIPT_SHELLS names, up to the first
+    that is no option."""
+    first = text_lines(text)[0] if text else ""
+    if not first.startswith("#!"):
+        return False
+    words = first[2:].split()
+    shells = shell_positions(words)
+    if not shells:
+        return False
+    return errexit_options(shell_option_words(words[shells[0] + 1 :]))
+
+
+def script_end(tree: bash_syntax.CommandList) -> list[tuple[int, str]]:
+    """The unread exits a Bash script's end gives, read where it is written, nothing followed: a script exits with
+    its last command's status. An empty list, a function's definition, a command in the background, an assignment
+    with no command substitution, a simple command whose program is one of SETTLED_ENDS, and an exec of redirections
+    alone settle at 0; an exit or an exec that runs a program is recorded where bash_facts reads it; an if or a case
+    gives each branch's end, and 0 when no branch runs; a group or a subshell its body's end. Any other simple command
+    is unread by its words as written, and a loop, an arithmetic command, a pipeline of more than one command or a
+    negated one, an && or || list, and an assignment's command substitution are unread on the line their first word
+    starts, by what they are."""
+    if not tree.items:
+        return []
+    and_or, background = tree.items[-1]
+    if background:
+        return []
+    line = first_word_line(and_or)
+    if and_or.rest:
+        return [(line, "<the script's end: an && or || list>")]
+    if and_or.first.negated or len(and_or.first.commands) > 1:
+        return [(line, "<the script's end: a pipeline>")]
+    command = and_or.first.commands[0]
+    if isinstance(command, bash_syntax.Simple):
+        return simple_end(command)
+    if isinstance(command, bash_syntax.If):
+        bodies = [body for _, body in command.clauses] + ([command.otherwise] if command.otherwise else [])
+        return [found for body in bodies for found in script_end(body)]
+    if isinstance(command, bash_syntax.Case):
+        return [found for body in command.branches for found in script_end(body)]
+    if isinstance(command, bash_syntax.Group | bash_syntax.Subshell):
+        return script_end(command.body)
+    if isinstance(command, bash_syntax.Loop):
+        article = "an" if command.kind == "until" else "a"
+        return [(line, f"<the script's end: {article} {command.kind} loop>")]
+    if isinstance(command, bash_syntax.Arithmetic):
+        return [(line, "<the script's end: an arithmetic command>")]
+    return []  # a function's definition
+
+
+def simple_end(command: bash_syntax.Simple) -> list[tuple[int, str]]:
+    """The unread exit a simple command that ends a Bash script gives, as `script_end` reads it."""
+    words = list(dropwhile(lambda word: word.assignment is not None, command.words))
+    if not words:
+        assigned = any(word.substitutions for word in command.words)
+        return [(command.line, "<the script's end: an assignment's command substitution>")] if assigned else []
+    program = bash_syntax.settled_text(words[0])
+    name = None if program is None else command_wrappers.bash_program(program)
+    # An exit, and an exec that runs a program, are recorded where bash_facts reads them; an exec of redirections
+    # alone, as `exec 3>&1`, settles at 0.
+    if name in SETTLED_ENDS or name in ("exit", "exec"):
+        return []
+    return [(command.line, " ".join(word.raw for word in command.words))]
+
+
+def first_word_line(node: object) -> int:
+    """The line the first word, command, or function's definition of a part of a Bash script's tree starts on, read in
+    the order the script writes them; 1 when it holds none."""
+    pending: list[object] = [node]
+    while pending:
+        each = pending.pop(0)
+        if isinstance(each, bash_syntax.Word | bash_syntax.Simple | bash_syntax.FunctionDefinition) and each.line:
+            return each.line
+        if isinstance(each, bash_syntax.CommandList):
+            pending[:0] = [and_or for and_or, _ in each.items]
+        elif isinstance(each, bash_syntax.AndOr):
+            pending[:0] = [each.first, *(pipeline for _, pipeline in each.rest)]
+        elif isinstance(each, bash_syntax.Pipeline):
+            pending[:0] = list(each.commands)
+        elif isinstance(each, bash_syntax.Loop):
+            pending[:0] = [*(each.words or []), *each.header, *([each.condition] if each.condition else []), each.body]
+        elif isinstance(each, bash_syntax.If):
+            pending[:0] = [each.clauses[0][0]] if each.clauses else []
+        elif isinstance(each, bash_syntax.Case):
+            pending[:0] = [each.word]
+        elif isinstance(each, bash_syntax.Arithmetic):
+            pending[:0] = [each.expression]
+        elif isinstance(each, bash_syntax.Group | bash_syntax.Subshell):
+            pending[:0] = [each.body]
+    return 1
 
 
 def python_refusal(error: Exception) -> str:
@@ -4716,39 +4928,75 @@ def script_is_present(script: Path) -> bool:
         raise
 
 
-def command_scripts(
+def command_script_names(
     folder: Path, root: Path | None, markdown: list[tuple[Path, list[str]]]
-) -> tuple[list[Path], list[str]]:
-    """The scripts the Markdown's commands run, through the skill-directory variable or from the repository root, as a
-    repository skill runs a tool: those that exist, and a SCRIPT_MISSING line for each command naming one that does not.
-    A script named in the skill folder that a link leads out of is passed over (`passed_over`). A directory in a
-    script's place raises file_presence's NotAFile, and a stat that fails raises its OSError; a name the platform cannot
-    hold, such as one with a `?` on Windows, names no file, so it is missing."""
-    found: list[Path] = []
-    missing: list[str] = []
+) -> list[tuple[Path, int, str, int, str, Path]]:
+    """Each script the Markdown's commands name, through the skill-directory variable or from the repository root, as
+    a repository skill runs a tool, by a suffix SCRIPT_FILE knows. Each is given by the Markdown file, its line, the
+    command, where in it the name starts, the name as written, and the script's path, whether a file is there or not."""
+    found: list[tuple[Path, int, str, int, str, Path]] = []
     for path, lines in markdown:
         start = body_start(lines)
         body = lines[start:]
         for line, command in fence_commands(body, start) + span_commands(body, start):
+            first: dict[str, int] = {}
             for match in SCRIPT_FILE.finditer(command):
-                text = match.group(0).strip("\"'")
                 # A suffix that runs on, as .js in "<report.json>", names no script.
-                if re.match(r"[\w.-]", command[match.end() :]):
-                    continue
+                if not re.match(r"[\w.-]", command[match.end() :]):
+                    first.setdefault(match.group(0).strip("\"'"), match.start())
+            for text, at in first.items():
                 if text.startswith(SKILL_DIR_PREFIX):
-                    script = folder / text.removeprefix(SKILL_DIR_PREFIX)
+                    found.append((path, line, command, at, text, folder / text.removeprefix(SKILL_DIR_PREFIX)))
                 elif root is not None and not text.startswith(("$", "~", "/")):
-                    script = root / text
-                else:
-                    continue
-                if passed_over(folder, script):
-                    continue
-                if script_is_present(script):
-                    found.append(opened_path(script))
-                # A bare name from the repository root, such as a value a span gives, names no tool's path.
-                elif text.startswith(SKILL_DIR_PREFIX) or "/" in text:
-                    missing.append(f"SCRIPT_MISSING {posix(path)} {line} {text}")
+                    found.append((path, line, command, at, text, root / text))
+    return found
+
+
+def command_scripts(
+    folder: Path, root: Path | None, markdown: list[tuple[Path, list[str]]]
+) -> tuple[list[Path], list[str]]:
+    """The scripts the Markdown's commands run, as `command_script_names` names them: those that exist, and a
+    SCRIPT_MISSING line for each command naming one that does not. A script named in the skill folder that a link
+    leads out of is passed over (`passed_over`). A directory in a script's place raises file_presence's NotAFile, and a
+    stat that fails raises its OSError; a name the platform cannot hold, such as one with a `?` on Windows, names no
+    file, so it is missing."""
+    found: list[Path] = []
+    missing: list[str] = []
+    for path, line, _, _, text, script in command_script_names(folder, root, markdown):
+        if passed_over(folder, script):
+            continue
+        if script_is_present(script):
+            found.append(opened_path(script))
+        # A bare name from the repository root, such as a value a span gives, names no tool's path.
+        elif text.startswith(SKILL_DIR_PREFIX) or "/" in text:
+            missing.append(f"SCRIPT_MISSING {posix(path)} {line} {text}")
     return list(dict.fromkeys(found)), list(dict.fromkeys(missing))
+
+
+def errexit_starts(
+    folder: Path, root: Path | None, markdown: list[tuple[Path, list[str]]], found: list[Path]
+) -> list[tuple[Path, str]]:
+    """Each script among `found`, the scripts the Markdown's commands run, that a command starts in a shell
+    command_wrappers' SCRIPT_SHELLS names given errexit, as `bash -e <script>` or `sh -o errexit <script>`, which
+    exits with the status of the first command that fails: by the script and `<started with errexit: <file> line
+    <line>>`, the Markdown file under the skill folder and the command's line. The shell's words before the script
+    must all be options or an option's value, and no option a -c, which runs a string in a shell of its own rather
+    than the script."""
+    starts: list[tuple[Path, str]] = []
+    for path, line, command, at, _, script in command_script_names(folder, root, markdown):
+        if passed_over(folder, script) or not script_is_present(script) or opened_path(script) not in found:
+            continue
+        words = command_words(command[:at])
+        shells = shell_positions(words)
+        options = words[shells[-1] + 1 :] if shells else []
+        if not options or shell_option_words(options) != options:
+            continue
+        letters = [word for word in options if word[:1] in ("-", "+") and not word.startswith("--")]
+        if any("c" in word for word in letters) or not errexit_options(options):
+            continue
+        named = path.relative_to(folder) if within(path, folder) else path
+        starts.append((opened_path(script), f"<started with errexit: {posix(named)} line {line}>"))
+    return list(dict.fromkeys(starts))
 
 
 # The containment tests that are not decisions, each with why it does not call path_containment.
@@ -4829,6 +5077,7 @@ def status_lines(folder: Path) -> list[str]:
     root = repository_root(folder)
     bodies = [lines[body_start(lines) :] for _, lines in markdown]
     commands, missing = command_scripts(folder, root, markdown)
+    started = errexit_starts(folder, root, markdown, commands)
     packages: set[Path] = set()  # what each folder of the scripts holds that is not a file, as a package may be
     own = skill_scripts(folder, folder / "scripts", packages)
     if not own and not commands:
@@ -4870,6 +5119,7 @@ def status_lines(folder: Path) -> list[str]:
     output = [
         line for path, lines in markdown for line in stated_lines(folder, path, lines, facts.words, facts.prefixes)
     ]
+    unread += [(shown_path(folder, script), 1, why) for script, why in started]
     stated = [line for path, lines in markdown for line in stated_codes(path, lines, facts.codes, bool(unread))]
     output += stated
     if stated and unread:

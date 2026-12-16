@@ -2208,56 +2208,75 @@ def unsettled_option(builtin: str) -> str:
     return f"{builtin} is given a word the text does not settle, which may turn on an option the reader does not read"
 
 
-def set_refusal(arguments: list[Word]) -> str | None:
-    """Why set's arguments are refused, read as set reads them: each word that opens with `-` or `+` up to `--`, `-`,
-    or the first that does not, its letters turning an option on after `-` and off after `+`, and an `o` taking the
-    next word as an option's name unless that word opens with `-` or `+`, where set prints its options and reads that
-    word as its own. Refused: an option OPTIONS_REFUSED names turned on, by name or by its letter (SET_LETTERS), and a
-    word the text does not settle where set reads an option or a name."""
+def option_changes(builtin: str, texts: Sequence[str | None]) -> tuple[list[tuple[str, bool]], bool]:
+    """The options a set or shopt command's arguments turn on (True) or off (False), in order, each by its key: `set -o
+    <name>` for a name set's -o or shopt's -o takes, `set -<letter>` for one of set's letters, and `shopt <name>` for
+    shopt's own; and whether a word the text does not settle (None among `texts`) stands where the command reads an
+    option or a name, which may turn on any. set reads each word that opens with `-` or `+` up to `--`, `-`, or the
+    first that does not, its letters turning an option on after `-` and off after `+`, and an `o` taking the next word
+    as an option's name unless that word opens with `-` or `+`, where set prints its options and reads that word as its
+    own; a word it does not settle ends the reading. shopt reads its options first, each word that opens with `-` up to
+    `--` or the first that does not, then turns on the names given -s and off those given -u, set's given -o too; one
+    given both, an option it does not take, or neither, turns nothing on or off, as Bash refuses or prints them, and a
+    word it does not settle anywhere is one."""
+    changes: list[tuple[str, bool]] = []
+    if builtin == "shopt":
+        if None in texts:
+            return changes, True
+        names = [text for text in texts if text is not None]
+        letters = ""
+        while names and names[0][:1] == "-" and names[0] != "-":
+            option = names.pop(0)
+            if option == "--":
+                break
+            letters += option[1:]
+        if ("s" in letters) == ("u" in letters) or set(letters) - set("opqsu"):
+            return changes, False
+        prefix = "set -o" if "o" in letters else "shopt"
+        return [(f"{prefix} {name}", "s" in letters) for name in names], False
     index = 0
-    while index < len(arguments):
-        text = settled_text(arguments[index])
+    while index < len(texts):
+        text = texts[index]
         if text is None:
-            return unsettled_option("set")
+            return changes, True
         if text in ("-", "--") or text[:1] not in ("-", "+"):
-            return None
+            break
         on = text[0] == "-"
         for letter in text[1:]:
-            if letter == "o" and index + 1 < len(arguments):
-                name = settled_text(arguments[index + 1])
+            if letter == "o" and index + 1 < len(texts):
+                name = texts[index + 1]
                 if name is None:
-                    return unsettled_option("set")
+                    return changes, True
                 if name[:1] in ("-", "+"):
                     continue
                 index += 1
-                refusal = refused_option(f"set -o {name}") if on else None
+                changes.append((f"set -o {name}", on))
             else:
-                refusal = refused_option(f"set -o {SET_LETTERS[letter]}") if on and letter in SET_LETTERS else None
-            if refusal is not None:
-                return refusal
+                changes.append((f"set -{letter}", on))
         index += 1
-    return None
+    return changes, False
+
+
+def set_refusal(arguments: list[Word]) -> str | None:
+    """Why set's arguments are refused, read as option_changes reads them: an option OPTIONS_REFUSED names turned on,
+    by name or by its letter (SET_LETTERS), and a word the text does not settle where set reads an option or a name."""
+    changes, unsettled = option_changes("set", [settled_text(word) for word in arguments])
+    for key, on in changes:
+        letter = key.removeprefix("set -")
+        name = key if key.startswith("set -o ") else f"set -o {SET_LETTERS[letter]}" if letter in SET_LETTERS else None
+        refusal = refused_option(name) if on and name is not None else None
+        if refusal is not None:
+            return refusal
+    return unsettled_option("set") if unsettled else None
 
 
 def shopt_refusal(arguments: list[Word]) -> str | None:
-    """Why shopt's arguments are refused, read as shopt reads them: its options first, each word that opens with `-` up
-    to `--` or the first that does not, then the names of the options it sets given -s, of set's given -o too. Refused:
-    an option OPTIONS_REFUSED names turned on, and any word the text does not settle. A shopt given both -s and -u, or
-    an option it does not take, sets nothing, as Bash refuses it."""
-    texts = [settled_text(word) for word in arguments]
-    if None in texts:
+    """Why shopt's arguments are refused, read as option_changes reads them: an option OPTIONS_REFUSED names turned on,
+    and any word the text does not settle."""
+    changes, unsettled = option_changes("shopt", [settled_text(word) for word in arguments])
+    if unsettled:
         return unsettled_option("shopt")
-    names = [text for text in texts if text is not None]
-    letters = ""
-    while names and names[0][:1] == "-" and names[0] != "-":
-        option = names.pop(0)
-        if option == "--":
-            break
-        letters += option[1:]
-    if "s" not in letters or "u" in letters or set(letters) - set("opqs"):
-        return None
-    keys = (f"set -o {name}" if "o" in letters else f"shopt {name}" for name in names)
-    return next((refusal for refusal in map(refused_option, keys) if refusal is not None), None)
+    return next((refusal for key, on in changes if on and (refusal := refused_option(key)) is not None), None)
 
 
 def expanded_words(node: Command) -> list[Word]:

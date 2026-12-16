@@ -395,7 +395,8 @@ class SkillGrantsFixtures(unittest.TestCase):
                 [
                     "skills/unread/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
                     "script the skill reaches exits with a code the inventory cannot read; give that exit an int "
-                    "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
+                    "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's, "
+                    "and end a Bash script on an exit given digits, without errexit, a bare exit, or an exec; "
                     f"see {RESULTS_DOC}"
                 ],
                 status_line_problems(root),
@@ -423,7 +424,8 @@ class SkillGrantsFixtures(unittest.TestCase):
                 [
                     "skills/spaced/SKILL.md:9 states exit code 3, which no exit the inventory reads gives, and a "
                     "script the skill reaches exits with a code the inventory cannot read; give that exit an int "
-                    "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's; "
+                    "literal, or a constant bound to one in the script, a script beside it, or ejryan89-skill-core's, "
+                    "and end a Bash script on an exit given digits, without errexit, a bare exit, or an exec; "
                     f"see {RESULTS_DOC}",
                     "skills/spaced/scripts/widget.py:4 prints a line starting DONE, which skills/spaced/SKILL.md never "
                     f"names; name it where the agent acts on it, or say why the agent need not; see {RESULTS_DOC}",

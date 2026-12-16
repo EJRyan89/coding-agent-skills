@@ -2350,7 +2350,8 @@ class StatusLineTests(TemporaryTestCase):
 
     def test_a_script_beside_a_command_a_wrapper_runs_is_reached(self) -> None:
         # A command runs a sibling's shell wrapper, which execs a Python script beside it: that script is reached,
-        # though no import names it.
+        # though no import names it, and the exec, the wrapper's end, exits with the code of a program the inventory
+        # does not tie to the script it names, so it is one exit to read.
         folder = self.skill(
             '```bash\nbash "${CLAUDE_SKILL_DIR}/../other/scripts/run.sh"\n```\nIt exits 3 when stale.\n'
         )
@@ -2359,7 +2360,11 @@ class StatusLineTests(TemporaryTestCase):
         write(other / "x.py", "import sys\n\ndef stop(c):\n    sys.exit(c)\n\nstop(3)\n")
         skill = (folder / "SKILL.md").as_posix()
         self.assertEqual(
-            [f"EXIT_UNREAD {skill} 7 3", f"UNREAD_EXIT {(other / 'x.py').resolve().as_posix()} 4 c"],
+            [
+                f"EXIT_UNREAD {skill} 7 3",
+                f'UNREAD_EXIT {(other / "run.sh").resolve().as_posix()} 2 exec python3 "$(dirname "$0")/x.py"',
+                f"UNREAD_EXIT {(other / 'x.py').resolve().as_posix()} 4 c",
+            ],
             self.status(folder),
         )
 
@@ -2436,6 +2441,149 @@ class StatusLineTests(TemporaryTestCase):
             "check.js",
         )
         self.assertEqual([], self.status(folder))
+
+    def test_an_exit_whose_code_comes_from_elsewhere_is_unread_never_a_mismatch(self) -> None:
+        # Each was read as no exit, or a bare exit as 0, so a code the script does exit with was a false EXIT_MISMATCH,
+        # a MUST FIX its author could not satisfy without rewriting a correct script.
+        upstream = "git rev-parse --abbrev-ref '@{upstream}'"
+        for case, name, script, line, text in (
+            (
+                "argparse's own exit",
+                "check_plan.py",
+                "import argparse\nfrom pathlib import Path\n\nparser = argparse.ArgumentParser()\n"
+                'parser.add_argument("plan")\narguments = parser.parse_args()\n'
+                'if "stale" in Path(arguments.plan).read_text(encoding="utf-8"):\n'
+                '    parser.exit(3, "STALE the plan is stale\\n")\nprint("FRESH")\n',
+                8,
+                "parser.exit(3, 'STALE the plan is stale\\n')",
+            ),
+            (
+                "a failing command under set -e",
+                "check_pushed.sh",
+                f'set -euo pipefail\n{upstream} >/dev/null\necho "PUSHED"\n',
+                1,
+                "set -euo pipefail",
+            ),
+            (
+                "a bare exit",
+                "check_pushed.sh",
+                f'if ! {upstream} >/dev/null 2>&1; then\n    echo "NO_UPSTREAM"\n    false\n    exit\nfi\n'
+                'echo "PUSHED"\n',
+                4,
+                "exit",
+            ),
+            ("the last command's status", "check_pushed.sh", f"echo CHECKING\n{upstream} >/dev/null\n", 2, upstream),
+            (
+                "an exec of a script the scan does not read",
+                "check_plan.sh",
+                'here="$(dirname "$0")"\nexec python3 "$here/lib/plan.py" "$@"\n',
+                2,
+                'exec python3 "$here/lib/plan.py" "$@"',
+            ),
+            (
+                "os.execv",
+                "check_plan.py",
+                "import os\nimport sys\nfrom pathlib import Path\n\n"
+                "checker = Path(__file__).parent / 'lib' / 'plan.sh'\n"
+                "os.execv('/bin/bash', ['bash', str(checker), *sys.argv[1:]])\n",
+                6,
+                "os.execv('/bin/bash', ['bash', str(checker), *sys.argv[1:]])",
+            ),
+        ):
+            with self.subTest(case):
+                code = 1 if name == "check_pushed.sh" else 3
+                folder = self.skill(f"It exits {code} when the check fails.\n", script, name)
+                self.assertEqual(
+                    self.unread_at(folder, code, (folder / "scripts" / name, line, text)), self.status(folder)
+                )
+                (folder / "scripts" / name).unlink()
+
+    def test_a_bash_script_s_end_that_settles_keeps_a_stated_code_no_exit_gives_a_mismatch(self) -> None:
+        # An if whose condition fails exits 0, and a function's definition exits 0, so neither end may give the code.
+        skill = (self.root / "repo" / "skills" / "alpha" / "SKILL.md").as_posix()
+        for case, scripts in (
+            ("an if that ends the script", {"check.sh": 'if grep -q stale plan.md; then echo "STALE"; exit 3; fi\n'}),
+            (
+                "a function library beside a Python script",
+                {"common.sh": 'say() { echo "$1"; }\n', "check.py": "import sys\n\nsys.exit(3)\n"},
+            ),
+            ("an end on echo", {"check.sh": "exit 3\necho DONE\n"}),
+            ("an empty script", {"check.sh": "# nothing yet\n", "check.py": "import sys\n\nsys.exit(3)\n"}),
+            ("an exec of redirections alone", {"check.sh": "exec >log 2>&1\nexec 3>&1\nexit 3\n"}),
+        ):
+            with self.subTest(case):
+                folder = self.skill("It exits 4 when the plan is stale.\n")
+                for name, script in scripts.items():
+                    write(folder / "scripts" / name, script)
+                self.assertEqual([f"EXIT_MISMATCH {skill} 4 4"], self.status(folder))
+                for name in scripts:
+                    (folder / "scripts" / name).unlink()
+
+    def test_a_script_a_command_starts_with_errexit_is_unread_at_its_first_line(self) -> None:
+        # Bash given -e exits with the status of the first command that fails, so the script's codes are not only its
+        # own exits.
+        starts: tuple[str, ...] = (
+            "bash -e",
+            "bash -eu",
+            "sh -e",
+            "bash -o errexit",
+            "bash -e -o functrace",
+            "bash --rcfile f -e",
+        )
+        # A + option before -e, and -o grouped after another letter, taking the next word as its name.
+        starts += ("bash +x -e", "bash -xo errexit")
+        for shell in starts:
+            with self.subTest(shell):
+                folder = self.skill(
+                    "Run it:\n\n```bash\n" + shell + " ${CLAUDE_SKILL_DIR}/scripts/check.sh\n```\n\n"
+                    "It exits 1 when the branch has no upstream.\n",
+                    "git fetch --quiet\nexit 0\n",
+                    "check.sh",
+                )
+                script = (folder / "scripts" / "check.sh").as_posix()
+                self.assertEqual(
+                    [
+                        f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 10 1",
+                        f"UNREAD_EXIT {script} 1 <started with errexit: SKILL.md line 7>",
+                    ],
+                    self.status(folder),
+                )
+        # Pins: a shell given no errexit, one given -c, which runs its string in a child that is not given -e, one that
+        # turns errexit off, and one whose first word that is no option is another script, which the shell runs in
+        # place of this one, the skill's script its argument.
+        # A long option is the shell's own, though its letters hold an e; a word after -o's name is no option; +c is
+        # no option bash takes.
+        for shell in (
+            "bash -x",
+            "bash -ec",
+            "bash +e",
+            "bash -e other.sh",
+            "bash --verbose",
+            "bash -o errexit x.sh",
+            "bash -e +c",
+        ):
+            with self.subTest(shell):
+                folder = self.skill(
+                    "Run it:\n\n```bash\n" + shell + " ${CLAUDE_SKILL_DIR}/scripts/check.sh\n```\n\n"
+                    "It exits 1 when it fails.\n",
+                    "git fetch --quiet\nexit 0\n",
+                    "check.sh",
+                )
+                self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 10 1"], self.status(folder))
+        # A repository skill names the script from the repository root.
+        folder = self.skill(
+            "Run it:\n\n```bash\nbash -e skills/alpha/scripts/check.sh\n```\n\n"
+            "It exits 1 when the branch has no upstream.\n",
+            "git fetch --quiet\nexit 0\n",
+            "check.sh",
+        )
+        self.assertEqual(
+            [
+                f"EXIT_UNREAD {(folder / 'SKILL.md').as_posix()} 10 1",
+                f"UNREAD_EXIT {(folder / 'scripts' / 'check.sh').as_posix()} 1 <started with errexit: SKILL.md line 7>",
+            ],
+            self.status(folder),
+        )
 
     def test_a_script_not_read_names_no_unread_exit_when_every_stated_code_settles(self) -> None:
         folder = self.skill(
@@ -2555,7 +2703,9 @@ class StatusLineTests(TemporaryTestCase):
 
     def test_an_exit_call_is_read_by_the_name_its_imports_resolve_never_by_a_methods_name(self) -> None:
         # The calls were matched by their last name, so stack.exit(5) read as an exit with 5, and an exit imported
-        # under another name, such as os._exit as leave, was not read at all.
+        # under another name, such as os._exit as leave, was not read at all. A method named exit is no exit call,
+        # but it may be argparse's, of a parser built where the script does not show, so it is unread, never a code
+        # and never no exit; smtp.quit is no exit at all.
         folder = self.skill(
             "It exits 3, exits 4, or exits 5 on a refusal.\n",
             "import sys as system\nfrom os import _exit as leave\n\n"
@@ -2564,7 +2714,11 @@ class StatusLineTests(TemporaryTestCase):
             "def refuse() -> None:\n    system.exit(3)\n\n"
             "def stop() -> None:\n    leave(status=4)\n",
         )
-        self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 4 5"], self.status(folder))
+        tool = folder / "scripts" / "tool.py"
+        self.assertEqual(
+            self.unread_at(folder, 5, (tool, 6, "stack.exit(5)"), (tool, 7, "parser.exit(status=5, message='usage')")),
+            self.status(folder),
+        )
 
     def test_a_shell_script_prints_what_it_echoes_and_exits_with_what_it_exits(self) -> None:
         folder = self.skill(
@@ -6739,6 +6893,308 @@ def test_a_shell_exit_whose_code_is_no_digits_is_unread_never_no_exit(script: st
     facts = skill_inventory.shell_facts(script, suffix)
     assert facts.codes == {0}
     assert [line for line, _ in facts.unread] == [script.count("\n")]
+
+
+@pytest.mark.parametrize(
+    ("script", "unread"),
+    [
+        # Under errexit, any command that fails ends the script with its own status.
+        pytest.param("set -euo pipefail\necho ok\n", [(1, "set -euo pipefail")], id="set -euo"),
+        pytest.param("set -e\necho ok\n", [(1, "set -e")], id="set -e"),
+        pytest.param("set -x -e\necho ok\n", [(1, "set -x -e")], id="set -e after another option"),
+        pytest.param("set -o errexit\necho ok\n", [(1, "set -o errexit")], id="set -o errexit"),
+        pytest.param("set -o pipefail -o errexit\necho ok\n", [(1, "set -o pipefail -o errexit")], id="a second -o"),
+        pytest.param("shopt -s -o errexit\necho ok\n", [(1, "shopt -s -o errexit")], id="shopt -s -o"),
+        pytest.param("shopt -so errexit\necho ok\n", [(1, "shopt -so errexit")], id="shopt -so"),
+        pytest.param("builtin set -e\necho ok\n", [(1, "builtin set -e")], id="behind builtin"),
+        pytest.param("#!/bin/bash -e\necho ok\n", [(1, "#!/bin/bash -e")], id="a shebang's -e"),
+        pytest.param("#!/usr/bin/env -S bash -eu\necho ok\n", [(1, "#!/usr/bin/env -S bash -eu")], id="env -S"),
+        pytest.param("#!/bin/bash -o errexit\necho ok\n", [(1, "#!/bin/bash -o errexit")], id="a shebang's -o"),
+        # A bare exit exits with the last command's status.
+        pytest.param("if a; then\n  exit\nfi\necho ok\n", [(2, "exit")], id="a bare exit"),
+        # exec runs the program in the script's place, which exits with codes the scan does not read; an exec at the
+        # end is recorded once.
+        pytest.param("exec python3 x.py\n", [(1, "exec python3 x.py")], id="an exec at the end"),
+        pytest.param("exec -a name prog arg\necho ok\n", [(1, "exec -a name prog arg")], id="an exec with -a"),
+        pytest.param(
+            'here="$(dirname "$0")"\nexec python3 "$here/lib/plan.py" "$@"\n',
+            [(2, 'exec python3 "$here/lib/plan.py" "$@"')],
+            id="an exec as written",
+        ),
+        # The script exits with its last command's status, read where it is written: a branch's last command, and
+        # a group's or a subshell's.
+        pytest.param('echo a\nmain "$@"\n', [(2, 'main "$@"')], id="a program at the end"),
+        pytest.param("false\n", [(1, "false")], id="false, never read as a code"),
+        pytest.param("if a\nthen\n  run\nelse\n  echo ok\nfi\n", [(3, "run")], id="an if's branch"),
+        pytest.param("if a; then echo ok; elif b; then run; fi\n", [(1, "run")], id="an elif's branch"),
+        pytest.param("case $1 in\n  a) run ;;\n  *) echo ok ;;\nesac\n", [(2, "run")], id="a case's branch"),
+        pytest.param("{ echo a; run; }\n", [(1, "run")], id="a group"),
+        pytest.param("(\n  run --now\n)\n", [(2, "run --now")], id="a subshell"),
+        pytest.param("echo a\nwhile read l; do echo $l; done\n", [(2, "<the script's end: a while loop>")], id="while"),
+        pytest.param("for f in a b\ndo\n  echo $f\ndone\n", [(1, "<the script's end: a for loop>")], id="for"),
+        pytest.param("(( n > 1 ))\n", [(1, "<the script's end: an arithmetic command>")], id="arithmetic"),
+        pytest.param("echo a\nfind . | sort\n", [(2, "<the script's end: a pipeline>")], id="a pipeline"),
+        pytest.param("! grep -q x f\n", [(1, "<the script's end: a pipeline>")], id="a negation"),
+        pytest.param("test -f x && echo ok\n", [(1, "<the script's end: an && or || list>")], id="an and list"),
+        pytest.param("x=$(run)\n", [(1, "<the script's end: an assignment's command substitution>")], id="x=$(run)"),
+        # An end whose first command is compound is read at that command's first word, not at a later part's line.
+        pytest.param(
+            "echo ok\nif a; then b; fi &&\n  c\n",
+            [(2, "<the script's end: an && or || list>")],
+            id="a list after an if",
+        ),
+        pytest.param(
+            "echo ok\ncase $1 in a) b ;; esac |\n  sort\n", [(2, "<the script's end: a pipeline>")], id="a case piped"
+        ),
+        pytest.param(
+            "echo ok\n{ a; } ||\n  b\n", [(2, "<the script's end: an && or || list>")], id="a list after a group"
+        ),
+        pytest.param("echo ok\n( a ) |\n  b\n", [(2, "<the script's end: a pipeline>")], id="a subshell piped"),
+        # A function's definition is a command with a line of its own, where the end starts.
+        pytest.param(
+            "echo ok\nf() { :; } &&\n  b\n",
+            [(2, "<the script's end: an && or || list>")],
+            id="a list after a function's definition",
+        ),
+        pytest.param(
+            "echo ok\nf() { :; } |\n  b\n", [(2, "<the script's end: a pipeline>")], id="a function's definition piped"
+        ),
+        # Read at the condition, which comes before the body.
+        pytest.param(
+            "echo ok\nif a\nthen b; fi &&\n  c\n",
+            [(2, "<the script's end: an && or || list>")],
+            id="a list after an if whose body is on a later line",
+        ),
+        pytest.param(
+            "echo ok\nwhile a\ndo b; done\n",
+            [(2, "<the script's end: a while loop>")],
+            id="a loop whose body is on a later line",
+        ),
+        pytest.param("if a; then echo a; else run; fi\n", [(1, "run")], id="an else that ends on a command"),
+        pytest.param('echo ok\n"$tool" run\n', [(2, '"$tool" run')], id="a program the text does not settle"),
+        # The shebang's options run up to the first word that is none; a shell named without a folder is a shell.
+        pytest.param("#!/bin/bash -e extra\necho ok\n", [(1, "#!/bin/bash -e extra")], id="a shebang's word after -e"),
+        pytest.param("#!sh -e\necho ok\n", [(1, "#!sh -e")], id="a shebang's shell with no folder"),
+    ],
+)
+def test_a_bash_exit_whose_code_comes_from_elsewhere_is_unread(script: str, unread: list[tuple[int, str]]) -> None:
+    # Each was read as no exit, or a bare exit as 0, so a code the script exits with was a false EXIT_MISMATCH.
+    assert skill_inventory.bash_facts(script).unread == unread
+
+
+def test_the_skill_names_every_script_end_the_inventory_prints() -> None:
+    # SKILL.md named only the pipeline form of `<the script's end: ...>`, so the agent met the others unexplained.
+    # Each end below is one script_end and simple_end print; SKILL.md's UNREAD_EXIT entry names what each is.
+    ends = [
+        "run | sort\n",
+        "! run\n",
+        "a && b\n",
+        "a || b\n",
+        "while a; do b; done\n",
+        "until a; do b; done\n",
+        "for x in a; do b; done\n",
+        "for ((i = 0; i < 1; i++)); do b; done\n",
+        "select x in a; do b; done\n",
+        "(( x ))\n",
+        "x=$(run)\n",
+    ]
+    lines = (SCRIPT.parents[1] / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    entry = next(line for line in lines if line.startswith("- `UNREAD_EXIT "))
+    printed = set()
+    for script in ends:
+        [(_, written)] = skill_inventory.bash_facts(script).unread
+        match = re.fullmatch(r"<the script's end: (.+)>", written)
+        assert match, written
+        printed.add(match.group(1))
+    assert printed == {
+        "a pipeline",
+        "an && or || list",
+        "a while loop",
+        "an until loop",
+        "a for loop",
+        "a select loop",
+        "an arithmetic command",
+        "an assignment's command substitution",
+    }
+    assert sorted(what for what in printed if what not in entry) == []
+
+
+ERREXIT_COMMAND = '```bash\nbash -e "${CLAUDE_SKILL_DIR}/scripts/check.sh"\n```\n'
+
+
+def errexit_skill(tmp_path: Path) -> tuple[Path, Path, list[tuple[Path, list[str]]]]:
+    """A skill whose SKILL.md starts scripts/check.sh with `bash -e`, the script not yet written: the folder, the
+    script's path, and the Markdown as errexit_starts takes it."""
+    skill = tmp_path / "alpha"
+    (skill / "scripts").mkdir(parents=True)
+    text = "---\nname: alpha\n---\n" + ERREXIT_COMMAND
+    write(skill / "SKILL.md", text)
+    return skill, skill / "scripts" / "check.sh", [(skill / "SKILL.md", text.splitlines())]
+
+
+def test_errexit_starts_names_a_script_among_found_that_a_command_starts_with_errexit(tmp_path: Path) -> None:
+    # The control for the skips below: each of them gives the same script among `found` and expects nothing.
+    skill, script, markdown = errexit_skill(tmp_path)
+    write(script, "exit 0\n")
+    found = [skill_inventory.opened_path(script)]
+    assert skill_inventory.errexit_starts(skill, None, markdown, found) == [
+        (found[0], "<started with errexit: SKILL.md line 5>")
+    ]
+
+
+def test_errexit_starts_passes_over_a_script_no_file_holds_even_among_found(tmp_path: Path) -> None:
+    skill, script, markdown = errexit_skill(tmp_path)
+    assert skill_inventory.errexit_starts(skill, None, markdown, [skill_inventory.opened_path(script)]) == []
+
+
+def test_errexit_starts_passes_over_a_script_not_among_found(tmp_path: Path) -> None:
+    skill, script, markdown = errexit_skill(tmp_path)
+    write(script, "exit 0\n")
+    assert skill_inventory.errexit_starts(skill, None, markdown, []) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_errexit_starts_passes_over_a_script_a_link_leads_out_of_the_folder_even_among_found(tmp_path: Path) -> None:
+    # The skill's reader never reads through such a link, so the script is passed over as command_scripts passes it.
+    skill, script, markdown = errexit_skill(tmp_path)
+    write(tmp_path / "outside" / "check.sh", "exit 0\n")
+    script.symlink_to(tmp_path / "outside" / "check.sh")
+    assert skill_inventory.errexit_starts(skill, None, markdown, [skill_inventory.opened_path(script)]) == []
+
+
+def test_errexit_starts_reads_each_command_past_one_it_passes_over(tmp_path: Path) -> None:
+    # A script no file holds, a shell given no option, and one given no errexit are each passed over, and the command
+    # after them is still read.
+    skill, script, _ = errexit_skill(tmp_path)
+    write(script, "exit 0\n")
+    text = (
+        "---\nname: alpha\n---\n```bash\n"
+        'bash -e "${CLAUDE_SKILL_DIR}/scripts/gone.sh"\n'
+        'bash "${CLAUDE_SKILL_DIR}/scripts/check.sh"\n'
+        'bash -x "${CLAUDE_SKILL_DIR}/scripts/check.sh"\n'
+        'bash -e "${CLAUDE_SKILL_DIR}/scripts/check.sh"\n```\n'
+    )
+    write(skill / "SKILL.md", text)
+    found = [skill_inventory.opened_path(script)]
+    started = skill_inventory.errexit_starts(skill, None, [(skill / "SKILL.md", text.splitlines())], found)
+    assert started == [(found[0], "<started with errexit: SKILL.md line 8>")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_command_scripts_reads_each_command_past_a_script_it_passes_over(tmp_path: Path) -> None:
+    skill, _, _ = errexit_skill(tmp_path)
+    write(tmp_path / "outside" / "out.sh", "exit 0\n")
+    (skill / "scripts" / "out.sh").symlink_to(tmp_path / "outside" / "out.sh")
+    text = (
+        "---\nname: alpha\n---\n```bash\n"
+        'bash "${CLAUDE_SKILL_DIR}/scripts/out.sh"\nbash "${CLAUDE_SKILL_DIR}/scripts/gone.sh"\n```\n'
+    )
+    write(skill / "SKILL.md", text)
+    found, missing = skill_inventory.command_scripts(skill, None, [(skill / "SKILL.md", text.splitlines())])
+    assert (found, missing) == (
+        [],
+        ["SCRIPT_MISSING " + (skill / "SKILL.md").as_posix() + " 6 ${CLAUDE_SKILL_DIR}/scripts/gone.sh"],
+    )
+
+
+def test_a_script_named_from_the_repository_root_keeps_its_name_as_written(tmp_path: Path) -> None:
+    # Only quotes are taken off the name, never a letter it starts with.
+    lines = ["---", "name: alpha", "---", "```bash", "python -B Xtools/check.py", "```"]
+    names = skill_inventory.command_script_names(
+        tmp_path / "alpha", tmp_path, [(tmp_path / "alpha" / "SKILL.md", lines)]
+    )
+    assert [(text, script) for *_, text, script in names] == [("Xtools/check.py", tmp_path / "Xtools" / "check.py")]
+
+
+def test_errexit_starts_labels_a_command_in_markdown_outside_the_folder_by_its_full_path(tmp_path: Path) -> None:
+    skill, script, _ = errexit_skill(tmp_path)
+    write(script, "exit 0\n")
+    shared = tmp_path / "shared" / "guide.md"
+    write(shared, "Run it:\n\n" + ERREXIT_COMMAND)
+    found = [skill_inventory.opened_path(script)]
+    started = skill_inventory.errexit_starts(
+        skill, None, [(shared, shared.read_text(encoding="utf-8").splitlines())], found
+    )
+    assert started == [(found[0], f"<started with errexit: {shared.as_posix()} line 4>")]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param("set -u\necho ok\n", id="set -u"),
+        pytest.param("set +e\necho ok\n", id="set +e"),
+        pytest.param("set -- -e\necho ok\n", id="set -- -e"),
+        pytest.param("set -o pipefail\necho ok\n", id="set -o pipefail"),
+        pytest.param("shopt -s nullglob\necho ok\n", id="shopt -s"),
+        pytest.param("shopt -u -o errexit\necho ok\n", id="shopt -u -o errexit"),
+        pytest.param("#!/bin/bash\necho ok\n", id="a shebang without -e"),
+        pytest.param("#!/usr/bin/python3 -e\necho ok\n", id="a shebang of no shell"),
+        pytest.param("#!/bin/bash --norc\necho ok\n", id="a shebang's long option"),
+        pytest.param("exec >log 2>&1\necho ok\n", id="an exec of redirections alone"),
+        pytest.param("exec 3>&1\necho ok\n", id="an exec of a descriptor"),
+        pytest.param("echo ok\nexec 3>&1\n", id="an exec of a descriptor at the end"),
+        pytest.param("echo ok\nexec >log 2>&1\n", id="an exec of redirections alone at the end"),
+        pytest.param("", id="an empty script"),
+        pytest.param("# only a comment\n", id="a comment alone"),
+        pytest.param('say() { echo "$1"; }\n', id="a function's definition"),
+        pytest.param("echo ok\n", id="echo"),
+        pytest.param("printf '%s\\n' ok\n", id="printf"),
+        pytest.param("true\n", id="true"),
+        pytest.param(":\n", id="the null command"),
+        pytest.param("x=1\n", id="an assignment"),
+        pytest.param("exit 3\n", id="an exit read as its code"),
+        pytest.param("if grep -q stale plan.md; then echo STALE; exit 3; fi\n", id="an if whose branch exits"),
+        pytest.param("case $1 in\n  a) exit 3 ;;\nesac\n", id="a case whose branch exits"),
+        pytest.param("if a; then echo a; else echo b; fi\n", id="an if whose branches settle"),
+        pytest.param("{ echo a; }\n", id="a group that settles"),
+        pytest.param("run &\n", id="a command in the background"),
+    ],
+)
+def test_a_bash_script_whose_exits_all_settle_records_nothing_unread(script: str) -> None:
+    assert skill_inventory.bash_facts(script).unread == []
+
+
+@pytest.mark.parametrize(
+    ("script", "unread"),
+    [
+        pytest.param(
+            "import argparse\nparser = argparse.ArgumentParser()\nparser.exit(3, 'stale')\n",
+            [(3, "parser.exit(3, 'stale')")],
+            id="argparse's exit",
+        ),
+        # A parser built in another module the script reaches, or a subclass's own self.exit, holds no import of
+        # argparse, so an exit method is unread wherever it is called.
+        pytest.param("def close(stack):\n    stack.exit(5)\n", [(2, "stack.exit(5)")], id="any receiver"),
+        pytest.param(
+            "class Parser(Base):\n    def stop(self):\n        self.exit(2)\n", [(3, "self.exit(2)")], id="self.exit"
+        ),
+        *(
+            pytest.param(f"import os\nos.{name}('x', ['x'])\n", [(2, f"os.{name}('x', ['x'])")], id=f"os.{name}")
+            for name in ("execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp", "execvpe")
+        ),
+        pytest.param("from os import execvp as run\nrun('x', ['x'])\n", [(2, "run('x', ['x'])")], id="an exec alias"),
+    ],
+)
+def test_a_python_exit_whose_code_comes_from_elsewhere_is_unread(script: str, unread: list[tuple[int, str]]) -> None:
+    # A method named exit was read as no exit, and os.exec* too, though the process becomes the program it starts.
+    assert skill_inventory.exit_codes(ast.parse(script)) == (set(), unread)
+
+
+@pytest.mark.parametrize(
+    ("script", "unread"),
+    [
+        pytest.param("import sys\nsys.exit(3)\n", [], id="an exit call"),
+        pytest.param("def close(smtp):\n    smtp.quit(5)\n", [], id="another method"),
+        pytest.param("import os\nos.execute = 1\nos.getcwd()\n", [], id="another os call"),
+        # A receiver already recorded unread is not recorded again at the call: each exit gets one record.
+        pytest.param("import click\n\ndef stop(ctx):\n    click.exit(3)\n", [(1, "click")], id="an unread import"),
+        pytest.param("import sys\nsystem = sys\nsystem.exit(3)\n", [(2, "sys")], id="a module bound to a name"),
+    ],
+)
+def test_a_python_exit_method_on_a_receiver_already_unread_is_recorded_once(
+    script: str, unread: list[tuple[int, str]]
+) -> None:
+    assert skill_inventory.exit_codes(ast.parse(script))[1] == unread
 
 
 @pytest.mark.parametrize("suffix", [".sh", ".ps1"])

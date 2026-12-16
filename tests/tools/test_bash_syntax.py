@@ -1783,6 +1783,7 @@ def turning_on(key: str) -> list[str]:
         forms = [f"shopt -s {name}", f"shopt -s nullglob {name}", f"shopt -qs {name}", f"shopt -s -- {name}"]
     else:
         forms = [f"set -o {name}", f"set -eo {name}", f"set -o pipefail -o {name}", f"set -o -e -o {name}"]
+        forms += [f"set -o {name} -x"]  # -o takes the word after it, not the last word
         forms += [f"shopt -so {name}", f"shopt -s -o {name}", f"shopt -o -s nullglob {name}"]
         forms += [f"set -{letter}" for letter, option in bash_syntax.SET_LETTERS.items() if option == name]
         forms += [f"set -e{letter}u x" for letter, option in bash_syntax.SET_LETTERS.items() if option == name]
@@ -1850,6 +1851,8 @@ def test_turning_an_option_off_or_printing_it_is_read_and_turning_on_a_read_one_
         "set -e x -k",
         "shopt -x extglob",
         "shopt -s -u extglob",
+        "shopt - -s compat31",
+        "shopt -sX compat31",
         "shopt extglob",
         "command -v set -k",
         "command -pV shopt -s extglob",
@@ -2822,3 +2825,37 @@ def test_a_process_substitution_that_never_closes_in_arithmetic_s_quotes_is_text
     text = "echo $(( '<(x $(git push)' ))"
     parse(text)
     assert simple_commands_of(text) == [["echo", "$(( '<(x $(git push)' ))"], ["git", "push"]]
+
+
+@pytest.mark.parametrize(
+    ("builtin", "texts", "changes"),
+    [
+        pytest.param(
+            "set",
+            ["-euo", "pipefail"],
+            ([("set -e", True), ("set -u", True), ("set -o pipefail", True)], False),
+            id="a bundle",
+        ),
+        pytest.param("set", ["+e", "-x"], ([("set -e", False), ("set -x", True)], False), id="off, then on"),
+        pytest.param("set", ["-o", "-e"], ([("set -e", True)], False), id="-o before an option prints"),
+        pytest.param("set", ["--", "-e"], ([], False), id="-- ends the options"),
+        pytest.param("set", ["-", "-e"], ([], False), id="- ends the options"),
+        pytest.param("set", ["x", "-e"], ([], False), id="an operand ends the options"),
+        pytest.param("set", ["-e", None], ([("set -e", True)], True), id="a word only running settles after one"),
+        pytest.param("set", [None, "-e"], ([], True), id="an option only running settles"),
+        pytest.param("set", ["-o", None], ([], True), id="a name only running settles"),
+        pytest.param("shopt", ["-so", "errexit"], ([("set -o errexit", True)], False), id="shopt -so"),
+        pytest.param("shopt", ["-s", "-o", "errexit"], ([("set -o errexit", True)], False), id="shopt -s -o"),
+        pytest.param("shopt", ["-u", "-o", "errexit"], ([("set -o errexit", False)], False), id="shopt -u -o"),
+        pytest.param("shopt", ["-s", "extglob"], ([("shopt extglob", True)], False), id="shopt -s"),
+        pytest.param("shopt", ["-s", "-u", "extglob"], ([], False), id="shopt -s -u"),
+        pytest.param("shopt", ["-p", "extglob"], ([], False), id="shopt -p"),
+        pytest.param("shopt", ["-x", "extglob"], ([], False), id="an option shopt does not take"),
+        pytest.param("shopt", ["-s", None], ([], True), id="shopt given a word only running settles"),
+    ],
+)
+def test_option_changes_reads_set_and_shopt_as_each_reads_its_arguments(
+    builtin: str, texts: list[str | None], changes: tuple[list[tuple[str, bool]], bool]
+) -> None:
+    # The one walk of set's and shopt's arguments, which the refusals read and audit-skill's errexit reading too.
+    assert bash_syntax.option_changes(builtin, texts) == changes
