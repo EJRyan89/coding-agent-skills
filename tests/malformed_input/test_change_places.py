@@ -91,6 +91,7 @@ NOT_HELD: dict[str, str] = {
     "review_dispatch.run_host": RUN,
     "review_guard._prune_claims": RUN,
     "review_guard._prune": RUN,
+    "review_guard._retire": RUN,
     "review_guard._drop_log": RUN,
     "review_hosts.new_claim": RUN,
     "review_hosts.record_host_process": RUN,
