@@ -135,7 +135,7 @@ def test_no_skill_this_source_ships_or_keeps_yields_a_subagent_model_or_runtime_
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each command also runs with the review confinement's judge refusing to run, which the command line never
-    reaches, so its reads and lines are what they are without a confinement (#3796)."""
+    reaches, so its reads and lines are what they are without a confinement."""
 
     def unconfined(*_: object) -> str:
         raise AssertionError("the command line judged a path as a review's confinement does")

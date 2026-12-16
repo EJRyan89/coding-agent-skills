@@ -1142,7 +1142,7 @@ TREE_READ_ALLOWED = {
     ),
     "trigger_scenario_lines": (
         "the source tree's trigger scenarios for the skill, under TRIGGER_SCENARIOS",
-        ("tools",),
+        ("scenario_and_runtime_lines",),
     ),
     "sample_lines": ("whether the source tree holds a folder of the skill's runtime prompt samples", ("scan",)),
     "repository_root": (

@@ -1,4 +1,4 @@
-"""audit-skill's measurement held to a source snapshot, as a review's input measures a pull request's skill (#3796).
+"""audit-skill's measurement held to a source snapshot, as a review's input measures a pull request's skill.
 
 Under `skill_inventory.confined`, every read TREE_READ_ALLOWED sanctions outside the examined folder is judged against
 the snapshot before anything stats, resolves, opens, or lists it, a path the snapshot's manifest lists but holds no
@@ -34,6 +34,9 @@ import skill_inventory
 import snapshot_manifest
 from path_containment import within
 from skill_inventory import Withheld, confined
+
+# Where the source tree keeps the fixture skill's trigger scenarios, as skill_inventory names the folder.
+SCENARIOS = (skill_inventory.TRIGGER_SCENARIOS / "alpha").as_posix()
 
 
 class SpyFired(BaseException):
@@ -334,9 +337,9 @@ class UnreadTests(SnapshotTestCase):
         self.assertEqual([], fired)
         self.assertEqual(
             [
-                f"SCRIPT_UNREAD {shown} 4 ${{CLAUDE_SKILL_DIR}}/scripts/big.py file-size-limit",
-                f"SCRIPT_UNREAD {shown} 5 ${{CLAUDE_SKILL_DIR}}/scripts/later.py not fetched",
-                f"SCRIPT_MISSING {shown} 5 ${{CLAUDE_SKILL_DIR}}/scripts/gone.py",
+                f"SCRIPT_UNREAD {shown} 4 " + "${CLAUDE_SKILL_DIR}/scripts/big.py file-size-limit",
+                f"SCRIPT_UNREAD {shown} 5 " + "${CLAUDE_SKILL_DIR}/scripts/later.py not fetched",
+                f"SCRIPT_MISSING {shown} 5 " + "${CLAUDE_SKILL_DIR}/scripts/gone.py",
                 "WITHHELD status-lines ${CLAUDE_SKILL_DIR}/scripts/big.py file-size-limit",
             ],
             lines,
@@ -344,7 +347,7 @@ class UnreadTests(SnapshotTestCase):
 
     def test_a_listing_that_misses_an_unread_path_is_withheld(self) -> None:
         skill = self.skill("Run.\n")
-        scenario = "tests/fixtures/skill-evals/alpha/description/scenario.json"
+        scenario = f"{SCENARIOS}/description/scenario.json"
         with confined(self.root, self.manifest(fetchable=(scenario,))), read_spy(self.root) as fired:
             with self.assertRaises(Withheld) as raised:
                 skill_inventory.trigger_scenario_lines(skill.parent, "model")
@@ -352,7 +355,7 @@ class UnreadTests(SnapshotTestCase):
         self.assertEqual([], fired)
         with confined(self.root, self.manifest()):
             self.assertEqual(
-                [f"NO_TRIGGER_SCENARIO {(self.root / 'tests/fixtures/skill-evals/alpha').as_posix()}"],
+                [f"NO_TRIGGER_SCENARIO {self.root.as_posix()}/{SCENARIOS}"],
                 skill_inventory.trigger_scenario_lines(skill.parent, "model"),
             )
 
@@ -398,7 +401,7 @@ class WithheldTests(SnapshotTestCase):
         self.assertEqual(
             [
                 "OUTSIDE_UNREAD SKILL.md:4 ../../docs/guide.md file-size limit",
-                f"SCRIPT_UNREAD {skill.as_posix()} 4 ${{CLAUDE_SKILL_DIR}}/scripts/big.py too big",
+                f"SCRIPT_UNREAD {skill.as_posix()} 4 " + "${CLAUDE_SKILL_DIR}/scripts/big.py too big",
                 "WITHHELD status-lines ${CLAUDE_SKILL_DIR}/scripts/big.py too big",
             ],
             [line for line in lines if line.startswith(("OUTSIDE_UNREAD", "SCRIPT_UNREAD", "WITHHELD"))],
@@ -415,7 +418,7 @@ class WithheldTests(SnapshotTestCase):
 
     def test_a_trigger_scenario_listing_the_snapshot_leaves_incomplete_is_withheld(self) -> None:
         skill = self.skill("Run it.\n")
-        scenario = "tests/fixtures/skill-evals/alpha/description/scenario.json"
+        scenario = f"{SCENARIOS}/description/scenario.json"
         with confined(self.root, self.manifest(fetchable=(scenario,))):
             lines = skill_inventory.tools(skill)
         self.assertIn(f"WITHHELD listing {scenario} not fetched", lines)
@@ -449,7 +452,7 @@ def run(*arguments: str) -> tuple[int, str]:
 
 class CommandLineTests(SnapshotTestCase):
     """The command line never enters a confinement, so a skill a review would withhold lines of prints what it printed
-    before confinement was added: each expected output below is the one main printed at 942454e3 (#3796)."""
+    before confinement was added: each expected output below is the one main printed at 942454e3."""
 
     def test_a_skill_a_review_would_withhold_lines_of_prints_as_before(self) -> None:
         full = {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}}
@@ -481,7 +484,7 @@ class CommandLineTests(SnapshotTestCase):
                 "DESCRIPTION 4 1\n"
                 "INVOCATION model\n"
                 "DESCRIPTION_LEAD Run.\n"
-                f"NO_TRIGGER_SCENARIO {root}/tests/fixtures/skill-evals/alpha\n"
+                f"NO_TRIGGER_SCENARIO {root}/{SCENARIOS}\n"
                 "RUNTIME claude-code full needs=none\n"
                 "RUNTIME codex full needs=none\n"
                 "RUNTIME copilot-cli full needs=none\n"
