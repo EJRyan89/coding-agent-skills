@@ -2522,7 +2522,7 @@ class StatusLineTests(TemporaryTestCase):
     def test_a_script_a_command_starts_with_errexit_is_unread_at_its_first_line(self) -> None:
         # Bash given -e exits with the status of the first command that fails, so the script's codes are not only its
         # own exits.
-        for shell in ("bash -e", "bash -eu", "sh -e", "bash -o errexit", "bash -e -o functrace"):
+        for shell in ("bash -e", "bash -eu", "sh -e", "bash -o errexit", "bash -e -o functrace", "bash --rcfile f -e"):
             with self.subTest(shell):
                 folder = self.skill(
                     "Run it:\n\n```bash\n" + shell + " ${CLAUDE_SKILL_DIR}/scripts/check.sh\n```\n\n"
@@ -2538,8 +2538,10 @@ class StatusLineTests(TemporaryTestCase):
                     ],
                     self.status(folder),
                 )
-        # Pins: a shell given no errexit, and one given -c, which runs its string in a child that is not given -e.
-        for shell in ("bash -x", "bash -ec"):
+        # Pins: a shell given no errexit, one given -c, which runs its string in a child that is not given -e, one that
+        # turns errexit off, and one whose first word that is no option is another script, which the shell runs in
+        # place of this one, the skill's script its argument.
+        for shell in ("bash -x", "bash -ec", "bash +e", "bash -e other.sh"):
             with self.subTest(shell):
                 folder = self.skill(
                     "Run it:\n\n```bash\n" + shell + " ${CLAUDE_SKILL_DIR}/scripts/check.sh\n```\n\n"
@@ -6901,11 +6903,61 @@ def test_a_shell_exit_whose_code_is_no_digits_is_unread_never_no_exit(script: st
         pytest.param("! grep -q x f\n", [(1, "<the script's end: a pipeline>")], id="a negation"),
         pytest.param("test -f x && echo ok\n", [(1, "<the script's end: an && or || list>")], id="an and list"),
         pytest.param("x=$(run)\n", [(1, "<the script's end: an assignment's command substitution>")], id="x=$(run)"),
+        # An end whose first command is compound is read at that command's first word, not at a later part's line.
+        pytest.param(
+            "echo ok\nif a; then b; fi &&\n  c\n",
+            [(2, "<the script's end: an && or || list>")],
+            id="a list after an if",
+        ),
+        pytest.param(
+            "echo ok\ncase $1 in a) b ;; esac |\n  sort\n", [(2, "<the script's end: a pipeline>")], id="a case piped"
+        ),
+        pytest.param(
+            "echo ok\n{ a; } ||\n  b\n", [(2, "<the script's end: an && or || list>")], id="a list after a group"
+        ),
+        pytest.param("echo ok\n( a ) |\n  b\n", [(2, "<the script's end: a pipeline>")], id="a subshell piped"),
     ],
 )
 def test_a_bash_exit_whose_code_comes_from_elsewhere_is_unread(script: str, unread: list[tuple[int, str]]) -> None:
     # Each was read as no exit, or a bare exit as 0, so a code the script exits with was a false EXIT_MISMATCH.
     assert skill_inventory.bash_facts(script).unread == unread
+
+
+def test_the_skill_names_every_script_end_the_inventory_prints() -> None:
+    # SKILL.md named only the pipeline form of `<the script's end: ...>`, so the agent met the others unexplained.
+    # Each end below is one script_end and simple_end print; SKILL.md's UNREAD_EXIT entry names what each is.
+    ends = [
+        "run | sort\n",
+        "! run\n",
+        "a && b\n",
+        "a || b\n",
+        "while a; do b; done\n",
+        "until a; do b; done\n",
+        "for x in a; do b; done\n",
+        "for ((i = 0; i < 1; i++)); do b; done\n",
+        "select x in a; do b; done\n",
+        "(( x ))\n",
+        "x=$(run)\n",
+    ]
+    lines = (SCRIPT.parents[1] / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    entry = next(line for line in lines if line.startswith("- `UNREAD_EXIT "))
+    printed = set()
+    for script in ends:
+        [(_, written)] = skill_inventory.bash_facts(script).unread
+        match = re.fullmatch(r"<the script's end: (.+)>", written)
+        assert match, written
+        printed.add(match.group(1))
+    assert printed == {
+        "a pipeline",
+        "an && or || list",
+        "a while loop",
+        "an until loop",
+        "a for loop",
+        "a select loop",
+        "an arithmetic command",
+        "an assignment's command substitution",
+    }
+    assert sorted(what for what in printed if what not in entry) == []
 
 
 @pytest.mark.parametrize(
@@ -6922,6 +6974,8 @@ def test_a_bash_exit_whose_code_comes_from_elsewhere_is_unread(script: str, unre
         pytest.param("#!/bin/bash --norc\necho ok\n", id="a shebang's long option"),
         pytest.param("exec >log 2>&1\necho ok\n", id="an exec of redirections alone"),
         pytest.param("exec 3>&1\necho ok\n", id="an exec of a descriptor"),
+        pytest.param("echo ok\nexec 3>&1\n", id="an exec of a descriptor at the end"),
+        pytest.param("echo ok\nexec >log 2>&1\n", id="an exec of redirections alone at the end"),
         pytest.param("", id="an empty script"),
         pytest.param("# only a comment\n", id="a comment alone"),
         pytest.param('say() { echo "$1"; }\n', id="a function's definition"),

@@ -4503,8 +4503,17 @@ def bash_command_facts(facts: ScriptFacts, line: int, words: list[str], written:
 
 def errexit_options(options: list[str]) -> bool:
     """Whether a shell started with these words before its script runs it with errexit on, read as set reads them; a
-    long option, as --norc, is the shell's own and turns none on."""
-    texts: list[str | None] = [word for word in options if not word.startswith("--")]
+    long option, as --norc, is the shell's own and turns none on, and neither does the value one takes, as --rcfile's
+    file."""
+    texts: list[str | None] = []
+    value_next = False
+    for word in options:
+        if value_next:
+            value_next = False
+        elif word.startswith("--"):
+            value_next = word in command_wrappers.BASH_LONG_OPTIONS_WITH_VALUE
+        else:
+            texts.append(word)
     changes, _ = bash_syntax.option_changes("set", texts)
     return any(on and key in ERREXIT_KEYS for key, on in changes)
 
@@ -4554,11 +4563,12 @@ def errexit_shebang(text: str) -> bool:
 def script_end(tree: bash_syntax.CommandList) -> list[tuple[int, str]]:
     """The unread exits a Bash script's end gives, read where it is written, nothing followed: a script exits with
     its last command's status. An empty list, a function's definition, a command in the background, an assignment
-    with no command substitution, and a simple command whose program is one of SETTLED_ENDS settle at 0; an exit or an
-    exec that runs a program is recorded where bash_facts reads it; an if or a case gives each branch's end, and 0 when
-    no branch runs; a group or a subshell its body's end. Any other simple command is unread by its words as written,
-    and a loop, an arithmetic command, a pipeline of more than one command or a negated one, an && or || list, and an
-    assignment's command substitution are unread on the line their first word starts, by what they are."""
+    with no command substitution, a simple command whose program is one of SETTLED_ENDS, and an exec of redirections
+    alone settle at 0; an exit or an exec that runs a program is recorded where bash_facts reads it; an if or a case
+    gives each branch's end, and 0 when no branch runs; a group or a subshell its body's end. Any other simple command
+    is unread by its words as written, and a loop, an arithmetic command, a pipeline of more than one command or a
+    negated one, an && or || list, and an assignment's command substitution are unread on the line their first word
+    starts, by what they are."""
     if not tree.items:
         return []
     and_or, background = tree.items[-1]
@@ -4580,7 +4590,8 @@ def script_end(tree: bash_syntax.CommandList) -> list[tuple[int, str]]:
     if isinstance(command, bash_syntax.Group | bash_syntax.Subshell):
         return script_end(command.body)
     if isinstance(command, bash_syntax.Loop):
-        return [(line, f"<the script's end: a {command.kind} loop>")]
+        article = "an" if command.kind == "until" else "a"
+        return [(line, f"<the script's end: {article} {command.kind} loop>")]
     if isinstance(command, bash_syntax.Arithmetic):
         return [(line, "<the script's end: an arithmetic command>")]
     return []  # a function's definition
@@ -4594,10 +4605,9 @@ def simple_end(command: bash_syntax.Simple) -> list[tuple[int, str]]:
         return [(command.line, "<the script's end: an assignment's command substitution>")] if assigned else []
     program = bash_syntax.settled_text(words[0])
     name = None if program is None else command_wrappers.bash_program(program)
-    if name in SETTLED_ENDS or name == "exit":
-        return []
-    texts = bash_syntax.command_words(command, git_subcommands.UNREAD_PART)
-    if name == "exec" and command_wrappers.unwrapped(texts):
+    # An exit, and an exec that runs a program, are recorded where bash_facts reads them; an exec of redirections
+    # alone, as `exec 3>&1`, settles at 0.
+    if name in SETTLED_ENDS or name in ("exit", "exec"):
         return []
     return [(command.line, " ".join(word.raw for word in command.words))]
 
