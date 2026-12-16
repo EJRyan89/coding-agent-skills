@@ -141,10 +141,10 @@
     "MODEL": [
       {
         "page": "https://code.claude.com/docs/en/skills",
-        "passage": "A skill's model field sets the model Claude uses for the rest of the turn that invokes it, and the session model resumes with the next prompt."
+        "passage": "A skill's model field sets the model for the turn only when the skill is run with /name; when Claude runs the skill, the session keeps its model, and with context: fork the value is the forked subagent's model."
       },
       {
-        "decision": "A cheaper model is suggested only after comparing real runs, and never for a skill followed in the same turn by work that starts subagents, which inherit it: the decision that a skill pins no model in this source's docs/design.md."
+        "decision": "A cheaper model is suggested only after comparing real runs, and never for a skill run with /name and followed in the same turn by work that starts subagents, which inherit the turn's model: the decision that a skill pins no model in this source's docs/design.md."
       }
     ],
     "NESTED_REFERENCE": [

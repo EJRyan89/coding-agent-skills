@@ -2403,6 +2403,48 @@ class StatusLineTests(TemporaryTestCase):
                     self.unread_at(folder, 7, (folder / "scripts" / "tool.py", 3, "Stale")), self.status(folder)
                 )
 
+    def test_a_script_in_a_language_the_inventory_does_not_read_is_unread_never_a_failed_scan(self) -> None:
+        # A Node script a command ran was read as Bash, which the grammar refuses, and the scan ended FAILED, so a skill
+        # that ships one was not audited at all. Its codes are unread, and each status word its text holds may
+        # be a line it prints, so one the Markdown never names is still unexplained.
+        for name in ("check_lock.js", "check_lock.mjs", "check_lock.cjs", "check_lock.ts", "check_lock.JS"):
+            with self.subTest(name):
+                folder = self.skill(
+                    "Run `node ${CLAUDE_SKILL_DIR}/scripts/" + name + "`. It prints `STALE` and exits 4 when the lock "
+                    "file is stale.\n",
+                    'const fs = require("fs");\nif (fs.readFileSync("package-lock.json", "utf8").includes("stale")) '
+                    '{\n  console.log("STALE");\n  process.exit(4);\n}\nconsole.log("FRESH");\n',
+                    name,
+                )
+                suffix = name.rpartition(".")[2]
+                script = folder / "scripts" / name
+                self.assertEqual(
+                    [
+                        *self.unread_at(folder, 4, (script, 1, f"<the whole .{suffix} script, not read>")),
+                        f"UNEXPLAINED {script.as_posix()} 6 FRESH",
+                    ],
+                    self.status(folder),
+                )
+                script.unlink(missing_ok=True)
+
+    def test_a_line_a_script_not_read_completes_at_run_time_is_printed(self) -> None:
+        # A word's start a Node template string completes, as CONFIG_ in `CONFIG_${kind}`, was not read, so a line the
+        # script does print was unprinted.
+        folder = self.skill(
+            "Run `node ${CLAUDE_SKILL_DIR}/scripts/check.js`. It prints `CONFIG_MISSING` when no file is found.\n",
+            "const kind = process.argv[2];\nconsole.log(`CONFIG_${kind}`);\n",
+            "check.js",
+        )
+        self.assertEqual([], self.status(folder))
+
+    def test_a_script_not_read_names_no_unread_exit_when_every_stated_code_settles(self) -> None:
+        folder = self.skill(
+            "Run `node ${CLAUDE_SKILL_DIR}/scripts/check.js`. It exits 3 when the plan is stale.\n",
+            "import sys\n\nsys.exit(3)\n",
+        )
+        script = write(folder / "scripts" / "check.js", 'console.log("READY");\nprocess.exit(5);\n')
+        self.assertEqual([f"UNEXPLAINED {script.as_posix()} 1 READY"], self.status(folder))
+
     def test_no_unread_exit_is_named_when_every_stated_code_settles(self) -> None:
         folder = self.skill(
             "It exits 3 when the plan is stale.\n", "import sys\n\ndef stop(code):\n    sys.exit(code)\n\nsys.exit(3)\n"
@@ -5981,6 +6023,30 @@ def test_a_bash_script_s_facts_are_read_as_bash_runs_it() -> None:
     assert facts.lines == {"DONE": 2, "GONE": 4, "STARTED": 9}
     assert facts.codes == {0, 4, 5}
     assert facts.words == {"READY", "DONE", "QUOTED", "GONE", "EOF", "BODY", "STARTED", "HUP", "INT"}
+
+
+@pytest.mark.parametrize("suffix", [".js", ".mjs", ".cjs", ".ts", ".rb", ".JS", ""])
+def test_a_script_in_a_language_the_inventory_does_not_read_is_one_unread_exit(suffix: str) -> None:
+    # Only Python, Bash, and PowerShell are read; any other script was read as Bash, and the grammar's refusal ended
+    # the scan. What it prints and exits with is not measured: every status word its text holds may be a line it
+    # prints, at the line it first appears, every word's start a value completes may start one, and its exit is
+    # unread, on its first line.
+    text = '// PENDING\nconsole.log("STALE");\nconsole.log(`CONFIG_${kind}`, "STALE");\nprocess.exit(4); /* exit 9 */\n'
+    facts = skill_inventory.script_facts(Path("scripts") / f"check{suffix}", text)
+    assert facts.words == {"PENDING", "STALE"}
+    assert facts.lines == {"PENDING": 1, "STALE": 2}
+    assert facts.prefixes == {"CONFIG_"}
+    assert facts.codes == {0}
+    assert facts.unread == [(1, f"<the whole {suffix} script, not read>" if suffix else "<the whole script, not read>")]
+
+
+def test_a_script_not_read_prints_a_line_of_a_status_word_three_characters_long_and_none_shorter() -> None:
+    # A status word is at least three characters, so ID names no line: in a script not read, a word of exactly three
+    # may start a line it prints, as in any script read, and one of two is a word but never a line.
+    text = 'console.log("OK");\nconsole.log("BAD");\n'
+    facts = skill_inventory.script_facts(Path("scripts") / "check.js", text)
+    assert facts.words == {"OK", "BAD"}
+    assert facts.lines == {"BAD": 2}
 
 
 def test_a_bash_script_bash_refuses_stops_the_status_comparison(tmp_path: Path) -> None:

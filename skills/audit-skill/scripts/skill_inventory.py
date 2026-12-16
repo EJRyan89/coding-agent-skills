@@ -246,14 +246,19 @@ one given anything but digits, as `exit "$rc"`, is an unread exit. A PowerShell 
 comments, without pwsh: its exit keyword in any case where a statement starts, outside strings, and
 `[Environment]::Exit` and `$host.SetShouldExit` anywhere outside strings; an exit given anything but digits, as `exit
 $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
-`Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. UNPRINTED <file> <line> <word> is a
-word that leads a code span on a prose line about output (one that says print, line, output, report, ends with, or exit)
-that no script the skill reaches prints, unless "such as" brings it in as an example. EXIT_MISMATCH <file> <line>
-<code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches gives, when no
-exit of the scripts the skill reaches is unread, and EXIT_UNREAD <file> <line> <code> one when some exit of such a
-script is unread, which may give it. After the last of them comes one UNREAD_EXIT <script> <line> <expression> line for
-every such exit, sorted by script and line, the expression as written on one line. The skill reaches its own scripts,
-those its commands run and the scripts beside them, and each ejryan89-skill-core script one of those imports or runs.
+`Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. A script a command runs whose suffix
+is none of `.py`, `.sh`, `.bash`, and `.ps1`, as one a `.js`, `.mjs`, `.cjs`, or `.ts` path names, is not read. Each
+status word its text holds may be one it prints and may start a line it prints, at the line where it first appears, each
+word's start a non-word character follows may be completed at run time, and its exit is unread, on its first line, as
+`<the whole .<suffix> script, not read>`, or `<the whole script, not read>` for one with no suffix. UNPRINTED <file>
+<line> <word> is a word that leads a code span on a prose line about output (one that says print, line, output, report,
+ends with, or exit) that no script the skill reaches prints, unless "such as" brings it in as an example. EXIT_MISMATCH
+<file> <line> <code> is an exit code the prose states that no exit the inventory reads in a script the skill reaches
+gives, when no exit of the scripts the skill reaches is unread, and EXIT_UNREAD <file> <line> <code> one when some exit
+of such a script is unread, which may give it. After the last of them comes one UNREAD_EXIT <script> <line> <expression>
+line for every such exit, sorted by script and line, the expression as written on one line. The skill reaches its own
+scripts, those its commands run and the scripts beside them, and each ejryan89-skill-core script one of those imports or
+runs.
 UNEXPLAINED <script> <line> <word> is a line a script the Markdown runs starts with a word the
 Markdown never names, for a script in the skill's folder or outside every skills folder, such as a repository tool; a
 sibling skill's script is that skill's to explain. A skill with no script of its own that runs none prints none of
@@ -774,6 +779,8 @@ STATUS_WORD_LENGTH = 3
 ANY_STATUS_WORD = re.compile(rf"(?<![\w-])({STATUS_WORD})(?![\w-])")
 LINE_WORD = re.compile(rf"(?:^|\n)({STATUS_WORD})(?= |=|$)")
 WORD_PREFIX = re.compile(rf"({STATUS_WORD}_)$")
+# A word's start that a non-word character follows anywhere in a text, as CONFIG_ in `CONFIG_${kind}`.
+OPEN_WORD_PREFIX = re.compile(rf"(?<![\w-])({STATUS_WORD}_)(?=[^\w]|$)")
 LOWER_VALUE = re.compile(r"[a-z][a-z0-9_]*")
 SPAN_STATUS = re.compile(rf"({STATUS_WORD})(?=$|\s)")
 # A prose line about output, whose code spans name lines a script prints, and the words that introduce an example of
@@ -4439,9 +4446,12 @@ def script_facts(
     each module `locate` finds, and each import `reads` reads as no module of the scan's or Python's own unread. One
     that is not UTF-8 text, not valid Python or Python nested deeper than python_reader follows, or Bash the grammar
     refuses, fails: what it prints cannot be measured, and reading it as printing nothing would compare the Markdown
-    with less than the skill runs."""
+    with less than the skill runs. A script whose suffix is none of STATUS_SCRIPT_SUFFIXES, as a Node script a command
+    runs, is read by `unread_script_facts`."""
     if text is None:
         text = require_text(path)
+    if path.suffix.casefold() not in STATUS_SCRIPT_SUFFIXES:
+        return unread_script_facts(text, path.suffix)
     if path.suffix.casefold() != ".py":
         try:
             return shell_facts(text, path.suffix)
@@ -4451,6 +4461,25 @@ def script_facts(
         return python_facts(text, locate, reads)
     except python_reader.CONTENT_ERRORS as exc:
         raise InputError(f"cannot read {posix(path)}: {python_refusal(exc)}") from exc
+
+
+def unread_script_facts(text: str, suffix: str) -> ScriptFacts:
+    """What a script in a language the inventory does not read, one whose suffix is none of STATUS_SCRIPT_SUFFIXES,
+    shows it prints and exits with. Where a line starts and what ends it are not read, so each status word its text
+    holds, comments included, may be one it prints and may start a line it prints, at the line where it first appears,
+    and each word's start a non-word character follows, as CONFIG_ in `CONFIG_${kind}`, may be completed at run time.
+    Its exit is unread, on its first line, as the whole script with its suffix as written, or none, since any code it
+    gives is one only running settles."""
+    facts = ScriptFacts(
+        unread=[(1, f"<the whole {suffix} script, not read>" if suffix else "<the whole script, not read>")]
+    )
+    for number, line in enumerate(text_lines(text), start=1):
+        for word in ANY_STATUS_WORD.findall(line):
+            facts.words.add(word)
+            if len(word) >= STATUS_WORD_LENGTH:
+                facts.lines.setdefault(word, number)
+        facts.prefixes.update(OPEN_WORD_PREFIX.findall(line))
+    return facts
 
 
 def python_trees(texts: dict[Path, str]) -> dict[Path, ast.Module]:
