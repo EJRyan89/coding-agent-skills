@@ -1940,8 +1940,8 @@ def opened_path(path: Path) -> Path:
         if linked:
             raise Withheld(LINKED_IN_SNAPSHOT, confinement.relative(prefix))
     resolved = resolved_path(path)
-    # Redundant while the probe above holds: a path the resolve leads elsewhere passes a link on its way down, which the
-    # probe refuses first. It stays for a link made between the probe and the resolve, which no test makes.
+    # A path the resolve leads elsewhere passes a link on its way down, which the probe above refuses first; this
+    # refuses a link the probe did not see, as one made between the probe and the resolve.
     confinement.judge_resolved(path, resolved)
     return resolved
 

@@ -34,6 +34,7 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import powershell_commands
 import skill_inventory
+import skill_menu
 import snapshot_manifest
 import tree_reader
 from path_containment import within
@@ -290,6 +291,13 @@ class OutsideReadTests(SnapshotTestCase):
             with self.assertRaises(Withheld) as raised:
                 skill_inventory.opened_path(skill.parent / "docs" / "x.md")
             self.assertEqual(skill_inventory.LINKED_IN_SNAPSHOT, raised.exception.reason)
+        self.assertEqual([], fired)
+
+    def test_an_agents_folder_outside_the_snapshot_is_refused_before_it_is_looked_at(self) -> None:
+        # A skill folder not in a skills folder meets no plugin probe, so defined_agents' own judgment of the agents
+        # folder beside its root is all that stands before the look.
+        with confined(self.root, {}), read_spy(self.root) as fired, self.assertRaises(Withheld):
+            skill_inventory.defined_agents(self.outside / "x")
         self.assertEqual([], fired)
 
     def test_confinement_is_held_only_while_its_block_runs(self) -> None:
@@ -650,6 +658,11 @@ class ListingTests(SnapshotTestCase):
             "plugin_lines source": ("source.json", lambda: inventory.plugin_lines(alpha)),
             "plugin_lines metadata": ("deploy-meta/beta.json", lambda: inventory.plugin_lines(alpha)),
             "outside_scripts": ("shared/b.py", lambda: inventory.outside_scripts(self.root / "shared")),
+            "outside_scripts absent": ("gone/b.py", lambda: inventory.outside_scripts(self.root / "gone")),
+            "trigger_scenario_lines": (
+                f"{SCENARIOS}/other/scenario.json",
+                lambda: inventory.trigger_scenario_lines(alpha, "model"),
+            ),
             "dependency_folders": ("skills/beta/scripts/x.py", lambda: inventory.dependency_folders(alpha, [])),
             "defined_agents": ("agents/x.md", lambda: inventory.defined_agents(alpha)),
             "sample_lines": (
@@ -667,6 +680,7 @@ class ListingTests(SnapshotTestCase):
         write(self.root / "plug" / "skills" / "alpha" / "SKILL.md", "---\ndescription: Run.\n---\nRun it.\n")
         write(self.root / ".claude-plugin" / "marketplace.json", json.dumps({"name": "m", "plugins": []}))
         write(self.root / "shared" / "a.py", "pass\n")
+        write(self.root / SCENARIOS / "description" / "scenario.json", json.dumps({"requests": []}))
 
     def test_each_listing_withholds_the_unread_path_only_it_meets(self) -> None:
         for case, (unread, call) in self.cases().items():
@@ -676,6 +690,24 @@ class ListingTests(SnapshotTestCase):
                 with confined(self.root, {unread: "file-size-limit"}), self.assertRaises(Withheld) as raised:
                     call()
                 self.assertEqual(f"{unread} file-size-limit", raised.exception.stated)
+
+
+class ProbeTests(ListingTests):
+    """Each probe of whether a file is there withholds a file the snapshot leaves unread, where the probe would answer
+    as though the file were not there, or were read."""
+
+    @override
+    def cases(self) -> dict[str, tuple[str, Callable[[], object]]]:
+        inventory = skill_inventory
+        alpha = self.root / "skills" / "alpha"
+        return {
+            "source_root": ("deploy-meta/alpha.json", lambda: inventory.source_root(alpha)),
+            "plugin_lines marketplace": (skill_menu.PLUGIN_MARKETPLACE, lambda: inventory.plugin_lines(alpha)),
+            "plugin_hooks": (
+                f"plug/{skill_menu.PLUGIN_HOOKS}",
+                lambda: inventory.plugin_hooks(self.root / "plug" / "skills" / "alpha"),
+            ),
+        }
 
 
 class WithheldTests(SnapshotTestCase):
@@ -704,6 +736,27 @@ class WithheldTests(SnapshotTestCase):
             self.assertEqual(
                 f"{(self.outside / 'x.md').as_posix()} {skill_inventory.OUTSIDE_SNAPSHOT}", raised.exception.stated
             )
+
+    def test_a_resolve_that_lands_elsewhere_in_the_snapshot_is_refused_after_the_probe(self) -> None:
+        # A link the probe does not see, as one made after it looked, which judge_resolved alone then refuses; a resolve
+        # that lands on the path as written, in any case, passes.
+        path = write(self.root / "docs" / "a.md", "A.\n")
+        lands = {"elsewhere": self.root / "docs" / "b.md", "as written": self.root / "DOCS" / "A.md"}
+        for case, resolved in lands.items():
+            with (
+                self.subTest(case=case),
+                confined(self.root, {}),
+                mock.patch.object(skill_inventory, "is_link_or_junction", return_value=False),
+                mock.patch.object(skill_inventory, "resolved_path", return_value=resolved),
+            ):
+                if case == "as written":
+                    self.assertEqual(resolved, skill_inventory.opened_path(path))
+                    continue
+                with self.assertRaises(Withheld) as raised:
+                    skill_inventory.opened_path(path)
+                self.assertEqual(
+                    (skill_inventory.LINKED_IN_SNAPSHOT, "docs/a.md"), (raised.exception.reason, raised.exception.path)
+                )
 
     def test_a_link_state_that_cannot_be_read_withholds_the_path(self) -> None:
         write(self.root / "docs" / "a.md", "A.\n")
