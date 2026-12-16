@@ -1836,7 +1836,7 @@ class UnquotablePathTests(unittest.TestCase):
         self.assertTrue(
             (refusal or "").endswith(
                 "the commands its prompt gives; install the skills in a folder whose path holds none; your home folder "
-                f"{str(home)!r} holds a dollar sign itself, so choose a folder outside it"
+                f"'{home}' holds a dollar sign itself, so choose a folder outside it"
             ),
             refusal,
         )

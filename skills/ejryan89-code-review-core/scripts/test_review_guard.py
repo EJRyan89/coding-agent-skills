@@ -877,7 +877,9 @@ class LocalPathTests(GuardFixture):
     def calls(self, path: str) -> list[tuple[str, dict[str, str]]]:
         """Every guarded call that names `path`, as a file, a folder, or a command's run. The command is written as a
         reviewer could write it, not through `self_check_command`, which refuses a run named as a network share by its
-        two leading backslashes before any reviewer starts, so the guard's own denial is what each call meets."""
+        two leading backslashes before any reviewer starts, so the guard's own denial is what each call meets. The run
+        is `path` as written, never through `Path`, which on Windows turns a share's leading `//` into the two
+        backslashes no command the guard accepts can hold."""
         script = review_run.command_script("review_pipeline.py")
         return [
             ("Read", {"file_path": path}),
@@ -885,10 +887,7 @@ class LocalPathTests(GuardFixture):
             ("Glob", {"pattern": "*.cs", "path": path}),
             ("Write", {"file_path": path}),
             ("Edit", {"file_path": path}),
-            (
-                "Bash",
-                {"command": review_run.SELF_CHECK_COMMAND.format(script=script, run=Path(path), role="csharp-review")},
-            ),
+            ("Bash", {"command": review_run.SELF_CHECK_COMMAND.format(script=script, run=path, role="csharp-review")}),
         ]
 
     def test_network_and_device_paths_are_denied_by_their_text(self) -> None:
@@ -911,7 +910,16 @@ class LocalPathTests(GuardFixture):
             for path in paths:
                 for tool, tool_input in self.calls(path):
                     with self.subTest(path=path, tool=tool):
-                        self.assert_denied(self.decide(tool, **tool_input), "not a network or device path")
+                        expected = "not a network or device path"
+                        if tool == "Bash" and "\\\\" in path:
+                            # Bash reads two backslashes in a command's double quotes as one, so no command the guard
+                            # accepts holds this spelling, and prepare refuses a run named by it: the exact-command
+                            # rule denies it first. The share's `//` spellings keep the path rule for Bash.
+                            expected = (
+                                "run no command except the self-check and source commands the prompt gives, exactly "
+                                "as written"
+                            )
+                        self.assert_denied(self.decide(tool, **tool_input), expected)
             # A relative path names the session's working directory, which a hook event may give as a network one.
             event = {"tool_name": "Read", "tool_input": {"file_path": "x.cs"}, "agent_id": AGENT}
             reason = guard.decide({**event, "cwd": f"//{marker}/share"})
