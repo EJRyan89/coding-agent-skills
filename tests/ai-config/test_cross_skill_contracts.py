@@ -367,7 +367,9 @@ class CrossSkillContractTests(unittest.TestCase):
         )
 
     def test_no_skill_pins_a_model(self) -> None:
-        # In Claude Code a skill's `model` applies for the rest of the turn that invoked it, so a code review
+        # In Claude Code a skill's `model` sets the model for the rest of the turn when the skill is run with `/name`
+        # (and the forked subagent's under `context: fork`); when Claude runs the skill, the session keeps its model.
+        # When the rule was first set, a pin held for the rest of any turn that invoked the skill, so a code review
         # started in the same turn as `update-coding-agent-skills`, then pinned to Haiku, ran every reviewer on Haiku
         # and missed a must-fix finding. A skill runs on the session's model; pin one only with a measured reason
         # and an entry here. Repository skills under .claude/skills are held to the same rule.
