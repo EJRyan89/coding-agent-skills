@@ -718,6 +718,15 @@ def test_a_self_check_whose_run_or_script_its_double_quotes_cannot_keep_is_refus
     assert f'--run "{kept}"' in review_run.self_check_command(kept, "python-review")
 
 
+def test_a_run_on_a_network_share_is_refused_by_its_two_leading_backslashes() -> None:
+    # Inside double quotes Bash reads two backslashes as one, so a run named by its network share's path, as Windows
+    # writes it, is refused before any reviewer starts; a command a reviewer writes naming one is the guard's to deny.
+    run = "\\\\unreachable.invalid\\share\\code-review-run-1"
+    with pytest.raises(review_run.PipelineError) as raised:
+        review_run.self_check_command(Path(run), "python-review")
+    assert str(raised.value).startswith(f"the review run path '{run}' holds two backslashes in a row, which a command")
+
+
 def test_a_start_holding_a_curly_double_quote_falls_back_to_the_resolved_script(tmp_path: Path) -> None:
     # The start's spelling is kept only where the commands can quote it, as the reviewer guard judges a quoted value:
     # PowerShell ends a double-quoted value at a curly double quote, which Bash keeps.

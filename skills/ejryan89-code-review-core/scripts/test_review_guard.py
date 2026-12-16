@@ -875,14 +875,20 @@ class LocalPathTests(GuardFixture):
         self.assertEqual([], touched, "a path the guard refuses by its text is never resolved or tested")
 
     def calls(self, path: str) -> list[tuple[str, dict[str, str]]]:
-        """Every guarded call that names `path`, as a file, a folder, or a command's run."""
+        """Every guarded call that names `path`, as a file, a folder, or a command's run. The command is written as a
+        reviewer could write it, not through `self_check_command`, which refuses a run named as a network share by its
+        two leading backslashes before any reviewer starts, so the guard's own denial is what each call meets."""
+        script = review_run.command_script("review_pipeline.py")
         return [
             ("Read", {"file_path": path}),
             ("Grep", {"pattern": "class", "path": path}),
             ("Glob", {"pattern": "*.cs", "path": path}),
             ("Write", {"file_path": path}),
             ("Edit", {"file_path": path}),
-            ("Bash", {"command": review_run.self_check_command(Path(path), "csharp-review")}),
+            (
+                "Bash",
+                {"command": review_run.SELF_CHECK_COMMAND.format(script=script, run=Path(path), role="csharp-review")},
+            ),
         ]
 
     def test_network_and_device_paths_are_denied_by_their_text(self) -> None:

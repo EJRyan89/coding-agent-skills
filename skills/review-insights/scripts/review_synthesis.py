@@ -717,11 +717,12 @@ def _refuse_unquotable(which: str, path: Path, named: str | None = None) -> None
     """Refuse the synthesis's `which` path as a PersistenceError naming it and the remedy, when the text the self-check
     names it by, `named` or else the path itself, is one the reviewer guard's `quoted_value_refusal` refuses: inside the
     self-check's double quotes a shell would read it otherwise, and so run another command than the one the guard
-    judged, which allows the declared text exactly."""
+    judged, which allows the declared text exactly. The path is named as written, each backslash once, never as
+    Python's repr spells it; the FAILED line prints it through `single_line`, which keeps it on its line."""
     refusal = quoted_value_refusal(str(path) if named is None else named)
     if refusal is not None:
         raise PersistenceError(
-            f"the synthesis {which} path {str(path)!r} {refusal}, which its self-check's double quotes do not keep "
+            f"the synthesis {which} path '{path}' {refusal}, which its self-check's double quotes do not keep "
             f"in Bash and PowerShell, so the synthesis agent could not run it; {UNQUOTABLE_REMEDIES[which]}"
         )
 

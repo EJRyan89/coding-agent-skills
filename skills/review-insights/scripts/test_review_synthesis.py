@@ -619,8 +619,10 @@ class UnquotableSynthesisTests(SynthesisFixture):
         rs.refuse_unquotable_run(kept / "s.py", kept / "r.json", Path("C:\\"))  # refuses nothing, so returns
 
     def test_each_path_the_self_check_names_is_refused_naming_it_and_its_remedy(self) -> None:
+        # The path is named as written, each backslash once, as a Windows path's separators are, never doubled as
+        # Python's repr writes it; the line the script prints flattens what a line cannot hold.
         kept = self.root / "kept"
-        odd = self.root / "a`b"
+        odd = self.root / "a\\x`b"
         for which, given, remedy in (
             ("script", {"script": odd / "s.py"}, "install the skills in a folder whose path holds none"),
             ("report", {"report_path": odd / "r.json"}, "write the report in a folder whose path holds none"),
@@ -635,7 +637,7 @@ class UnquotableSynthesisTests(SynthesisFixture):
             with self.subTest(which=which), self.assertRaises(PersistenceError) as raised:
                 rs.check_command(arguments["script"], arguments["report_path"], arguments["result"])
             message = str(raised.exception)
-            self.assertIn(f"the synthesis {which} path {str(next(iter(given.values())))!r} holds a backtick", message)
+            self.assertIn(f"the synthesis {which} path '{next(iter(given.values()))}' holds a backtick", message)
             self.assertTrue(message.endswith(f"; {remedy}"), message)
         self.assertEqual(
             f'{PYTHON} -B "{kept / "s.py"}" synthesize --report "{kept / "r.json"}" '

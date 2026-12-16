@@ -1777,7 +1777,7 @@ class UnquotablePathTests(unittest.TestCase):
                     with self.assertRaises(RuntimeContractError) as raised:
                         review_source.source_commands(given["run"], "generic-review", script=given["script"])
                     message = str(raised.exception)
-                    self.assertIn(f"the review {which} path {str(given[which])!r} holds {named}", message)
+                    self.assertIn(f"the review {which} path '{given[which]}' holds {named}", message)
         # A trailing backslash would escape the closing quote.
         with self.assertRaisesRegex(RuntimeContractError, "ends in a backslash"):
             review_source.source_commands(run, "generic-review", script=f"{script}\\")
@@ -1855,6 +1855,23 @@ class UnquotablePathTests(unittest.TestCase):
             with self.subTest(failure=failure), mock.patch.object(Path, "home", return_value=home), lookup:
                 refusal = review_guard.unquotable_command_path("script", home / "s.py")
             self.assertTrue((refusal or "").endswith("; install the skills in a folder whose path holds none"), refusal)
+
+    def test_a_refused_path_and_the_home_are_named_as_written(self) -> None:
+        # Each backslash is named once, as a Windows path's separators are written, never doubled as Python's repr
+        # writes it; the line a script prints flattens what a line cannot hold.
+        self.assertTrue(
+            (review_guard.unquotable_command_path("run", "C:\\t\\a$b") or "").startswith(
+                "the review run path 'C:\\t\\a$b' holds a dollar sign,"
+            )
+        )
+        home = Path(tempfile.gettempdir()) / "a\\svc$"
+        with mock.patch.object(Path, "home", return_value=home):
+            refusal = review_guard.unquotable_command_path("script", home / "s.py") or ""
+        self.assertTrue(refusal.startswith(f"the review script path '{home / 's.py'}' holds a dollar sign,"), refusal)
+        self.assertTrue(
+            refusal.endswith(f"; your home folder '{home}' holds a dollar sign itself, so choose a folder outside it"),
+            refusal,
+        )
 
     def test_the_refusal_refuses_exactly_what_the_guard_denies_in_a_command_s_quotes(self) -> None:
         # The guard's SHELL_BREAKS and trailing-backslash rule are the one definition; a path the prompt could give

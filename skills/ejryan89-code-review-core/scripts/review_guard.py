@@ -1325,7 +1325,8 @@ def unquotable_command_path(which: str, path: str | os.PathLike[str]) -> str | N
     refused before any reviewer starts, with the remedy, or None when it can: a command the guard then denied, or a
     shell ran with another path, would fail every source read and self-check, and the review would judge the change
     without them. A path the home folder puts the character in says so, since moving the run or the skills elsewhere
-    under it would not help."""
+    under it would not help. The path is named as written, each backslash once, never as Python's repr spells it; a
+    script prints the refusal through `single_line`, which keeps it on its line."""
     text = str(path)
     refusal = quoted_value_refusal(text)
     if refusal is None:
@@ -1339,9 +1340,9 @@ def unquotable_command_path(which: str, path: str | os.PathLike[str]) -> str | N
         home = absolute_home()
         held = quoted_value_refusal(str(home))
         if held is not None and within(text, home):
-            remedy += f"; your home folder {str(home)!r} {held} itself, so choose a folder outside it"
+            remedy += f"; your home folder '{home}' {held} itself, so choose a folder outside it"
     return (
-        f"the review {which} path {text!r} {refusal}, which a command's double quotes do not keep in Bash and "
+        f"the review {which} path '{text}' {refusal}, which a command's double quotes do not keep in Bash and "
         f"PowerShell, so no reviewer could run the commands its prompt gives; {remedy}"
     )
 
