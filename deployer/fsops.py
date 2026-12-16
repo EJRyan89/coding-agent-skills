@@ -84,7 +84,7 @@ def _rename_refusing_existing(source: Path, destination: Path) -> bool:
     An existing destination, a link to nothing included, raises FileExistsError naming the destination, as the check
     before a rename does, and so does the source's own entry (`_refuse_own_entry`); any other failure raises the
     OSError os.rename would, naming the source and the destination, one that sets no errno as EIO, and a path holding
-    a NUL raises os.rename's ValueError before anything is looked up, as it does where the fallback renames. Success is
+    a NUL raises a ValueError before anything is looked up, as os.rename does where the fallback renames. Success is
     the call's return value alone. The call raises the audit event os.rename raises, so an audit hook, such as the
     fault runner's guard, judges the move as it judges a rename.
     """
