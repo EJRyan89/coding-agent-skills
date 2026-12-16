@@ -515,9 +515,17 @@ class RecoveryTests(RecoveryTestCase):
                 }
             ),
         )
-        self.deploy_fails("--all", pattern="Install verification failed")
+        result = self.deploy_fails("--all", pattern="Install verification failed")
         self.assertTrue((self.skills_dir / "alpha.deploying-bak" / "SKILL.md").is_file())
         self.assertTrue(journal.is_file())
+        # Both of the stop's ERROR lines go to the error stream, as every ERROR line recovery prints does.
+        self.assertEqual(
+            [
+                "  ERROR: Install verification failed. Retaining all backups and journal.",
+                f"  ERROR: Recovery has unreconciled entries. Journal retained at: {forward(journal)}",
+            ],
+            [line for line in result.stderr.splitlines() if line.startswith("  ERROR: ")],
+        )
 
     def test_unknown_journal_operation_is_rejected(self) -> None:
         self.deployed(("alpha", "Alpha content"))
@@ -3545,6 +3553,22 @@ class ManifestStateTests(RecoveryTestCase):
         self.assertIn(f"Recovering committed run {run} (completing finalization)...", result.output)
         self.assertEqual(installed, hashing.hash_path(self.skills_dir / "alpha"))
         self.assertFalse((self.skills_dir / "alpha.deploying-bak").exists())
+
+    def test_a_run_whose_journal_holds_no_entry_yet_beside_no_manifest_is_refused_too(self) -> None:
+        # Beside a manifest such a run is only deleted; beside none, whether it was committed cannot be told either.
+        self.deployed(("alpha", "Alpha content"))
+        run = "20260101-000000-unwritten"
+        self.write(self.staging_run(run) / "journal.jsonl", "")
+        self.manifest_file.rename(self.root / "moved-manifest.json")
+        result = self.deploy_fails("--all", "--dry-run", pattern="is missing, but run")
+        self.assert_refusal(
+            result.output,
+            f"ERROR: The manifest {forward(self.manifest_file)} is missing, but run {run}'s journal remains, so "
+            "whether that run was committed cannot be told.",
+            "Put back the manifest you moved, if you did. Otherwise reconcile the run by hand, then rerun with "
+            "--dry-run: a run an earlier release left unfinished on a first deployment was not committed.",
+            SEE_RECOVERY_FAILED,
+        )
 
     def test_a_first_deployment_saves_the_empty_manifest_before_its_journal_and_a_kill_then_rolls_back(self) -> None:
         # A first deployment journals beside a manifest too, so a run killed before its commit is told from one whose

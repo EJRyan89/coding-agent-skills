@@ -1040,9 +1040,11 @@ class RecoveryGuideTests(unittest.TestCase):
 
 def test_a_backup_goes_below_a_deployment_root_whose_path_holds_an_uppercase_letter(tmp_path: Path) -> None:
     # The root's key and its backups' key are made alike, so a case-sensitive root with uppercase in its path is not
-    # read as one its backups leave.
-    paths = Paths(tmp_path / "source", tmp_path / "Home")
-    paths.dest_dir.mkdir(parents=True)
-    destination = journal.prepare_backup_destination(DISK, paths, "run-1", "demo", "claude")
-    assert destination == paths.dest_dir / ".backups" / "run-1" / "demo"
-    assert destination.parent.is_dir()
+    # read as one its backups leave. Both answers of the volume are asked on every platform, whichever this one gives.
+    for folds in (True, False):
+        paths = Paths(tmp_path / "source", tmp_path / f"Home-{folds}")
+        paths.dest_dir.mkdir(parents=True)
+        with mock.patch("path_keys.folds_case", return_value=folds):
+            destination = journal.prepare_backup_destination(DISK, paths, "run-1", "demo", "claude")
+        assert destination == paths.dest_dir / ".backups" / "run-1" / "demo"
+        assert destination.parent.is_dir()

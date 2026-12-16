@@ -403,6 +403,19 @@ class RecoveryPresenceTests(DeployerTestCase):
         with stat_failing_at(destination), contextlib.redirect_stderr(io.StringIO()):
             self.assertFalse(journal._guarded(DISK, self.RUN, destination, step))
 
+    def test_undoing_a_preserve_whose_backups_folder_is_unusable_reports_the_refusal_and_fails_the_step(self) -> None:
+        preserve = {"op": "preserve", "item": "alpha"}
+        backups = self.skills_dir / ".backups"
+        self.skills_dir.mkdir(parents=True, exist_ok=True)
+        backups.write_text("", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as reported:
+            self.assertFalse(journal._undo_preserve(DISK, self.paths, self.RUN, cast(Any, preserve)))
+        self.assert_refusal(
+            reported.getvalue(),
+            f"ERROR: Backup path is not a directory: {forward(backups)}",
+            "Replace it with a real directory after verifying its contents, then retry.",
+        )
+
     def test_keeping_a_backup_over_a_place_it_cannot_stat_keeps_the_copy_beside_its_item(self) -> None:
         transient, entry = self.moved_aside("alpha")
         destination = self.skills_dir / ".backups" / self.RUN / "alpha"
