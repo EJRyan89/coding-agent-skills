@@ -97,9 +97,10 @@ class FilesystemOperationTests(unittest.TestCase):
         for shape, source, destination in self.move_targets():
             with self.subTest(shape):
                 before = self.held(source, destination)
-                with self.assertRaises(FileExistsError):
+                with self.assertRaises(FileExistsError) as raised:
                     fsops.move(source, destination)
                 self.assertEqual(before, self.held(source, destination))
+                self.assertEqual(os.strerror(errno.EEXIST), raised.exception.strerror)
 
     def test_move_never_replaces_a_destination_made_after_its_check(self) -> None:
         # The check reads nothing there, standing for a destination another program made just after it: the rename
@@ -202,7 +203,10 @@ class FilesystemOperationTests(unittest.TestCase):
             self.assertRaises(FileExistsError) as raised,
         ):
             fsops.move(source, destination)
-        self.assertEqual((errno.EEXIST, str(destination)), (raised.exception.errno, raised.exception.filename))
+        self.assertEqual(
+            (errno.EEXIST, os.strerror(errno.EEXIST), str(destination)),
+            (raised.exception.errno, raised.exception.strerror, raised.exception.filename),
+        )
         self.assertIsNone(raised.exception.__cause__)
 
     def test_a_no_replace_rename_s_other_failure_is_raised_as_os_rename_raises_it(self) -> None:
@@ -212,8 +216,8 @@ class FilesystemOperationTests(unittest.TestCase):
         ):
             fsops.move(self.root / "source", self.root / "destination")
         self.assertEqual(
-            (errno.EACCES, str(self.root / "source"), str(self.root / "destination")),
-            (raised.exception.errno, raised.exception.filename, raised.exception.filename2),
+            (errno.EACCES, os.strerror(errno.EACCES), str(self.root / "source"), str(self.root / "destination")),
+            (raised.exception.errno, raised.exception.strerror, raised.exception.filename, raised.exception.filename2),
         )
 
     def test_a_no_replace_rename_that_fails_without_an_errno_is_never_taken_for_a_rename(self) -> None:
@@ -223,8 +227,8 @@ class FilesystemOperationTests(unittest.TestCase):
         ):
             fsops.move(self.root / "source", self.root / "destination")
         self.assertEqual(
-            (errno.EIO, str(self.root / "source"), str(self.root / "destination")),
-            (raised.exception.errno, raised.exception.filename, raised.exception.filename2),
+            (errno.EIO, os.strerror(errno.EIO), str(self.root / "source"), str(self.root / "destination")),
+            (raised.exception.errno, raised.exception.strerror, raised.exception.filename, raised.exception.filename2),
         )
 
     def test_a_move_onto_the_source_s_own_entry_is_refused_before_the_no_replace_rename(self) -> None:
@@ -243,7 +247,9 @@ class FilesystemOperationTests(unittest.TestCase):
                 self.assertRaises(FileExistsError) as raised,
             ):
                 fsops.move(source, destination)
-            self.assertEqual(str(destination), raised.exception.filename)
+            self.assertEqual(
+                (os.strerror(errno.EEXIST), str(destination)), (raised.exception.strerror, raised.exception.filename)
+            )
         renamed.assert_not_called()
         self.assertEqual(["linked.txt", "new.txt"], sorted(path.name for path in self.root.iterdir()))
 
@@ -287,6 +293,32 @@ class FilesystemOperationTests(unittest.TestCase):
                 fsops.move(source, destination)
             assert isinstance(called, mock.Mock)
             called.assert_called_once_with(*expected)
+
+    def test_each_no_replace_rename_s_refusal_reads_the_errno_its_own_call_set(self) -> None:
+        # errno_after answers only for the call that failed, so a refusal read from any other call, or never read, is
+        # seen: the existing destination is refused naming it, on every platform, for each library's rename.
+        source, destination = self.root / "source", self.root / "destination"
+        for name, renaming in (
+            ("renamex_np", ctypes_bindings.NoReplaceRename(renamex_np=mock.Mock(return_value=-1), renameat2=None)),
+            ("renameat2", ctypes_bindings.NoReplaceRename(renamex_np=None, renameat2=mock.Mock(return_value=-1))),
+        ):
+
+            def errno_after(call: str, name: str = name) -> int:
+                if call != name:
+                    raise AssertionError(f"the errno of {call} was read after {name} failed")
+                return errno.EEXIST
+
+            with (
+                self.subTest(name),
+                mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=renaming),
+                mock.patch.object(ctypes_bindings, "errno_after", side_effect=errno_after),
+                self.assertRaises(FileExistsError) as raised,
+            ):
+                fsops.move(source, destination)
+            self.assertEqual(
+                (errno.EEXIST, os.strerror(errno.EEXIST), str(destination)),
+                (raised.exception.errno, raised.exception.strerror, raised.exception.filename),
+            )
 
     def test_a_move_raises_the_audit_event_os_rename_raises(self) -> None:
         (self.root / "new.txt").write_text("new\n", encoding="utf-8")
