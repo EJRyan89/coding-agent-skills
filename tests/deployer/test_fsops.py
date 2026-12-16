@@ -87,6 +87,19 @@ class FilesystemOperationTests(unittest.TestCase):
             ("file onto directory", self.root / "new.txt", self.root / "old-skill"),
         ]
 
+    @staticmethod
+    def refusal_reason(source: Path, destination: Path) -> str | None:
+        """The reason a refused move carries: the errno's own text where the move refuses, through the C library's
+        no-replace rename or the check before a rename, and the platform rename's own words where that rename refuses
+        itself, as Windows' does, whose reason the move passes on."""
+        if platform_support.RENAME_REPLACES:
+            return os.strerror(errno.EEXIST)
+        try:
+            source.rename(destination)
+        except FileExistsError as refused:
+            return refused.strerror
+        raise AssertionError(f"the platform's rename replaced {destination}")
+
     def test_move_renames_onto_a_free_destination(self) -> None:
         (self.root / "new.txt").write_text("new\n", encoding="utf-8")
         fsops.move(self.root / "new.txt", self.root / "moved.txt")
@@ -100,7 +113,8 @@ class FilesystemOperationTests(unittest.TestCase):
                 with self.assertRaises(FileExistsError) as raised:
                     fsops.move(source, destination)
                 self.assertEqual(before, self.held(source, destination))
-                self.assertEqual(os.strerror(errno.EEXIST), raised.exception.strerror)
+                self.assertEqual((errno.EEXIST, str(destination)), (raised.exception.errno, raised.exception.filename))
+                self.assertEqual(self.refusal_reason(source, destination), raised.exception.strerror)
 
     def test_move_never_replaces_a_destination_made_after_its_check(self) -> None:
         # The check reads nothing there, standing for a destination another program made just after it: the rename
