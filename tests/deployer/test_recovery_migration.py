@@ -968,8 +968,10 @@ class RecoveryFailureTests(RecoveryTestCase):
     def test_only_the_deletion_name_is_looked_at_where_the_root_is_no_folder(self) -> None:
         self.write(self.root / "a-file", "not a folder\n")
         for root in (self.root / "a-file", self.root / "missing"):
-            with self.subTest(root=root.name):
+            # A root that is no folder holds no spare deletion name, so nothing is named as a root it could not list.
+            with self.subTest(root=root.name), mock.patch.object(DISK, "warn") as warned:
                 self.assertEqual([], journal._deletion_leftovers(DISK, root / deletion_name("alpha")))
+            warned.assert_not_called()
 
     def test_a_backup_directory_that_cannot_be_created_keeps_the_copy_and_finishes_a_committed_run(self) -> None:
         self.committed_fixture(retain=True)
@@ -1135,6 +1137,16 @@ class RecoveryFailureTests(RecoveryTestCase):
         # An OSError raised with a message alone has no filename and no strerror: the report names the step's path
         # and the message, pinned against a literal.
         self.committed_fixture(retain=False)
+        alpha = self.skills_dir / "alpha"
+        with failing_at("hash_path", alpha, "deployer.hashing", OSError("synthetic plain failure")):
+            result = self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
+        self.assert_lines(
+            result.output, f"  ERROR: Recovery of run {self.HELD} failed at {forward(alpha)}: synthetic plain failure"
+        )
+
+    def test_an_os_error_naming_no_path_or_reason_is_named_at_its_rollback_step_by_its_message(self) -> None:
+        # The rollback's twin of the test above: its steps are named by the item each undoes.
+        self.rolled_back_fixture()
         alpha = self.skills_dir / "alpha"
         with failing_at("hash_path", alpha, "deployer.hashing", OSError("synthetic plain failure")):
             result = self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
