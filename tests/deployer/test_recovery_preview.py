@@ -7,6 +7,7 @@ import errno
 import importlib
 import inspect
 import io
+import os
 import shutil
 import sys
 import tempfile
@@ -273,6 +274,8 @@ class PendingRunPreviewTests(RecoveryTestCase):
         )
         self.assertIn("  WARNING: Cannot rollback install of alpha (hash mismatch)", judged[0].lines)
         self.assertIn("  WARNING: Cannot rollback install of beta (hash mismatch)", judged[1].lines)
+        # Each run carries only the lines its own recovery prints, never those of the runs before it.
+        self.assertNotIn("  WARNING: Cannot rollback install of alpha (hash mismatch)", judged[1].lines)
 
     def test_a_journal_whose_lines_end_in_carriage_returns_around_a_blank_line_is_read_as_its_newline_form(
         self,
@@ -434,7 +437,12 @@ class PreviewIOTests(unittest.TestCase):
         self.laid_out()
         with self.assertRaises(FileExistsError) as taken:
             self.preview.relocate(self.alpha, beta)
-        self.assertEqual((errno.EEXIST, str(beta)), (taken.exception.errno, taken.exception.filename))
+        with self.assertRaises(FileExistsError) as refused:
+            DISK.relocate(self.alpha, beta)
+        self.assertEqual(
+            (errno.EEXIST, refused.exception.strerror, str(beta)),
+            (taken.exception.errno, taken.exception.strerror, taken.exception.filename),
+        )
         # A move from nothing, or into a folder that is not there, fails on disk too and changes nothing, so the disk's
         # own move answers for each: the same error, naming the source and then the destination.
         for source, destination in (
@@ -461,6 +469,23 @@ class PreviewIOTests(unittest.TestCase):
         self.preview.relocate(self.alpha, beta)
         with self.assertRaises(FileNotFoundError):
             self.preview.relocate(self.alpha, self.root / "again")
+
+    def test_a_copy_moved_into_a_folder_and_a_made_folder_move_with_what_holds_them(self) -> None:
+        beta = self.root / "beta"
+        beta.mkdir()
+        (beta / "SKILL.md").write_text("beta\n", encoding="utf-8")
+        self.laid_out()
+        self.preview.relocate(beta, self.alpha / "beta")
+        moved = self.root / "moved"
+        self.preview.relocate(self.alpha, moved)
+        self.assertEqual(hashing.hash_path(beta), self.preview.hash_present(moved / "beta"))
+        self.assertEqual([moved / "beta"], self.preview.matching(moved, "beta"))
+        made, moved_made = self.root / "made", self.root / "moved-made"
+        self.preview.make_directories(made)
+        self.preview.relocate(made, moved_made)
+        self.assertTrue(self.preview.is_directory(moved_made))
+        self.assertEqual(hashing.tree_hash({}), self.preview.hash_present(moved_made))
+        self.assertFalse(self.preview.is_occupied(made))
 
     def test_a_removed_path_and_everything_below_it_read_as_nothing(self) -> None:
         self.preview.make_directories(self.alpha / "made")
@@ -493,8 +518,12 @@ class PreviewIOTests(unittest.TestCase):
         self.assertEqual(hashing.hash_path(self.alpha), self.preview.hash_present(run / "alpha"))
         # Making it again finds it there, and a file in the way is refused as mkdir refuses it.
         self.preview.make_directories(run)
-        with self.assertRaises(FileExistsError):
+        with self.assertRaises(FileExistsError) as in_the_way:
             self.preview.make_directories(run / "alpha" / "SKILL.md")
+        self.assertEqual(
+            (errno.EEXIST, os.strerror(errno.EEXIST), str(run / "alpha" / "SKILL.md")),
+            (in_the_way.exception.errno, in_the_way.exception.strerror, in_the_way.exception.filename),
+        )
 
     def test_a_listing_holds_what_the_preview_moved_in_and_not_what_it_moved_away(self) -> None:
         left = self.root / ".alpha.deploying-del.0001"
@@ -505,8 +534,9 @@ class PreviewIOTests(unittest.TestCase):
         self.assertEqual([left, spare], self.preview.matching(self.root, ".alpha.deploying-del.*"))
         self.preview.remove(left)
         self.assertEqual([spare], self.preview.matching(self.root, ".alpha.deploying-del.*"))
-        with self.assertRaises(ValueError):
-            self.preview.matching(self.root, "*/SKILL.md")
+        for pattern in ("*/SKILL.md", "**"):
+            with self.subTest(pattern=pattern), self.assertRaises(ValueError):
+                self.preview.matching(self.root, pattern)
 
     def test_a_path_is_keyed_as_its_folder_compares_names(self) -> None:
         self.preview.remove(self.root / "ALPHA")
@@ -524,15 +554,28 @@ class PreviewIOTests(unittest.TestCase):
         self.preview.relocate(self.root / "beside", moved)
         self.assertTrue(self.preview.is_occupied(moved))
         self.assertTrue(self.preview.is_link_or_junction(moved))
-        for read in (self.preview.is_directory, self.preview.kind_of, self.preview.canonical_directory):
-            with self.subTest(read=read.__name__), self.assertRaises(OSError) as refused:
+        follows = "the preview cannot follow a link it moved to another folder"
+        resolves = "the preview cannot resolve a path through a copy it moved"
+        for read, reason in (
+            (self.preview.is_directory, follows),
+            (self.preview.kind_of, follows),
+            (lambda path: self.preview.matching(path, "*"), follows),
+            (self.preview.canonical_directory, resolves),
+        ):
+            with self.subTest(reason=reason), self.assertRaises(OSError) as refused:
                 read(moved)
-            self.assertEqual(errno.ENOTSUP, refused.exception.errno)
+            self.assertEqual(
+                (errno.ENOTSUP, reason, str(moved)),
+                (refused.exception.errno, refused.exception.strerror, refused.exception.filename),
+            )
+        # The first read the preview cannot answer is the one kept, named by its path.
+        self.assertEqual(f"{platform_support.normalize(moved)}: {follows}", self.preview.cannot_tell)
         with self.assertRaises(OSError):
             self.preview.is_occupied(moved / "SKILL.md")
-        # Hashing refuses a link without following it, wherever it stands.
-        with self.assertRaises(DeployError):
-            self.preview.hash_present(moved)
+        # Hashing refuses a link without following it, wherever it stands, and so does the list of what it leaves out.
+        for read in (self.preview.hash_present, self.preview.left_out):
+            with self.subTest(read=read.__name__), self.assertRaises(DeployError):
+                read(moved)
 
     def test_a_folder_the_preview_changed_something_inside_is_neither_hashed_nor_resolved_through(self) -> None:
         self.preview.make_directories(self.alpha / "made")
@@ -552,6 +595,10 @@ class PreviewIOTests(unittest.TestCase):
         self.assertEqual(
             f"{platform_support.canonical_directory(self.root)}/moved/made",
             self.preview.canonical_directory(moved / "made"),
+        )
+        self.assertEqual(
+            f"{platform_support.canonical_directory(self.root)}/moved/made/below/deeper",
+            self.preview.canonical_directory(moved / "made" / "below" / "deeper"),
         )
         with self.assertRaises(OSError):
             self.preview.canonical_directory(moved / "SKILL.md")
