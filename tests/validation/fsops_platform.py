@@ -162,6 +162,8 @@ PLATFORM_TOKENS: dict[str, tuple[str, ...]] = {
     "keyword": ("creationflags", "startupinfo", "start_new_session", "process_group", "preexec_fn"),
     "module": (
         "ctypes",
+        # The one module that loads a foreign library and declares its functions, each of one platform's library.
+        "ctypes_bindings",
         "winreg",
         "msvcrt",
         "_winapi",
@@ -470,6 +472,10 @@ FILESYSTEM_WRITES: dict[str, frozenset[str]] = {
             # An archive's members, extracted from a tarfile.TarFile or a zipfile.ZipFile.
             "extractall",
             "extract",
+            # The C library's renames that refuse an existing destination, called on the record
+            # ejryan89-skill-core's ctypes_bindings.no_replace_rename hands out.
+            "renamex_np",
+            "renameat2",
         }
     ),
     "qualified": frozenset(

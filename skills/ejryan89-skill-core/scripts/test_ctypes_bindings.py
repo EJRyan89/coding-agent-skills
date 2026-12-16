@@ -156,21 +156,22 @@ def layout(structure: type[ctypes.Structure] | type[ctypes.Union]) -> Layout:
 def fake_windows(test: unittest.TestCase, library: object = None) -> None:
     """Run the rest of `test` as Windows, with `library`, when given, as every library ctypes.WinDLL loads, and with
     kernel32's cache cleared now and once the patches are undone, so no record built here outlives the test."""
-    _fresh_kernel32(test)
+    _fresh_loaders(test)
     _patch(test, mock.patch.object(sys, "platform", "win32"))
     if library is not None:
         _patch(test, mock.patch("ctypes.WinDLL", create=True, return_value=library))
 
 
 def fake_platform(test: unittest.TestCase, platform: str) -> None:
-    """Run the rest of `test` as `platform`, with kernel32's cache cleared now and once the patch is undone."""
-    _fresh_kernel32(test)
+    """Run the rest of `test` as `platform`, with each loader's cache cleared now and once the patch is undone."""
+    _fresh_loaders(test)
     _patch(test, mock.patch.object(sys, "platform", platform))
 
 
-def _fresh_kernel32(test: unittest.TestCase) -> None:
-    ctypes_bindings.kernel32.cache_clear()
-    test.addCleanup(ctypes_bindings.kernel32.cache_clear)
+def _fresh_loaders(test: unittest.TestCase) -> None:
+    for loader in (ctypes_bindings.kernel32, ctypes_bindings.no_replace_rename):
+        loader.cache_clear()
+        test.addCleanup(loader.cache_clear)
 
 
 def _patch(test: unittest.TestCase, patcher: Any) -> None:
@@ -228,6 +229,10 @@ DECLARATIONS: dict[str, tuple[list[Any], Any]] = {
         [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t],
         ctypes.c_int,
     ),
+    # int renamex_np(const char *, const char *, unsigned int) and
+    # int renameat2(int, const char *, int, const char *, unsigned int).
+    "renamex_np": ([ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint], ctypes.c_int),
+    "renameat2": ([ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint], ctypes.c_int),
 }
 
 
@@ -400,7 +405,12 @@ class DeclarationTests(unittest.TestCase):
         self.assertIs(restype, function.restype)
 
     def test_the_table_holds_every_function_a_record_hands_out(self) -> None:
-        records = (ctypes_bindings.Kernel32, ctypes_bindings.Ntdll, ctypes_bindings.Libc)
+        records = (
+            ctypes_bindings.Kernel32,
+            ctypes_bindings.Ntdll,
+            ctypes_bindings.Libc,
+            ctypes_bindings.NoReplaceRename,
+        )
         self.assertEqual(sorted(DECLARATIONS), sorted(name for record in records for name in record_fields(record)))
 
     def test_kernel32_declares_every_function_it_hands_out_and_is_loaded_once(self) -> None:
@@ -442,11 +452,41 @@ class DeclarationTests(unittest.TestCase):
             self.assert_declared(ctypes_bindings.libc(), library)
         load.assert_called_once_with(None, use_errno=True)
 
+    def test_the_no_replace_rename_is_the_c_library_s_own_with_errno_kept_and_this_platform_s_function(self) -> None:
+        for platform, name in (("darwin", "renamex_np"), ("linux", "renameat2")):
+            with self.subTest(platform=platform):
+                library = declared_library(name)
+                fake_platform(self, platform)
+                with mock.patch("ctypes.CDLL", return_value=library) as load:
+                    record = ctypes_bindings.no_replace_rename()
+                    self.assertIs(record, ctypes_bindings.no_replace_rename())
+                load.assert_called_once_with(None, use_errno=True)
+                self.assert_declared(record, library)
+                self.assertEqual([name], [field for field in record_fields(type(record)) if getattr(record, field)])
+
+    def test_a_c_library_without_this_platform_s_no_replace_rename_is_an_os_error(self) -> None:
+        # An older glibc has no renameat2, and a library lacking renamex_np is refused alike.
+        for platform, other in (("darwin", "renameat2"), ("linux", "renamex_np")):
+            with self.subTest(platform=platform):
+                fake_platform(self, platform)
+                with (
+                    mock.patch("ctypes.CDLL", return_value=declared_library(other)),
+                    self.assertRaisesRegex(OSError, "lacks a function declared here"),
+                ):
+                    ctypes_bindings.no_replace_rename()
+
+    def test_the_no_replace_rename_flags_are_the_c_libraries_values(self) -> None:
+        # Pinned as literals from <stdio.h> on macOS, and <linux/fs.h> and <fcntl.h> on Linux.
+        self.assertEqual(4, ctypes_bindings.RENAME_EXCL)
+        self.assertEqual(1, ctypes_bindings.RENAME_NOREPLACE)
+        self.assertEqual(-100, ctypes_bindings.AT_FDCWD)
+
     def test_each_loader_refuses_another_platform(self) -> None:
         for loader, other in (
             (ctypes_bindings.kernel32, "darwin"),
             (ctypes_bindings.ntdll, "linux"),
             (ctypes_bindings.libc, "win32"),
+            (ctypes_bindings.no_replace_rename, "win32"),
         ):
             with self.subTest(loader=loader.__name__):
                 fake_platform(self, other)
@@ -465,7 +505,12 @@ class DeclarationTests(unittest.TestCase):
         ]
         self.assertTrue(all(conventions))
         self.assertEqual(sum(len(names) for names in conventions), len(set().union(*conventions)))
-        functions = {*KERNEL32, *record_fields(ctypes_bindings.Ntdll), *record_fields(ctypes_bindings.Libc)}
+        functions = {
+            *KERNEL32,
+            *record_fields(ctypes_bindings.Ntdll),
+            *record_fields(ctypes_bindings.Libc),
+            *record_fields(ctypes_bindings.NoReplaceRename),
+        }
         self.assertEqual(functions, set().union(*conventions))
         self.assertEqual(functions, set(ctypes_bindings.CONVENTIONS))
 
@@ -508,17 +553,27 @@ class ErrorReaderTests(unittest.TestCase):
         )
 
     def test_errno_is_read_after_an_errno_function(self) -> None:
-        fake_platform(self, "darwin")
-        with mock.patch.object(ctypes, "get_errno", return_value=2):
-            self.assertEqual(2, ctypes_bindings.errno_after("sysctlbyname"))
+        for platform, call in (("darwin", "sysctlbyname"), ("darwin", "renamex_np"), ("linux", "renameat2")):
+            with self.subTest(call=call), mock.patch.object(ctypes, "get_errno", return_value=2):
+                fake_platform(self, platform)
+                self.assertEqual(2, ctypes_bindings.errno_after(call))  # type: ignore[arg-type]  # each an ErrnoCall
 
     def test_errno_is_read_only_on_the_platform_of_the_functions_that_set_it(self) -> None:
-        for other in ("win32", "linux"):
-            with self.subTest(platform=other), mock.patch.object(ctypes, "get_errno", return_value=2) as read:
-                fake_platform(self, other)
-                with self.assertRaises(OSError):
-                    ctypes_bindings.errno_after("sysctlbyname")
-                read.assert_not_called()
+        # Pinned as literals: sysctlbyname and renamex_np are macOS's, renameat2 Linux's.
+        for call, others in (
+            ("sysctlbyname", ("win32", "linux")),
+            ("renamex_np", ("win32", "linux")),
+            ("renameat2", ("win32", "darwin")),
+        ):
+            for other in others:
+                with (
+                    self.subTest(call=call, platform=other),
+                    mock.patch.object(ctypes, "get_errno", return_value=2) as read,
+                ):
+                    fake_platform(self, other)
+                    with self.assertRaises(OSError):
+                        ctypes_bindings.errno_after(call)  # type: ignore[arg-type]  # each an ErrnoCall
+                    read.assert_not_called()
 
     def test_a_reader_of_another_convention_or_an_undeclared_function_is_refused(self) -> None:
         for read in (

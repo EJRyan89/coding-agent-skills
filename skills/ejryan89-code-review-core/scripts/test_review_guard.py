@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, ClassVar, override
 from unittest import mock
@@ -41,6 +41,7 @@ import snapshot_manifest
 from executable_locator import PYTHON
 from review_source import filled, source_commands
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
+from test_file_lock import make_socket, writers_opened
 from test_path_keys import case_sensitive_folder, hard_link_pair
 from test_review_archive import unstatable
 from test_review_io import UNPARSEABLE_JSON
@@ -3340,6 +3341,24 @@ class PruneTests(GuardFixture):
                 self.assertTrue(stale.exists(), "the prune is left, and the claim is made")
                 self.claim("sql-review", agent=THIRD_AGENT)
                 self.assertFalse(stale.exists())
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO, socket file, or device a folder can hold as one")
+    def test_anything_but_a_regular_file_at_the_prune_lock_is_kept_and_leaves_the_prune(self) -> None:
+        # macOS refused a FIFO's lock as a file system with no lock, so the guard deleted the FIFO and pruned unlocked.
+        made: dict[str, Callable[[Path], object]] = {
+            "a FIFO": os.mkfifo,  # type: ignore[attr-defined, unused-ignore]  # POSIX only: the test skips Windows
+            "a socket": make_socket,
+            "a link to a device": lambda path: path.symlink_to(os.devnull),
+        }
+        for kind, make in made.items():
+            with self.subTest(kind):
+                stale, _denied = self.stale_claim("of a run that is gone")
+                lock = self.claims / guard.PRUNE_LOCK
+                make(lock)
+                with writers_opened(lock):
+                    self.claim()
+                self.assertFalse(stat.S_ISREG(lock.lstat().st_mode))
+                self.assertTrue(stale.exists(), "the prune is left, and the claim is made")
 
     def test_a_file_system_with_no_lock_at_all_prunes_unlocked_and_keeps_no_lock_file(self) -> None:
         stale, _denied = self.stale_claim("of a run that is gone")

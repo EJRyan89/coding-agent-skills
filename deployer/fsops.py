@@ -5,14 +5,17 @@ Tests replace these functions to inject failures at precise points.
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import stat
+import sys
 import tarfile
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+import ctypes_bindings
 import file_lock
 import file_presence
 from atomic_file import ReadOnlyTargetError, create_exclusive, is_read_only, while_refused
@@ -23,7 +26,15 @@ PLATFORM_ALLOWED = {
     "chmod": "remove() adds owner write permission to retry deleting a file Windows marks read-only, such as a "
     "version-control pack file; changing a permission is a filesystem write, so it belongs here, not in "
     "platform_support",
+    "ctypes_bindings": "move() renames through the C library's no-replace rename, which ctypes_bindings declares on "
+    "macOS and Linux; the rename is a filesystem write, so it is made here, not in platform_support",
 }
+
+# The errors a no-replace rename gives where the platform has it but the call cannot be made here, leaving both paths
+# as they were: ENOSYS, a kernel without renameat2; EINVAL, ENOTSUP, and EOPNOTSUPP, a file system that does not
+# take the flag, such as a network or FAT volume; and EPERM, a sandbox that refuses the call. A move that meets one
+# renames with the check before it instead, and a genuine EINVAL or EPERM comes back from that rename as it came.
+NO_REPLACE_UNAVAILABLE = frozenset({errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM})
 
 
 # The mode Python's open gives a new file, less the umask, which write_file gives each file it creates.
@@ -39,14 +50,91 @@ PRESENCE_ALLOWED = {
 
 
 def move(source: Path, destination: Path) -> None:
-    """Rename without ever replacing an existing destination: a FileExistsError leaves both as they were.
+    """Rename refusing an existing destination: a FileExistsError naming the destination leaves both as they were.
 
     Journal finalization and recovery rely on it, and so does the lock's removal of a stale record, which moves a
-    record another deployment took meanwhile back only while nothing is in its place, so platform_support refuses an
-    existing destination where the platform's rename would replace it.
+    record another deployment took meanwhile back only while nothing is in its place. The rename refuses an existing
+    destination itself, atomically: Windows' own rename does, and on macOS and Linux the C library's no-replace rename
+    (`_rename_refusing_existing`). Where that rename is missing or refused (NO_REPLACE_UNAVAILABLE), move keeps the
+    check-then-rename it made before, unchanged: platform_support refuses an existing destination before the
+    platform's rename, so a destination made between the check and the rename is replaced, a known defect of the
+    fallback, whose issue the decision in docs/design.md links. That defect predates the no-replace rename, which
+    removes it wherever it exists. Keeping the fallback, rather than refusing to move, is the maintainer's decision of
+    2026-12-15, which docs/design.md records.
+
+    A destination that is the source's own entry, as the same path, a case-only variant of it on a case-insensitive
+    volume, or a hard link to it, is refused on macOS and Linux as the check refuses it, where renamex_np would rename
+    onto it; Windows' own rename lets a case-only rename through, as it did.
     """
+    if _rename_refusing_existing(source, destination):
+        return
     platform_support.refuse_existing_destination(destination)
-    source.rename(destination)
+    try:
+        source.rename(destination)
+    except FileExistsError as exists:
+        # Windows' rename names the source first; the refusal names the destination on every path, as the check does.
+        raise FileExistsError(exists.errno, exists.strerror, os.fspath(destination)) from None
+
+
+def _rename_refusing_existing(source: Path, destination: Path) -> bool:
+    """Rename through the C library's no-replace rename, True once renamed: renamex_np with RENAME_EXCL on macOS, and
+    renameat2 with RENAME_NOREPLACE on Linux. False, both paths untouched, where this platform has none, as Windows,
+    whose own rename refuses, or the C library lacks it, or the call cannot be made here (NO_REPLACE_UNAVAILABLE).
+
+    An existing destination, a link to nothing included, raises FileExistsError naming the destination, as the check
+    before a rename does, and so does the source's own entry (`_refuse_own_entry`); any other failure raises the
+    OSError os.rename would, naming the source and the destination, one that sets no errno as EIO, and a path holding
+    a NUL raises a ValueError before anything is looked up, as os.rename does where the fallback renames. Success is
+    the call's return value alone. The call raises the audit event os.rename raises, so an audit hook, such as the
+    fault runner's guard, judges the move as it judges a rename.
+    """
+    encoded_source, encoded_destination = os.fsencode(source), os.fsencode(destination)
+    if b"\0" in encoded_source or b"\0" in encoded_destination:
+        raise ValueError("embedded null byte")
+    try:
+        renaming = ctypes_bindings.no_replace_rename()
+    except OSError:
+        return False
+    _refuse_own_entry(source, destination)
+    sys.audit("os.rename", source, destination, -1, -1)
+    if renaming.renamex_np is not None:
+        renamed = renaming.renamex_np(encoded_source, encoded_destination, ctypes_bindings.RENAME_EXCL)
+        error = None if renamed == 0 else ctypes_bindings.errno_after("renamex_np")
+    elif renaming.renameat2 is not None:
+        renamed = renaming.renameat2(
+            ctypes_bindings.AT_FDCWD,
+            encoded_source,
+            ctypes_bindings.AT_FDCWD,
+            encoded_destination,
+            ctypes_bindings.RENAME_NOREPLACE,
+        )
+        error = None if renamed == 0 else ctypes_bindings.errno_after("renameat2")
+    else:
+        return False
+    if error is None:
+        return True
+    if error == 0:
+        error = errno.EIO  # a failure that set no errno is still a failure, never a rename
+    if error in NO_REPLACE_UNAVAILABLE:
+        return False
+    if error == errno.EEXIST:
+        raise FileExistsError(error, os.strerror(error), os.fspath(destination))
+    raise OSError(error, os.strerror(error), os.fspath(source), None, os.fspath(destination))
+
+
+def _refuse_own_entry(source: Path, destination: Path) -> None:
+    """Raise FileExistsError naming the destination when it is the source's own entry, as the file system answers it:
+    the same path, a case-only variant on a case-insensitive volume, or a hard link. renamex_np with RENAME_EXCL treats
+    that entry as no conflict and renames onto it, where the check before a rename refused it. Nothing at either path
+    leaves the answer to the rename; a stat that fails otherwise raises its OSError, as the check's does. The entry
+    is read before the rename, and any other entry made between the two is still refused by the rename itself."""
+    try:
+        destination_entry = os.lstat(destination)
+        source_entry = os.lstat(source)
+    except file_presence.ABSENT:
+        return
+    if os.path.samestat(source_entry, destination_entry):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination))
 
 
 def make_directory(path: Path) -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import socket
 import stat
 import sys
 import tempfile
@@ -60,6 +61,17 @@ def released(*fifos: Path) -> Iterator[set[Path]]:
 def make_fifo(path: Path) -> None:
     """Make a FIFO at `path`; only the tests that skip Windows call it."""
     os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+
+
+def make_socket(path: Path) -> None:
+    """Make a socket file at `path`; only the tests that skip Windows call it. A socket's address has a length limit a
+    test home's path may pass, so it is bound in a short folder of its own and moved to `path`."""
+    with tempfile.TemporaryDirectory(prefix="s") as short:
+        bound = Path(short) / "s"
+        # The type stubs give Windows no AF_UNIX; its socket file is a reparse point, refused as a link.
+        with socket.socket(socket.AF_UNIX) as server:  # type: ignore[attr-defined, unused-ignore]  # POSIX only
+            server.bind(str(bound))
+        bound.rename(path)
 
 
 def mode(kind: int) -> os.stat_result:
@@ -240,6 +252,49 @@ class DeploymentTests(DeployerTestCase):
             self.assert_lock_file_refused("is not a regular file")
         self.assertEqual(set(), opened)
         self.assertTrue(stat.S_ISFIFO(fifo.stat(follow_symlinks=False).st_mode))
+
+    def test_a_socket_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
+        # Opened, a socket refuses with the platform's own reason, which named no step; its kind is judged first.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        make_socket(self.paths.lock_file)
+        self.assert_lock_file_refused("is not a regular file")
+        self.assertTrue(stat.S_ISSOCK(self.paths.lock_file.stat(follow_symlinks=False).st_mode))
+
+    def test_a_link_to_a_device_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
+        # Opened through the link, the lock was taken on the device, and the deployment went on.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        self.paths.lock_file.symlink_to(os.devnull)
+        self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
+        self.assertEqual(Path(os.devnull), self.paths.lock_file.readlink())
+
+    def test_a_fifo_put_at_the_lock_file_after_it_was_judged_is_refused_by_the_open_and_kept(self) -> None:
+        # The deployment judges the place's kind, and whether another holds its lock, before it opens it; a FIFO made
+        # after both reached the open, whose lock macOS refused as a file system with no lock, so the deployment
+        # deleted it.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        fifo = self.paths.lock_file
+        asked = file_lock.held_elsewhere
+
+        def ask_then_swap(path: Path) -> bool:
+            held = asked(path)
+            if not os.path.lexists(fifo):
+                make_fifo(fifo)
+            return held
+
+        with mock.patch.object(file_lock, "held_elsewhere", ask_then_swap), released(fifo):
+            result = self.deploy_fails(
+                "--all",
+                pattern="Could not open the deployment lock",
+                changes_home="the test puts the FIFO at the lock file while the deployment runs",
+            )
+        self.assert_refusal(
+            result.output,
+            f"ERROR: Could not open the deployment lock: {forward(fifo)}: it is not a regular file, so its lock is not "
+            "tried",
+            "Check that the path exists and that you can read it, then retry.",
+        )
+        self.assertTrue(stat.S_ISFIFO(fifo.stat(follow_symlinks=False).st_mode))
+        self.assertFalse((self.skills_dir / "alpha").exists())
 
     def test_a_link_to_a_file_at_the_lock_file_is_refused_and_kept_with_the_file_it_leads_to(self) -> None:
         # Taken through the link, the release unlinked the link as its own lock file.

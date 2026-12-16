@@ -428,6 +428,27 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 filesystem_write_problems(root),
             )
 
+    def test_filesystem_write_policy_counts_the_no_replace_renames_outside_fsops(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            renames = (
+                "import ctypes_bindings\n"
+                "renaming = ctypes_bindings.no_replace_rename()\n"
+                'renaming.renamex_np(b"a", b"b", 4)\n'
+                'renaming.renameat2(-100, b"a", -100, b"b", 1)\n'
+            )
+            for relative in ("deployer/fsops.py", "deployer/journal.py"):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text(renames, encoding="utf-8")
+            route = "; route it through deployer/fsops.py"
+            self.assertEqual(
+                [
+                    f"deployer/journal.py:3 writes with renamex_np{route}",
+                    f"deployer/journal.py:4 writes with renameat2{route}",
+                ],
+                filesystem_write_problems(root),
+            )
+
     def test_filesystem_write_policy_resolves_imports_temporary_files_os_open_flags_and_held_modes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -585,6 +606,29 @@ class FsopsPlatformFixtures(unittest.TestCase):
                     "deployer/strayed.py:14 " + message.format("rename"),
                 ],
                 filesystem_write_problems(root),
+            )
+
+    def test_platform_policy_refuses_ctypes_bindings_outside_the_seam_unless_sanctioned(self) -> None:
+        # ctypes_bindings is the one module that loads a foreign library, so a module importing it reaches the platform.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deployer/strayed.py": "import ctypes_bindings\n\nRENAMING = ctypes_bindings.no_replace_rename\n",
+                    "deployer/named.py": "from ctypes_bindings import no_replace_rename\n",
+                    "deployer/sanctioned.py": (
+                        'import ctypes_bindings\n\nPLATFORM_ALLOWED = {"ctypes_bindings": "a write"}\n'
+                    ),
+                },
+            )
+            move = "; move it behind deployer/platform_support.py"
+            self.assertEqual(
+                [
+                    f"deployer/named.py:1 names ctypes_bindings{move}",
+                    f"deployer/strayed.py:1 names ctypes_bindings{move}",
+                ],
+                platform_code_problems(root),
             )
 
     def test_platform_policy_resolves_aliased_modules(self) -> None:
