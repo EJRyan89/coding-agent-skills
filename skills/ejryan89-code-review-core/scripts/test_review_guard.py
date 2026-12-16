@@ -591,6 +591,28 @@ class LeftOutPathTests(GuardFixture):
                 self.assertIsNone(self.decide("Read", file_path=self.at("app/Service.cs")))
                 self.assert_denied(self.decide("Read", file_path=self.at("assets/logo.png")), UNHELD)
 
+    def test_the_unread_paths_are_each_exclusion_with_its_reason_and_each_fetchable_path_not_fetched(self) -> None:
+        self.assertEqual(
+            {**self.LEFT_OUT, "lib/fetched.py": "not fetched"}, snapshot_manifest.unread_paths(self.source)
+        )
+        write_manifest(self.source, source_hashes=dict.fromkeys(self.HELD, self.HASH))
+        self.assertEqual({}, snapshot_manifest.unread_paths(self.source))
+        # An exclusion is never assumed: a manifest that cannot be read, or a map that is no path-to-string mapping,
+        # raises rather than give fewer unread paths.
+        for case, fields in (
+            ("an exclusion reason that is no string", {"excluded_paths": {"assets/logo.png": 1}}),
+            ("exclusions that are no object", {"excluded_paths": ["assets/logo.png"]}),
+            ("a fetchable blob id that is no string", {"fetchable": {"lib/fetched.py": None}}),
+            ("fetchable paths that are no object", {"fetchable": ["lib/fetched.py"]}),
+        ):
+            with self.subTest(case=case):
+                write_manifest(self.source, **fields)
+                with self.assertRaises(snapshot_manifest.RuntimeContractError):
+                    snapshot_manifest.unread_paths(self.source)
+        (self.source / "source-snapshot.json").write_text("{", encoding="utf-8")
+        with self.assertRaises(snapshot_manifest.RuntimeContractError):
+            snapshot_manifest.unread_paths(self.source)
+
     def test_a_grep_glob_or_a_path_of_the_wrong_kind_is_denied_unlogged(self) -> None:
         # A Grep glob's literal folders are judged as a path below the snapshot, so one that is no string denies the
         # call rather than leave its folders unjudged; a Read or Glob path that is no string denies as Grep's does.

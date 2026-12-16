@@ -134,9 +134,16 @@ def test_status_lines_write_no_subagent_model_or_runtime_candidate() -> None:
 def test_no_skill_this_source_ships_or_keeps_yields_a_subagent_model_or_runtime_candidate(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Each command also runs with the review confinement's judge refusing to run, which the command line never
+    reaches, so its reads and lines are what they are without a confinement (#3796)."""
+
+    def unconfined(*_: object) -> str:
+        raise AssertionError("the command line judged a path as a review's confinement does")
+
     monkeypatch.setattr(skill_inventory, "status_lines", lambda _: [])
+    monkeypatch.setattr(skill_inventory.Confinement, "relative", unconfined)
     found = []
-    for command, target in (("scan", folder), ("tools", folder / "SKILL.md")):
+    for command, target in (("inventory", folder), ("scan", folder), ("tools", folder / "SKILL.md")):
         code, printed, _ = run(command, str(target))
         assert code == 0, (command, printed[-1:])
         found += [line for line in printed if line.startswith(SUBAGENT_CANDIDATES)]
