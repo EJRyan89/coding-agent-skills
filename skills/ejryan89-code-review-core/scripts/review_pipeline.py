@@ -186,6 +186,7 @@ from review_runtime import (
     SNAPSHOT_FETCHABLE,
     PrepareGitRunner,
     build_adapter_request,
+    choose_dispatch,
     given_body,
     given_ci_results,
     given_closing_issues,
@@ -421,6 +422,24 @@ def _write_request(
     write_adapter_request(request_path, request)
 
 
+def _make_run(run: Path, given: Path | None, *, runtime: str, inline: bool, generic: bool) -> None:
+    """Refuse a run whose prompts would give its reviewers a self-check or source command naming a run or script path
+    their double quotes cannot keep, by rendering each, which raises the refusal naming the path and the remedy, and
+    only then make the run's folder, so a refused run directory is never made; all before the snapshot is fetched.
+
+    The commands are rendered by the dispatch the run's reviewers will have: the `generic` reviewer's, and a repository
+    reviewer's as an entrypoint, which only reading its manifest, after the snapshot, tells. Only an entrypoint the
+    Copilot CLI host reviews gives no command, since that host renders its prompt again without them. So a repository
+    reviewer on Copilot CLI, not inline, whose manifest turns out to name specialists, or that falls back to the generic
+    reviewer, is the one run refused for such a path only once `_write_roles` renders its commands, after the
+    snapshot."""
+    if choose_dispatch(runtime, "generic" if generic else "entrypoint", inline=inline) != "copilot-host":
+        self_check_command(run, "role")
+        source_commands(run, "role", script=command_script("review_source.py"))
+    # A given run directory is made by the path as given, which never creates a folder through a link.
+    (run if given is None else given).mkdir(parents=True, exist_ok=True)
+
+
 def _source_commands(run: Path, role: str, script: str, lazy: bool) -> tuple[str | None, str]:
     """A role's `source-file` command, only for a lazy snapshot, which leaves files to fetch, and its `source-search`,
     for every snapshot, so a reviewer searches the code where the runtime gives it no Grep or Glob."""
@@ -436,6 +455,14 @@ class ReviewerDefaults(NamedTuple):
     model: str | None
     effort: str | None
     languages: Sequence[Language] = ()
+
+
+class Hosting(NamedTuple):
+    """How a run's reviewers are started: whether the reviewer guard holds them, and whether their prompts give the
+    self-check and source commands, which the Copilot CLI host's prompt, rendered again by that host, does not."""
+
+    guarded: bool
+    commands: bool
 
 
 class PlanChange(NamedTuple):
@@ -503,16 +530,18 @@ def _write_roles(
     notes: list[str],
     lazy: bool = False,
     document_stage: str | None = None,
-    guarded: bool,
+    hosting: Hosting,
     defaults: ReviewerDefaults,
     closing_issues: Callable[[], None] | None = None,
 ) -> tuple[list[RunRole], list[str], dict[str, list[str]], dict[str, dict[str, str]]]:
     """Each reviewer role with its prompt written: an entrypoint's one, or the specialists plan's. Returns the roles,
     the changed files the plan leaves unreviewed, and the run's restricted paths, each with the roles that may read it.
-    Every prompt names the `source-search` command, and a `lazy` snapshot's its `source-file` command too; a
+    Where its `hosting` gives commands, every prompt names its self-check and the `source-search` command, and a `lazy`
+    snapshot's its `source-file` command too, each refusing a run or script path its quotes cannot keep; the Copilot CLI
+    host's prompt, which that host renders again without them, names none, so no such path refuses that run; a
     `document_stage` reaches the design-review specialist's. A role withheld a pull-request text keeps the paths it may
     read, and the closing issues' file is restricted to the roles given it, which the reviewer guard holds them to
-    when it is `guarded`; when it is not, a note says so. `closing_issues` writes them into the request, which the
+    when `hosting` is guarded; when it is not, a note says so. `closing_issues` writes them into the request, which the
     plan calls only when it routes a role given them. A role its size effort raises starts at the higher of that and
     its specialist's effort, else the configuration's `reviewer_effort` that `defaults` gives, sized by the lines of
     its files, those `change` gives for a file whose patch GitHub's files API left out included. Each role is given the
@@ -539,10 +568,10 @@ def _write_roles(
                     reviewer_root=reviewer_root,
                     entrypoint=entrypoint,
                     result_file=result,
-                    self_check=self_check_command(run, adapter["name"]),
+                    self_check=self_check_command(run, adapter["name"]) if hosting.commands else "",
                     links=links,
                     local_checkout=checkout,
-                    source_commands=_source_commands(run, adapter["name"], script, lazy),
+                    source_commands=_source_commands(run, adapter["name"], script, lazy) if hosting.commands else None,
                 ),
             )
         entrypoint_role: RunRole = {
@@ -562,13 +591,13 @@ def _write_roles(
         request_path,
         reviewer_root,
         run / "work",
-        self_check=lambda identity: self_check_command(run, identity),
+        self_check=(lambda identity: self_check_command(run, identity)) if hosting.commands else None,
         snapshot=manifest,
         local_checkout=checkout,
         review_files=change.review_files,
         scope=change.scope,
         unseen=change.unseen,
-        source_commands=lambda identity: _source_commands(run, identity, script, lazy),
+        source_commands=(lambda identity: _source_commands(run, identity, script, lazy)) if hosting.commands else None,
         document_stage=document_stage,
         closing_issues=closing_issues,
         languages=defaults.languages,
@@ -599,13 +628,13 @@ def _write_roles(
             role["retries"] = planned["retries"]
         roles.append(role)
     unheld = [role["id"] for role in roles if "reads" in role]
-    if unheld and not guarded:
+    if unheld and not hosting.guarded:
         notes.append(
             f"The {', '.join(unheld)} specialist{'s are' if len(unheld) != 1 else ' is'} withheld a pull-request text "
             "its prompt does not name, but no reviewer guard runs here to keep it from the rest of the run."
         )
     restricted: dict[str, list[str]] = plan.get("restricted", {})
-    if restricted and not guarded:
+    if restricted and not hosting.guarded:
         notes.append(
             "Only the specialists given the closing issues are told of their file, but no reviewer guard runs here to "
             "keep it from the other reviewers."
@@ -904,8 +933,7 @@ def _prepare_run(
         else _given_run(run_directory)
     )
     try:
-        # A given run directory is made by the path as given, which never creates a folder through a link.
-        (run if run_directory is None else run_directory).mkdir(parents=True, exist_ok=True)
+        _make_run(run, run_directory, runtime=runtime, inline=inline, generic=review.reviewer["scope"] == "generic")
         guidance_root = _guidance_root(config, run)
         diff_path = run / "diff.patch"
         parsed, changed, gaps, patches, comments, fallback, omitted = review.read_diff(diff_path)
@@ -1023,7 +1051,7 @@ def _prepare_run(
             notes=notes,
             lazy=lazy,
             document_stage=review.document_stage,
-            guarded=guard_runs(runtime, dispatch),
+            hosting=Hosting(guard_runs(runtime, dispatch), commands=dispatch != "copilot-host"),
             defaults=ReviewerDefaults(
                 config["reviewer_model"], config["reviewer_effort"], _languages(kind, guidance_root)
             ),

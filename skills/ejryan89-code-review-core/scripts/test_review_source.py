@@ -1745,6 +1745,156 @@ class ShellValueTests(LazySnapshotFixture):
                 self.assertEqual((0, [expected]), (result.returncode, result.stdout.splitlines()), result.stderr)
 
 
+class UnquotablePathTests(unittest.TestCase):
+    """The commands name the script and the run in double quotes, inside which Bash and PowerShell expand a
+    dollar sign and a backtick, PowerShell ends a value at a curly double quote, and a line break ends the command. A
+    path holding one is refused, naming it and the character, before any prompt gives a reviewer a command that would
+    run another script or name another run, or that the guard would deny."""
+
+    BREAKS = (
+        ("$", "a dollar sign"),
+        ("`", "a backtick"),
+        ('"', "a double quote"),
+        ("\u201c", "a curly double quote"),
+        ("\u201d", "a curly double quote"),
+        ("\u201e", "a curly double quote"),
+        ("\n", "a line break"),
+        ("\r", "a line break"),
+    )
+
+    def test_a_run_or_script_path_the_double_quotes_do_not_keep_is_refused_naming_the_path_and_the_character(
+        self,
+    ) -> None:
+        base = Path(tempfile.gettempdir()) / "svc"
+        run, script = base / "code-review-run-1", base / "review_source.py"
+        for character, named in self.BREAKS:
+            odd = Path(f"{base}{character}x")
+            for which, given in (
+                ("run", {"run": odd / "code-review-run-1", "script": script}),
+                ("script", {"run": run, "script": odd / "review_source.py"}),
+            ):
+                with self.subTest(character=character, which=which):
+                    with self.assertRaises(RuntimeContractError) as raised:
+                        review_source.source_commands(given["run"], "generic-review", script=given["script"])
+                    message = str(raised.exception)
+                    self.assertIn(f"the review {which} path '{given[which]}' holds {named}", message)
+        # A trailing backslash would escape the closing quote.
+        with self.assertRaisesRegex(RuntimeContractError, "ends in a backslash"):
+            review_source.source_commands(run, "generic-review", script=f"{script}\\")
+
+    def test_a_path_the_double_quotes_keep_gives_both_commands(self) -> None:
+        # Spaces, single quotes, and the rest of what both shells keep inside double quotes stay allowed.
+        kept = Path(tempfile.gettempdir()) / "it's a (100%) & co! #1"
+        fetch, search = review_source.source_commands(
+            kept / "code-review-run-1", "generic-review", script=kept / "s.py"
+        )
+        self.assertIn(f'--run "{kept / "code-review-run-1"}"', fetch)
+        self.assertIn(f'"{kept / "s.py"}"', search)
+
+    def test_each_character_is_refused_or_kept_as_both_shells_read_it_inside_double_quotes(self) -> None:
+        # Pinned to literals, not to the guard's SHELL_BREAKS, so a character dropped from that set fails here.
+        refused = {
+            '"': "holds a double quote",
+            "\u201c": "holds a curly double quote",
+            "\u201d": "holds a curly double quote",
+            "\u201e": "holds a curly double quote",
+            "`": "holds a backtick",
+            "$": "holds a dollar sign",
+            "\r": "holds a line break",
+            "\n": "holds a line break",
+            "\\\\": "holds two backslashes in a row",
+        }
+        for character, reason in refused.items():
+            with self.subTest(character=character):
+                self.assertEqual(reason, review_guard.quoted_value_refusal(f"/t/a{character}b"))
+        self.assertEqual("holds a backtick and a dollar sign", review_guard.quoted_value_refusal("/t/$`"))
+        self.assertEqual("ends in a backslash", review_guard.quoted_value_refusal("/t/a\\"))
+        self.assertEqual("is empty", review_guard.quoted_value_refusal(""))
+        # Letters of either case are kept too: a set built wrong could put one in the character class.
+        for kept in (
+            "C:\\t\\a",
+            "/t/a b",
+            "/t/it's",
+            "/t/(a)",
+            "/t/100%",
+            "/t/a&b",
+            "/t/#1",
+            "/t/a!b",
+            "/t/caf\u00e9",
+            "/t/X",
+            "/T/AZ",
+        ):
+            with self.subTest(kept=kept):
+                self.assertIsNone(review_guard.quoted_value_refusal(kept))
+
+    def test_a_home_folder_holding_the_character_is_named_in_the_remedy(self) -> None:
+        home = Path(tempfile.gettempdir()) / "svc$"
+        with mock.patch.object(Path, "home", return_value=home):
+            refusal = review_guard.unquotable_command_path("script", home / ".claude" / "skills" / "s.py")
+            elsewhere = review_guard.unquotable_command_path("run", Path(tempfile.gettempdir()) / "a$b" / "r")
+        # The home's remark follows the remedy, which it adds to and never replaces.
+        self.assertTrue(
+            (refusal or "").endswith(
+                "the commands its prompt gives; install the skills in a folder whose path holds none; your home folder "
+                f"'{home}' holds a dollar sign itself, so choose a folder outside it"
+            ),
+            refusal,
+        )
+        self.assertNotIn("your home folder", elsewhere or "", "a path outside the home folder names no home")
+        # A home folder that cannot be found, or that cannot be compared with the path, leaves the remedy alone.
+        for failure, lookup in (
+            (
+                "no home",
+                mock.patch.object(Path, "home", side_effect=RuntimeError("Could not determine home directory.")),
+            ),
+            (
+                "no comparison",
+                mock.patch.object(review_guard, "within", side_effect=OSError(errno.ELOOP, "a link loops")),
+            ),
+        ):
+            with self.subTest(failure=failure), mock.patch.object(Path, "home", return_value=home), lookup:
+                refusal = review_guard.unquotable_command_path("script", home / "s.py")
+            self.assertTrue((refusal or "").endswith("; install the skills in a folder whose path holds none"), refusal)
+
+    def test_a_refused_path_and_the_home_are_named_as_written(self) -> None:
+        # Each backslash is named once, as a Windows path's separators are written, never doubled as Python's repr
+        # writes it; the line a script prints flattens what a line cannot hold.
+        self.assertTrue(
+            (review_guard.unquotable_command_path("run", "C:\\t\\a$b") or "").startswith(
+                "the review run path 'C:\\t\\a$b' holds a dollar sign,"
+            )
+        )
+        home = Path(tempfile.gettempdir()) / "a\\svc$"
+        with mock.patch.object(Path, "home", return_value=home):
+            refusal = review_guard.unquotable_command_path("script", home / "s.py") or ""
+        self.assertTrue(refusal.startswith(f"the review script path '{home / 's.py'}' holds a dollar sign,"), refusal)
+        self.assertTrue(
+            refusal.endswith(f"; your home folder '{home}' holds a dollar sign itself, so choose a folder outside it"),
+            refusal,
+        )
+
+    def test_the_refusal_refuses_exactly_what_the_guard_denies_in_a_command_s_quotes(self) -> None:
+        # The guard's SHELL_BREAKS and trailing-backslash rule are the one definition; a path the prompt could give
+        # but the guard would deny leaves every source read failing closed with no reason given.
+        quoted = re.compile(review_guard.QUOTED_VALUE)
+        for value in (
+            "/t/a b",
+            "/t/a$b",
+            "/t/a`b",
+            '/t/a"b',
+            "/t/a\u201cb",
+            "/t/a\nb",
+            "/t/a\\",
+            "/t/a\\b",
+            "/t/a\\\\b",
+            "C:\\t\\a",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    quoted.fullmatch(value) is None, review_guard.quoted_value_refusal(value) is not None, value
+                )
+
+
 class ConfiguredExclusionTests(LazySnapshotFixture):
     """A repository's snapshot_exclude on the lazy checkout route: what it matches is never written or fetched."""
 
