@@ -2522,7 +2522,14 @@ class StatusLineTests(TemporaryTestCase):
     def test_a_script_a_command_starts_with_errexit_is_unread_at_its_first_line(self) -> None:
         # Bash given -e exits with the status of the first command that fails, so the script's codes are not only its
         # own exits.
-        starts = ("bash -e", "bash -eu", "sh -e", "bash -o errexit", "bash -e -o functrace", "bash --rcfile f -e")
+        starts: tuple[str, ...] = (
+            "bash -e",
+            "bash -eu",
+            "sh -e",
+            "bash -o errexit",
+            "bash -e -o functrace",
+            "bash --rcfile f -e",
+        )
         # A + option before -e, and -o grouped after another letter, taking the next word as its name.
         starts += ("bash +x -e", "bash -xo errexit")
         for shell in starts:
@@ -7086,7 +7093,7 @@ def test_command_scripts_reads_each_command_past_a_script_it_passes_over(tmp_pat
     found, missing = skill_inventory.command_scripts(skill, None, [(skill / "SKILL.md", text.splitlines())])
     assert (found, missing) == (
         [],
-        [f"SCRIPT_MISSING {(skill / 'SKILL.md').as_posix()} 6 ${{CLAUDE_SKILL_DIR}}/scripts/gone.sh"],
+        ["SCRIPT_MISSING " + (skill / "SKILL.md").as_posix() + " 6 ${CLAUDE_SKILL_DIR}/scripts/gone.sh"],
     )
 
 
