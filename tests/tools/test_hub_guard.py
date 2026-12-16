@@ -17,7 +17,7 @@ import tempfile
 import types
 import unicodedata
 import unittest
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -48,6 +48,18 @@ from tools import hub_guard, worktrees
 def guard_in_process(stdin: str, cwd: Path, environment: Mapping[str, str]) -> tuple[int, str, str]:
     """The guard's status, stdout, and stderr for one event, as its own process started in cwd with only environment
     would give them: no answer an earlier event cached about a hub outlives the call."""
+    return in_process(lambda: hub_guard.guard(stdin), cwd, environment)
+
+
+def main_in_process(stdin: bytes, cwd: Path, environment: Mapping[str, str]) -> tuple[int, str, str]:
+    """As `guard_in_process`, for the hook's own entry point reading `stdin`, the event's bytes, from a console whose
+    code page is cp1252, as a Windows console's is, whatever this machine's locale is."""
+    with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin), encoding="cp1252")):
+        return in_process(hub_guard.main, cwd, environment)
+
+
+def in_process(run: Callable[[], int], cwd: Path, environment: Mapping[str, str]) -> tuple[int, str, str]:
+    """`run`'s status, stdout, and stderr, run in cwd with only environment, with no hub answer cached around it."""
     stdout, stderr = io.StringIO(), io.StringIO()
     cached = (hub_guard.guarded_hub_at, hub_guard.guarded_hub_of_repository)
     for function in cached:
@@ -59,7 +71,7 @@ def guard_in_process(stdin: str, cwd: Path, environment: Mapping[str, str]) -> t
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
-            code = hub_guard.guard(stdin)
+            code = run()
     finally:
         for function in cached:
             function.cache_clear()
@@ -960,6 +972,37 @@ class ReaderFailureTests(GuardTestCase):
                     )
                     self.assertIsNone(self.shell(tool, "git commit -m x", self.outside()))
                     self.assertIn("hub guard skipped: RuntimeError: the judge broke", self.stderr)
+
+
+class EventEncodingTests(GuardTestCase):
+    """The hook reads its event as the UTF-8 Claude Code writes, whatever the console's code page: a Windows console's,
+    cp1252, leaves 0x9D, the last byte of U+201D, undefined."""
+
+    def test_an_event_holding_a_character_the_console_code_page_cannot_decode_is_judged(self) -> None:
+        for command, cwd, expected in (
+            ('git commit -m "a \u201cquoted\u201d note"', self.hub, "deny"),
+            ('echo "a \u201cquoted\u201d note"', self.hub, None),
+            ('git commit -m "a \u201cquoted\u201d note"', self.tree, None),
+        ):
+            with self.subTest(command=command, cwd=cwd.name):
+                event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+                stdin = json.dumps(event, ensure_ascii=False).encode("utf-8")
+                code, stdout, stderr = main_in_process(stdin, self.root, self.environment)
+                self.assertEqual((0, ""), (code, stderr))
+                if expected is None:
+                    self.assertEqual("", stdout)
+                else:
+                    decision = json.loads(stdout)["hookSpecificOutput"]
+                    self.assertEqual(expected, decision["permissionDecision"])
+                    self.assertIn(WRITES.format("commit"), decision["permissionDecisionReason"])
+
+    def test_an_event_that_is_not_utf8_is_left_to_the_runner_s_failed_line(self) -> None:
+        # Claude Code writes every event as UTF-8, so bytes that are not were not written by it whole: the guard judges
+        # nothing of them, and the runner's FAILED line blocks the call through onFailure: block, as it did before.
+        event = {"tool_name": "Bash", "tool_input": {"command": 'echo "\u201d"'}, "cwd": str(self.tree)}
+        stdin = json.dumps(event, ensure_ascii=False).encode("utf-8").replace("\u201d".encode(), b"\x9d")
+        with self.assertRaises(UnicodeDecodeError):
+            main_in_process(stdin, self.root, self.environment)
 
 
 class ReadingBoundTests(GuardTestCase):
