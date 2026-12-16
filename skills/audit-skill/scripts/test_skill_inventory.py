@@ -6960,6 +6960,61 @@ def test_the_skill_names_every_script_end_the_inventory_prints() -> None:
     assert sorted(what for what in printed if what not in entry) == []
 
 
+ERREXIT_COMMAND = '```bash\nbash -e "${CLAUDE_SKILL_DIR}/scripts/check.sh"\n```\n'
+
+
+def errexit_skill(tmp_path: Path) -> tuple[Path, Path, list[tuple[Path, list[str]]]]:
+    """A skill whose SKILL.md starts scripts/check.sh with `bash -e`, the script not yet written: the folder, the
+    script's path, and the Markdown as errexit_starts takes it."""
+    skill = tmp_path / "alpha"
+    (skill / "scripts").mkdir(parents=True)
+    text = "---\nname: alpha\n---\n" + ERREXIT_COMMAND
+    write(skill / "SKILL.md", text)
+    return skill, skill / "scripts" / "check.sh", [(skill / "SKILL.md", text.splitlines())]
+
+
+def test_errexit_starts_names_a_script_among_found_that_a_command_starts_with_errexit(tmp_path: Path) -> None:
+    # The control for the skips below: each of them gives the same script among `found` and expects nothing.
+    skill, script, markdown = errexit_skill(tmp_path)
+    write(script, "exit 0\n")
+    found = [skill_inventory.opened_path(script)]
+    assert skill_inventory.errexit_starts(skill, None, markdown, found) == [
+        (found[0], "<started with errexit: SKILL.md line 5>")
+    ]
+
+
+def test_errexit_starts_passes_over_a_script_no_file_holds_even_among_found(tmp_path: Path) -> None:
+    skill, script, markdown = errexit_skill(tmp_path)
+    assert skill_inventory.errexit_starts(skill, None, markdown, [skill_inventory.opened_path(script)]) == []
+
+
+def test_errexit_starts_passes_over_a_script_not_among_found(tmp_path: Path) -> None:
+    skill, script, markdown = errexit_skill(tmp_path)
+    write(script, "exit 0\n")
+    assert skill_inventory.errexit_starts(skill, None, markdown, []) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link to a file needs a privilege on Windows")
+def test_errexit_starts_passes_over_a_script_a_link_leads_out_of_the_folder_even_among_found(tmp_path: Path) -> None:
+    # The skill's reader never reads through such a link, so the script is passed over as command_scripts passes it.
+    skill, script, markdown = errexit_skill(tmp_path)
+    write(tmp_path / "outside" / "check.sh", "exit 0\n")
+    script.symlink_to(tmp_path / "outside" / "check.sh")
+    assert skill_inventory.errexit_starts(skill, None, markdown, [skill_inventory.opened_path(script)]) == []
+
+
+def test_errexit_starts_labels_a_command_in_markdown_outside_the_folder_by_its_full_path(tmp_path: Path) -> None:
+    skill, script, _ = errexit_skill(tmp_path)
+    write(script, "exit 0\n")
+    shared = tmp_path / "shared" / "guide.md"
+    write(shared, "Run it:\n\n" + ERREXIT_COMMAND)
+    found = [skill_inventory.opened_path(script)]
+    started = skill_inventory.errexit_starts(
+        skill, None, [(shared, shared.read_text(encoding="utf-8").splitlines())], found
+    )
+    assert started == [(found[0], f"<started with errexit: {shared.as_posix()} line 4>")]
+
+
 @pytest.mark.parametrize(
     "script",
     [
