@@ -12,6 +12,7 @@ import sys
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -22,11 +23,12 @@ import console
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
 
-def child(body: str) -> subprocess.CompletedProcess[bytes]:
-    """Run `body` in a Python whose console is a Windows pipe's legacy code page."""
+def child(body: str, stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+    """Run `body` in a Python whose console is a Windows pipe's legacy code page, with `stdin` on its standard input."""
     program = f"import sys\nsys.path.insert(0, {str(SCRIPT_DIRECTORY)!r})\nimport console\n{body}"
     return subprocess.run(
         [sys.executable, "-B", "-c", program],
+        input=stdin,
         capture_output=True,
         env={**os.environ, "PYTHONIOENCODING": "cp1252"},
         check=False,
@@ -71,6 +73,36 @@ class Utf8OutputTests(unittest.TestCase):
             self.assertIs(output, sys.stdout)
             self.assertIs(errors, sys.stderr)
         self.assertEqual("→ ✓\n", output.getvalue())
+
+
+# A hook event as Claude Code writes it, UTF-8, holding U+201D, whose last byte, 0x9D, code page 1252 leaves undefined.
+QUOTED_EVENT = '{"command": "echo \u201cquoted\u201d"}'
+
+
+def legacy_stdin(data: bytes) -> io.TextIOWrapper:
+    """A standard input that decodes as a Windows console does, with code page 1252, whatever this machine's locale."""
+    return io.TextIOWrapper(io.BytesIO(data), encoding="cp1252")
+
+
+class Utf8InputTests(unittest.TestCase):
+    def test_a_legacy_code_page_cannot_read_the_fixture_text_without_it(self) -> None:
+        with pytest.raises(UnicodeDecodeError):
+            legacy_stdin(QUOTED_EVENT.encode("utf-8")).read()
+
+    def test_standard_input_is_read_as_utf8_whatever_its_code_page(self) -> None:
+        with mock.patch.object(sys, "stdin", legacy_stdin(QUOTED_EVENT.encode("utf-8"))):
+            self.assertEqual(QUOTED_EVENT, console.read_utf8_input())
+
+    def test_a_process_whose_console_is_a_legacy_code_page_reads_utf8(self) -> None:
+        result = child("print(ascii(console.read_utf8_input()))", stdin=QUOTED_EVENT.encode("utf-8"))
+        self.assertEqual((0, b""), (result.returncode, result.stderr))
+        self.assertEqual(ascii(QUOTED_EVENT), result.stdout.decode("ascii").strip())
+
+    def test_bytes_that_are_not_utf8_raise_rather_than_reading_as_other_text(self) -> None:
+        # A stray 0x9D, the last byte of U+201D without the two before it: no decoding of it is the writer's text.
+        stray = QUOTED_EVENT.encode("utf-8").replace("\u201d".encode("utf-8"), b"\x9d")
+        with mock.patch.object(sys, "stdin", legacy_stdin(stray)), pytest.raises(UnicodeDecodeError):
+            console.read_utf8_input()
 
 
 def run_in_process(
