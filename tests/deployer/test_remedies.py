@@ -38,6 +38,7 @@ from harness import (
 from deployer import config, errors, fsops, journal, manifest, pipeline, platform_support
 from deployer.errors import DeployError
 from deployer.paths import Paths
+from deployer.recovery_io import DISK
 
 NAME_RULES = (
     "Rename it with only lowercase letters, digits, and hyphens, no leading, trailing, or consecutive hyphens, at most "
@@ -723,7 +724,7 @@ class BackupRemedyTests(RemedyTestCase):
             'See "When recovery fails" in docs/recovery.md.',
         )
         with self.assertRaises(DeployError) as raised:
-            journal.prepare_backup_destination(self.paths, "run-1", "alpha", "claude")
+            journal.prepare_backup_destination(DISK, self.paths, "run-1", "alpha", "claude")
         self.assertEqual(
             (
                 f"ERROR: Deployment destination is missing: {forward(self.skills_dir)}",
@@ -735,7 +736,7 @@ class BackupRemedyTests(RemedyTestCase):
         self.skills_dir.parent.mkdir(parents=True, exist_ok=True)
         self.skills_dir.write_text("", encoding="utf-8")
         with self.assertRaises(DeployError) as raised:
-            journal.prepare_backup_destination(self.paths, "run-1", "alpha", "claude")
+            journal.prepare_backup_destination(DISK, self.paths, "run-1", "alpha", "claude")
         self.assertEqual(
             f"ERROR: Deployment destination is not a directory: {forward(self.skills_dir)}", raised.exception.lines[0]
         )
@@ -746,7 +747,7 @@ class BackupRemedyTests(RemedyTestCase):
             ("run-1", "a/b", "ERROR: backup item 'a/b' contains path separator"),
         ):
             with self.subTest(run_id=run_id, item=item), self.assertRaises(DeployError) as raised:
-                journal.prepare_backup_destination(self.paths, run_id, item, "claude")
+                journal.prepare_backup_destination(DISK, self.paths, run_id, item, "claude")
             self.assertEqual((problem, *reconcile), raised.exception.lines)
         outside = forward(self.root / "outside")
         real = platform_support.canonical_directory
@@ -759,7 +760,7 @@ class BackupRemedyTests(RemedyTestCase):
             mock.patch("deployer.platform_support.canonical_directory", side_effect=escaping),
             self.assertRaises(DeployError) as raised,
         ):
-            journal.prepare_backup_destination(self.paths, "run-1", "alpha", "claude")
+            journal.prepare_backup_destination(DISK, self.paths, "run-1", "alpha", "claude")
         self.assertEqual(
             (
                 f"ERROR: Backup path resolves outside deployment root: {outside}",
@@ -1039,9 +1040,11 @@ class RecoveryGuideTests(unittest.TestCase):
 
 def test_a_backup_goes_below_a_deployment_root_whose_path_holds_an_uppercase_letter(tmp_path: Path) -> None:
     # The root's key and its backups' key are made alike, so a case-sensitive root with uppercase in its path is not
-    # read as one its backups leave.
-    paths = Paths(tmp_path / "source", tmp_path / "Home")
-    paths.dest_dir.mkdir(parents=True)
-    destination = journal.prepare_backup_destination(paths, "run-1", "demo", "claude")
-    assert destination == paths.dest_dir / ".backups" / "run-1" / "demo"
-    assert destination.parent.is_dir()
+    # read as one its backups leave. Both answers of the volume are asked on every platform, whichever this one gives.
+    for folds in (True, False):
+        paths = Paths(tmp_path / "source", tmp_path / f"Home-{folds}")
+        paths.dest_dir.mkdir(parents=True)
+        with mock.patch("path_keys.folds_case", return_value=folds):
+            destination = journal.prepare_backup_destination(DISK, paths, "run-1", "demo", "claude")
+        assert destination == paths.dest_dir / ".backups" / "run-1" / "demo"
+        assert destination.parent.is_dir()

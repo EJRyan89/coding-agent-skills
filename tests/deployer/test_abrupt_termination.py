@@ -30,7 +30,15 @@ from typing import IO
 
 import job_tree
 import pytest
-from harness import REPOSITORY_ROOT, Deployment, Result, deployer, tree_state
+from harness import (
+    REPOSITORY_ROOT,
+    Deployment,
+    Result,
+    assert_recovery_previewed,
+    deployer,
+    previewed_recovery,
+    tree_state,
+)
 
 from deployer import hashing, journal
 from deployer.kinds import KINDS
@@ -249,9 +257,12 @@ def holder(deployed: Deployment) -> int:
 
 def recover(deployed: Deployment, killed: int | None = None) -> Result:
     """Run a fresh deployment that recovers the home, then ends at its menu, deploying nothing; with killed, the PID
-    of the child killed holding the lock, it judges that lock stale, and without it finds none."""
+    of the child killed holding the lock, it judges that lock stale, and without it finds none. Its recovery is held
+    to what the dry run's preview, taken just before it, judged of each run the kill left."""
+    previewed = previewed_recovery(deployed.paths)
     result = run_child(deployed, None, changes_home=RECOVERS)
     assert result.code == CANCELLED_EXIT, result.output
+    assert_recovery_previewed(deployed.paths, previewed, result.output)
     stale = [line for line in result.output.splitlines() if "Stale lock" in line]
     assert stale == ([f"WARNING: Stale lock detected (PID {killed} not running)."] if killed else []), result.output
     return result

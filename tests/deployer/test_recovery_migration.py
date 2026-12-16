@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -30,12 +31,14 @@ from harness import (
     ZERO_HASH,
     DeployerTestCase,
     Result,
+    assert_recovery_previewed,
     backup_entry,
     forward,
     install_entry,
     journal_line,
     make_directory_link,
     manual_steps,
+    previewed_recovery,
     tree_state,
 )
 
@@ -44,6 +47,7 @@ from deployer.errors import RECOVERY_STOPPED, RUN_COMMITTED, RUN_NOT_COMMITTED, 
 from deployer.kinds import KINDS
 from deployer.names import deletion_name, transient_name
 from deployer.paths import CANARY_MARKER, CANARY_MARKER_TEXT
+from deployer.recovery_io import DISK, RecoveryIO
 
 SEE_RECOVERY_BACKUPS = 'See "Backups" in docs/recovery.md.'
 # Recovery's stop at a run beside a manifest it cannot read or cannot find, written out here rather than read from the
@@ -97,7 +101,42 @@ class Killed(BaseException):
     """The process ending at a point, which nothing in the deployer catches."""
 
 
+# Every function fsops defines, as this module first finds it, so a test that has replaced one is told apart.
+FSOPS_WRITERS = {
+    name: function
+    for name, function in inspect.getmembers(fsops, inspect.isfunction)
+    if function.__module__ == fsops.__name__
+}
+
+
 class RecoveryTestCase(DeployerTestCase):
+    """A deployer test of recovery, whose deployments are each held to the dry run's preview of their recovery.
+
+    Before a deployment that meets interrupted runs, journal.pending_runs judges each, as the dry run would; after it,
+    each run recovery reconciled must have been judged recoverable, each it retained not, and each WARNING line the
+    preview recorded must be in the deployment's output. A deployment made while the test replaces one of fsops's own
+    functions, to make a write fail while recovery acts, is not held to it: the preview never writes, so it cannot see
+    such a failure (docs/recovery.md). Nor is one a test names in preview_differs, with why the preview cannot see what
+    it injects; nor one whose preview fails, as the dry run would, before judging any run.
+    """
+
+    preview_differs = ""
+
+    @override
+    def deploy(self, *arguments: str, **options: Any) -> Result:
+        writer_replaced = any(getattr(fsops, name) is not writer for name, writer in FSOPS_WRITERS.items())
+        if (
+            writer_replaced
+            or self.preview_differs
+            or "--dry-run" in arguments
+            or options.get("home") not in (None, self.home)
+        ):
+            return super().deploy(*arguments, **options)
+        previewed = previewed_recovery(self.paths)
+        result = super().deploy(*arguments, **options)
+        assert_recovery_previewed(self.paths, previewed, result.output)
+        return result
+
     def deployed(self, *skills: tuple[str, str]) -> None:
         self.make_source_json()
         for name, content in skills:
@@ -476,9 +515,17 @@ class RecoveryTests(RecoveryTestCase):
                 }
             ),
         )
-        self.deploy_fails("--all", pattern="Install verification failed")
+        result = self.deploy_fails("--all", pattern="Install verification failed")
         self.assertTrue((self.skills_dir / "alpha.deploying-bak" / "SKILL.md").is_file())
         self.assertTrue(journal.is_file())
+        # Both of the stop's ERROR lines go to the error stream, as every ERROR line recovery prints does.
+        self.assertEqual(
+            [
+                "  ERROR: Install verification failed. Retaining all backups and journal.",
+                f"  ERROR: Recovery has unreconciled entries. Journal retained at: {forward(journal)}",
+            ],
+            [line for line in result.stderr.splitlines() if line.startswith("  ERROR: ")],
+        )
 
     def test_unknown_journal_operation_is_rejected(self) -> None:
         self.deployed(("alpha", "Alpha content"))
@@ -922,15 +969,17 @@ class RecoveryFailureTests(RecoveryTestCase):
         deletion, _ = self.held_leftover()
         self.write(self.skills_dir / names.spare_deletion_name("alpha", "0123abcd") / "SKILL.md", "held too\n")
         with mock.patch("secrets.token_hex", side_effect=["0123abcd", "89abcdef"]) as drawn:
-            spare = journal._free_deletion_name(deletion, "alpha")
+            spare = journal._free_deletion_name(DISK, deletion, "alpha")
         self.assertEqual(self.skills_dir / ".alpha.deploying-del.89abcdef", spare)
         self.assertEqual([mock.call(4), mock.call(4)], drawn.call_args_list)
 
     def test_only_the_deletion_name_is_looked_at_where_the_root_is_no_folder(self) -> None:
         self.write(self.root / "a-file", "not a folder\n")
         for root in (self.root / "a-file", self.root / "missing"):
-            with self.subTest(root=root.name):
-                self.assertEqual([], journal._deletion_leftovers(root / deletion_name("alpha")))
+            # A root that is no folder holds no spare deletion name, so nothing is named as a root it could not list.
+            with self.subTest(root=root.name), mock.patch.object(DISK, "warn") as warned:
+                self.assertEqual([], journal._deletion_leftovers(DISK, root / deletion_name("alpha")))
+            warned.assert_not_called()
 
     def test_a_backup_directory_that_cannot_be_created_keeps_the_copy_and_finishes_a_committed_run(self) -> None:
         self.committed_fixture(retain=True)
@@ -1096,6 +1145,16 @@ class RecoveryFailureTests(RecoveryTestCase):
         # An OSError raised with a message alone has no filename and no strerror: the report names the step's path
         # and the message, pinned against a literal.
         self.committed_fixture(retain=False)
+        alpha = self.skills_dir / "alpha"
+        with failing_at("hash_path", alpha, "deployer.hashing", OSError("synthetic plain failure")):
+            result = self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
+        self.assert_lines(
+            result.output, f"  ERROR: Recovery of run {self.HELD} failed at {forward(alpha)}: synthetic plain failure"
+        )
+
+    def test_an_os_error_naming_no_path_or_reason_is_named_at_its_rollback_step_by_its_message(self) -> None:
+        # The rollback's twin of the test above: its steps are named by the item each undoes.
+        self.rolled_back_fixture()
         alpha = self.skills_dir / "alpha"
         with failing_at("hash_path", alpha, "deployer.hashing", OSError("synthetic plain failure")):
             result = self.deploy_fails("--all", pattern="Recovery failed", changes_home=RECOVERS)
@@ -1772,9 +1831,9 @@ class RecoveryBranchTests(RecoveryTestCase):
         alpha = self.skills_dir / "alpha"
         read = journal._hash_existing
 
-        def appearing(path: Path) -> str | None:
+        def appearing(recovery: RecoveryIO, path: Path) -> str | None:
             # Absent when hashed, present when checked: something wrote it between the two reads.
-            return None if path == alpha else read(path)
+            return None if path == alpha else read(recovery, path)
 
         with mock.patch("deployer.journal._hash_existing", side_effect=appearing):
             self.assert_rollback_stopped(
@@ -2404,6 +2463,10 @@ class CheckedRemovalTests(RecoveryTestCase):
         self.assertIn("Alpha content", (alpha / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_a_look_at_the_checking_name_that_fails_puts_the_copy_back_and_fails_the_step(self) -> None:
+        self.preview_differs = (
+            "the look fails only at the checking name, which the preview reads at the name the copy stands at on disk; "
+            "a real failure, a permission or a held file, goes with the copy"
+        )
         alpha, journal_file = self.replaced()
         checking = alpha.with_name(CHECKING)
         with failing_at("left_out", checking, module="deployer.hashing"):
@@ -2654,11 +2717,18 @@ class DryRunRecoveryTests(RecoveryTestCase):
         self.deployed(("alpha", "Alpha content"))
         journal_file = self.interrupted("20260101-000000-kill")
         result = self.deploy_ok("--all", "--dry-run")
-        self.assertIn(
-            "\nPending recovery: the next deployment will recover run 20260101-000000-kill.\n"
-            "The dry run stops here: recovery changes what is installed, so a preview before it would be wrong.\n"
-            'See "Interrupted deployments" in docs/recovery.md.\n',
-            result.output,
+        # The notice stands apart, a blank line before and after it.
+        lines = result.output.splitlines()
+        at = lines.index("Pending recovery: the next deployment will recover run 20260101-000000-kill.")
+        self.assertEqual(
+            [
+                "",
+                "Pending recovery: the next deployment will recover run 20260101-000000-kill.",
+                "The dry run stops here: recovery changes what is installed, so a preview before it would be wrong.",
+                'See "Interrupted deployments" in docs/recovery.md.',
+                "",
+            ],
+            lines[at - 1 : at + 4],
         )
         self.assertNotIn("Resolve or remove the stale backup", result.output)
         self.assertNotIn("DRY RUN", result.output)
@@ -3423,7 +3493,9 @@ class ManifestStateTests(RecoveryTestCase):
         self.assertNotIn("rolling back", captured.getvalue())
         self.assertEqual(installed, hashing.hash_path(self.skills_dir / "alpha"))
         self.assertTrue((self.skills_dir / "alpha.deploying-bak").is_dir())
-        self.assertEqual([("20260101-000000-kept", False)], journal.pending_runs(self.paths))
+        self.assertEqual(
+            [journal.PendingRun("20260101-000000-kept", recoverable=False)], journal.pending_runs(self.paths)
+        )
         self.assertIsNone(journal.journaled_runs(self.paths))
 
     def test_a_failure_beside_a_missing_manifest_gives_manual_steps_that_decide_no_commit(self) -> None:
@@ -3489,6 +3561,22 @@ class ManifestStateTests(RecoveryTestCase):
         self.assertEqual(installed, hashing.hash_path(self.skills_dir / "alpha"))
         self.assertFalse((self.skills_dir / "alpha.deploying-bak").exists())
 
+    def test_a_run_whose_journal_holds_no_entry_yet_beside_no_manifest_is_refused_too(self) -> None:
+        # Beside a manifest such a run is only deleted; beside none, whether it was committed cannot be told either.
+        self.deployed(("alpha", "Alpha content"))
+        run = "20260101-000000-unwritten"
+        self.write(self.staging_run(run) / "journal.jsonl", "")
+        self.manifest_file.rename(self.root / "moved-manifest.json")
+        result = self.deploy_fails("--all", "--dry-run", pattern="is missing, but run")
+        self.assert_refusal(
+            result.output,
+            f"ERROR: The manifest {forward(self.manifest_file)} is missing, but run {run}'s journal remains, so "
+            "whether that run was committed cannot be told.",
+            "Put back the manifest you moved, if you did. Otherwise reconcile the run by hand, then rerun with "
+            "--dry-run: a run an earlier release left unfinished on a first deployment was not committed.",
+            SEE_RECOVERY_FAILED,
+        )
+
     def test_a_first_deployment_saves_the_empty_manifest_before_its_journal_and_a_kill_then_rolls_back(self) -> None:
         # A first deployment journals beside a manifest too, so a run killed before its commit is told from one whose
         # manifest was moved: the next deployment rolls it back, as it does any run the manifest does not record.
@@ -3510,7 +3598,7 @@ class ManifestStateTests(RecoveryTestCase):
             self.deploy("--all", changes_home=FAILS_PARTWAY)
         # The manifest stood, empty, before the journal recorded the first change.
         self.assertEqual([{"manifest_version": manifest.MANIFEST_VERSION, "sources": {}}], manifests)
-        self.assertEqual(1, len(journal.pending_runs(self.paths)))
+        self.assertEqual([True], [run.recoverable for run in journal.pending_runs(self.paths)])
         result = self.deploy_ok("--all")
         self.assert_lines(result.output, "  Recovery complete.")
         self.assertRegex(result.output, r"Recovering uncommitted run \S+ \(rolling back\)\.\.\.")
