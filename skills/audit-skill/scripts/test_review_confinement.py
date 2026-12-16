@@ -17,7 +17,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from pathlib import Path
 from typing import Any, ClassVar, override
 from unittest import mock
@@ -337,6 +337,7 @@ class UnreadTests(SnapshotTestCase):
                 f"SCRIPT_UNREAD {shown} 4 ${{CLAUDE_SKILL_DIR}}/scripts/big.py file-size-limit",
                 f"SCRIPT_UNREAD {shown} 5 ${{CLAUDE_SKILL_DIR}}/scripts/later.py not fetched",
                 f"SCRIPT_MISSING {shown} 5 ${{CLAUDE_SKILL_DIR}}/scripts/gone.py",
+                "WITHHELD status-lines ${CLAUDE_SKILL_DIR}/scripts/big.py file-size-limit",
             ],
             lines,
         )
@@ -371,4 +372,134 @@ class UnreadTests(SnapshotTestCase):
         with confined(self.root, {"agents/kept/big.md": "binary"}):
             self.assertEqual(
                 [self.root / "agents" / "held.md"], skill_inventory.listed_entries(self.root / "agents", "*.md")
+            )
+
+
+class WithheldTests(SnapshotTestCase):
+    """A bucket of a skill's lines a refusal leaves incomplete is withheld whole, by one WITHHELD line in its place."""
+
+    FULL: ClassVar[dict[str, object]] = {
+        "runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}
+    }
+
+    def test_the_buckets_are_the_three_a_review_withholds_and_no_other_is_printed(self) -> None:
+        self.assertEqual(frozenset({"runtime-support", "status-lines", "listing"}), skill_inventory.WITHHELD_BUCKETS)
+        self.assertEqual("WITHHELD listing a b", skill_inventory.withheld_line("listing", "a\nb"))
+        with self.assertRaises(ValueError):
+            skill_inventory.withheld_line("agents", "a")
+
+    def test_a_recorded_reason_holding_a_line_break_stays_on_one_line(self) -> None:
+        skill = self.skill(
+            "Read [the guide](../../docs/guide.md) and run `python ${CLAUDE_SKILL_DIR}/scripts/big.py`.\n"
+        )
+        unread = self.manifest({"docs/guide.md": "file-size\nlimit", "skills/alpha/scripts/big.py": "too\rbig"})
+        with confined(self.root, unread):
+            lines = [*skill_inventory.inventory(skill.parent), *skill_inventory.status_lines(skill.parent)]
+        self.assertEqual(
+            [
+                "OUTSIDE_UNREAD SKILL.md:4 ../../docs/guide.md file-size limit",
+                f"SCRIPT_UNREAD {skill.as_posix()} 4 ${{CLAUDE_SKILL_DIR}}/scripts/big.py too big",
+                "WITHHELD status-lines ${CLAUDE_SKILL_DIR}/scripts/big.py too big",
+            ],
+            [line for line in lines if line.startswith(("OUTSIDE_UNREAD", "SCRIPT_UNREAD", "WITHHELD"))],
+        )
+
+    def test_the_runtime_support_lines_are_withheld_and_the_rest_stand(self) -> None:
+        skill = self.skill("Run it.\n", self.FULL, frontmatter="allowed-tools: Read\n")
+        write(skill.parent / "scripts" / "update.ps1", "git push\n")
+        with confined(self.root, self.manifest()), process_spy():
+            lines = skill_inventory.tools(skill)
+        self.assertIn("WITHHELD runtime-support PowerShell is not parsed in a review", lines)
+        self.assertEqual([], [line for line in lines if line.startswith("RUNTIME")])
+        self.assertIn("ALLOWED Read", lines)
+
+    def test_a_trigger_scenario_listing_the_snapshot_leaves_incomplete_is_withheld(self) -> None:
+        skill = self.skill("Run it.\n")
+        scenario = "tests/fixtures/skill-evals/alpha/description/scenario.json"
+        with confined(self.root, self.manifest(fetchable=(scenario,))):
+            lines = skill_inventory.tools(skill)
+        self.assertIn(f"WITHHELD listing {scenario} not fetched", lines)
+        self.assertEqual([], [line for line in lines if "TRIGGER_SCENARIO" in line])
+
+    def test_a_status_line_comparison_a_refusal_leaves_incomplete_is_withheld_and_one_review_skips(self) -> None:
+        skill = self.skill("Run `python ${CLAUDE_SKILL_DIR}/scripts/run.py` and read its DONE line.\n")
+        write(skill.parent / "scripts" / "run.py", 'print("DONE")\n')
+        core = "skills/ejryan89-skill-core/scripts/console.py"
+        with confined(self.root, self.manifest(fetchable=(core,))):
+            self.assertEqual(
+                [f"WITHHELD status-lines {core} not fetched"],
+                [line for line in skill_inventory.scan([skill.parent]) if line.startswith("WITHHELD")],
+            )
+            self.assertEqual(
+                [],
+                [
+                    line
+                    for line in skill_inventory.scan([skill.parent], compare_status=False)
+                    if line.startswith("WITHHELD")
+                ],
+            )
+
+
+def run(*arguments: str) -> tuple[int, str]:
+    stdout = io.StringIO()
+    with redirect_stdout(stdout):
+        code = skill_inventory.main(list(arguments))
+    return code, stdout.getvalue()
+
+
+class CommandLineTests(SnapshotTestCase):
+    """The command line never enters a confinement, so a skill a review would withhold lines of prints what it printed
+    before confinement was added: each expected output below is the one main printed at 942454e3 (#3796)."""
+
+    def test_a_skill_a_review_would_withhold_lines_of_prints_as_before(self) -> None:
+        full = {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}}
+        skill = self.skill(
+            "Run `python ${CLAUDE_SKILL_DIR}/scripts/run.py` and read its DONE line.\n"
+            "Read [the guide](../../docs/guide.md).\n",
+            full,
+            frontmatter="allowed-tools: Read\n",
+        )
+        write(skill.parent / "scripts" / "run.py", 'print("DONE")\nprint("EXTRA")\n')
+        write(skill.parent / "scripts" / "update.ps1", "git push\n")
+        write(self.root / "docs" / "guide.md", "Guide.\n")
+        root = self.root.as_posix()
+        expected = {
+            ("inventory", skill.parent): (
+                "FILE helper 29 10 scripts/run.py\n"
+                "FILE helper 9 3 scripts/update.ps1\n"
+                "FILE main 157 40 SKILL.md\n"
+                "TOTAL main 1 157 40\n"
+                "TOTAL helper 2 38 13\n"
+                "TOTAL doc 0 0 0\n"
+                "TOTAL data 0 0 0\n"
+                "TOTAL all 3 195 53\n"
+                "OUTSIDE_READ SKILL.md:6 7 2 ../../docs/guide.md\n"
+                "TOTAL outside 1 7 2\n"
+            ),
+            ("tools", skill): (
+                "MODEL none\n"
+                "DESCRIPTION 4 1\n"
+                "INVOCATION model\n"
+                "DESCRIPTION_LEAD Run.\n"
+                f"NO_TRIGGER_SCENARIO {root}/tests/fixtures/skill-evals/alpha\n"
+                "RUNTIME claude-code full needs=none\n"
+                "RUNTIME codex full needs=none\n"
+                "RUNTIME copilot-cli full needs=none\n"
+                "RUNTIME_NEEDS sandbox-network git push scripts/update.ps1\n"
+                "RUNTIME_OVERCLAIMED codex sandbox-network\n"
+                "ALLOWED Read\n"
+                "IMPLIED Read 5\n"
+            ),
+            ("scan", skill.parent): f"UNEXPLAINED {root}/skills/alpha/scripts/run.py 2 EXTRA\n",
+        }
+        with mock.patch.object(powershell_commands, "read", return_value=[[["git", "push"]]]):
+            for (command, target), output in expected.items():
+                with self.subTest(command=command):
+                    self.assertEqual((0, output), run(command, str(target)))
+        # The same skill under a review's confinement withholds its runtime support lines and reads no guide.
+        unread = self.manifest({"docs/guide.md": "file-size-limit"})
+        with confined(self.root, unread), process_spy():
+            self.assertIn("WITHHELD runtime-support PowerShell is not parsed in a review", skill_inventory.tools(skill))
+            self.assertIn(
+                "OUTSIDE_UNREAD SKILL.md:6 ../../docs/guide.md file-size-limit", skill_inventory.inventory(skill.parent)
             )

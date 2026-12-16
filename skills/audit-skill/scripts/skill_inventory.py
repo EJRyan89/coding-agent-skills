@@ -1187,6 +1187,11 @@ OUTSIDE_SNAPSHOT = "outside the source snapshot"
 LINKED_IN_SNAPSHOT = "a symbolic link or junction lies on its path, which a review never follows"
 # Why it refuses to parse a PowerShell script: pwsh is a process, which a review never starts.
 POWERSHELL_UNPARSED = "PowerShell is not parsed in a review"
+# The buckets of a skill's lines a review's confinement withholds whole, each printed as WITHHELD <bucket> <reason> in
+# place of the lines it holds, which a review's input reports as unaudited: the runtime support lines, the comparison
+# of the status lines, and the trigger scenario lines, whose listing a refusal leaves incomplete. Each is caught where
+# its lines are made; any other refusal ends the command.
+WITHHELD_BUCKETS = frozenset({"runtime-support", "status-lines", "listing"})
 
 
 class Withheld(Exception):
@@ -1266,6 +1271,28 @@ class Confinement:
 
 
 CONFINEMENT: ContextVar[Confinement | None] = ContextVar("confinement", default=None)
+
+
+def scenario_and_runtime_lines(folder: Path, granted: list[str], invocation: str) -> list[str]:
+    """`trigger_scenario_lines` and `runtime_lines` of a skill folder, each bucket a review's confinement refuses a read
+    of withheld whole by its WITHHELD line."""
+    try:
+        output = trigger_scenario_lines(folder, invocation)
+    except Withheld as refused:
+        output = [withheld_line("listing", refused.reason)]
+    try:
+        output += runtime_lines(folder, granted, invocation != "model")
+    except Withheld as refused:
+        output.append(withheld_line("runtime-support", refused.reason))
+    return output
+
+
+def withheld_line(bucket: str, reason: str) -> str:
+    """The line that stands for a bucket of WITHHELD_BUCKETS a review's confinement withholds, its reason on one line;
+    a bucket of no other name is ever printed."""
+    if bucket not in WITHHELD_BUCKETS:
+        raise ValueError(f"no bucket of a skill's lines is named {bucket!r}")
+    return f"WITHHELD {bucket} {flat_text(reason)}"
 
 
 @contextmanager
@@ -2342,14 +2369,14 @@ def outside_lines(directory: Path, texts: dict[str, tuple[str, str]]) -> list[st
             try:
                 key = identity(target)
             except Withheld as refused:
-                lines.append(f"OUTSIDE_UNREAD {where} {reference} {refused.reason}")
+                lines.append(f"OUTSIDE_UNREAD {where} {reference} {flat_text(refused.reason)}")
                 continue
             if key in unreadable:
                 continue
             try:
                 present = is_outside_file(target)
             except Withheld as refused:
-                lines.append(f"OUTSIDE_UNREAD {where} {reference} {refused.reason}")
+                lines.append(f"OUTSIDE_UNREAD {where} {reference} {flat_text(refused.reason)}")
                 continue
             except OSError as exc:
                 unreadable[key] = f"UNREADABLE {outside_path(root, target)} {exc.strerror or exc}"
@@ -2690,8 +2717,7 @@ def tools(path: Path) -> list[str]:
     output = [f"MODEL {model or 'none'}"]
     if is_main_name(path):
         output += setting_lines(path.parent)
-    output += [*listed, *trigger_scenario_lines(path.parent, invoked)]
-    output += runtime_lines(path.parent, allowed or [], invoked != "model")
+    output += [*listed, *scenario_and_runtime_lines(path.parent, allowed or [], invoked)]
     output += [f"ALLOWED {name}" for name in allowed] if allowed is not None else ["NO_ALLOWED_TOOLS"]
     used = sorted(first_use.items(), key=lambda item: (item[1], item[0]))
     output += [f"USED {name} {line}" for name, line in used]
@@ -2949,8 +2975,17 @@ def scan(given: list[Path], *, compare_status: bool = True) -> list[str]:
         output
         + [line for path in given if is_given_folder(path) for line in agent_lines(path)]
         + sample_lines(runtime_prompts)
-        + [line for path in given if compare_status and is_given_folder(path) for line in status_lines(path)]
+        + [line for path in given if compare_status and is_given_folder(path) for line in compared_status(path)]
     )
+
+
+def compared_status(folder: Path) -> list[str]:
+    """`status_lines` of a skill folder, or, when a review's confinement refuses a read the comparison needs, the line
+    that withholds it."""
+    try:
+        return status_lines(folder)
+    except Withheld as refused:
+        return [withheld_line("status-lines", refused.reason)]
 
 
 def shell_file_commands(path: Path, text: str, lines: list[str], start: int) -> tuple[set[int], dict[int, str]]:
@@ -5181,14 +5216,16 @@ def command_script_names(
 
 def command_scripts(
     folder: Path, root: Path | None, markdown: list[tuple[Path, list[str]]]
-) -> tuple[list[Path], list[str]]:
+) -> tuple[list[Path], list[str], list[str]]:
     """The scripts the Markdown's commands run, as `command_script_names` names them: those that exist, and a
-    SCRIPT_MISSING line for each command naming one that does not. A script named in the skill folder that a link
+    SCRIPT_MISSING line for each command naming one that does not, or, under a review's confinement, a SCRIPT_UNREAD
+    line for one it refuses, with each such script as written and why. A script named in the skill folder that a link
     leads out of is passed over (`passed_over`). A directory in a script's place raises file_presence's NotAFile, and a
     stat that fails raises its OSError; a name the platform cannot hold, such as one with a `?` on Windows, names no
     file, so it is missing."""
     found: list[Path] = []
     missing: list[str] = []
+    unread: list[str] = []
     for path, line, _, _, text, script in command_script_names(folder, root, markdown):
         try:
             if passed_over(folder, script):
@@ -5196,14 +5233,15 @@ def command_scripts(
             present = script_is_present(script)
             resolved = opened_path(script) if present else None
         except Withheld as refused:
-            missing.append(f"SCRIPT_UNREAD {posix(path)} {line} {text} {refused.reason}")
+            missing.append(f"SCRIPT_UNREAD {posix(path)} {line} {text} {flat_text(refused.reason)}")
+            unread.append(f"{text} {refused.reason}")
             continue
         if resolved is not None:
             found.append(resolved)
         # A bare name from the repository root, such as a value a span gives, names no tool's path.
         elif text.startswith(SKILL_DIR_PREFIX) or "/" in text:
             missing.append(f"SCRIPT_MISSING {posix(path)} {line} {text}")
-    return list(dict.fromkeys(found)), list(dict.fromkeys(missing))
+    return list(dict.fromkeys(found)), list(dict.fromkeys(missing)), unread
 
 
 def errexit_starts(
@@ -5309,10 +5347,10 @@ def status_lines(folder: Path) -> list[str]:
     markdown = skill_markdown(folder)
     root = repository_root(folder)
     bodies = [lines[body_start(lines) :] for _, lines in markdown]
-    commands, missing = command_scripts(folder, root, markdown)
-    if any(line.startswith("SCRIPT_UNREAD ") for line in missing):
+    commands, missing, unread_scripts = command_scripts(folder, root, markdown)
+    if unread_scripts:
         # What an unread script prints and exits with is unknown, so a comparison would name a stated line wrongly.
-        return missing
+        return [*missing, withheld_line("status-lines", unread_scripts[0])]
     started = errexit_starts(folder, root, markdown, commands)
     packages: set[Path] = set()  # what each folder of the scripts holds that is not a file, as a package may be
     own = skill_scripts(folder, folder / "scripts", packages)

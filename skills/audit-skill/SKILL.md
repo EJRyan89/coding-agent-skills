@@ -99,6 +99,7 @@ The same command compares the status words the skill's Markdown names with what 
 - `UNEXPLAINED <script> <line> <word>` → SUGGESTION: the agent meets a line it was not told about. Recommend naming it beside the command that prints it; drop it for a command the skill never runs, or one whose lines the body sends the agent to a list of.
 - `SCRIPT_MISSING <file> <line> <script>` → **MUST FIX**: the command runs a script that does not exist, so it fails on every run and its lines go uncompared. Recommend correcting the path or adding the script.
 - `SCRIPT_UNREAD <file> <line> <script> <reason>` → no finding: printed only when a review holds the audit to a pull request's snapshot, which left that script unread, so no status line of the skill is compared.
+- `WITHHELD <bucket> <reason>` → no finding: printed only when a review holds the audit to a pull request's snapshot, in place of the `runtime-support`, `status-lines`, or `listing` lines a refused read left incomplete.
 
 ## Step 6 — Agent delegation cost
 

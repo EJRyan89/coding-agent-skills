@@ -3037,6 +3037,7 @@ MEASUREMENT_LINES = frozenset(
         "UNREADABLE",
         "UNREAD_EXIT",
         "USED",
+        "WITHHELD",
     }
 )
 PROVENANCE = SCRIPT.parents[1] / "references" / "provenance.json"
@@ -5289,7 +5290,7 @@ def test_a_scripts_folder_that_is_a_link_leading_out_is_passed_over(tmp_path: Pa
     assert skill_inventory.skill_scripts(skill, skill / "scripts") == []
     with mock.patch.object(skill_inventory, "outside_bytes", side_effect=AssertionError("read outside")):
         assert skill_inventory.status_lines(skill) == []
-        assert skill_inventory.command_scripts(skill, None, skill_inventory.skill_markdown(skill)) == ([], [])
+        assert skill_inventory.command_scripts(skill, None, skill_inventory.skill_markdown(skill)) == ([], [], [])
 
 
 def test_a_helper_or_data_file_over_the_readers_bound_is_sized_unread(tmp_path: Path) -> None:
@@ -7092,10 +7093,11 @@ def test_command_scripts_reads_each_command_past_a_script_it_passes_over(tmp_pat
         'bash "${CLAUDE_SKILL_DIR}/scripts/out.sh"\nbash "${CLAUDE_SKILL_DIR}/scripts/gone.sh"\n```\n'
     )
     write(skill / "SKILL.md", text)
-    found, missing = skill_inventory.command_scripts(skill, None, [(skill / "SKILL.md", text.splitlines())])
-    assert (found, missing) == (
+    found, missing, unread = skill_inventory.command_scripts(skill, None, [(skill / "SKILL.md", text.splitlines())])
+    assert (found, missing, unread) == (
         [],
         ["SCRIPT_MISSING " + (skill / "SKILL.md").as_posix() + " 6 ${CLAUDE_SKILL_DIR}/scripts/gone.sh"],
+        [],
     )
 
 
