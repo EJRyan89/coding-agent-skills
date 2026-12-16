@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 from harness import DEPLOY_COMMAND
 
-from deployer import config, errors, journal, lock, pipeline, plan, platform_support, selection, source
+from deployer import config, errors, journal, lock, pipeline, plan, platform_support, report, selection, source
 from deployer.arguments import usage_error
 from deployer.context import Options
 from deployer.errors import RECOVERY_STOPPED, RUN_COMMITTED, RUN_NOT_COMMITTED, Cancelled, DeployError
@@ -123,7 +123,7 @@ class ExecuteTests(unittest.TestCase):
             (selection, "check_includes"): None,
             (plan, "check_source_forced_items"): None,
             (pipeline, "_print_source"): None,
-            (pipeline, "_stop_for_pending_recovery"): False,
+            (report, "stop_for_pending_recovery"): False,
             (pipeline, "_deploy"): 0,
             (pipeline, "claim_canary_home"): None,
             (config, "canary"): {"VALUE": "canary"},
@@ -132,6 +132,8 @@ class ExecuteTests(unittest.TestCase):
             (lock, "check_holder"): None,
             (pipeline, "_reject_other_checkout"): None,
             (journal, "check_manifest_beside_runs"): None,
+            # The one return, a list of pending runs, is wrapped as journaled_runs' is.
+            (journal, "pending_runs"): [[]],
             (journal, "recover_incomplete"): True,
             # A list outcome is a sequence of returns, so the one return, a list of runs, is wrapped.
             (journal, "journaled_runs"): [[]],
@@ -165,11 +167,15 @@ class ExecuteTests(unittest.TestCase):
 
     @staticmethod
     def dry_run_checks() -> list[str]:
-        """The checks a dry run makes before it reports a pending recovery: the deployment's own before it recovers."""
+        """The checks a dry run makes before it reports a pending recovery: the deployment's own before it recovers,
+        then the pending runs' preview, and the lock again, since a deployment that took it while the preview read
+        would have its own journal judged as interrupted."""
         return [
             "check_holder(paths(home), probe)",
             f"_reject_other_checkout(paths(home), '{SOURCE_ID}', False, dry_run=True)",
             "check_manifest_beside_runs(paths(home))",
+            "pending_runs(paths(home))",
+            "check_holder(paths(home), probe)",
         ]
 
     def prepared(self, home: str = "home") -> list[str]:
@@ -233,7 +239,9 @@ class ExecuteTests(unittest.TestCase):
                     "check_holder(paths(home), probe)",
                     f"_reject_other_checkout(paths(home), '{SOURCE_ID}', True, dry_run=True)",
                     "check_manifest_beside_runs(paths(home))",
-                    "_stop_for_pending_recovery(paths(home))",
+                    "pending_runs(paths(home))",
+                    "check_holder(paths(home), probe)",
+                    "stop_for_pending_recovery([])",
                     "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)",
                 ],
                 [],
@@ -359,7 +367,7 @@ class ExecuteTests(unittest.TestCase):
                 [
                     *self.prepared(),
                     *self.dry_run_checks(),
-                    "_stop_for_pending_recovery(paths(home))",
+                    "stop_for_pending_recovery([])",
                     "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)",
                 ],
                 [],
@@ -369,12 +377,12 @@ class ExecuteTests(unittest.TestCase):
 
     def test_a_dry_run_stops_for_a_pending_recovery(self) -> None:
         self.assertEqual(
-            (0, [*self.prepared(), *self.dry_run_checks(), "_stop_for_pending_recovery(paths(home))"], []),
-            self.execute(Options(dry_run=True), stdin=self.stdin, _stop_for_pending_recovery=True),
+            (0, [*self.prepared(), *self.dry_run_checks(), "stop_for_pending_recovery([])"], []),
+            self.execute(Options(dry_run=True), stdin=self.stdin, stop_for_pending_recovery=True),
         )
 
     def test_a_dry_run_that_fails_names_the_dry_run(self) -> None:
-        stopped = [*self.prepared(), *self.dry_run_checks(), "_stop_for_pending_recovery(paths(home))"]
+        stopped = [*self.prepared(), *self.dry_run_checks(), "stop_for_pending_recovery([])"]
         deploy = "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)"
         cases: list[tuple[dict[str, Any], int, list[str], list[str]]] = [
             (
@@ -390,7 +398,7 @@ class ExecuteTests(unittest.TestCase):
                 ["", "ERROR: Could not finish the dry run: C:/x/y: Access is denied", CHECK, HINT, ""],
             ),
             (
-                {"_stop_for_pending_recovery": KeyboardInterrupt()},
+                {"stop_for_pending_recovery": KeyboardInterrupt()},
                 130,
                 stopped,
                 ["", "Cancelled; nothing was changed.", ""],

@@ -194,7 +194,7 @@ def test_the_journal_reads_back_every_entry_written_and_its_run_needs_no_one(
         record.install(root, name, _hash(index + 1))
         record.preserve(root, name)
     assert journal._read_entries(record.path, run_id).entries == record.entries
-    assert journal.pending_runs(paths) == [(run_id, True)]
+    assert journal.parsed_runs(paths) == [(run_id, True)]
 
 
 @pytest.mark.parametrize(("dispatch", "roles", "path"), list(itertools.product(("inline", "subagents"), (1, 3), PATHS)))

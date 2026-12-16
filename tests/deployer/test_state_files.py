@@ -28,7 +28,7 @@ from harness import (
     probe_returning,
 )
 
-from deployer import discovery, fsops, manifest, platform_support, render, state_files
+from deployer import discovery, fsops, hashing, manifest, platform_support, render, state_files
 from deployer.errors import DeployError, SourceRefusal
 from deployer.journal import Journal, valid_entry
 from deployer.source import SOURCE_JSON_REMEDY
@@ -389,7 +389,10 @@ class StateFileTests(DeployerTestCase):
         self.staging_run(empty)
         later = "20260101-000000-bad2"
         self.assertLess(empty, later)
-        self.write(self.staging_run(later) / "journal.jsonl", journal_line(install_entry("alpha", ZERO_HASH)))
+        self.write(
+            self.staging_run(later) / "journal.jsonl",
+            journal_line(install_entry("alpha", hashing.hash_path(self.skills_dir / "alpha"))),
+        )
         result = self.deploy_ok("--all", "--dry-run")
         self.assert_lines(result.output, f"Pending recovery: the next deployment will recover run {later}.")
         self.assertNotIn(empty, result.output)
@@ -403,7 +406,10 @@ class StateFileTests(DeployerTestCase):
         self.deploy_ok("--all")
         (self.staging_run(RUN_ID) / "journal.jsonl").mkdir()
         later = "20260101-000000-bad2"
-        self.write(self.staging_run(later) / "journal.jsonl", journal_line(install_entry("alpha", ZERO_HASH)))
+        self.write(
+            self.staging_run(later) / "journal.jsonl",
+            journal_line(install_entry("alpha", hashing.hash_path(self.skills_dir / "alpha"))),
+        )
         result = self.deploy_fails("--all", "--dry-run", pattern=f"ERROR: Run {RUN_ID} cannot be recovered")
         self.assert_lines(result.output, f"Pending recovery: the next deployment will recover run {later}.")
 

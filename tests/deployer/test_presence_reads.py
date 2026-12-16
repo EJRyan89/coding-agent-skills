@@ -41,6 +41,7 @@ from deployer.context import Context
 from deployer.errors import DeployError, SourceRefusal
 from deployer.kinds import AGENT_KIND, SKILL
 from deployer.names import BACKUP_SUFFIX, transient_name
+from deployer.recovery_io import DISK
 from deployer.render import CODEX_METADATA
 
 SKIP_ALLOWED = {
@@ -118,7 +119,7 @@ class PresenceReadTests(DeployerTestCase):
         bash_root = self.root / "Git"
         return [
             ("hashing.find_link", tree, lambda: hashing.find_link(tree)),
-            ("journal._hash_existing", target, lambda: journal._hash_existing(target)),
+            ("journal._hash_existing", target, lambda: journal._hash_existing(DISK, target)),
             ("journal.pending_runs", self.paths.staging_root, lambda: journal.pending_runs(self.paths)),
             ("source._discover_agents", self.paths.agents_src, lambda: source._discover_agents(self.paths)),
             ("source.is_linked_worktree", self.source / ".git", lambda: source.is_linked_worktree(self.source)),
@@ -263,7 +264,8 @@ class PresenceReadTests(DeployerTestCase):
         (later / "journal.jsonl").write_text("not a journal\n", encoding="utf-8")
         with stat_failing_at(run / "journal.jsonl"):
             self.assertEqual(
-                [("20260101-000000-held", False), ("20260101-000000-torn", False)], journal.pending_runs(self.paths)
+                [journal.PendingRun("20260101-000000-held", False), journal.PendingRun("20260101-000000-torn", False)],
+                journal.pending_runs(self.paths),
             )
 
     def test_a_pin_that_is_not_a_release_tag_or_has_no_commit_is_the_users_before_the_checkout_is_read(self) -> None:
@@ -276,7 +278,7 @@ class PresenceReadTests(DeployerTestCase):
     def test_a_missing_staging_root_or_agents_folder_is_nothing_there(self) -> None:
         self.assertEqual([], journal.pending_runs(self.paths))
         self.assertEqual({}, source._discover_agents(self.paths))
-        self.assertIsNone(journal._hash_existing(self.root / "missing"))
+        self.assertIsNone(journal._hash_existing(DISK, self.root / "missing"))
         self.assertIsNone(hashing.find_link(self.root / "missing"))
 
     def test_a_file_where_a_folder_is_read_is_refused_or_holds_no_link(self) -> None:
@@ -363,7 +365,7 @@ class RecoveryPresenceTests(DeployerTestCase):
         run = self.run_folder(install_entry("alpha", "0" * 64))
         with stat_failing_at(run / "journal.jsonl"):
             self.assertFalse(self.recovered())
-            self.assertEqual([(self.RUN, False)], journal.pending_runs(self.paths))
+            self.assertEqual([journal.PendingRun(self.RUN, recoverable=False)], journal.pending_runs(self.paths))
         self.assertTrue((run / "journal.jsonl").is_file())
 
     def test_journaled_runs_cannot_say_which_runs_remain_when_a_journal_cannot_be_stat_ed(self) -> None:
@@ -376,17 +378,17 @@ class RecoveryPresenceTests(DeployerTestCase):
 
     def test_a_rollback_step_whose_target_it_cannot_stat_fails_and_moves_nothing(self) -> None:
         def restore(item: str, entry: dict[str, Any]) -> bool:
-            return journal._restore_backup(self.paths, cast(Any, entry))
+            return journal._restore_backup(DISK, self.paths, cast(Any, entry))
 
         def undo_install(item: str, entry: dict[str, Any]) -> bool:
             installed = install_entry(item, "0" * 64)
-            return journal._undo_install(self.paths, cast(Any, installed), entry["backup_hash"])
+            return journal._undo_install(DISK, self.paths, cast(Any, installed), entry["backup_hash"])
 
         for item, step in (("alpha", restore), ("beta", undo_install)):
             transient, entry = self.moved_aside(item)
             target = self.skills_dir / item
             with self.subTest(step=step.__name__), stat_failing_at(target), contextlib.redirect_stderr(io.StringIO()):
-                self.assertFalse(journal._guarded(self.RUN, target, functools.partial(step, item, entry)))
+                self.assertFalse(journal._guarded(DISK, self.RUN, target, functools.partial(step, item, entry)))
             self.assertTrue(transient.is_dir())
             self.assertFalse(target.exists())
 
@@ -396,16 +398,29 @@ class RecoveryPresenceTests(DeployerTestCase):
         self.skills_dir.mkdir(parents=True, exist_ok=True)
 
         def step() -> bool:
-            return journal._undo_preserve(self.paths, self.RUN, cast(Any, preserve))
+            return journal._undo_preserve(DISK, self.paths, self.RUN, cast(Any, preserve))
 
         with stat_failing_at(destination), contextlib.redirect_stderr(io.StringIO()):
-            self.assertFalse(journal._guarded(self.RUN, destination, step))
+            self.assertFalse(journal._guarded(DISK, self.RUN, destination, step))
+
+    def test_undoing_a_preserve_whose_backups_folder_is_unusable_reports_the_refusal_and_fails_the_step(self) -> None:
+        preserve = {"op": "preserve", "item": "alpha"}
+        backups = self.skills_dir / ".backups"
+        self.skills_dir.mkdir(parents=True, exist_ok=True)
+        backups.write_text("", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as reported:
+            self.assertFalse(journal._undo_preserve(DISK, self.paths, self.RUN, cast(Any, preserve)))
+        self.assert_refusal(
+            reported.getvalue(),
+            f"ERROR: Backup path is not a directory: {forward(backups)}",
+            "Replace it with a real directory after verifying its contents, then retry.",
+        )
 
     def test_keeping_a_backup_over_a_place_it_cannot_stat_keeps_the_copy_beside_its_item(self) -> None:
         transient, entry = self.moved_aside("alpha")
         destination = self.skills_dir / ".backups" / self.RUN / "alpha"
         with stat_failing_at(destination), contextlib.redirect_stderr(io.StringIO()) as warned:
-            self.assertIsNone(journal.keep_backup(self.paths, self.RUN, cast(Any, entry)))
+            self.assertIsNone(journal.keep_backup(DISK, self.paths, self.RUN, cast(Any, entry)))
         self.assertTrue(transient.is_dir())
         self.assertIn("Access is denied", warned.getvalue())
 
@@ -856,7 +871,7 @@ class RecoveryEdgeTests(DeployerTestCase):
         # No probe is made in a root that is no folder, and the destination is refused by name.
         journal.check_backup_root(self.paths, "claude", self.RUN)
         with self.assertRaises(DeployError) as raised:
-            journal.prepare_backup_destination(self.paths, self.RUN, "alpha", "claude")
+            journal.prepare_backup_destination(DISK, self.paths, self.RUN, "alpha", "claude")
         self.assertEqual(
             f"ERROR: Deployment destination is not a directory: {forward(self.skills_dir)}", raised.exception.lines[0]
         )
@@ -876,16 +891,16 @@ class RecoveryEdgeTests(DeployerTestCase):
         installed = cast(Any, install_entry("alpha", "0" * 64))
         with contextlib.redirect_stderr(io.StringIO()):
             # The target holds neither the staged copy nor the replaced one, and no backup is beside it.
-            self.assertFalse(journal._undo_install(self.paths, installed, "1" * 64))
-            self.assertTrue(journal._undo_install(self.paths, installed, restored))
+            self.assertFalse(journal._undo_install(DISK, self.paths, installed, "1" * 64))
+            self.assertTrue(journal._undo_install(DISK, self.paths, installed, restored))
             # The replaced copy is back, but its backup is still beside it: not a finished restore.
             (self.skills_dir / f"alpha{BACKUP_SUFFIX}").mkdir()
-            self.assertFalse(journal._undo_install(self.paths, installed, restored))
+            self.assertFalse(journal._undo_install(DISK, self.paths, installed, restored))
 
     def test_undoing_a_preserve_with_no_kept_copy_moves_nothing(self) -> None:
         self.skills_dir.mkdir(parents=True)
         preserve = cast(Any, {"op": "preserve", "item": "alpha"})
-        self.assertTrue(journal._undo_preserve(self.paths, self.RUN, preserve))
+        self.assertTrue(journal._undo_preserve(DISK, self.paths, self.RUN, preserve))
         self.assertFalse((self.skills_dir / f"alpha{BACKUP_SUFFIX}").exists())
 
 
@@ -959,18 +974,18 @@ class TransientPresenceTests(DeployerTestCase):
         transient = self.skills_dir / transient_name("alpha")
         kept = cast(Any, backup_entry("alpha", "0" * 64, retain=True, run_id="20260101-000000-done"))
         unkept = cast(Any, backup_entry("alpha", "0" * 64))
-        self.assertEqual(("gone", ""), journal.backup_disposition(self.paths, kept))
-        self.assertEqual(("delete", ""), journal.backup_disposition(self.paths, unkept))
+        self.assertEqual(("gone", ""), journal.backup_disposition(DISK, self.paths, kept))
+        self.assertEqual(("delete", ""), journal.backup_disposition(DISK, self.paths, unkept))
         transient.mkdir()
-        self.assertEqual(("keep", ""), journal.backup_disposition(self.paths, kept))
+        self.assertEqual(("keep", ""), journal.backup_disposition(DISK, self.paths, kept))
         # An error with no reason of its own is named by its text.
         with mock.patch.object(journal, "backup_unchanged", side_effect=OSError("held")):
-            self.assertEqual(("keep", "held"), journal.backup_disposition(self.paths, unkept))
+            self.assertEqual(("keep", "held"), journal.backup_disposition(DISK, self.paths, unkept))
         # A copy hashing refuses is kept with the refusal's first line as its reason, never printed as an error.
         refusal = DeployError("ERROR: Cannot hash alpha: synthetic link inside", "Synthetic remedy.")
         printed = io.StringIO()
         with mock.patch.object(hashing, "hash_path", side_effect=refusal), contextlib.redirect_stderr(printed):
-            disposition = journal.backup_disposition(self.paths, unkept)
+            disposition = journal.backup_disposition(DISK, self.paths, unkept)
         self.assertEqual(("keep", "Cannot hash alpha: synthetic link inside"), disposition)
         self.assertEqual("", printed.getvalue())
         # An unchanged copy holding what its hash leaves out is held, named by the first such file, never deleted; one
@@ -978,14 +993,14 @@ class TransientPresenceTests(DeployerTestCase):
         (transient / "SKILL.md").write_bytes(b"x\n")
         (transient / "local.pyc").write_bytes(b"\x00")
         unchanged = cast(Any, backup_entry("alpha", hashing.hash_path(transient)))
-        self.assertEqual(("hold", "local.pyc"), journal.backup_disposition(self.paths, unchanged))
+        self.assertEqual(("hold", "local.pyc"), journal.backup_disposition(DISK, self.paths, unchanged))
         retained = cast(
             Any, backup_entry("alpha", hashing.hash_path(transient), retain=True, run_id="20260101-000000-done")
         )
-        self.assertEqual(("keep", ""), journal.backup_disposition(self.paths, retained))
+        self.assertEqual(("keep", ""), journal.backup_disposition(DISK, self.paths, retained))
         # A left-out file it cannot read is kept as unreadable, never deleted.
         with mock.patch.object(hashing, "left_out", side_effect=OSError("held")):
-            self.assertEqual(("keep", "held"), journal.backup_disposition(self.paths, unchanged))
+            self.assertEqual(("keep", "held"), journal.backup_disposition(DISK, self.paths, unchanged))
 
 
 class ExclusiveWriteLinkTests(DeployerTestCase):

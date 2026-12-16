@@ -319,7 +319,7 @@ def test_the_journal_reads_back_every_generated_entry_written(
             expected.append(expected_entry(root, item, backup_hash, staged_hash, retain, step))
         read = journal._read_entries(record.path, RUN_ID).entries
         assert read == expected
-        assert journal.pending_runs(paths) == [(RUN_ID, True)]
+        assert journal.parsed_runs(paths) == [(RUN_ID, True)]
         again = journal.Journal(Path(folder) / "again.jsonl", RUN_ID)
         again.create()
         for entry in read:

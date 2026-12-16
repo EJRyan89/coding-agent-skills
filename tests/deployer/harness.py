@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import atomic_file
 import file_presence
 
-from deployer import cli, configure, fsops, pipeline, platform_support
+from deployer import cli, configure, fsops, journal, pipeline, platform_support
 from deployer.paths import Paths
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -69,6 +69,30 @@ CHECKING_STEP = (
     "A copy the deployer was checking before deleting it sits beside its item as .<name>.deploying-chk: compare it "
     "with the item, keep whichever copy you want, and move the other out of the root."
 )
+
+
+def previewed_recovery(paths: Paths) -> list[journal.PendingRun]:
+    """How the dry run's preview judges each interrupted run in a home, or nothing when it cannot judge them, as a
+    dry run would refuse before judging any."""
+    try:
+        return journal.pending_runs(paths)
+    except journal.RECOVERY_FAILURES:
+        return []
+
+
+def assert_recovery_previewed(paths: Paths, previewed: Sequence[journal.PendingRun], output: str) -> None:
+    """A deployment's recovery did what the preview, taken before it, judged it would: each run it reconciled was
+    judged recoverable, each it retained was not, and each WARNING line the preview recorded is in its output. A run
+    recovery never reached, as behind a refusal before recovery, holds nothing to compare."""
+    printed = output.splitlines()
+    for run in previewed:
+        if not re.search(rf"^Recovering (committed|uncommitted) run {re.escape(run.run_id)} ", output, re.MULTILINE):
+            continue
+        retained = (paths.staging_root / run.run_id / "journal.jsonl").exists()
+        assert run.recoverable == (not retained), f"the preview judged {run}, but recovery said:\n{output}"
+        for line in run.lines:
+            if line.startswith("  WARNING: "):
+                assert line in printed, f"the preview recorded {line!r}, but recovery said:\n{output}"
 
 
 def manual_steps(run: Path, committed: bool) -> list[str]:
