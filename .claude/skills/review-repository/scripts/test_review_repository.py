@@ -156,6 +156,16 @@ TRUST_BOUNDARY_SCRIPTS = (
     # The merge shepherd's admission of a pull request whose head branch is in this repository.
     ".claude/skills/shepherd-pull-requests/scripts/shepherd_pull_requests.py",
     ".claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py",
+    # The repository skills that carry any issue's text into a session: implement-change's fix brief and the lister
+    # it judges the issue's names through, and audit-repository's carried and matched issues.
+    ".claude/skills/implement-change/scripts/fix_brief.py",
+    ".claude/skills/implement-change/scripts/test_fix_brief.py",
+    ".claude/skills/implement-change/scripts/lessons_patterns.py",
+    ".claude/skills/implement-change/scripts/test_lessons_patterns.py",
+    ".claude/skills/audit-repository/scripts/audit_repository.py",
+    ".claude/skills/audit-repository/scripts/test_audit_repository.py",
+    # The suite holding the synthesis prompt's framing of archived text as untrusted data.
+    "skills/review-insights/scripts/test_review_synthesis.py",
     f"{SKILL_CORE}/agent_configuration.py",
     f"{SKILL_CORE}/analyzer_config.py",
     f"{SKILL_CORE}/apple_double.py",
@@ -236,8 +246,21 @@ OUTSIDE_THE_BOUNDARY = {
         "importer judges the path"
     ),
     f"{SKILL_CORE}/markdown_sections.py": (
-        "splits guidance text it is given into blocks, opening and starting nothing; the files go to synthesis whole"
+        "splits text it is given into blocks and code spans, opening and starting nothing; guidance files go to "
+        "synthesis whole, and fix_brief writes no span it returns, only the tracked files and identifiers a span "
+        "names, which the routed fix_brief and lessons_patterns judge"
     ),
+    f"{SKILL_CORE}/lessons_catalogue.py": (
+        "reads the lessons catalogue, docs/lessons.md, from the checkout, which no issue's text reaches"
+    ),
+    f"{SKILL_CORE}/catalogue_tests.py": (
+        "reads the CATALOGUE_TESTS a tracked module declares; an issue's text only chooses the tracked file"
+    ),
+    f"{SKILL_CORE}/implementation_profile.py": "holds the profile's path and a heading, opening and starting nothing",
+    f"{SKILL_CORE}/guidance_record.py": (
+        "reads and writes the guidance record, which the user's own audit writes and no issue's text reaches"
+    ),
+    f"{SKILL_CORE}/suite_names.py": "tells a suite's file name from another, opening and starting nothing",
     f"{SKILL_CORE}/prose_paths.py": (
         "holds the characters a path written in prose or a code span holds, as pattern text, opening and starting "
         "nothing; each importer judges the path"
