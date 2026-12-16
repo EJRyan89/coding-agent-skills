@@ -1885,6 +1885,26 @@ or removed fails validation until its pattern follows it.
   where `sys.executable` belongs; `{{PYTHON}}` answered as `python` in an output built once for every platform.
 - **Examples:** #2742, #2744
 
+### A stream another program writes is decoded as that program wrote it
+
+- **Rule:** A script decodes the bytes another program writes to it, a hook's event on stdin among them, in the
+  encoding that program wrote, UTF-8 for every Claude Code hook event, never with the console's code page.
+- **Why:** `sys.stdin` decodes with the console's code page, 1252 on a Windows console, which raises on 0x81, 0x8D,
+  0x8F, 0x90, and 0x9D, the last byte of U+201D among them, and reads every other non-ASCII byte of UTF-8 as another
+  character, so a hook that reads its event that way fails, or judges other text, on Windows alone.
+- **Use:** `console:read_utf8_input`, which reads stdin's bytes as UTF-8 and raises on bytes that are not.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_console.py::Utf8InputTests`,
+  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::DiffReadCountTests::test_the_hook_reads_its_event_as_utf8_whatever_the_console_code_page`,
+  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::HookTests::test_the_hook_judges_an_event_the_console_code_page_cannot_decode`,
+  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::AttemptMarkTests::test_the_stop_hook_reads_its_event_as_utf8_whatever_the_console_code_page`,
+  `tests/tools/test_hub_guard.py::EventEncodingTests`
+- **Search for:** `sys.stdin.read(`, `sys.stdin.readline(`, `json.load(sys.stdin)`, or `for line in sys.stdin` in a
+  script another program feeds, such as a hook; `text=True` or `universal_newlines=True` with no `encoding=` on a
+  `subprocess` call; `open(` of `/dev/stdin` or a pipe with no `encoding=`. A prompt a person answers at an
+  interactive console, which Python reads through the console's own Unicode interface whatever its code page, is not
+  one.
+- **Examples:** #4086
+
 ### A reader of another program relies only on what every version it accepts does
 
 - **Rule:** A reader of another program's output or matching relies only on behavior every version the repository
