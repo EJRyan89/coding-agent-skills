@@ -4223,6 +4223,21 @@ class PriorOwnerTests(unittest.TestCase):
         general = {**self.AUDIT, "category": "general"}
         self.assertEqual({"generic": ["F0"]}, self.owners(["General"], [general], {"skill-audit": [self.SKILL]}))
 
+    def test_its_own_category_comes_before_the_file_s_owner(self) -> None:
+        # The owner would repeat it in its own category, which the record unlinks.
+        docs = {"id": "docs-review", "category": "Documentation"}
+        routes = {"skill-audit": [self.SKILL], "docs-review": [self.SKILL]}
+        owners = self.owners(["Skill audit", "Documentation"], [self.AUDIT, docs], routes)
+        self.assertEqual({"skill-audit": ["F0"], "docs-review": ["F1"]}, owners)
+
+    def test_a_category_a_specialist_that_owns_files_holds_is_never_a_sharing_one_s_own_though_it_does_not_run(
+        self,
+    ) -> None:
+        # Its prior finding is its own, though this review does not route it, so no sharing specialist takes it.
+        idle = {"id": "grants-review", "category": "Skill audit"}
+        owners = self.owners(["Skill audit"], [self.AUDIT, idle], {"skill-audit": [self.SKILL]})
+        self.assertEqual({"generic": ["F0"]}, owners)
+
     def test_a_sharing_specialist_is_never_handed_another_s_prior_finding(self) -> None:
         docs = {"id": "docs-review", "category": "Documentation", "shares_files": True}
         routes = {"skill-audit": [self.SKILL], "docs-review": [self.SKILL]}
