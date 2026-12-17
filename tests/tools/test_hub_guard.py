@@ -4027,6 +4027,22 @@ class UnderstoodSetTests(GuardTestCase):
                     self.assertIn("`git receive-pack` writes", self.reason)
                     self.assertIn("a file of a guarded hub", self.reason)
 
+    @unittest.skipIf(sys.platform == "win32", "a Windows name holds no `:`, so no folder is named `a:b`")
+    def test_send_pack_reads_a_colon_after_its_repository_s_first_separator_as_a_path(self) -> None:
+        # A `:` is an scp-like host only before the first `/`: one after it is part of a local path, here a link to the
+        # folder that holds the hub, judged as written.
+        (self.root / "a:b").symlink_to(self.root, target_is_directory=True)
+        root = self.root.as_posix()
+        for command, expected in (
+            (f'git send-pack "{root}/a:b/{self.hub.name}" main', "deny"),
+            (f'git send-pack "{root}/a:b/other" main', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git send-pack` writes", self.reason)
+                    self.assertIn("a file of a guarded hub", self.reason)
+
     def test_a_substitution_and_a_here_document_are_read_as_what_they_run_and_as_data(self) -> None:
         for command, cwd, expected in (
             (f'echo "$(git -C "{self.hub}" switch feat/demo)"', self.tree, "deny"),
@@ -4289,9 +4305,30 @@ class UnderstoodSetTests(GuardTestCase):
                 # Refused for where the match may lie, below a root holding the hub, and for no other reason.
                 self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
         # An alternative after text of the word's own, or one that starts no path, stays judged by its folder.
-        for command in ("echo x > {a,b}.txt", "echo x > out/{a,b}.txt", f'echo x > x{{"{hub}",}}'):
+        for command in (
+            "echo x > {a,b}.txt",
+            "echo x > out/{a,b}.txt",
+            f'echo x > x{{"{hub}",}}',
+            # Only a `{` or a `,` starts an alternative: a separator after other text of the brace's word starts none.
+            "echo x > {a,b}X/out.txt",
+        ):
             with self.subTest(command=command):
                 self.assertIsNone(self.bash(command, self.tree))
+
+    def test_a_brace_alternative_starting_with_a_tilde_lies_below_the_home_folder_s_root(self) -> None:
+        # The root an alternative starting `~` lies below is the root of the home folder the command's shell takes,
+        # which is another drive's on Windows when the home folder lies on one.
+        environment = {**self.environment, "HOME": self.root.as_posix()}
+        folders: list[str] = []
+        original = hub_guard.pattern_root
+
+        def recorded(folder: str) -> str:
+            folders.append(folder)
+            return original(folder)
+
+        with mock.patch.object(hub_guard, "pattern_root", recorded):
+            self.assertEqual("deny", self.bash(f'echo x > {{~/"{self.hub.name}/README.md",}}', self.tree, environment))
+        self.assertIn(str(hub_guard.home(environment)), folders)
 
     def test_gh_checking_a_branch_out_is_judged_as_the_checkout_git_makes(self) -> None:
         for command, cwd, expected in (
