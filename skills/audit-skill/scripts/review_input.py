@@ -14,7 +14,9 @@ no skill's, and a path git's quoting makes unsafe to place in the snapshot is le
 `skills` and `deploy-meta` are matched as git names them, letter case included, as the deployer reads a source tree. A
 skill whose folder lies in an agent folder, such as `.claude/skills/<name>`, is out of scope, judged by its folder: the
 snapshot leaves agent configuration out, so it is left out of the file, and a change that reaches only such skills
-closes the route naming the first. An instruction file inside a skill's folder, such as its AGENTS.md, is that skill's
+closes the route naming the first, quoted. A path in an agent folder inside a skill's folder, as
+`skills/<name>/.claude/skills/<other>` is, is that skill's: only a path whose outermost skill folder lies in an agent
+folder is out of scope. An instruction file inside a skill's folder, such as its AGENTS.md, is that skill's
 like any other file. Each skill is measured with skill_inventory's `inventory`, `tools`, and `scan` without the
 status-line comparison, in diff order, and a skill is started only while TIME_BUDGET_SECONDS have not passed since the
 run began, within the review's condition timeout.
@@ -36,7 +38,9 @@ while they fit, then `OMITTED <folder> <count> lines: <WORD>=<n>,...` for each s
 those fit, and `OMITTED <n> more skills` for the rest.
 
 The skill's text and its folder's name are the pull request author's: each line is written flattened to one line, so no
-text of theirs starts a line of its own, and every line begins with a word of its own.
+text of theirs starts a line of its own, and every line begins with a word of its own. A path the confinement refuses as
+outside the snapshot is named from the snapshot, as `../<path>`, or not at all when it shares no folder with it, so no
+place on this machine is written.
 
 Prints `SKILLS <found> kept=<skills with a kept line> unaudited=<skills with an unaudited line>`.
 
@@ -58,6 +62,7 @@ Exit status:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import posixpath
 import sys
@@ -65,7 +70,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -432,7 +437,8 @@ def _candidates(path: str) -> list[str]:
     `.../deploy-meta/<name>.json`, the folder `.../skills/<name>` beside it."""
     parts = path.split("/")
     if len(parts) >= 2 and parts[-2] == "deploy-meta" and parts[-1].endswith(".json"):
-        return ["/".join([*parts[:-2], "skills", parts[-1].removesuffix(".json")])]
+        name = parts[-1].removesuffix(".json")
+        return [] if name in ("", ".", "..") else ["/".join([*parts[:-2], "skills", name])]
     return ["/".join(parts[: index + 2]) for index in range(len(parts) - 2, -1, -1) if parts[index] == "skills"]
 
 
@@ -442,13 +448,15 @@ def changed_folders(files: list[FileDiff], root: Path) -> list[Target]:
     added = {file.path for file in files if file.old is None or _whole(file)}
     found: dict[str, Target] = {}
     for file in files:
+        agent = None
         for folder in _candidates(file.path):
             if folder in found:
                 break
-            # The folder is judged, never the changed file's own name: an AGENTS.md in a skill is the skill's.
+            # The folder is judged, never the changed file's own name: an AGENTS.md in a skill is the skill's. A folder
+            # in an agent folder gives way to a skill folder above it, whose file it then is.
             if is_agent_instruction_path(f"{folder}/SKILL.md"):
-                found[folder] = Target(folder, _state(folder, added), agent=True)
-                break
+                agent = folder
+                continue
             try:
                 present = reader.present(root / folder / "SKILL.md", other_is_absent=True)
             except skill_inventory.Withheld as refused:
@@ -457,6 +465,9 @@ def changed_folders(files: list[FileDiff], root: Path) -> list[Target]:
             if present:
                 found[folder] = Target(folder, _state(folder, added))
                 break
+        else:
+            if agent is not None:
+                found.setdefault(agent, Target(agent, _state(agent, added), agent=True))
     return list(found.values())
 
 
@@ -473,22 +484,43 @@ def frontmatter_lines(root: Path, folder: str) -> range:
 
 class Repository:
     """Writes a line skill_inventory printed with the snapshot's place on this machine taken out, as named or as the
-    system resolves it, so each path in it is the repository's."""
+    system resolves it, each with `/` and with `\\`, so each path in it is the repository's, and a path the
+    confinement refuses as outside the snapshot named from it."""
 
-    def __init__(self, root: Path, resolved: Path) -> None:
-        places = dict.fromkeys((root, resolved))
+    def __init__(self, root: PurePath, resolved: PurePath) -> None:
+        self.places = tuple(dict.fromkeys(place.as_posix().rstrip("/") for place in (root, resolved)))
         self.prefixes = tuple(
-            dict.fromkeys(
-                prefix
-                for place in places
-                for prefix in (f"{place.as_posix().rstrip('/')}/", f"{str(place).rstrip(os.sep)}{os.sep}")
-            )
+            dict.fromkeys(prefix for place in self.places for prefix in (f"{place}/", f"{place.replace('/', '\\')}\\"))
         )
 
     def __call__(self, text: str) -> str:
         for prefix in self.prefixes:
             text = text.replace(prefix, "")
         return single_line(text)
+
+    def outside(self, path: str) -> str:
+        """`path`, which lies outside the snapshot, as `../` steps up from the place it shares the most folders with,
+        or empty when it shares none, so no place on this machine is written."""
+        parts = path.replace("\\", "/").split("/")
+        best = ""
+        shared = 1
+        for place in self.places:
+            above = place.split("/")
+            common = 0
+            while common < min(len(parts), len(above)) and parts[common] == above[common]:
+                common += 1
+            if common > shared:
+                shared = common
+                best = "/".join([".."] * (len(above) - common) + parts[common:])
+        return best
+
+    def stated(self, text: str) -> str:
+        """A refusal as stated, `<path> <reason>`, with a path outside the snapshot named from it."""
+        suffix = f" {skill_inventory.OUTSIDE_SNAPSHOT}"
+        if text.endswith(suffix):
+            named = self.outside(text.removesuffix(suffix))
+            text = f"{named} {skill_inventory.OUTSIDE_SNAPSHOT}" if named else skill_inventory.OUTSIDE_SNAPSHOT
+        return self(text)
 
 
 def _commands(directory: Path) -> tuple[tuple[str, Callable[[], list[str]]], ...]:
@@ -499,8 +531,10 @@ def _commands(directory: Path) -> tuple[tuple[str, Callable[[], list[str]]], ...
     )
 
 
-def _reason(error: Exception) -> str:
-    return error.stated if isinstance(error, skill_inventory.Withheld) else failed_line(error).removeprefix("FAILED ")
+def _reason(error: Exception, repository: Repository) -> str:
+    if isinstance(error, skill_inventory.Withheld):
+        return repository.stated(error.stated)
+    return repository(failed_line(error).removeprefix("FAILED "))
 
 
 def measure(
@@ -516,14 +550,14 @@ def measure(
         try:
             lines = [repository(line) for line in command()]
         except MEASUREMENT_ERRORS as error:
-            unaudited.append(f"{name}: {repository(_reason(error))}")
+            unaudited.append(f"{name}: {_reason(error, repository)}")
             continue
         for line in lines:
             word, _, rest = line.partition(" ")
             form = ANCHORS.get(word)
             if form == WITHHELD:
                 bucket, _, stated = rest.partition(" ")
-                unaudited.append(f"{bucket}: {stated}")
+                unaudited.append(f"{bucket}: {repository.stated(stated)}")
             elif form == UNMEASURED:
                 unaudited.append(f"{name}: {line}")
             else:
@@ -531,11 +565,11 @@ def measure(
     try:
         change = Change(target.folder, files, frontmatter_lines(root, target.folder))
     except (*MEASUREMENT_ERRORS, frontmatter.FrontmatterError) as error:
-        return [], [*unaudited, f"frontmatter: {repository(_reason(error))}"]
+        return [], [*unaudited, f"frontmatter: {_reason(error, repository)}"]
     try:
         return kept(change, printed), unaudited
     except ValueError as error:
-        return [], [*unaudited, f"anchors: {repository(_reason(error))}"]
+        return [], [*unaudited, f"anchors: {_reason(error, repository)}"]
 
 
 def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Target], list[Entry]]:
@@ -616,13 +650,15 @@ def closed(reason: str) -> str:
 
 def close_reason(targets: list[Target]) -> str:
     """Why the route closes on a change whose skills wrote nothing: NO_SKILL for none, NOTHING_ADDED when one lies
-    outside an agent folder, else AGENT_FOLDER naming the first and counting the rest."""
+    outside an agent folder, else AGENT_FOLDER with the count of those skills when there are several, then the first's
+    folder quoted, so nothing its name holds reads as a count or a reason, and a cut line keeps the count."""
     if not targets:
         return NO_SKILL
     agent = [target.folder for target in targets if target.agent]
     if len(agent) < len(targets):
         return NOTHING_ADDED
-    return f"{AGENT_FOLDER}: {agent[0]}" + (f" and {len(agent) - 1} more" if len(agent) > 1 else "")
+    first = json.dumps(agent[0], ensure_ascii=False)
+    return f"{AGENT_FOLDER}: " + (f"{len(agent)} skills, the first {first}" if len(agent) > 1 else first)
 
 
 def run(root: Path, text: str, output: Path, *, clock: Callable[[], float]) -> int:

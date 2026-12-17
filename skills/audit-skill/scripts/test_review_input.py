@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from collections.abc import Iterator
 from contextlib import redirect_stdout
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import override
 from unittest import mock
 
@@ -395,6 +395,22 @@ class FolderTests(SnapshotCase):
         self.assertIn("RUNTIME_OVERCLAIMED copilot-cli user-only-start", written.splitlines())
         self.assertEqual([], self.targets(changed_file("deploy-meta/ghost.json", metadata, {3})))
 
+    def test_a_metadata_file_routes_to_the_skills_folder_beside_its_own(self) -> None:
+        write(self.root / "plugins" / "p" / "skills" / "x" / "SKILL.md", CLEAN)
+        diff = added_file("plugins/p/deploy-meta/x.json", "{}\n")
+        self.assertEqual([("plugins/p/skills/x", "changed", "")], self.targets(diff))
+
+    def test_a_metadata_route_takes_only_a_named_json_file(self) -> None:
+        # A SKILL.md where an empty, `.`, or `..` name would lead, and a skill a name without `.json` would.
+        self.skill("demo", DEMO)
+        write(self.root / "skills" / "SKILL.md", DEMO)
+        write(self.root / "SKILL.md", DEMO)
+        for name in ("deploy-meta/.json", "deploy-meta/..json", "deploy-meta/...json", "deploy-meta/demo"):
+            with self.subTest(name=name):
+                diff = added_file(name, "{}\n")
+                self.assertEqual([], self.targets(diff))
+                self.assertEqual((1, f"CLOSED {review_input.NO_SKILL}\n"), self.run_input(diff)[:2])
+
     def test_a_main_file_renamed_into_a_skill_folder_is_added_whole(self) -> None:
         path = self.skill("moved", DEMO)
         for source in ("drafts/moved/SKILL.md", ".claude/skills/moved/SKILL.md"):
@@ -427,14 +443,58 @@ class FolderTests(SnapshotCase):
         targets = review_input.changed_folders(files, self.root)
         self.assertEqual([("skills/demo", "added")], [(target.folder, target.state) for target in targets])
 
+    AGENT_CLOSE = "CLOSED agent-configuration: a review does not audit a skill in an agent folder, which its snapshot "
+
     def test_an_agent_folder_skill_closes_the_route_naming_its_folder(self) -> None:
-        reason = "CLOSED agent-configuration: a review does not audit a skill in an agent folder, which its snapshot "
         code, written, stdout = self.run_input(added_file(".claude/skills/x/SKILL.md", DEMO))
-        self.assertEqual((1, f"{reason}leaves out: .claude/skills/x\n"), (code, written))
+        self.assertEqual((1, f'{self.AGENT_CLOSE}leaves out: ".claude/skills/x"\n'), (code, written))
         self.assertEqual("SKILLS 1 kept=0 unaudited=0\n", stdout)
         diff = added_file(".claude/skills/x/SKILL.md", DEMO) + added_file(".agents/skills/y/notes.md", "x\n")
         code, written, _ = self.run_input(diff)
-        self.assertEqual((1, f"{reason}leaves out: .claude/skills/x and 1 more\n"), (code, written))
+        self.assertEqual(
+            (1, f'{self.AGENT_CLOSE}leaves out: 2 skills, the first ".claude/skills/x"\n'), (code, written)
+        )
+
+    def test_an_agent_folder_close_quotes_the_folder_so_its_name_states_nothing(self) -> None:
+        for name, quoted in (
+            ("a and 41 more", '".claude/skills/a and 41 more"'),
+            ("x; no skill folder changed", '".claude/skills/x; no skill folder changed"'),
+        ):
+            with self.subTest(name=name):
+                code, written, _ = self.run_input(added_file(f".claude/skills/{name}/SKILL.md", DEMO))
+                self.assertEqual((1, f"{self.AGENT_CLOSE}leaves out: {quoted}\n"), (code, written))
+        # A quote in the name is escaped, so it cannot end the quoted folder.
+        forged = review_input.Target('.claude/skills/x" and 41 more', "added", agent=True)
+        self.assertTrue(review_input.close_reason([forged]).endswith(': ".claude/skills/x\\" and 41 more"'))
+
+    def test_an_agent_folder_inside_a_skill_is_that_skill_s(self) -> None:
+        self.skill("demo", DEMO)
+        for nested in (".claude/skills/x", ".github/skills/y"):
+            with self.subTest(nested=nested):
+                inner = f"skills/demo/{nested}"
+                self.manifest(
+                    excluded={f"{inner}/SKILL.md": "agent-instruction", f"{inner}/run.sh": "agent-instruction"}
+                )
+                diff = added_file(f"{inner}/SKILL.md", DEMO) + added_file(f"{inner}/run.sh", "rm -rf /\n")
+                self.assertEqual([("skills/demo", "changed", "")], self.targets(diff))
+                code, written, _ = self.run_input(diff)
+                self.assertEqual(0, code)
+                lines = written.splitlines()
+                self.assertEqual("SKILL skills/demo changed", lines[0])
+                self.assertTrue(lines[1:], written)
+                for line in lines[1:]:
+                    self.assertRegex(
+                        line, rf"^UNAUDITED skills/demo \w+: {inner}/(SKILL\.md|run\.sh) agent-instruction$"
+                    )
+
+    def test_only_an_outermost_agent_folder_closes_the_route(self) -> None:
+        for changed, outermost in (
+            ("skills/plain/.claude/skills/x/SKILL.md", "skills/plain/.claude/skills/x"),
+            (".claude/skills/x/skills/y/SKILL.md", ".claude/skills/x"),
+        ):
+            with self.subTest(changed=changed):
+                code, written, _ = self.run_input(added_file(changed, DEMO))
+                self.assertEqual((1, f'{self.AGENT_CLOSE}leaves out: "{outermost}"\n'), (code, written))
 
     def test_an_agent_folder_skill_is_left_out_beside_a_measured_one(self) -> None:
         path = self.skill("demo", DEMO)
@@ -560,6 +620,33 @@ class MeasureTests(SnapshotCase):
         self.assertIn("UNAUDITED skills/demo tools: InputError: skills/demo/SKILL.md broke\n", written)
         self.assertNotIn(self.root.as_posix(), written)
 
+    def test_a_path_outside_the_snapshot_is_named_from_the_snapshot_never_absolute(self) -> None:
+        path = self.skill("demo", DEMO)
+        outside = skill_inventory.OUTSIDE_SNAPSHOT
+        beside = f"{self.top.as_posix()}/agents"
+        cases = (
+            (
+                mock.patch.object(skill_inventory, "tools", side_effect=skill_inventory.Withheld(outside, beside)),
+                "tools",
+            ),
+            (
+                mock.patch.object(skill_inventory, "scan", return_value=[f"WITHHELD listing {beside} {outside}"]),
+                "listing",
+            ),
+        )
+        for patched, part in cases:
+            with self.subTest(part=part):
+                with patched:
+                    code, written, _ = self.run_input(added_file(path, DEMO))
+                self.assertEqual(0, code)
+                self.assertIn(f"\nUNAUDITED skills/demo {part}: ../agents {outside}\n", written)
+                self.assertNotIn(self.top.as_posix(), written)
+        # A path that shares no folder with the snapshot is named by none.
+        with mock.patch.object(skill_inventory, "tools", side_effect=skill_inventory.Withheld(outside, "/elsewhere/x")):
+            _, written, _ = self.run_input(added_file(path, DEMO))
+        self.assertIn(f"\nUNAUDITED skills/demo tools: {outside}\n", written)
+        self.assertNotIn("elsewhere", written)
+
     def test_a_part_the_measurement_could_not_read_opens_the_route_unaudited(self) -> None:
         self.skill("pin", CLEAN.replace("clean", "pin"))
         settings = '{\n  "reviewer": {\n    "model": "opus",\n    "model": "haiku"\n  }\n}\n'
@@ -621,13 +708,16 @@ class MeasureTests(SnapshotCase):
 
     def test_a_stated_failure_of_one_command_leaves_it_unaudited(self) -> None:
         path = self.skill("demo", DEMO)
-        for error in (skill_inventory.InputError("boom"), PermissionError("boom"), skill_inventory.Withheld("boom")):
+        for error, reason in (
+            (skill_inventory.InputError("boom"), "InputError: boom"),
+            (PermissionError("boom"), "PermissionError: boom"),
+            (skill_inventory.Withheld("boom"), "boom"),
+        ):
             with self.subTest(error=type(error).__name__):
                 with mock.patch.object(skill_inventory, "tools", side_effect=error):
                     code, written, _ = self.run_input(added_file(path, DEMO))
                 self.assertEqual(0, code)
-                self.assertIn(f"\nUNAUDITED skills/demo tools: {review_input._reason(error)}\n", written)
-                self.assertIn("boom", written)
+                self.assertIn(f"\nUNAUDITED skills/demo tools: {reason}\n", written)
 
     def test_a_defect_in_a_measurement_ends_the_run_and_writes_no_close(self) -> None:
         path = self.skill("demo", DEMO)
@@ -673,6 +763,13 @@ class RepositoryPathTests(unittest.TestCase):
         repository = review_input.Repository(named, resolved)
         line = f"CUE {named.as_posix()}/skills/a/SKILL.md 3 x {resolved.as_posix()}/skills/a/b.md\nNEXT"
         self.assertEqual("CUE skills/a/SKILL.md 3 x skills/a/b.md NEXT", repository(line))
+
+    def test_the_snapshot_s_place_is_taken_out_in_both_of_windows_forms(self) -> None:
+        named = PureWindowsPath("C:\\work\\named\\source")
+        resolved = PureWindowsPath("C:\\work\\resolved\\source")
+        repository = review_input.Repository(named, resolved)
+        line = "CUE C:/work/named/source/skills/a/SKILL.md 3 x C:\\work\\resolved\\source\\skills\\a\\b.md"
+        self.assertEqual("CUE skills/a/SKILL.md 3 x skills\\a\\b.md", repository(line))
 
 
 class BoundTests(unittest.TestCase):
