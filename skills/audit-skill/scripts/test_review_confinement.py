@@ -38,6 +38,7 @@ import skill_inventory
 import skill_menu
 import snapshot_manifest
 import tree_reader
+from folder_walk import SKIPPED_FOLDERS
 from path_containment import within
 from skill_inventory import Withheld, confined
 from suite_names import is_suite_name
@@ -426,6 +427,16 @@ class UnreadTests(SnapshotTestCase):
             [line for line in lines if line.startswith("OUTSIDE_")],
         )
 
+    def test_a_link_to_a_file_found_unreadable_passes_on_to_the_next(self) -> None:
+        skill = self.skill(
+            "Read [one](../../docs/bad.md), [again](../../docs/bad.md), and [gone](../../docs/gone.md).\n"
+        )
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "bad.md").write_bytes(b"\xff\n")
+        with confined(self.root, {}):
+            lines = skill_inventory.inventory(skill.parent)
+        self.assertIn("OUTSIDE_MISSING SKILL.md:4 ../../docs/gone.md", lines)
+
     def test_a_script_the_snapshot_leaves_unread_is_named_unread_and_the_comparison_is_withheld(self) -> None:
         skill = self.skill(
             "Run `python ${CLAUDE_SKILL_DIR}/scripts/big.py` and read its DONE line.\n"
@@ -519,6 +530,46 @@ class InFolderTests(SnapshotTestCase):
         self.assertEqual("skills/alpha/references/big.md file-size-limit", raised.exception.stated)
         with confined(self.root, self.manifest()):
             self.assertIn("FILE doc 6 2 references/kept.md", skill_inventory.inventory(skill.parent))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_outside_a_review_a_file_linked_to_another_of_the_skill_is_read_through_the_skills_reader(self) -> None:
+        # The skill's Markdown is read through one reader bound to its folder, which a link inside the folder keeps
+        # to, never through one bound to each file's own folder, which the same link leaves.
+        skill = self.skill("Read [a](references/a.md).\n")
+        write(skill.parent / "docs" / "b.md", "B.\n")
+        (skill.parent / "references").mkdir()
+        (skill.parent / "references" / "a.md").symlink_to(skill.parent / "docs" / "b.md")
+        self.assertEqual([], [line for line in skill_inventory.scan([skill.parent]) if "references" in line])
+
+    def test_a_plugins_skills_are_named_in_the_order_of_their_folded_names(self) -> None:
+        plugin = self.root / "plug"
+        write(plugin / ".claude-plugin" / "plugin.json", json.dumps({"name": "plug"}))
+        for name in ("alpha", "Zeta", "beta"):
+            write(plugin / "skills" / name / "SKILL.md", f"---\ndescription: {name}.\n---\nRun.\n")
+        self.assertEqual(
+            ["PLUGIN_CARRIES skill beta", "PLUGIN_CARRIES skill Zeta"],
+            [
+                line
+                for line in skill_inventory.plugin_lines(plugin / "skills" / "alpha")
+                if line.startswith("PLUGIN_CARRIES skill")
+            ],
+        )
+
+    def test_a_skill_naming_its_own_folder_first_still_reaches_its_sibling(self) -> None:
+        skill = self.skill("Run.\n")
+        write(self.root / "skills" / "beta" / "SKILL.md", "---\ndescription: B.\n---\nB.\n")
+        markdown = [(skill, ["${CLAUDE_SKILL_DIR}/../alpha/x.md", "${CLAUDE_SKILL_DIR}/../beta/y.md"])]
+        with confined(self.root, {}):
+            self.assertEqual(
+                [self.root / "skills" / "beta"], skill_inventory.dependency_folders(skill.parent, markdown)
+            )
+
+    def test_the_skills_own_model_is_no_subagents_setting(self) -> None:
+        skill = self.skill("Run.\n", frontmatter="model: opus\n")
+        with confined(self.root, {}):
+            lines = skill_inventory.tools(skill)
+        self.assertIn("MODEL opus", lines)
+        self.assertEqual([], [line for line in lines if line.startswith(("SUBAGENT_", "PINNED_"))])
 
     def test_an_unread_file_of_a_dependency_withholds_its_settings(self) -> None:
         skill = self.skill("Run it.\n", {"skill_deps": ["beta"]})
@@ -760,6 +811,41 @@ class ListingTests(SnapshotTestCase):
         write(self.root / "shared" / "a.py", "pass\n")
         write(self.root / SCENARIOS / "description" / "scenario.json", json.dumps({"requests": []}))
 
+    def kept(self) -> dict[str, tuple[str, Callable[[], object]]]:
+        """Each listing check given the names it listed, with an unread path in a folder the listing gives, below
+        every folder the call lists, and the call that makes it."""
+        inventory = skill_inventory
+        skills = self.root / "skills"
+        alpha = skills / "alpha"
+        deep = "/".join(["plugins", "a", *(["sub"] * skill_inventory.PLUGIN_DEPTH)])
+        write(self.root / deep / "keep.md", "Kept.\n")
+        write(alpha / "assets" / "logo.png", "png")
+        write(self.root / "plug" / "skills" / "alpha" / "assets" / "logo.png", "png")
+        write(self.root / "shared" / "pkg" / "a.py", "pass\n")
+        write(self.root / SCENARIOS / "description" / "notes" / "keep.md", "Kept.\n")
+        return {
+            "listed_in_folders": (
+                f"{SCENARIOS}/description/notes/big.md",
+                lambda: inventory.listed_in_folders(self.root / SCENARIOS, "scenario.json"),
+            ),
+            "plugin_roots": (f"{deep}/big.md", lambda: inventory.plugin_roots(self.root / "plugins")),
+            "available_lines": (
+                "skills/alpha/assets/big.png",
+                lambda: inventory.available_lines("x", [("source", skills)]),
+            ),
+            "plugin_lines skills": (
+                "plug/skills/alpha/assets/big.png",
+                lambda: inventory.plugin_lines(self.root / "plug" / "skills" / "alpha"),
+            ),
+            "outside_scripts": ("shared/pkg/big.py", lambda: inventory.outside_scripts(self.root / "shared")),
+            "skill_folders": ("skills/alpha/assets/big.png", lambda: inventory.skill_folders(skills)),
+        }
+
+    def test_each_listing_leaves_an_unread_path_in_a_folder_it_gives_to_that_folder(self) -> None:
+        for case, (unread, call) in self.kept().items():
+            with self.subTest(case=case), confined(self.root, {unread: "file-size-limit"}):
+                call()
+
     def test_each_listing_withholds_the_unread_path_only_it_meets(self) -> None:
         for case, (unread, call) in self.cases().items():
             with self.subTest(case=case):
@@ -775,17 +861,102 @@ class ProbeTests(ListingTests):
     as though the file were not there, or were read."""
 
     @override
+    def kept(self) -> dict[str, tuple[str, Callable[[], object]]]:
+        return {}
+
+    @override
     def cases(self) -> dict[str, tuple[str, Callable[[], object]]]:
         inventory = skill_inventory
         alpha = self.root / "skills" / "alpha"
         return {
             "source_root": ("deploy-meta/alpha.json", lambda: inventory.source_root(alpha)),
+            "read_metadata": ("deploy-meta/alpha.json", lambda: inventory.read_metadata(self.root, "alpha")),
             "plugin_lines marketplace": (skill_menu.PLUGIN_MARKETPLACE, lambda: inventory.plugin_lines(alpha)),
             "plugin_hooks": (
                 f"plug/{skill_menu.PLUGIN_HOOKS}",
                 lambda: inventory.plugin_hooks(self.root / "plug" / "skills" / "alpha"),
             ),
         }
+
+
+class JudgeTests(SnapshotTestCase):
+    """Each judge of a review's confinement, by the forms its callers give it."""
+
+    def test_each_refusal_gives_its_reason_as_written(self) -> None:
+        self.assertEqual("docs/a.md binary", str(Withheld("binary", "docs/a.md")))
+        self.assertEqual("binary", str(Withheld("binary")))
+        cases = {
+            "outside": (self.outside / "x.md", "outside the source snapshot"),
+            "colon": (
+                self.root / "docs" / "a.md:s",
+                "a colon in its path names a drive or a stream on Windows, which a review never reads",
+            ),
+        }
+        for case, (path, reason) in cases.items():
+            with self.subTest(case=case), confined(self.root, {}), self.assertRaises(Withheld) as raised:
+                skill_inventory.confine(path)
+            self.assertEqual(reason, raised.exception.reason)
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_is_refused_by_its_reason_at_the_place_it_lies(self) -> None:
+        (self.root / "docs").symlink_to(self.outside, target_is_directory=True)
+        with confined(self.root, {}), self.assertRaises(Withheld) as raised:
+            skill_inventory.opened_path(self.root / "docs" / "x.md")
+        self.assertEqual(
+            ("a symbolic link or junction lies on its path, which a review never follows", "docs"),
+            (raised.exception.reason, raised.exception.path),
+        )
+
+    def test_a_path_whose_written_form_is_refused_is_withheld_by_that_refusal(self) -> None:
+        with (
+            confined(self.root, {}),
+            mock.patch.object(skill_inventory, "written_refusal", return_value="a form refused"),
+            self.assertRaises(Withheld) as raised,
+        ):
+            skill_inventory.confine(self.root / "docs" / "a.md")
+        self.assertEqual(("a form refused", "docs/a.md"), (raised.exception.reason, raised.exception.path))
+
+    def test_an_absent_path_resolves_as_written(self) -> None:
+        with confined(self.root, {}):
+            self.assertEqual(self.root / "gone" / "x.md", skill_inventory.opened_path(self.root / "gone" / "x.md"))
+
+    def test_the_root_is_the_empty_path_and_a_listing_or_walk_of_it_judges_every_unread_path(self) -> None:
+        with confined(self.root, {"big.md": "binary"}) as confinement:
+            self.assertEqual("", confinement.relative(self.root))
+            self.assertEqual("", skill_inventory.snapshot_name(self.root))
+            judges: dict[str, Callable[[], None]] = {
+                "listing": lambda: skill_inventory.confine_listing(self.root, ["docs"]),
+                "walk": lambda: confinement.judge_search(self.root, lambda _: True, frozenset()),
+            }
+            for case, judge in judges.items():
+                with self.subTest(case=case), self.assertRaises(Withheld) as raised:
+                    judge()
+                self.assertEqual("big.md binary", raised.exception.stated)
+        self.assertEqual("skills/alpha", skill_inventory.snapshot_name(Path("skills") / "alpha"))
+
+    def test_a_listing_or_walk_judges_each_unread_path_below_it_whatever_sorts_first(self) -> None:
+        docs = self.root / "docs"
+        with confined(self.root, {"aaa.md": "binary", "docs/big.md": "binary"}) as confinement:
+            judges: dict[str, Callable[[], None]] = {
+                "listing": lambda: skill_inventory.confine_listing(docs, ["kept.md"]),
+                "walk": lambda: confinement.judge_search(docs, lambda _: True, frozenset()),
+            }
+            for case, judge in judges.items():
+                with self.subTest(case=case), self.assertRaises(Withheld) as raised:
+                    judge()
+                self.assertEqual("docs/big.md binary", raised.exception.stated)
+        # A path below a folder the listing gives is that folder's, however deep.
+        with confined(self.root, {"docs/sub/deeper/big.md": "binary"}):
+            skill_inventory.confine_listing(docs, ["sub"])
+
+    def test_a_walk_skips_only_the_folders_below_its_top(self) -> None:
+        top = self.root / "node_modules" / "pkg"
+        with confined(self.root, {"node_modules/pkg/big.md": "binary"}) as confinement:
+            with self.assertRaises(Withheld) as raised:
+                confinement.judge_search(top, lambda _: True, SKIPPED_FOLDERS)
+            self.assertEqual("node_modules/pkg/big.md binary", raised.exception.stated)
+        with confined(self.root, {"node_modules/pkg/node_modules/big.md": "binary"}) as confinement:
+            confinement.judge_search(top, lambda _: True, SKIPPED_FOLDERS)
 
 
 class WithheldTests(SnapshotTestCase):
@@ -798,7 +969,7 @@ class WithheldTests(SnapshotTestCase):
     def test_the_buckets_are_the_three_a_review_withholds_and_no_other_is_printed(self) -> None:
         self.assertEqual(frozenset({"runtime-support", "status-lines", "listing"}), skill_inventory.WITHHELD_BUCKETS)
         self.assertEqual("WITHHELD listing a b", skill_inventory.withheld_line("listing", "a\nb"))
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "'agents'"):
             skill_inventory.withheld_line("agents", "a")
 
     def test_a_refusal_names_the_path_it_refuses(self) -> None:

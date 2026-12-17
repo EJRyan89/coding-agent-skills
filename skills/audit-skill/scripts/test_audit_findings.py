@@ -493,6 +493,21 @@ def test_a_finding_on_a_link_out_of_the_folder_fails_unread(tmp_path: Path) -> N
     assert "classified" not in lines[0]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_a_finding_in_a_folder_linked_out_of_the_skill_fails_unread(tmp_path: Path) -> None:
+    # The anchored file is read through a reader bound to the skill folder, which follows no link out of it, never
+    # through one bound to the folder holding the file, which is the link.
+    skill = committed_skill(tmp_path / "repo")
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "x.md").write_text("classified\n", encoding="utf-8")
+    (skill / "linked").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    report = written_report(tmp_path / "out", bucketed("### MUST FIX\n- [linked/x.md:1] A — b."))
+    code, lines = run("findings", str(report), str(skill))
+    assert code == 1
+    assert lines[0].startswith("FAILED report line 12 anchors on linked/x.md:1, but ")
+    assert "classified" not in lines[0]
+
+
 def test_a_missing_report_fails(tmp_path: Path) -> None:
     skill = committed_skill(tmp_path / "repo")
     code, lines = run("findings", str(tmp_path / "none.md"), str(skill))
