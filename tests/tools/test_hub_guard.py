@@ -39,7 +39,16 @@ from bounded_process import Finished, run_bounded
 from guard_limits import PROCESS_SECONDS, process_limits_held
 from markdown_sections import code_spans, markdown_section
 from resident_pwsh import resident_reads
-from worktree_fixture import GUARD_SCRIPT, HUB, REPOSITORY_ROOT, TREE, HubTestCase, isolated_environment, run_git
+from worktree_fixture import (
+    GUARD_SCRIPT,
+    HUB,
+    REPOSITORY_ROOT,
+    TREE,
+    HubTestCase,
+    copy_hub,
+    isolated_environment,
+    run_git,
+)
 
 from deployer import platform_support
 from tools import hub_guard, worktrees
@@ -3914,6 +3923,11 @@ class UnderstoodSetTests(GuardTestCase):
             (f'git send-pack --remote origin "{hub}" main', "deny"),
             (f'git send-pack "{other}" main', None),
             (f'git send-pack --remote "{hub}" "{other}" main', None),
+            # `--remote` in each spelling git's option parser takes, its value never the repository.
+            (f'git send-pack --remote=origin "{hub}" main', "deny"),
+            (f'git send-pack --rem origin "{hub}" main', "deny"),
+            (f'git send-pack --remote=origin "{other}" main', None),
+            (f'git send-pack --rem origin "{other}" main', None),
             (f'git send-pack "{local}{hub}" main', "deny"),
             (f'git send-pack "{local}{hub}/.git" main', "deny"),
             (f'git send-pack "{local}{other}" main', None),
@@ -3938,10 +3952,45 @@ class UnderstoodSetTests(GuardTestCase):
             f'git send-pack "ssh://localhost/{hub.lstrip("/")}" main',
             f'git send-pack "https://example.com/{hub.lstrip("/")}" main',
             "git send-pack 'ext::sh -c touch% x' main",
+            # A `~` Bash leaves, which git's own reading of a repository's path expands to a home folder.
+            f'git send-pack "~/{self.hub.name}" main',
+            f'git send-pack "~{self.root.name}/{self.hub.name}" main',
         ):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.tree))
                 self.assertIn("`git send-pack` writes a file the text does not settle", self.reason)
+
+    def test_a_repository_named_without_its_git_suffix_is_judged_with_it(self) -> None:
+        # git looks for a repository it is given at the path, and with `.git` after it, so a hub whose folder ends
+        # `.git` is reached by its name without it.
+        hub = self.root / "named.git"
+        copy_hub(hub, self.environment)
+        tree, named = hub / TREE, (self.root / "named").as_posix()
+        url = f"file://{named}" if named.startswith("/") else f"file:///{named}"
+        for command, expected in (
+            (f'git send-pack "{named}" main', "deny"),
+            (f'git send-pack "{url}" main', "deny"),
+            (f'git receive-pack "{named}"', "deny"),
+            (f'git send-pack "{(self.root / "other").as_posix()}" main', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, tree))
+
+    def test_receive_pack_writes_the_repository_it_names_and_upload_pack_reads_it(self) -> None:
+        hub, other = self.hub.as_posix(), (self.root / "other.git").as_posix()
+        for command, expected in (
+            (f'git receive-pack "{hub}"', "deny"),
+            (f'git receive-pack "{hub}/.git"', "deny"),
+            (f'git receive-pack -q "{hub}"', "deny"),
+            (f'git receive-pack "~/{self.hub.name}"', "deny"),
+            (f'git receive-pack "{other}"', None),
+            (f'git upload-pack "{hub}"', None),
+            (f'git upload-pack --strict --timeout 5 "{hub}"', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git receive-pack`", self.reason)
 
     def test_a_substitution_and_a_here_document_are_read_as_what_they_run_and_as_data(self) -> None:
         for command, cwd, expected in (

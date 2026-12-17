@@ -137,7 +137,7 @@ class OperandWriter:
     next word as their value, so that word is no operand; modes are the boolean options of which the last given must
     be on for it to write at all, as an in-place mode; stdout are the options with which it writes no operand,
     printing instead; and repository says each operand it writes names a repository, which git also takes as a URL
-    (repository_path). An empty modes writes without one."""
+    and looks for with `.git` after it (repository_paths). An empty modes writes without one."""
 
     first: int = 0
     count: int | None = None
@@ -152,8 +152,9 @@ class OperandWriter:
 # init a repository in its directory, clone its directory after the repository it copies, bundle create its bundle,
 # worktree add the new worktree and worktree move the place it moves one to, mailinfo the message and the patch it
 # splits a mail into, merge-file the merge into its first file unless it prints it or merges objects,
-# interpret-trailers each file it is given in its in-place mode, and send-pack the refs and objects of the repository
-# it names, whose hooks run there and whose work tree a receive.denyCurrentBranch of updateInstead updates. Each
+# interpret-trailers each file it is given in its in-place mode, and send-pack, and receive-pack on the side that
+# receives, the refs and objects of the repository each names, whose hooks run there and whose work tree a
+# receive.denyCurrentBranch of updateInstead updates. Each
 # written operand is judged as a redirection's target is (read_written, hub_protected), from where git starts.
 # `tests/tools/test_hub_guard_git_options.py` holds each writer's valued options to the ones its `-h` lists, and every
 # operand its usage names with a path and every boolean option its `-h` says writes to a row here or to
@@ -200,6 +201,7 @@ GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
         ),
         stdout=frozenset({"--stdout"}),
     ),
+    "receive-pack": OperandWriter(count=1, repository=True),
     "send-pack": OperandWriter(
         count=1, valued=frozenset({"--exec", "--push-option", "--receive-pack", "--remote"}), repository=True
     ),
@@ -231,6 +233,7 @@ GIT_OPERANDS_READ: dict[str, str] = {
     ),
     **dict.fromkeys(("bisect <logfile>", "hash-object <file>", "pack-redundant <pack-filename>"), "reads the file"),
     "fetch-pack <directory>": "names the repository it fetches from",
+    "upload-pack <directory>": "names the repository it serves, which it only reads",
     "config <file-option>": "is judged by config_refusal",
     **dict.fromkeys(
         (
@@ -2145,24 +2148,29 @@ def operand_writes(writer: OperandWriter, arguments: Sequence[Word], writing: fr
         return []
     end = None if writer.count is None else writer.first + writer.count
     written = operands[writer.first : end]
-    return [repository_path(operand) for operand in written] if writer.repository else written
+    return [path for operand in written for path in repository_paths(operand)] if writer.repository else written
 
 
-def repository_path(value: Word) -> Word:
-    """The path a repository operand names, read as git reads a transport's `[<host>:]<directory>`: a path git takes
-    as local, with no `:` before its first separator or with a drive, as written; a `file:///` URL holding no `%`, as
-    the path after `file://`, a drive's after the slash before it; and None, a place the text does not settle, for
-    every other form: another URL, a `file:` URL with a host or a `%` git may decode, an scp-like `<host>:<path>`,
-    and a remote helper's `<transport>::<address>`, which may run a command. A host is never placed, since any name
-    may reach this machine."""
+def repository_paths(value: Word) -> tuple[Word, ...]:
+    """The paths a repository operand may name, read as git reads a transport's `[<host>:]<directory>` and finds the
+    repository at a local one: the path, and the path with `.git` after it, which git also tries, for a path git takes
+    as local, with no `:` before its first separator or with a drive, as written, or a `file:///` URL holding no `%`,
+    as the path after `file://`, a drive's after the slash before it; and None, a place the text does not settle, for
+    every other form: a path starting `~`, which git expands to a home folder, another URL, a `file:` URL with a host
+    or a `%` git may decode, an scp-like `<host>:<path>`, and a remote helper's `<transport>::<address>`, which may run
+    a command. A host is never placed, since any name may reach this machine."""
     if value is None:
-        return None
+        return (None,)
     if value.startswith("file:///") and "%" not in value:
         path = value[len("file://") :]
-        return path[1:] if DRIVE_LETTER.fullmatch(path[1:3]) and Path(path[1:3]).drive else path
-    # Git for Windows also ends the host at a backslash; reading up to the first slash alone only refuses more.
-    head = value.split("/", 1)[0]
-    return None if ":" in head and not Path(head).drive else value
+        path = path[1:] if DRIVE_LETTER.fullmatch(path[1:3]) and Path(path[1:3]).drive else path
+    else:
+        # Git for Windows also ends the host at a backslash; reading up to the first slash alone only refuses more.
+        head = value.split("/", 1)[0]
+        if ":" in head and not Path(head).drive:
+            return (None,)
+        path = value
+    return (None,) if path.startswith("~") else (path, f"{path}.git")
 
 
 def stdout_given(arguments: Sequence[Word]) -> bool:

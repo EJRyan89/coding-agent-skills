@@ -41,7 +41,7 @@ USAGE_START = re.compile(r"^\s*(?:usage:|or:)?\s*(?:\(EXPERIMENTAL!\)\s+)?(?:git
 # What a boolean option's description says when it makes git write a file.
 WRITING_FLAG = re.compile(r"\b(?:over)?write\b|in[ -]place|outside the work", re.IGNORECASE)
 # The builtins whose -h starts a server or waits for input rather than printing its options.
-NOT_ASKED = frozenset({"daemon", "credential-cache--daemon", "fsmonitor--daemon", "upload-pack", "receive-pack"})
+NOT_ASKED = frozenset({"daemon", "credential-cache--daemon", "fsmonitor--daemon"})
 
 
 def help_text(words: Sequence[str], cwd: str) -> str:
