@@ -34,7 +34,6 @@ from typed_fields import FieldError
 from . import fsops, platform_support, state_files
 from .errors import DeployError, os_error, see_recovery
 from .paths import Paths
-from .recovery_io import empty_folder_on_disk
 
 ProcessProbe = Callable[[int], platform_support.ProcessStatus]
 LOCK = "The deployment lock"
@@ -337,7 +336,7 @@ def _reserved_only(aside: Path) -> bool:
     """Whether an aside name holds an empty folder itself; False for one whose listing fails, which is named as any
     record left aside is."""
     try:
-        return empty_folder_on_disk(aside)
+        return link_probe.is_plain_directory(aside) and not file_presence.listed(aside)
     except OSError:
         return False
 

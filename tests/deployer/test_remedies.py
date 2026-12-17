@@ -788,8 +788,7 @@ class BackupRemedyTests(RemedyTestCase):
         self.deploy_ok("--all")
         self.append(self.skills_dir / "alpha" / "SKILL.md", "local change\n")
         existing = self.root / "existing-backup"
-        # Something stands there; an empty folder there is the step's own reservation, which it reclaims (below).
-        self.write(existing / "SKILL.md", "an earlier copy\n")
+        existing.mkdir()
         with mock.patch("deployer.journal.prepare_backup_destination", return_value=existing):
             result = self.deploy_ok("--all", "--force-item", "alpha")
         transient = self.skills_dir / "alpha.deploying-bak"
@@ -801,26 +800,10 @@ class BackupRemedyTests(RemedyTestCase):
         )
         self.assertIn("local change", (transient / "SKILL.md").read_text(encoding="utf-8"))
 
-    def test_an_empty_folder_at_this_run_s_place_is_reclaimed_and_the_copy_kept_there(self) -> None:
-        """An empty folder at this run's place under .backups is the reservation fsops.move's fallback made there: the
-        place is .backups/<run-id> under this run's own ID, which journal.new_run_id never draws while a folder there
-        names it, so in a real run nothing else puts a folder there but this run, and a kill between the reservation
-        and the rename leaves it empty. The step reclaims it and keeps the copy there, with no warning."""
-        self.fixture()
-        self.deploy_ok("--all")
-        self.append(self.skills_dir / "alpha" / "SKILL.md", "local change\n")
-        reserved = self.root / "reserved-backup"
-        reserved.mkdir()
-        with mock.patch("deployer.journal.prepare_backup_destination", return_value=reserved):
-            result = self.deploy_ok("--all", "--force-item", "alpha")
-        self.assertNotIn("WARNING", result.output)
-        self.assertFalse((self.skills_dir / "alpha.deploying-bak").exists())
-        self.assertIn("local change", (reserved / "SKILL.md").read_text(encoding="utf-8"))
-
     def test_an_earlier_run_s_empty_permanent_backup_is_never_this_run_s_place_and_is_kept_as_it_is(self) -> None:
         # A backup of an item the user emptied is an empty folder, kept under its own run's ID. A run keeps its copy
-        # under its own ID, which journal.new_run_id never draws while a .backups/<run-id> folder names it, so the
-        # empty folder a run reclaims as fsops.move's reservation is never an earlier run's backup.
+        # under its own ID, which journal.new_run_id never draws while a .backups/<run-id> folder names it, so it never
+        # meets an earlier run's backup there, and leaves it as it is.
         self.fixture()
         self.deploy_ok("--all")
         earlier = self.skills_dir / ".backups" / "20250101-000000-0000" / "alpha"

@@ -119,22 +119,52 @@ ROWS = {
 
 
 # The rows of a settlement killed between a folder's reservation and its rename, which only macOS and Linux make.
+# Recovery removes no empty folder, so each row's `ends` names where the copy itself ends, found by its identity rather
+# than by name, `reserved` where the empty folder stays, or "" for one deleted with the rest at a deletion name, and
+# `warnings` the start of each warning the recovery after the kill gives, which the dry run's preview gives alike.
 RESERVED_ROWS = {
+    # The copy stays beside its item, where the run deletes it, unchanged and not kept; the empty folder at its
+    # checking name cannot go back beside the item, where the copy stood, so it is kept under .backups instead.
     "unkept unchanged, killed reserving its checking name": Row(
-        retain=False, fault="kill reserving checking", ends="deleted"
+        retain=False,
+        fault="kill reserving checking",
+        ends="deleted",
+        warnings=("A copy of alpha the deployer was checking before deleting it could not go back beside it",),
     ),
     "unkept unchanged, killed reserving its deletion name": Row(
         retain=False, fault="kill reserving deletion", ends="deleted"
     ),
     # Written into the moment before its rename, as "written" is, so it goes back beside its item from its checking
-    # name, the reservation the kill comes after.
+    # name, the reservation the kill comes after: it cannot, so it is kept under .backups from its checking name, and
+    # the empty folder beside its item, which cannot follow it there, stays where the second warning names.
     "unkept unchanged, written into, killed reserving its place beside its item": Row(
-        retain=False, fault="kill reserving beside", warnings=("alpha changed after run",)
+        retain=False,
+        fault="kill reserving beside",
+        ends="kept",
+        warnings=(
+            "A copy of alpha the deployer was checking before deleting it could not go back beside it",
+            "alpha's previous copy is kept at",
+        ),
     ),
-    "kept unchanged, killed reserving its place under .backups": Row(retain=True, fault="kill reserving kept"),
+    # The copy cannot move under .backups, where the empty folder stands, so it stays beside its item.
+    "kept unchanged, killed reserving its place under .backups": Row(
+        retain=True, fault="kill reserving kept", ends="beside", warnings=("alpha's previous copy is kept at",)
+    ),
     "unkept changed, killed reserving its place under .backups": Row(
-        retain=False, changed=True, fault="kill reserving kept", warnings=("alpha changed after run",)
+        retain=False,
+        changed=True,
+        fault="kill reserving kept",
+        ends="beside",
+        warnings=("alpha's previous copy is kept at",),
     ),
+}
+# Where each row's empty folder stays: recovery removes it from nowhere.
+RESERVED_LEFT = {
+    "unkept unchanged, killed reserving its checking name": "kept",
+    "unkept unchanged, killed reserving its deletion name": "",
+    "unkept unchanged, written into, killed reserving its place beside its item": "beside",
+    "kept unchanged, killed reserving its place under .backups": "kept",
+    "unkept changed, killed reserving its place under .backups": "kept",
 }
 
 
@@ -289,8 +319,50 @@ class SettlementTests(DeployerTestCase):
         self.assert_settled_alike(ROWS)
 
     @unittest.skipIf(sys.platform == "win32", "Windows' own rename reserves nothing")
-    def test_a_settlement_killed_at_a_reservation_is_settled_by_recovery_alike(self) -> None:
-        self.assert_settled_alike(RESERVED_ROWS)
+    def test_a_settlement_killed_at_a_reservation_keeps_the_copy_and_its_empty_folder(self) -> None:
+        for case, row in RESERVED_ROWS.items():
+            for path, settle in (("finalization", self.finalize), ("recovery", self.recover)):
+                with self.subTest(case=case, path=path):
+                    ends, left, warnings = self.settled_beside_a_reservation(row, settle)
+                    self.assertEqual((row.ends, RESERVED_LEFT[case]), (ends, left))
+                    self.assertEqual(len(row.warnings), len(warnings), warnings)
+                    for start, warning in zip(row.warnings, warnings, strict=True):
+                        self.assertTrue(warning.startswith(start), warning)
+
+    def settled_beside_a_reservation(
+        self, row: Row, settle: Callable[[dict[str, Any]], None]
+    ) -> tuple[str, str, list[str]]:
+        """Kill a settlement at the reservation the row's fault names, then recover it as the next deployment does,
+        held to the dry run's preview of that recovery. Returns where the copy ends, found by its identity, where an
+        empty folder stays, and the warnings recovery gives."""
+        entry = self.backup(row)
+        copy = self.transient.stat()
+        places = {
+            "beside": self.transient,
+            "checking": self.checking,
+            "deleting": self.deletion,
+            "kept": self.destination,
+        }
+        try:
+            with self.faulted(row), self.assertRaises(Killed):
+                settle(entry)
+            preview = PreviewIO()
+            self.assertTrue(journal._finish_backup(preview, self.paths, RUN, cast(journal.BackupEntry, entry)))
+            with self.faulted(Row(retain=row.retain)) as warnings:
+                self.recover(entry)
+            self.assertEqual([f"  WARNING: {line}" for line in warnings], preview.lines)
+            ends = [name for name, place in places.items() if place.is_dir() and os.path.samestat(place.stat(), copy)]
+            left = [
+                name
+                for name, place in places.items()
+                if name not in ends and place.is_dir() and not any(place.iterdir())
+            ]
+            self.assertLessEqual(len(ends), 1)
+            self.assertLessEqual(len(left), 1)
+            return (ends or ["deleted"])[0], (left or [""])[0], warnings
+        finally:
+            fsops.remove(self.skills_dir)
+            fsops.remove(self.staging_run(RUN))
 
     def assert_settled_alike(self, rows: dict[str, Row]) -> None:
         for case, row in rows.items():
@@ -555,10 +627,10 @@ class SettlementTests(DeployerTestCase):
                         fsops.remove(self.skills_dir)
                         fsops.remove(self.staging_run(RUN))
 
-    def test_an_empty_copy_beside_an_empty_reservation_is_never_reclaimed_for_it(self) -> None:
+    def test_an_empty_copy_beside_an_empty_reservation_is_kept(self) -> None:
         # A backup of an item the user emptied is an empty folder. A kill at its put-back from the checking name
-        # leaves it there and the move's empty reservation at the transient name: nothing tells the two apart, so
-        # neither is reclaimed, and the copy is kept, never removed as a reservation would be.
+        # leaves it there and the move's empty reservation at the transient name: nothing tells the two apart, and
+        # recovery removes neither, so the copy itself is kept.
         for retain in (True, False):
             with self.subTest(retain=retain):
                 self.checking.mkdir(parents=True)
