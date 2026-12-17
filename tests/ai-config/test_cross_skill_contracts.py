@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import fnmatch
 import io
 import json
 import os
@@ -1279,6 +1280,36 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertNotIn("C:\\GitHub", combined)
 
 
+# How the skill-audit profile head says each kind of line is anchored, by the opening of its paragraph, and the forms
+# review_input.py's ANCHORS reads those lines' words by.
+PROFILE_ANCHOR_FORMS = {
+    "- `<path> <line>` after the word": {"path-line"},
+    "- `<path>:<line>` after the word": {"path:line"},
+    "- `<line>` after the word": {"skill-file-line", "tool-line"},
+    "- No line": {"frontmatter", "frontmatter-or-metadata"},
+    "- A whole file": {"skill-file", "document"},
+    "Every other word": {"context"},
+}
+
+
+def profile_anchor_problems(text: str, anchors: dict[str, str]) -> list[str]:
+    """Each word the profile head names in a paragraph about an anchor form that review_input.py reads by another
+    form, or does not read; a word with `*` stands for each word it matches."""
+    found = []
+    for line in text.splitlines():
+        forms = next((forms for lead, forms in PROFILE_ANCHOR_FORMS.items() if line.startswith(lead)), None)
+        if forms is None:
+            continue
+        for word in re.findall(r"`([A-Z][A-Z_*]*)`", line):
+            matched = [name for name in anchors if fnmatch.fnmatchcase(name, word)] or [word]
+            found += [
+                f"{name} is anchored by {anchors.get(name)} in review_input.py, not as {line[:40]!r} says"
+                for name in matched
+                if anchors.get(name) not in forms
+            ]
+    return found
+
+
 class SkillAuditConditionTests(SuiteConditionFixture):
     """review-prs' suite:skill-audit condition, audit-skill's review_input.py as this checkout holds it, run by core's
     prepare on the source snapshot core writes: the two skills' halves of one protocol, held together."""
@@ -1291,6 +1322,18 @@ class SkillAuditConditionTests(SuiteConditionFixture):
     def given(self, ready: dict[str, Any]) -> list[str]:
         given: Path = ready["run"] / "work" / "skill-audit.condition.txt"
         return given.read_text(encoding="utf-8").splitlines()
+
+    def test_the_profile_head_anchors_each_word_as_the_condition_keeps_it(self) -> None:
+        # The specialist anchors a finding where the profile says a word's line points, and the condition kept the line
+        # by the form ANCHORS gives it, so a word the two read differently is a finding on a line the change never
+        # added.
+        sys.path.insert(0, str(sibling_scripts("audit-skill")))
+        import review_input
+
+        profile = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/references/skill-audit-reviewer.md"
+        text = profile.read_text(encoding="utf-8")
+        self.assertEqual(set(PROFILE_ANCHOR_FORMS), {lead for lead in PROFILE_ANCHOR_FORMS if lead in text})
+        self.assertEqual([], profile_anchor_problems(text, dict(review_input.ANCHORS)))
 
     def test_the_condition_opens_its_route_with_what_it_measured_on_an_added_line(self) -> None:
         ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=self.METADATA)

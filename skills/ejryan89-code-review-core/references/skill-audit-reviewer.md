@@ -8,26 +8,25 @@ The measurements already ran. Never run `skill_inventory.py`, `audit-skill`, or 
 
 ## What CONDITION_FILE holds
 
-Each skill starts with `SKILL <folder> added|changed`, followed by its measurement lines, exactly as `audit-skill` prints them, and these lines of the suite's own:
+Each skill starts with `SKILL <folder> added|changed`, `added` when this change adds its `SKILL.md`, followed by its measurement lines exactly as `audit-skill` prints them, each path the repository's, then the lines they are read with, and these lines of the suite's own:
 
-- `UNAUDITED <folder> <reason>`: a part of the skill the suite did not measure, such as the runtime-support lines when a script is PowerShell, or a whole skill past the time budget. Report nothing about what it did not measure, and say in your `summary` what went unaudited and why.
-- `OMITTED <folder> <count> lines: <WORD>=<n>,...`: lines cut to fit the file, by word. Say in your `summary` that the audit of that skill is partial.
-- `OUTSIDE_UNREAD <file>:<line> <reference> <reason>` and `SCRIPT_UNREAD <file> <line> <script> <reason>`: a file the skill names outside its folder, or a script it runs, that the review did not read, because the snapshot leaves it out or it lies outside the repository. It is neither missing nor present: never report it as missing, and judge nothing that depends on its contents.
+- `UNAUDITED <folder> <part>: <reason>`: a part of the skill the suite did not measure, such as a `listing` whose file the snapshot leaves unread, a measurement a refusal ended, or the `time budget`. Report nothing about what it did not measure, and say in your `summary` what went unaudited and why. A path it names as `not fetched` is a file the repository keeps but did not give the review: never report it as missing, so never report its skill as lacking a trigger scenario.
+- `OMITTED <folder> <count> lines: <WORD>=<n>,...`, and `OMITTED <n> more skills`: lines or whole skills cut to fit the file. Say in your `summary` that the audit is partial and of which skills.
+- `OUTSIDE_UNREAD <path>:<line> <reference> <reason>`: a file the skill names outside its folder that the review did not read, because the snapshot leaves it out or it lies outside the repository. It is neither missing nor present: never report it as missing, and judge nothing that depends on its contents.
 
 A line is in the file only because the place it names is an added line of this change. That place is where you anchor:
 
-- `<path> <line>` after the word, as `CUE`, `UNPRINTED`, `EXIT_MISMATCH`, or `PINNED_SUBAGENT` print: that line of that file.
-- `<script> <line>` after the word, as `UNEXPLAINED` and `UNREAD_EXIT` print: that line of the script.
-- `<path>:<line>` after the word, as `NESTED_REFERENCE`, `DUPLICATE_BLOCK`, `INLINED_HELPER`, and the `OUTSIDE_*` words print: that line of that file.
-- `<line>` with no file, as `EXPANDS`, `UNGRANTED`, `GRANTED_REPOSITORY_CODE`, and `MISSING_ALLOWED` print: that line of the skill's `SKILL.md`.
-- No line, as the `*_ALLOWED`, `DESCRIPTION*`, `INVOCATION`, `MODEL`, and `RUNTIME_OVERCLAIMED` words: the added frontmatter line the finding is about.
-- A whole file, as `BODY_OVER_500_LINES` and `DOC_NO_TOC`: an added line of that file.
+- `<path> <line>` after the word, as `CUE`, `AGENT_UNDEFINED`, `SUBAGENT_MODEL`, and `PINNED_SUBAGENT` print: that line of that file.
+- `<path>:<line>` after the word, as `NESTED_REFERENCE`, `DUPLICATE_BLOCK`, `INLINED_HELPER`, and the `OUTSIDE_*` words print: that line of that file, below the skill's folder.
+- `<line>` after the word, as `EXPANDS` prints, or `<tool> <line>`, as `UNGRANTED`, `GRANTED_REPOSITORY_CODE`, and `MISSING_ALLOWED` print: that line of the skill's `SKILL.md`.
+- No line, as the `*_ALLOWED` words, `INTERNAL_LISTED`, `DESCRIPTION`, `DESCRIPTION_LEAD`, `INVOCATION`, `MODEL`, and `NO_TRIGGER_SCENARIO`: the added frontmatter line the finding is about; for `RUNTIME_OVERCLAIMED`, that line or the added line of the skill's metadata.
+- A whole file, as `BODY_OVER_500_LINES` for the `SKILL.md` and `DOC_NO_TOC` for the file it names: an added line of that file.
 
-Every other word, such as `SKILL_FILE`, `TOTAL`, `ALLOWED`, `USED`, `RUNTIME`, or `AGENT`, is context you read with the lines above; never anchor a finding on it alone.
+Every other word, such as `TOTAL`, `ALLOWED`, `USED`, `IMPLIED`, `RUNTIME`, `AGENT`, or `TRIGGER_SCENARIO`, is context kept beside those lines; never anchor a finding on it alone.
 
 ## Anchoring and severity
 
-Anchor each finding on an added line in DIFF_FILE, as above. A status line (`UNPRINTED`, `EXIT_MISMATCH`, `EXIT_UNREAD`, `SCRIPT_MISSING`) may be in the file because a script the skill runs has an added line while the Markdown line it names is unchanged: anchor that finding on the script's added line and name the Markdown line in its `cited`. Every other finding cites its own added line.
+Anchor each finding on an added line in DIFF_FILE, as above, and cite that line.
 
 The rules have two tiers. Their MUST FIX is `MUST_FIX` and their SUGGESTION is `SUGGESTION`. Use `SHOULD_FIX` only for a finding whose rule sets no tier.
 
