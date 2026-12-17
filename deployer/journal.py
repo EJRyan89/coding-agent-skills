@@ -634,10 +634,14 @@ def _free_deletion_name(io: RecoveryIO, deletion: Path, item: str) -> Path:
 def _reclaim(io: RecoveryIO, destination: Path, *sources: Path) -> None:
     """Remove the empty folder fsops.move reserves a folder's destination with, where a kill between the reservation
     and the rename left it: while destination holds a folder itself with nothing in it and one of the moves a step
-    makes to destination still has its copy at its source. An empty folder holds nothing of anyone's, so the step then
-    reads destination as the move left it before its reservation. Nothing is removed otherwise, and a failure to read
-    or remove raises its OSError for the step."""
-    if io.is_empty_folder(destination) and any(io.is_occupied(source) for source in sources):
+    makes to destination still has its copy at its source, a copy that is not itself an empty folder. The step then
+    reads destination as the move left it before its reservation. Where every copy at a source is an empty folder too,
+    as a backup of an item the user emptied is, nothing tells the copy from the reservation, so neither is removed and
+    the step meets both, as it met them before reservations; no copy is ever removed as a reservation. A failure to
+    read or remove raises its OSError for the step."""
+    if io.is_empty_folder(destination) and any(
+        io.is_occupied(source) and not io.is_empty_folder(source) for source in sources
+    ):
         io.remove_empty_folder(destination)
 
 

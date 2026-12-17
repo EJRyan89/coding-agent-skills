@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import errno
+import os
 import sys
 import unittest
 from collections.abc import Callable, Iterator
@@ -553,6 +554,32 @@ class SettlementTests(DeployerTestCase):
                         # Each row starts from an empty root, whether or not the one before it held.
                         fsops.remove(self.skills_dir)
                         fsops.remove(self.staging_run(RUN))
+
+    def test_an_empty_copy_beside_an_empty_reservation_is_never_reclaimed_for_it(self) -> None:
+        # A backup of an item the user emptied is an empty folder. A kill at its put-back from the checking name
+        # leaves it there and the move's empty reservation at the transient name: nothing tells the two apart, so
+        # neither is reclaimed, and the copy is kept, never removed as a reservation would be.
+        for retain in (True, False):
+            with self.subTest(retain=retain):
+                self.checking.mkdir(parents=True)
+                self.write(self.skills_dir / "alpha" / "SKILL.md", "installed alpha\n")
+                entry = backup_entry("alpha", hashing.hash_path(self.checking), retain, RUN)
+                self.transient.mkdir()
+                copy = self.checking.stat()
+                preview = PreviewIO()
+                journal._finish_backup(preview, self.paths, RUN, cast(journal.BackupEntry, entry))
+                warnings: list[str] = []
+                with mock.patch.object(DISK, "warn", side_effect=warnings.append):
+                    self.recover(entry)
+                self.assertEqual([f"  WARNING: {line}" for line in warnings], preview.lines)
+                kept = [
+                    path
+                    for path in (self.checking, self.transient, self.destination)
+                    if path.is_dir() and os.path.samestat(path.stat(), copy)
+                ]
+                self.assertEqual(1, len(kept), "the copy itself is kept")
+                fsops.remove(self.skills_dir)
+                fsops.remove(self.staging_run(RUN))
 
     def test_a_retry_refuses_what_stands_in_for_the_kept_copy(self) -> None:
         # A kept copy is kept whatever its content, but only the copy the run moved: a link, a link above it, or an item

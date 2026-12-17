@@ -801,6 +801,22 @@ class BackupRemedyTests(RemedyTestCase):
         )
         self.assertIn("local change", (transient / "SKILL.md").read_text(encoding="utf-8"))
 
+    def test_an_earlier_run_s_empty_permanent_backup_is_never_this_run_s_place_and_is_kept_as_it_is(self) -> None:
+        # A backup of an item the user emptied is an empty folder, kept under its own run's ID. A run keeps its copy
+        # under its own ID, which journal.new_run_id never draws while a .backups/<run-id> folder names it, so the
+        # empty folder a run reclaims as fsops.move's reservation is never an earlier run's backup.
+        self.fixture()
+        self.deploy_ok("--all")
+        earlier = self.skills_dir / ".backups" / "20250101-000000-0000" / "alpha"
+        earlier.mkdir(parents=True)
+        self.append(self.skills_dir / "alpha" / "SKILL.md", "local change\n")
+        result = self.deploy_ok("--all", "--force-item", "alpha")
+        run = self.manifest()["last_run_id"]
+        self.assertNotIn("WARNING", result.output)
+        self.assertTrue(earlier.is_dir())
+        self.assertEqual([], list(earlier.iterdir()))
+        self.assertIn("local change", (self.skills_dir / ".backups" / run / "alpha" / "SKILL.md").read_text("utf-8"))
+
     def test_a_backups_folder_that_is_a_link_is_refused_as_an_unsafe_destination(self) -> None:
         self.fixture()
         self.deploy_ok("--all")

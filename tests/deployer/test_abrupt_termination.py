@@ -40,7 +40,7 @@ from harness import (
     tree_state,
 )
 
-from deployer import hashing, journal
+from deployer import fsops, hashing, journal
 from deployer.kinds import KINDS
 from deployer.names import JOURNAL_FILE, checking_name, deletion_name, transient_name
 
@@ -527,3 +527,23 @@ def test_a_stale_lock_s_removal_killed_at_its_reservation_leaves_nothing_the_nex
     assert "moved aside" not in recovered.output
     assert not list(deployer.paths.deployer_dir.glob(".deploy.lock.stale.*"))
     assert tree_state(deployer.home) == before.home
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename reserves nothing")
+def test_an_earlier_run_s_empty_permanent_backup_survives_a_kill_at_a_reservation_and_its_recovery(
+    deployer: Deployment,
+) -> None:
+    # The earlier run's backup of beta is emptied, as a backup of an item the user emptied is: recovery reclaims the
+    # empty folder this run reserved under its own ID, never that one.
+    prepare(deployer)
+    [earlier] = list((deployer.skills_dir / ".backups").iterdir())
+    for path in (earlier / "beta").iterdir():
+        fsops.remove(path)
+    run, killed = kill_at(
+        deployer, RESERVED_AFTER_COMMIT["the kept copy's name under .backups is reserved"], *KILLED_RUN
+    )
+    assert (deployer.skills_dir / ".backups" / run / "beta").is_dir()
+    recover(deployer, killed)
+    assert [path.name for path in (earlier / "beta").iterdir()] == []
+    assert sorted(path.name for path in (deployer.skills_dir / ".backups").iterdir()) == sorted([earlier.name, run])
+    assert (deployer.skills_dir / ".backups" / run / "beta" / "SKILL.md").is_file()
