@@ -684,10 +684,20 @@ def run(root: Path, text: str, output: Path, *, clock: Callable[[], float]) -> i
     return status
 
 
-def _run(arguments: list[str] | None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Measure the skill folders a pull request changes.")
     parser.add_argument("--source-root", required=True, type=Path)
-    given = parser.parse_args(arguments)
+    return parser
+
+
+# Built once, as the module is imported: building a parser asks gettext for its titles, which under any locale but C
+# looks for the interpreter's message catalogue, a file outside the snapshot, while parsing arguments it takes asks
+# nothing, so a run reads no path outside the snapshot whatever the machine's locale.
+PARSER = _parser()
+
+
+def _run(arguments: list[str] | None) -> int:
+    given = PARSER.parse_args(arguments)
     missing = [name for name in (CONDITION_DIFF_VARIABLE, CONDITION_OUTPUT_VARIABLE) if not os.environ.get(name)]
     if missing:
         print(single_line(f"FAILED {' and '.join(missing)} not set; a review sets them for a condition"))

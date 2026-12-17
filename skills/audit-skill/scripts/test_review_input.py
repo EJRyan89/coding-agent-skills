@@ -874,11 +874,16 @@ class EntryPointTests(SnapshotCase):
         write(folder / "hooks" / "hooks.json", '{"hooks": {}}\n')
         write(folder / ".git", "gitdir: ../../../elsewhere\n")
         environment = self.environment(added_file(path, DEMO))
-        with read_spy(self.top) as fired, process_spy():
-            code, _ = self.main(environment)
-        self.assertEqual([], fired)
-        self.assertEqual(0, code)
-        self.assertIn("UNAUDITED skills/demo runtime-support: ", self.output.read_text(encoding="utf-8"))
+        # gettext names the catalogue it looks for from the first of these that is set, and looks for none under C, so
+        # each locale is set here rather than taken from the machine's.
+        for locale in ("C", "C.UTF-8", "en_US.UTF-8"):
+            with self.subTest(locale=locale):
+                pinned = {**environment, "LANGUAGE": "", "LC_ALL": "", "LC_MESSAGES": "", "LANG": locale}
+                with read_spy(self.top) as fired, process_spy():
+                    code, _ = self.main(pinned)
+                self.assertEqual([], fired)
+                self.assertEqual(0, code)
+                self.assertIn("UNAUDITED skills/demo runtime-support: ", self.output.read_text(encoding="utf-8"))
 
     def test_a_defect_in_a_measurement_fails_at_exit_1_and_writes_no_close(self) -> None:
         path = self.skill("demo", DEMO)
