@@ -1,3 +1,4 @@
+<!-- Copied byte for byte to ejryan89-code-review-core/references/skill-audit/ by tools/audit_rules.py --write; edit it here. -->
 # Delegation and model rules
 
 ## Delegation

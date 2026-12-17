@@ -476,6 +476,13 @@ class SkillGrantsPolicies(unittest.TestCase):
 
         self.assertEqual([], runtime_prompts.problems(REPOSITORY_ROOT))
 
+    def test_the_skill_audit_reviewer_s_rules_match_audit_skill_s(self) -> None:
+        # review-prs' skill-audit reviewer judges by core's copy of audit-skill's rules, so a rule change that does not
+        # rerun tools/audit_rules.py --write has the reviewer judge by rules the audit no longer applies.
+        from tools import audit_rules
+
+        self.assertEqual([], audit_rules.problems(REPOSITORY_ROOT))
+
     def test_repository_skills_have_matching_shims(self) -> None:
         self.assertEqual([], repository_skill_problems(REPOSITORY_ROOT))
 

@@ -363,7 +363,10 @@ DRIVERS: list[Driver] = [
         "tools/audit_rules.py",
         "",
         ("--write",),
-        inputs=("{checkout}/skills/audit-skill/references/delegation-and-model.md",),
+        inputs=(
+            "{checkout}/skills/audit-skill/references/judgment.md",
+            "{checkout}/skills/audit-skill/references/delegation-and-model.md",
+        ),
         from_checkout=True,
         outputs=("{checkout}/skills/ejryan89-code-review-core/references/skill-audit",),
     ),
