@@ -1926,7 +1926,7 @@ def _give_condition_files(
 def _own_categories(manifest: dict[str, Any], routes: dict[str, list[str]]) -> dict[str, str]:
     """The specialist that shares its files and runs in this review, by the category, letter case aside, that is its
     own: one no other such specialist that runs, no specialist in the manifest that owns its files, running or not,
-    and not the generic reviewer holds, so it is never handed a finding another role raised. None when the
+    and not the generic reviewer holds, so it is never handed a finding another role raised. Empty when the
     manifest's finding categories apply to every role, since each then reports in them."""
     if manifest.get("finding_categories"):
         return {}

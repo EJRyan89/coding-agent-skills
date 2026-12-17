@@ -333,8 +333,11 @@ how many bytes past that were cut. It runs in a process tree, a Windows job obje
 started, but for one that leaves a process group by starting a session or group of its own, is ended when it exits or
 is killed, and none holds the review waiting. It writes its file in a throwaway folder, which is removed,
 with anything a condition left there, before the plan writes anything. Only the file of a condition that opened is
-read: an empty file is no file, and anything at its name but a regular file fails the review with `Condition output is
-not a regular file: <condition>.txt`. What a closed condition leaves there is never read. Each specialist the condition opened is given at
+given to a reviewer: an empty file is no file, and anything at its name but a regular file fails the review with
+`Condition output is not a regular file: <condition>.txt`. A closed condition's file reaches no reviewer. A
+manifest's own script's is never read, and a suite condition's is read only to tell a stated close from a failure:
+the close stands when the file is a regular file of at most `CLOSED_LINE_BYTES` (in `review_specialists.py`) holding
+the one line `CLOSED <reason>`, and anything else fails the review. Each specialist the condition opened is given at
 most the file's first `CONDITION_FILE_BYTES` (in `review_specialists.py`), stopping before a character the bound
 splits, as its own `CONDITION_FILE`.
 
