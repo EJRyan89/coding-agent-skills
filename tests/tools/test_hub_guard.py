@@ -3930,6 +3930,10 @@ class UnderstoodSetTests(GuardTestCase):
             (f'git send-pack --rem origin "{other}" main', None),
             (f'git send-pack -- "{other}" main', None),
             (f'git receive-pack -- "{other}"', None),
+            # Only the first operand is a repository: send-pack's later ones are refs it pushes, and receive-pack
+            # takes no second one.
+            (f'git send-pack "{other}" "{hub}"', None),
+            (f'git receive-pack "{other}" "{hub}"', None),
             (f'git send-pack "{local}{hub}" main', "deny"),
             (f'git send-pack "{local}{hub}/.git" main', "deny"),
             (f'git send-pack "{local}{other}" main', None),
@@ -4318,6 +4322,7 @@ class UnderstoodSetTests(GuardTestCase):
             (f'echo x > {{{{,"{hub}/README.md"}},}}', None),
             (f'echo x > {{"{hub}",}}/README.md', None),
             (f'echo x > {{"{hub[:1]}",}}"{hub[1:]}/README.md"', None),
+            (f'echo x > {{x,}}"{hub}/README.md"', None),
             (f'echo x > {{~/"{name}/README.md",}}', home),
         ):
             with self.subTest(command=command):
@@ -6876,6 +6881,21 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
         ("{,c:x}", None, "c:/"),
         ("{a,b}", None, None),
         ('{"a/C:",}', None, None),
+        # An alternative read on past its brace's `}` into the text after it, as Bash joins them: a drive the close
+        # splits, one a sequence's letter or a later brace's alternative completes, and an empty alternative before a
+        # separator or a `~`.
+        ('{"C",}":x"', None, "C:/"),
+        ("{C..C}:x", None, "C:/"),
+        ('{"C",}{":x",}', None, "C:/"),
+        ('{x,}"/y"', None, "."),
+        ("{x,}~/y", "/h/me", "/h/me"),
+        ("{ab,cd}:x", None, None),
+        # Out of a nested brace and past the one holding it; a sequence's letters in either order; a number's, which
+        # start no path; and a quoted `}`, which closes nothing.
+        ('{{"C",x},}":y"', None, "C:/"),
+        ("{D..C}:x", None, "C:/"),
+        ("{1..2}/x", None, None),
+        ('{a,"b}"}/x', None, None),
     ],
 )
 def test_a_brace_alternative_s_root_is_the_root_of_the_path_it_starts(
