@@ -312,6 +312,32 @@ class OutsideReadTests(SnapshotTestCase):
         self.assertEqual([], fired)
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_snapshot_named_through_a_link_is_read_as_named_and_as_resolved(self) -> None:
+        skill = self.skill("Run `python ${CLAUDE_SKILL_DIR}/scripts/run.py`.\n")
+        write(skill.parent / "scripts" / "run.py", 'print("DONE")\n')
+        named = self.top / "named"
+        named.symlink_to(self.root, target_is_directory=True)
+        through = named / "skills" / "alpha"
+        with confined(named, {}):
+            self.assertEqual(self.root, skill_inventory.repository_root(through))
+            for folder in (through, skill.parent):
+                with self.subTest(folder=folder.relative_to(self.top).as_posix()):
+                    self.assertIn("FILE main", "\n".join(skill_inventory.inventory(folder)))
+            with self.assertRaises(Withheld) as raised:
+                skill_inventory.inventory(self.outside)
+            self.assertEqual(skill_inventory.OUTSIDE_SNAPSHOT, raised.exception.reason)
+            # A link in the snapshot is refused where it lies, before the resolve, under either spelling of the root.
+            (skill.parent / "docs").symlink_to(self.outside, target_is_directory=True)
+            for folder in (through, skill.parent):
+                with self.subTest(link=folder.relative_to(self.top).as_posix()):
+                    with self.assertRaises(Withheld) as raised:
+                        skill_inventory.opened_path(folder / "docs" / "x.md")
+                    self.assertEqual(
+                        (skill_inventory.LINKED_IN_SNAPSHOT, "skills/alpha/docs"),
+                        (raised.exception.reason, raised.exception.path),
+                    )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
     def test_a_link_inside_the_snapshot_is_never_followed(self) -> None:
         skill = self.skill("Read [notes](docs/notes.md).\n")
         (skill.parent / "docs").symlink_to(self.outside, target_is_directory=True)
