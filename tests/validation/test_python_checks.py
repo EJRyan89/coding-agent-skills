@@ -6127,6 +6127,12 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
         pytest.param('["ls-files", "-z", "--bogus", "--others"]', False, id="ls-files no cancel after unknown"),
         pytest.param('["ls-files", "-z", "--bogus", "--", "--no-null"]', False, id="ls-files --no-null path"),
         pytest.param('["ls-files", "-z", pattern, "--no-null"]', True, id="ls-files --no-null after run-time"),
+        # A q in a bundle is -q, read before a letter the table does not know, which cannot take it as its value.
+        pytest.param('["check-ignore", "-qv", "a"]', False, id="check-ignore -q in a bundle"),
+        pytest.param('["check-ignore", "-v", "a"]', True, id="check-ignore a bundle without q"),
+        # After the reading stops, a word git may read as --no-quiet cancels an earlier -q.
+        pytest.param('["check-ignore", "-q", "--bogus", "--no-qui", "a"]', True, id="--no-quiet after unknown"),
+        pytest.param('["check-ignore", "-q", "--bogus", "a"]', False, id="check-ignore -q before unknown"),
     ],
 )
 def test_git_separator_policy_reads_a_listing_s_words_as_git_does(call: str, refused: bool) -> None:
