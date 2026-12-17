@@ -113,6 +113,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     # audit-skill's measurement, which the suite's skill-audit condition runs over a pull request's skill folders on
     # the reviewer's machine, confined to the snapshot.
     "skills/audit-skill/scripts/audit_findings.py",
+    "skills/audit-skill/scripts/review_input.py",
     "skills/audit-skill/scripts/skill_inventory.py",
     # The review-insights synthesis: its prompt and run.json, and the finding text, guidance passages, and signals
     # it carries into that prompt's input.
@@ -215,6 +216,9 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/text_lines.py",
     f"{SKILL_CORE}/tree_reader.py",
     f"{SKILL_CORE}/typed_fields.py",
+    # The one reader of a unified diff, by which audit-skill's review input places each path the author's diff names
+    # under the snapshot, refusing one git's quoting leaves unsafe.
+    f"{SKILL_CORE}/unified_diff.py",
     f"{SKILL_CORE}/versions.py",
     f"{SKILL_CORE}/whole_number.py",
     f"{SKILL_CORE}/xml_reader.py",
@@ -230,6 +234,9 @@ OUTSIDE_THE_BOUNDARY = {
     f"{PIPELINE_SCRIPTS}/review_flags.py": "keeps the user's flag store, which no author's content reaches",
     f"{PIPELINE_SCRIPTS}/review_state.py": "keeps the per-repository review state, which the threat model trusts",
     f"{SKILL_CORE}/agent_skills.py": "applies the frontmatter rules to text it is given, opening and starting nothing",
+    f"{SKILL_CORE}/removed_statements.py": (
+        "takes the added lines of a diff unified_diff has already read, opening and starting nothing"
+    ),
     f"{SKILL_CORE}/check_provenance.py": "reads an audit skill's own references/provenance.json, never the audited",
     f"{SKILL_CORE}/atomic_file.py": "replaces a file with bytes review_io has already serialized and checked",
     f"{SKILL_CORE}/calendar_date.py": "parses a YYYY-MM-DD date in text it is given, opening and starting nothing",
