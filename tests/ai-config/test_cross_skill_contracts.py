@@ -30,6 +30,7 @@ import review_batches
 import review_guard
 import review_pipeline
 import review_run
+import review_runtime
 import review_source
 import runtime_support
 from module_assignments import assigned_names, sole_assignment
@@ -171,6 +172,25 @@ class CrossSkillContractTests(unittest.TestCase):
                     module.write_text(source, encoding="utf-8")
                     with self.assertRaises(AssertionError):
                         literal_assignment(module, "NAMES")
+
+    def test_review_prs_deploys_the_owner_of_every_condition_the_suite_ships(self) -> None:
+        # Core starts a suite condition's script from its owner's folder beside it and cannot declare the owner, which
+        # depends on core; review-prs, whose reviewer manifests name the condition, declares it, so every deployment
+        # of review-prs carries the script its reviewers run.
+        owners = {name: condition.owner for name, condition in review_runtime.SUITE_CONDITIONS.items()}
+        self.assertEqual({"skill-audit": "audit-skill"}, owners)
+        closure: set[str] = set()
+        pending = ["review-prs"]
+        while pending:
+            name = pending.pop()
+            if name not in closure:
+                closure.add(name)
+                metadata = json.loads((REPOSITORY_ROOT / "deploy-meta" / f"{name}.json").read_text(encoding="utf-8"))
+                pending.extend(metadata.get("skill_deps", []))
+        self.assertIn("audit-skill", closure)
+        self.assertLessEqual(set(owners.values()), closure)
+        core = json.loads((REPOSITORY_ROOT / "deploy-meta" / "ejryan89-code-review-core.json").read_text("utf-8"))
+        self.assertNotIn("audit-skill", core["skill_deps"], "audit-skill depends on core, so core never declares it")
 
     def test_runtime_compatibility_keeps_skill_tool_mapping(self) -> None:
         contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
