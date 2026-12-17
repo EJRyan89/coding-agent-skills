@@ -626,7 +626,7 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual(3, len(calls))
         self.assertFalse(os.path.lexists(path))
 
-    def test_remove_raises_the_last_refusal_once_every_wait_is_spent_and_continues_only_inside_the_tree(self) -> None:
+    def test_remove_raises_the_last_refusal_once_every_wait_is_spent_and_touches_nothing_outside_the_tree(self) -> None:
         tree, neighbour = self.tree_beside_a_neighbour()
         calls = self.held_open("held.txt", None)
         with self.assertRaises(PermissionError) as raised:
@@ -635,8 +635,10 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual(2 * (len(NO_WAITS) + 1), len(calls))
         # The refusal names the held file, or, where rmtree's descriptor-based walk renames it, the folder holding it.
         self.assertIn(Path(os.fspath(raised.exception.filename)).name, ("held.txt", "z"))
-        # The first try deleted what it reached before the held file; the held file stays, and nothing outside.
-        self.assertFalse((tree / "a").exists())
+        # The held file stays, and nothing outside the tree changes. Which of the tree's other entries a refused try
+        # deleted first is left open: it follows the order the folder lists in and rmtree's walk, which differ between
+        # the descriptor-based walk of macOS and Linux and the walk of Windows, which removes a folder only after all
+        # of its siblings' contents.
         self.assertEqual("held\n", (tree / "z" / "held.txt").read_text(encoding="utf-8"))
         self.assertEqual("kept\n", (neighbour / "held.txt").read_text(encoding="utf-8"))
 
