@@ -5093,6 +5093,32 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                             self.root, "suite:skill-audit", self.root / "source", work, diff_file=diff, output=output
                         )
 
+    def test_a_close_whose_statement_cannot_be_read_fails_naming_the_file(self) -> None:
+        # Read as no statement, an unreadable file would fail the review for a reason the condition never had.
+        output = self.root / "outputs" / "skill-audit.txt"
+        work = self.root / "unreadable-work"
+        work.mkdir()
+        diff = Path(self.request_args["diff_path"])
+        diff.write_text("diff --git a/README.md b/README.md\n", encoding="utf-8")
+        refused = PermissionError(13, "read refused by the fixture")
+        original = Path.read_text
+
+        def read_text(path: Path, *arguments: Any, **options: Any) -> str:
+            if path == output:
+                raise refused
+            return original(path, *arguments, **options)
+
+        with (
+            mock.patch.object(Path, "read_text", read_text),
+            self.assertRaisesRegex(
+                rs.SpecialistError,
+                f"^Condition output cannot be read: skill-audit.txt: {re.escape(refused.strerror or '')}$",
+            ),
+        ):
+            rs.evaluate_condition(
+                self.root, "suite:skill-audit", self.root / "source", work, diff_file=diff, output=output
+            )
+
     def test_a_suite_condition_runs_from_the_owner_s_folder_under_the_protocol(self) -> None:
         output = self.root / "outputs" / "skill-audit.txt"
         work = self.root / "protocol-work"

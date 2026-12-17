@@ -564,8 +564,10 @@ def _stated_close(output: Path) -> bool:
         return False
     try:
         text = output.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except UnicodeDecodeError:
         return False
+    except OSError as exc:
+        raise SpecialistError(f"Condition output cannot be read: {output.name}: {exc.strerror or exc}") from exc
     line = text.removesuffix("\n")
     return line.startswith(CLOSED_WORD) and bool(line.removeprefix(CLOSED_WORD).strip()) and "\n" not in line
 
