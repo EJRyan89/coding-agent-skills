@@ -19,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import IO, Any, NotRequired, TypedDict
+from typing import IO, Any, NamedTuple, NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -27,6 +27,7 @@ import ctypes_bindings
 import file_presence
 import json_writer
 import private_folder
+import skill_roots
 import whole_number
 from agent_configuration import HELD_TEXT_FOLDER as HELD_TEXT_FOLDER
 from agent_configuration import held_code_path as held_code_path
@@ -263,8 +264,44 @@ GENERIC_SPECIALIST = "generic-review"
 # Profiles the suite ships, which a specialist names as `suite:<name>` in place of a repository path. Each is read from
 # this skill's references folder, never from the repository, and only the names here resolve, so a manifest can reach
 # no other file through one.
-SUITE_PROFILES = {"design-review": "design-reviewer.md"}
+SUITE_PROFILES = {"design-review": "design-reviewer.md", "skill-audit": "skill-audit-reviewer.md"}
 SUITE_REFERENCES = Path(__file__).resolve().parents[1] / "references"
+# The other files of the suite's references a suite profile's reviewer reads beside the profile, as the profile names
+# them, each hashed with it under its `suite:` reference, the path below the references folder.
+SUITE_PROFILE_FILES = {"skill-audit": ("skill-audit/judgment.md", "skill-audit/delegation-and-model.md")}
+
+
+class SuiteCondition(NamedTuple):
+    """A condition script the suite ships, which a manifest names as `suite:<name>` in place of a repository path.
+
+    `owner` is the skill that ships it, which this skill cannot import, since the owner depends on it: the run starts
+    `entry` from the owner's scripts folder by its path, under the condition protocol, and never puts that folder on
+    sys.path. `hashed` names the owner's scripts the record identifies it by, the entry and what measures. `reads` are
+    the snapshot paths it reads, declared by the suite so a manifest cannot narrow them. A specialist it runs follows
+    the suite profile of the same name and no other."""
+
+    owner: str
+    entry: str
+    hashed: tuple[str, ...]
+    reads: tuple[str, ...]
+
+
+SUITE_CONDITIONS = {
+    "skill-audit": SuiteCondition(
+        owner="audit-skill",
+        entry="review_input.py",
+        hashed=("review_input.py", "skill_inventory.py"),
+        reads=(
+            "**/skills/**",
+            "deploy-meta/**",
+            "agents/**",
+            "docs/runtime-prompts/**",
+            "tests/fixtures/skill-evals/*/description/**",
+            ".claude-plugin/**",
+            "source.json",
+        ),
+    )
+}
 # The specialist a fixture's document stage reaches.
 DESIGN_REVIEW_PROFILE = f"{SUITE_PROFILE_PREFIX}design-review"
 # The stage a fixture's design document is at, which its pull.json may name as `document_stage`, and the one fixed
@@ -500,6 +537,76 @@ def suite_profile_path(profile: str) -> Path:
     return SUITE_REFERENCES / SUITE_PROFILES[name]
 
 
+def suite_profile_files(profile: str) -> dict[str, Path]:
+    """Each file of the suite a `suite:<name>` profile's reviewer reads, by the `suite:` reference its hash is kept
+    under: the profile, then the files SUITE_PROFILE_FILES gives it."""
+    files = {profile: suite_profile_path(profile)}
+    for relative in SUITE_PROFILE_FILES.get(profile.removeprefix(SUITE_PROFILE_PREFIX), ()):
+        files[f"{SUITE_PROFILE_PREFIX}{relative}"] = SUITE_REFERENCES.joinpath(*PurePosixPath(relative).parts)
+    return files
+
+
+def suite_profile_hashes(manifest: dict[str, Any]) -> dict[str, str]:
+    """The SHA-256 of each file of each suite profile a validated manifest names, by its `suite:` reference."""
+    return {
+        reference: hashlib.sha256(path.read_bytes()).hexdigest()
+        for profile in suite_profiles(manifest)
+        for reference, path in suite_profile_files(profile).items()
+    }
+
+
+def suite_condition_hashes(manifest: dict[str, Any]) -> dict[str, str]:
+    """The SHA-256 of each script of each suite condition a validated manifest names, by its `suite:` reference."""
+    return {
+        reference: hashlib.sha256(path.read_bytes()).hexdigest()
+        for script in suite_condition_scripts(manifest)
+        for reference, path in suite_condition_files(script).items()
+    }
+
+
+def is_suite_condition(condition: dict[str, Any]) -> bool:
+    """Whether a validated condition runs a script the suite ships rather than a repository file."""
+    return bool(condition["script"].startswith(SUITE_PROFILE_PREFIX))
+
+
+def suite_condition(reference: str) -> SuiteCondition:
+    """The condition a validated `suite:<name>` script names."""
+    name = reference.removeprefix(SUITE_PROFILE_PREFIX)
+    if not reference.startswith(SUITE_PROFILE_PREFIX) or name not in SUITE_CONDITIONS:
+        raise RuntimeContractError(f"No suite condition is named {reference!r}")
+    return SUITE_CONDITIONS[name]
+
+
+def suite_condition_files(reference: str) -> dict[str, Path]:
+    """Each script a `suite:<name>` condition is identified by, the entry first, by the `suite:` reference its hash is
+    kept under, `suite:<owner>/scripts/<file>`, found in the owner's scripts folder beside this skill. An owner that is
+    not deployed there, or a script it lacks, is refused with the remedy, so no review runs without the condition its
+    manifest asks for."""
+    condition = suite_condition(reference)
+    found = skill_roots.find_sibling_scripts(condition.owner)
+    if isinstance(found, str):
+        raise RuntimeContractError(f"{reference} needs the {condition.owner} skill deployed beside this one: {found}")
+    files: dict[str, Path] = {}
+    for name in condition.hashed:
+        path = found / name
+        reason = file_presence.refusal_reason(path)
+        if reason is not None:
+            raise RuntimeContractError(
+                f"{reference} needs {condition.owner}'s {name}, but {path} {reason}; "
+                f"deploy {condition.owner} from a source that ships it"
+            )
+        files[f"{SUITE_PROFILE_PREFIX}{condition.owner}/scripts/{name}"] = path
+    return files
+
+
+def suite_condition_scripts(manifest: dict[str, Any]) -> list[str]:
+    """The distinct suite condition scripts a validated manifest's conditions name, in order."""
+    if manifest.get("kind") != "specialists":
+        return []
+    conditions = manifest["conditions"].values()
+    return list(dict.fromkeys(condition["script"] for condition in conditions if is_suite_condition(condition)))
+
+
 def suite_profiles(manifest: dict[str, Any]) -> list[str]:
     """The distinct suite profiles a validated manifest's specialists name, in order."""
     if manifest.get("kind") != "specialists":
@@ -623,6 +730,33 @@ def specialist_inputs(specialist: dict[str, Any]) -> tuple[str, ...]:
     return tuple(specialist.get("inputs", DEFAULT_PULL_REQUEST_INPUTS))
 
 
+def _require_suite_pairing(path: str, profile: str, script: str | None, *, shares: bool, cites: bool) -> None:
+    """A suite condition and the suite profile of its name go together: the profile judges only the lines the
+    condition measured, and the condition's lines are untrusted measurements no other profile is written to judge.
+    Its specialist shares its files, since the condition closes its route whenever nothing it measured changed, which
+    would otherwise leave a file only it matched unreviewed, and cites, since a finding about a line a status line
+    names sits on the script's added line and cites the Markdown line."""
+    paired = profile.removeprefix(SUITE_PROFILE_PREFIX) if is_suite_profile(profile) else None
+    if paired in SUITE_CONDITIONS and script != profile:
+        raise RuntimeContractError(
+            f"{path}.profile {profile} judges what its suite condition measured, so its when must name a condition "
+            f"whose script is {profile}"
+        )
+    if script is None or not script.startswith(SUITE_PROFILE_PREFIX):
+        return
+    if profile != script:
+        raise RuntimeContractError(
+            f"{path}.when names a condition whose script is {script}, whose lines only the profile {script} is "
+            f"written to judge, so its profile must be {script}"
+        )
+    if not shares:
+        raise RuntimeContractError(
+            f"{path} runs {script}, which closes its route when nothing it measured changed, so it needs shares_files"
+        )
+    if not cites:
+        raise RuntimeContractError(f"{path}.profile {profile} cites the line each finding judges, so it needs cites")
+
+
 def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
     root = MANIFEST_FORMATS[2]
     conditions = READ.json_object(value["conditions"], f"{root}.conditions")
@@ -633,7 +767,18 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeContractError(f"Adapter condition name is invalid: {name!r}")
         path = f"{root}.conditions.{name}"
         READ.json_object(condition, path, required={"script"}, optional={"reads"})
-        normalized_conditions[name] = {"script": _safe_relative_path(condition["script"], f"{path}.script")}
+        script = READ.string(condition["script"], f"{path}.script")
+        if script.startswith(SUITE_PROFILE_PREFIX):
+            if script.removeprefix(SUITE_PROFILE_PREFIX) not in SUITE_CONDITIONS:
+                shipped = ", ".join(f"{SUITE_PROFILE_PREFIX}{shipped}" for shipped in sorted(SUITE_CONDITIONS))
+                raise RuntimeContractError(
+                    f"{path}.script names no suite condition: {script!r}; the suite ships {shipped}"
+                )
+            if "reads" in condition:
+                raise RuntimeContractError(f"{path}.reads: the suite declares what {script} reads, so leave reads out")
+            normalized_conditions[name] = {"script": script}
+            continue
+        normalized_conditions[name] = {"script": _safe_relative_path(script, f"{path}.script")}
         if "reads" in condition:
             # Matched as snapshot_exclude globs are (`glob_matcher`), so validated as they are.
             normalized_conditions[name]["reads"] = validate_glob_patterns(
@@ -662,11 +807,19 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
         when = READ.optional(READ.string, specialist["when"], f"{path}.when")
         if when is not None and when not in normalized_conditions:
             raise RuntimeContractError(f"{path}.when names an undeclared condition")
+        profile = _profile(specialist["profile"], f"{path}.profile")
+        _require_suite_pairing(
+            path,
+            profile,
+            None if when is None else normalized_conditions[when]["script"],
+            shares=bool(shares),
+            cites=bool(cites),
+        )
         normalized_specialists.append(
             {
                 "id": identity,
                 "category": category.strip(),
-                "profile": _profile(specialist["profile"], f"{path}.profile"),
+                "profile": profile,
                 "include": _regex_list(specialist["include"], f"{path}.include", required=True),
                 "exclude": _regex_list(specialist["exclude"], f"{path}.exclude", required=False),
                 "resources": _path_list(specialist["resources"], f"{path}.resources"),
@@ -693,7 +846,9 @@ def declared_reviewer_files(manifest: dict[str, Any]) -> list[str]:
         for specialist in manifest["specialists"]:
             profile = specialist["profile"]
             files.extend([*([] if is_suite_profile(profile) else [profile]), *specialist["resources"]])
-        files.extend(condition["script"] for condition in manifest["conditions"].values())
+        files.extend(
+            condition["script"] for condition in manifest["conditions"].values() if not is_suite_condition(condition)
+        )
         return list(dict.fromkeys(files))
     return [manifest["entrypoint"], *manifest["resources"], *manifest["agent_profiles"]]
 
@@ -708,7 +863,7 @@ def _specialists_manifest_roles(manifest: dict[str, Any]) -> list[list[str]]:
         list(manifest["resources"]),
         [specialist["profile"] for specialist in specialists if not is_suite_profile(specialist["profile"])],
         [path for specialist in specialists for path in specialist["resources"]],
-        [condition["script"] for condition in manifest["conditions"].values()],
+        [condition["script"] for condition in manifest["conditions"].values() if not is_suite_condition(condition)],
     ]
 
 
@@ -1239,7 +1394,9 @@ def local_reviewer_files(manifest: dict[str, Any]) -> list[str]:
     twice."""
     if manifest.get("kind") != "specialists":
         return []
-    return sorted({condition["script"] for condition in manifest["conditions"].values()})
+    return sorted(
+        {condition["script"] for condition in manifest["conditions"].values() if not is_suite_condition(condition)}
+    )
 
 
 def specialist_guidelines(manifest: dict[str, Any]) -> set[str]:
@@ -1313,7 +1470,9 @@ def materialize_reviewer(
     supplies them, and the metadata names them under local_files. Never the pull-request head.
 
     A suite profile is read where it is, from the suite's references, and never copied: the metadata keeps its
-    hash under suite_profiles, and the hashes returned, which the record keeps, name it by its `suite:` reference.
+    hash, and each of the files it comes with, under suite_profiles, and the hashes returned, which the record keeps,
+    name each by its `suite:` reference. A suite condition's scripts are likewise hashed where their owner keeps
+    them, under suite_conditions, and an owner that is not deployed beside this skill refuses the reviewer.
     """
     normalized = validate_adapter_manifest(manifest)
     if file_presence.is_directory(destination) and any(destination.iterdir()):
@@ -1349,10 +1508,8 @@ def materialize_reviewer(
             destination.joinpath(*PurePosixPath(relative).parts).parent.mkdir(parents=True, exist_ok=True)
             _write_new_file(destination, relative, content)
             hashes[relative] = hashlib.sha256(content).hexdigest()
-        suite = {
-            profile: hashlib.sha256(suite_profile_path(profile).read_bytes()).hexdigest()
-            for profile in suite_profiles(normalized)
-        }
+        suite = suite_profile_hashes(normalized)
+        conditions = suite_condition_hashes(normalized)
         metadata: dict[str, Any] = {
             "schema_version": 1,
             "adapter_id": normalized["id"],
@@ -1368,11 +1525,13 @@ def materialize_reviewer(
                 metadata["local_files"] = sorted(local)
             if suite:
                 metadata["suite_profiles"] = suite
+            if conditions:
+                metadata["suite_conditions"] = conditions
         atomic_write_json(destination / MATERIALIZATION_FILE, metadata)
     except BaseException:
         shutil.rmtree(destination, ignore_errors=True)
         raise
-    return {**hashes, **suite}
+    return {**hashes, **suite, **conditions}
 
 
 def _require_safe_snapshot_path(root: Path, target: Path) -> None:

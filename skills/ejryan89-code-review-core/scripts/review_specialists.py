@@ -99,11 +99,15 @@ from review_runtime import (
     SnapshotFull,
     cited_file,
     declared_reviewer_files,
+    is_suite_condition,
     match_cut,
     require_snapshot_source,
     specialist_inputs,
+    suite_condition,
+    suite_condition_files,
+    suite_condition_hashes,
+    suite_profile_hashes,
     suite_profile_path,
-    suite_profiles,
     title_type,
     validate_adapter_manifest,
     verify_source_snapshot,
@@ -140,6 +144,9 @@ CONDITION_OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
 # author's diff and head, such as the passages of documents that name a changed file, and a reviewer that reads it
 # carries it on every later turn, so it is cut here rather than left to fill the reviewer's context.
 CONDITION_FILE_BYTES = 32 * 1024
+# A suite condition that closes its route writes the one line `CLOSED <reason>` to its file, at most this long.
+CLOSED_WORD = "CLOSED "
+CLOSED_LINE_BYTES = 4 * 1024
 # Each way a role may write a severity, as the record spells it or in words, as in MUST FIX, and the severity it is.
 SEVERITY: dict[str, Severity] = {
     spelling: severity for severity in SEVERITIES for spelling in (severity, severity.replace("_", " "))
@@ -468,11 +475,24 @@ def load_materialized_manifest(reviewer_root: Path) -> tuple[dict[str, Any], str
     # the hash taken when the reviewer was materialized. Prepare, each inline hand-out, check, and finalize all run
     # this check (review_dispatch.verify_reviewer), so a deployment that changed it before then fails the pull request.
     suite = READ.json_object(materialization.get("suite_profiles", {}), "materialization.suite_profiles")
-    if set(suite) != set(suite_profiles(manifest)):
+    try:
+        profiles = suite_profile_hashes(manifest)
+        conditions = suite_condition_hashes(manifest)
+    except RuntimeContractError as exc:
+        raise SpecialistError(str(exc)) from exc
+    if set(suite) != set(profiles):
         raise SpecialistError("Reviewer materialization suite profiles do not match the manifest")
     for profile, expected in suite.items():
-        if hashlib.sha256(suite_profile_path(profile).read_bytes()).hexdigest() != expected:
+        if profiles[profile] != expected:
             raise SpecialistError(f"Suite profile does not match its materialized hash: {profile}")
+    # A suite condition's scripts run from where their owner is deployed, so they are held to the hashes taken when
+    # the reviewer was materialized the same way, before any of them runs.
+    scripts = READ.json_object(materialization.get("suite_conditions", {}), "materialization.suite_conditions")
+    if set(scripts) != set(conditions):
+        raise SpecialistError("Reviewer materialization suite conditions do not match the manifest")
+    for script, expected in scripts.items():
+        if conditions[script] != expected:
+            raise SpecialistError(f"Suite condition script does not match its materialized hash: {script}")
     return manifest, READ.hex_digest(materialization.get("source_commit"), "materialization.source_commit", 40, 64)
 
 
@@ -488,7 +508,13 @@ def evaluate_condition(
     can hold to end what it starts, is ended and fails the review. One whose processes could not be ended fails it
     too, saying that it started and they may still run, never that it could not run.
     """
-    path = reviewer_root.joinpath(*PurePosixPath(script).parts)
+    suite = script.startswith(SUITE_PROFILE_PREFIX)
+    try:
+        path = next(iter(suite_condition_files(script).values())) if suite else None
+    except RuntimeContractError as exc:
+        raise SpecialistError(str(exc)) from exc
+    if path is None:
+        path = reviewer_root.joinpath(*PurePosixPath(script).parts)
     environment = {
         **non_interactive_environment(),
         CONDITION_DIFF_VARIABLE: str(diff_file),
@@ -512,13 +538,36 @@ def evaluate_condition(
         ) from exc
     except OSError as exc:
         raise SpecialistError(f"Condition script could not run: {script}: {exc}") from exc
+    stderr, stdout = (stream.decode("utf-8", "replace").strip() for stream in (process.stderr, process.stdout))
+    detail = stderr or stdout or f"exit code {process.returncode}"
     if process.returncode == 0:
         return True
     if process.returncode == 1:
+        if suite and not _stated_close(output):
+            raise SpecialistError(
+                f"Condition script closed its route without stating why, as a suite condition must: {script}: {detail}"
+            )
         return False
-    stderr, stdout = (stream.decode("utf-8", "replace").strip() for stream in (process.stderr, process.stdout))
-    detail = stderr or stdout or f"exit code {process.returncode}"
     raise SpecialistError(f"Condition script failed: {script}: {detail}")
+
+
+def _stated_close(output: Path) -> bool:
+    """Whether a suite condition that exited 1 wrote, as all its file holds, the one line `CLOSED <reason>`: the proof
+    that it closed its route on purpose. Python exits 1 too on an exception at import, before the script's own
+    handling can run, and a sibling lookup that ends the process exits 1 on purpose, so the exit alone would close a
+    route that a failure should fail."""
+    try:
+        status = output.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(status.st_mode) or status.st_size > CLOSED_LINE_BYTES:
+        return False
+    try:
+        text = output.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    line = text.removesuffix("\n")
+    return line.startswith(CLOSED_WORD) and bool(line.removeprefix(CLOSED_WORD).strip()) and "\n" not in line
 
 
 def condition_output(path: Path) -> tuple[bytes, int] | None:
@@ -631,7 +680,12 @@ def condition_reads(
     for specialist in manifest["specialists"]:
         if specialist["when"] is None or not _matched(specialist, changed, renamed):
             continue
-        reads = manifest["conditions"][specialist["when"]].get("reads")
+        condition = manifest["conditions"][specialist["when"]]
+        reads = (
+            list(suite_condition(condition["script"]).reads)
+            if is_suite_condition(condition)
+            else condition.get("reads")
+        )
         if reads is None:
             return None
         patterns.extend(pattern for pattern in reads if pattern not in patterns)

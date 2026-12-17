@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, cast, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,6 +21,7 @@ import job_tree
 import review_languages as rl
 import review_runtime
 import review_specialists as rs
+import skill_roots
 import snapshot_manifest
 from review_records import CarriedFinding, Comment, validate_adapter_result
 from review_runtime import (
@@ -4823,6 +4824,299 @@ class SuiteProfileTests(SpecialistFixture, unittest.TestCase):
                 metadata_path.write_text(json.dumps(tampered), encoding="utf-8")
                 with self.assertRaisesRegex(rs.SpecialistError, message):
                     rs.build_plan(self.request_path, root, self.root / f"work-tampered-{index}")
+
+
+# The condition protocol's double for the suite's skill-audit input: it opens when the diff names a skill folder,
+# writing a measurement line, and otherwise closes, stating why as a suite condition must.
+SKILL_AUDIT_DOUBLE = (
+    "import os\nimport sys\nfrom pathlib import Path\n"
+    "diff = Path(os.environ['CODE_REVIEW_DIFF_FILE']).read_text(encoding='utf-8')\n"
+    "output = Path(os.environ['CODE_REVIEW_CONDITION_OUTPUT'])\n"
+    "if 'skills/demo/' in diff:\n"
+    "    output.write_text('SKILL skills/demo added\\nUNSCOPED_ALLOWED Bash\\n', encoding='utf-8')\n"
+    "    sys.exit(0)\n"
+    "output.write_text('CLOSED no skill folder changed\\n', encoding='utf-8')\n"
+    "sys.exit(1)\n"
+)
+
+
+class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
+    """A condition script the suite ships, named `suite:skill-audit`, which runs from the audit-skill skill deployed
+    beside this one and judges by the suite profile of its name."""
+
+    HEAD_EXTRA: ClassVar[dict[str, str]] = {"skills/demo/SKILL.md": "---\nname: demo\n---\n\n# Demo\n"}
+    SKILL_AUDIT: ClassVar[dict[str, Any]] = {
+        "id": "skill-audit",
+        "category": "Skill audit",
+        "profile": "suite:skill-audit",
+        "include": ["(?i)(^|/)skills/[^/]+/"],
+        "exclude": [],
+        "resources": [],
+        "when": "skill-audit",
+        "shares_files": True,
+        "cites": True,
+    }
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.skills = self.root / "deployed skills"
+        self.scripts = self.skills / "audit-skill" / "scripts"
+        self.scripts.mkdir(parents=True)
+        self.owner_script(SKILL_AUDIT_DOUBLE)
+        (self.scripts / "skill_inventory.py").write_text("# measures\n", encoding="utf-8")
+        self.references = self.root / "suite references"
+        for relative, text in (
+            ("skill-audit-reviewer.md", "Skill audit head\n"),
+            ("skill-audit/judgment.md", "Judgment rules\n"),
+            ("skill-audit/delegation-and-model.md", "Delegation rules\n"),
+        ):
+            (self.references / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.references / relative).write_text(text, encoding="utf-8")
+        for patch in (
+            mock.patch.object(skill_roots, "SKILLS_ROOT", self.skills),
+            mock.patch.object(review_runtime, "SUITE_REFERENCES", self.references),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def owner_script(self, text: str) -> None:
+        (self.scripts / "review_input.py").write_text(text, encoding="utf-8")
+
+    def audit_reviewer(self, name: str = "audit-reviewer") -> tuple[Path, dict[str, str]]:
+        value = manifest()
+        value["specialists"].append(dict(self.SKILL_AUDIT))
+        value["conditions"]["skill-audit"] = {"script": "suite:skill-audit"}
+        root = self.root / name
+        return root, materialize_reviewer(self.checkout, self.trusted, validate_adapter_manifest(value), root)
+
+    def build(self, root: Path, work: str) -> dict[str, Any]:
+        write_adapter_request(self.request_path, build_adapter_request(mode="initial", **self.request_args))
+        return rs.build_plan(self.request_path, root, self.root / work)
+
+    @staticmethod
+    def sha(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def test_the_condition_s_scripts_are_hashed_where_the_owner_keeps_them_and_never_copied(self) -> None:
+        root, hashes = self.audit_reviewer()
+        conditions = {
+            "suite:audit-skill/scripts/review_input.py": self.sha(self.scripts / "review_input.py"),
+            "suite:audit-skill/scripts/skill_inventory.py": self.sha(self.scripts / "skill_inventory.py"),
+        }
+        profiles = {
+            "suite:skill-audit": self.sha(self.references / "skill-audit-reviewer.md"),
+            "suite:skill-audit/judgment.md": self.sha(self.references / "skill-audit" / "judgment.md"),
+            "suite:skill-audit/delegation-and-model.md": self.sha(
+                self.references / "skill-audit" / "delegation-and-model.md"
+            ),
+        }
+        metadata = json.loads((root / "materialization.json").read_text(encoding="utf-8"))
+        self.assertEqual(conditions, metadata["suite_conditions"])
+        self.assertEqual(profiles, metadata["suite_profiles"])
+        self.assertLessEqual({**conditions, **profiles}.items(), hashes.items())
+        self.assertEqual([], [path.name for path in root.rglob("*.py") if path.name != "window.py"])
+        self.assertNotIn("suite:skill-audit", declared_reviewer_files(metadata["manifest"]))
+        self.assertEqual(["tools/window.py"], review_runtime.local_reviewer_files(metadata["manifest"]))
+
+    def test_a_condition_script_that_no_longer_matches_its_hash_fails_the_plan(self) -> None:
+        root, _hashes = self.audit_reviewer()
+        metadata_path = root / "materialization.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        cases = (
+            (
+                "changed",
+                {**metadata["suite_conditions"], "suite:audit-skill/scripts/skill_inventory.py": "0" * 64},
+                "^Suite condition script does not match its materialized hash: "
+                "suite:audit-skill/scripts/skill_inventory.py$",
+            ),
+            ("missing", None, "^Reviewer materialization suite conditions do not match the manifest$"),
+        )
+        for index, (name, value, message) in enumerate(cases):
+            with self.subTest(name):
+                tampered = {key: item for key, item in metadata.items() if key != "suite_conditions"}
+                if value is not None:
+                    tampered["suite_conditions"] = value
+                metadata_path.write_text(json.dumps(tampered), encoding="utf-8")
+                with self.assertRaisesRegex(rs.SpecialistError, message):
+                    self.build(root, f"work-tampered-{index}")
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        self.owner_script(SKILL_AUDIT_DOUBLE + "# redeployed\n")
+        with self.assertRaisesRegex(
+            rs.SpecialistError,
+            "^Suite condition script does not match its materialized hash: suite:audit-skill/scripts/review_input.py$",
+        ):
+            self.build(root, "work-redeployed")
+
+    def test_an_owner_not_deployed_beside_the_suite_is_refused_with_its_remedy(self) -> None:
+        root, _hashes = self.audit_reviewer()
+        shutil.rmtree(self.skills / "audit-skill")
+        remedy = (
+            f"suite:skill-audit needs the audit-skill skill deployed beside this one: skill audit-skill has no "
+            f"scripts under {self.skills}; deploy the skills that declare it in skill_deps again"
+        )
+        with self.assertRaises(RuntimeContractError) as caught:
+            self.audit_reviewer("audit-reviewer-again")
+        self.assertEqual(remedy, str(caught.exception))
+        self.assertFalse((self.root / "audit-reviewer-again").exists(), "a refused reviewer leaves nothing")
+        with self.assertRaises(rs.SpecialistError) as planned:
+            self.build(root, "work-without-owner")
+        self.assertEqual(remedy, str(planned.exception))
+
+    def test_an_owner_that_lacks_a_script_is_refused_naming_it(self) -> None:
+        (self.scripts / "review_input.py").unlink()
+        with self.assertRaises(RuntimeContractError) as caught:
+            self.audit_reviewer()
+        self.assertEqual(
+            f"suite:skill-audit needs audit-skill's review_input.py, but {self.scripts / 'review_input.py'} is "
+            "missing; deploy audit-skill from a source that ships it",
+            str(caught.exception),
+        )
+
+    def test_the_suite_declares_what_its_condition_reads_so_the_snapshot_stays_lazy(self) -> None:
+        value = manifest()
+        value["specialists"].append(dict(self.SKILL_AUDIT))
+        value["conditions"]["skill-audit"] = {"script": "suite:skill-audit"}
+        reads = [
+            "**/skills/**",
+            "deploy-meta/**",
+            "agents/**",
+            "docs/runtime-prompts/**",
+            "tests/fixtures/skill-evals/*/description/**",
+            ".claude-plugin/**",
+            "source.json",
+        ]
+        validated = validate_adapter_manifest(value)
+        self.assertEqual(reads, rs.condition_reads(validated, ["skills/demo/SKILL.md"]))
+        self.assertEqual([], rs.condition_reads(validated, ["README.md"]), "no condition would run")
+        value["conditions"]["window-open"]["reads"] = ["global.json"]
+        self.assertEqual(
+            ["global.json", *reads],
+            rs.condition_reads(validate_adapter_manifest(value), ["src/A.cs", "plugins/p/skills/demo/x.py"]),
+        )
+
+    def test_a_local_manifest_needs_no_script_beside_it_for_a_suite_condition(self) -> None:
+        value = manifest()
+        value["specialists"].append(dict(self.SKILL_AUDIT))
+        value["conditions"]["skill-audit"] = {"script": "suite:skill-audit"}
+        folder = self.root / "local manifest"
+        (folder / "tools").mkdir(parents=True)
+        (folder / "tools" / "window.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+        (folder / "manifest.json").write_text(json.dumps(value), encoding="utf-8")
+        loaded = review_runtime.load_manifest_from_file(folder / "manifest.json")
+        self.assertEqual(["tools/window.py"], review_runtime.local_reviewer_files(loaded))
+
+    def test_an_open_condition_s_file_reaches_only_the_skill_audit_role(self) -> None:
+        root, _hashes = self.audit_reviewer()
+        plan = self.build(root, "work-open")
+        roles = {role["id"]: role for role in plan["roles"]}
+        self.assertIn("skill-audit", roles)
+        self.assertEqual(["skills/demo/SKILL.md"], roles["skill-audit"]["files"])
+        given = Path(roles["skill-audit"]["condition"]["file"])
+        self.assertEqual("SKILL skills/demo added\nUNSCOPED_ALLOWED Bash\n", given.read_text(encoding="utf-8"))
+        self.assertEqual(["skill-audit"], [identity for identity, role in roles.items() if "condition" in role])
+        self.assertIn("skills/demo/SKILL.md", roles["generic-review"]["files"], "the role shares its files")
+
+    def test_a_change_to_no_skill_folder_never_runs_the_condition(self) -> None:
+        # Done-when 2: the route matches no file, so the condition never starts; this double fails the review if
+        # it ever does.
+        self.owner_script("import sys\nprint('the condition ran')\nsys.exit(2)\n")
+        root, _hashes = self.audit_reviewer()
+        diff = Path(self.request_args["diff_path"])
+        no_skills = self.git(self.checkout, "diff", f"{self.trusted}...{self.head}", "--", "db", "src")
+        diff.write_text(no_skills + "\n", encoding="utf-8")
+        plan = self.build(root, "work-no-skills")
+        self.assertNotIn("skill-audit", [role["id"] for role in plan["roles"]])
+
+    def test_a_suite_condition_closes_only_when_it_states_why(self) -> None:
+        # A crash before main, as an import that fails, or a lookup that ends the process, exits 1 as a deliberate
+        # close does; only the CLOSED line its file holds tells them apart.
+        output = self.root / "outputs" / "skill-audit.txt"
+        work = self.root / "condition-work"
+        work.mkdir()
+        diff = Path(self.request_args["diff_path"])
+        diff.write_text("diff --git a/README.md b/README.md\n", encoding="utf-8")
+        cases = (
+            ("a stated close", SKILL_AUDIT_DOUBLE, False, None),
+            (
+                "an import that fails",
+                "import not_a_module_anywhere\n",
+                None,
+                "(?s)^Condition script closed its route without stating why, as a suite condition must: "
+                "suite:skill-audit: .*ModuleNotFoundError",
+            ),
+            (
+                "a lookup that ends the process",
+                "print('FAILED MissingSibling: skill x has no scripts')\nraise SystemExit(1)\n",
+                None,
+                "^Condition script closed its route without stating why, as a suite condition must: "
+                "suite:skill-audit: FAILED MissingSibling: skill x has no scripts$",
+            ),
+            (
+                "a close with a line before its statement",
+                "import os, sys\nfrom pathlib import Path\n"
+                "Path(os.environ['CODE_REVIEW_CONDITION_OUTPUT']).write_text('SKILL x\\nCLOSED why\\n')\nsys.exit(1)\n",
+                None,
+                "^Condition script closed its route without stating why, as a suite condition must: "
+                "suite:skill-audit: exit code 1$",
+            ),
+            (
+                "a close that names no reason",
+                "import os, sys\nfrom pathlib import Path\n"
+                "Path(os.environ['CODE_REVIEW_CONDITION_OUTPUT']).write_text('CLOSED \\n')\nsys.exit(1)\n",
+                None,
+                "^Condition script closed its route without stating why, as a suite condition must: "
+                "suite:skill-audit: exit code 1$",
+            ),
+            ("an open", "raise SystemExit(0)\n", True, None),
+            (
+                "a failure",
+                "import sys\nprint('FAILED boom')\nsys.exit(2)\n",
+                None,
+                "^Condition script failed: suite:skill-audit: FAILED boom$",
+            ),
+        )
+        for name, script, expected, message in cases:
+            with self.subTest(name):
+                self.owner_script(script)
+                output.unlink(missing_ok=True)
+                if message is None:
+                    self.assertEqual(
+                        expected,
+                        rs.evaluate_condition(
+                            self.root, "suite:skill-audit", self.root / "source", work, diff_file=diff, output=output
+                        ),
+                    )
+                else:
+                    with self.assertRaisesRegex(rs.SpecialistError, message):
+                        rs.evaluate_condition(
+                            self.root, "suite:skill-audit", self.root / "source", work, diff_file=diff, output=output
+                        )
+
+    def test_a_suite_condition_runs_from_the_owner_s_folder_under_the_protocol(self) -> None:
+        output = self.root / "outputs" / "skill-audit.txt"
+        work = self.root / "protocol-work"
+        work.mkdir()
+        self.owner_script(
+            "import json, os, sys\nfrom pathlib import Path\n"
+            "Path(os.environ['CODE_REVIEW_CONDITION_OUTPUT']).write_text(json.dumps({'argv': sys.argv[1:], "
+            "'cwd': os.getcwd(), 'path0': sys.path[0], 'diff': os.environ['CODE_REVIEW_DIFF_FILE']}))\n"
+        )
+        diff = Path(self.request_args["diff_path"])
+        self.assertTrue(
+            rs.evaluate_condition(
+                self.root / "unused reviewer root",
+                "suite:skill-audit",
+                self.root / "source",
+                work,
+                diff_file=diff,
+                output=output,
+            )
+        )
+        seen = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(["--source-root", str(self.root / "source")], seen["argv"])
+        self.assertEqual((str(work.resolve()), str(diff)), (str(Path(seen["cwd"]).resolve()), seen["diff"]))
+        self.assertEqual(self.scripts.resolve(), Path(seen["path0"]).resolve())
 
 
 class GenericInstructionsTests(unittest.TestCase):

@@ -10562,6 +10562,68 @@ class ReviewerRootTests(PipelineFixture):
                 self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(ready["run"]))[1])
                 self.assertEqual("APPROVED", rp.finalize(ready["run"])["verdict"])
 
+    def suite_condition_owner(self) -> Path:
+        """An audit-skill deployed beside the suite that the test can redeploy, holding the skill-audit condition's
+        scripts, and the suite's references with the skill-audit profile's files, in place of the real ones. Nothing
+        in the fixture changes a skill folder, so the condition is hashed but never runs."""
+        references = self.suite_references().parent
+        for relative in ("skill-audit-reviewer.md", "skill-audit/judgment.md", "skill-audit/delegation-and-model.md"):
+            write_files(references, {relative: f"{relative} rules\n"})
+        scripts = self.root / "deployed skills" / "audit-skill" / "scripts"
+        write_files(scripts, {"review_input.py": "raise SystemExit(2)\n", "skill_inventory.py": "# measures\n"})
+        patcher = mock.patch.object(skill_roots, "SKILLS_ROOT", scripts.parents[1])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        audit = {
+            "id": "skill-audit",
+            "category": "Skill audit",
+            "profile": "suite:skill-audit",
+            "include": ["(?i)(^|/)skills/[^/]+/"],
+            "exclude": [],
+            "resources": [],
+            "when": "skill-audit",
+            "shares_files": True,
+            "cites": True,
+        }
+        self.manifest = self.local_manifest(
+            specialists=[dict(CONVENTION_SPECIALIST), audit],
+            conditions={"window": {"script": "window.py"}, "skill-audit": {"script": "suite:skill-audit"}},
+        )
+        self.configure(self.reviewer())
+        return scripts
+
+    def test_a_suite_condition_redeployed_after_prepare_fails_the_run(self) -> None:
+        entry = self.suite_condition_owner() / "review_input.py"
+        original = entry.read_bytes()
+        ready = self.prepare(force=True)
+        self.assertNotIn("skill-audit", [role["id"] for role in ready["roles"]], "no skill folder changed")
+        self.assertEqual(
+            hashlib.sha256(original).hexdigest(),
+            ready["adapter"]["source_hashes"]["suite:audit-skill/scripts/review_input.py"],
+        )
+        self.assertIn("suite:audit-skill/scripts/skill_inventory.py", ready["adapter"]["source_hashes"])
+        for role in ready["roles"]:
+            self.write_role_result(role)
+        run = Path(ready["run"])
+        self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(run))[1])
+        entry.write_text("raise SystemExit(1)\n", encoding="utf-8")
+        self.assert_reviewer_refused(
+            run,
+            "the reviewer is not what prepare materialized: Suite condition script does not match its materialized "
+            "hash: suite:audit-skill/scripts/review_input.py",
+        )
+        entry.write_bytes(original)
+        self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(run))[1])
+        self.assertEqual("APPROVED", rp.finalize(ready["run"])["verdict"])
+
+    def test_a_suite_condition_whose_owner_is_not_deployed_fails_the_pull_request_with_its_remedy(self) -> None:
+        scripts = self.suite_condition_owner()
+        shutil.rmtree(scripts.parent)
+        self.assert_pull_failed(
+            f"suite:skill-audit needs the audit-skill skill deployed beside this one: skill audit-skill has no "
+            f"scripts under {scripts.parents[1]}; deploy the skills that declare it in skill_deps again"
+        )
+
     def test_an_inline_role_is_not_handed_out_once_a_suite_profile_is_redeployed(self) -> None:
         # The seal covers the run's files only; the suite's profile lies outside it.
         profile = self.suite_references()

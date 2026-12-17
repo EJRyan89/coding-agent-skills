@@ -1984,6 +1984,40 @@ def _second_specialist(**fields: Any) -> ManifestMutation:
     return apply
 
 
+def _skill_audit(name: str = "skill-audit", **fields: Any) -> ManifestMutation:
+    """Make the first specialist the skill-audit specialist the operations document gives, run by a condition `name`
+    whose script is the suite's `suite:skill-audit`, with the fields given over its own; a field given as None is
+    left out, as a null is."""
+
+    def apply(manifest: Any) -> Any:
+        specialist = manifest["specialists"][0]
+        specialist.update(
+            {"profile": "suite:skill-audit", "when": name, "shares_files": True, "cites": True, **copy.deepcopy(fields)}
+        )
+        for key in [key for key, value in fields.items() if value is None and key != "when"]:
+            del specialist[key]
+        manifest["conditions"] = {name: {"script": "suite:skill-audit"}}
+        return manifest
+
+    return apply
+
+
+def _skill_audit_result(name: str = "skill-audit") -> dict[str, Any]:
+    """The skill-audit specialist `_skill_audit` makes, as validate_adapter_manifest returns it."""
+    return _specialists_result(
+        specialists=[
+            {
+                **_specialists_result()["specialists"][0],
+                "profile": "suite:skill-audit",
+                "when": name,
+                "shares_files": True,
+                "cites": True,
+            }
+        ],
+        conditions={name: {"script": "suite:skill-audit"}},
+    )
+
+
 def _entrypoint_result(**changes: Any) -> dict[str, Any]:
     """The base entrypoint manifest as validate_adapter_manifest returns it, with the given fields replaced."""
     result = _entrypoint_manifest()
@@ -2153,6 +2187,19 @@ MANIFEST_ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], ManifestMutatio
         _specialists_manifest,
         _put(("conditions", "window", "reads"), []),
         _specialists_result(conditions={"window": {"script": "conditions/window.py", "reads": []}}),
+    ),
+    (
+        # The suite ships the script, read where the suite keeps it, and declares what it reads.
+        "the skill-audit specialist run by the suite's condition",
+        _specialists_manifest,
+        _skill_audit(),
+        _skill_audit_result(),
+    ),
+    (
+        "a suite condition under a name of the manifest's own",
+        _specialists_manifest,
+        _skill_audit("audit"),
+        _skill_audit_result("audit"),
     ),
 ]
 
@@ -2543,7 +2590,7 @@ MANIFEST_REJECTED: list[tuple[str, Callable[[], dict[str, Any]], ManifestMutatio
         _put(("specialists", 0, "profile"), "suite:security-review"),
         RuntimeContractError,
         "specialists-manifest.specialists[0].profile names no suite profile: 'suite:security-review'; "
-        "the suite ships suite:design-review",
+        "the suite ships suite:design-review, suite:skill-audit",
     ),
     (
         # Only a catalogued name resolves, so a suite profile cannot reach another file of the suite or anything else.
@@ -2553,7 +2600,7 @@ MANIFEST_REJECTED: list[tuple[str, Callable[[], dict[str, Any]], ManifestMutatio
         RuntimeContractError,
         "specialists-manifest.specialists[0].profile names no suite profile: "
         "'suite:../references/generic-reviewer.md'; "
-        "the suite ships suite:design-review",
+        "the suite ships suite:design-review, suite:skill-audit",
     ),
     (
         "a suite profile in another case, which is a repository path a colon makes unsafe",
@@ -2561,6 +2608,83 @@ MANIFEST_REJECTED: list[tuple[str, Callable[[], dict[str, Any]], ManifestMutatio
         _put(("specialists", 0, "profile"), "Suite:design-review"),
         RuntimeContractError,
         "specialists-manifest.specialists[0].profile is unsafe: 'Suite:design-review'",
+    ),
+    *(
+        (
+            f"a suite condition {label}",
+            _specialists_manifest,
+            _both(_skill_audit(), _put(("conditions", "skill-audit", "script"), script)),
+            RuntimeContractError,
+            f"{SPECIALISTS}.conditions.skill-audit.script names no suite condition: {script!r}; "
+            "the suite ships suite:skill-audit",
+        )
+        for label, script in (
+            ("the suite does not ship", "suite:lint"),
+            ("that names a path", "suite:../../audit-skill/scripts/skill_inventory.py"),
+            ("that names the owning skill", "suite:audit-skill"),
+        )
+    ),
+    (
+        "a suite condition that declares what it reads",
+        _specialists_manifest,
+        _both(_skill_audit(), _put(("conditions", "skill-audit", "reads"), ["**/skills/**"])),
+        RuntimeContractError,
+        f"{SPECIALISTS}.conditions.skill-audit.reads: the suite declares what suite:skill-audit reads, "
+        "so leave reads out",
+    ),
+    *(
+        (
+            f"the skill-audit profile {label}",
+            _specialists_manifest,
+            mutation,
+            RuntimeContractError,
+            f"{SPECIALISTS}.specialists[0].profile suite:skill-audit judges what its suite condition measured, "
+            "so its when must name a condition whose script is suite:skill-audit",
+        )
+        for label, mutation in (
+            ("with no condition", _skill_audit(when=None)),
+            (
+                "under a repository condition",
+                _both(
+                    _skill_audit(),
+                    _put(("specialists", 0, "when"), "window"),
+                    _put(("conditions", "window"), {"script": "conditions/window.py"}),
+                ),
+            ),
+        )
+    ),
+    (
+        "the suite condition under another profile",
+        _specialists_manifest,
+        _skill_audit(profile="agents/python.md"),
+        RuntimeContractError,
+        f"{SPECIALISTS}.specialists[0].when names a condition whose script is suite:skill-audit, whose lines only "
+        "the profile suite:skill-audit is written to judge, so its profile must be suite:skill-audit",
+    ),
+    (
+        "the suite condition under the design-review profile",
+        _specialists_manifest,
+        _skill_audit(profile="suite:design-review"),
+        RuntimeContractError,
+        f"{SPECIALISTS}.specialists[0].when names a condition whose script is suite:skill-audit, whose lines only "
+        "the profile suite:skill-audit is written to judge, so its profile must be suite:skill-audit",
+    ),
+    (
+        # A closed condition would otherwise leave a skill file only it matched unreviewed.
+        "the skill-audit specialist without shares_files",
+        _specialists_manifest,
+        _skill_audit(shares_files=None),
+        RuntimeContractError,
+        f"{SPECIALISTS}.specialists[0] runs suite:skill-audit, which closes its route when nothing it measured "
+        "changed, so it needs shares_files",
+    ),
+    (
+        # Its status-line findings sit on a script's added line and cite the Markdown line that names it.
+        "the skill-audit specialist without cites",
+        _specialists_manifest,
+        _skill_audit(cites=False),
+        RuntimeContractError,
+        f"{SPECIALISTS}.specialists[0].profile suite:skill-audit cites the line each finding judges, so it needs cites",
     ),
     (
         "a reserved specialist resource",
