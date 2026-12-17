@@ -6924,15 +6924,16 @@ BRACE_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_
 
 
 # A brace alternative at a word's start, nothing before it, with the folder whose root it lies below: a separator's
-# path, read to its fourth separator, which ends a `//<server>/<share>/` root, so a Git Bash drive's `/d/` or a share
-# names the root as a plain target's path does, a `~`'s, which is the home given or else the folder the command runs
-# in, and a drive's.
+# path, read to its third character, which settles a Git Bash drive's `/d/`, or, where two separators start it, to
+# its fourth separator, which ends a `//<server>/<share>/` root, so each names the root as a plain target's path
+# does, a `~`'s, which is the home given or else the folder the command runs in, and a drive's.
 @pytest.mark.parametrize(
     ("target", "home", "folder"),
     [
         ('{"/x",}', None, "/x"),
         ('{"\\x",}', None, "\\x"),
-        ('{a,"/d/x"}', None, "/d/x"),
+        ('{a,"/d/x"}', None, "/d/"),
+        ('{"/xy/z",}', None, "/xy"),
         ('{"//server/share/x/y",}', None, "//server/share/"),
         ("{a,~/x}", "/h/me", "/h/me"),
         ("{a,~/x}", None, "."),
@@ -6975,8 +6976,8 @@ BRACE_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_
         # A `,` inside a nested brace, read from as a start after other text, which only refuses more, through the
         # braces it lies inside.
         ("{x{a,C},}:y", None, "C:/"),
-        # As many starts as are read, which are read.
-        ("{" + ",".join(BRACE_LETTERS[:64]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}", None, None),
+        # As many starts as are read, which are read, in a word long enough to hold them (STARTS_HELD).
+        ("{" + ",".join(BRACE_LETTERS[:64]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}" + "x" * 1024, None, None),
     ],
 )
 def test_a_brace_alternative_s_root_is_the_root_of_the_path_it_starts(
@@ -7022,9 +7023,10 @@ def test_a_brace_alternative_s_root_is_the_drive_s_where_it_cannot_be_one(target
     [
         ("{," * 1500 + '"/x"' + "}" * 1500, "/x"),
         ("{,}" * 2000 + "/x", "/x"),
-        ('{"/",}' + "a" * 1100 + "/b", "/" + "a" * (1024 - 1)),
+        ('{"/",}' + "a" * 1100 + "/b", "/aa"),
+        ('{"//",}' + "a" * 1100 + "/b", "//" + "a" * (1024 - 2)),
     ],
-    ids=["nested", "run", "long name"],
+    ids=["nested", "run", "long name", "long share"],
 )
 def test_a_brace_alternative_is_read_however_deep_or_long_its_word(target: str, folder: str) -> None:
     tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
@@ -7096,11 +7098,11 @@ def test_nested_braces_are_read_for_a_sequence_once_each(counted_reads: type[Cou
     assert counted_reads.visited <= 8 * len(characters)
 
 
-# A brace whose alternatives start paths of many lengths, followed by one of many alternatives, which makes as many
-# words as their product, each a target Bash refuses as ambiguous: the points the reader reads are bounded by the
-# word's length, past which the match is judged below the root of the drive the command runs on.
+# A brace whose alternatives start a share's paths of many lengths, followed by one of many alternatives, which makes
+# as many words as their product: the points the reader reads are bounded by the word's length, past which the match
+# is judged below the root of the drive the command runs on.
 def test_a_brace_target_s_points_read_are_bounded_by_its_length() -> None:
-    target = '{"/",}{' + ",".join("a" * length for length in range(1, 201)) + "}{" + "," * 2000 + "}"
+    target = '{"//",}{' + ",".join("a" * length for length in range(1, 201)) + "}{" + "," * 2000 + "}"
     tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
     original = hub_guard.BraceWord.steps
     calls = 0
@@ -7116,6 +7118,31 @@ def test_a_brace_target_s_points_read_are_bounded_by_its_length() -> None:
     ):
         assert hub_guard.alternative_root(tail, None) == "root of ."
     assert calls <= 2 * hub_guard.POINTS_READ * (len(target) + 1)
+
+
+# Long alternatives of different lengths before braces that make many words of each: a separator's path is read to
+# three characters, which hold its root, and a share's, which may hold long names, only while the starts its points
+# hold together stay in proportion to the word's length, past which the match is judged below the root of the drive
+# the command runs on. The starts held are counted, never timed or weighed.
+@pytest.mark.parametrize("start", ["/", "//"])
+def test_a_brace_target_s_starts_held_are_bounded_by_its_length(start: str) -> None:
+    alternatives = ",".join(letter * (300 + index) for index, letter in enumerate("abcd"))
+    target = f'{{"{start}",}}{{{alternatives}}}' + "{a,b}" * 8
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    words: list[hub_guard.BraceWord] = []
+    original = hub_guard.BraceWord.__init__
+
+    def recorded(self: hub_guard.BraceWord, characters: tuple[tuple[str, bool], ...]) -> None:
+        original(self, characters)
+        words.append(self)
+
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        mock.patch.object(hub_guard.BraceWord, "__init__", recorded),
+    ):
+        assert hub_guard.alternative_root(tail, None) == "root of ."
+    held = sum(len(starts) for starts in words[0].read.values())
+    assert held <= hub_guard.STARTS_HELD * (len(target) + 1)
 
 
 @functools.cache

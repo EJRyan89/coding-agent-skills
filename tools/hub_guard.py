@@ -4013,21 +4013,25 @@ def alternative_root(tail: bash_syntax.Word, home: str | None) -> str | None:
     expansion on, all text: Bash expands a brace to each alternative, joined to the text after the brace, and then a
     `~` that starts a word, so an alternative after an unquoted `{` or `,` whose first two characters, quoted or not,
     read on past its brace (BraceWord.starts), start with a separator lies below the root of the path it starts, read
-    to its fourth separator, which ends a `//<server>/<share>/` root, as a plain target's path names it (a Git Bash
-    drive's `/d/`, a share's, or the drive the command runs on), a `~` below the home folder's, and a drive below
-    that drive's root; None where no alternative starts a path. A `{` or `,` that starts no alternative, one after
-    other text, is taken as one, which only refuses more. Of several such alternatives, the first decides the root,
-    and of an alternative's several starts, the first in order. Where an alternative's paths lie on several roots, or
-    the brace expansions make more than WORDS_READ starts or more points than are read (BraceWord.starts), each of
-    which leaves a target Bash refuses as an ambiguous
-    redirection, the match is judged below the root of the drive the command runs on, as an expansion that may hold
-    any names is (pattern_match)."""
+    to its third character, which holds a Git Bash drive's `/d/`, or, where two separators start it, to its fourth
+    separator, which ends a `//<server>/<share>/` root, as a plain target's path names it (a Git Bash drive's, a
+    share's, or the drive the command runs on), a `~` below the home folder's, and a drive below that drive's root;
+    None where no alternative starts a path. A `{` or `,` that starts no alternative, one after other text, is taken
+    as one, which only refuses more. Of several such alternatives, the first decides the root, and of an alternative's
+    several starts, the first in order. Where an alternative's paths lie on several roots, or the brace expansions
+    make more starts, or more points or starts held, than are read (BraceWord.starts), each of which only a target
+    making several words reaches, the match is judged below the root of the drive the command runs on, as an
+    expansion that may hold any names is (pattern_match): Git Bash, the shell on Windows, refuses such a target as an
+    ambiguous redirection, and zsh, which writes each of its words, runs elsewhere, where that root is `/`, below
+    which every path lies."""
     word = BraceWord(tuple((character, part.quoted) for part in tail.parts for character in part.text))
     try:
         for position, stack in word.alternatives():
-            for following in sorted(word.starts(position, stack, 2, 0)):
+            firsts = sorted(word.starts(position, stack, 2, 0))
+            for following in firsts:
                 if following[:1] in SEPARATORS:
-                    paths = word.starts(position, stack, ROOT_READ, ROOT_SEPARATORS)
+                    share = any(len(each) == 2 and set(each) <= SEPARATORS for each in firsts)
+                    paths = word.starts(position, stack, ROOT_READ if share else DRIVE_READ, ROOT_SEPARATORS)
                     roots = {pattern_root(path) for path in paths if path[:1] in SEPARATORS}
                     return roots.pop() if len(roots) == 1 else pattern_root(".")
                 if following[:1] == "~":
@@ -4044,17 +4048,22 @@ def alternative_root(tail: bash_syntax.Word, home: str | None) -> str | None:
 SEQUENCE = re.compile(r"([A-Za-z])\.\.([A-Za-z])(?:\.\.[-+]?\d+)?|(-?\d+)\.\.(-?\d+)(?:\.\.[-+]?\d+)?")
 
 # The separators a path's text may spell, and how much of an alternative starting with one is read for the root of
-# the path it starts: up to its fourth separator, which ends a `//<server>/<share>/` root, or at most so many
-# characters, past which a longer name is read as cut.
+# the path it starts: its first three characters, which hold a Git Bash drive's `/d/`, or, where it starts with two
+# separators, up to its fourth separator, which ends a `//<server>/<share>/` root, or at most so many characters, past
+# which a longer name is read as cut.
 SEPARATORS = frozenset({"/", "\\"})
+DRIVE_READ = 3
 ROOT_SEPARATORS = 4
 ROOT_READ = 1024
 # How many starts a word's brace expansions may make before its match is judged below the root of the drive the
 # command runs on (alternative_root).
 WORDS_READ = 4096
 # How many points of a word BraceWord reads for each of its characters: a word that makes one word reads a few, and
-# only braces making many words, each a different length, which Bash refuses as an ambiguous target, need more.
+# only braces making many words, each a different length, need more.
 POINTS_READ = 8
+# How many starts the points BraceWord reads hold, together, for each character of the word: a point of a word that
+# makes one word holds one, and only braces making many words need more.
+STARTS_HELD = 16
 
 
 @dataclass(frozen=True)
@@ -4110,14 +4119,17 @@ def brace_expansions(characters: tuple[tuple[str, bool], ...]) -> dict[int, Brac
 
 
 class TooManyWords(Exception):
-    """A word's brace expansions make more than WORDS_READ starts, or more points than BraceWord reads."""
+    """A word's brace expansions make more than WORDS_READ starts, or more points, or starts held, than BraceWord
+    reads."""
 
 
 class BraceWord:
     """A word's characters, each with whether it is quoted, and its brace expansions (brace_expansions), read for the
     start of each word Bash may make from them (starts). A point of the word lies inside a stack of brace expansions,
     numbered once each: 0 is none, and any other names its innermost expansion's `{` (inner) and the stack around it
-    (outer), so a point is held in the same small space however deep its braces nest."""
+    (outer), so a point is held in the same small space however deep its braces nest. A start is held as a number,
+    each numbered once as its first character and the number of the start after it (joined), so a point holds a
+    number for each of its starts however long they run."""
 
     def __init__(self, characters: tuple[tuple[str, bool], ...]) -> None:
         self.characters = characters
@@ -4125,11 +4137,34 @@ class BraceWord:
         self.inner = [-1]
         self.outer = [0]
         self.stacks: dict[tuple[int, int], int] = {}
-        self.read: dict[tuple[int, int, int, int, int], frozenset[str]] = {}
+        self.read: dict[tuple[int, int, int, int, int], frozenset[int]] = {}
+        # Each start's first character and the number of the start after it, by its number: 0 is the empty start.
+        self.links: list[tuple[str, int]] = [("", 0)]
+        self.numbers: dict[tuple[str, int], int] = {}
         # The `{` of the expansion whose alternative each comma and `}` ends, so a point finds its end at once.
         self.ends = {end: start for start, brace in self.found.items() for end in (*brace.commas, brace.close)}
         # How many points are read at most, in proportion to the word's length, past which TooManyWords is raised.
         self.most = POINTS_READ * (len(characters) + 1)
+        # How many starts the points read hold, and how many at most, past which TooManyWords is raised.
+        self.held = 0
+        self.most_held = STARTS_HELD * (len(characters) + 1)
+
+    def joined(self, text: str, rest: int) -> int:
+        """The number of the start that is text followed by the start numbered rest."""
+        for character in reversed(text):
+            link = (character, rest)
+            rest = self.numbers.setdefault(link, len(self.links))
+            if rest == len(self.links):
+                self.links.append(link)
+        return rest
+
+    def spelled(self, number: int) -> str:
+        """The text of the start numbered number."""
+        characters = []
+        while number:
+            character, number = self.links[number]
+            characters.append(character)
+        return "".join(characters)
 
     def inside(self, outer: int, start: int) -> int:
         """The number of the stack holding the expansion whose `{` is at start inside the stack outer."""
@@ -4179,8 +4214,9 @@ class BraceWord:
         where the word ends or, when separators is not 0, where so many separators are read. An alternative ends at its
         brace's `,` or `}`, past which the text after the brace follows, and a brace expansion read on the way gives
         each of its alternatives or items. Each point is read once, without recursion, so a brace nested however deep
-        is read; raises TooManyWords where a point's starts number more than WORDS_READ, or the points read more than
-        POINTS_READ for each character of the word, as only braces making many words, each a different length, need."""
+        is read; raises TooManyWords where a point's starts number more than WORDS_READ, or the points read, or the
+        starts they hold together, more than POINTS_READ, or STARTS_HELD, for each character of the word, as only braces
+        making many words need."""
         wanted = (index, stack, length, separators, separators)
         # Every point a point goes on from lies further along the word, so each is read before the one it completes.
         pending = [wanted]
@@ -4194,14 +4230,19 @@ class BraceWord:
             if unread:
                 pending.extend(unread)
                 continue
-            words = frozenset(text + rest for text, each in following or () for rest in self.read[each])
+            words = frozenset(self.joined(text, rest) for text, each in following or () for rest in self.read[each])
             if len(words) > WORDS_READ:
                 raise TooManyWords(f"a brace expansion makes more than {WORDS_READ} words")
             if len(self.read) >= self.most:
                 raise TooManyWords(f"a brace expansion has more than {POINTS_READ} points to read for each character")
-            self.read[point] = words if following is not None else frozenset({""})
+            if following is None:
+                words = frozenset({0})
+            if self.held + len(words) > self.most_held:
+                raise TooManyWords(f"a brace expansion holds more than {STARTS_HELD} starts for each character")
+            self.held += len(words)
+            self.read[point] = words
             pending.pop()
-        return self.read[wanted]
+        return frozenset(self.spelled(each) for each in self.read[wanted])
 
 
 def may_climb(name: str) -> bool:
