@@ -1980,6 +1980,8 @@ def main_files(directory: Path) -> list[Path]:
     a SKILL.md that is a link leading out of it is none."""
     reader = SnapshotReader(directory)
     if not reader.folder(directory):
+        # Under a review's confinement, a folder every file of which the snapshot leaves unread is withheld.
+        confine_listing(directory)
         return []
     return sorted(path for path in reader.listing(directory) if is_main_name(path) and is_listed_file(reader, path))
 
@@ -2013,7 +2015,11 @@ def plugin_roots(folder: Path, depth: int = PLUGIN_DEPTH) -> list[Path]:
     confine(folder / skill_menu.PLUGIN_MANIFEST)
     if is_present(folder / skill_menu.PLUGIN_MANIFEST):
         return [folder]
-    if depth == 0 or not is_directory(folder):
+    if depth == 0:
+        return []
+    if not is_directory(folder):
+        # Under a review's confinement, a folder every file of which the snapshot leaves unread is withheld.
+        confine_listing(folder)
         return []
     entries = list(folder.iterdir())
     confine_listing(folder, [entry.name for entry in entries])
@@ -2110,6 +2116,8 @@ def available_lines(name: str, roots: list[tuple[str, Path]]) -> list[str]:
     for scope, root in roots:
         confine(root)
         if not is_directory(root):
+            # Under a review's confinement, a folder every file of which the snapshot leaves unread is withheld.
+            confine_listing(root)
             continue
         entries = list(root.iterdir())
         confine_listing(root, [entry.name for entry in entries])
@@ -5237,7 +5245,11 @@ def skill_scripts(skill: Path, folder: Path, packages: set[Path] | None = None) 
     Each other entry the reader does not read as a file is added to `packages`, when given, by its name in the folder
     resolved, as a package of its name may be."""
     reader = SnapshotReader(skill)
-    if leads_out(reader, folder) or not reader.folder(folder):
+    if leads_out(reader, folder):
+        return []
+    if not reader.folder(folder):
+        # Under a review's confinement, a folder every file of which the snapshot leaves unread is withheld.
+        confine_listing(folder)
         return []
     scripts = []
     for path in reader.listing(folder):

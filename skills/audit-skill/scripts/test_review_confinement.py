@@ -788,6 +788,20 @@ class ListingTests(SnapshotTestCase):
             "plugin_lines metadata": ("deploy-meta/beta.json", lambda: inventory.plugin_lines(alpha)),
             "outside_scripts": ("shared/b.py", lambda: inventory.outside_scripts(self.root / "shared")),
             "outside_scripts absent": ("gone/b.py", lambda: inventory.outside_scripts(self.root / "gone")),
+            # A snapshot holds no empty folder, so a roots folder every file of which is unread is absent.
+            "available_lines absent": (
+                "gone/beta/SKILL.md",
+                lambda: inventory.available_lines("x", [("source", self.root / "gone")]),
+            ),
+            "plugin_roots absent": (
+                "gone/b/.claude-plugin/plugin.json",
+                lambda: inventory.plugin_roots(self.root / "gone"),
+            ),
+            "skill_scripts absent": (
+                "skills/alpha/scripts/x.py",
+                lambda: inventory.skill_scripts(alpha, alpha / "scripts"),
+            ),
+            "main_files absent": ("gone/SKILL.md", lambda: inventory.main_files(self.root / "gone")),
             "trigger_scenario_lines": (
                 f"{SCENARIOS}/other/scenario.json",
                 lambda: inventory.trigger_scenario_lines(alpha, "model"),
