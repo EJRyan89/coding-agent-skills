@@ -1179,11 +1179,38 @@ def test_a_word_bash_makes_other_words_of_settles_to_no_text(word: str, settled:
     found = bash_syntax.simple_commands(f"echo {word}")[0].words[1]
     assert bash_syntax.settled_text(found) == settled
     assert bash_syntax.expands_to_words(found) == (settled is None)
+    assert (bash_syntax.expansion_start(found) is None) == (settled is not None)
     (tmp_path / "empty").mkdir()
     (tmp_path / "empty" / "push").touch()
     printed = run_probe(tmp_path, f"printf '%s\\n' {word}")
     # A settled word is the one argument Bash gives printf; any other is not the text it is written as.
     assert (printed == f"{settled}\n") == (settled is not None), printed
+
+
+# Each word with where its first glob or brace expansion starts, as the index of its part and the offset in that part's
+# text: the first unquoted character of the leftmost one Bash reads whole, past a quoted wildcard, a `[` no `]` closes,
+# and a `{` no comma or `..` follows.
+EXPANSION_STARTS = [
+    ("a/b*", (0, 3)),
+    ('"x"/{a,b}', (1, 1)),
+    ('"*"x?', (1, 1)),
+    ('a[b"/"c*', (2, 1)),
+    ('{"/tmp",}', (0, 0)),
+    ('p["u"]sh', (0, 1)),
+    ('"$d"/x{a,"b"}', (2, 2)),
+    ("~/x*", (1, 2)),
+    ("x{a}y*", (0, 5)),
+]
+
+
+@pytest.mark.parametrize(("word", "start"), EXPANSION_STARTS)
+def test_an_expansion_starts_at_its_first_unquoted_character(word: str, start: tuple[int, int]) -> None:
+    found = bash_syntax.simple_commands(f"echo {word}")[0].words[1]
+    assert bash_syntax.expansion_start(found) == start
+    part, offset = start
+    assert found.parts[part].kind == "text"
+    assert not found.parts[part].quoted
+    assert found.parts[part].text[offset] in "*?[{"
 
 
 # A word that is a glob or a brace expansion, given an unsettled marker, ends with the marker and `glob%`, which a

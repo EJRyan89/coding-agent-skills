@@ -498,8 +498,9 @@ The configuration's limits:
   operand. `bugreport`, `clone`, `diagnose`, `format-patch` without `--stdout`, `init`, `init-db`, and
   `unpack-file` write in the directory git starts in when no option or operand names another
   (`GIT_DEFAULT_WRITES`), and `bundle create`, `clone`, `index-pack`, `init`, `init-db`, `interpret-trailers`,
-  `mailinfo`, `merge-file`, `pack-objects`, `worktree add`, and `worktree move` at a path an operand names
-  (`GIT_OPERAND_WRITERS`), each judged the same way. Each row of that table names the operands it writes, the
+  `mailinfo`, `merge-file`, `pack-objects`, `send-pack`, `worktree add`, and `worktree move` at a path an operand
+  names (`GIT_OPERAND_WRITERS`), each judged the same way: `send-pack` updates the refs and objects of the repository
+  it names and runs that repository's hooks. Each row of that table names the operands it writes, the
   options whose value is the next word, which is then no operand, the boolean mode that must be on for it to write
   at all, as `interpret-trailers --in-place`, and the options with which it prints instead, as `merge-file -p`. A
   word that is another option's value, as the second word of `merge-file -L -p`, is never a mode; a mode is read
@@ -567,7 +568,8 @@ The configuration's limits:
   `env -S 'git status -- --%'`, is a word like any other; a wrapper whose
   words do not settle its program, and any other script the text does not settle, are not read. Any other command is a program the guard does not
   read. A word is read as literal text or `~`; an expansion, a glob, or
-  a brace expansion leaves its word one the text does not settle. Such a word may stand among a git call's words
+  a brace expansion leaves its word one the text does not settle, each read in the word whole, as Bash reads it, so
+  one a quoted part splits, as `{"/tmp",}` or `p["u"]sh`, does too. Such a word may stand among a git call's words
   after its subcommand, where a refused subcommand given one is refused in the hub, since it may be any option. Each
   command or process substitution is read as the commands it runs, to a depth of four, and so is one in an unquoted
   here-document's body, where one the grammar refuses leaves the command unread, since Bash runs whatever it holds;
@@ -620,8 +622,13 @@ The configuration's limits:
   `2>&1` and a device such as `/dev/null` write none. In PowerShell every command's file redirection is read so, an
   expression standing as a command, as `'x' > <file>`, included. A target the text does not settle to a literal path,
   or a relative one in a directory it does not settle, is not read, but for one under the system's temporary folder
-  that `TMP`, `TEMP`, or `TMPDIR` names from the environment, as `> "$TMP/out.txt"` does. A pattern's target is judged
-  by the folder its match lies in. Each target is judged with every link on the way to it followed, so a link that
+  that `TMP`, `TEMP`, or `TMPDIR` names from the environment, as `> "$TMP/out.txt"` does. A pattern's target, a
+  glob's or a brace expansion's, read in the word whole, is judged by the folder before its first wildcard or brace,
+  which its matches lie in or below: refused when that folder lies in a guarded hub, and, when a separator follows the
+  wildcard, so a match may lie in a folder below it, refused too while that folder holds a guarded hub in view, as
+  `> <hub's parent>/*/README.md` does. Where a name after the folder, the last one aside, may be `..`, which climbs out of it,
+  the folder is the root of its drive: a name holding `..`, one starting with `.` whose glob matches `..`, as Bash 3.2 matches `.*`
+  and `.?`, one holding a brace and a `.`, and an expansion, which may hold `../`. Each target is judged with every link on the way to it followed, so a link that
   already leads into a hub leads the write there.
 - **PowerShell.** A PowerShell command is read by PowerShell's own parser, not by a second hand-written grammar,
   statement by statement as Bash's commands are, when every node type in its tree is one `POWERSHELL_UNDERSTOOD`

@@ -3874,6 +3874,40 @@ class UnderstoodSetTests(GuardTestCase):
         self.bash('git branch "$name"', self.hub)
         self.assertIn("is given a word the text does not settle", self.reason)
 
+    def test_a_glob_or_a_brace_expansion_a_quoted_part_splits_leaves_its_word_one_the_text_does_not_settle(
+        self,
+    ) -> None:
+        # Bash reads a word's glob and brace expansion whole, so `{"<hub>",}` is the hub, as `{<hub>,}` is, and
+        # `"<hu>"["b"]` matches it: neither is the literal its text spells.
+        hub = self.hub.as_posix()
+        for command in (
+            f'git -C {{"{hub}",}} commit -m x',
+            f"git -C {{'{hub}',}} commit -m x",
+            f'git -C "{hub[:-1]}"["{hub[-1]}"] commit -m x',
+            'git {"commit",} -m x',
+            "git {com\\mit,} -m x",
+            'git p["u"]sh',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+        # A quoted brace, comma, or `]` leaves the literal its text spells.
+        for command in ('git -C "{x,}" status', 'git -C "{"x,} status', "git -C 'x[y]' status"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
+
+    def test_send_pack_s_repository_is_judged_as_a_file_it_writes(self) -> None:
+        # send-pack updates the refs and objects of the repository it names, and runs its hooks.
+        hub, other = self.hub.as_posix(), (self.root / "other.git").as_posix()
+        for command, expected in (
+            (f'git send-pack "{hub}" main', "deny"),
+            (f'git send-pack "{hub}/.git" main', "deny"),
+            (f'git send-pack --remote origin "{hub}" main', "deny"),
+            (f'git send-pack "{other}" main', None),
+            (f'git send-pack --remote "{hub}" "{other}" main', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+
     def test_a_substitution_and_a_here_document_are_read_as_what_they_run_and_as_data(self) -> None:
         for command, cwd, expected in (
             (f'echo "$(git -C "{self.hub}" switch feat/demo)"', self.tree, "deny"),
@@ -4056,6 +4090,62 @@ class UnderstoodSetTests(GuardTestCase):
         environment = {**self.environment, "TMP": tempfile.gettempdir()}
         self.assertIsNone(self.bash('echo x > "$TMP/out.txt"', self.tree, environment))
         self.assertEqual("hub\n", (self.hub / "README.md").read_text(encoding="utf-8"))
+
+    def test_a_brace_expansion_s_target_is_judged_as_a_glob_s_whether_or_not_a_quoted_part_splits_it(self) -> None:
+        # Bash expands a redirection's target to the one word it writes, so `.git/{"HEAD",}` writes .git/HEAD, as
+        # `.git/{HEAD,}` does, and `README["."]md` matches README.md.
+        for command, cwd, expected in (
+            ('echo x > .git/{"HEAD",}', self.hub, "deny"),
+            ("echo x > .git/{HEAD,}", self.hub, "deny"),
+            ("echo x > {README.md,}", self.hub, "deny"),
+            ("echo x > {'README.md',}", self.hub, "deny"),
+            ('echo x > README["."]md', self.hub, "deny"),
+            ("echo x > {README.md,}", self.tree, None),
+            ('echo x > out{"1",}.txt', self.tree, None),
+            ('echo x > out["1"].txt', self.tree, None),
+        ):
+            with self.subTest(command=command, cwd=cwd.name):
+                self.assertEqual(expected, self.bash(command, cwd))
+                if expected:
+                    self.assertIn("the file a pattern matches in", self.reason)
+
+    def test_a_pattern_whose_folder_holds_a_guarded_hub_is_refused_where_its_match_may_lie_in_one(self) -> None:
+        # The hub lies below the folder before the pattern's first wildcard, so a match of a name after it may be the
+        # hub's; a match in the folder itself is no hub's file.
+        root, name = self.root.as_posix(), self.hub.name
+        for command, expected in (
+            (f'echo x > "{root}"/Re*/README.md', "deny"),
+            (f'echo x > "{root}"/{{"{name}",}}/README.md', "deny"),
+            (f'echo x > "{root}/{name[:-1]}"["{name[-1]}"]/README.md', "deny"),
+            (f'echo x > "{root}"/*/.git/HEAD', "deny"),
+            (f'echo x > "{root}"/*.txt', None),
+            (f'echo x > "{root}"/{{a,b}}.txt', None),
+            ("echo x > */notes.txt", None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+        self.bash(f'echo x > "{root}"/Re*/README.md', self.tree)
+        self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
+
+    def test_a_pattern_whose_match_may_climb_out_of_its_folder_is_judged_by_its_drive_s_root(self) -> None:
+        # The tree lies three folders below the hub. A `..` after the first wildcard, a name starting with `.` that
+        # holds one, which Bash 3.2 matches to `..`, a name holding a brace and a `.`, from which a brace expansion
+        # may make one, and an expansion, which may hold `../`, each may lead a match out of the folder before it.
+        for command in (
+            "echo x > */../../../../README.md",
+            "echo x > {x,}/../../../../README.md",
+            'echo x > {"x",}/../../../../README.md',
+            "echo x > .?/.?/.?/README.md",
+            "echo x > {.?,}/{.?,}/{.?,}/README.md",
+            'echo x > */"$d"/README.md',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+        # A `..` in the last name, which only names a folder, and one before the first wildcard, which is placed, climb
+        # out of nothing.
+        for command in ("echo x > out/*..txt", "echo x > ../feat-demo/*.txt", "echo x > .x*/notes.txt"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
 
     def test_gh_checking_a_branch_out_is_judged_as_the_checkout_git_makes(self) -> None:
         for command, cwd, expected in (
@@ -6493,6 +6583,65 @@ class GitDirectoryNameTests(unittest.TestCase):
 )
 def test_a_pattern_s_matches_lie_in_the_folder_before_its_last_separator(prefix: str, expected: str) -> None:
     assert expected == hub_guard.pattern_folder(prefix)
+
+
+# Each name of a redirection pattern with whether it may be `..`: Bash's glob matches a leading `.` only as itself,
+# and Bash 3.2 matches `.*` and `.?` to `..`, while a brace expansion may make `..` of any name holding a `.`.
+@pytest.mark.parametrize(
+    ("name", "climbs"),
+    [
+        ("..", True),
+        ("a..b", True),
+        (".*", True),
+        (".?", True),
+        (".[.]", True),
+        ("{.?,}", True),
+        ("{a,.}", True),
+        ("*", False),
+        ("?", False),
+        ("[.]?", False),
+        (".x*", False),
+        ("x.*", False),
+        ("{a,b}", False),
+        ("a.b", False),
+    ],
+)
+def test_a_pattern_s_name_may_climb_where_bash_may_make_it_dot_dot(name: str, climbs: bool) -> None:
+    assert climbs == hub_guard.may_climb(name)
+
+
+@pytest.mark.parametrize("folder", [".", "a/", "/srv/x/"])
+def test_a_climbing_pattern_s_root_is_the_drive_of_the_directory_it_is_read_from(folder: str, tmp_path: Path) -> None:
+    joined = tmp_path / hub_guard.pattern_root(folder)
+    assert joined == Path(joined.anchor)
+    assert joined.anchor == tmp_path.anchor
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("x*", (".", hub_guard.Matches.IN_FOLDER)),
+        ("a/b*.txt", ("a/", hub_guard.Matches.IN_FOLDER)),
+        ("a/*/b", ("a/", hub_guard.Matches.BELOW)),
+        ('a/{"b",}/c', ("a/", hub_guard.Matches.BELOW)),
+        ("a/.*/b", ("/", hub_guard.Matches.BELOW)),
+        ("a/*/../b", ("/", hub_guard.Matches.BELOW)),
+        ('a/*/"$x"', ("/", hub_guard.Matches.BELOW)),
+        ("a/*/..", ("a/", hub_guard.Matches.BELOW)),
+    ],
+)
+def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_out(
+    target: str, expected: tuple[str, hub_guard.Matches]
+) -> None:
+    word = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    start = bash_syntax.expansion_start(word)
+    assert start is not None
+    part, offset = start
+    head = "".join(each.text for each in word.parts[:part]) + word.parts[part].text[:offset]
+    tail = bash_syntax.Word("", (bash_syntax.Part("text", word.parts[part].text[offset:]), *word.parts[part + 1 :]))
+    folder, matches = hub_guard.pattern_match(head, tail)
+    # A climbing pattern is judged by the root of its folder's drive, as the drive of a/ reads.
+    assert (hub_guard.pattern_root("a/") if expected[0] == "/" else expected[0], expected[1]) == (folder, matches)
 
 
 @functools.cache

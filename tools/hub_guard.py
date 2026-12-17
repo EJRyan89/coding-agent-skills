@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import enum
+import fnmatch
 import functools
 import math
 import os
@@ -148,11 +149,13 @@ class OperandWriter:
 # word of its own subcommand that writes: pack-objects a pack beside its base name, index-pack an index beside its pack,
 # init a repository in its directory, clone its directory after the repository it copies, bundle create its bundle,
 # worktree add the new worktree and worktree move the place it moves one to, mailinfo the message and the patch it
-# splits a mail into, merge-file the merge into its first file unless it prints it or merges objects, and
-# interpret-trailers each file it is given in its in-place mode. Each written operand is judged as a redirection's
-# target is (read_written, hub_protected), from where git starts. `tests/tools/test_hub_guard_git_options.py` holds
-# each writer's valued options to the ones its `-h` lists, and every operand its usage names with a path and every
-# boolean option its `-h` says writes to a row here or to GIT_OPERANDS_READ or GIT_MODES_READ with a reason.
+# splits a mail into, merge-file the merge into its first file unless it prints it or merges objects,
+# interpret-trailers each file it is given in its in-place mode, and send-pack the refs and objects of the repository
+# it names, whose hooks run there and whose work tree a receive.denyCurrentBranch of updateInstead updates. Each
+# written operand is judged as a redirection's target is (read_written, hub_protected), from where git starts.
+# `tests/tools/test_hub_guard_git_options.py` holds each writer's valued options to the ones its `-h` lists, and every
+# operand its usage names with a path and every boolean option its `-h` says writes to a row here or to
+# GIT_OPERANDS_READ or GIT_MODES_READ with a reason.
 GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
     "bundle create": OperandWriter(count=1, valued=frozenset({"--version"})),
     "clone": OperandWriter(
@@ -195,6 +198,7 @@ GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
         ),
         stdout=frozenset({"--stdout"}),
     ),
+    "send-pack": OperandWriter(count=1, valued=frozenset({"--exec", "--push-option", "--receive-pack", "--remote"})),
     "worktree add": OperandWriter(count=1, valued=frozenset({"-b", "-B", "--reason"})),
     "worktree move": OperandWriter(first=1, count=1),
 }
@@ -221,7 +225,6 @@ GIT_OPERANDS_READ: dict[str, str] = {
     ),
     **dict.fromkeys(("bisect <logfile>", "hash-object <file>", "pack-redundant <pack-filename>"), "reads the file"),
     "fetch-pack <directory>": "names the repository it fetches from",
-    "send-pack <directory>": "names the repository whose refs and objects it updates",
     "config <file-option>": "is judged by config_refusal",
     **dict.fromkeys(
         (
@@ -637,9 +640,6 @@ GIT_READ_NAMES: dict[str, str] = {
     "SSH_ASKPASS": "names the program git runs to ask for a credential when GIT_ASKPASS is unset",
     KEY_LOG_VARIABLE: "names the file libcurl, which git's https transport runs, writes each TLS session's keys to",
 }
-
-GLOB = re.compile(r"[*?]|\[.*\]")
-BRACE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 # The PowerShell AST node types (System.Management.Automation.Language, by reflection) the guard understands: a
 # list of pipelines of commands, joined by && and ||, whose elements are constants, strings without expansions, and
@@ -1121,11 +1121,11 @@ class GitCall:
 @dataclass(frozen=True)
 class Write:
     """A file a redirection writes at a path its text names, and what a refusal says writes it, as `The command
-    redirects its output into`; for a pattern, path is the folder every file it matches lies in."""
+    redirects its output into`; for a pattern, path is the folder its matches lie in or below, as pattern says."""
 
     path: Path
     opening: str
-    pattern: bool = False
+    pattern: Matches | None = None
 
 
 @dataclass
@@ -3049,12 +3049,26 @@ class Judge:
     def write_refusal(self, write: Write) -> str | None:
         """Why a file a redirection writes at a path the text names is refused: one in a guarded hub's tracked files or
         anywhere in its git directory, a link followed, and, while a hub is guarded, one git reads its system or global
-        configuration from. For a pattern, the folder its match lies in is judged."""
+        configuration from. For a pattern, the folder its matches lie in is judged, and one whose matches may lie below
+        it is refused while it holds a guarded hub, which a match may lie in."""
         opening = f"{write.opening} the file a pattern matches in" if write.pattern else write.opening
         protected = hub_protected(write.path)
         if protected is not False:
             return self.hub_write(opening, write.path, protected, "a folder" if write.pattern else "a file")
+        held = self.held_hub(write.path) if write.pattern is Matches.BELOW else None
+        if held is not None:
+            return self.on_hub(
+                f"{opening} or below {write.path}, a folder which holds the guarded hub {held}, so a match may lie in "
+                "the hub."
+            )
         return self.configuration_write_refusal(write.path, opening)
+
+    def held_hub(self, folder: Path) -> Path | None:
+        """A guarded hub a folder holds, below it, as written or with every link on the way to it followed."""
+        folders = (folder, Path(os.path.realpath(folder)))
+        return next(
+            (hub for hub in sorted(self.hubs) if any(may_lie_in(hub, each, strict=True) for each in folders)), None
+        )
 
     def configuration_write_refusal(self, path: Path, writer: str) -> str | None:
         """Why a file a command writes is refused, while a hub is guarded, for being one git reads its system or global
@@ -3536,12 +3550,13 @@ class BashReader:
 
     def word_value(self, word: bash_syntax.Word) -> Word:
         """The text Bash makes of a word, or None where only running settles it: an expansion, a glob, or a brace
-        expansion."""
+        expansion, each read in the word whole (bash_syntax.expands_to_words), so one a quoted part splits, as
+        `{"/tmp",}`, is one too."""
+        if bash_syntax.expands_to_words(word):
+            return None
         pieces: list[str] = []
         for part in word.parts:
             if part.kind == "text":
-                if not part.quoted and (GLOB.search(part.text) or BRACE.search(part.text)):
-                    return None
                 pieces.append(part.text)
             elif part.kind == "home" and self.start.home is not None:
                 pieces.append(str(self.start.home))
@@ -3573,21 +3588,19 @@ class BashReader:
             else:
                 read_written(value, directory, self.reading)
 
-    def written_value(self, word: bash_syntax.Word) -> tuple[Word, bool]:
-        """A redirection's target, with whether it is a pattern: the text the word makes but for the system's temporary
-        folder, named by a variable TEMPORARY_VARIABLES lists that the environment holds; for a word whose unquoted text
-        holds a wildcard, the folder every file it matches lies in (pattern_folder); (None, False) where the text does
-        not settle it, a brace expansion among them, which may name any path."""
+    def written_value(self, word: bash_syntax.Word) -> tuple[Word, Matches | None]:
+        """A redirection's target, with where its matches lie when it is a pattern: the text the word makes but for the
+        system's temporary folder, named by a variable TEMPORARY_VARIABLES lists that the environment holds; for a word
+        Bash expands, by a glob or a brace expansion read in the word whole (bash_syntax.expansion_start), the folder
+        its matches lie in or below (pattern_match); (None, None) where the text does not settle it."""
+        start = bash_syntax.expansion_start(word)
         pieces: list[str] = []
-        for part in word.parts:
-            if part.kind == "text" and not part.quoted:
-                if BRACE.search(part.text):
-                    return None, False
-                wildcard = GLOB.search(part.text)
-                if wildcard is not None:
-                    return pattern_folder("".join(pieces) + part.text[: wildcard.start()]), True
-                pieces.append(part.text)
-            elif part.kind == "text":
+        for index, part in enumerate(word.parts):
+            if start is not None and index == start[0]:
+                head = "".join(pieces) + part.text[: start[1]]
+                tail = bash_syntax.Word("", (bash_syntax.Part("text", part.text[start[1] :]), *word.parts[index + 1 :]))
+                return pattern_match(head, tail)
+            if part.kind == "text":
                 pieces.append(part.text)
             elif part.kind == "home" and self.start.home is not None:
                 pieces.append(str(self.start.home))
@@ -3598,8 +3611,8 @@ class BashReader:
             ):
                 pieces.append(self.reading.environment[part.text])
             else:
-                return None, False
-        return "".join(pieces), False
+                return None, None
+        return "".join(pieces), None
 
     def read_simple(self, node: bash_syntax.Simple, directory: Directory) -> Outcome:
         words = node.words
@@ -3901,10 +3914,10 @@ def shell_script(arguments: list[Word]) -> str | None:
 REDIRECTION = "The command redirects its output into"
 
 
-def read_written(value: Word, directory: Directory, reading: Reading, pattern: bool = False) -> None:
+def read_written(value: Word, directory: Directory, reading: Reading, pattern: Matches | None = None) -> None:
     """A file a redirection writes: one the text places in a guarded hub is refused, as a file tool's edit is
     (Judge.write_refusal); one whose path or directory the text does not settle is noted and allowed. For a pattern,
-    value is the folder every file it matches lies in (pattern_folder)."""
+    value is the folder its matches lie in or below, as pattern says (pattern_match)."""
     if value is None:
         reading.notes.append("a redirection writes a file the text does not settle")
         return
@@ -3923,6 +3936,45 @@ def pattern_folder(prefix: str) -> str:
     last separator, which a wildcard never matches, or `.`, the directory the command runs in, where it holds none."""
     cut = max(prefix.rfind("/"), prefix.rfind("\\"))
     return "." if cut < 0 else prefix[: cut + 1]
+
+
+class Matches(enum.Enum):
+    """Where the files a redirection's pattern matches lie against its folder (pattern_folder): in it, as `*.txt`'s
+    do, or perhaps in a folder below it, as `*/x`'s do, which may be a guarded hub the folder holds."""
+
+    IN_FOLDER = "in"
+    BELOW = "below"
+
+
+def pattern_match(head: str, tail: bash_syntax.Word) -> tuple[str, Matches]:
+    """A redirection pattern's folder and where its matches lie, given the text before its first glob or brace
+    expansion and the parts from it on: the folder before the expansion (pattern_folder), the matches in it when no
+    separator follows, and below it otherwise; or, when a name before the last may be `..` (may_climb), the root of
+    the folder's drive, below which a match may lie anywhere."""
+    folder = pattern_folder(head)
+    stem = head if folder == "." else head[len(folder) :]
+    if any(part.kind != "text" for part in tail.parts):
+        # An expansion after the pattern's start may hold `../` or any other names.
+        return pattern_root(folder), Matches.BELOW
+    names = re.split(r"[/\\]", stem + "".join(part.text for part in tail.parts))
+    if any(map(may_climb, names[:-1])):
+        return pattern_root(folder), Matches.BELOW
+    return folder, Matches.BELOW if len(names) > 1 else Matches.IN_FOLDER
+
+
+def may_climb(name: str) -> bool:
+    """Whether a name of a redirection pattern, quotes removed, may be `..`, which climbs out of the folder before it:
+    one holding `..`; one starting with the `.` Bash's glob matches only as itself, whose glob matches `..`, as Bash
+    3.2 matches `.*` and `.?`; and one holding a brace and a `.`, of which a brace expansion may make `..`. A quoted
+    wildcard is taken as one, which only refuses more."""
+    dotted = name.startswith(".") and fnmatch.fnmatchcase("..", name)
+    return ".." in name or dotted or ("{" in name and "." in name)
+
+
+def pattern_root(folder: str) -> str:
+    """The root of the drive a pattern's folder lies on, `/` where the folder is relative, which a Windows path joined
+    to the directory the command runs in reads as that directory's drive."""
+    return Path(platform_support.from_shell_path(folder)).anchor or "/"
 
 
 def powershell_command(name: str) -> bool:
