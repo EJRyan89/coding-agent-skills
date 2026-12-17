@@ -276,6 +276,17 @@ class FilesystemOperationTests(unittest.TestCase):
         (source / "SKILL.md").write_text("the run's copy\n", encoding="utf-8")
         return source, self.root / "moved-skill"
 
+    def check_s_words(self) -> str:
+        """The words platform_support's check before a rename refuses an existing destination in, read from its own
+        error, never from the platform's table of error texts."""
+        with (
+            tempfile.TemporaryDirectory(prefix="deploy-fsops-check.") as existing,
+            mock.patch.object(platform_support, "RENAME_REPLACES", True),
+            self.assertRaises(FileExistsError) as check,
+        ):
+            platform_support.refuse_existing_destination(Path(existing))
+        return str(check.exception.strerror)
+
     def another_program_at_the_rename(self, act: Callable[[Path], None]) -> list[Path]:
         """Make the platform's rename run `act` on the destination first, as another program writing there just before
         it, then rename; returns each source it was asked to rename."""
@@ -349,6 +360,38 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertFalse(source.exists())
         self.assertEqual("the run's copy\n", (destination / "SKILL.md").read_text(encoding="utf-8"))
 
+    def test_a_destination_the_platform_s_rename_refuses_is_refused_in_the_check_s_words(self) -> None:
+        # Windows' own rename words its refusal of an existing destination its own way. The move refuses it in the
+        # words the check before a rename gives, which the dry run's preview of a recovery gives too, so the two agree.
+        source, destination = self.fallback_for_a_folder()
+        windows = FileExistsError(errno.EEXIST, "Cannot create a file when that file already exists", str(source))
+        with (
+            mock.patch.object(platform_support, "RENAME_REPLACES", False),
+            mock.patch.object(Path, "rename", side_effect=windows),
+            self.assertRaises(FileExistsError) as raised,
+        ):
+            fsops.move(source, destination)
+        self.assertEqual(
+            (errno.EEXIST, self.check_s_words(), str(destination)),
+            (raised.exception.errno, raised.exception.strerror, raised.exception.filename),
+        )
+
+    def test_a_reservation_refused_in_the_platform_s_own_words_is_refused_in_the_check_s_words(self) -> None:
+        # An existing destination refuses the reservation, whose folder the platform makes, in the platform's words;
+        # the move refuses it in the check's, as its other refusals of an existing destination do.
+        source, destination = self.fallback_for_a_folder()
+        windows = FileExistsError(errno.EEXIST, "Cannot create a file when that file already exists", str(destination))
+        with (
+            mock.patch.object(platform_support, "RENAME_REPLACES", True),
+            mock.patch.object(fsops, "reserve_folder", side_effect=windows),
+            self.assertRaises(FileExistsError) as raised,
+        ):
+            fsops.move(source, destination)
+        self.assertEqual(
+            (errno.EEXIST, self.check_s_words(), str(destination)),
+            (raised.exception.errno, raised.exception.strerror, raised.exception.filename),
+        )
+
     def test_a_folder_destination_already_there_is_refused_naming_it(self) -> None:
         for shape in ("empty folder", "folder", "file", "link to nothing"):
             with self.subTest(shape):
@@ -371,7 +414,10 @@ class FilesystemOperationTests(unittest.TestCase):
                     self.assertRaises(FileExistsError) as raised,
                 ):
                     fsops.move(source, destination)
-                self.assertEqual((errno.EEXIST, str(destination)), (raised.exception.errno, raised.exception.filename))
+                self.assertEqual(
+                    (errno.EEXIST, self.check_s_words(), str(destination)),
+                    (raised.exception.errno, raised.exception.strerror, raised.exception.filename),
+                )
                 self.assertEqual(before, sorted(path.name for path in self.root.iterdir()))
                 self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
 
@@ -477,8 +523,13 @@ class FilesystemOperationTests(unittest.TestCase):
                     fsops.move(source, destination)
                 self.assertIsNot(taken, raised.exception)
                 self.assertEqual(
-                    (errno.EEXIST, str(destination), None),
-                    (raised.exception.errno, raised.exception.filename, raised.exception.filename2),
+                    (errno.EEXIST, self.check_s_words(), str(destination), None),
+                    (
+                        raised.exception.errno,
+                        raised.exception.strerror,
+                        raised.exception.filename,
+                        raised.exception.filename2,
+                    ),
                 )
                 self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
 

@@ -98,19 +98,19 @@ def _rename_onto_reservation(source: Path, destination: Path) -> bool:
 
     The platform's rename replaces an empty folder only, so whatever another program puts at the name after the
     reservation is made, a file written inside it or an entry in its place, makes the rename refuse, and both are kept.
-    An existing destination makes the reservation itself refuse, with a FileExistsError naming the destination, as the
-    check does. A reservation that cannot be made for any other reason, as a missing parent, leaves the fallback to
-    raise what it raised before. A rename that fails is answered by removing the reservation: once it is removed the
-    fallback is tried once, as on a file system that will not rename a folder onto an empty one, such as SMB, WSL's
-    drvfs, or a FUSE volume; a reservation that cannot be removed raises at once, a FileExistsError naming the
-    destination when another entry took its place (RESERVATION_TAKEN), and the rename's own error otherwise, so a
-    retry never meets its own reservation. A refused rename is tried again inside the one reservation
-    (`while_refused`), never by reserving again.
+    An existing destination makes the reservation itself refuse, with a FileExistsError naming the destination in the
+    check's words, whatever words the platform refused it in. A reservation that cannot be made for any other reason,
+    as a missing parent, leaves the fallback to raise what it raised before. A rename that fails is answered by
+    removing the reservation: once it is removed the fallback is tried once, as on a file system that will not rename a
+    folder onto an empty one, such as SMB, WSL's drvfs, or a FUSE volume; a reservation that cannot be removed raises
+    at once, a FileExistsError naming the destination in the check's words when another entry took its place
+    (RESERVATION_TAKEN), and the rename's own error otherwise, so a retry never meets its own reservation. A refused
+    rename is tried again inside the one reservation (`while_refused`), never by reserving again.
     """
     try:
         reserve_folder(destination)
-    except FileExistsError as exists:
-        raise FileExistsError(exists.errno, exists.strerror, os.fspath(destination)) from None
+    except FileExistsError:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination)) from None
     except OSError:
         return False
     try:
@@ -143,9 +143,10 @@ def _check_then_rename(source: Path, destination: Path) -> None:
     platform_support.refuse_existing_destination(destination)
     try:
         source.rename(destination)
-    except FileExistsError as exists:
-        # Windows' rename names the source first; the refusal names the destination on every path, as the check does.
-        raise FileExistsError(exists.errno, exists.strerror, os.fspath(destination)) from None
+    except FileExistsError:
+        # Windows' rename names the source first, in its own words; the refusal names the destination on every path in
+        # the check's words, which the dry run's preview of a recovery gives too (recovery_io.PreviewIO.relocate).
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination)) from None
 
 
 def _rename_refusing_existing(source: Path, destination: Path) -> bool:

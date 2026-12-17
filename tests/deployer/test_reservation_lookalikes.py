@@ -9,19 +9,45 @@ deployment is also held to the dry run's preview of its recovery (RecoveryTestCa
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
+import ctypes_bindings
 import pytest
 from harness import RECOVERS, backup_entry, forward, install_entry
 from test_recovery_migration import RecoveryTestCase
 
-from deployer import hashing, journal
+from deployer import hashing, journal, platform_support
 from deployer.errors import DeployError
 from deployer.recovery_io import PreviewIO
 
 RUN = "20260101-000000-look"
+# How Windows' own rename words its refusal of an existing destination, injected so a test reads it on every platform.
+WINDOWS_REFUSAL = "Cannot create a file when that file already exists"
+
+
+@contextlib.contextmanager
+def renaming_as_windows_does() -> Iterator[None]:
+    """Moves as on Windows: no no-replace rename and no check before the rename, whose own refusal of an existing
+    destination is worded in the platform's own words, not the C library's."""
+    real_rename = Path.rename
+
+    def rename(path: Path, target: Path) -> Path:
+        if os.path.lexists(target):
+            raise FileExistsError(errno.EEXIST, WINDOWS_REFUSAL, os.fspath(path), None, os.fspath(target))
+        return real_rename(path, target)
+
+    with (
+        mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none here")),
+        mock.patch.object(platform_support, "RENAME_REPLACES", False),
+        mock.patch.object(Path, "rename", rename),
+    ):
+        yield
 
 
 class ReservationLookalikeTests(RecoveryTestCase):
@@ -303,3 +329,30 @@ class ReservationLookalikeTests(RecoveryTestCase):
 
     def test_a_copy_whose_read_fails_kept_from_its_checking_name_is_named_a_copy(self) -> None:
         self.named_as_a_copy("checking", "unhashable")
+
+    def previewed_as_windows_recovers(self, checking_holds: str) -> str:
+        """Recovery, renaming as Windows does, of a run whose copy at its checking name cannot go back beside its item,
+        where a copy stands: RecoveryTestCase.deploy holds each warning the preview recorded to the one recovery
+        prints, the reason the move was refused included. Returns what recovery printed."""
+        self.committed_with("copy", checking_holds)
+        with renaming_as_windows_does():
+            result = self.deploy("--all", changes_home=RECOVERS)
+        self.assertIn("could not go back beside", result.output)
+        return result.output
+
+    def test_a_copy_refused_its_way_back_as_windows_refuses_it_is_previewed_as_recovery_words_it(self) -> None:
+        self.previewed_as_windows_recovers("copy")
+
+    def test_an_empty_folder_refused_its_way_back_as_windows_refuses_it_is_previewed_as_recovery_words_it(
+        self,
+    ) -> None:
+        output = self.previewed_as_windows_recovers("empty")
+        # The reason is the refusal's own words, those of the check before a rename, never the whole error.
+        with (
+            mock.patch.object(platform_support, "RENAME_REPLACES", True),
+            self.assertRaises(FileExistsError) as check,
+        ):
+            platform_support.refuse_existing_destination(self.skills_dir)
+        self.assertIn(
+            f"could not go back beside alpha: {check.exception.strerror}. {journal.EMPTY_FOLDER_LEFT}\n", output
+        )
