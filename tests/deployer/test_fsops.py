@@ -88,19 +88,6 @@ class FilesystemOperationTests(unittest.TestCase):
             ("file onto directory", self.root / "new.txt", self.root / "old-skill"),
         ]
 
-    @staticmethod
-    def refusal_reason(source: Path, destination: Path) -> str | None:
-        """The reason a refused move carries: the errno's own text where the move refuses, through the C library's
-        no-replace rename or the check before a rename, and the platform rename's own words where that rename refuses
-        itself, as Windows' does, whose reason the move passes on."""
-        if platform_support.RENAME_REPLACES:
-            return os.strerror(errno.EEXIST)
-        try:
-            source.rename(destination)
-        except FileExistsError as refused:
-            return refused.strerror
-        raise AssertionError(f"the platform's rename replaced {destination}")
-
     def test_move_renames_onto_a_free_destination(self) -> None:
         (self.root / "new.txt").write_text("new\n", encoding="utf-8")
         fsops.move(self.root / "new.txt", self.root / "moved.txt")
@@ -115,7 +102,8 @@ class FilesystemOperationTests(unittest.TestCase):
                     fsops.move(source, destination)
                 self.assertEqual(before, self.held(source, destination))
                 self.assertEqual((errno.EEXIST, str(destination)), (raised.exception.errno, raised.exception.filename))
-                self.assertEqual(self.refusal_reason(source, destination), raised.exception.strerror)
+                # In the check's words on every platform, whichever rename refused, as the dry run's preview words it.
+                self.assertEqual(self.check_s_words(), raised.exception.strerror)
 
     def test_move_never_replaces_a_destination_made_after_its_check(self) -> None:
         # The check reads nothing there, standing for a destination another program made just after it: the rename
@@ -361,20 +349,33 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual("the run's copy\n", (destination / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_a_destination_the_platform_s_rename_refuses_is_refused_in_the_check_s_words(self) -> None:
-        # Windows' own rename words its refusal of an existing destination its own way. The move refuses it in the
-        # words the check before a rename gives, which the dry run's preview of a recovery gives too, so the two agree.
-        source, destination = self.fallback_for_a_folder()
-        windows = FileExistsError(errno.EEXIST, "Cannot create a file when that file already exists", str(source))
-        with (
-            mock.patch.object(platform_support, "RENAME_REPLACES", False),
-            mock.patch.object(Path, "rename", side_effect=windows),
-            self.assertRaises(FileExistsError) as raised,
-        ):
-            fsops.move(source, destination)
-        self.assertEqual(
-            (errno.EEXIST, self.check_s_words(), str(destination)),
-            (raised.exception.errno, raised.exception.strerror, raised.exception.filename),
-        )
+        # The path every move takes on Windows: no no-replace rename, no reservation and no check, since
+        # RENAME_REPLACES is False there, and the platform's own rename refusing an existing destination in its own
+        # words. The move refuses it in the words the check before a rename gives, which the dry run's preview of a
+        # recovery gives too, so the two agree. Driven on every platform, for each shape a move meets.
+        _patch(self, mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none here")))
+        _patch(self, mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS))
+        real_rename = Path.rename
+
+        def rename(path: Path, target: Path) -> Path:
+            if os.path.lexists(target):
+                raise FileExistsError(errno.EEXIST, "Cannot create a file when that file already exists", str(path))
+            return real_rename(path, target)
+
+        for shape, source, destination in self.move_targets():
+            with (
+                self.subTest(shape),
+                mock.patch.object(platform_support, "RENAME_REPLACES", False),
+                mock.patch.object(Path, "rename", rename),
+            ):
+                before = self.held(source, destination)
+                with self.assertRaises(FileExistsError) as raised:
+                    fsops.move(source, destination)
+                self.assertEqual(before, self.held(source, destination))
+                self.assertEqual(
+                    (errno.EEXIST, self.check_s_words(), str(destination)),
+                    (raised.exception.errno, raised.exception.strerror, raised.exception.filename),
+                )
 
     def test_a_reservation_refused_in_the_platform_s_own_words_is_refused_in_the_check_s_words(self) -> None:
         # An existing destination refuses the reservation, whose folder the platform makes, in the platform's words;
