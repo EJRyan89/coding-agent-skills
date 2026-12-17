@@ -2243,6 +2243,7 @@ class SuiteConditionFileTests(SuiteConditionFixture):
         self.owner.mkdir(parents=True)
         (self.owner / "review_input.py").write_bytes(ConditionFileTests.CONDITION)
         (self.owner / "skill_inventory.py").write_bytes(b"# measures\n")
+        (self.owner / "audit_findings.py").write_bytes(b"# reads a report\n")
         references = self.root / "suite references"
         for relative in ("skill-audit-reviewer.md", "skill-audit/judgment.md", "skill-audit/delegation-and-model.md"):
             (references / relative).parent.mkdir(parents=True, exist_ok=True)

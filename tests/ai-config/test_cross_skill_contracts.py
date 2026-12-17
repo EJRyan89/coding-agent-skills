@@ -36,7 +36,7 @@ import review_runtime
 import review_source
 import runtime_support
 from module_assignments import assigned_names, sole_assignment
-from module_closure import copy_with_imports, imports_of
+from module_closure import closure, copy_with_imports, imports_of
 from review_config import COMPUTED_DASHBOARD_STATES
 from test_adversarial_inputs import SuiteConditionFixture, files
 
@@ -194,6 +194,16 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertLessEqual(set(owners.values()), closure)
         core = json.loads((REPOSITORY_ROOT / "deploy-meta" / "ejryan89-code-review-core.json").read_text("utf-8"))
         self.assertNotIn("audit-skill", core["skill_deps"], "audit-skill depends on core, so core never declares it")
+
+    def test_a_suite_condition_is_identified_by_every_module_of_its_owner_it_runs(self) -> None:
+        # The record names a suite condition by the hashes of its owner's scripts, and a run refuses a script changed
+        # since prepare, so a module of the owner's folder the entry imports and the list leaves out could change
+        # between prepare and the run, or across a redeploy, with the record still naming the same condition.
+        for name, condition in review_runtime.SUITE_CONDITIONS.items():
+            scripts = sibling_scripts(condition.owner)
+            with self.subTest(condition=name):
+                run = closure(condition.entry.removesuffix(".py"), scripts=scripts)
+                self.assertEqual(sorted(f"{module}.py" for module in run), sorted(condition.hashed))
 
     def test_runtime_compatibility_keeps_skill_tool_mapping(self) -> None:
         contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")

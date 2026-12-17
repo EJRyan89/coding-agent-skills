@@ -4865,6 +4865,7 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
         self.scripts.mkdir(parents=True)
         self.owner_script(SKILL_AUDIT_DOUBLE)
         (self.scripts / "skill_inventory.py").write_text("# measures\n", encoding="utf-8")
+        (self.scripts / "audit_findings.py").write_text("# reads a report\n", encoding="utf-8")
         self.references = self.root / "suite references"
         for relative, text in (
             ("skill-audit-reviewer.md", "Skill audit head\n"),
@@ -4903,6 +4904,7 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
         conditions = {
             "suite:audit-skill/scripts/review_input.py": self.sha(self.scripts / "review_input.py"),
             "suite:audit-skill/scripts/skill_inventory.py": self.sha(self.scripts / "skill_inventory.py"),
+            "suite:audit-skill/scripts/audit_findings.py": self.sha(self.scripts / "audit_findings.py"),
         }
         profiles = {
             "suite:skill-audit": self.sha(self.references / "skill-audit-reviewer.md"),

@@ -10570,7 +10570,14 @@ class ReviewerRootTests(PipelineFixture):
         for relative in ("skill-audit-reviewer.md", "skill-audit/judgment.md", "skill-audit/delegation-and-model.md"):
             write_files(references, {relative: f"{relative} rules\n"})
         scripts = self.root / "deployed skills" / "audit-skill" / "scripts"
-        write_files(scripts, {"review_input.py": "raise SystemExit(2)\n", "skill_inventory.py": "# measures\n"})
+        write_files(
+            scripts,
+            {
+                "review_input.py": "raise SystemExit(2)\n",
+                "skill_inventory.py": "# measures\n",
+                "audit_findings.py": "# reads a report\n",
+            },
+        )
         patcher = mock.patch.object(skill_roots, "SKILLS_ROOT", scripts.parents[1])
         patcher.start()
         self.addCleanup(patcher.stop)

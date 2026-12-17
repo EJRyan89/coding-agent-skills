@@ -276,10 +276,11 @@ class SuiteCondition(NamedTuple):
 
     `owner` is the skill that ships it, which this skill cannot import, since the owner depends on it: the run starts
     `entry` from the owner's scripts folder by its path, under the condition protocol, and never puts that folder on
-    sys.path. `hashed` names the owner's scripts the record identifies it by, the entry and what measures. `reads` are
-    the snapshot paths it reads in any repository, declared by the suite so a manifest cannot narrow them; a manifest's
-    own `reads` add the paths only that repository keeps, such as its trigger scenarios. A specialist it runs follows
-    the suite profile of the same name and no other."""
+    sys.path. `hashed` names the owner's scripts the record identifies it by: the entry and every module of the
+    owner's scripts folder it imports, which a cross-skill test holds to the entry's imports. `reads` are the snapshot
+    paths it reads in any repository, declared by the suite so a manifest cannot narrow them; a manifest's own `reads`
+    add the paths only that repository keeps, such as its trigger scenarios. A specialist it runs follows the suite
+    profile of the same name and no other."""
 
     owner: str
     entry: str
@@ -291,7 +292,7 @@ SUITE_CONDITIONS = {
     "skill-audit": SuiteCondition(
         owner="audit-skill",
         entry="review_input.py",
-        hashed=("review_input.py", "skill_inventory.py"),
+        hashed=("review_input.py", "skill_inventory.py", "audit_findings.py"),
         reads=(
             "**/skills/**",
             "deploy-meta/**",
