@@ -641,8 +641,10 @@ The configuration's limits:
   separator, a `~`, or a drive, as `> {"<hub>/README.md",}` does, names a path of its own, so the folder is the root
   that path lies on; an alternative is read on past its brace into the text after it, and through a brace or a
   sequence expression such as `{C..C}` there, as Bash joins them, so `> {x,}"/<path>"` and `> {"C",}":/<path>"` start
-  a path too. Each target is judged with every link on the way to it followed, so a link that already leads
-  into a hub leads the write there.
+  a path too; an alternative starting with a separator lies below the root its path names, a Git Bash drive's `/d/`
+  or a share's `//<server>/<share>/`, as a plain target's path does, and one whose alternatives name several roots, or
+  that makes too many words to read, is refused unread. Each target is judged with every link on the way to it
+  followed, so a link that already leads into a hub leads the write there.
 - **PowerShell.** A PowerShell command is read by PowerShell's own parser, not by a second hand-written grammar,
   statement by statement as Bash's commands are, when every node type in its tree is one `POWERSHELL_UNDERSTOOD`
   names, in the forms that invoke nothing: pipelines of commands joined by `&&` and `||`, with redirections, whose

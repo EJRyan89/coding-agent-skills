@@ -4323,6 +4323,8 @@ class UnderstoodSetTests(GuardTestCase):
             (f'echo x > {{"{hub}",}}/README.md', None),
             (f'echo x > {{"{hub[:1]}",}}"{hub[1:]}/README.md"', None),
             (f'echo x > {{x,}}"{hub}/README.md"', None),
+            (f'echo x > {{C..C..+1}}":{hub}/README.md"', None),
+            (f'echo x > {{{hub[:1]}..{hub[:1]}..+1}}"{hub[1:]}/README.md"', None),
             (f'echo x > {{~/"{name}/README.md",}}', home),
         ):
             with self.subTest(command=command):
@@ -6863,17 +6865,23 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
     head = "".join(each.text for each in word.parts[:part]) + word.parts[part].text[:offset]
     tail = bash_syntax.Word("", (bash_syntax.Part("text", word.parts[part].text[offset:]), *word.parts[part + 1 :]))
     folder, matches = hub_guard.pattern_match(head, tail, None)
-    # A climbing pattern is judged by the root of its folder's drive, as the drive of a/ reads.
-    assert (hub_guard.pattern_root("a/") if expected[0] == "/" else expected[0], expected[1]) == (folder, matches)
+    # A climbing pattern is judged by the root of its folder's drive, as the drive of a/ reads, a path's either way it
+    # spells its separators.
+    expected_folder = hub_guard.pattern_root("a/") if expected[0] == "/" else expected[0]
+    assert (Path(expected_folder), expected[1]) == (Path(folder), matches)
 
 
-# A brace alternative at a word's start, nothing before it, with the folder whose root it lies below: a separator's,
-# a `~`'s, which is the home given or else the folder the command runs in, and a drive's.
+# A brace alternative at a word's start, nothing before it, with the folder whose root it lies below: a separator's
+# path, read to its fourth separator, which ends a `//<server>/<share>/` root, so a Git Bash drive's `/d/` or a share
+# names the root as a plain target's path does, a `~`'s, which is the home given or else the folder the command runs
+# in, and a drive's.
 @pytest.mark.parametrize(
     ("target", "home", "folder"),
     [
-        ('{"/x",}', None, "."),
-        ('{"\\x",}', None, "."),
+        ('{"/x",}', None, "/x"),
+        ('{"\\x",}', None, "\\x"),
+        ('{a,"/d/x"}', None, "/d/x"),
+        ('{"//server/share/x/y",}', None, "//server/share/"),
         ("{a,~/x}", "/h/me", "/h/me"),
         ("{a,~/x}", None, "."),
         ('{"C:/x",}', None, "C:/"),
@@ -6887,7 +6895,7 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
         ('{"C",}":x"', None, "C:/"),
         ("{C..C}:x", None, "C:/"),
         ('{"C",}{":x",}', None, "C:/"),
-        ('{x,}"/y"', None, "."),
+        ('{x,}"/y"', None, "/y"),
         ("{x,}~/y", "/h/me", "/h/me"),
         ("{ab,cd}:x", None, None),
         # Out of a nested brace and past the one holding it; a sequence's letters in either order; a number's, which
@@ -6896,6 +6904,22 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
         ("{D..C}:x", None, "C:/"),
         ("{1..2}/x", None, None),
         ('{a,"b}"}/x', None, None),
+        # A sequence with a step, `+` as Bash 5 reads it, and one a quote holds, which is no sequence.
+        ("{C..C..1}:x", None, "C:/"),
+        ("{C..C..+1}:x", None, "C:/"),
+        ('{"C"..C}:x', None, None),
+        # A brace holding only another, which Bash leaves; a quoted `,`, `}`, or `{`, which separates, closes, or opens
+        # nothing; each alternative of a later brace; and a quoted `{` or `,`, which starts no alternative.
+        ('{{"C",x}}":y"', None, None),
+        ('{"C,x"}:y', None, None),
+        ('{"C}",x}:y', None, "x:/"),
+        ('{x,"{"}":/"', None, "x:/"),
+        ('{"C",}{,":x"}', None, "C:/"),
+        ('{a,b}"{/x"', None, None),
+        ('{a,b}",/x"', None, None),
+        # A path read through a number sequence's item, whole.
+        ('{"//server/share",}{10..10}/x/y', None, "//server/share10/"),
+        ('{"//server/share",}{10..10..1}/x/y', None, "//server/share10/"),
     ],
 )
 def test_a_brace_alternative_s_root_is_the_root_of_the_path_it_starts(
@@ -6905,6 +6929,34 @@ def test_a_brace_alternative_s_root_is_the_root_of_the_path_it_starts(
     # Each root is named by the folder it is the root of, so the cases tell the folders apart on every platform.
     with mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"):
         assert (None if folder is None else f"root of {folder}") == hub_guard.alternative_root(tail, home)
+
+
+def test_a_separator_s_alternative_is_read_for_its_root_to_a_length_however_its_items_run() -> None:
+    # A number's item is read whole, its characters counted against the length read.
+    tail = bash_syntax.simple_commands('echo {"//",}{10..10}/x')[0].words[1]
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        mock.patch.object(hub_guard, "ROOT_READ", 4),
+    ):
+        assert hub_guard.alternative_root(tail, None) == "root of //10"
+
+
+# Paths on several roots, which only a target Bash makes several words of starts, and more words than are read: each
+# raises, refused as a reader that fails is while a hub is in view.
+@pytest.mark.parametrize(
+    ("target", "message"),
+    [
+        ('{"/a","/b"}', "on more than one root"),
+        ('{"/",}{A..z}{A..z}{A..z}', f"more than {hub_guard.WORDS_READ} words"),
+    ],
+)
+def test_a_brace_alternative_s_root_is_refused_unread_where_it_cannot_be_one(target: str, message: str) -> None:
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        pytest.raises(ValueError, match=message),
+    ):
+        hub_guard.alternative_root(tail, None)
 
 
 @functools.cache
