@@ -130,10 +130,6 @@ def reserved(destination: str) -> Boundary:
     return Boundary("reserve_folder", f"{destination}$")
 
 
-# Only macOS and Linux reserve a folder's destination: Windows' own rename refuses an existing one.
-ONLY_RESERVED_THERE = pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename reserves nothing")
-
-
 # The killed run, from the home the setup leaves, in the order it makes its changes: it removes delta and its adapter,
 # updates alpha, replaces the user's change to beta, whose copy it keeps under .backups, installs gamma and its adapter,
 # and updates the agent.
@@ -351,7 +347,7 @@ def test_a_run_killed_before_its_commit_is_rolled_back_and_deployed_again(deploy
     assert_rolled_back_and_deployed_again(deployer, BEFORE_COMMIT[name])
 
 
-@ONLY_RESERVED_THERE
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename reserves nothing")
 @pytest.mark.parametrize("name", list(RESERVED_BEFORE_COMMIT))
 def test_a_run_killed_at_a_reservation_before_its_commit_is_rolled_back_and_deployed_again(
     deployer: Deployment, name: str
@@ -384,7 +380,7 @@ def test_a_run_killed_after_its_commit_is_finished(deployer: Deployment, name: s
     assert_finished(deployer, AFTER_COMMIT[name])
 
 
-@ONLY_RESERVED_THERE
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename reserves nothing")
 @pytest.mark.parametrize("name", list(RESERVED_AFTER_COMMIT))
 def test_a_run_killed_at_a_reservation_after_its_commit_is_finished(deployer: Deployment, name: str) -> None:
     assert_finished(deployer, RESERVED_AFTER_COMMIT[name])
@@ -428,7 +424,7 @@ def test_a_rollback_killed_partway_is_finished_by_the_next_recovery(
     assert_rollback_finished(deployer, moved(pattern, re.escape(destination)))
 
 
-@ONLY_RESERVED_THERE
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename reserves nothing")
 @pytest.mark.parametrize(
     "destination",
     [
@@ -462,22 +458,18 @@ def assert_rollback_finished(deployer: Deployment, boundary: Boundary) -> None:
     assert_recovery_repeats(deployer)
 
 
-@pytest.mark.parametrize(
-    "boundary",
-    [
-        # Recovery keeps the displaced copy of beta under .backups; this kill leaves it there with the journal
-        # unfinished.
-        AFTER_COMMIT["the kept copy is moved under .backups"],
-        # This kill leaves it beside its item, with an empty folder of the move's own under .backups.
-        pytest.param(
-            RESERVED_AFTER_COMMIT["the kept copy's name under .backups is reserved"], marks=ONLY_RESERVED_THERE
-        ),
-    ],
-    ids=["moved", "reserved"],
-)
-def test_a_finalization_killed_partway_is_finished_by_the_next_recovery(
-    deployer: Deployment, boundary: Boundary
-) -> None:
+def test_a_finalization_killed_partway_is_finished_by_the_next_recovery(deployer: Deployment) -> None:
+    # Recovery keeps the displaced copy of beta under .backups; this kill leaves it there with the journal unfinished.
+    assert_finalization_finished(deployer, AFTER_COMMIT["the kept copy is moved under .backups"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename reserves nothing")
+def test_a_finalization_killed_at_a_reservation_is_finished_by_the_next_recovery(deployer: Deployment) -> None:
+    # This kill leaves beta's displaced copy beside its item, with an empty folder of the move's own under .backups.
+    assert_finalization_finished(deployer, RESERVED_AFTER_COMMIT["the kept copy's name under .backups is reserved"])
+
+
+def assert_finalization_finished(deployer: Deployment, boundary: Boundary) -> None:
     before = prepare(deployer)
     run, _ = kill_at(deployer, AFTER_COMMIT["the manifest is committed"], *KILLED_RUN)
     committed = deployer.manifest_file.read_bytes()
@@ -518,7 +510,7 @@ def test_a_rollback_killed_after_it_restored_an_adopted_copy_keeps_that_copy_on_
     assert_recovery_repeats(deployer)
 
 
-@ONLY_RESERVED_THERE
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename reserves nothing")
 def test_a_stale_lock_s_removal_killed_at_its_reservation_leaves_nothing_the_next_recovery_names(
     deployer: Deployment,
 ) -> None:

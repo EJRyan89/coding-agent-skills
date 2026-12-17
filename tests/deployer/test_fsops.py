@@ -40,10 +40,6 @@ def _record(event: str, arguments: tuple[object, ...]) -> None:
 sys.addaudithook(_record)
 
 
-# Only macOS and Linux reserve a folder's destination: Windows' own rename refuses an existing destination.
-ONLY_RESERVED_HERE = unittest.skipIf(sys.platform == "win32", "Windows' own rename reserves nothing")
-
-
 def _patch(test: unittest.TestCase, patcher: Any) -> None:
     patcher.start()
     test.addCleanup(patcher.stop)
@@ -295,9 +291,9 @@ class FilesystemOperationTests(unittest.TestCase):
         _patch(self, mock.patch.object(Path, "rename", rename))
         return tries
 
-    @ONLY_RESERVED_HERE
+    @unittest.skipIf(sys.platform == "win32", "Windows' rename reserves nothing")
     def test_a_folder_made_into_after_the_check_is_refused_and_both_are_kept(self) -> None:
-        # #4082: another program writes into the destination's name between the check and the rename. The fallback
+        # Another program writes into the destination's name between the check and the rename. The fallback
         # holds the name with an empty folder of its own first, so the write lands inside it and the rename, which
         # replaces only an empty folder, refuses.
         source, destination = self.fallback_for_a_folder()
@@ -314,7 +310,7 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual(["theirs.txt"], [path.name for path in destination.iterdir()])
         self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
 
-    @ONLY_RESERVED_HERE
+    @unittest.skipIf(sys.platform == "win32", "Windows' rename reserves nothing")
     def test_a_file_put_in_place_of_the_reserved_folder_is_refused_and_both_are_kept(self) -> None:
         source, destination = self.fallback_for_a_folder()
 
@@ -329,7 +325,7 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual("another program's file\n", destination.read_text(encoding="utf-8"))
         self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
 
-    @ONLY_RESERVED_HERE
+    @unittest.skipIf(sys.platform == "win32", "Windows' rename reserves nothing")
     def test_a_folder_destination_is_held_by_a_folder_of_the_moves_own_until_the_rename(self) -> None:
         source, destination = self.fallback_for_a_folder()
         seen: list[tuple[bool, list[str]]] = []
@@ -390,7 +386,7 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual((str(missing), str(destination)), (raised.exception.filename, raised.exception.filename2))
         self.assertFalse(os.path.lexists(destination))
 
-    @ONLY_RESERVED_HERE
+    @unittest.skipIf(sys.platform == "win32", "Windows' rename reserves nothing")
     def test_a_file_system_that_cannot_rename_onto_an_empty_folder_falls_back_to_the_check_and_the_rename(self) -> None:
         # SMB, WSL's drvfs, and some FUSE file systems refuse to rename a folder onto an empty one. The reservation is
         # removed and the move makes the check and the rename it made before, once.
@@ -415,7 +411,7 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertFalse(source.exists())
         self.assertEqual("the run's copy\n", (destination / "SKILL.md").read_text(encoding="utf-8"))
 
-    @ONLY_RESERVED_HERE
+    @unittest.skipIf(sys.platform == "win32", "Windows' rename reserves nothing")
     def test_a_refused_rename_onto_the_reservation_is_tried_again_inside_the_one_reservation(self) -> None:
         source, destination = self.fallback_for_a_folder()
         real_rename = Path.rename
@@ -434,7 +430,7 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual([source] * 3, tries)
         self.assertEqual("the run's copy\n", (destination / "SKILL.md").read_text(encoding="utf-8"))
 
-    @ONLY_RESERVED_HERE
+    @unittest.skipIf(sys.platform == "win32", "Windows' rename reserves nothing")
     def test_a_refusal_whose_reservation_cannot_be_removed_is_raised_at_once_and_never_tried_again(self) -> None:
         source, destination = self.fallback_for_a_folder()
         refusal = PermissionError(errno.EACCES, "Access is denied", str(source), None, str(destination))
@@ -451,7 +447,7 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertEqual(len(NO_WAITS) + 1, rename.call_count)
         self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
 
-    @ONLY_RESERVED_HERE
+    @unittest.skipIf(sys.platform == "win32", "Windows' rename reserves nothing")
     def test_a_refusal_throughout_removes_the_reservation_and_falls_back_once(self) -> None:
         source, destination = self.fallback_for_a_folder()
         refusal = PermissionError(errno.EACCES, "Access is denied", str(source), None, str(destination))

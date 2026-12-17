@@ -788,7 +788,8 @@ class BackupRemedyTests(RemedyTestCase):
         self.deploy_ok("--all")
         self.append(self.skills_dir / "alpha" / "SKILL.md", "local change\n")
         existing = self.root / "existing-backup"
-        existing.mkdir()
+        # Something stands there: an empty folder is what fsops.move's reservation leaves, which the step reclaims.
+        self.write(existing / "SKILL.md", "an earlier copy\n")
         with mock.patch("deployer.journal.prepare_backup_destination", return_value=existing):
             result = self.deploy_ok("--all", "--force-item", "alpha")
         transient = self.skills_dir / "alpha.deploying-bak"

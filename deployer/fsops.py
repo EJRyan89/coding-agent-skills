@@ -18,6 +18,7 @@ from pathlib import Path
 import ctypes_bindings
 import file_lock
 import file_presence
+import link_probe
 from atomic_file import ReadOnlyTargetError, create_exclusive, is_read_only, while_refused
 
 from . import platform_support
@@ -77,7 +78,11 @@ def move(source: Path, destination: Path) -> None:
     """
     if _rename_refusing_existing(source, destination):
         return
-    if platform_support.RENAME_REPLACES and _is_plain_folder(source) and _rename_onto_reservation(source, destination):
+    if (
+        platform_support.RENAME_REPLACES
+        and link_probe.is_plain_directory(source)
+        and _rename_onto_reservation(source, destination)
+    ):
         return
     while_refused(lambda: _check_then_rename(source, destination))
 
@@ -85,15 +90,6 @@ def move(source: Path, destination: Path) -> None:
 # The errors a rename onto the reservation gives when another entry took its place: ENOTEMPTY or EEXIST, a folder
 # something wrote into; ENOTDIR, a file or link; EISDIR, as a file system may answer either.
 RESERVATION_TAKEN = frozenset({errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.EISDIR})
-
-
-def _is_plain_folder(path: Path) -> bool:
-    """True when the entry at `path` is a folder itself, never a link to one; False for anything else, and when its
-    stat fails, which leaves the answer to the fallback's rename."""
-    try:
-        return stat.S_ISDIR(os.lstat(path).st_mode)
-    except OSError:
-        return False
 
 
 def _rename_onto_reservation(source: Path, destination: Path) -> bool:
@@ -137,7 +133,7 @@ def reserve_folder(path: Path) -> None:
 
 
 def remove_empty_folder(path: Path) -> None:
-    """Remove an empty folder, and only an empty one: one left anything inside raises the platform's OSError and
+    """Remove an empty folder, and only an empty one: one with anything inside raises the platform's OSError and
     stays as it is. A removal refused with PermissionError is tried again after atomic_file's short waits."""
     while_refused(lambda: path.rmdir())
 
