@@ -3928,6 +3928,8 @@ class UnderstoodSetTests(GuardTestCase):
             (f'git send-pack --rem origin "{hub}" main', "deny"),
             (f'git send-pack --remote=origin "{other}" main', None),
             (f'git send-pack --rem origin "{other}" main', None),
+            (f'git send-pack -- "{other}" main', None),
+            (f'git receive-pack -- "{other}"', None),
             (f'git send-pack "{local}{hub}" main', "deny"),
             (f'git send-pack "{local}{hub}/.git" main', "deny"),
             (f'git send-pack "{local}{other}" main', None),
@@ -3940,6 +3942,15 @@ class UnderstoodSetTests(GuardTestCase):
                 self.assertEqual(expected, self.bash(command, self.tree))
                 if expected:
                     self.assertIn("`git send-pack`", self.reason)
+        # A repository after `--`, which ends the options, is the operand still, refused as the hub's.
+        for command, writer in (
+            (f'git send-pack -- "{hub}" main', "send-pack"),
+            (f'git receive-pack -- "{hub}"', "receive-pack"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn(f"`git {writer}` writes {self.hub}", self.reason)
+                self.assertIn("a file of a guarded hub", self.reason)
         # Any other form names a repository the guard cannot place, which may be the hub's, so while a hub is guarded
         # it is refused: a file URL with a host or a `%` git may decode, another URL, an scp-like `<host>:<path>`, and
         # a remote helper's `<transport>::<address>`, which may run a command.
