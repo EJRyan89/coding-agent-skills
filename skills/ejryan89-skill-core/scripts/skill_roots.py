@@ -56,24 +56,33 @@ def sibling_scripts(name: str) -> Path:
     ends the script with a remedy; scripts of another kind, or ones a stat cannot examine, end it named as such, never
     as missing.
     """
+    found = find_sibling_scripts(name)
+    if isinstance(found, str):
+        raise _reported(name, found)
+    return found
+
+
+def find_sibling_scripts(name: str) -> Path | str:
+    """The scripts directory of the sibling skill `name`, or the reason it cannot be used, with its remedy, as
+    `sibling_scripts` would end on it. It prints nothing and raises nothing, for a caller that runs a sibling's script
+    by its path rather than importing it, such as a pipeline whose stdout another program reads, and that refuses in
+    its own words; it never puts the folder on sys.path."""
     scripts = SKILLS_ROOT / name / "scripts"
     reason = refusal_reason(scripts, folder=True)
     if reason is None:
         return scripts
     if reason != MISSING:
-        raise _reported(name, f"skill {name}'s scripts {scripts} {reason}")
+        return f"skill {name}'s scripts {scripts} {reason}"
     try:
         plugin = plugin_name()
     except ValueError as error:
-        raise _reported(
-            name, f"skill {name} has no scripts under {SKILLS_ROOT}; reinstall the plugin: {error}"
-        ) from None
+        return f"skill {name} has no scripts under {SKILLS_ROOT}; reinstall the plugin: {error}"
     remedy = (
         f"update or reinstall the plugin {plugin}"
         if plugin is not None
         else "deploy the skills that declare it in skill_deps again"
     )
-    raise _reported(name, f"skill {name} has no scripts under {SKILLS_ROOT}; {remedy}")
+    return f"skill {name} has no scripts under {SKILLS_ROOT}; {remedy}"
 
 
 def _reported(name: str, message: str) -> MissingSibling:

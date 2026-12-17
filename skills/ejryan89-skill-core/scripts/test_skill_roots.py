@@ -134,6 +134,42 @@ class SiblingScriptsTests(unittest.TestCase):
             self.assertEqual(f"FAILED MissingSibling: {caught.exception}\n", printed.getvalue())
             self.assertEqual((name, 1), (caught.exception.name, caught.exception.code))
 
+    def test_the_quiet_lookup_returns_the_folder_or_the_reason_and_prints_and_raises_nothing(self) -> None:
+        # A caller that runs a sibling's script, rather than importing it, refuses in its own words: the lookup it
+        # asks prints no FAILED line on its stdout and ends nothing.
+        skills = self.root / "skills"
+        self.make_skill(skills / "ejryan89-skill-core")
+        present = self.make_skill(skills / "present-dep")
+        (skills / "file-scripts").mkdir()
+        (skills / "file-scripts" / "scripts").write_text("", encoding="utf-8")
+        self.use_skills_root(skills)
+        for name, expected in (
+            ("present-dep", present),
+            (
+                "absent-dep",
+                f"skill absent-dep has no scripts under {skills}; "
+                "deploy the skills that declare it in skill_deps again",
+            ),
+            ("file-scripts", f"skill file-scripts's scripts {skills / 'file-scripts' / 'scripts'} is not a folder"),
+        ):
+            with self.subTest(name=name), contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(expected, skill_roots.find_sibling_scripts(name))
+            self.assertEqual("", printed.getvalue())
+
+    def test_the_quiet_lookup_names_a_plugin_whose_name_cannot_be_known_without_raising(self) -> None:
+        skills = self.root / "a plugin" / "skills"
+        self.make_skill(skills / "ejryan89-skill-core")
+        (skills.parent / ".claude-plugin").mkdir()
+        (skills.parent / ".claude-plugin" / "plugin.json").write_text("{not json", encoding="utf-8")
+        self.use_skills_root(skills)
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            reason = skill_roots.find_sibling_scripts("absent-dep")
+        self.assertEqual("", printed.getvalue())
+        self.assertIsInstance(reason, str)
+        self.assertTrue(
+            str(reason).startswith(f"skill absent-dep has no scripts under {skills}; reinstall the plugin: "), reason
+        )
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
     def test_scripts_that_are_a_link_to_nothing_are_missing(self) -> None:
         skills = self.root / "skills"
