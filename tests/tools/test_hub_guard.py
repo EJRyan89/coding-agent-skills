@@ -3959,6 +3959,12 @@ class UnderstoodSetTests(GuardTestCase):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.tree))
                 self.assertIn("`git send-pack` writes a file the text does not settle", self.reason)
+        # A repository the text does not settle at all, a variable's or a substitution's, is refused as any such word
+        # given to a writer is, its operand read as one no path settles.
+        for command in ('git send-pack "$repo" main', 'git receive-pack "$(cmd)"'):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn(f"`git {command.split()[1]}` is given a word the text does not settle", self.reason)
 
     def test_a_repository_named_without_its_git_suffix_is_judged_with_it(self) -> None:
         # git looks for a repository it is given at the path, and with `.git` after it, so a hub whose folder ends
