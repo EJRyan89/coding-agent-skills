@@ -48,8 +48,8 @@ REVIEW_INPUT = "skills/audit-skill/scripts/review_input.py"
 SNAPSHOT_SKILL = f"{SNAPSHOT}/skills/demo/SKILL.md"
 # Why the review input measures a skill file it cannot read, or one that is not a file, as the docstring says.
 SKILL_UNAUDITED = (
-    "a skill file the measurement cannot read leaves that skill unaudited, which the docstring writes as `CLOSED "
-    "unaudited: ...` at exit 1, a closed route rather than a failed review"
+    "a skill file the measurement cannot read leaves that skill unaudited, which the docstring writes as an "
+    "`UNAUDITED` line at exit 0, an open route whose reviewer reports what went unmeasured rather than a failed review"
 )
 NO_SKILL_THERE = (
     "a changed path whose skill folder holds no SKILL.md is no skill's, so the change reaches no skill: the "

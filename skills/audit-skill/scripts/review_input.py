@@ -8,44 +8,51 @@ CODE_REVIEW_DIFF_FILE and the file to write in CODE_REVIEW_CONDITION_OUTPUT. It 
 manifest for the paths it lists but holds no file at, and, through skill_inventory under its review confinement, the
 snapshot alone: it follows no link out of it, reads no path the manifest leaves unread, and starts no process.
 
-A changed path belongs to the deepest folder above it named `skills/<name>` whose SKILL.md the snapshot holds; a path
-in no such folder is no skill's, and a path git's quoting makes unsafe to place in the snapshot is left out, as
-unified_diff refuses it. A skill in an agent folder, such as `.claude/skills/<name>`, is not audited: the snapshot
-leaves agent configuration out. Each skill is measured with skill_inventory's `inventory`, `tools`, and `scan` without
+A changed path belongs to the deepest folder above it named `skills/<name>` whose SKILL.md the snapshot holds, and a
+skill's deploy metadata `deploy-meta/<name>.json` to the folder `skills/<name>` beside it; a path in no such folder is
+no skill's, and a path git's quoting makes unsafe to place in the snapshot is left out, as unified_diff refuses it.
+`skills` and `deploy-meta` are matched as git names them, letter case included, as the deployer reads a source tree.
+A skill whose folder lies in an agent folder, such as `.claude/skills/<name>`, is not audited: the snapshot leaves
+agent configuration out. An instruction file inside a skill's folder, such as its AGENTS.md, is that skill's like any
+other file. Each skill is measured with skill_inventory's `inventory`, `tools`, and `scan` without
 the status-line comparison, in diff order, and a skill is started only while TIME_BUDGET_SECONDS have not passed since
 the run began, within the review's condition timeout.
 
 Each measurement line is kept by its word's anchor form in ANCHORS: a line naming a file and a line of it is kept when
-the change adds that line; one about the frontmatter when the change adds a line of it, and a runtime overclaim also
-when it adds a line of the skill's metadata; one about a whole file when the change adds any line of it. A context
+the change adds that line, under any of the changed paths the line may open with; one about the frontmatter when the
+change adds a line of it, and a runtime overclaim also when it adds a line of the skill's metadata; one about a whole
+file when the change adds any line of it. A file the change copies or renames counts as added whole. A context
 line, such as ALLOWED or TOTAL, is kept only beside a kept line of the same skill, and FILE never. A word ANCHORS does
 not name ends that skill's measurement as unaudited, so a new word is never kept or dropped unread.
 
 It writes, for each skill with a kept or an unaudited line, `SKILL <folder> added|changed`, `added` when the change
-adds its SKILL.md, then its kept lines as skill_inventory prints them, each path the repository's, then its context
-lines, then an `UNAUDITED <folder> <reason>` line for each part the measurement left out: `<bucket>: <path> <reason>`
-for a bucket of lines skill_inventory withholds, `<command>: <reason>` for a command a refusal or a failure ended, a
-path the snapshot leaves unread for its SKILL.md, `agent-configuration: ...` for a skill in an agent folder, and `time
-budget: ...` for one the budget left unstarted. The file holds at most OUTPUT_BYTES: whole lines in order while they
+adds, copies, or renames its SKILL.md, then its kept lines as skill_inventory prints them, each path the repository's,
+then its context lines, then an `UNAUDITED <folder> <reason>` line for each part the measurement left out:
+`<bucket>: <path> <reason>` for a bucket of lines skill_inventory withholds, `<command>: <reason>` for a command a
+refusal or a failure ended or a line it printed saying a part could not be read, a path the snapshot leaves unread for
+its SKILL.md, `agent-configuration: ...` for a skill in an agent folder, and `time budget: ...` for one the budget left
+unstarted. The file holds at most OUTPUT_BYTES: whole lines in order while they
 fit, then `OMITTED <folder> <count> lines: <WORD>=<n>,...` for each skill whose lines it leaves out while those fit,
 and `OMITTED <n> more skills` for the rest.
 
-The skill's text is the pull request author's: skill_inventory writes each line it quotes on one line, so no text of
-theirs starts a line of its own, and every line begins with a word of its own.
+The skill's text and its folder's name are the pull request author's: each line is written flattened to one line,
+so no text of theirs starts a line of its own, and every line begins with a word of its own.
 
 Prints `SKILLS <found> kept=<skills with a kept line> unaudited=<skills with an unaudited line>`.
 
-A measurement that fails as skill_inventory's command line states a failure, or that the confinement refuses,
-leaves its part of the skill unaudited; any other exception is a defect, which ends the run with its FAILED line at
-exit 1 and no CLOSED line written, a close the review refuses, so it fails.
+A measurement that fails as skill_inventory's command line states a failure, that the confinement refuses, or that
+prints a line saying a part could not be read, leaves its part of the skill unaudited. An unaudited part never closes
+the route: the author controls what makes a part unaudited, so the reviewer is started to report it. Any other
+exception is a defect, which ends the run with its FAILED line at exit 1 and no CLOSED line written, a close the
+review refuses, so it fails.
 
 Exit status:
-  0  it wrote at least one kept measurement line, which opens the route
-  1  it wrote one line `CLOSED <reason>`: no skill folder changed, no measured line lies on an added line, or every
-     skill it found is unaudited, which closes the route; or a last line FAILED <reason> for a defect, with no CLOSED
-     line written, which fails the review
-  2  a usage error or a last line FAILED <reason> for a diff, output, or manifest it cannot read or write, which fails
-     the review
+  0  it wrote at least one kept measurement line or UNAUDITED line, which opens the route
+  1  it wrote one line `CLOSED <reason>`: no skill folder changed, or no measured line lies on an added line of a
+     changed skill and none of it is unaudited, which closes the route; or a last line FAILED <reason> for a defect,
+     with no CLOSED line written, which fails the review
+  2  a usage error or a last line FAILED <reason> for a diff, output, snapshot, or manifest it cannot read or write,
+     which fails the review
 """
 
 from __future__ import annotations
@@ -72,6 +79,7 @@ import snapshot_manifest
 import whole_number
 from agent_configuration import is_agent_instruction_path
 from console import failed_line, run_main
+from diff_paths import DiffPathError
 from dotnet_solution import FileRefused
 from flat_text import single_line
 from path_containment import posix_within
@@ -99,8 +107,6 @@ DUPLICATION_ALLOWED = {
 # The most the condition writes: the bytes a review keeps of a condition's file, review_specialists'
 # CONDITION_FILE_BYTES, which a test pins.
 OUTPUT_BYTES = 32 * 1024
-# The longest `CLOSED <reason>` line a review takes as a deliberate close, its line end included.
-CLOSED_LINE_BYTES = 4 * 1024
 # How long the input measures before it starts no further skill, within the review's 120-second condition timeout.
 TIME_BUDGET_SECONDS = 80
 # The exit statuses: the route opened, closed with a CLOSED line, or the review failed.
@@ -110,8 +116,9 @@ FAILURE_STATUS = 2
 # The failures a measurement states, as skill_inventory's command line reports each, and the confinement's refusal:
 # each leaves that part of the skill unaudited. Any other exception is a defect, which fails the review.
 MEASUREMENT_ERRORS = (skill_inventory.Withheld, skill_inventory.InputError, FileRefused, OSError)
-# The failures the input states of its own: its diff, its output, or the snapshot's manifest it cannot read or write.
-INPUT_ERRORS = (OSError, ValueError)
+# The failures the input states of its own: its diff, its output, the snapshot, or the snapshot's manifest it cannot
+# read or write. A measurement's own OSError is a MEASUREMENT_ERRORS one, caught before it reaches here.
+INPUT_ERRORS = (OSError, snapshot_manifest.RuntimeContractError, DiffPathError)
 # The reads outside a reader bound to the snapshot: the review's own files, and the diff's paths placed in it.
 TREE_READ_ALLOWED = {
     "read_diff": (
@@ -226,11 +233,9 @@ ANCHORS: Mapping[str, str] = {
             # The measurement's own context.
             "TOTAL",
             "DECLARED",
-            "DECLARED_UNREADABLE",
             "CARRIED_BY",
             "LEFT_OUT",
             "PLUGIN_CARRIES",
-            "PLUGINS_UNREADABLE",
             "ALLOWED",
             "NO_ALLOWED_TOOLS",
             "USED",
@@ -239,20 +244,16 @@ ANCHORS: Mapping[str, str] = {
             "RUNTIME",
             "RUNTIME_NEEDS",
             "RUNTIME_UNDECLARED",
-            "RUNTIME_UNREADABLE",
             "AGENT",
             "AGENT_TOOLS",
             "AGENT_MODEL",
             "AGENT_CLAUDE_MD",
             "AGENT_HOOK",
-            "AGENT_UNREADABLE",
             "PLUGIN_HOOK",
-            "PINNED_UNREADABLE",
             "RUNTIME_PROMPT_SAMPLE",
             "RUNTIME_PROMPT_READ",
             "REPLY_BOUNDED",
             "TRIGGER_SCENARIO",
-            "TRIGGER_SCENARIO_UNREADABLE",
             # The words of the commands the input does not run: locate's, report's, findings', and provenance's.
             "REPO",
             "SKILL_FILE",
@@ -273,10 +274,24 @@ ANCHORS: Mapping[str, str] = {
     ),
     "FILE": DROPPED,
     "WITHHELD": WITHHELD,
-    **dict.fromkeys(("UNREADABLE", "NO_MAIN", "FAILED"), UNMEASURED),
+    # A part of the skill the measurement could not read, so nothing it would have found there is printed.
+    **dict.fromkeys(
+        (
+            "UNREADABLE",
+            "NO_MAIN",
+            "FAILED",
+            "DECLARED_UNREADABLE",
+            "PLUGINS_UNREADABLE",
+            "RUNTIME_UNREADABLE",
+            "AGENT_UNREADABLE",
+            "PINNED_UNREADABLE",
+            "TRIGGER_SCENARIO_UNREADABLE",
+        ),
+        UNMEASURED,
+    ),
 }
 
-# Every line of a file the change adds whole, as a copy, with no line read.
+# Every line of a file the change adds whole, as a copy or a rename, with no line read.
 EVERY_LINE = range(1, sys.maxsize)
 # Why a skill is not measured.
 AGENT_FOLDER = "agent-configuration: a review does not audit a skill in an agent folder, which its snapshot leaves out"
@@ -340,31 +355,29 @@ def _number(text: str) -> int | None:
     return whole_number.parse(text)
 
 
-def _path_and_line(paths: Iterable[str], rest: str, separator: str) -> tuple[str, int] | None:
-    """The longest of `paths` that `rest` opens with, followed by `separator` and a line number that ends at a space or
-    at the end, with that number; None when none does."""
-    for path in sorted(paths, key=len, reverse=True):
-        if not rest.startswith(path + separator):
-            continue
-        number = _number(rest[len(path) + len(separator) :].partition(" ")[0])
-        if number is not None:
-            return path, number
-    return None
+def _readings(paths: Iterable[str], rest: str, separator: str) -> list[tuple[str, int]]:
+    """Each of `paths` that `rest` opens with, followed by `separator` and a line number that ends at a space or at the
+    end, with that number: two changed paths, one the other followed by a space and a number, give a line two."""
+    found = []
+    for path in paths:
+        if rest.startswith(path + separator):
+            number = _number(rest[len(path) + len(separator) :].partition(" ")[0])
+            if number is not None:
+                found.append((path, number))
+    return found
 
 
 def _on_added_line(change: Change, form: str, rest: str) -> bool:
     fields = rest.split(" ")
     if form in (PATH_LINE, SCRIPT_LINE):
-        found = _path_and_line(change.added, rest, " ")
-        return found is not None and change.has(*found)
+        return any(change.has(path, line) for path, line in _readings(change.added, rest, " "))
     if form == SKILL_RELATIVE_LINE:
         below = {
             path.removeprefix(change.folder + "/"): path
             for path in change.added
             if posix_within(path, change.folder, strict=True)
         }
-        found = _path_and_line(below, rest, ":")
-        return found is not None and change.has(below[found[0]], found[1])
+        return any(change.has(below[path], line) for path, line in _readings(below, rest, ":"))
     if form == SKILL_FILE_LINE:
         number = _number(fields[0])
         return number is not None and change.has(change.main, number)
@@ -399,33 +412,38 @@ def kept(change: Change, lines: Iterable[str]) -> list[str]:
     return [*anchored, *context] if anchored else []
 
 
+def _whole(file: FileDiff) -> bool:
+    """Whether the change brings the file in whole at its path: a copy, or a rename, whose hunks hold only its changes
+    against its source although nothing was there before."""
+    return file.copied_from is not None or (file.old is not None and file.new is not None and file.old != file.new)
+
+
 def added_in(file: FileDiff) -> Collection[int]:
-    """The lines the change adds to a file: those its hunks add, or every line of a copy, whose hunks hold only its
-    changes against its source although the change adds it whole."""
-    return EVERY_LINE if file.copied_from is not None else frozenset(added_lines(file))
+    """The lines the change adds to a file: those its hunks add, or every line of one it brings in whole."""
+    return EVERY_LINE if _whole(file) else frozenset(added_lines(file))
 
 
 def _candidates(path: str) -> list[str]:
-    """Each `.../skills/<name>` folder above `path`, deepest first."""
+    """Each `.../skills/<name>` folder above `path`, deepest first, or, for a skill's deploy metadata
+    `.../deploy-meta/<name>.json`, the folder `.../skills/<name>` beside it."""
     parts = path.split("/")
+    if len(parts) >= 2 and parts[-2] == "deploy-meta" and parts[-1].endswith(".json"):
+        return ["/".join([*parts[:-2], "skills", parts[-1].removesuffix(".json")])]
     return ["/".join(parts[: index + 2]) for index in range(len(parts) - 2, -1, -1) if parts[index] == "skills"]
 
 
 def changed_folders(files: list[FileDiff], root: Path) -> list[Target]:
     """Each skill folder a changed path lies in, in diff order, under the confinement the caller holds."""
     reader = skill_inventory.SnapshotReader(root)
-    added = {file.path for file in files if file.old is None}
+    added = {file.path for file in files if file.old is None or _whole(file)}
     found: dict[str, Target] = {}
     for file in files:
-        candidates = _candidates(file.path)
-        if not candidates:
-            continue
-        if is_agent_instruction_path(file.path):
-            folder = candidates[0]
-            found.setdefault(folder, Target(folder, _state(folder, added), AGENT_FOLDER))
-            continue
-        for folder in candidates:
+        for folder in _candidates(file.path):
             if folder in found:
+                break
+            # The folder is judged, never the changed file's own name: an AGENTS.md in a skill is the skill's.
+            if is_agent_instruction_path(f"{folder}/SKILL.md"):
+                found[folder] = Target(folder, _state(folder, added), AGENT_FOLDER)
                 break
             try:
                 present = reader.present(root / folder / "SKILL.md", other_is_absent=True)
@@ -484,8 +502,8 @@ def _reason(error: Exception) -> str:
 def measure(
     confinement: skill_inventory.Confinement, target: Target, files: Mapping[str, Collection[int]]
 ) -> tuple[list[str], list[str]]:
-    """The kept lines of one skill and why any part of it went unmeasured, under the confinement the caller holds. Any
-    exception a measurement raises leaves that part unaudited, never the review failed."""
+    """The kept lines of one skill and why any part of it went unmeasured, under the confinement the caller holds. A
+    failure a measurement states leaves that part unaudited; any other exception is a defect, which passes on."""
     root = confinement.root
     repository = Repository(root, confinement.resolved)
     unaudited: list[str] = []
@@ -535,7 +553,7 @@ def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Targ
                 lines, unaudited = measure(confinement, target, added)
             if not lines and not unaudited:
                 continue
-            entries.append(Entry(target.folder, "SKILL", f"SKILL {target.folder} {target.state}"))
+            entries.append(Entry(target.folder, "SKILL", single_line(f"SKILL {target.folder} {target.state}")))
             entries += [Entry(target.folder, line.partition(" ")[0], line) for line in lines]
             entries += [
                 Entry(target.folder, "UNAUDITED", single_line(f"UNAUDITED {target.folder} {reason}"))
@@ -557,7 +575,7 @@ def _trailer(cut: list[Entry], budget: int, *, whole: bool) -> list[str] | None:
         if entry.word != "SKILL":
             counts[entry.folder][entry.word] += 1
     lines = [
-        f"OMITTED {folder} {words.total()} lines: {','.join(f'{word}={n}' for word, n in words.items())}"
+        single_line(f"OMITTED {folder} {words.total()} lines: {','.join(f'{word}={n}' for word, n in words.items())}")
         for folder, words in counts.items()
         if words
     ]
@@ -586,14 +604,9 @@ def render(entries: list[Entry], limit: int) -> str:
     raise ValueError(f"no OMITTED line fits in {limit} bytes")
 
 
-def closed_line(reasons: list[str]) -> str:
-    """The `CLOSED unaudited: <reasons>` line, cut to CLOSED_LINE_BYTES with its line end."""
-    return closed(f"unaudited: {'; '.join(reasons)}")
-
-
 def closed(reason: str) -> str:
-    line = single_line(f"CLOSED {reason}").encode("utf-8")[: CLOSED_LINE_BYTES - 1].decode("utf-8", errors="ignore")
-    return f"{line}\n"
+    """The `CLOSED <reason>` line for one of the input's own reasons, NO_SKILL or NOTHING_ADDED."""
+    return f"CLOSED {reason}\n"
 
 
 def run(root: Path, text: str, output: Path, *, clock: Callable[[], float]) -> int:
@@ -601,11 +614,8 @@ def run(root: Path, text: str, output: Path, *, clock: Callable[[], float]) -> i
     status."""
     targets, entries = gather(root, text, clock)
     kept_folders = {entry.folder for entry in entries if entry.word not in ("SKILL", "UNAUDITED")}
-    unaudited = [entry.line.removeprefix("UNAUDITED ") for entry in entries if entry.word == "UNAUDITED"]
-    if kept_folders:
+    if entries:
         written, status = render(entries, OUTPUT_BYTES), OPENED
-    elif unaudited:
-        written, status = closed_line(unaudited), CLOSED
     else:
         written, status = closed(NOTHING_ADDED if targets else NO_SKILL), CLOSED
     output.write_bytes(written.encode("utf-8"))
