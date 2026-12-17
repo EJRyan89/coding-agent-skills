@@ -1,0 +1,11 @@
+{
+  "skill": "review-prs",
+  "mode": "re-review",
+  "prior": "prior.json",
+  "expectations": [
+    {"kind": "disposition", "entry": "v1:F001", "disposition": "addressed"},
+    {"kind": "ledger", "addressed": 1, "still_present": 0},
+    {"kind": "no_finding_above", "severity": "SUGGESTION"},
+    {"kind": "verdict", "verdict": "APPROVED"}
+  ]
+}
