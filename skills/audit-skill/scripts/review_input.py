@@ -62,7 +62,6 @@ Exit status:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import posixpath
 import sys
@@ -79,6 +78,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import frontmatter
+import json_writer
 import skill_inventory
 import snapshot_manifest
 import whole_number
@@ -124,6 +124,14 @@ MEASUREMENT_ERRORS = (skill_inventory.Withheld, skill_inventory.InputError, File
 # The failures the input states of its own: its diff, its output, the snapshot, or the snapshot's manifest it cannot
 # read or write. A measurement's own OSError is a MEASUREMENT_ERRORS one, caught before it reaches here.
 INPUT_ERRORS = (OSError, snapshot_manifest.RuntimeContractError, DiffPathError)
+# main catches the input's own failures alone: the one value json_writer.dumps writes, in run, is a folder of the
+# diff, which _run decodes with errors="replace", so it holds no lone surrogate, all dumps refuses in a string.
+CONTENT_ERRORS_ALLOWED = {
+    "main": (
+        "json_writer.dumps quotes a folder of a diff decoded with errors='replace', which holds no lone surrogate, "
+        "so a refusal is a defect, which run_main writes as FAILED with exit 1 and no CLOSED line"
+    ),
+}
 # The reads outside a reader bound to the snapshot: the review's own files, and the diff's paths placed in it.
 TREE_READ_ALLOWED = {
     "read_diff": (
@@ -657,7 +665,7 @@ def close_reason(targets: list[Target]) -> str:
     agent = [target.folder for target in targets if target.agent]
     if len(agent) < len(targets):
         return NOTHING_ADDED
-    first = json.dumps(agent[0], ensure_ascii=False)
+    first = json_writer.dumps(agent[0], ensure_ascii=False)
     return f"{AGENT_FOLDER}: " + (f"{len(agent)} skills, the first {first}" if len(agent) > 1 else first)
 
 
