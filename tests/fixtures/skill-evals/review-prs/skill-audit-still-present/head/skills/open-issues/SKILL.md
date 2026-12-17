@@ -5,10 +5,10 @@ allowed-tools: Bash
 ---
 # Open issues
 
-List the open issues, then group them by label:
+List the fifty most recently opened issues, then group them by label:
 
 ```bash
 gh issue list --state open --limit 50
 ```
 
-Name the three oldest issues in each group, with their numbers.
+Name the three newest of them in each group, with their numbers.
