@@ -110,6 +110,10 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{PIPELINE_SCRIPTS}/test_review_guard.py",
     f"{PIPELINE_SCRIPTS}/test_review_post.py",
     "skills/review-document/scripts/review_document.py",
+    # audit-skill's measurement, which the suite's skill-audit condition runs over a pull request's skill folders on
+    # the reviewer's machine, confined to the snapshot.
+    "skills/audit-skill/scripts/audit_findings.py",
+    "skills/audit-skill/scripts/skill_inventory.py",
     # The review-insights synthesis: its prompt and run.json, and the finding text, guidance passages, and signals
     # it carries into that prompt's input.
     f"{INSIGHTS_SCRIPTS}/review_guidance.py",
@@ -199,6 +203,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/path_containment.py",
     f"{SKILL_CORE}/path_keys.py",
     f"{SKILL_CORE}/pdf_tool.py",
+    f"{SKILL_CORE}/powershell_commands.py",
     f"{SKILL_CORE}/powershell_startup.py",
     f"{SKILL_CORE}/private_folder.py",
     f"{SKILL_CORE}/test_private_folder.py",
@@ -261,6 +266,18 @@ OUTSIDE_THE_BOUNDARY = {
         "reads and writes the guidance record, which the user's own audit writes and no issue's text reaches"
     ),
     f"{SKILL_CORE}/suite_names.py": "tells a suite's file name from another, opening and starting nothing",
+    f"{SKILL_CORE}/exit_calls.py": "reads the exit calls of a syntax tree it is given, opening and starting nothing",
+    f"{SKILL_CORE}/exit_constants.py": (
+        "reads the int constants of syntax trees it is given, opening and starting nothing; the importer reads each "
+        "module the constants come from"
+    ),
+    f"{SKILL_CORE}/git_subcommands.py": (
+        "reads the git subcommands of command words it is given, opening and starting nothing; the routed "
+        "powershell_commands runs the parser that lists a PowerShell script's commands"
+    ),
+    f"{SKILL_CORE}/python_names.py": (
+        "resolves a dotted name through the imports of a syntax tree it is given, opening and starting nothing"
+    ),
     f"{SKILL_CORE}/prose_paths.py": (
         "holds the characters a path written in prose or a code span holds, as pattern text, opening and starting "
         "nothing; each importer judges the path"
