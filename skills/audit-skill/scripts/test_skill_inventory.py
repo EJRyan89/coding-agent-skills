@@ -2840,7 +2840,7 @@ class InstructionsTests(unittest.TestCase):
         skill = SCRIPT.parents[1]
         instructions = "\n".join(
             path.read_text(encoding="utf-8")
-            for path in (skill / "SKILL.md", skill / "references" / "delegation-and-model.md")
+            for path in (skill / "SKILL.md", *(skill / "references" / name for name in REFERENCE_FILES))
         )
         self.assertEqual(
             [], sorted(name for name in printed if not re.search(rf"`{name}(?:[ `])", instructions)), "unhandled"
@@ -3041,6 +3041,8 @@ MEASUREMENT_LINES = frozenset(
     }
 )
 PROVENANCE = SCRIPT.parents[1] / "references" / "provenance.json"
+# The reference files that hold the rules SKILL.md has the agent apply to the lines the script prints.
+REFERENCE_FILES = ("judgment.md", "delegation-and-model.md")
 
 
 def test_every_line_the_script_prints_is_a_check_or_a_measurement() -> None:
@@ -6987,7 +6989,8 @@ def test_a_bash_exit_whose_code_comes_from_elsewhere_is_unread(script: str, unre
 
 def test_the_skill_names_every_script_end_the_inventory_prints() -> None:
     # SKILL.md named only the pipeline form of `<the script's end: ...>`, so the agent met the others unexplained.
-    # Each end below is one script_end and simple_end print; SKILL.md's UNREAD_EXIT entry names what each is.
+    # Each end below is one script_end and simple_end print; the UNREAD_EXIT entry of the rules SKILL.md has the agent
+    # read, references/judgment.md, names what each is.
     ends = [
         "run | sort\n",
         "! run\n",
@@ -7001,7 +7004,7 @@ def test_the_skill_names_every_script_end_the_inventory_prints() -> None:
         "(( x ))\n",
         "x=$(run)\n",
     ]
-    lines = (SCRIPT.parents[1] / "SKILL.md").read_text(encoding="utf-8").splitlines()
+    lines = (SCRIPT.parents[1] / "references" / "judgment.md").read_text(encoding="utf-8").splitlines()
     entry = next(line for line in lines if line.startswith("- `UNREAD_EXIT "))
     printed = set()
     for script in ends:

@@ -25,6 +25,7 @@ from fault_table import (
 
 sys.path.insert(0, str(REPOSITORY / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from faults_repository import CONDITION_ENVIRONMENT, CONDITION_OUTPUT, DIFF, SNAPSHOT, SNAPSHOT_MANIFEST, formatted
 from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
@@ -42,6 +43,18 @@ from test_review_document import write_finalized
 AUDIT_AI_CONFIG = "skills/audit-ai-config/scripts/audit_ai_config.py"
 MCP_HANDSHAKE = "skills/audit-ai-config/scripts/mcp_handshake.py"
 SKILL_INVENTORY = "skills/audit-skill/scripts/skill_inventory.py"
+REVIEW_INPUT = "skills/audit-skill/scripts/review_input.py"
+# The skill a review's snapshot holds, which the change adds.
+SNAPSHOT_SKILL = f"{SNAPSHOT}/skills/demo/SKILL.md"
+# Why the review input measures a skill file it cannot read, or one that is not a file, as the docstring says.
+SKILL_UNAUDITED = (
+    "a skill file the measurement cannot read leaves that skill unaudited, which the docstring writes as an "
+    "`UNAUDITED` line at exit 0, an open route whose reviewer reports what went unmeasured rather than a failed review"
+)
+NO_SKILL_THERE = (
+    "a changed path whose skill folder holds no SKILL.md is no skill's, so the change reaches no skill: the "
+    "docstring's `CLOSED no skill folder changed` at exit 1"
+)
 SKILL_TEXT = """---
 name: demo
 description: Demonstrate a skill. Use it when asked for a demo.
@@ -205,6 +218,23 @@ def deployed_skill(fixture: Fixture) -> None:
     manifest.parent.mkdir(parents=True)
     entry = {"source_dir": str(source), "skills": {"demo": {"hash": "0" * 64}}}
     manifest.write_text(json.dumps({"sources": {"main": entry}}), encoding="utf-8")
+
+
+def snapshot_skill(fixture: Fixture) -> None:
+    """A review's snapshot holding the demo skill, its metadata, and the manifest, and a diff that adds the skill."""
+    root = formatted(fixture, SNAPSHOT)
+    skill = root / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(SKILL_TEXT.encode("utf-8"))
+    (root / "deploy-meta").mkdir()
+    (root / "deploy-meta" / "demo.json").write_bytes(b"{}\n")
+    manifest = {"schema_version": 1, "repository": "example/fixture", "source_commit": "a" * 40}
+    manifest |= {"source_hashes": {}, "excluded_paths": {}}
+    (root / "source-snapshot.json").write_bytes(json.dumps(manifest).encode("utf-8"))
+    lines = SKILL_TEXT.splitlines()
+    diff = "diff --git a/skills/demo/SKILL.md b/skills/demo/SKILL.md\nnew file mode 100644\n--- /dev/null\n"
+    diff += f"+++ b/skills/demo/SKILL.md\n@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
+    formatted(fixture, DIFF).write_bytes(diff.encode("utf-8"))
 
 
 def project_skill(fixture: Fixture) -> None:
@@ -986,6 +1016,23 @@ DRIVERS: list[Driver] = [
         inputs=(AUDIT_REPORT, f"{SKILL}/SKILL.md"),
         git=True,
         outputs=("{root}/audit/report.findings.json",),
+    ),
+    Driver(
+        REVIEW_INPUT,
+        "",
+        ("--source-root", SNAPSHOT),
+        snapshot_skill,
+        (DIFF, SNAPSHOT_MANIFEST, SNAPSHOT_SKILL),
+        environment=CONDITION_ENVIRONMENT,
+        outputs=(CONDITION_OUTPUT,),
+        not_run={
+            f"{UNREADABLE} {SNAPSHOT_SKILL}": SKILL_UNAUDITED,
+            f"{MISSING} {SNAPSHOT_SKILL}": NO_SKILL_THERE,
+            f"{DIRECTORY} {SNAPSHOT_SKILL}": NO_SKILL_THERE,
+            f"{LINK_TO_NOTHING} {SNAPSHOT_SKILL}": NO_SKILL_THERE,
+            f"{STAT_RAISES} {DIFF}": OPENED_ONLY,
+            f"{STAT_RAISES} {SNAPSHOT_MANIFEST}": OPENED_ONLY,
+        },
     ),
     Driver(
         SKILL_INVENTORY,

@@ -116,11 +116,15 @@ from typed_fields import FieldError, FieldReader
 DUPLICATION_ALLOWED = {
     "CONDITION_DIFF_VARIABLE": (
         ".claude/skills/review-repository/scripts/conditions.py reads it, from a reviewer folder that holds only the "
-        "resources its manifest declares, where this module and its imports are not"
+        "resources its manifest declares, where this module and its imports are not; "
+        "skills/audit-skill/scripts/review_input.py reads it too, a condition that starts no process, which this "
+        "module's imports would reach"
     ),
     "CONDITION_OUTPUT_VARIABLE": (
         ".claude/skills/review-repository/scripts/conditions.py reads it, from a reviewer folder that holds only the "
-        "resources its manifest declares, where this module and its imports are not"
+        "resources its manifest declares, where this module and its imports are not; "
+        "skills/audit-skill/scripts/review_input.py reads it too, a condition that starts no process, which this "
+        "module's imports would reach"
     ),
 }
 
