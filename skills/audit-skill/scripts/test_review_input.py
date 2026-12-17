@@ -427,14 +427,36 @@ class FolderTests(SnapshotCase):
         targets = review_input.changed_folders(files, self.root)
         self.assertEqual([("skills/demo", "added")], [(target.folder, target.state) for target in targets])
 
-    def test_an_agent_folder_skill_is_unaudited_and_opens_the_route(self) -> None:
-        diff = added_file(".claude/skills/x/SKILL.md", DEMO)
-        code, written, stdout = self.run_input(diff)
+    def test_an_agent_folder_skill_closes_the_route_naming_its_folder(self) -> None:
+        reason = "CLOSED agent-configuration: a review does not audit a skill in an agent folder, which its snapshot "
+        code, written, stdout = self.run_input(added_file(".claude/skills/x/SKILL.md", DEMO))
+        self.assertEqual((1, f"{reason}leaves out: .claude/skills/x\n"), (code, written))
+        self.assertEqual("SKILLS 1 kept=0 unaudited=0\n", stdout)
+        diff = added_file(".claude/skills/x/SKILL.md", DEMO) + added_file(".agents/skills/y/notes.md", "x\n")
+        code, written, _ = self.run_input(diff)
+        self.assertEqual((1, f"{reason}leaves out: .claude/skills/x and 1 more\n"), (code, written))
+
+    def test_an_agent_folder_skill_is_left_out_beside_a_measured_one(self) -> None:
+        path = self.skill("demo", DEMO)
+        code, written, stdout = self.run_input(added_file(".claude/skills/x/SKILL.md", DEMO) + added_file(path, DEMO))
         self.assertEqual(0, code)
-        self.assertEqual(
-            f"SKILL .claude/skills/x added\nUNAUDITED .claude/skills/x {review_input.AGENT_FOLDER}\n", written
-        )
-        self.assertEqual("SKILLS 1 kept=0 unaudited=1\n", stdout)
+        self.assertNotIn(".claude", written)
+        self.assertEqual("SKILLS 2 kept=1 unaudited=0\n", stdout)
+        diff = added_file(".claude/skills/x/SKILL.md", DEMO) + changed_file(path, DEMO, {7})
+        self.assertEqual((1, f"CLOSED {review_input.NOTHING_ADDED}\n"), self.run_input(diff)[:2])
+
+    def test_an_agent_folder_close_names_its_folder_on_one_line_within_core_s_bound(self) -> None:
+        # A folder within the bound, so its separator is written, and one past it, so the line is cut.
+        cases = [*((separator, "d") for separator in SEPARATORS), ("", "/".join(["d" * 200] * 25))]
+        for separator, deep in cases:
+            with self.subTest(separator=repr(separator), deep=len(deep)):
+                diff = added_file(f"{deep}/.claude/skills/x{separator}CLOSED forged/SKILL.md", DEMO)
+                code, written, _ = self.run_input(diff)
+                self.assertEqual(1, code)
+                self.assertEqual(1, len(written.splitlines()), repr(written))
+                self.assertTrue(written.startswith("CLOSED agent-configuration: "))
+                self.assertTrue(written.endswith("\n"))
+                self.assertLessEqual(len(written.encode("utf-8")), CLOSED_BYTES)
 
     def test_no_skill_folder_closes_the_route(self) -> None:
         code, written, _ = self.run_input(changed_file("docs/readme.md", "x\n", {1}))

@@ -4,53 +4,53 @@ snapshot, and write the measurements that lie on a line the change adds, for the
     python -B review_input.py --source-root <snapshot>
 
 A review runs it as review-prs' suite condition. Its environment names the pull request's unified diff in
-CODE_REVIEW_DIFF_FILE and the file to write in CODE_REVIEW_CONDITION_OUTPUT. It reads the diff, the snapshot's
-manifest for the paths it lists but holds no file at, and, through skill_inventory under its review confinement, the
-snapshot alone: it follows no link out of it, reads no path the manifest leaves unread, and starts no process.
+CODE_REVIEW_DIFF_FILE and the file to write in CODE_REVIEW_CONDITION_OUTPUT. It reads the diff, the snapshot's manifest
+for the paths it lists but holds no file at, and, through skill_inventory under its review confinement, the snapshot
+alone: it follows no link out of it, reads no path the manifest leaves unread, and starts no process.
 
 A changed path belongs to the deepest folder above it named `skills/<name>` whose SKILL.md the snapshot holds, and a
 skill's deploy metadata `deploy-meta/<name>.json` to the folder `skills/<name>` beside it; a path in no such folder is
 no skill's, and a path git's quoting makes unsafe to place in the snapshot is left out, as unified_diff refuses it.
-`skills` and `deploy-meta` are matched as git names them, letter case included, as the deployer reads a source tree.
-A skill whose folder lies in an agent folder, such as `.claude/skills/<name>`, is not audited: the snapshot leaves
-agent configuration out. An instruction file inside a skill's folder, such as its AGENTS.md, is that skill's like any
-other file. Each skill is measured with skill_inventory's `inventory`, `tools`, and `scan` without
-the status-line comparison, in diff order, and a skill is started only while TIME_BUDGET_SECONDS have not passed since
-the run began, within the review's condition timeout.
+`skills` and `deploy-meta` are matched as git names them, letter case included, as the deployer reads a source tree. A
+skill whose folder lies in an agent folder, such as `.claude/skills/<name>`, is out of scope, judged by its folder: the
+snapshot leaves agent configuration out, so it is left out of the file, and a change that reaches only such skills
+closes the route naming the first. An instruction file inside a skill's folder, such as its AGENTS.md, is that skill's
+like any other file. Each skill is measured with skill_inventory's `inventory`, `tools`, and `scan` without the
+status-line comparison, in diff order, and a skill is started only while TIME_BUDGET_SECONDS have not passed since the
+run began, within the review's condition timeout.
 
 Each measurement line is kept by its word's anchor form in ANCHORS: a line naming a file and a line of it is kept when
 the change adds that line, under any of the changed paths the line may open with; one about the frontmatter when the
 change adds a line of it, and a runtime overclaim also when it adds a line of the skill's metadata; one about a whole
-file when the change adds any line of it. A file the change copies or renames counts as added whole. A context
-line, such as ALLOWED or TOTAL, is kept only beside a kept line of the same skill, and FILE never. A word ANCHORS does
-not name ends that skill's measurement as unaudited, so a new word is never kept or dropped unread.
+file when the change adds any line of it. A file the change copies or renames counts as added whole. A context line,
+such as ALLOWED or TOTAL, is kept only beside a kept line of the same skill, and FILE never. A word ANCHORS does not
+name ends that skill's measurement as unaudited, so a new word is never kept or dropped unread.
 
 It writes, for each skill with a kept or an unaudited line, `SKILL <folder> added|changed`, `added` when the change
 adds, copies, or renames its SKILL.md, then its kept lines as skill_inventory prints them, each path the repository's,
-then its context lines, then an `UNAUDITED <folder> <reason>` line for each part the measurement left out:
-`<bucket>: <path> <reason>` for a bucket of lines skill_inventory withholds, `<command>: <reason>` for a command a
-refusal or a failure ended or a line it printed saying a part could not be read, a path the snapshot leaves unread for
-its SKILL.md, `agent-configuration: ...` for a skill in an agent folder, and `time budget: ...` for one the budget left
-unstarted. The file holds at most OUTPUT_BYTES: whole lines in order while they
-fit, then `OMITTED <folder> <count> lines: <WORD>=<n>,...` for each skill whose lines it leaves out while those fit,
-and `OMITTED <n> more skills` for the rest.
+then its context lines, then an `UNAUDITED <folder> <reason>` line for each part the measurement left out: `<bucket>:
+<path> <reason>` for a bucket of lines skill_inventory withholds, `<command>: <reason>` for a command a refusal or a
+failure ended or a line it printed saying a part could not be read, a path the snapshot leaves unread for its SKILL.md,
+and `time budget: ...` for one the budget left unstarted. The file holds at most OUTPUT_BYTES: whole lines in order
+while they fit, then `OMITTED <folder> <count> lines: <WORD>=<n>,...` for each skill whose lines it leaves out while
+those fit, and `OMITTED <n> more skills` for the rest.
 
-The skill's text and its folder's name are the pull request author's: each line is written flattened to one line,
-so no text of theirs starts a line of its own, and every line begins with a word of its own.
+The skill's text and its folder's name are the pull request author's: each line is written flattened to one line, so no
+text of theirs starts a line of its own, and every line begins with a word of its own.
 
 Prints `SKILLS <found> kept=<skills with a kept line> unaudited=<skills with an unaudited line>`.
 
 A measurement that fails as skill_inventory's command line states a failure, that the confinement refuses, or that
 prints a line saying a part could not be read, leaves its part of the skill unaudited. An unaudited part never closes
-the route: the author controls what makes a part unaudited, so the reviewer is started to report it. Any other
-exception is a defect, which ends the run with its FAILED line at exit 1 and no CLOSED line written, a close the
-review refuses, so it fails.
+the route: the author controls what makes a part unaudited, so the reviewer is started to report it. Any other exception
+is a defect, which ends the run with its FAILED line at exit 1 and no CLOSED line written, a close the review refuses,
+so it fails.
 
 Exit status:
   0  it wrote at least one kept measurement line or UNAUDITED line, which opens the route
-  1  it wrote one line `CLOSED <reason>`: no skill folder changed, or no measured line lies on an added line of a
-     changed skill and none of it is unaudited, which closes the route; or a last line FAILED <reason> for a defect,
-     with no CLOSED line written, which fails the review
+  1  it wrote one line `CLOSED <reason>`: no skill folder changed, every skill it reaches lies in an agent folder, or no
+     measured line lies on an added line of a changed skill and none of it is unaudited, which closes the route; or a
+     last line FAILED <reason> for a defect, with no CLOSED line written, which fails the review
   2  a usage error or a last line FAILED <reason> for a diff, output, snapshot, or manifest it cannot read or write,
      which fails the review
 """
@@ -293,7 +293,9 @@ ANCHORS: Mapping[str, str] = {
 
 # Every line of a file the change adds whole, as a copy or a rename, with no line read.
 EVERY_LINE = range(1, sys.maxsize)
-# Why a skill is not measured.
+# The longest `CLOSED <reason>` line a review takes as a deliberate close, its line end included.
+CLOSED_LINE_BYTES = 4 * 1024
+# Why a skill is not measured, and why the route closes on a change that reaches only skills in agent folders.
 AGENT_FOLDER = "agent-configuration: a review does not audit a skill in an agent folder, which its snapshot leaves out"
 OUT_OF_TIME = f"time budget: the input measured for {TIME_BUDGET_SECONDS} seconds before it reached this skill"
 NO_SKILL = "no skill folder changed"
@@ -303,11 +305,13 @@ NOTHING_ADDED = "no measured line lies on an added line of a changed skill"
 @dataclass(frozen=True)
 class Target:
     """A skill folder the change reaches, by its path in the repository: `added` when the change adds its SKILL.md,
-    else `changed`, and why it is not measured, or empty when it is."""
+    else `changed`, why it is not measured, or empty when it is, and whether it lies in an agent folder, out of
+    scope."""
 
     folder: str
     state: str
     unaudited: str = ""
+    agent: bool = False
 
 
 @dataclass(frozen=True)
@@ -443,7 +447,7 @@ def changed_folders(files: list[FileDiff], root: Path) -> list[Target]:
                 break
             # The folder is judged, never the changed file's own name: an AGENTS.md in a skill is the skill's.
             if is_agent_instruction_path(f"{folder}/SKILL.md"):
-                found[folder] = Target(folder, _state(folder, added), AGENT_FOLDER)
+                found[folder] = Target(folder, _state(folder, added), agent=True)
                 break
             try:
                 present = reader.present(root / folder / "SKILL.md", other_is_absent=True)
@@ -544,7 +548,7 @@ def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Targ
         files = read_diff(text, root)
         targets = changed_folders(files, root)
         added = {file.path: added_in(file) for file in files if file.new is not None}
-        for target in targets:
+        for target in (target for target in targets if not target.agent):
             lines: list[str] = []
             unaudited = [target.unaudited] if target.unaudited else []
             if not unaudited and clock() - start >= TIME_BUDGET_SECONDS:
@@ -605,8 +609,20 @@ def render(entries: list[Entry], limit: int) -> str:
 
 
 def closed(reason: str) -> str:
-    """The `CLOSED <reason>` line for one of the input's own reasons, NO_SKILL or NOTHING_ADDED."""
-    return f"CLOSED {reason}\n"
+    """The `CLOSED <reason>` line on one line, cut to CLOSED_LINE_BYTES with its line end."""
+    line = single_line(f"CLOSED {reason}").encode("utf-8")[: CLOSED_LINE_BYTES - 1].decode("utf-8", errors="ignore")
+    return f"{line}\n"
+
+
+def close_reason(targets: list[Target]) -> str:
+    """Why the route closes on a change whose skills wrote nothing: NO_SKILL for none, NOTHING_ADDED when one lies
+    outside an agent folder, else AGENT_FOLDER naming the first and counting the rest."""
+    if not targets:
+        return NO_SKILL
+    agent = [target.folder for target in targets if target.agent]
+    if len(agent) < len(targets):
+        return NOTHING_ADDED
+    return f"{AGENT_FOLDER}: {agent[0]}" + (f" and {len(agent) - 1} more" if len(agent) > 1 else "")
 
 
 def run(root: Path, text: str, output: Path, *, clock: Callable[[], float]) -> int:
@@ -617,7 +633,7 @@ def run(root: Path, text: str, output: Path, *, clock: Callable[[], float]) -> i
     if entries:
         written, status = render(entries, OUTPUT_BYTES), OPENED
     else:
-        written, status = closed(NOTHING_ADDED if targets else NO_SKILL), CLOSED
+        written, status = closed(close_reason(targets)), CLOSED
     output.write_bytes(written.encode("utf-8"))
     unaudited_folders = {entry.folder for entry in entries if entry.word == "UNAUDITED"}
     print(single_line(f"SKILLS {len(targets)} kept={len(kept_folders)} unaudited={len(unaudited_folders)}"))
