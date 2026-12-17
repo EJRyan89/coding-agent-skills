@@ -29,4 +29,6 @@ Every other word, such as `SKILL_FILE`, `TOTAL`, `ALLOWED`, `USED`, `RUNTIME`, o
 
 Anchor each finding on an added line in DIFF_FILE, as above. A status line (`UNPRINTED`, `EXIT_MISMATCH`, `EXIT_UNREAD`, `SCRIPT_MISSING`) may be in the file because a script the skill runs has an added line while the Markdown line it names is unchanged: anchor that finding on the script's added line and name the Markdown line in its `cited`. Every other finding cites its own added line.
 
-The rules have two tiers. Their MUST FIX is `MUST_FIX` and their SUGGESTION is `SUGGESTION`. Use `SHOULD_FIX` only for a finding whose rule sets no tier. Begin each finding's `body` with its bucket (token footprint, tool-call efficiency, agent delegation cost, or model, tools and listing), then the rule it breaks, then the recommendation the rules give. Report no finding the measurements do not support, and none on a line this change does not add.
+The rules have two tiers. Their MUST FIX is `MUST_FIX` and their SUGGESTION is `SUGGESTION`. Use `SHOULD_FIX` only for a finding whose rule sets no tier.
+
+Begin each finding's `body` with its bucket (token footprint, tool-call efficiency, agent delegation cost, or model, tools and listing), then the rule it breaks, then the recommendation the rules give. Report no finding the measurements do not support, and none on a line this change does not add.

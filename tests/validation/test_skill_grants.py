@@ -32,6 +32,7 @@ from skill_grants import (
     root_option_problems,
     skill_grant_problems,
     status_line_problems,
+    suite_profile_word_problems,
     tool_grant_problems,
 )
 from skill_scripts import RESULTS_DOC
@@ -459,6 +460,70 @@ class SkillGrantsFixtures(unittest.TestCase):
                     f"see {RESULTS_DOC}"
                 ],
                 status_line_problems(root, [root / "skills" / "reach" / "SKILL.md"]),
+            )
+
+    def test_a_suite_profile_names_only_the_words_its_owner_prints(self) -> None:
+        # A suite profile whose condition audit-skill owns names audit-skill's words as the lines its script writes for
+        # the reviewer. ejryan89-code-review-core prints none of them, so those words are held to audit-skill's own
+        # scripts instead; a word in any other core file is still held to core's.
+        core = "skills/ejryan89-code-review-core"
+        head = "---\nname: x\n---\n\nEach `GADGET_READY` line the condition prints names a skill.\n{0}"
+        tree = {
+            "deploy-meta/audit-skill.json": "{}",
+            "deploy-meta/ejryan89-code-review-core.json": "{}",
+            "skills/ejryan89-skill-core/scripts/helper.py": "VALUE = 1\n",
+            "skills/audit-skill/SKILL.md": "---\nname: audit-skill\n---\n\nIt measures.\n",
+            "skills/audit-skill/scripts/measure.py": 'print("GADGET_READY demo")\n',
+            f"{core}/SKILL.md": "---\nname: ejryan89-code-review-core\n---\n\nThe suite.\n",
+            f"{core}/scripts/review.py": 'print("REVIEWED")\n',
+            f"{core}/references/other.md": "Each `GADGET_READY` line it prints names a skill.\n",
+            f"{core}/references/skill-audit/judgment.md": "Judge it.\n",
+            f"{core}/references/skill-audit/delegation-and-model.md": "Delegate it.\n",
+        }
+        cases: tuple[tuple[str, str, list[str]], ...] = (
+            ("a word the owner prints", "", []),
+            (
+                "a word the owner never prints",
+                "Each `GADGET_GONE` line it prints names a script.\n",
+                [
+                    f"{core}/references/skill-audit-reviewer.md:6 names GADGET_GONE as output, which no script "
+                    f"audit-skill reaches prints; see {RESULTS_DOC}"
+                ],
+            ),
+        )
+        for name, extra, expected in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                write_fixture_tree(root, {**tree, f"{core}/references/skill-audit-reviewer.md": head.format(extra)})
+                self.assertEqual(expected, suite_profile_word_problems(root))
+                self.assertEqual(
+                    [
+                        f"{core}/references/other.md:1 names GADGET_READY as output, which no script the skill "
+                        f"reaches prints; see {RESULTS_DOC}"
+                    ],
+                    status_line_problems(root, [root / core / "SKILL.md"]),
+                )
+
+    def test_a_suite_profile_file_that_is_missing_is_reported(self) -> None:
+        core = "skills/ejryan89-code-review-core"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "skills/ejryan89-skill-core/scripts/helper.py": "VALUE = 1\n",
+                    "skills/audit-skill/SKILL.md": "---\nname: audit-skill\n---\n\nIt measures.\n",
+                    "skills/audit-skill/scripts/measure.py": 'print("GADGET_READY demo")\n',
+                    f"{core}/references/skill-audit-reviewer.md": "Read the rules.\n",
+                    f"{core}/references/skill-audit/delegation-and-model.md": "Delegate it.\n",
+                },
+            )
+            self.assertEqual(
+                [
+                    f"{core}/references/skill-audit/judgment.md is a file of the suite profile suite:skill-audit and "
+                    "is missing, so the words it names cannot be held to audit-skill's scripts"
+                ],
+                suite_profile_word_problems(root),
             )
 
     def test_grant_policy_fails_a_sibling_grant_that_does_not_name_its_script(self) -> None:

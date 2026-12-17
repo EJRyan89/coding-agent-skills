@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import ast
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,11 +35,28 @@ from deployer import render
 # skill rather than ejryan89-skill-core because it is the audit program the deployed skill runs, and the rules are its
 # subject; the path is set once here, at import, so no policy changes sys.path while another policy module is importing.
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
+sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
+import review_runtime
 import skill_inventory
 from module_assignments import assigned_names
 from path_containment import relative_within
+from review_records import SUITE_PROFILE_PREFIX
 
 GRANTS_DOC = '"Granting tools" in docs/adding-a-skill.md'
+CORE_REFERENCES = "skills/ejryan89-code-review-core/references"
+# The sanctioned exception to status_line_problems' UNPRINTED check: each file of a suite profile whose suite condition
+# another skill owns, by its path, with that owner and the profile. Such a file names the owner's status words as the
+# lines the owner's script writes for the reviewer, which no script of ejryan89-code-review-core prints, so
+# status_line_problems leaves the words it names as output to suite_profile_word_problems, which holds each to the
+# scripts the owner reaches, read as if the file were the owner's own Markdown.
+STATUS_WORDS_ELSEWHERE: dict[str, tuple[str, str]] = {
+    f"{CORE_REFERENCES}/{name}": (condition.owner, f"{SUITE_PROFILE_PREFIX}{profile}")
+    for profile, condition in review_runtime.SUITE_CONDITIONS.items()
+    for name in (review_runtime.SUITE_PROFILES[profile], *review_runtime.SUITE_PROFILE_FILES.get(profile, ()))
+}
+# Where a suite profile's files are placed among a copy of their owner's references, so no name of the owner's own
+# collides with one of theirs.
+SUITE_PROFILE_COPIES = "references/suite-profile"
 # A fence command that runs the skill's own scripts, which its grants must cover: a shipped skill names them through
 # its directory, and a repository skill runs the repository's tools and tests from the working tree.
 OWN_SCRIPT_COMMAND = re.compile(r"\$\{CLAUDE_SKILL_DIR\}")
@@ -160,7 +179,7 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
                     f"{where} prints a line starting {word}, which {shown(skill_md.as_posix())} never names; name it "
                     f"where the agent acts on it, or say why the agent need not; see {RESULTS_DOC}"
                 )
-            elif kind == "UNPRINTED":
+            elif kind == "UNPRINTED" and shown(path) not in STATUS_WORDS_ELSEWHERE:
                 problems.append(
                     f"{where} names {word} as output, which no script the skill reaches prints; see {RESULTS_DOC}"
                 )
@@ -176,6 +195,48 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
                     f"Bash script on an exit given digits, without errexit, a bare exit, or an exec; see "
                     f"{RESULTS_DOC}"
                 )
+    return problems
+
+
+def suite_profile_word_problems(root: Path) -> list[str]:
+    """Report each status word a file of STATUS_WORDS_ELSEWHERE names as output that no script its owner reaches prints,
+    and each such file that is missing. The inventory reads the words as it reads the owner's own Markdown: from a
+    copy, under a temporary folder, of the owner's folder and ejryan89-skill-core's scripts, with each file among the
+    copy's references, so a word the owner stops printing fails here as it would in the owner's SKILL.md."""
+    problems: list[str] = []
+    owners: dict[str, list[str]] = {}
+    for relative, (owner, profile) in STATUS_WORDS_ELSEWHERE.items():
+        if file_presence.is_present(root / relative):
+            owners.setdefault(owner, []).append(relative)
+        else:
+            problems.append(
+                f"{relative} is a file of the suite profile {profile} and is missing, so the words it names cannot be "
+                f"held to {owner}'s scripts"
+            )
+    ignored = shutil.ignore_patterns("__pycache__")
+    for owner, files in owners.items():
+        with tempfile.TemporaryDirectory() as temporary:
+            skills = Path(temporary) / "skills"
+            shutil.copytree(root / "skills" / owner, skills / owner, ignore=ignored)
+            core = Path("ejryan89-skill-core") / "scripts"
+            shutil.copytree(root / "skills" / core, skills / core, ignore=ignored)
+            copies: dict[str, str] = {}
+            for index, relative in enumerate(files):
+                copy = skills / owner / SUITE_PROFILE_COPIES / f"{index}-{Path(relative).name}"
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / relative, copy)
+                copies[copy.resolve().as_posix()] = relative
+            for line in skill_inventory.status_lines(skills / owner):
+                kind, _, detail = line.partition(" ")
+                if kind != "UNPRINTED":
+                    continue
+                path, number, word = detail.rsplit(" ", 2)
+                original = copies.get(Path(path).resolve().as_posix())
+                if original is not None:
+                    problems.append(
+                        f"{original}:{number} names {word} as output, which no script {owner} reaches prints; see "
+                        f"{RESULTS_DOC}"
+                    )
     return problems
 
 
@@ -440,6 +501,9 @@ class SkillGrantsPolicies(unittest.TestCase):
     def test_skills_grant_only_scoped_twin_shell_patterns_that_cover_their_own_scripts(self) -> None:
         # allowed-tools pre-approves; a bare Bash would pre-approve every command in the turn that starts the skill.
         self.assertEqual([], skill_grant_problems(REPOSITORY_ROOT))
+
+    def test_suite_profiles_name_only_the_words_their_owner_prints(self) -> None:
+        self.assertEqual([], suite_profile_word_problems(REPOSITORY_ROOT))
 
     def test_skill_markdown_names_every_status_line_its_scripts_print(self) -> None:
         # The agent acts on a script's lines through its Markdown, so a line the Markdown never names is one the
