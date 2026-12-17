@@ -4275,6 +4275,8 @@ class UnderstoodSetTests(GuardTestCase):
         ):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.tree, environment))
+                # Refused for where the match may lie, below a root holding the hub, and for no other reason.
+                self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
         # An alternative after text of the word's own, or one that starts no path, stays judged by its folder.
         for command in ("echo x > {a,b}.txt", "echo x > out/{a,b}.txt", f'echo x > x{{"{hub}",}}'):
             with self.subTest(command=command):
@@ -6787,6 +6789,30 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
     folder, matches = hub_guard.pattern_match(head, tail, None)
     # A climbing pattern is judged by the root of its folder's drive, as the drive of a/ reads.
     assert (hub_guard.pattern_root("a/") if expected[0] == "/" else expected[0], expected[1]) == (folder, matches)
+
+
+# A brace alternative at a word's start, nothing before it, with the folder whose root it lies below: a separator's,
+# a `~`'s, which is the home given or else the folder the command runs in, and a drive's.
+@pytest.mark.parametrize(
+    ("target", "home", "folder"),
+    [
+        ('{"/x",}', None, "."),
+        ('{"\\x",}', None, "."),
+        ("{a,~/x}", "/h/me", "/h/me"),
+        ("{a,~/x}", None, "."),
+        ('{"C:/x",}', None, "C:/"),
+        ("{,C:x}", None, "C:/"),
+        ("{a,b}", None, None),
+        ('{"a/C:",}', None, None),
+    ],
+)
+def test_a_brace_alternative_s_root_is_the_root_of_the_path_it_starts(
+    target: str, home: str | None, folder: str | None
+) -> None:
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    # Each root is named by the folder it is the root of, so the cases tell the folders apart on every platform.
+    with mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"):
+        assert (None if folder is None else f"root of {folder}") == hub_guard.alternative_root(tail, home)
 
 
 @functools.cache
