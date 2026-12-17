@@ -1597,7 +1597,7 @@ or removed fails validation until its pattern follows it.
   `deployer.check:execute` and `deployer.verify:execute`, which hold no deployment lock; the dry run holds none either
   and reads unmarked, with its other reads without the lock (#4037); `memory_audit:manifest_skill_files`, which
   reads the deployed manifest without the lock; and `tree_reader:TreeReader.present` and
-  `tree_reader:TreeReader.contents` given `replaced=True`, for a file a tree-bound reader reads while another process
+  `tree_reader:TreeReader.contents`, marked replaced, for a file a tree-bound reader reads while another process
   replaces it, as `memory_audit:read_index` reads MEMORY.md, which another session's reindex replaces
 - **No guard:** Whether a reader can run before its writer finishes depends on the processes' timing, which reading
   the code cannot settle. The canary's own case is held by
