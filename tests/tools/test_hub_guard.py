@@ -3998,6 +3998,24 @@ class UnderstoodSetTests(GuardTestCase):
                 if expected:
                     self.assertIn("`git receive-pack`", self.reason)
 
+    @unittest.skipIf(sys.platform == "win32", "a Windows name holds no `:`, so no folder is named `file:`")
+    def test_receive_pack_reads_its_repository_as_a_path_and_never_as_a_url(self) -> None:
+        # receive-pack finds the repository at the path it is given, which it reads as no URL: `file:///r/<name>` is the
+        # path `file:/r/<name>` from where git starts, here a link to the folder that holds the hub.
+        (self.root / "file:").mkdir()
+        (self.root / "file:" / "r").symlink_to(self.root, target_is_directory=True)
+        root = self.root.as_posix()
+        for command, expected in (
+            (f'git -C "{root}" receive-pack "file:///r/{self.hub.name}"', "deny"),
+            (f'git -C "{root}" receive-pack "file:///r/other"', None),
+            (f'git -C "{root}" receive-pack "localhost:{self.hub.as_posix()}"', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git receive-pack` writes", self.reason)
+                    self.assertIn("a file of a guarded hub", self.reason)
+
     def test_a_substitution_and_a_here_document_are_read_as_what_they_run_and_as_data(self) -> None:
         for command, cwd, expected in (
             (f'echo "$(git -C "{self.hub}" switch feat/demo)"', self.tree, "deny"),
@@ -4226,6 +4244,10 @@ class UnderstoodSetTests(GuardTestCase):
             "echo x > {x,}/../../../../README.md",
             'echo x > {"x",}/../../../../README.md',
             "echo x > .?/.?/.?/README.md",
+            "echo x > .[^x]/.[^x]/.[^x]/README.md",
+            "echo x > .[^x]/.[^x]/.[^x]/.git/HEAD",
+            "echo x > .[[:punct:]]/.[[:punct:]]/.[[:punct:]]/README.md",
+            "echo x > .[^a-z]/.[^a-z]/.[^a-z]/README.md",
             "echo x > {.?,}/{.?,}/{.?,}/README.md",
             'echo x > */"$d"/README.md',
         ):
@@ -4234,6 +4256,27 @@ class UnderstoodSetTests(GuardTestCase):
         # A `..` in the last name, which only names a folder, and one before the first wildcard, which is placed, climb
         # out of nothing.
         for command in ("echo x > out/*..txt", "echo x > ../feat-demo/*.txt", "echo x > .x*/notes.txt"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
+
+    def test_a_brace_alternative_that_starts_a_path_of_its_own_is_judged_from_the_root(self) -> None:
+        # Bash expands a brace at the start of a word to each alternative, so one that starts with `/`, `~`, or a drive,
+        # quoted or not, names a path no folder before the brace holds: the match is judged from the drive's root.
+        hub, name = self.hub.as_posix(), self.hub.name
+        home = {**self.environment, "HOME": self.root.as_posix()}
+        for command, environment in (
+            (f'echo x > {{"{hub}/README.md",}}', None),
+            (f'echo x >> {{"{hub}/.git/config",}}', None),
+            (f'echo x > {{,"{hub}/README.md"}}', None),
+            (f'echo x > {{{{,"{hub}/README.md"}},}}', None),
+            (f'echo x > {{"{hub}",}}/README.md', None),
+            (f'echo x > {{"{hub[:1]}",}}"{hub[1:]}/README.md"', None),
+            (f'echo x > {{~/"{name}/README.md",}}', home),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree, environment))
+        # An alternative after text of the word's own, or one that starts no path, stays judged by its folder.
+        for command in ("echo x > {a,b}.txt", "echo x > out/{a,b}.txt", f'echo x > x{{"{hub}",}}'):
             with self.subTest(command=command):
                 self.assertIsNone(self.bash(command, self.tree))
 
@@ -6685,6 +6728,11 @@ def test_a_pattern_s_matches_lie_in_the_folder_before_its_last_separator(prefix:
         (".*", True),
         (".?", True),
         (".[.]", True),
+        # Bash 3.2 matches a bracket after a leading `.` to `.` in forms fnmatch does not read the same way.
+        (".[^x]", True),
+        (".[^a-z]", True),
+        (".[!a-z]", True),
+        (".[[:punct:]]", True),
         ("{.?,}", True),
         ("{a,.}", True),
         ("*", False),
@@ -6718,6 +6766,13 @@ def test_a_climbing_pattern_s_root_is_the_drive_of_the_directory_it_is_read_from
         ("a/*/../b", ("/", hub_guard.Matches.BELOW)),
         ('a/*/"$x"', ("/", hub_guard.Matches.BELOW)),
         ("a/*/..", ("a/", hub_guard.Matches.BELOW)),
+        # A brace at the word's start whose alternative starts a path of its own lies below a root.
+        ('{"/x",}/y', ("/", hub_guard.Matches.BELOW)),
+        ("{,/x}", ("/", hub_guard.Matches.BELOW)),
+        ('{{,"/x"},}', ("/", hub_guard.Matches.BELOW)),
+        ("{a,~/x}", ("/", hub_guard.Matches.BELOW)),
+        ('x{"/y",}', (".", hub_guard.Matches.BELOW)),
+        ("{a,b}.txt", (".", hub_guard.Matches.IN_FOLDER)),
     ],
 )
 def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_out(
@@ -6729,7 +6784,7 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
     part, offset = start
     head = "".join(each.text for each in word.parts[:part]) + word.parts[part].text[:offset]
     tail = bash_syntax.Word("", (bash_syntax.Part("text", word.parts[part].text[offset:]), *word.parts[part + 1 :]))
-    folder, matches = hub_guard.pattern_match(head, tail)
+    folder, matches = hub_guard.pattern_match(head, tail, None)
     # A climbing pattern is judged by the root of its folder's drive, as the drive of a/ reads.
     assert (hub_guard.pattern_root("a/") if expected[0] == "/" else expected[0], expected[1]) == (folder, matches)
 

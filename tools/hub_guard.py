@@ -25,7 +25,6 @@ from __future__ import annotations
 import base64
 import contextlib
 import enum
-import fnmatch
 import functools
 import math
 import os
@@ -136,8 +135,9 @@ class OperandWriter:
     counted after its own subcommand's word where the table's key names one; valued are the options that take the
     next word as their value, so that word is no operand; modes are the boolean options of which the last given must
     be on for it to write at all, as an in-place mode; stdout are the options with which it writes no operand,
-    printing instead; and repository says each operand it writes names a repository, which git also takes as a URL
-    and looks for with `.git` after it (repository_paths). An empty modes writes without one."""
+    printing instead; repository says each operand it writes names a repository, which git looks for with `.git`
+    after it too, and transport that git reads that operand as a transport's, which may be a URL (repository_paths).
+    An empty modes writes without one."""
 
     first: int = 0
     count: int | None = None
@@ -145,6 +145,7 @@ class OperandWriter:
     modes: frozenset[str] = frozenset()
     stdout: frozenset[str] = frozenset()
     repository: bool = False
+    transport: bool = False
 
 
 # The git subcommands that write a file at a path an operand names, each keyed by its name, or by its name and the
@@ -203,7 +204,10 @@ GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
     ),
     "receive-pack": OperandWriter(count=1, repository=True),
     "send-pack": OperandWriter(
-        count=1, valued=frozenset({"--exec", "--push-option", "--receive-pack", "--remote"}), repository=True
+        count=1,
+        valued=frozenset({"--exec", "--push-option", "--receive-pack", "--remote"}),
+        repository=True,
+        transport=True,
     ),
     "worktree add": OperandWriter(count=1, valued=frozenset({"-b", "-B", "--reason"})),
     "worktree move": OperandWriter(first=1, count=1),
@@ -2148,20 +2152,25 @@ def operand_writes(writer: OperandWriter, arguments: Sequence[Word], writing: fr
         return []
     end = None if writer.count is None else writer.first + writer.count
     written = operands[writer.first : end]
-    return [path for operand in written for path in repository_paths(operand)] if writer.repository else written
+    if not writer.repository:
+        return written
+    return [path for operand in written for path in repository_paths(operand, transport=writer.transport)]
 
 
-def repository_paths(value: Word) -> tuple[Word, ...]:
-    """The paths a repository operand may name, read as git reads a transport's `[<host>:]<directory>` and finds the
-    repository at a local one: the path, and the path with `.git` after it, which git also tries, for a path git takes
-    as local, with no `:` before its first separator or with a drive, as written, or a `file:///` URL holding no `%`,
-    as the path after `file://`, a drive's after the slash before it; and None, a place the text does not settle, for
-    every other form: a path starting `~`, which git expands to a home folder, another URL, a `file:` URL with a host
-    or a `%` git may decode, an scp-like `<host>:<path>`, and a remote helper's `<transport>::<address>`, which may run
-    a command. A host is never placed, since any name may reach this machine."""
+def repository_paths(value: Word, *, transport: bool) -> tuple[Word, ...]:
+    """The paths a repository operand may name, as git finds a repository at a local path: the path, and the path with
+    `.git` after it, which git also tries; and None, a place the text does not settle, for a path starting `~`, which
+    git expands to a home folder. A transport's `[<host>:]<directory>`, as send-pack's, is such a path where git takes
+    it as local, with no `:` before its first separator or with a drive, as written, or a `file:///` URL holding no
+    `%`, as the path after `file://`, a drive's after the slash before it; every other form is None: another URL, a
+    `file:` URL with a host or a `%` git may decode, an scp-like `<host>:<path>`, and a remote helper's
+    `<transport>::<address>`, which may run a command, since a host is never placed and any name may reach this
+    machine. Any other operand, as receive-pack's, is a path as written, which git parses as no URL."""
     if value is None:
         return (None,)
-    if value.startswith("file:///") and "%" not in value:
+    if not transport:
+        path = value
+    elif value.startswith("file:///") and "%" not in value:
         path = value[len("file://") :]
         path = path[1:] if DRIVE_LETTER.fullmatch(path[1:3]) and Path(path[1:3]).drive else path
     else:
@@ -3631,7 +3640,7 @@ class BashReader:
             if start is not None and index == start[0]:
                 head = "".join(pieces) + part.text[: start[1]]
                 tail = bash_syntax.Word("", (bash_syntax.Part("text", part.text[start[1] :]), *word.parts[index + 1 :]))
-                return pattern_match(head, tail)
+                return pattern_match(head, tail, None if self.start.home is None else str(self.start.home))
             if part.kind == "text":
                 pieces.append(part.text)
             elif part.kind == "home" and self.start.home is not None:
@@ -3978,28 +3987,54 @@ class Matches(enum.Enum):
     BELOW = "below"
 
 
-def pattern_match(head: str, tail: bash_syntax.Word) -> tuple[str, Matches]:
+def pattern_match(head: str, tail: bash_syntax.Word, home: str | None) -> tuple[str, Matches]:
     """A redirection pattern's folder and where its matches lie, given the text before its first glob or brace
-    expansion and the parts from it on: the folder before the expansion (pattern_folder), the matches in it when no
-    separator follows, and below it otherwise; or, when a name before the last may be `..` (may_climb), the root of
-    the folder's drive, below which a match may lie anywhere."""
+    expansion, the parts from it on, and the home folder: the folder before the expansion (pattern_folder), the
+    matches in it when no separator follows, and below it otherwise; or, when a name before the last may be `..`
+    (may_climb), the root of the folder's drive, below which a match may lie anywhere; or, when a brace at the word's
+    start holds an alternative that starts a path of its own, the root that path lies on (alternative_root)."""
     folder = pattern_folder(head)
     stem = head if folder == "." else head[len(folder) :]
     if any(part.kind != "text" for part in tail.parts):
         # An expansion after the pattern's start may hold `../` or any other names.
         return pattern_root(folder), Matches.BELOW
+    root = alternative_root(tail, home) if head == "" else None
+    if root is not None:
+        return root, Matches.BELOW
     names = re.split(r"[/\\]", stem + "".join(part.text for part in tail.parts))
     if any(map(may_climb, names[:-1])):
         return pattern_root(folder), Matches.BELOW
     return folder, Matches.BELOW if len(names) > 1 else Matches.IN_FOLDER
 
 
+def alternative_root(tail: bash_syntax.Word, home: str | None) -> str | None:
+    """The root a brace alternative at a word's start may name a path on, given the word's parts from its first
+    expansion on, all text: Bash expands the brace to each alternative and then a `~` that starts one, so one whose
+    first character, quoted or not, after an unquoted `{` or `,` is a separator lies below the root of the drive the
+    command runs on, a `~` below the home folder's, and a drive below that drive's root; None where no alternative
+    starts a path. A `{` or `,` of a nested brace, or one after other text, is taken as one, which only refuses more.
+    Of several such alternatives, the first decides the root."""
+    characters = [(character, part.quoted) for part in tail.parts for character in part.text]
+    for index, (character, quoted) in enumerate(characters):
+        if quoted or character not in "{,":
+            continue
+        following = "".join(each for each, _ in characters[index + 1 : index + 3])
+        if following[:1] in {"/", "\\"}:
+            return pattern_root(".")
+        if following[:1] == "~":
+            return pattern_root(home or ".")
+        if DRIVE_LETTER.fullmatch(following):
+            return pattern_root(f"{following}/")
+    return None
+
+
 def may_climb(name: str) -> bool:
     """Whether a name of a redirection pattern, quotes removed, may be `..`, which climbs out of the folder before it:
-    one holding `..`; one starting with the `.` Bash's glob matches only as itself, whose glob matches `..`, as Bash
-    3.2 matches `.*` and `.?`; and one holding a brace and a `.`, of which a brace expansion may make `..`. A quoted
-    wildcard is taken as one, which only refuses more."""
-    dotted = name.startswith(".") and fnmatch.fnmatchcase("..", name)
+    one holding `..`; one starting with the `.` Bash's glob matches only as itself and a wildcard or a bracket next,
+    as Bash 3.2 matches `.*`, `.?`, `.[^x]`, and `.[[:punct:]]` to `..`, whatever the bracket holds; and one holding a
+    brace and a `.`, of which a brace expansion may make `..`. A quoted wildcard is taken as one, which only refuses
+    more."""
+    dotted = name[:1] == "." and name[1:2] in {"*", "?", "["}
     return ".." in name or dotted or ("{" in name and "." in name)
 
 

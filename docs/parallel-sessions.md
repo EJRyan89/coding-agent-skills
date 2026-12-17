@@ -501,12 +501,14 @@ The configuration's limits:
   `mailinfo`, `merge-file`, `pack-objects`, `receive-pack`, `send-pack`, `worktree add`, and `worktree move` at a
   path an operand names (`GIT_OPERAND_WRITERS`), each judged the same way: `send-pack`, and `receive-pack` on the
   side that receives, update the refs and objects of the repository each names and run that repository's hooks,
-  while `upload-pack` only reads the one it serves. Such a repository is read as written, since send-pack resolves no
-  remote's name and applies no `url.<base>.insteadOf` rewrite: a bare word is the path it spells, and a `file:///`
-  repository with no `%` is judged as the path after `file://`, each also with `.git` after it, where git looks for
-  the repository too. Any other with a `:` before its first `/`, a drive letter's aside, is a URL, an scp-like
-  `host:path`, or a `<transport>::` form the guard cannot place, and a path starting `~` is one git expands to a home
-  folder, so each is refused while a hub is guarded. Each row of that table names the operands it writes, the
+  while `upload-pack` only reads the one it serves. Such a repository is read as written, also with `.git` after it,
+  where git looks for the repository too, and one starting `~`, which git expands to a home folder, is refused while
+  a hub is guarded. `receive-pack` reads its repository as a path and never as a URL, so `file:///x` is the path
+  `file:/x` from where git starts. `send-pack` reads its repository as a transport's, resolving no remote's name and
+  applying no `url.<base>.insteadOf` rewrite: a bare word is the path it spells, and a `file:///` repository with no
+  `%` is judged as the path after `file://`; any other with a `:` before its first `/`, a drive letter's aside, is a
+  URL, an scp-like `host:path`, or a `<transport>::` form the guard cannot place, so it is refused while a hub is
+  guarded. Each row of that table names the operands it writes, the
   options whose value is the next word, which is then no operand, the boolean mode that must be on for it to write
   at all, as `interpret-trailers --in-place`, and the options with which it prints instead, as `merge-file -p`. A
   word that is another option's value, as the second word of `merge-file -L -p`, is never a mode; a mode is read
@@ -632,10 +634,13 @@ The configuration's limits:
   glob's or a brace expansion's, read in the word whole, is judged by the folder before its first wildcard or brace,
   which its matches lie in or below: refused when that folder lies in a guarded hub, and, when a separator follows the
   wildcard, so a match may lie in a folder below it, refused too while that folder holds a guarded hub in view, as
-  `> <hub's parent>/*/README.md` does. Where a name after the folder, the last one aside, may be `..`, which climbs out of it,
-  the folder is the root of its drive: a name holding `..`, one starting with `.` whose glob matches `..`, as Bash 3.2 matches `.*`
-  and `.?`, one holding a brace and a `.`, and an expansion, which may hold `../`. Each target is judged with every link on the way to it followed, so a link that
-  already leads into a hub leads the write there.
+  `> <hub's parent>/*/README.md` does. Where a name after the folder, the last one aside, may be `..`, which climbs
+  out of it, the folder is the root of its drive: a name holding `..`, one starting with `.` and a wildcard or a
+  bracket, as Bash 3.2 matches `.*`, `.?`, `.[^x]`, and `.[[:punct:]]` to `..`, one holding a brace and a `.`, and an
+  expansion, which may hold `../`. A brace at the start of the word whose alternative, quoted or not, starts with a
+  separator, a `~`, or a drive, as `> {"<hub>/README.md",}` does, names a path of its own, so the folder is the root
+  that path lies on. Each target is judged with every link on the way to it followed, so a link that already leads
+  into a hub leads the write there.
 - **PowerShell.** A PowerShell command is read by PowerShell's own parser, not by a second hand-written grammar,
   statement by statement as Bash's commands are, when every node type in its tree is one `POWERSHELL_UNDERSTOOD`
   names, in the forms that invoke nothing: pipelines of commands joined by `&&` and `||`, with redirections, whose
