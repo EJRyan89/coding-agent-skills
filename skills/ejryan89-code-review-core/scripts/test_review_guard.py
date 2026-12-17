@@ -591,6 +591,50 @@ class LeftOutPathTests(GuardFixture):
                 self.assertIsNone(self.decide("Read", file_path=self.at("app/Service.cs")))
                 self.assert_denied(self.decide("Read", file_path=self.at("assets/logo.png")), UNHELD)
 
+    def test_the_unread_paths_are_each_exclusion_with_its_reason_and_each_fetchable_path_not_fetched(self) -> None:
+        self.assertEqual(
+            {**self.LEFT_OUT, "lib/fetched.py": "not fetched"}, snapshot_manifest.unread_paths(self.source)
+        )
+        write_manifest(self.source, source_hashes=dict.fromkeys(self.HELD, self.HASH))
+        self.assertEqual({}, snapshot_manifest.unread_paths(self.source))
+        # An exclusion is never assumed: a manifest that cannot be read, or a map that is no path-to-string mapping,
+        # raises rather than give fewer unread paths.
+        # A path holding a backslash or a colon, which git allows outside Windows, is refused too: Windows reads either
+        # as a separator, a drive, or a stream, so a reader there could not tell the path it names.
+        for case, fields, named in (
+            ("an exclusion reason that is no string", {"excluded_paths": {"assets/logo.png": 1}}, "assets/logo.png"),
+            ("exclusions that are no object", {"excluded_paths": ["assets/logo.png"]}, "excluded_paths"),
+            ("a fetchable blob id that is no string", {"fetchable": {"lib/fetched.py": None}}, "lib/fetched.py"),
+            ("fetchable paths that are no object", {"fetchable": ["lib/fetched.py"]}, "fetchable"),
+            ("an exclusion holding a backslash", {"excluded_paths": {"assets\\logo.png": "big"}}, "assets\\\\logo"),
+            ("an exclusion holding a colon", {"excluded_paths": {"assets/logo.png:x": "big"}}, "assets/logo.png:x"),
+            ("a fetchable path holding a backslash", {"fetchable": {"lib\\a.py": "c" * 40}}, "lib\\\\a.py"),
+            ("a fetchable path holding a colon", {"fetchable": {"lib/a:b.py": "c" * 40}}, "lib/a:b.py"),
+        ):
+            with self.subTest(case=case):
+                write_manifest(self.source, **fields)
+                with self.assertRaisesRegex(snapshot_manifest.RuntimeContractError, named):
+                    snapshot_manifest.unread_paths(self.source)
+        # The refusal names the manifest field and the path as written, and says why, so the entry can be found.
+        for fields, named in (
+            ({"excluded_paths": {"assets\\logo.png": "big"}}, "excluded_paths.assets\\logo.png"),
+            ({"excluded_paths": {"assets/logo.png:x": "big"}}, "excluded_paths.assets/logo.png:x"),
+            ({"fetchable": {"lib\\a.py": "c" * 40}}, "fetchable.lib\\a.py"),
+            ({"fetchable": {"lib/a:b.py": "c" * 40}}, "fetchable.lib/a:b.py"),
+        ):
+            with self.subTest(named=named):
+                write_manifest(self.source, **fields)
+                with self.assertRaises(snapshot_manifest.RuntimeContractError) as raised:
+                    snapshot_manifest.unread_paths(self.source)
+                self.assertEqual(
+                    f"Source snapshot metadata is invalid: source-snapshot.json.{named} holds a backslash or a colon,"
+                    " which Windows reads as a separator, a drive, or a stream",
+                    str(raised.exception),
+                )
+        (self.source / "source-snapshot.json").write_text("{", encoding="utf-8")
+        with self.assertRaises(snapshot_manifest.RuntimeContractError):
+            snapshot_manifest.unread_paths(self.source)
+
     def test_a_grep_glob_or_a_path_of_the_wrong_kind_is_denied_unlogged(self) -> None:
         # A Grep glob's literal folders are judged as a path below the snapshot, so one that is no string denies the
         # call rather than leave its folders unjudged; a Read or Glob path that is no string denies as Grep's does.
