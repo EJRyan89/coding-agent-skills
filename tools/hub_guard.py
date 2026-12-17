@@ -3973,8 +3973,9 @@ def read_written(value: Word, directory: Directory, reading: Reading, pattern: M
 
 
 def pattern_folder(prefix: str) -> str:
-    """The folder every file a pattern matches lies in, given the text before its first wildcard: that text up to its
-    last separator, which a wildcard never matches, or `.`, the directory the command runs in, where it holds none."""
+    """The folder before a pattern's first glob or brace expansion, given the text before it: that text up to its last
+    separator, which no expansion reaches back past, or `.`, the directory the command runs in, where it holds none.
+    Its matches lie in it or below it, or, where a name may be `..`, anywhere below its root (pattern_match)."""
     cut = max(prefix.rfind("/"), prefix.rfind("\\"))
     return "." if cut < 0 else prefix[: cut + 1]
 
