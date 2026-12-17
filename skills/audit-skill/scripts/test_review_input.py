@@ -550,3 +550,36 @@ class EntryPointTests(SnapshotCase):
         code, stdout = self.main(self.environment(added_file(path, DEMO)))
         self.assertEqual(2, code)
         self.assertTrue(stdout.splitlines()[-1].startswith("FAILED "), stdout)
+
+
+class JudgmentTests(unittest.TestCase):
+    """The rules a review's skill-audit reviewer reads from a byte-for-byte copy in ejryan89-code-review-core, so they
+    hold nothing that names audit-skill's own folder or runs anything."""
+
+    REFERENCES = Path(__file__).resolve().parents[1] / "references"
+    BANNER = (
+        "<!-- Copied byte for byte to ejryan89-code-review-core/references/skill-audit/ by tools/audit_rules.py"
+        " --write; edit it here. -->"
+    )
+
+    def test_each_copied_file_opens_with_its_banner(self) -> None:
+        for name in ("judgment.md", "delegation-and-model.md"):
+            with self.subTest(name=name):
+                text = (self.REFERENCES / name).read_text(encoding="utf-8")
+                self.assertEqual(self.BANNER, text.splitlines()[0])
+
+    def test_the_rules_hold_no_command_and_no_skill_variable(self) -> None:
+        for name in ("judgment.md", "delegation-and-model.md"):
+            text = (self.REFERENCES / name).read_text(encoding="utf-8")
+            for banned in ("```", "{{PYTHON}}", "${CLAUDE_SKILL_DIR}", "$ARGUMENTS"):
+                with self.subTest(name=name, banned=banned):
+                    self.assertNotIn(banned, text)
+
+    def test_the_skill_reads_the_rules_at_step_4(self) -> None:
+        text = (self.REFERENCES.parent / "SKILL.md").read_text(encoding="utf-8")
+        step = text.partition("## Step 4")[2].partition("## Step 5")[0]
+        self.assertIn(
+            "Read `${CLAUDE_SKILL_DIR}/references/judgment.md`; it holds the rules Steps 4 to 7 apply to the lines"
+            " below.",
+            step,
+        )
