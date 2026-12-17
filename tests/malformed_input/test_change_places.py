@@ -79,6 +79,11 @@ NOT_HELD: dict[str, str] = {
         "writes the request review_post.py sends, in a new folder of its own under the temporary directory, "
         "before any GitHub call; nothing a refused command must leave as it was"
     ),
+    "review_input.run": (
+        "writes the file the review names in CODE_REVIEW_CONDITION_OUTPUT, a new file of the review's own that it "
+        "reads after the run, only once every read is done; the fault driver lists it among the outputs a refused run "
+        "leaves unwritten"
+    ),
     "skill_inventory.findings": (
         "writes report.findings.json beside the report, a file of the audit's own in the folder the report command "
         "makes, which a rerun replaces whole through atomic_file; test_audit_findings.py holds its write"

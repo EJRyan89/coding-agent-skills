@@ -35,11 +35,17 @@ theirs starts a line of its own, and every line begins with a word of its own.
 
 Prints `SKILLS <found> kept=<skills with a kept line> unaudited=<skills with an unaudited line>`.
 
+A measurement that fails as skill_inventory's command line states a failure, or that the confinement refuses,
+leaves its part of the skill unaudited; any other exception is a defect, which ends the run with its FAILED line at
+exit 1 and no CLOSED line written, a close the review refuses, so it fails.
+
 Exit status:
   0  it wrote at least one kept measurement line, which opens the route
   1  it wrote one line `CLOSED <reason>`: no skill folder changed, no measured line lies on an added line, or every
-     skill it found is unaudited, which closes the route
-  2  a usage error or a last line FAILED <reason>, which fails the review
+     skill it found is unaudited, which closes the route; or a last line FAILED <reason> for a defect, with no CLOSED
+     line written, which fails the review
+  2  a usage error or a last line FAILED <reason> for a diff, output, or manifest it cannot read or write, which fails
+     the review
 """
 
 from __future__ import annotations
@@ -63,25 +69,67 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 import frontmatter
 import skill_inventory
 import snapshot_manifest
+import whole_number
 from agent_configuration import is_agent_instruction_path
 from console import failed_line, run_main
+from dotnet_solution import FileRefused
 from flat_text import single_line
+from path_containment import posix_within
 from removed_statements import added_lines
 from text_lines import text_lines
 from unified_diff import FileDiff, read_files
 
-# The variables a review sets for a condition, as ejryan89-code-review-core's review_specialists names them.
-DIFF_VARIABLE = "CODE_REVIEW_DIFF_FILE"
-OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
-# The most the condition writes: the bytes core keeps of a condition's file, CONDITION_FILE_BYTES in
-# ejryan89-code-review-core's review_specialists, which a test pins.
+# The variables a review sets for a condition.
+CONDITION_DIFF_VARIABLE = "CODE_REVIEW_DIFF_FILE"
+CONDITION_OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
+DUPLICATION_ALLOWED = {
+    "CONDITION_DIFF_VARIABLE": (
+        "skills/ejryan89-code-review-core/scripts/review_specialists.py sets it for a condition, and "
+        ".claude/skills/review-repository/scripts/conditions.py reads it too; importing review_specialists would "
+        "reach, through its imports, the gh and pdftotext calls of ejryan89-code-review-core, which a condition "
+        "that starts no process must not reach, so each side of the protocol names it"
+    ),
+    "CONDITION_OUTPUT_VARIABLE": (
+        "skills/ejryan89-code-review-core/scripts/review_specialists.py sets it for a condition, and "
+        ".claude/skills/review-repository/scripts/conditions.py reads it too; importing review_specialists would "
+        "reach, through its imports, the gh and pdftotext calls of ejryan89-code-review-core, which a condition "
+        "that starts no process must not reach, so each side of the protocol names it"
+    ),
+}
+# The most the condition writes: the bytes a review keeps of a condition's file, review_specialists'
+# CONDITION_FILE_BYTES, which a test pins.
 OUTPUT_BYTES = 32 * 1024
 # The longest `CLOSED <reason>` line a review takes as a deliberate close, its line end included.
 CLOSED_LINE_BYTES = 4 * 1024
 # How long the input measures before it starts no further skill, within the review's 120-second condition timeout.
 TIME_BUDGET_SECONDS = 80
 # The exit statuses: the route opened, closed with a CLOSED line, or the review failed.
-OPENED, CLOSED, FAILURE_STATUS = 0, 1, 2
+OPENED = 0
+CLOSED = 1
+FAILURE_STATUS = 2
+# The failures a measurement states, as skill_inventory's command line reports each, and the confinement's refusal:
+# each leaves that part of the skill unaudited. Any other exception is a defect, which fails the review.
+MEASUREMENT_ERRORS = (skill_inventory.Withheld, skill_inventory.InputError, FileRefused, OSError)
+# The failures the input states of its own: its diff, its output, or the snapshot's manifest it cannot read or write.
+INPUT_ERRORS = (OSError, ValueError)
+# The reads outside a reader bound to the snapshot: the review's own files, and the diff's paths placed in it.
+TREE_READ_ALLOWED = {
+    "read_diff": (
+        "unified_diff.read_files reads no file: it resolves each path the diff names against the snapshot, through "
+        "diff_paths.snapshot_path, only to leave out one that could land outside it, under the review's confinement",
+        ("gather",),
+    ),
+    "gather": (
+        "snapshot_manifest.unread_paths reads the snapshot's manifest, a file the review wrote beside the snapshot's "
+        "files, before the confinement it names the unread paths for begins",
+        ("run",),
+    ),
+    "_run": (
+        "reads the diff the review wrote and names in CODE_REVIEW_DIFF_FILE, outside the snapshot, before any read "
+        "of it",
+        ("main",),
+    ),
+}
 
 # The anchor forms, each read by its fields from the left, so free text after them never shifts an anchor.
 PATH_LINE = "path-line"  # WORD <path> <line> ...
@@ -289,7 +337,7 @@ def read_diff(text: str, root: Path) -> list[FileDiff]:
 
 
 def _number(text: str) -> int | None:
-    return int(text) if text.isascii() and text.isdigit() else None
+    return whole_number.parse(text)
 
 
 def _path_and_line(paths: Iterable[str], rest: str, separator: str) -> tuple[str, int] | None:
@@ -313,7 +361,7 @@ def _on_added_line(change: Change, form: str, rest: str) -> bool:
         below = {
             path.removeprefix(change.folder + "/"): path
             for path in change.added
-            if path.startswith(change.folder + "/")
+            if posix_within(path, change.folder, strict=True)
         }
         found = _path_and_line(below, rest, ":")
         return found is not None and change.has(below[found[0]], found[1])
@@ -394,7 +442,7 @@ def _state(folder: str, added: set[str]) -> str:
     return "added" if f"{folder}/SKILL.md" in added else "changed"
 
 
-def _frontmatter_lines(root: Path, folder: str) -> range:
+def frontmatter_lines(root: Path, folder: str) -> range:
     """The frontmatter's lines of the skill's SKILL.md, its delimiters included, or none."""
     text = skill_inventory.require_text(root / folder / "SKILL.md", skill_inventory.SnapshotReader(root / folder))
     found = frontmatter.split(text_lines(text))
@@ -402,11 +450,18 @@ def _frontmatter_lines(root: Path, folder: str) -> range:
 
 
 class Repository:
-    """Writes a line skill_inventory printed with the snapshot's place on this machine taken out, so each path in it is
-    the repository's."""
+    """Writes a line skill_inventory printed with the snapshot's place on this machine taken out, as named or as the
+    system resolves it, so each path in it is the repository's."""
 
-    def __init__(self, root: Path) -> None:
-        self.prefixes = tuple(dict.fromkeys((f"{root.as_posix().rstrip('/')}/", f"{str(root).rstrip(os.sep)}{os.sep}")))
+    def __init__(self, root: Path, resolved: Path) -> None:
+        places = dict.fromkeys((root, resolved))
+        self.prefixes = tuple(
+            dict.fromkeys(
+                prefix
+                for place in places
+                for prefix in (f"{place.as_posix().rstrip('/')}/", f"{str(place).rstrip(os.sep)}{os.sep}")
+            )
+        )
 
     def __call__(self, text: str) -> str:
         for prefix in self.prefixes:
@@ -426,16 +481,19 @@ def _reason(error: Exception) -> str:
     return error.stated if isinstance(error, skill_inventory.Withheld) else failed_line(error).removeprefix("FAILED ")
 
 
-def measure(root: Path, target: Target, files: Mapping[str, Collection[int]]) -> tuple[list[str], list[str]]:
+def measure(
+    confinement: skill_inventory.Confinement, target: Target, files: Mapping[str, Collection[int]]
+) -> tuple[list[str], list[str]]:
     """The kept lines of one skill and why any part of it went unmeasured, under the confinement the caller holds. Any
     exception a measurement raises leaves that part unaudited, never the review failed."""
-    repository = Repository(root)
+    root = confinement.root
+    repository = Repository(root, confinement.resolved)
     unaudited: list[str] = []
     printed: list[str] = []
     for name, command in _commands(root / target.folder):
         try:
             lines = [repository(line) for line in command()]
-        except Exception as error:  # noqa: BLE001 - any failure of a measurement leaves it unaudited, named
+        except MEASUREMENT_ERRORS as error:
             unaudited.append(f"{name}: {repository(_reason(error))}")
             continue
         for line in lines:
@@ -449,8 +507,8 @@ def measure(root: Path, target: Target, files: Mapping[str, Collection[int]]) ->
             else:
                 printed.append(line)
     try:
-        change = Change(target.folder, files, _frontmatter_lines(root, target.folder))
-    except Exception as error:  # noqa: BLE001 - a SKILL.md whose frontmatter cannot be placed anchors nothing
+        change = Change(target.folder, files, frontmatter_lines(root, target.folder))
+    except (*MEASUREMENT_ERRORS, frontmatter.FrontmatterError) as error:
         return [], [*unaudited, f"frontmatter: {repository(_reason(error))}"]
     try:
         return kept(change, printed), unaudited
@@ -464,7 +522,7 @@ def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Targ
     start = clock()
     unread = snapshot_manifest.unread_paths(root)
     entries: list[Entry] = []
-    with skill_inventory.confined(root, unread):
+    with skill_inventory.confined(root, unread) as confinement:
         files = read_diff(text, root)
         targets = changed_folders(files, root)
         added = {file.path: added_in(file) for file in files if file.new is not None}
@@ -474,7 +532,7 @@ def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Targ
             if not unaudited and clock() - start >= TIME_BUDGET_SECONDS:
                 unaudited = [OUT_OF_TIME]
             if not unaudited:
-                lines, unaudited = measure(root, target, added)
+                lines, unaudited = measure(confinement, target, added)
             if not lines and not unaudited:
                 continue
             entries.append(Entry(target.folder, "SKILL", f"SKILL {target.folder} {target.state}"))
@@ -552,7 +610,7 @@ def run(root: Path, text: str, output: Path, *, clock: Callable[[], float]) -> i
         written, status = closed(NOTHING_ADDED if targets else NO_SKILL), CLOSED
     output.write_bytes(written.encode("utf-8"))
     unaudited_folders = {entry.folder for entry in entries if entry.word == "UNAUDITED"}
-    print(f"SKILLS {len(targets)} kept={len(kept_folders)} unaudited={len(unaudited_folders)}")
+    print(single_line(f"SKILLS {len(targets)} kept={len(kept_folders)} unaudited={len(unaudited_folders)}"))
     return status
 
 
@@ -560,21 +618,22 @@ def _run(arguments: list[str] | None) -> int:
     parser = argparse.ArgumentParser(description="Measure the skill folders a pull request changes.")
     parser.add_argument("--source-root", required=True, type=Path)
     given = parser.parse_args(arguments)
-    missing = [variable for variable in (DIFF_VARIABLE, OUTPUT_VARIABLE) if not os.environ.get(variable)]
+    missing = [name for name in (CONDITION_DIFF_VARIABLE, CONDITION_OUTPUT_VARIABLE) if not os.environ.get(name)]
     if missing:
-        print(f"FAILED {' and '.join(missing)} not set; a review sets them for a condition")
+        print(single_line(f"FAILED {' and '.join(missing)} not set; a review sets them for a condition"))
         return FAILURE_STATUS
-    text = Path(os.environ[DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
+    text = Path(os.environ[CONDITION_DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
     root = Path(given.source_root).absolute()
-    return run(root, text, Path(os.environ[OUTPUT_VARIABLE]), clock=time.monotonic)
+    return run(root, text, Path(os.environ[CONDITION_OUTPUT_VARIABLE]), clock=time.monotonic)
 
 
 def main(arguments: list[str] | None = None) -> int:
-    """The exit status, a failure printed as its FAILED line with FAILURE_STATUS, since the 1 run_main would give it
-    closes the route rather than failing the review."""
+    """The exit status, a failure the input states printed as its FAILED line with FAILURE_STATUS. Any other exception
+    ends the run through run_main with its FAILED line and exit 1 and writes no CLOSED line, which the review takes as
+    no close and fails."""
     try:
         return _run(arguments)
-    except Exception as error:  # noqa: BLE001 - a condition reports any failure as its FAILED line and FAILURE_STATUS
+    except INPUT_ERRORS as error:
         print(failed_line(error))
         return FAILURE_STATUS
 

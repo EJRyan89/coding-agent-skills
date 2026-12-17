@@ -139,6 +139,8 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(OUTPUT_VARIABLE, review_specialists.CONDITION_OUTPUT_VARIABLE)
         self.assertEqual(FILE_BYTES, review_specialists.CONDITION_FILE_BYTES)
         self.assertEqual(FILE_BYTES, review_input.OUTPUT_BYTES)
+        self.assertEqual(DIFF_VARIABLE, review_input.CONDITION_DIFF_VARIABLE)
+        self.assertEqual(OUTPUT_VARIABLE, review_input.CONDITION_OUTPUT_VARIABLE)
         self.assertEqual(CLOSED_BYTES, review_input.CLOSED_LINE_BYTES)
         self.assertEqual(80, review_input.TIME_BUDGET_SECONDS)
 
@@ -203,7 +205,7 @@ class AnchorTests(unittest.TestCase):
         ("DESCRIPTION_LEAD", "DESCRIPTION_LEAD Demonstrate a skill.", {MAIN: {3}}, {MAIN: {10}}),
         ("INVOCATION", "INVOCATION model", {MAIN: {3}}, {MAIN: {10}}),
         ("MODEL", "MODEL none", {MAIN: {3}}, {MAIN: {10}}),
-        ("NO_TRIGGER_SCENARIO", "NO_TRIGGER_SCENARIO tests/fixtures/skill-evals/demo", {MAIN: {3}}, {MAIN: {10}}),
+        ("NO_TRIGGER_SCENARIO", "NO_TRIGGER_SCENARIO evals/demo/description", {MAIN: {3}}, {MAIN: {10}}),
         # The frontmatter or the skill's metadata.
         ("RUNTIME_OVERCLAIMED", "RUNTIME_OVERCLAIMED codex agent-delegation", {METADATA: {2}}, {MAIN: {10}}),
         # A whole file.
@@ -428,12 +430,24 @@ class MeasureTests(SnapshotCase):
         self.assertIn("SKILL skills/demo added", lines)
         self.assertEqual("SKILLS 2 kept=1 unaudited=1\n", stdout)
 
-    def test_an_unexpected_error_in_one_skill_leaves_it_unaudited(self) -> None:
+    def test_a_stated_failure_of_one_command_leaves_it_unaudited(self) -> None:
         path = self.skill("demo", DEMO)
-        with mock.patch.object(skill_inventory, "tools", side_effect=RuntimeError("boom")):
-            code, written, _ = self.run_input(added_file(path, DEMO))
-        self.assertEqual(1, code)
-        self.assertEqual("CLOSED unaudited: skills/demo tools: RuntimeError: boom\n", written)
+        for error in (skill_inventory.InputError("boom"), PermissionError("boom"), skill_inventory.Withheld("boom")):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(skill_inventory, "tools", side_effect=error):
+                    code, written, _ = self.run_input(added_file(path, DEMO))
+                self.assertEqual(1, code)
+                self.assertEqual(f"CLOSED unaudited: skills/demo tools: {review_input._reason(error)}\n", written)
+                self.assertIn("boom", written)
+
+    def test_a_defect_in_a_measurement_ends_the_run_and_writes_no_close(self) -> None:
+        path = self.skill("demo", DEMO)
+        with (
+            mock.patch.object(skill_inventory, "tools", side_effect=RuntimeError("boom")),
+            self.assertRaisesRegex(RuntimeError, "boom"),
+        ):
+            self.run_input(added_file(path, DEMO))
+        self.assertFalse(self.output.exists())
 
     def test_the_time_budget_starts_no_new_skill(self) -> None:
         first = self.skill("demo", DEMO)
@@ -447,6 +461,15 @@ class MeasureTests(SnapshotCase):
             f"UNAUDITED skills/other {review_input.OUT_OF_TIME}",
             written,
         )
+
+
+class RepositoryPathTests(unittest.TestCase):
+    def test_the_snapshot_s_place_is_taken_out_as_named_and_as_resolved(self) -> None:
+        named = Path(tempfile.gettempdir()) / "named" / "source"
+        resolved = Path(tempfile.gettempdir()) / "resolved" / "source"
+        repository = review_input.Repository(named, resolved)
+        line = f"CUE {named.as_posix()}/skills/a/SKILL.md 3 x {resolved.as_posix()}/skills/a/b.md\nNEXT"
+        self.assertEqual("CUE skills/a/SKILL.md 3 x skills/a/b.md NEXT", repository(line))
 
 
 class BoundTests(unittest.TestCase):

@@ -43,6 +43,7 @@ import csharp_layout
 import dashboard_pipeline
 import dotnet_format_targets
 import flag_review_finding
+import frontmatter
 import github_activity_report
 import mcp_handshake
 import memory_audit
@@ -51,6 +52,7 @@ import msbuild_reader
 import repo_cleanup
 import review_document
 import review_guard
+import review_input
 import review_insights
 import review_synthesis
 import run_dotnet_format
@@ -288,6 +290,11 @@ HISTORY = (
 
 # A skill an audit reads: its frontmatter and a body that names nothing the audit looks for.
 FRONTMATTER_DOCUMENT = b"---\nname: example\ndescription: An example. Use it when an example is wanted.\n---\n\nBody.\n"
+
+
+def _review_frontmatter(path: Path) -> object:
+    """The frontmatter lines the review input anchors on, of a snapshot's skill."""
+    return review_input.frontmatter_lines(path.parents[2], "skills/example")
 
 
 def _copilot_frontmatter(path: Path) -> object:
@@ -734,6 +741,23 @@ READERS = [
             "top_level_list": "the input is a list of pull requests, and an empty one holds none",
         },
         prepare=_dashboard,
+    ),
+    Reader(
+        "review_input.frontmatter_lines",
+        "frontmatter",
+        FRONTMATTER_DOCUMENT,
+        _review_frontmatter,
+        (skill_inventory.InputError, frontmatter.FrontmatterError),
+        filename="skills/example/SKILL.md",
+        accepts={
+            "bom": UTF8_SIG,
+            "empty": "an empty SKILL.md has no frontmatter, so no line of it anchors a frontmatter word",
+            "no_frontmatter": "a SKILL.md with no frontmatter has no line a frontmatter word anchors on",
+            **dict.fromkeys(
+                ("top_level_list", "deep_nesting", "duplicate_keys"),
+                "it places the frontmatter's delimiters and never reads its entries, which tools reads on its own",
+            ),
+        },
     ),
     Reader(
         "audit_ai_config._frontmatter",
