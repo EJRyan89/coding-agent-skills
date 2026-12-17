@@ -18,6 +18,7 @@ from pathlib import Path
 import ctypes_bindings
 import file_lock
 import file_presence
+import link_probe
 from atomic_file import ReadOnlyTargetError, create_exclusive, is_read_only, while_refused
 
 from . import platform_support
@@ -55,12 +56,14 @@ def move(source: Path, destination: Path) -> None:
     Journal finalization and recovery rely on it, and so does the lock's removal of a stale record, which moves a
     record another deployment took meanwhile back only while nothing is in its place. The rename refuses an existing
     destination itself, atomically: Windows' own rename does, and on macOS and Linux the C library's no-replace rename
-    (`_rename_refusing_existing`). Where that rename is missing or refused (NO_REPLACE_UNAVAILABLE), move keeps the
-    check-then-rename it made before: on each try platform_support refuses an existing destination before the
-    platform's rename, so a destination made between a try's check and its rename is replaced, a known defect of the
-    fallback, whose issue the decision in docs/design.md links. That defect predates the no-replace rename, which
-    removes it wherever it exists. Keeping the fallback, rather than refusing to move, is the maintainer's decision of
-    2026-12-15, which docs/design.md records.
+    (`_rename_refusing_existing`). Where that rename is missing or refused (NO_REPLACE_UNAVAILABLE), a folder is
+    renamed onto an empty folder of the move's own made at the destination first, which the platform's rename replaces
+    only while it is empty (`_rename_onto_reservation`), and a file, or a folder whose destination could not be
+    reserved, keeps the check-then-rename it made before: on each try platform_support refuses an existing destination
+    before the platform's rename, so a file made at the destination between a try's check and its rename is replaced, a
+    known defect of the fallback, whose issue the decisions in docs/design.md link. Keeping the fallback, rather than
+    refusing to move, is the maintainer's decision of 2026-12-15, and reserving a folder's destination the decision of
+    2026-12-17, which docs/design.md records with what recovery does with a reservation a kill leaves.
 
     A destination that is the source's own entry, as the same path, a case-only variant of it on a case-insensitive
     volume, or a hard link to it, is refused on macOS and Linux as the check refuses it, where renamex_np would rename
@@ -75,7 +78,64 @@ def move(source: Path, destination: Path) -> None:
     """
     if _rename_refusing_existing(source, destination):
         return
+    if (
+        platform_support.RENAME_REPLACES
+        and link_probe.is_plain_directory(source)
+        and _rename_onto_reservation(source, destination)
+    ):
+        return
     while_refused(lambda: _check_then_rename(source, destination))
+
+
+# The errors a rename onto the reservation gives when another entry took its place: ENOTEMPTY or EEXIST, a folder
+# something wrote into; ENOTDIR, a file or link; EISDIR, as a file system may answer either.
+RESERVATION_TAKEN = frozenset({errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.EISDIR})
+
+
+def _rename_onto_reservation(source: Path, destination: Path) -> bool:
+    """Move the folder `source` onto an empty folder of the move's own made at `destination` first, True once
+    renamed; False, with the reservation removed, where the fallback is to move it instead.
+
+    The platform's rename replaces an empty folder only, so whatever another program puts at the name after the
+    reservation is made, a file written inside it or an entry in its place, makes the rename refuse, and both are kept.
+    An existing destination makes the reservation itself refuse, with a FileExistsError naming the destination in the
+    check's words, whatever words the platform refused it in. A reservation that cannot be made for any other reason,
+    as a missing parent, leaves the fallback to raise what it raised before. A rename that fails is answered by
+    removing the reservation: once it is removed the fallback is tried once, as on a file system that will not rename a
+    folder onto an empty one, such as SMB, WSL's drvfs, or a FUSE volume; a reservation that cannot be removed raises
+    at once, a FileExistsError naming the destination in the check's words when another entry took its place
+    (RESERVATION_TAKEN), and the rename's own error otherwise, so a retry never meets its own reservation. A refused
+    rename is tried again inside the one reservation (`while_refused`), never by reserving again.
+    """
+    try:
+        reserve_folder(destination)
+    except FileExistsError:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination)) from None
+    except OSError:
+        return False
+    try:
+        while_refused(lambda: source.rename(destination))
+    except OSError as failed:
+        try:
+            remove_empty_folder(destination)
+        except OSError:
+            if failed.errno in RESERVATION_TAKEN:
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination)) from None
+            raise failed from None
+        return False
+    return True
+
+
+def reserve_folder(path: Path) -> None:
+    """Hold a folder's destination with an empty folder until the rename replaces it (`_rename_onto_reservation`);
+    one of its own so a fault can stop a move between the two, as recovery must meet."""
+    path.mkdir()
+
+
+def remove_empty_folder(path: Path) -> None:
+    """Remove an empty folder, and only an empty one: one with anything inside raises the platform's OSError and
+    stays as it is. A removal refused with PermissionError is tried again after atomic_file's short waits."""
+    while_refused(lambda: path.rmdir())
 
 
 def _check_then_rename(source: Path, destination: Path) -> None:
@@ -83,9 +143,10 @@ def _check_then_rename(source: Path, destination: Path) -> None:
     platform_support.refuse_existing_destination(destination)
     try:
         source.rename(destination)
-    except FileExistsError as exists:
-        # Windows' rename names the source first; the refusal names the destination on every path, as the check does.
-        raise FileExistsError(exists.errno, exists.strerror, os.fspath(destination)) from None
+    except FileExistsError:
+        # Windows' rename names the source first, in its own words; the refusal names the destination on every path in
+        # the check's words, which the dry run's preview of a recovery gives too (recovery_io.PreviewIO.relocate).
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination)) from None
 
 
 def _rename_refusing_existing(source: Path, destination: Path) -> bool:

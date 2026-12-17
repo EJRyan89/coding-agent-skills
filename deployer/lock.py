@@ -318,16 +318,47 @@ def _judge_left_record(paths: Paths, probe: ProcessProbe) -> Judged | None:
     """Judge what earlier runs left beside a free file lock, changing nothing: name each record an earlier deployment
     moved aside, refuse anything but a folder at the record's place, refuse a record that may belong to a running
     deployment, and warn of a stale one, answering which record is there to remove, or None. A stat that fails raises
-    its OSError rather than reading as no record."""
+    its OSError rather than reading as no record.
+
+    An empty folder under an aside name is no record: it is what fsops.move reserves the name with before its rename,
+    left by a deployment killed between the two, which a run holding the file lock removes first
+    (`_reclaim_reserved_asides`), so it is never named."""
     for left in file_presence.matching(paths.deployer_dir, LEFT_ASIDE):
-        print(
-            f"WARNING: An earlier deployment left a lock moved aside at {platform_support.normalize(left)}. "
-            "Delete it once no deployment is running.",
-            file=sys.stderr,
-        )
+        if _reserved_only(left):
+            continue
+        _name_left_aside(left)
     if not _of_its_kind(paths.lock_dir, "record", "folder", folder=True):
         return None
     return _existing_holder(paths, probe)
+
+
+def _reserved_only(aside: Path) -> bool:
+    """Whether an aside name holds an empty folder itself; False for one whose listing fails, which is named as any
+    record left aside is."""
+    try:
+        return link_probe.is_plain_directory(aside) and not file_presence.listed(aside)
+    except OSError:
+        return False
+
+
+def _name_left_aside(left: Path) -> None:
+    print(
+        f"WARNING: An earlier deployment left a lock moved aside at {platform_support.normalize(left)}. "
+        "Delete it once no deployment is running.",
+        file=sys.stderr,
+    )
+
+
+def _reclaim_reserved_asides(paths: Paths) -> None:
+    """Remove each empty folder under an aside name, holding the file lock, as the judgment that follows reads it
+    gone; one whose removal fails is named as a record left aside is."""
+    for left in file_presence.matching(paths.deployer_dir, LEFT_ASIDE):
+        if not _reserved_only(left):
+            continue
+        try:
+            fsops.remove_empty_folder(left)
+        except OSError:
+            _name_left_aside(left)
 
 
 def _waiting[Taken](paths: Paths, attempt: Callable[[], Taken | None]) -> Taken:
@@ -454,6 +485,7 @@ def _remove_stale(paths: Paths, token: str, judged: Judged) -> None:
 def _make_record(paths: Paths, token: str, probe: ProcessProbe) -> None:
     """Remove a stale record, then make and initialize this run's, holding the file lock throughout."""
     try:
+        _reclaim_reserved_asides(paths)
         judged = _judge_left_record(paths, probe)
     except OSError as exc:
         raise os_error(exc, READ_THE_RECORD) from exc
