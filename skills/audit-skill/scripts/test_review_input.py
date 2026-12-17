@@ -16,7 +16,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Iterator
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import override
 from unittest import mock
@@ -280,6 +280,8 @@ class AnchorTests(unittest.TestCase):
     def test_a_file_the_change_adds_whole_holds_its_first_line(self) -> None:
         change = review_input.Change(self.FOLDER, {self.MAIN: review_input.EVERY_LINE}, range(0))
         self.assertEqual(["EXPANDS 1 x"], review_input.kept(change, ["EXPANDS 1 x"]))
+        # Lines are numbered from 1, so a file brought in whole holds no line 0.
+        self.assertEqual([], review_input.kept(change, ["EXPANDS 0 x"]))
 
     def test_a_part_the_measurement_could_not_read_is_unmeasured(self) -> None:
         unread = (
@@ -466,6 +468,9 @@ class FolderTests(SnapshotCase):
         # A quote in the name is escaped, so it cannot end the quoted folder.
         forged = review_input.Target('.claude/skills/x" and 41 more', "added", agent=True)
         self.assertTrue(review_input.close_reason([forged]).endswith(': ".claude/skills/x\\" and 41 more"'))
+        # A letter beyond ASCII is written as it is, never escaped.
+        accented = review_input.Target(".claude/skills/caf\u00e9", "added", agent=True)
+        self.assertTrue(review_input.close_reason([accented]).endswith(': ".claude/skills/caf\u00e9"'))
 
     def test_an_agent_folder_inside_a_skill_is_that_skill_s(self) -> None:
         self.skill("demo", DEMO)
@@ -530,6 +535,24 @@ class FolderTests(SnapshotCase):
         self.assertEqual(
             "SKILL skills/demo changed\nUNAUDITED skills/demo skills/demo/SKILL.md file-size-limit\n", written
         )
+        # The same file the change adds is an added skill's, though the snapshot leaves it unread.
+        code, written, _ = self.run_input(added_file("skills/demo/SKILL.md", DEMO))
+        self.assertEqual(
+            (0, "SKILL skills/demo added\nUNAUDITED skills/demo skills/demo/SKILL.md file-size-limit\n"),
+            (code, written),
+        )
+
+    def test_a_file_named_skills_is_no_skill_folder(self) -> None:
+        # A folder holding a SKILL.md beside a file named skills is no `.../skills/<name>` folder.
+        write(self.root / "tools" / "SKILL.md", DEMO)
+        write(self.root / "tools" / "skills", "x\n")
+        code, written, _ = self.run_input(changed_file("tools/skills", "x\n", {1}))
+        self.assertEqual((1, "CLOSED no skill folder changed\n"), (code, written))
+
+    def test_a_main_file_that_is_a_folder_is_no_skill(self) -> None:
+        write(self.root / "skills" / "demo" / "SKILL.md" / "notes.md", "x\n")
+        code, written, _ = self.run_input(changed_file("skills/demo/SKILL.md/notes.md", "x\n", {1}))
+        self.assertEqual((1, "CLOSED no skill folder changed\n"), (code, written))
 
 
 class MeasureTests(SnapshotCase):
@@ -703,8 +726,30 @@ class MeasureTests(SnapshotCase):
         lines = written.splitlines()
         self.assertEqual("SKILL skills/broken added", lines[0])
         self.assertTrue(lines[1].startswith("UNAUDITED skills/broken "), lines[1])
+        self.assertIn("UNAUDITED skills/broken frontmatter: FrontmatterError: frontmatter is not closed", lines)
         self.assertIn("SKILL skills/demo added", lines)
         self.assertEqual("SKILLS 2 kept=1 unaudited=1\n", stdout)
+
+    def test_a_skill_with_nothing_to_write_leaves_the_next_measured_and_each_entry_is_its_skill_s(self) -> None:
+        quiet_text = DEMO.replace("name: demo", "name: quiet")
+        quiet = self.skill("quiet", quiet_text)
+        demo = self.skill("demo", DEMO)
+        broken_text = "---\nname: broken\n"
+        broken = self.skill("broken", broken_text)
+        diff = changed_file(quiet, quiet_text, {7}) + added_file(demo, DEMO) + added_file(broken, broken_text)
+        targets, entries = review_input.gather(self.root, diff, lambda: 0.0)
+        self.assertEqual(["skills/quiet", "skills/demo", "skills/broken"], [target.folder for target in targets])
+        lines = [entry.line for entry in entries]
+        self.assertEqual("SKILL skills/demo added", lines[0])
+        # Its SKILL line and two UNAUDITED ones, the commands' and the frontmatter's.
+        self.assertEqual(
+            ["SKILL skills/broken added", "UNAUDITED", "UNAUDITED"],
+            [lines[-3], *(line.split(" ")[0] for line in lines[-2:])],
+        )
+        self.assertEqual(
+            ["skills/demo"] * (len(entries) - 3) + ["skills/broken"] * 3, [entry.folder for entry in entries]
+        )
+        self.assertEqual([line.split(" ")[0] for line in lines], [entry.word for entry in entries])
 
     def test_a_stated_failure_of_one_command_leaves_it_unaudited(self) -> None:
         path = self.skill("demo", DEMO)
@@ -739,7 +784,12 @@ class MeasureTests(SnapshotCase):
         path = self.skill("demo", DEMO)
         code, written, _ = self.run_input(added_file(path, DEMO), clock=iter([0.0, 80.0]))
         self.assertEqual(
-            (0, f"SKILL skills/demo added\nUNAUDITED skills/demo {review_input.OUT_OF_TIME}\n"), (code, written)
+            (
+                0,
+                "SKILL skills/demo added\nUNAUDITED skills/demo time budget: the input measured for 80 seconds before "
+                "it reached this skill\n",
+            ),
+            (code, written),
         )
 
     def test_the_time_budget_starts_no_new_skill(self) -> None:
@@ -769,6 +819,8 @@ class RepositoryPathTests(unittest.TestCase):
         for root, path, named in (
             ("/work/source", "/work/agents", "../agents"),
             ("/work/a/source", "/work/agents/x.md", "../../agents/x.md"),
+            # A folder above the snapshot, as a link to it leads.
+            ("/work/run/source", "/work/run", ".."),
         ):
             with self.subTest(path=path):
                 repository = review_input.Repository(PurePosixPath(root), PurePosixPath(root))
@@ -776,6 +828,22 @@ class RepositoryPathTests(unittest.TestCase):
         # The filesystem's root alone is no folder shared, so the path is named by none.
         repository = review_input.Repository(PurePosixPath("/work/source"), PurePosixPath("/work/source"))
         self.assertEqual(outside, repository.stated(f"/elsewhere/agents {outside}"))
+        self.assertEqual("", repository.outside("/elsewhere/agents"))
+
+    def test_an_outside_path_on_another_drive_shares_no_folder(self) -> None:
+        outside = skill_inventory.OUTSIDE_SNAPSHOT
+        place = PureWindowsPath("C:\\work\\a\\source")
+        repository = review_input.Repository(place, place)
+        self.assertEqual(outside, repository.stated(f"D:/work/agents/x.md {outside}"))
+
+    def test_an_outside_path_is_named_from_the_place_it_shares_the_most_folders_with(self) -> None:
+        outside = skill_inventory.OUTSIDE_SNAPSHOT
+        repository = review_input.Repository(
+            PurePosixPath("/var/x/run/source"), PurePosixPath("/private/var/x/run/source")
+        )
+        for path in ("/var/x/agents", "/private/var/x/agents"):
+            with self.subTest(path=path):
+                self.assertEqual(f"../../agents {outside}", repository.stated(f"{path} {outside}"))
 
     def test_the_snapshot_s_place_is_taken_out_in_both_of_windows_forms(self) -> None:
         named = PureWindowsPath("C:\\work\\named\\source")
@@ -844,6 +912,48 @@ class BoundTests(unittest.TestCase):
         self.assertIn("OMITTED skills/x ", written)
         for line in written.splitlines():
             self.assertIn(line.partition(" ")[0], ("SKILL", "CUE", "OMITTED"), repr(line))
+
+    def small(self, skills: int) -> list[review_input.Entry]:
+        found = []
+        for index in range(skills):
+            folder = f"skills/s{index}"
+            found.append(review_input.Entry(folder, "SKILL", f"SKILL {folder} changed"))
+            found.append(review_input.Entry(folder, "CUE", f"CUE {folder}/SKILL.md 1 generated-code x"))
+        return found
+
+    def test_the_bound_keeps_the_longest_run_beside_its_omitted_lines(self) -> None:
+        one = self.small(1)
+        for limit, written in (
+            (66, "SKILL skills/s0 changed\nCUE skills/s0/SKILL.md 1 generated-code x\n"),
+            (57, "SKILL skills/s0 changed\nOMITTED skills/s0 1 lines: CUE=1\n"),
+            # A skill's own OMITTED line is kept over a longer run beside the skills counted.
+            (46, "OMITTED skills/s0 1 lines: CUE=1\n"),
+            # With no room for a skill's own line, the skills left are counted.
+            (22, "OMITTED 1 more skills\n"),
+        ):
+            with self.subTest(limit=limit):
+                self.assertEqual(written, review_input.render(one, limit))
+        with self.assertRaisesRegex(ValueError, "^no OMITTED line fits in 21 bytes$"):
+            review_input.render(one, 21)
+        # The first skill's own line, then the two skills left counted.
+        self.assertEqual(
+            "SKILL skills/s0 changed\nOMITTED skills/s0 1 lines: CUE=1\nOMITTED 2 more skills\n",
+            review_input.render(self.small(3), 79),
+        )
+
+    def test_an_omitted_line_counts_each_word_it_leaves_out(self) -> None:
+        entries = [
+            *self.small(1),
+            review_input.Entry("skills/s0", "EXPANDS", "EXPANDS 2 echo"),
+        ]
+        self.assertEqual(
+            "SKILL skills/s0 changed\nOMITTED skills/s0 2 lines: CUE=1,EXPANDS=1\n", review_input.render(entries, 68)
+        )
+
+    def test_a_long_close_is_cut_to_core_s_bound_at_a_whole_character(self) -> None:
+        self.assertEqual(f"CLOSED {'x' * 4088}\n", review_input.closed("x" * 5000))
+        # A cut through a character leaves none of it.
+        self.assertEqual(f"CLOSED x{'\u00e9' * 2043}\n", review_input.closed("x" + "\u00e9" * 3000))
 
     def test_each_close_stays_within_core_s_bound_on_one_line(self) -> None:
         for reason in (review_input.NO_SKILL, review_input.NOTHING_ADDED):
@@ -930,6 +1040,30 @@ class EntryPointTests(SnapshotCase):
         code, stdout = self.main({OUTPUT_VARIABLE: str(self.output)})
         self.assertEqual(2, code)
         self.assertEqual(f"FAILED {DIFF_VARIABLE} not set; a review sets them for a condition\n", stdout)
+        code, stdout = self.main({})
+        self.assertEqual(
+            (2, f"FAILED {DIFF_VARIABLE} and {OUTPUT_VARIABLE} not set; a review sets them for a condition\n"),
+            (code, stdout),
+        )
+
+    def test_a_run_without_its_snapshot_stops_at_its_usage(self) -> None:
+        environment = self.environment(added_file("skills/demo/SKILL.md", DEMO))
+        with (
+            mock.patch.dict(os.environ, environment),
+            redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            review_input.main([])
+        self.assertEqual(2, raised.exception.code)
+
+    def test_a_diff_that_is_not_utf8_is_read_with_each_bad_byte_replaced(self) -> None:
+        path = self.skill("demo", DEMO)
+        environment = self.environment(added_file(path, DEMO))
+        diff = Path(environment[DIFF_VARIABLE])
+        diff.write_bytes(diff.read_bytes() + added_file("notes.txt", "x\n").encode("utf-8").replace(b"+x", b"+\xff"))
+        code, _ = self.main(environment)
+        self.assertEqual(0, code)
+        self.assertTrue(self.output.read_text(encoding="utf-8").startswith("SKILL skills/demo added\n"))
 
     def test_a_manifest_that_cannot_be_read_fails_the_review(self) -> None:
         write(self.root / "source-snapshot.json", "{")
