@@ -4164,12 +4164,14 @@ class BraceWord:
         return rest
 
     def spelled(self, number: int) -> str:
-        """The text of the start numbered number."""
+        """The text of the start numbered number, each character charged as it is read, so no spelling outruns the
+        read's budget."""
+        self.charge(1)
         characters = []
         while number:
+            self.charge(1)
             characters.append(chr(self.firsts[number]))
             number = self.rests[number]
-        self.charge(1 + len(characters))
         return "".join(characters)
 
     def inside(self, outer: int, start: int) -> int:

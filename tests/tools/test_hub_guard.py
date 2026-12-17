@@ -7147,6 +7147,15 @@ def test_a_brace_target_s_starts_held_are_bounded_by_its_length(start: str) -> N
     assert held <= 2 * hub_guard.WORK_READ * (len(target) + 1)
 
 
+# Starts joined one after another are spelled as their text, and every character spelled is charged to the read's
+# budget, so a start whose number named itself would raise TooManyWords rather than spell forever.
+def test_a_start_joined_to_another_is_spelled_as_their_text() -> None:
+    word = hub_guard.BraceWord(tuple((character, False) for character in "abcd"))
+    first = word.joined("cd", 0)
+    second = word.joined("ab", first)
+    assert (word.spelled(first), word.spelled(second), word.spelled(0)) == ("cd", "abcd", "")
+
+
 # A number of so many digits, a `{1..<digits>}` sequence, whose item a share's read joins to each start after it.
 BRACE_DIGITS = "".join(str((index * 7) % 10) for index in range(1000))
 
